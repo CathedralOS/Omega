@@ -104,7 +104,7 @@ machine g1_package_key() -> bool terminates? {
 // --- Group 2: v4 LF lockfile, stale-input check, control-state exclusion, assumed-binding reject ---
 
 machine g2_lockfile() -> bool terminates? {
-    let mutable ls: |lock|::LockState;
+    mutable ls: |lock|::LockState;
     let good_v4: [u8; 25] = "version = 4\nroot = \"app\"\n";
     let bad_v3: [u8; 25]  = "version = 3\nroot = \"app\"\n";
     let bad_crlf: [u8; 13] = [118, 101, 114, 115, 105, 111, 110, 32, 61, 32, 52, 13, 10];
@@ -138,7 +138,7 @@ machine g2_lockfile() -> bool terminates? {
 // --- Group 3: Dep graph, diamond dedup, conflict/cycle reject, staged reach & carried-type boundaries ---
 
 machine g3_dep_graph() -> bool terminates? {
-    let mutable g: |graph|::DepGraph;
+    mutable g: |graph|::DepGraph;
     |graph|::reset_dep_graph(@mutable g);
     // Positive diamond: 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3 (same key+res deduplicates to node 3):
     let n0: u8 = |graph|::add_or_dedup_node(@mutable g, 10, 100, 1, 500);
@@ -213,7 +213,7 @@ machine g4_security_and_review() -> bool terminates? {
         && |sec|::check_git_executable(@exe_ok[..], true, true) == |sec|::CHK_RESOLVER_SECURITY;
 
     // Review transaction: pending blocks pre-execution, custom audit service union, accept enables exact req, reject blocks:
-    let mutable txn: |rev|::ReviewTxn;
+    mutable txn: |rev|::ReviewTxn;
     |rev|::begin_review_txn(@mutable txn, 0);
     let custom_motor: u64 = 32768; // bit 15
     |rev|::audit_add_custom_service(@mutable txn, custom_motor);
@@ -231,7 +231,7 @@ machine g4_security_and_review() -> bool terminates? {
 // --- Group 5: Requirement-based test groups & `omega build --compare-tests` ---
 
 machine g5_test_groups_and_compare() -> bool terminates? {
-    let mutable tg: |cli|::TestGroupTable;
+    mutable tg: |cli|::TestGroupTable;
     |cli|::reset_test_groups(@mutable tg);
     let ok_reg: bool = |cli|::register_test_group(@mutable tg, 1001, true) == 0
         && |cli|::register_test_group(@mutable tg, 1002, false) == 0

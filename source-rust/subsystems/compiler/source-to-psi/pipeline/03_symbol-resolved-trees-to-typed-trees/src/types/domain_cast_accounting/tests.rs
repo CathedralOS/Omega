@@ -1054,7 +1054,7 @@ machine cast_direct_reference(x: u32) -> u32 {
 }
 
 machine cast_mutable_reference(x: u32 in Marked) -> u32 {
-    let mutable slot: u32 in Marked = x;
+    mutable slot: u32 in Marked = x;
     let plain: @mutable u32 = (@mutable slot) as -Marked;
     $plain
 }

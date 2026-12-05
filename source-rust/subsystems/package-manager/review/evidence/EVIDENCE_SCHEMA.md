@@ -407,3 +407,14 @@ Source tracking points to the authored public operation, not synthesized calls.
 Congruence-only lift, closed literal args, generic/private/unselected/wrong-package,
 or drifted batches remain unsupported, as do executable quotient requests. This
 row does not finish the mathematical-proof migration.
+
+## Retired proposition bodies and witness records
+
+Public proposition body tags `1` (witness) and `2` (transparent formula),
+proposition-application evidence tag `1`, and
+proposition binder-value tag `3` are retired. Recovery rejects them with
+`RetiredVocabulary`; their tag numbers are not reused. Current applications keep
+the fact-only evidence marker `0`. Callable contracts keep an absent witness-lane
+marker for byte compatibility, and recovery rejects a present lane or a named
+`requires` binding. Names on `ensures` remain guarantee selectors. Trait
+conformance interfaces retain their ordinary validation and encoding.

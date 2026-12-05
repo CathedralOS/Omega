@@ -1,7 +1,7 @@
 data Fraction [copy] requires numerator <= 10 { numerator: u32; }
 machine overwrite(value: @mutable u32) { $value = 42u32; }
 machine main() -> u8 {
-    let mutable fraction: Fraction;
+    mutable fraction: Fraction;
     overwrite(@mutable fraction.numerator);
     42
 }

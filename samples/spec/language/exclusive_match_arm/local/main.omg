@@ -9,9 +9,9 @@ requires $counter == 0
 }
 
 machine main() crashes? Trap {
-    let mutable chosen: i64 = 17;
-    let mutable other: i64 = 0;
-    let mutable visits: u64 = 0;
+    mutable chosen: i64 = 17;
+    mutable other: i64 = 0;
+    mutable visits: u64 = 0;
     let selected: @mutable i64 = match choose(@mutable visits) {
         true -> @mutable chosen,
         false -> @mutable other

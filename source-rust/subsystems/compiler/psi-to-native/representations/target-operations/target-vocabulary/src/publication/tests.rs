@@ -16,6 +16,7 @@ fn function() -> NativeFunctionPublication {
         byte_literals: vec![NativeByteLiteral {
             operation,
             place: PlaceId::new(1).unwrap(),
+            alignment: 1,
             bytes: Arc::from(b"kept".as_slice()),
         }],
     }
@@ -46,11 +47,19 @@ fn publication_shares_payloads_and_commits_exact_sites_and_bytes() {
             .unwrap()
             .identity_bytes()
     );
-    let mut literal = row;
+    let mut literal = row.clone();
     literal.byte_literals[0].bytes = Arc::from(b"other".as_slice());
     assert_ne!(
         facts.identity_bytes(),
         NativePublicationFacts::seal(vec![literal], Default::default())
+            .unwrap()
+            .identity_bytes()
+    );
+    let mut aligned = row;
+    aligned.byte_literals[0].alignment = 4;
+    assert_ne!(
+        facts.identity_bytes(),
+        NativePublicationFacts::seal(vec![aligned], Default::default())
             .unwrap()
             .identity_bytes()
     );
@@ -67,7 +76,21 @@ fn publication_refuses_duplicate_missing_and_out_of_range_source_rows() {
     outside.sites[0].1 = outside.operation_count;
     let mut literal = original.clone();
     literal.byte_literals.push(literal.byte_literals[0].clone());
-    for row in [duplicate, missing, outside, literal] {
+    let mut zero_alignment = original.clone();
+    zero_alignment.byte_literals[0].alignment = 0;
+    let mut non_power_alignment = original.clone();
+    non_power_alignment.byte_literals[0].alignment = 6;
+    let mut over_pool_alignment = original.clone();
+    over_pool_alignment.byte_literals[0].alignment = 32;
+    for row in [
+        duplicate,
+        missing,
+        outside,
+        literal,
+        zero_alignment,
+        non_power_alignment,
+        over_pool_alignment,
+    ] {
         assert!(NativePublicationFacts::seal(vec![row], Default::default()).is_err());
     }
     assert!(

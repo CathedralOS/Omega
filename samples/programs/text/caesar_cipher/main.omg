@@ -30,7 +30,7 @@ data Main { }
 machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("caesar_cipher: shift each byte of HELLO by 3 -- expecting KHOOR");
     let text: [u8; 5] in Utf8 = "HELLO" as +Utf8;
-    let mutable output: [u8; 5] = ".....";
+    mutable output: [u8; 5] = ".....";
 
     transition {
         _ -> blocks? step(@text, @mutable output, 0)
@@ -79,7 +79,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine ok() terminates? blocks? {
         |console|::Console::write_line("PASS: ciphertext starts with 'K' -- shift applied correctly (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
@@ -87,7 +87,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine wrong() terminates? blocks? {
         |console|::Console::write_line("FAIL: out[0] != 'K' -- byte shift wrong (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(1);
     }
@@ -95,6 +95,6 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

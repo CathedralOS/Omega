@@ -404,7 +404,7 @@ fn collect_structural_roots(
     }
 
     // Dominating owned local homes established once in an entry block with no
-    // backedges (e.g., `let tbl: [u8; 128] = "..."` or `let mutable st: S = ...`).
+    // backedges (e.g., `let tbl: [u8; 128] = "..."` or `mutable st: S = ...`).
     if cfg.predecessors[cfg.entry_idx].is_empty() {
         let entry_block = &function.blocks[cfg.entry_idx];
         for instr in &entry_block.instructions {

@@ -162,24 +162,33 @@ fn literal_octets<'a>(
         .publication()
         .function(row.machine)
         .ok_or(Error::Mismatch("current function has no publication facts"))?;
+    let quoted = quoted_literal(current, literal.operation, literal.place)?;
     Ok((
-        Cow::Borrowed(quoted_octets(current, literal.operation, literal.place)?),
-        1,
+        Cow::Borrowed(quoted.bytes.as_ref()),
+        usize::from(quoted.alignment),
     ))
 }
 
+fn quoted_literal(
+    current: &target_vocabulary::NativeFunctionPublication,
+    operation: semantic_vocabulary::OperationId,
+    place: semantic_vocabulary::PlaceId,
+) -> Result<&target_vocabulary::NativeByteLiteral, Error> {
+    current
+        .byte_literal(operation)
+        .filter(|quoted| quoted.place == place)
+        .ok_or(Error::Mismatch(
+            "byte-literal address names no unique retained literal",
+        ))
+}
+
+#[cfg(test)]
 fn quoted_octets(
     current: &target_vocabulary::NativeFunctionPublication,
     operation: semantic_vocabulary::OperationId,
     place: semantic_vocabulary::PlaceId,
 ) -> Result<&[u8], Error> {
-    let quoted = current
-        .byte_literal(operation)
-        .filter(|quoted| quoted.place == place)
-        .ok_or(Error::Mismatch(
-            "byte-literal address names no unique retained literal",
-        ))?;
-    Ok(quoted.bytes.as_ref())
+    Ok(quoted_literal(current, operation, place)?.bytes.as_ref())
 }
 
 #[cfg(test)]
@@ -204,6 +213,7 @@ mod tests {
                 byte_literals: vec![NativeByteLiteral {
                     operation,
                     place,
+                    alignment: 1,
                     bytes: std::sync::Arc::from(b"exact\0octets".as_slice()),
                 }],
             }],
@@ -261,5 +271,58 @@ mod tests {
         assert_eq!((21 + offsets[1]) % 4, 0);
         assert_eq!(&pool[7..11], roster);
         assert!(pack_octets(&[(roster.as_slice(), 32)], 0).is_err());
+    }
+
+    #[test]
+    fn quoted_literal_carries_retained_alignment_into_pool_packing() {
+        use machine_code::SemanticCodeSite;
+        use semantic_vocabulary::{MachineId, OperationId, PlaceId};
+        use target_vocabulary::{
+            NativeByteLiteral, NativeFunctionPublication, NativePublicationFacts,
+        };
+        let op1 = OperationId::new(1).unwrap();
+        let op2 = OperationId::new(2).unwrap();
+        let place1 = PlaceId::new(1).unwrap();
+        let place2 = PlaceId::new(2).unwrap();
+        let facts = NativePublicationFacts::seal(
+            vec![NativeFunctionPublication {
+                call_targets: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                operation_count: 2,
+                sites: vec![
+                    (SemanticCodeSite::Operation(op1), 0),
+                    (SemanticCodeSite::Operation(op2), 1),
+                ],
+                byte_literals: vec![
+                    NativeByteLiteral {
+                        operation: op1,
+                        place: place1,
+                        alignment: 1,
+                        bytes: std::sync::Arc::from(b"tag".as_slice()),
+                    },
+                    NativeByteLiteral {
+                        operation: op2,
+                        place: place2,
+                        alignment: 8,
+                        bytes: std::sync::Arc::from(42_u64.to_le_bytes().as_slice()),
+                    },
+                ],
+            }],
+            Default::default(),
+        )
+        .unwrap();
+        let function = &facts.functions()[0];
+        let l1 = super::quoted_literal(function, op1, place1).unwrap();
+        let l2 = super::quoted_literal(function, op2, place2).unwrap();
+        let (pool, offsets) = pack_octets(
+            &[
+                (l1.bytes.as_ref(), usize::from(l1.alignment)),
+                (l2.bytes.as_ref(), usize::from(l2.alignment)),
+            ],
+            16,
+        )
+        .unwrap();
+        assert_eq!(offsets, [0, 8]);
+        assert_eq!(&pool[8..16], &42_u64.to_le_bytes());
     }
 }

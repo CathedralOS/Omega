@@ -8,7 +8,7 @@ use calling.omg as abi;
 // https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention
 public WindowsX86_64CCalling satisfies |abi|::CallingPolicy {
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
-        let mutable plan: |abi|::BoundaryEntryPlan = windows_x64_call_entry();
+        mutable plan: |abi|::BoundaryEntryPlan = windows_x64_call_entry();
         plan.state.permitted_transitive_use.instruction_pointer = true;
         plan.state.permitted_transitive_use.stack_pointer = true;
         plan.state.permitted_transitive_use.control_state = true;
@@ -150,7 +150,7 @@ machine windows_x64_c_signature(signature: @|abi|::BoundarySignature,
     {
         plan.call.parameter_count = signature.parameter_count;
         plan.call.callback_materialization_count = 0;
-        let mutable st: WinX64PlacementState = WinX64PlacementState {
+        mutable st: WinX64PlacementState = WinX64PlacementState {
             ok: true, slot: 0, copy_offset: 32
         };
         win_x64_place_result(signature, plan, @mutable st);
@@ -321,7 +321,7 @@ terminates by remaining
         ordinal: u64, c: WinX64Classified, remaining: u64)
     requires signature.parameter_count <= 32, ordinal < 32, remaining > 0
     {
-        let mutable place: |abi|::ValuePlacement;
+        mutable place: |abi|::ValuePlacement;
         place.shape = win_x64_to_abi_shape(c);
         place.location_count = 0;
         plan.call.parameters[ordinal] = place;
@@ -356,7 +356,7 @@ terminates by remaining
         ordinal: u64, c: WinX64Classified, remaining: u64)
     requires signature.parameter_count <= 32, ordinal < 32, st.slot < 33, remaining > 0
     {
-        let mutable place: |abi|::ValuePlacement;
+        mutable place: |abi|::ValuePlacement;
         place.shape = win_x64_to_abi_shape(c);
         place.location_count = 1;
         place.locations[0] = |abi|::ValueLocation::Indirect {
@@ -376,7 +376,7 @@ terminates by remaining
         ordinal: u64, c: WinX64Classified, remaining: u64)
     requires signature.parameter_count <= 32, ordinal < 32, st.slot < 4, remaining > 0
     {
-        let mutable place: |abi|::ValuePlacement;
+        mutable place: |abi|::ValuePlacement;
         place.shape = win_x64_to_abi_shape(c);
         place.location_count = 1;
         place.locations[0] = |abi|::ValueLocation::Register {
@@ -394,7 +394,7 @@ terminates by remaining
         ordinal: u64, c: WinX64Classified, remaining: u64)
     requires signature.parameter_count <= 32, ordinal < 32, st.slot >= 4, st.slot < 33, remaining > 0
     {
-        let mutable place: |abi|::ValuePlacement;
+        mutable place: |abi|::ValuePlacement;
         place.shape = win_x64_to_abi_shape(c);
         place.location_count = 1;
         place.locations[0] = |abi|::ValueLocation::Stack {
@@ -510,7 +510,7 @@ machine win_x64_rewrite_indirect_copy(loc: @|abi|::ValueLocation, copy_offset: u
 // Stack arguments, narrow register scalars and callbacks require a richer policy.
 WindowsX64ScalarCalling satisfies |abi|::CallingPolicy {
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
-        let mutable plan: |abi|::BoundaryEntryPlan = windows_x64_call_entry();
+        mutable plan: |abi|::BoundaryEntryPlan = windows_x64_call_entry();
         let accepted: bool = windows_x64_scalar_signature(@signature, @mutable plan);
         transition accepted {
             true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
@@ -627,7 +627,7 @@ requires ordinal < 4 {
 }
 
 machine windows_x64_call_entry() -> |abi|::BoundaryEntryPlan {
-    let mutable plan: |abi|::BoundaryEntryPlan;
+    mutable plan: |abi|::BoundaryEntryPlan;
     plan.call.stack_alignment = 16;
     plan.call.shadow_bytes = 32;
     plan.call.entry_control = |abi|::EntryControl::CallReturn;
@@ -655,7 +655,7 @@ machine windows_x64_call_entry() -> |abi|::BoundaryEntryPlan {
 }
 
 machine windows_x64_register_place(bytes: u64, register: |abi|::MachineRegister) -> |abi|::ValuePlacement {
-    let mutable place: |abi|::ValuePlacement;
+    mutable place: |abi|::ValuePlacement;
     place.shape = |abi|::AbiValueShape { class: |abi|::AbiValueClass::Integer, byte_size: bytes, alignment: bytes };
     place.location_count = 1;
     place.locations[0] = |abi|::ValueLocation::Register {

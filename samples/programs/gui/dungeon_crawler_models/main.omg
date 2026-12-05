@@ -98,6 +98,6 @@ machine run_model(smoke: @mutable Smoke) reaches |process_exit|::ProcessExit + |
 }
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-    let mutable entry_storage: Smoke;
+    mutable entry_storage: Smoke;
     run_model(@mutable entry_storage);
 }

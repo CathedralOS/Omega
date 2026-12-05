@@ -33,7 +33,7 @@ suspends?
 blocks?
 {{
     builder.tests.disabled = true;
-    let mutable kit_request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: \"dep\" }});
+    mutable kit_request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: \"dep\" }});
     |dependency|::with_alias(@mutable kit_request, \"kit\");
     let kit_registered: DependencyRegistration = register(builder, kit_request);
 {before}
@@ -212,7 +212,7 @@ fn preparation_keeps_the_registration_and_its_live_shared_loan() {
 fn a_mutable_loan_still_names_the_original_local_after_a_wait() {
     let (compiled, stderr) = check(
         "mutable-local",
-        "    let mutable amount: i32 = 3;
+        "    mutable amount: i32 = 3;
     let loan: @mutable i32 = @mutable amount;",
         "    $loan = 7;
     transition amount == 7 {
@@ -256,7 +256,7 @@ fn a_prepared_call_and_an_earlier_borrow_are_visible_together() {
     for command in ["run", "build"] {
         let (ran, report) = check_with_dependency_build(
             "live-loan-and-package",
-            r#"    let mutable amount: i32 = initial_amount(builder);
+            r#"    mutable amount: i32 = initial_amount(builder);
     amount = 7;
     let held: @i32 = @amount;"#,
             r#"    let seven: i32 = |amounts|::value();
@@ -277,7 +277,7 @@ fn a_prepared_call_and_an_earlier_borrow_are_visible_together() {
 fn a_write_through_the_loan_invalidates_the_value_proved_before_preparation() {
     let (compiled, report) = check(
         "overwritten-frame-fact",
-        "    let mutable amount: i32 = 7;\n    let held: @mutable i32 = @mutable amount;",
+        "    mutable amount: i32 = 7;\n    let held: @mutable i32 = @mutable amount;",
         r#"    let seven: i32 = |amounts|::value();
     $held = 8;
     needs_seven(amount);
@@ -346,7 +346,7 @@ fn build_helpers_are_checked_at_the_call_site_in_both_file_layouts() {
 use {{omega}}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends? {{
     announce(builder);
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
     let expected: i32 = 7;
@@ -476,7 +476,7 @@ use {{omega}}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends? {{
     builder.product = BuildProduct::Application {{ name: "staged" }};
     builder.tests.disabled = true;
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
 {before}
@@ -509,7 +509,7 @@ machine choose_amount(flag: bool) -> i32 ensures result >= 7 && result <= 9 {{
 fn a_write_after_the_wait_conflicts_with_a_shared_loan_of_its_destination() {
     let (compiled, report) = check(
         "live-loan-conflict-in-extended-scope",
-        "    let mutable amount: i32 = 3;\n    let held: @i32 = @amount;",
+        "    mutable amount: i32 = 3;\n    let held: @i32 = @amount;",
         r#"    amount = |amounts|::value();
     transition $held == 3 { true -> carried(builder), _ -> wrong(builder) }"#,
         7,
@@ -525,7 +525,7 @@ fn a_write_after_the_wait_conflicts_with_a_shared_loan_of_its_destination() {
 fn a_live_loan_also_prevents_writes_before_preparation() {
     let (compiled, report) = check(
         "live-loan-conflict-in-prefix",
-        "    let mutable amount: i32 = 3;\n    let held: @i32 = @amount;\n    amount = 7;",
+        "    mutable amount: i32 = 3;\n    let held: @i32 = @amount;\n    amount = 7;",
         r#"    let seven: i32 = |amounts|::value();
     transition $held == seven { true -> carried(builder), _ -> wrong(builder) }"#,
         7,
@@ -543,7 +543,7 @@ fn a_resumed_mutable_loan_updates_its_own_home() {
         let (ran, report) = check_with_dependency_build(
             "two-live-homes",
             r#"    let other: i32 = 3;
-    let mutable amount: i32 = 1;
+    mutable amount: i32 = 1;
     let held: @mutable i32 = @mutable amount;"#,
             r#"    let seven: i32 = |amounts|::value();
     $held = seven;
@@ -565,7 +565,7 @@ fn registration_and_a_mutable_local_survive_the_same_preparation() {
     for command in ["run", "build"] {
         let (ran, report) = check_with_dependency_build(
             "registration-and-mutable-local",
-            "    let mutable amount: i32 = 3;\n    let held: @mutable i32 = @mutable amount;",
+            "    mutable amount: i32 = 3;\n    let held: @mutable i32 = @mutable amount;",
             &after_wait,
             7,
             "",
@@ -580,7 +580,7 @@ fn a_local_helper_can_run_before_the_build_releases_its_live_borrow() {
     for command in ["run", "build"] {
         let (ran, report) = check_with_dependency_build(
             "call-with-live-borrow",
-            "    let mutable amount: i32 = 3;\n    let held: @mutable i32 = @mutable amount;",
+            "    mutable amount: i32 = 3;\n    let held: @mutable i32 = @mutable amount;",
             "    let seven: i32 = |amounts|::value();\n    $held = seven;\n    suspends? Build::prepare_dependency(builder, kit_registered);\n    transition amount == 7 {\n        true -> carried(builder),\n        _ -> wrong(builder)\n    }",
             7,
             "",
@@ -599,7 +599,7 @@ machine middle(bytes: @[u8]) -> u8 requires bytes.length == 3 { bytes[1] }
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "staged_byte_read" };
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
     let byte: u8 = middle("kit");
@@ -701,7 +701,7 @@ use counts.omg as counts;
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "ready_subject" };
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
     SUBJECT {
@@ -799,7 +799,7 @@ use support/helpers.omg as support;
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "prepared_type" };
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "vendor" });
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "vendor" });
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
     suspends? Build::prepare_dependency(builder, registered);
@@ -917,7 +917,7 @@ use counts.omg as counts;
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "staged_proofs" };
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
     let start: i32 = pick(builder.tests.disabled);
@@ -973,7 +973,7 @@ const CHOSEN: bool = FLAG;
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "conditional" };
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
     builder.tests.disabled = CHOSEN;
@@ -1045,14 +1045,14 @@ machine build(builder: @mutable BuildPlan) suspends? {
 fn an_open_reader_and_writer_keep_their_cursor_and_staged_bytes_across_preparation() {
     let before = r#"    let opened: |fs|::OpenResult = blocks? |fs|::open("support/support.omg");
     let reader: |fs|::File = extract_file(opened);
-    let mutable first: [u8; 1] = [0u8];
+    mutable first: [u8; 1] = [0u8];
     let first_read: |fs|::IoResult = blocks? |fs|::read(reader, @mutable first[..], 1u64);
     let saw_first: bool = read_is_one(first_read) && first[0] == 112u8;
     let promised: RequiredOutput = Build::require_artifact(builder, "joined.txt");
     let output: BuildPath = Build::output_path(builder, "joined.txt");
     _ = blocks? |fs|::write_all("joined.txt", "machine joined() -> i32 { 7i32 }");"#;
     let after = r#"    let selected: i32 = |amounts|::value();
-    let mutable second: [u8; 1] = [0u8];
+    mutable second: [u8; 1] = [0u8];
     let second_read: |fs|::IoResult = blocks? |fs|::read(reader, @mutable second[..], 1u64);
     _ = blocks? |fs|::close(reader);
     let ready: bool = selected == 7 && saw_first && read_is_one(second_read) && second[0] == 117u8;
@@ -1189,7 +1189,7 @@ fn copies_of_an_issued_registration_still_name_the_same_request_after_a_wait() {
 fn a_local_call_after_a_wait_does_not_end_a_live_shared_borrow() {
     let (ran, report) = check(
         "conflict-after-mounted-call",
-        "    let mutable amount: i32 = 3;\n    let held: @i32 = @amount;",
+        "    mutable amount: i32 = 3;\n    let held: @i32 = @amount;",
         "    let seven: i32 = |amounts|::value();\n    amount = seven;\n    builder.tests.disabled = $held == 7;",
         7,
     );
@@ -1213,7 +1213,7 @@ data DependencyRegistration [copy] {{ mark: u32; }}
 use {{omega}}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends? {{
     builder.product = BuildProduct::Application {{ name: "staged" }};
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
     |dependency|::with_alias(@mutable request, "kit");
     let shadow: DependencyRegistration = DependencyRegistration {{ mark: 7u32 }};
     let real: |issued|::IssuedRegistration = Build::dependency(builder, request);
@@ -1242,7 +1242,7 @@ machine build(builder: @mutable BuildPlan) suspends? {{
 #[test]
 fn resumption_cannot_turn_a_guest_value_into_an_issued_registration() {
     let fake = "    let fake: DependencyRegistration = DependencyRegistration {};\n    let held: @DependencyRegistration = @fake;";
-    let replaced = "    let mutable slot: DependencyRegistration = kit_registered;\n    slot = DependencyRegistration {};\n    let held: @DependencyRegistration = @slot;";
+    let replaced = "    mutable slot: DependencyRegistration = kit_registered;\n    slot = DependencyRegistration {};\n    let held: @DependencyRegistration = @slot;";
     let mounted = "    builder.tests.disabled = |amounts|::value() == 7;\n";
     for (name, before, use_dependency) in [
         ("forged-registration", fake, ""),
@@ -1267,7 +1267,7 @@ fn resumption_cannot_turn_a_guest_value_into_an_issued_registration() {
 fn a_write_conflicting_with_a_loan_that_crosses_a_wait_is_refused() {
     let (compiled, stderr) = check(
         "conflicting-write",
-        "    let mutable amount: i32 = 3;
+        "    mutable amount: i32 = 3;
     let loan: @i32 = @amount;",
         "    amount = 7;
     transition $loan == 3 {
@@ -1337,7 +1337,7 @@ fn a_build_can_call_its_local_helper_before_and_after_a_product_wait() {
 fn a_product_dependency_is_not_selectable_from_the_build() {
     let (compiled, stderr) = check(
         "product-dependency",
-        "    let mutable lib_request: DependencyDescription = |dependency|::from_source(Source::Path { location: \"dep\" });
+        "    mutable lib_request: DependencyDescription = |dependency|::from_source(Source::Path { location: \"dep\" });
     |dependency|::with_alias(@mutable lib_request, \"lib\");
     let lib_registered: DependencyRegistration = Build::dependency(builder, lib_request);",
         &after("|lib|::v"),
@@ -1508,7 +1508,7 @@ use {omega}/language/core/reflect/reflect.omg as describe;
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) crashes? Trap {
     builder.product = BuildProduct::Package { name: "query" };
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
     _ = Build::dependency(builder, request);
     let field: |describe|::FieldInfo = |describe|::field(|api|::Number::value);
@@ -1569,7 +1569,7 @@ use {kit}/main.omg as chosen;
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "fixed_imports" };
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
     suspends? Build::prepare_dependency(builder, registered);
@@ -1764,7 +1764,7 @@ public machine dep_used() -> u32 { 7u32 }
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "consumer" };
-    let mutable req: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+    mutable req: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable req, "dep");
     let _: DependencyRegistration = Build::dependency(builder, req);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);

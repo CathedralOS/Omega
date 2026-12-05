@@ -2,7 +2,7 @@
 // Place: local.
 // Expected rejection: the empty descriptor does not satisfy the read's live bound.
 machine main() crashes? Trap {
-    let mutable backing: [u8; 1] = [19];
+    mutable backing: [u8; 1] = [19];
     let windows: [@mutable [u8]; 1] = [@mutable backing[0..0]];
     let selected: [@mutable [u8]; 1] = windows;
     let length: u64 = selected[0].length;

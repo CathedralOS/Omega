@@ -1,7 +1,7 @@
 use {kernel}/term.omg;
 
 machine main() -> u8 terminates? {
-    let mutable arena: |term|::TermArena;
+    mutable arena: |term|::TermArena;
     let zero: u32 = |term|::term_insert_node(@mutable arena, 0, 0, 0, 0, 0, 0, 0);
     let tag_only: u32 = |term|::term_insert_node(@mutable arena, 1, 0, 0, 0, 0, 0, 0);
     let all_low_bits: u32 = |term|::term_insert_node(@mutable arena, 255, 16383, 16383, 16383, 16383, 0, 0);

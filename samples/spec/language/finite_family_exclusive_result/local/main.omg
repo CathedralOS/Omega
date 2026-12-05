@@ -62,6 +62,6 @@ machine check<'counter>(drops: @'counter mutable [u64; 1]) crashes? Trap {
 }
 
 machine main() crashes? Trap {
-    let mutable counter: [u64; 1] = [0];
+    mutable counter: [u64; 1] = [0];
     check(@mutable counter);
 }

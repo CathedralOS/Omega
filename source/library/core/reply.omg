@@ -23,7 +23,7 @@ public domain<Role, Reply> Publication::Issued<Role, Reply> access ReplyIssuance
 public ReplyIssuance satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
             @schema, |layout|::Issuance::Only {
                 routes: [|reflect|::callable(new_reply_pair), |reflect|::callable(new_lease_pair)]
             }

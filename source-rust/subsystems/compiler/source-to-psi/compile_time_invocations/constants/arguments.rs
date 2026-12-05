@@ -322,6 +322,60 @@ fn callable_parameters(
     None
 }
 
+/// A copied array length may become a closed calculation when its record is
+/// specialized. Bare integer operations use their operands' declared type,
+/// including when the evaluator must reject overflow. Wholly anonymous
+/// calculations receive the count's `u64` destination.
+fn array_extent_carrier(
+    program: &TypedTrees,
+    expression: ExpressionHandle,
+) -> Option<TypeReferenceHandle> {
+    use crate::source_state::const_integer::Operators;
+    use crate::source_state::expression::ExpressionNode;
+    use typed_trees::{SubtreeEdges, SubtreeVisit};
+
+    let carrier = program
+        .expression_table
+        .constructed_value_type_reference(expression);
+    if program.contains_type_reference(carrier) {
+        return Some(carrier);
+    }
+
+    let mut landing = None;
+    let unsupported = program.subtree_any(expression, SubtreeEdges::VALUES, |_, node| match node {
+        ExpressionNode::Binary(binary) if Operators::WithQuotients.accepts(binary) => {
+            SubtreeVisit::Descend
+        }
+        ExpressionNode::Integer(literal) => {
+            if let Some(stated) = literal.landing() {
+                if landing.is_some_and(|previous| previous != stated) {
+                    return SubtreeVisit::Found;
+                }
+                landing = Some(stated);
+            }
+            SubtreeVisit::Prune
+        }
+        _ => SubtreeVisit::Found,
+    });
+    if unsupported {
+        return None;
+    }
+    let types = &program.type_reference_table;
+    match landing {
+        Some(landing) => {
+            let atom = crate::source_state::types::builtin_type_atom(landing.landed_type);
+            let symbol = program.symbols.builtin_atom_symbol(atom)?;
+            types.find_arithmetic_result_type_reference(symbol, landing.domain)
+        }
+        None => {
+            let count = program
+                .symbols
+                .builtin_atom_symbol(symbols::BuiltinTypeAtom::U64)?;
+            types.find_named_type_reference(count)
+        }
+    }
+}
+
 /// Collects closed non-literal const argument expressions (plus bare literals
 /// for domain-qualified or predicate-bearing parameters) whose resolved type
 /// is eligible for checked evaluation.
@@ -622,10 +676,8 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
         if generic_arguments
             .binary_search_by_key(&coordinate(argument), |&argument| coordinate(argument))
             .is_err()
+            && let Some(carrier) = array_extent_carrier(program, expression)
         {
-            let carrier = program
-                .expression_table
-                .constructed_value_type_reference(expression);
             pending_argument(program, &mut found, argument, carrier, None, &[]);
         }
     }

@@ -17,7 +17,7 @@ OtherPolicy satisfies |layout|::FixedLayout<|macos_arm64_filesystem_abi|::Darwin
     }
 }
 machine receive() -> |macos_arm64_filesystem_abi|::DarwinStat reaches StatExchange {
-    let mutable record: |macos_arm64_filesystem_abi|::DarwinStat;
+    mutable record: |macos_arm64_filesystem_abi|::DarwinStat;
     record.dev = 0i32;
     record.mode = 0u16;
     record.nlink = 0u16;

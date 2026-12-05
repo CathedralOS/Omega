@@ -1261,7 +1261,7 @@ public const IO_CONSOLE_WRITE_LINE: u64 = 7; // Console::write_line(slice: @[u8]
 
 public data Place [copy] {
     kind: u8;            // PLACE_* constant; 0 = None (ZII).
-    mutable_flag: u8;    // 1 = mutable (`let mutable` or `@mutable`), 0 = immutable.
+    mutable_flag: u8;    // 1 = mutable (`mutable` or `@mutable`), 0 = immutable.
     copy_kind: u8;       // COPY_AFFINE(0), COPY_COPY(1), COPY_LINEAR(2).
     lifetime_origin: u8; // For PLACE_PARAM borrows: 1..=param_count; for locals: 0.
     type_id: u16;        // TY_* scalar/array/borrow/slice type or TY_DATA_BASE + decl_id.

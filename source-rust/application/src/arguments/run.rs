@@ -7,7 +7,6 @@ pub(crate) struct RunArguments {
     pub(crate) guest_arguments: Vec<String>,
     pub(crate) build_inputs: Option<package_compilation::BuildSourceCaptureRequest>,
     pub(crate) psi_work_budget: Option<std::num::NonZeroU64>,
-    pub(crate) private_entry_ram: Vec<psi_entry_memory::PrivateEntryRamInitialization>,
     pub(crate) keep: bool,
     pub(crate) target_name: Option<String>,
     pub(crate) inputs: Option<std::path::PathBuf>, // Directory of *.stdin cases run against one compilation.
@@ -20,7 +19,7 @@ pub(crate) struct RunArguments {
 
 macro_rules! run_help {
     (synopsis) => {
-        "omega run [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <ms>]]... [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--entry-ram <position>=<hex-bytes>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [-- <guest-arg>...]"
+        "omega run [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <ms>]]... [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [-- <guest-arg>...]"
     };
     (host_packages) => {
         "For saved Psi, OMEGA_HOST_PACKAGE_LOCK selects an absolute path to the host's reviewed omega.lock. Set OMEGA_HOST_PACKAGE_LOCK_BLAKE3 to its approved BLAKE3 digest."
@@ -50,7 +49,6 @@ pub(super) fn parse_arguments(
     let mut run_programs = super::build_grants::ProgramGrantArguments::default();
     let mut guest_arguments = Vec::new();
     let mut psi_work_budget = None;
-    let mut private_entry_ram = Vec::new();
     let mut help = false;
     let mut keep = false;
     let mut target_name = None;
@@ -99,48 +97,6 @@ pub(super) fn parse_arguments(
                         .parse::<std::num::NonZeroU64>()
                         .map_err(|_| "--psi-work-budget requires a positive u64".into())
                 })?
-            }
-            Some("--entry-ram") => {
-                let value = arguments
-                    .next_value()
-                    .ok_or("--entry-ram requires POSITION=HEX_BYTES")?
-                    .into_string()
-                    .map_err(|_| "--entry-ram requires UTF-8 POSITION=HEX_BYTES")?;
-                let (position, encoded) = value
-                    .split_once('=')
-                    .ok_or("--entry-ram requires POSITION=HEX_BYTES")?;
-                let position_text = position;
-                let position = position.parse::<u32>().map_err(
-                    |_| "--entry-ram position must be an unsigned source parameter position",
-                )?;
-                if position.to_string() != position_text {
-                    return Err("--entry-ram position must be an unsigned decimal integer".into());
-                }
-                if encoded.is_empty() || encoded.len() % 2 != 0 || encoded.len() > 131072 {
-                    return Err(
-                        "--entry-ram requires nonempty complete bytes, bounded to 64 KiB".into(),
-                    );
-                }
-                let contents = encoded
-                    .as_bytes()
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|pair| {
-                        let digit = |byte: u8| match byte {
-                            b'0'..=b'9' => Some(byte - b'0'),
-                            b'a'..=b'f' => Some(byte - b'a' + 10),
-                            _ => None,
-                        };
-                        Ok(
-                            digit(pair[0]).ok_or("--entry-ram hex value must be lowercase")? * 16
-                                + digit(pair[1])
-                                    .ok_or("--entry-ram hex value must be lowercase")?,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
-                private_entry_ram
-                    .push(psi_entry_memory::PrivateEntryRamInitialization { position, contents });
             }
             Some("--max-psi-input-bytes") => super::parse_byte_limit(
                 arguments,
@@ -226,7 +182,6 @@ pub(super) fn parse_arguments(
         run_directories,
         run_programs,
         guest_arguments,
-        private_entry_ram,
         psi_work_budget,
         keep,
         target_name,

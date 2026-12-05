@@ -12,7 +12,7 @@ const MOVED: &str = "owned storage is used after its value was transferred or co
 #[test]
 fn writing_through_a_reference_after_handing_it_off_is_a_use_after_move() {
     let source = r"machine main() crashes? Trap {
-    let mutable backing: i64 = 17;
+    mutable backing: i64 = 17;
     let original: @mutable i64 = @mutable backing;
     let child: @mutable i64 = original;
     $child = 41;

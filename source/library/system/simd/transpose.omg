@@ -3,14 +3,14 @@ use simd/simd.omg as simd;
 // The transpose reads four lanes per row. The upper four lanes of each
 // output repeat its lower four lanes.
 public machine transpose4x4(input: @|simd|::Rows4x4) -> |simd|::Rows4x4 {
-    let mutable ab: [i16; 8];
-    let mutable cd: [i16; 8];
-    let mutable low: [i16; 8];
-    let mutable high: [i16; 8];
-    let mutable r0: [i16; 8];
-    let mutable r1: [i16; 8];
-    let mutable r2: [i16; 8];
-    let mutable r3: [i16; 8];
+    mutable ab: [i16; 8];
+    mutable cd: [i16; 8];
+    mutable low: [i16; 8];
+    mutable high: [i16; 8];
+    mutable r0: [i16; 8];
+    mutable r1: [i16; 8];
+    mutable r2: [i16; 8];
+    mutable r3: [i16; 8];
     asm {
         vpunpcklwd ab, input.row0.values, input.row1.values;
         vpunpcklwd cd, input.row2.values, input.row3.values;
@@ -28,18 +28,18 @@ public machine transpose4x4(input: @|simd|::Rows4x4) -> |simd|::Rows4x4 {
 }
 
 public machine transpose4x4_pair(input: @|simd|::Rows4x4) -> |simd|::Rows4x4 {
-    let mutable a01: [i16; 8];
-    let mutable a23: [i16; 8];
-    let mutable b01: [i16; 8];
-    let mutable b23: [i16; 8];
-    let mutable ac01: [i16; 8];
-    let mutable ac23: [i16; 8];
-    let mutable bc01: [i16; 8];
-    let mutable bc23: [i16; 8];
-    let mutable c0: [i16; 8];
-    let mutable c1: [i16; 8];
-    let mutable c2: [i16; 8];
-    let mutable c3: [i16; 8];
+    mutable a01: [i16; 8];
+    mutable a23: [i16; 8];
+    mutable b01: [i16; 8];
+    mutable b23: [i16; 8];
+    mutable ac01: [i16; 8];
+    mutable ac23: [i16; 8];
+    mutable bc01: [i16; 8];
+    mutable bc23: [i16; 8];
+    mutable c0: [i16; 8];
+    mutable c1: [i16; 8];
+    mutable c2: [i16; 8];
+    mutable c3: [i16; 8];
     asm {
         vpunpcklwd a01, input.row0.values, input.row1.values;
         vpunpcklwd a23, input.row2.values, input.row3.values;

@@ -27,11 +27,11 @@ machine read_socket(state: @mutable Socket, output: @mutable [u8]) -> u64
 }
 
 machine main() crashes? Trap {
-    let mutable file: File = File { byte: 17u8 };
-    let mutable readers: [Reader; 1] = [
+    mutable file: File = File { byte: 17u8 };
+    mutable readers: [Reader; 1] = [
         Reader { state: @mutable file, read: read_file }
     ];
-    let mutable bytes: [u8; 2] = [0u8, 0u8];
+    mutable bytes: [u8; 2] = [0u8, 0u8];
     let first: u64 = read_one(@mutable readers[0], @mutable bytes[..]);
     transition first == 2u64 {
         true -> done(), false -> wrong()

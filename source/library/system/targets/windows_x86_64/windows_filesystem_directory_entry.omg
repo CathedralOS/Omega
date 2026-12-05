@@ -44,7 +44,7 @@ machine windows_directory_select(handle: i64 in |private_handle|::WindowsPrivate
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
 blocks? terminates?
 reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-    let mutable output: |directory_io|::WindowsNativeDirectoryEntryInfo;
+    mutable output: |directory_io|::WindowsNativeDirectoryEntryInfo;
     transition { _ -> blocks? next(handle, ordinal, @mutable output, 0) }
     machine next(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, ordinal: u64,
         output: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, position: u64) -> |win_fs|::WindowsDirectoryEntryResult
@@ -78,7 +78,7 @@ machine windows_directory_next_entry(handle: i64 in |private_handle|::WindowsPri
     output: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, restart: u8) -> |directory|::WindowsDirectoryStep
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && restart <= 1
 reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks? {
-    let mutable completion: |win_io|::WindowsFilesystemIoStatus;
+    mutable completion: |win_io|::WindowsFilesystemIoStatus;
     let status: i32 = blocks? |directory_io|::WindowsFilesystemDirectoryIo::next_entry(handle, 0, 0, 0, @mutable completion, output, 8256, 1, 1, 0, restart);
     transition status == 0 {
         true -> (windows_directory_decode_entry(output, completion.information)),
@@ -128,7 +128,7 @@ machine windows_directory_encode_entry(source: @|directory_io|::WindowsNativeDir
     }
     machine encode(source: @|directory_io|::WindowsNativeDirectoryEntryInfo, characters: u64) -> |win_fs|::WindowsDirectoryEntryResult
     requires characters > 0 && characters <= 255 {
-        let mutable encoded: [u8; 765];
+        mutable encoded: [u8; 765];
         let native_count: i32 = |numeric|::narrow_u64_to_i32_exact(characters);
         let written: i32 = |path_io|::WindowsFilesystemUtf8Io::utf8::<4096, 765>(65001, 128, @source.characters,
             native_count, @mutable encoded, 765, 0, 0);
@@ -149,7 +149,7 @@ machine windows_directory_encode_entry(source: @|directory_io|::WindowsNativeDir
 
 machine windows_directory_copy_entry(source: @[u8; 765], count: u64, attributes: u32) -> |win_fs|::WindowsDirectoryEntryResult
 requires count <= 765 {
-    let mutable selected: |win_fs|::WindowsDirectoryEntry;
+    mutable selected: |win_fs|::WindowsDirectoryEntry;
     selected.name_len = count;
     selected.attributes = attributes;
     windows_directory_copy_name(source, count, @mutable selected.name);

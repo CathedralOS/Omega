@@ -91,7 +91,7 @@ terminates by items -> Slice::Length
 machine main() crashes? Trap {
     let a: Binding<3u64> = Binding { code: 7u64 };
     let b: Binding<3u64> = Binding { code: 11u64 };
-    let mutable items: [Binding<3u64>; 2] = [a, b];
+    mutable items: [Binding<3u64>; 2] = [a, b];
     walk::<3u64>(@mutable items[..], 2u64);
     match items[0u64].code == 9u64 && items[1u64].code == 13u64 {
         true -> {},
@@ -141,7 +141,7 @@ machine main() crashes? Trap {
     let a: Binding<3u64> = Binding { code: 7u64 };
     let b: Binding<3u64> = Binding { code: 11u64 };
     let items: [Binding<3u64>; 2] = [a, b];
-    let mutable dst: Boxed<3u64> = Boxed { items: [0u64, 0u64, 0u64] };
+    mutable dst: Boxed<3u64> = Boxed { items: [0u64, 0u64, 0u64] };
     walk::<3u64>(@items[..], @mutable dst);
     match dst.items[0u64] == 18u64 {
         true -> {},

@@ -14,7 +14,7 @@ def product_byte_slice():
     # The driver uses the production declaration in its own file so its private
     # byte_slice entry keeps the same visibility as in the complete module.
     driver = (b"use input.omg as input_packet; machine main()->u8{"
-              b"let mutable input:|input_packet|::ConstructionInput;"
+              b"mutable input:|input_packet|::ConstructionInput;"
               b"input.buffer_length=3;input.bytes[1]=42;"
               b"match first(byte_slice(@input,1,3))==42 && first(byte_slice(@input,3,4))==0"
               b"{true->42,_->7}}" + first.encode() + byte_slice)

@@ -40,7 +40,7 @@ public machine extract(terrain: @|model|::Terrain, graph: @mutable |model|::Cont
         transition start < 5 { true -> classify(terrain, graph, cell_index, start, top, right, bottom, left), false -> failed(graph) }
     }
     machine classify(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, start: u64, top: u64, right: u64, bottom: u64, left: u64) terminates? requires start < 5 && cell_index < 4 {
-        let mutable mask: u64 = 0;
+        mutable mask: u64 = 0;
         transition { _ -> corner_a(terrain, graph, cell_index, start, top, right, bottom, left, mask) }
     }
     machine corner_a(terrain: @|model|::Terrain, graph: @mutable |model|::Contours, cell_index: u64, start: u64, top: u64, right: u64, bottom: u64, left: u64, mask: u64) terminates? requires start < 5 && mask < 1 && cell_index < 4 {

@@ -287,12 +287,12 @@ public machine compile_program_to_elf64(
 }
 
 public machine lifecycle_example() -> bool terminates? {
-    let mutable ts: |lex|::TokenStream;
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
-    let mutable out: |emit|::OutputBuffer;
-    let mutable img: Elf64Image;
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |arena|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |chk|::CheckState;
+    mutable out: |emit|::OutputBuffer;
+    mutable img: Elf64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let ok: bool = |index|::scan_file(@src[..], @mutable ts, @mutable prog)
         && |lower|::lower_machine(@src[..], @mutable prog, 1, @mutable ts, @mutable ir)
@@ -1154,7 +1154,7 @@ public machine write_elf64_linked_metadata(
     }
 
     machine write_tables(spec: @ElfLinkSpec, lay: Elf64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
-        let mutable dc: ElfDynCursor;
+        mutable dc: ElfDynCursor;
         dc.str_cur = 1; // offset 0 in .dynstr is '\0'
         dc.bloom = 0;
         dc.dyn_pos = lay.dynamic_off;

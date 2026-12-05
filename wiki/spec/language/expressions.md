@@ -512,7 +512,7 @@ requires buffer.length > 0
     buffer[0] = value;
 }
 
-let mutable bytes: [u8; 38];
+mutable bytes: [u8; 38];
 set_first(@mutable bytes[..], 7); // A view of all 38 elements.
 set_first(@mutable bytes, 7);     // Rejected: a reference to the array, not a view.
 ```

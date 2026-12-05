@@ -188,9 +188,9 @@ machine idle<S, const C: ClockOps<S>>(value: u64) -> u64 {{
 }}
 
 machine entry() reaches TimeObservation crashes? Trap {{
-    let mutable none: NoState = NoState {{}};
-    let mutable first: Entry = Entry {{ at: 0u64 }};
-    let mutable second: Entry = Entry {{ at: 0u64 }};
+    mutable none: NoState = NoState {{}};
+    mutable first: Entry = Entry {{ at: 0u64 }};
+    mutable second: Entry = Entry {{ at: 0u64 }};
     stamp::<NoState, WallClock>(@mutable none, @mutable first);
     stamp::<NoState, RealClock>(@mutable none, @mutable second);
     let direct: u64 = WallClock::now(@mutable none);
@@ -251,8 +251,8 @@ Simulated satisfies ClockOps<SimClock> {{
 }}
 
 machine entry() reaches none crashes? Trap {{
-    let mutable sim: SimClock = SimClock {{ tick: 9u64 }};
-    let mutable out: Entry = Entry {{ at: 0u64 }};
+    mutable sim: SimClock = SimClock {{ tick: 9u64 }};
+    mutable out: Entry = Entry {{ at: 0u64 }};
     stamp::<SimClock, Simulated>(@mutable sim, @mutable out);
     transition out.at == 10u64 {{
         true -> ok(),
@@ -317,9 +317,9 @@ HostClock satisfies WallClock {
 }
 
 machine entry() reaches TimeObservation crashes? Trap {
-    let mutable none: NoState = NoState {};
-    let mutable a: Entry = Entry { at: 0u64 };
-    let mutable b: Entry = Entry { at: 0u64 };
+    mutable none: NoState = NoState {};
+    mutable a: Entry = Entry { at: 0u64 };
+    mutable b: Entry = Entry { at: 0u64 };
     stamp::<NoState, WallClock>(@mutable none, @mutable a);
     stamp::<NoState, TransitiveView>(@mutable none, @mutable b);
     transition a.at == 77u64 && b.at == 77u64 {
@@ -357,9 +357,9 @@ SharedClock satisfies BothClocks {{
 }}
 
 machine entry() reaches TimeObservation crashes? Trap {{
-    let mutable none: NoState = NoState {{}};
-    let mutable wall: Entry = Entry {{ at: 0u64 }};
-    let mutable steady: Entry = Entry {{ at: 0u64 }};
+    mutable none: NoState = NoState {{}};
+    mutable wall: Entry = Entry {{ at: 0u64 }};
+    mutable steady: Entry = Entry {{ at: 0u64 }};
     stamp::<NoState, WallClock>(@mutable none, @mutable wall);
     stamp::<NoState, SteadyClock>(@mutable none, @mutable steady);
     transition wall.at == 99u64 && steady.at == 99u64 {{
@@ -442,8 +442,8 @@ machine stamp_other<S, const C: OtherClockOps<S>>(clock: @mutable S, entry: @mut
 }}
 
 machine entry() reaches TimeObservation {{
-    let mutable none: NoState = NoState {{}};
-    let mutable out: Entry = Entry {{ at: 0u64 }};
+    mutable none: NoState = NoState {{}};
+    mutable out: Entry = Entry {{ at: 0u64 }};
     stamp_other::<NoState, WallClock>(@mutable none, @mutable out);
 }}
 "#
@@ -553,8 +553,8 @@ machine stamp<S, const C: PositiveClockOps<S>>(clock: @mutable S, entry: @mutabl
 }}
 
 machine entry() reaches TimeObservation crashes? Trap {{
-    let mutable none: NoState = NoState {{}};
-    let mutable out: Entry = Entry {{ at: 0u64 }};
+    mutable none: NoState = NoState {{}};
+    mutable out: Entry = Entry {{ at: 0u64 }};
     stamp::<NoState, RealClock>(@mutable none, @mutable out);
     transition out.at >= 1u64 {{
         true -> ok(),
@@ -655,8 +655,8 @@ ProviderB satisfies WallClock {{
 }}
 
 machine entry() reaches TimeObservation crashes? Trap {{
-    let mutable none: NoState = NoState {{}};
-    let mutable out: Entry = Entry {{ at: 0u64 }};
+    mutable none: NoState = NoState {{}};
+    mutable out: Entry = Entry {{ at: 0u64 }};
     stamp::<NoState, WallClock>(@mutable none, @mutable out);
     transition out.at == {expected}u64 {{
         true -> ok(),
@@ -718,8 +718,8 @@ public ProviderB satisfies WallClock {
 use {clock_kit}/main.omg as kit;
 
 machine entry() reaches none {
-    let mutable none: |kit|::NoState = |kit|::NoState {};
-    let mutable out: |kit|::Entry = |kit|::Entry { at: 0u64 };
+    mutable none: |kit|::NoState = |kit|::NoState {};
+    mutable out: |kit|::Entry = |kit|::Entry { at: 0u64 };
     |kit|::stamp::<|kit|::NoState, |kit|::WallClock>(@mutable none, @mutable out);
 }
 "#;

@@ -15,7 +15,6 @@ use crate::source_resolved::data::TypeParameterKind;
 use crate::source_resolved::expression::StaticMachineArgument;
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::proposition::PropositionBinderKind;
-use crate::source_resolved::proposition::PropositionBody;
 use crate::source_resolved::trait_definition::ConformanceRowSource;
 use crate::source_resolved::types::FixedArrayLength;
 use crate::source_resolved::types::TypeConstraint;
@@ -334,7 +333,7 @@ pub(in crate::names) fn assign_type_reference_symbols(
                 quotient.relation_symbol = symbols
                     .find_top_level_by_name_and_kinds_from_source(
                         &relation_name,
-                        &[SymbolKind::Proposition],
+                        &[SymbolKind::MathematicalDefinition],
                         diagnostic_path_source_span(&quotient.relation),
                     )
                     .unwrap_or_else(SymbolHandle::invalid);
@@ -350,7 +349,7 @@ pub(in crate::names) fn assign_type_reference_symbols(
                     selection.relation_symbol = symbols
                         .find_top_level_by_name_and_kinds_from_source(
                             &relation_name,
-                            &[SymbolKind::Proposition],
+                            &[SymbolKind::MathematicalDefinition],
                             diagnostic_path_source_span(&selection.relation),
                         )
                         .unwrap_or_else(SymbolHandle::invalid);
@@ -562,9 +561,6 @@ pub(in crate::names) fn assign_type_reference_symbols(
         }
         for parameter in state_parameters.span_mut_or_empty(proposition.parameters) {
             bind!(&mut parameter.type_reference);
-        }
-        if let PropositionBody::Witness { evidence } = &mut proposition.body {
-            bind!(evidence);
         }
     });
 
@@ -804,7 +800,7 @@ pub(in crate::names) fn assign_proposition_family_argument_symbols(
             if !storage.base_symbol.is_valid() {
                 storage.base_symbol = crate::names::lookup::top_level_symbol_for_source(
                     symbols,
-                    SymbolKind::Proposition,
+                    SymbolKind::MathematicalDefinition,
                     &storage.base_name,
                 );
             }
@@ -823,7 +819,7 @@ pub(in crate::names) fn assign_proposition_family_argument_symbols(
         } else {
             crate::names::lookup::top_level_symbol_for_source(
                 symbols,
-                SymbolKind::Proposition,
+                SymbolKind::MathematicalDefinition,
                 name,
             )
         };

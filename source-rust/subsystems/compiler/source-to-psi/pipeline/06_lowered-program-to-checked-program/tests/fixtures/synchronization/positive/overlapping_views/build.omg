@@ -24,8 +24,8 @@ machine notify(bytes: @[u8], s: @Signal) {
     };
 }
 machine build_entry() terminates? {
-    let mutable bytes: [u8; 5];
-    let mutable s: Signal;
+    mutable bytes: [u8; 5];
+    mutable s: Signal;
     write_one(@mutable bytes[1u64..4u64]);
     notify(@bytes[2u64..4u64], @s);
     await_signal(@s);

@@ -36,7 +36,7 @@ LinuxArm64StreamsProvider satisfies Streams {
 }
 
 machine main() reaches |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
-    let mutable byte: u8 = 0;
+    mutable byte: u8 = 0;
     let first: i64 = Streams::read(0, @mutable byte, 1);
     let written_first: i64 = Streams::write(1, @byte, 1);
     let second: i64 = Streams::read(0, @mutable byte, 1);

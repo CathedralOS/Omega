@@ -11,8 +11,8 @@ fn wait(condition: &str, left: &str, right: &str) -> String {
         }}
         machine await_change(left: @Flag, right: @Flag) terminates? {{ await_ready(right, left); }}
         machine build_entry(input: u32) terminates? {{
-            let mutable left: Flag;
-            let mutable right: Flag;
+            mutable left: Flag;
+            mutable right: Flag;
             left.word.store({left}, Publish);
             right.word.store({right}, Publish);
             await_change(@left, @right);

@@ -1,12 +1,12 @@
 // Expected exit: 0
 // Fact: Checked SIMD asm executes lane-wise wrapping addition (32767 + 1 = -32768) and arithmetic right shift (-3 >> 1 = -2) identically in Psi and native.
 machine add_i16x8(left: @[i16; 8], right: @[i16; 8]) -> [i16; 8] {
-    let mutable out: [i16; 8];
+    mutable out: [i16; 8];
     asm { vpaddw out, left, right }
     out
 }
 machine sra_i16x8<const Count: u64>(input: @[i16; 8]) -> [i16; 8] requires Count < 16u64 {
-    let mutable out: [i16; 8];
+    mutable out: [i16; 8];
     asm { vpsraw out, input, Count }
     out
 }

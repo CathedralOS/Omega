@@ -11,7 +11,7 @@ machine drop_token<'c>(token: Token<'c>) {
 }
 
 machine relay<'c>(token: Token<'c>) -> Token<'c> {
-    let mutable kept: Token<'c> = token;
+    mutable kept: Token<'c> = token;
     kept.mark = 40;
     kept
 }
@@ -22,7 +22,7 @@ machine refill<'c>(slot: @mutable Token<'c>, counter: @'c mutable Counter, flag:
 }
 
 machine exercise(a: @mutable Counter, b: @mutable Counter, c: @mutable Counter, flag: bool) -> u64 {
-    let mutable slot: Token = Token { counter: a, mark: 11 };
+    mutable slot: Token = Token { counter: a, mark: 11 };
     let other: Token = Token { counter: b, mark: 13 };
     let held: Token = match refill(@mutable slot, c, flag) {
         true -> relay(slot),
@@ -33,12 +33,12 @@ machine exercise(a: @mutable Counter, b: @mutable Counter, c: @mutable Counter, 
 }
 
 machine main() crashes? Trap {
-    let mutable a1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
-    let mutable b1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
-    let mutable c1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
-    let mutable a2: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
-    let mutable b2: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
-    let mutable c2: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
+    mutable a1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
+    mutable b1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
+    mutable c1: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
+    mutable a2: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
+    mutable b2: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
+    mutable c2: Counter = Counter { count: 0 as + |numeric_policy|::Wrapping };
     let m1: u64 = exercise(@mutable a1, @mutable b1, @mutable c1, true);
     let m2: u64 = exercise(@mutable a2, @mutable b2, @mutable c2, false);
     transition m1 == 40 && a1.count == 11 && b1.count == 13 && c1.count == 40

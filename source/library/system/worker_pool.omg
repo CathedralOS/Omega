@@ -8,7 +8,7 @@ use {omega}/language/core/filesystem_authority.omg as filesystem;
 // Portable fixed-size lock-free WorkerPool coordinator API.
 //
 // Usage:
-//   let mutable state: |pool_state|::WorkerPoolState;
+//   mutable state: |pool_state|::WorkerPoolState;
 //   |worker_pool|::initialize(@mutable state);
 //   let handles: |pool_state|::WorkerPoolHandles = blocks? |worker_pool|::start(@state, 4u64);
 //   blocks? |worker_pool|::dispatch_fetch_add(@state, handles.worker_count, 10000u64, 3u64);
@@ -167,7 +167,7 @@ blocks?
 terminates?
 crashes? Trap crashes? Abort {
     let target_count: u64 = clamp_workers(requested_workers);
-    let mutable out: |pool_state|::WorkerPoolHandles;
+    mutable out: |pool_state|::WorkerPoolHandles;
     zero_handles(@mutable out, 0u64, 64u64);
     out.worker_count = 0u64;
     let started: u64 = spawn_loop(pool, @mutable out, 0u64, target_count);
@@ -297,7 +297,7 @@ blocks?
 terminates?
 crashes? Trap crashes? Abort {
     let target_count: u64 = clamp_workers(requested_workers);
-    let mutable out: |pool_state|::WorkerPoolHandles;
+    mutable out: |pool_state|::WorkerPoolHandles;
     zero_handles(@mutable out, 0u64, 64u64);
     out.worker_count = 0u64;
     let started: u64 = spawn_loop(pool, @mutable out, 0u64, target_count);

@@ -14,8 +14,8 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // ordered by y then x, and retains no candidate storage or hidden truncation.
 data Main { }
 machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable bytes: [u8; 128];
-    let mutable problem: |model|::Problem;
+    mutable bytes: [u8; 128];
+    mutable problem: |model|::Problem;
     let observed: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable bytes[..]);
     transition observed {
         |console|::LineReadResult::EndOfInput { count } -> input(@bytes[..], count, @mutable problem),
@@ -122,6 +122,6 @@ reaches |process_authority|::StandardOutput {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

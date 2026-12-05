@@ -8,7 +8,7 @@ machine acquire(flags: @Flags) terminates? {
 }
 
 machine main() terminates? {
-    let mutable flags: Flags;
+    mutable flags: Flags;
     flags.word.store(2, Publish);
     acquire(@flags);
     let prior: u32 = flags.word.fetch_and(4294967291, ReceivePublish);

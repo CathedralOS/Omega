@@ -10,7 +10,7 @@ machine check(before: u8, after: u8) -> u8 {
 }
 
 machine main() -> u8 terminates? {
-    let mutable counter: Counter;
+    mutable counter: Counter;
     counter.value = 7u8;
     check(counter.value, replace(@mutable counter, 42u8))
 }

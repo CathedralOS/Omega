@@ -40,7 +40,6 @@ pub(super) struct ProjectInput {
     pub root_path: PathBuf,
     pub build_directory: PathBuf,
     pub target_name: Option<String>,
-    pub private_entry_ram: Vec<psi_entry_memory::PrivateEntryRamInitialization>,
     pub build_snapshot: Option<BuildSnapshotRequest>,
 }
 
@@ -57,7 +56,6 @@ pub(super) fn compile(
         root_path,
         build_directory,
         target_name,
-        private_entry_ram,
         build_snapshot,
     } = input;
     let (product, target, tests) = if let Some(artifact) = artifact {
@@ -74,7 +72,6 @@ pub(super) fn compile(
             artifact,
             profile,
             host.as_ref(),
-            &private_entry_ram,
             ExecutionProduct::Runtime,
         )
         .map_err(|error| match error {
@@ -108,7 +105,7 @@ pub(super) fn compile(
         let program = stage.program(profile, Vec::new())?;
         let request = compiler::CompileRequest::Runtime {
             program,
-            entry_memory: &private_entry_ram,
+            entry_memory: &[],
         };
         let mut declaration_usage = project_build::DeclarationUsageAdvisories::default();
         planned.collect_declaration_usage(&mut declaration_usage);

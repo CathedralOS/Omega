@@ -65,7 +65,7 @@ public machine initialize(input:@|input|::Input,field:@mutable Field) -> bool te
   transition finite(value) && (!input.negative[((index+5)%69) as - |numeric_policy|::Saturating] || input.coefficients[((index+5)%69) as - |numeric_policy|::Saturating] == 0) { true -> copy(input,field,index), false -> bad() }
  }
  machine copy(input:@|input|::Input,field:@mutable Field,index:u32 in |numeric_policy|::Saturating) -> bool terminates? {
-  let mutable parts:|scale|::Scale;
+  mutable parts:|scale|::Scale;
   |scale|::normalize(input.mantissas[((index+5)%69) as - |numeric_policy|::Saturating],@mutable parts);
   field.current[(index%64) as - |numeric_policy|::Saturating]=parts.mantissa;
   field.powers[(index%64) as - |numeric_policy|::Saturating]=parts.exponent+input.powers[((index+5)%69) as - |numeric_policy|::Saturating];
@@ -128,7 +128,7 @@ public machine evolve(field:@mutable Field) terminates? {
   let local:f64=|scale|::apply(field.current[(index%64) as - |numeric_policy|::Saturating],field.powers[(index%64) as - |numeric_policy|::Saturating]-power);
   let incoming:f64=|scale|::apply(field.current[(upstream%64) as - |numeric_policy|::Saturating],field.powers[(upstream%64) as - |numeric_policy|::Saturating]-power);
   let value:f64=field.local_weight*local+fraction*incoming;
-  let mutable parts:|scale|::Scale; |scale|::normalize(value,@mutable parts);
+  mutable parts:|scale|::Scale; |scale|::normalize(value,@mutable parts);
   field.next[(index%64) as - |numeric_policy|::Saturating]=parts.mantissa; field.next_powers[(index%64) as - |numeric_policy|::Saturating]=power+parts.exponent;
   transition { _ -> cells(field,iteration,index+1) }
  }
@@ -167,7 +167,7 @@ machine summarize(field:@mutable Field) terminates? {
   transition field.maximum > 0.0 { true -> begin_mass(field), false -> done() }
  }
  machine begin_mass(field:@mutable Field) terminates? {
-  let mutable spacing:|scale|::Scale; |scale|::normalize(field.spacing_mantissa,@mutable spacing);
+  mutable spacing:|scale|::Scale; |scale|::normalize(field.spacing_mantissa,@mutable spacing);
   field.mass_exponent=field.maximum_exponent+spacing.exponent+field.spacing_power;
   let factor:f64=field.maximum*spacing.mantissa;
   transition { _ -> mass_cells(field,(0 as + |numeric_policy|::Saturating),0.0,factor) }

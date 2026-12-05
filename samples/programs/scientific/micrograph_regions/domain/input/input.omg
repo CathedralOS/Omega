@@ -74,7 +74,7 @@ blocks?
 crashes? Trap
 terminates?
 {
-    let mutable number: Token;
+    mutable number: Token;
     blocks? token(@mutable number);
     image.width = number.value;
     transition number.valid && number.value >= 1 && number.value <= 8 {
@@ -82,7 +82,7 @@ terminates?
         false -> false
     }
     machine height(image: @mutable Image) -> bool blocks? terminates? {
-        let mutable number: Token;
+        mutable number: Token;
         blocks? token(@mutable number);
         image.height = number.value;
         transition number.valid && number.value >= 1 && number.value <= 8 {
@@ -91,7 +91,7 @@ terminates?
         }
     }
     machine threshold(image: @mutable Image) -> bool blocks? terminates? {
-        let mutable number: Token;
+        mutable number: Token;
         blocks? token(@mutable number);
         image.threshold = number.value;
         transition number.valid && number.value <= 255 {
@@ -100,7 +100,7 @@ terminates?
         }
     }
     machine connectivity(image: @mutable Image) -> bool blocks? terminates? {
-        let mutable number: Token;
+        mutable number: Token;
         blocks? token(@mutable number);
         image.connectivity = number.value;
         image.length = image.width * image.height;
@@ -116,7 +116,7 @@ terminates?
         }
     }
     machine store(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
-        let mutable number: Token;
+        mutable number: Token;
         blocks? token(@mutable number);
         transition number.valid && number.value <= 255 {
             true -> blocks? accepted(image, position, number.value),

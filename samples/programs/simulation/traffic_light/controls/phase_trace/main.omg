@@ -5,7 +5,7 @@ use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable light: |cycle|::Light;
+    mutable light: |cycle|::Light;
     |cycle|::announce();
     observe(light.phase);
     blocks? |cycle|::drive(@mutable light, advance_and_show);

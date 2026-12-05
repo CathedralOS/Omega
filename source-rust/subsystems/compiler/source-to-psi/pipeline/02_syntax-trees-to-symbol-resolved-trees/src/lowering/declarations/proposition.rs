@@ -1,9 +1,7 @@
 /*
-    Proposition definitions: binders, parameters, and primitive, witness, or
-    transparent bodies.
+    Compiler-known proposition definitions: binders and parameters.
 */
 
-use crate::lowering::expression::lower_expression_into_table;
 use crate::lowering::lowerer::Lowerer;
 use crate::lowering::state::lower_state_parameters;
 use crate::lowering::type_reference::lower_type_reference_handle;
@@ -25,17 +23,7 @@ pub(crate) fn lower_proposition_definition(
 ) -> Result<PropositionDefinition, Diagnostic> {
     let binders = lower_proposition_binders(lowerer, syntax_trees, proposition.type_parameters)?;
     let parameters = lower_state_parameters(lowerer, syntax_trees, proposition.parameters)?;
-    let body = match proposition.body {
-        syntax::item::PropositionBody::Primitive => PropositionBody::Primitive,
-        syntax::item::PropositionBody::Witness { evidence } => PropositionBody::Witness {
-            evidence: lower_type_reference_handle(lowerer, syntax_trees, evidence)?,
-        },
-        syntax::item::PropositionBody::Transparent { proposition } => {
-            PropositionBody::Transparent {
-                proposition: lower_expression_into_table(lowerer, syntax_trees, proposition)?,
-            }
-        }
-    };
+    let body = PropositionBody::Primitive;
 
     Ok(PropositionDefinition {
         symbol: SymbolHandle::invalid(),
@@ -43,7 +31,6 @@ pub(crate) fn lower_proposition_definition(
         is_public: proposition.is_public,
         binders,
         parameters,
-        transparent_formula_source_span: proposition.transparent_formula_source_span,
         body,
     })
 }

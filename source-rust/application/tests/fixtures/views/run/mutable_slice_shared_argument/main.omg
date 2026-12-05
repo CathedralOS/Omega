@@ -24,7 +24,7 @@ machine fill(view: @mutable [u8]) -> u32 {
 }
 
 machine main() crashes? Trap {
-    let mutable b: Buf = Buf { bytes: [0, 1, 2, 3, 4, 5, 6, 8] };
+    mutable b: Buf = Buf { bytes: [0, 1, 2, 3, 4, 5, 6, 8] };
     let total: u32 = fill(@mutable b.bytes[..]);
     transition total == 10 { true -> done(), _ -> fail() }
 }

@@ -19,7 +19,7 @@ invokes |console|::Console
         transition { _ -> positive(0 - value) }
     }
     machine positive(value: i64 in |numeric_policy|::Wrapping) terminates? {
-        let mutable decimal: Decimal;
+        mutable decimal: Decimal;
         transition { _ -> collect(decimal, value, 0) }
     }
     machine collect(decimal: Decimal, value: i64 in |numeric_policy|::Wrapping, count: u64) terminates? {
@@ -28,7 +28,7 @@ invokes |console|::Console
     machine append(decimal: Decimal, value: i64 in |numeric_policy|::Wrapping, count: u64)
     requires count < 10
     terminates? {
-        let mutable completed: Decimal = decimal;
+        mutable completed: Decimal = decimal;
         completed.digits[count] = |numeric_conversion|::narrow_i64_to_i32_wrapping((value % 10 + 48) as - |numeric_policy|::Wrapping);
         let remaining: i64 in |numeric_policy|::Wrapping = value / 10;
         transition remaining == 0 {

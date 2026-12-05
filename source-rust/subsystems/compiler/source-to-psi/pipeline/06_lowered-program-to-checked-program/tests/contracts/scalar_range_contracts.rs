@@ -220,9 +220,9 @@ requires $counter == 0
     true
 }
 machine main() crashes? Trap {
-    let mutable chosen: Slot = Slot::Present { value: [17, 0, 5, 6] };
-    let mutable other: Slot = Slot::Present { value: [0, 0, 8, 9] };
-    let mutable visits: u64 = 0;
+    mutable chosen: Slot = Slot::Present { value: [17, 0, 5, 6] };
+    mutable other: Slot = Slot::Present { value: [0, 0, 8, 9] };
+    mutable visits: u64 = 0;
     let selected: @mutable [i64] = match choose(@mutable visits) {
         true -> @mutable chosen.value[0..2],
         false -> @mutable other.value[2..4]
@@ -248,9 +248,9 @@ requires $counter == 0
     true
 }
 machine main() crashes? Trap {
-    let mutable chosen: Slot = Slot::Present { value: [17, 0, 5, 6] };
-    let mutable other: Slot = Slot::Present { value: [0, 0, 8, 9] };
-    let mutable visits: u64 = 0;
+    mutable chosen: Slot = Slot::Present { value: [17, 0, 5, 6] };
+    mutable other: Slot = Slot::Present { value: [0, 0, 8, 9] };
+    mutable visits: u64 = 0;
     let selected: @mutable [i64] = match choose(@mutable visits) {
         true -> @mutable chosen.value[0..2],
         false -> @mutable other.value[2..4]
@@ -323,7 +323,7 @@ machine consume(span: Interval) -> u64 {
 }
 machine supply() -> Interval { Interval::Range { lo: 1, hi: 2 } }
 machine main() crashes? Trap {
-    let mutable span: Interval = supply();
+    mutable span: Interval = supply();
     span.hi = 3;
     let empty: Interval = Interval::Empty;
     transition consume(span) == 1 && consume(empty) == 0 {
@@ -392,7 +392,7 @@ ensures result <= 1
 }
 
 machine main() crashes? Trap {
-    let mutable state: Main = Main { flag: true, byte: 1 };
+    mutable state: Main = Main { flag: true, byte: 1 };
     let byte_alias: @mutable bool = @mutable state.byte as @mutable bool;
     $byte_alias = false;
     transition state.byte == 0 {
@@ -412,7 +412,7 @@ machine clear_signed(bits: @mutable u64) {
     $signed = 0i64;
 }
 machine main() {
-    let mutable bits: u64 = 7u64;
+    mutable bits: u64 = 7u64;
     clear_signed(@mutable bits);
 }
 "#;
@@ -512,7 +512,7 @@ ensures $slot == 6
 machine bump_hi() -> u64
 ensures result <= 8
 {
-    let mutable span: Span = Span::Range { lo: 2, hi: 4 };
+    mutable span: Span = Span::Range { lo: 2, hi: 4 };
     set_six(@mutable span.hi);
     span.hi
 }
@@ -531,7 +531,7 @@ ensures $slot == 9
 { $slot = 9; }
 machine bump_hi() -> u64
 {
-    let mutable span: Span = Span::Range { lo: 2, hi: 4 };
+    mutable span: Span = Span::Range { lo: 2, hi: 4 };
     set_nine(@mutable span.hi);
     span.hi
 }

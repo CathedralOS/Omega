@@ -713,7 +713,7 @@ terminates? {
 
     let gen_ok: bool = blocks? prepare_workload_if_generated(idx, @mutable st.text_buf);
     |tsv|::profile_clear(@mutable st.profile);
-    let mutable meas: |report|::WorkloadMeasurement;
+    mutable meas: |report|::WorkloadMeasurement;
     meas.ok = false;
     meas.runs = cfg.runs;
     meas.stage_runs = cfg.stage_runs;
@@ -723,10 +723,10 @@ terminates? {
     meas.outcome_kind = |report|::OUTCOME_START_FAILED;
     meas.exit_code = 0;
 
-    let mutable walls: [u64; 16];
-    let mutable cpus: [u64; 16];
-    let mutable rsss: [u64; 16];
-    let mutable last_err_len: u64 = 0;
+    mutable walls: [u64; 16];
+    mutable cpus: [u64; 16];
+    mutable rsss: [u64; 16];
+    mutable last_err_len: u64 = 0;
 
     // Pass 1: N uninstrumented runs (fresh build_out each run).
     let pass1_ok: bool = match gen_ok {
@@ -1119,9 +1119,9 @@ terminates? {
     blocks?
     reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
-        let mutable db: DiffBuffers;
-        let mutable base_n: u64 = 0;
-        let mutable cand_n: u64 = 0;
+        mutable db: DiffBuffers;
+        mutable base_n: u64 = 0;
+        mutable cand_n: u64 = 0;
         let ok_b: bool = blocks? read_file_into(base_path, @mutable db.base_buf[..], @mutable base_n);
         let ok_c: bool = blocks? read_file_into(cand_path, @mutable db.cand_buf[..], @mutable cand_n);
         transition ok_b && ok_c && base_n <= DIFF_FILE_CAP && cand_n <= DIFF_FILE_CAP {
@@ -1144,15 +1144,15 @@ public machine main()
 blocks?
 reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
 terminates? {
-    let mutable raw_cmd: [u8; 4096];
+    mutable raw_cmd: [u8; 4096];
     let cmd_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_cmd);
-    let mutable args: ArgList;
+    mutable args: ArgList;
     tokenize_cmdline(@raw_cmd[0..cmd_len], @mutable args);
 
-    let mutable cfg: RunConfig;
+    mutable cfg: RunConfig;
     parse_args(@args, @mutable cfg);
 
-    let mutable st: RunnerState;
+    mutable st: RunnerState;
     let code: i32 = match cfg.cmd {
         1 -> {
             cmd_list(@mutable st.text_buf);

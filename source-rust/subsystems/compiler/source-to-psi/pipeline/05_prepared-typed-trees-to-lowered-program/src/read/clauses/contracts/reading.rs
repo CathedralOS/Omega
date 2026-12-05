@@ -76,7 +76,7 @@ impl Program<'_> {
         scope: &ClauseScope<'_>,
         application: &crate::source_state::proposition::PropositionApplication,
     ) -> Checked<(Proposition, ClauseText)> {
-        use crate::source_state::proposition::{PropositionBody, PropositionFormula};
+        use crate::source_state::proposition::PropositionBody;
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let typed = self.typed;
         let mut proposition_symbol = application.proposition;
@@ -101,102 +101,97 @@ impl Program<'_> {
                 current = scope.parent.as_deref();
             }
         }
-        let definition = typed
-            .proposition_definition_by_symbol(proposition_symbol)
-            .ok_or_else(|| unserved("named proposition without its declaration"))?;
-        let parameters = typed
-            .state_parameters
-            .span(definition.parameters)
-            .ok_or_else(|| unserved("named proposition lost its parameters"))?;
         let arguments = typed
             .expression_table
             .expression_handles(application.arguments);
-        if !definition.binders.is_empty() || !application.binder_arguments.is_empty() {
-            return Err(unserved("named proposition with a binder"));
-        }
-        if parameters.len() != arguments.len() {
-            return Err(unserved(
-                "named proposition applied to the wrong number of arguments",
-            ));
-        }
-        let read = match &definition.body {
-            PropositionBody::Transparent { proposition } => {
-                // A proposition formula may call another proposition, but not itself.
-                if self
-                    .applied_propositions
-                    .iter()
-                    .any(|applied| applied.declaration == Some(definition.symbol))
-                {
-                    return Err(unserved("recursive named proposition"));
-                }
-                self.applied_propositions.push(AppliedProposition {
-                    declaration: Some(definition.symbol),
-                    arguments: parameters
-                        .iter()
-                        .zip(arguments)
-                        .map(|(parameter, &argument)| (parameter.symbol, argument))
-                        .collect(),
-                });
-                let read = match proposition {
-                    PropositionFormula::BooleanExpression(formula) => {
-                        self.clause(id, scope, *formula)
-                    }
-                    PropositionFormula::Application(inner) => self
-                        .named_proposition(id, scope, inner)
-                        .map(|(clause, _)| clause),
-                };
-                self.applied_propositions.pop();
-                read
+        let read = if self.mathematical_definition(proposition_symbol).is_some() {
+            if !application.binder_arguments.is_empty() {
+                return Err(unserved(
+                    "mathematical family with unapplied static binders",
+                ));
             }
-            PropositionBody::Primitive => {
-                use language_core::core_vocabulary::{AssemblyEffect, CoreVocabulary};
-                use semantic_vocabulary::{IntegerSign, IntegerType};
-                match typed.core_vocabulary(definition.symbol) {
-                    Some(CoreVocabulary::AssemblyEffect(AssemblyEffect::PortWritten)) => {
-                        let u16_ty = ScalarType::Integer(
-                            IntegerType::new(IntegerSign::Unsigned, 16)
-                                .expect("u16 is a valid integer carrier"),
-                        );
-                        let u8_ty = ScalarType::Integer(
-                            IntegerType::new(IntegerSign::Unsigned, 8)
-                                .expect("u8 is a valid integer carrier"),
-                        );
-                        let (prop, formed) = self.with_clause_arguments(id, |program| {
-                            let (port, port_ty) = program
-                                .clause_term(
-                                    id,
-                                    scope,
-                                    arguments[0],
-                                    ClauseUse::Scalar(Some(u16_ty)),
-                                )?
-                                .scalar(id)?;
-                            let (byte, byte_ty) = program
-                                .clause_term(
-                                    id,
-                                    scope,
-                                    arguments[1],
-                                    ClauseUse::Scalar(Some(u8_ty)),
-                                )?
-                                .scalar(id)?;
-                            if port_ty.scalar() != Some(u16_ty) || byte_ty.scalar() != Some(u8_ty) {
-                                return Err(unserved(
-                                    "port_written requires a u16 port and a u8 byte",
-                                ));
-                            }
-                            Ok(Proposition::PortWritten { port, byte })
-                        })?;
-                        self.form_call_arguments(id, prop, formed)
-                    }
-                    Some(CoreVocabulary::AssemblyEffect(AssemblyEffect::ModelSpecificWritten)) => {
-                        let u32_ty = ScalarType::Integer(
-                            IntegerType::new(IntegerSign::Unsigned, 32)
-                                .expect("u32 is a valid integer carrier"),
-                        );
-                        let u64_ty = ScalarType::Integer(
-                            IntegerType::new(IntegerSign::Unsigned, 64)
-                                .expect("u64 is a valid integer carrier"),
-                        );
-                        let (prop, formed) = self.with_clause_arguments(id, |program| {
+            let call = TableCallExpression {
+                target: application.name.clone(),
+                target_symbol: proposition_symbol,
+                arguments: application.arguments,
+                ..TableCallExpression::default()
+            };
+            match self.applied_definition(id, scope, &call)? {
+                terminal_psi::MathematicalPredicateBody::Proposition(body) => Ok(body),
+                terminal_psi::MathematicalPredicateBody::TypeParameter(_) => {
+                    Err(unserved("relation family returned an open type parameter"))
+                }
+            }
+        } else {
+            let definition = typed
+                .proposition_definition_by_symbol(proposition_symbol)
+                .ok_or_else(|| unserved("named proposition without its declaration"))?;
+            let parameters = typed
+                .state_parameters
+                .span(definition.parameters)
+                .ok_or_else(|| unserved("named proposition lost its parameters"))?;
+            if !definition.binders.is_empty() || !application.binder_arguments.is_empty() {
+                return Err(unserved("named proposition with a binder"));
+            }
+            if parameters.len() != arguments.len() {
+                return Err(unserved(
+                    "named proposition applied to the wrong number of arguments",
+                ));
+            }
+            match &definition.body {
+                PropositionBody::Primitive => {
+                    use language_core::core_vocabulary::{AssemblyEffect, CoreVocabulary};
+                    use semantic_vocabulary::{IntegerSign, IntegerType};
+                    match typed.core_vocabulary(definition.symbol) {
+                        Some(CoreVocabulary::AssemblyEffect(AssemblyEffect::PortWritten)) => {
+                            let u16_ty = ScalarType::Integer(
+                                IntegerType::new(IntegerSign::Unsigned, 16)
+                                    .expect("u16 is a valid integer carrier"),
+                            );
+                            let u8_ty = ScalarType::Integer(
+                                IntegerType::new(IntegerSign::Unsigned, 8)
+                                    .expect("u8 is a valid integer carrier"),
+                            );
+                            let (prop, formed) = self.with_clause_arguments(id, |program| {
+                                let (port, port_ty) = program
+                                    .clause_term(
+                                        id,
+                                        scope,
+                                        arguments[0],
+                                        ClauseUse::Scalar(Some(u16_ty)),
+                                    )?
+                                    .scalar(id)?;
+                                let (byte, byte_ty) = program
+                                    .clause_term(
+                                        id,
+                                        scope,
+                                        arguments[1],
+                                        ClauseUse::Scalar(Some(u8_ty)),
+                                    )?
+                                    .scalar(id)?;
+                                if port_ty.scalar() != Some(u16_ty)
+                                    || byte_ty.scalar() != Some(u8_ty)
+                                {
+                                    return Err(unserved(
+                                        "port_written requires a u16 port and a u8 byte",
+                                    ));
+                                }
+                                Ok(Proposition::PortWritten { port, byte })
+                            })?;
+                            self.form_call_arguments(id, prop, formed)
+                        }
+                        Some(CoreVocabulary::AssemblyEffect(
+                            AssemblyEffect::ModelSpecificWritten,
+                        )) => {
+                            let u32_ty = ScalarType::Integer(
+                                IntegerType::new(IntegerSign::Unsigned, 32)
+                                    .expect("u32 is a valid integer carrier"),
+                            );
+                            let u64_ty = ScalarType::Integer(
+                                IntegerType::new(IntegerSign::Unsigned, 64)
+                                    .expect("u64 is a valid integer carrier"),
+                            );
+                            let (prop, formed) = self.with_clause_arguments(id, |program| {
                             let (index, index_ty) = program
                                 .clause_term(
                                     id,
@@ -222,13 +217,11 @@ impl Program<'_> {
                             }
                             Ok(Proposition::ModelSpecificWritten { index, value })
                         })?;
-                        self.form_call_arguments(id, prop, formed)
+                            self.form_call_arguments(id, prop, formed)
+                        }
+                        _ => return Err(unserved("named proposition declared without a formula")),
                     }
-                    _ => return Err(unserved("named proposition declared without a formula")),
                 }
-            }
-            PropositionBody::Witness { .. } => {
-                return Err(unserved("named proposition declared without a formula"));
             }
         };
         let mut text = ClauseText {
@@ -249,17 +242,40 @@ impl Program<'_> {
         Ok((read?, text))
     }
 
-    /// Returns the argument expression bound to `parameter` inside an active
-    /// named-proposition expansion.
+    /// The argument and frame that bind this parameter.
     pub(in crate::read) fn proposition_argument(
         &self,
         parameter: SymbolHandle,
-    ) -> Option<ExpressionHandle> {
+    ) -> Option<(usize, ExpressionHandle)> {
         self.applied_propositions
             .iter()
-            .flat_map(|applied| &applied.arguments)
-            .find(|(bound, _)| *bound == parameter)
-            .map(|(_, argument)| *argument)
+            .enumerate()
+            .find_map(|(position, applied)| {
+                applied
+                    .arguments
+                    .iter()
+                    .find(|(bound, _)| *bound == parameter)
+                    .map(|(_, argument)| (position, *argument))
+            })
+    }
+
+    /// Read an actual argument outside the definition that received it. Both
+    /// reserved results and authored static selections keep their caller owner;
+    /// nested applications can still resolve through earlier caller frames.
+    pub(in crate::read) fn in_argument_scope<T>(
+        &mut self,
+        scope: &ClauseScope<'_>,
+        position: usize,
+        read: impl FnOnce(&mut Self, &ClauseScope<'_>) -> Checked<T>,
+    ) -> Checked<T> {
+        let Some(owner) = self.applied_propositions[position].argument_owner else {
+            return read(self, scope);
+        };
+        let inner = self.applied_propositions.split_off(position);
+        let scope = ClauseScope { owner, ..*scope };
+        let result = read(self, &scope);
+        self.applied_propositions.extend(inner);
+        result
     }
 
     /// Extracts an expression fact. Rejects domain memberships and named
@@ -435,7 +451,7 @@ impl Program<'_> {
         Each takes the one static argument it is applied to; a proposition
         written there is read as a clause.
     */
-    pub(super) fn foundation_type_clause(
+    pub(in crate::read) fn foundation_type_clause(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,

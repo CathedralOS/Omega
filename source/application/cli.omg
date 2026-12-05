@@ -560,7 +560,7 @@ public machine cli_run_loaded_prog_psi(
     exec_st: @mutable |psi|::PsiExecState
 ) -> |psi|::PsiExecResult terminates? {
     |psi|::reset_psi_module(psi_mod);
-    let mutable mt: |mono|::MonoTable;
+    mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let result: |psi|::PsiExecResult = match |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
         true -> walk(src, entry_fid, entry_name_s, entry_name_l, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, budget), _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
@@ -652,7 +652,7 @@ public machine cli_emit_loaded_prog_psi_mask(
     psi_buf: @mutable |psi|::PsiBuffer
 ) -> bool terminates? {
     |psi|::reset_psi_module(psi_mod);
-    let mutable mt: |mono|::MonoTable;
+    mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let result: bool = match |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
         true -> walk(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf), _ -> false
@@ -740,7 +740,7 @@ public machine cli_inspect_loaded_machine_psi(
     psi_mod: @mutable |psi|::PsiModule
 ) -> bool terminates? {
     |psi|::reset_psi_module(psi_mod);
-    let mutable mt: |mono|::MonoTable;
+    mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     transition did > 0 && did <= prog.decl_count && did < 512 {
         true -> run_one(src, did, ts, prog, @mutable mt, ir, cs, psi_mod),
@@ -776,7 +776,7 @@ public machine cli_build_loaded_prog_emit_mask(
     out: @mutable |emit|::OutputBuffer
 ) -> u64 terminates? {
     |emit|::reset_output(out);
-    let mutable mt: |mono|::MonoTable;
+    mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let result: u64 = match target >= 1 && target <= 6 && |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs) {
         true -> walk(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, ts, prog, @mutable mt, 1, 0, ir, cs, out),
@@ -882,7 +882,7 @@ public machine cli_run_source_psi(
     exec_st: @mutable |psi|::PsiExecState
 ) -> |psi|::PsiExecResult terminates? {
     |psi|::reset_psi_module(psi_mod);
-    let mutable mt: |mono|::MonoTable;
+    mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let result: |psi|::PsiExecResult = match |index|::scan_file(src, ts, prog) && |driver|::prepare_private_progress(src, 0, 0, 0, false, ts, prog, ir, cs) {
         true -> walk(src, ts, prog, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, budget),
@@ -937,7 +937,7 @@ public machine cli_build_emit_code(
     out: @mutable |emit|::OutputBuffer
 ) -> u64 terminates? {
     |emit|::reset_output(out);
-    let mutable mt: |mono|::MonoTable;
+    mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let result: u64 = match target >= 1 && target <= 6 && |index|::scan_file(src, ts, prog) && |driver|::prepare_private_progress(src, 0, 0, 0, false, ts, prog, ir, cs) {
         true -> walk(src, target, ts, prog, @mutable mt, 1, 0, ir, cs, out),
@@ -1414,8 +1414,8 @@ public machine build_dag_add_dep(dag: @mutable BuildDag, pkg: u8, dep: u8) -> bo
 
 // Deterministic Kahn sort (always picks lowest ready package ID). Rejects cycles with `CHK_BUILD_DEP_CYCLE`.
 public machine build_dag_kahn_sort(dag: @mutable BuildDag) -> u8 terminates? {
-    let mutable indeg: [u8; 16];
-    let mutable emitted: [u8; 16];
+    mutable indeg: [u8; 16];
+    mutable emitted: [u8; 16];
     dag.topo_count = 0;
     dag.err_code = 0;
     transition dag.ok && dag.node_count > 0 && dag.node_count <= 16 {
@@ -1689,7 +1689,7 @@ public machine job_bit(idx: u64) -> u64 terminates? {
 
 // Compute the next maximally-parallel ready wave. Rejects cycles with `WAVE_CYCLE_ERR`.
 public machine schedule_next_wave(q: @PackageJobQueue) -> WaveBatch terminates? {
-    let mutable batch: WaveBatch;
+    mutable batch: WaveBatch;
     batch.status = WAVE_COMPLETE;
     batch.count = 0;
     batch.wave_mask = 0;

@@ -5,13 +5,13 @@ use {kernel}/whnf.omg;
 use {kernel}/typing.omg;
 use {kernel}/inductive.omg;
 machine main() -> u8 terminates? {
-    let mutable levels: |levels|::LevelArena;
-    let mutable terms: |term|::TermArena;
-    let mutable signature: |term|::SignatureArena;
-    let mutable remap: |subst|::RemapScratch;
-    let mutable scratch: |whnf|::WhnfScratch;
-    let mutable context: |typing|::TypingScratch;
-    let mutable inferred: |typing|::InferredTypes;
+    mutable levels: |levels|::LevelArena;
+    mutable terms: |term|::TermArena;
+    mutable signature: |term|::SignatureArena;
+    mutable remap: |subst|::RemapScratch;
+    mutable scratch: |whnf|::WhnfScratch;
+    mutable context: |typing|::TypingScratch;
+    mutable inferred: |typing|::InferredTypes;
     |levels|::level_arena_reset(@mutable levels);
     |term|::term_arena_reset(@mutable terms);
     |term|::sig_arena_reset(@mutable signature);
@@ -24,9 +24,9 @@ machine main() -> u8 terminates? {
     let types: [u32; 1] = [sort];
     let targets: [u32; 2] = [0, 0];
     let constructors: [u32; 2] = [nat, succ];
-    let mutable decls: [|term|::Declaration; 64];
+    mutable decls: [|term|::Declaration; 64];
     let count: u32 = |inductive|::declare_mutual_inductive_family(@mutable levels, @mutable terms, @mutable remap, 0, 0, 0, @types[0..1], @targets[0..2], @constructors[0..2], @mutable decls, 0);
-    let mutable steps: |levels|::Budget = |levels|::budget_default();
+    mutable steps: |levels|::Budget = |levels|::budget_default();
     let result: |inductive|::IndCheckRes = |inductive|::check_inductive_block(@mutable levels, @mutable terms, @mutable signature, @mutable remap, @mutable scratch, @mutable context, @mutable inferred, @decls[0..4], 0, 1, 0, 2, @mutable steps);
     let empty: |inductive|::IndCheckRes = |inductive|::check_inductive_block(@mutable levels, @mutable terms, @mutable signature, @mutable remap, @mutable scratch, @mutable context, @mutable inferred, @decls[0..4], 0, 0, 0, 0, @mutable steps);
     match count == 4 && result.err == |levels|::ERR_OK && result.consumed == 4 && empty.err == |levels|::ERR_INVALID_INDUCTIVE { true -> 42, _ -> 7 }

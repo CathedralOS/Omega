@@ -6,8 +6,8 @@ machine visit(handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in 
 
 machine main() -> u8 {
     let zero: u64 in Trapping = 0 as +Trapping;
-    let mutable handles: [u64 in Trapping; 9] = [zero, zero, zero, zero, zero, zero, zero, zero, zero];
-    let mutable offsets: [u64 in Trapping; 9] = [zero, zero, zero, zero, zero, zero, zero, zero, zero];
+    mutable handles: [u64 in Trapping; 9] = [zero, zero, zero, zero, zero, zero, zero, zero, zero];
+    mutable offsets: [u64 in Trapping; 9] = [zero, zero, zero, zero, zero, zero, zero, zero, zero];
     visit(@mutable handles, @mutable offsets);
     let h: u64 in Trapping = handles[0];
     let o: u64 in Trapping = offsets[8];

@@ -98,7 +98,7 @@ requires count > 0u64, count <= 4u64
     prefix[0u64]
 }
 machine entry() -> bool {
-    let mutable packet: Packet = Packet { bytes: [11u8, 22u8, 33u8, 44u8] };
+    mutable packet: Packet = Packet { bytes: [11u8, 22u8, 33u8, 44u8] };
     first(@mutable packet, 2u64) == 11u8
 }
 "#;
@@ -115,7 +115,7 @@ machine store(bytes: @mutable [u8], peer: @[u8]) requires bytes.length > 0u64 {
     bytes[0u64] = 7u8;
 }
 machine entry() -> bool {
-    let mutable bytes: [u8; 2] = [19u8, 23u8];
+    mutable bytes: [u8; 2] = [19u8, 23u8];
     let peer: [u8; 1] = [42u8];
     store(@mutable bytes[..], @peer[..]);
     bytes[0u64] == 7u8 && bytes[1u64] == 23u8
@@ -320,7 +320,7 @@ fn declared_value_comparisons_under_disjunctive_guards_keep_their_selected_meani
 #[test]
 fn mutable_boolean_locals_do_not_reuse_their_initial_static_truth() {
     assert_enum_operator_value(
-        "machine entry() -> bool { let mutable flag: bool = u32 == u32; flag = false; flag || u32 == u64 }",
+        "machine entry() -> bool { mutable flag: bool = u32 == u32; flag = false; flag || u32 == u64 }",
         false,
     );
     assert_enum_operator_value(
@@ -349,7 +349,7 @@ requires info.position < 4u64
     }
 }
 machine entry() -> bool {
-    let mutable capture: Capture;
+    mutable capture: Capture;
     let info: Info = Info { position: 1u64 };
     describe::<bool>(@mutable capture, @info);
     capture.schema.fields[1u64].value == 7u32
@@ -416,6 +416,98 @@ fn a_qualified_collection_selects_its_exact_borrowed_operator() {
 }
 
 #[test]
+fn qualified_collection_range_and_generic_domain_operator_matching() {
+    let read = |declaration: &str, body: &str| {
+        let source = format!(
+            r#"
+domain [u16; 4]::Terminated requires self[3] == 0u16;
+{declaration}
+machine entry() -> bool {{
+    let words: [u16; 4] in Terminated = [11u16, 23u16, 37u16, 0u16] as +Terminated;
+    {body}
+}}
+"#
+        );
+        let typed = crate::tests::boundary_calls::typed(&source);
+        operator_program(&typed)
+    };
+    let reject_detail = |verdict: Result<RouteVerdict, String>| match verdict {
+        Err(detail) => detail,
+        Ok(RouteVerdict::Rejected { violations, .. }) => violations
+            .into_iter()
+            .map(|violation| violation.statement)
+            .collect::<Vec<_>>()
+            .join("; "),
+        Ok(other) => panic!("a qualified collection needs a declaration or cast: {other:?}"),
+    };
+
+    // Ranging over a qualified collection without a matching `[..]` declaration
+    // or explicit `-Domain` cast is refused cleanly, while an explicit cast works.
+    let missing_range = reject_detail(read(
+        "",
+        "let slice: @[u16] = @words[0..2]; slice[0] == 11u16",
+    ));
+    assert!(
+        missing_range.contains("no `[..]` declaration accepts collection")
+            && missing_range.contains("a qualified collection requires")
+            && missing_range.contains("Terminated"),
+        "{missing_range}"
+    );
+    assert_operator_value(
+        read(
+            "",
+            "let view: @[u16; 4] = (@words) as -Terminated; let slice: @[u16] = @view[0..2]; slice[0] == 11u16",
+        ),
+        true,
+    );
+
+    // An unqualified user-collection `[]` declaration cannot absorb a domain.
+    let unqualified_user_collection = crate::tests::boundary_calls::typed(
+        r#"
+data Word [copy] { value: u16; }
+domain [Word; 4]::Marked;
+machine [] at(words: @[Word; 4], index: u64) -> Word { Word { value: 99u16 } }
+machine entry() -> bool {
+    let words: [Word; 4] in Marked = [
+        Word { value: 1u16 },
+        Word { value: 2u16 },
+        Word { value: 3u16 },
+        Word { value: 0u16 }
+    ] as +Marked;
+    words[3].value == 0u16
+}
+"#,
+    );
+    let unqualified = reject_detail(operator_program(&unqualified_user_collection));
+    assert!(
+        unqualified.contains("no `[]` declaration accepts collection")
+            && unqualified.contains("Marked"),
+        "{unqualified}"
+    );
+
+    // Generic indexed domains must match their exact domain arguments.
+    let generic_domain = |actual_tag: u64| {
+        let typed = crate::tests::boundary_calls::typed(&format!(
+            r#"
+domain<const N: u64> [u16; 4]::Tag<N>;
+machine [] at(words: @[u16; 4] in Tag<1>, index: u64) -> u16 {{ 42u16 }}
+machine entry() -> bool {{
+    let words: [u16; 4] in Tag<{actual_tag}> = [11u16, 23u16, 37u16, 0u16] as +Tag<{actual_tag}>;
+    words[3] == 42u16
+}}
+"#
+        ));
+        operator_program(&typed)
+    };
+    assert_operator_value(generic_domain(1), true);
+    let mismatched = reject_detail(generic_domain(2));
+    assert!(
+        mismatched.contains("no `[]` declaration accepts collection") && mismatched.contains("Tag"),
+        "{mismatched}"
+    );
+}
+
+#[test]
 fn declared_index_lends_the_collection_and_returns_the_selected_value() {
     let declarations = "data Cell [copy] { value: u32; }\n\
         machine [] at(buffer: @[Cell; 4], index: u64) -> Cell { Cell { value: 99u32 } }";
@@ -431,7 +523,7 @@ fn declared_index_lends_the_collection_and_returns_the_selected_value() {
         true,
     );
     let refused = read(
-        "let mutable buffer: [Cell; 4]; let replacement: Cell = Cell { value: 7u32 }; \
+        "mutable buffer: [Cell; 4]; let replacement: Cell = Cell { value: 7u32 }; \
          buffer[0u64] = replacement; true",
     )
     .expect_err("a value returned by the index operator is not an assignable place");
@@ -465,7 +557,7 @@ machine [] slot<'buffer>(buffer: @'buffer mutable Buffer, index: u64) -> @'buffe
     @mutable buffer.value
 }
 machine entry() -> bool {
-    let mutable buffer: Buffer = Buffer { value: 4u64 };
+    mutable buffer: Buffer = Buffer { value: 4u64 };
     let element: @mutable u64 = buffer[0u64];
     $element = 8u64;
     buffer.value == 8u64
@@ -502,8 +594,8 @@ machine next(calls: @mutable u64) -> u64 {
     $calls
 }
 machine entry() -> bool {
-    let mutable buffer: Buffer = Buffer { value: 99u64 };
-    let mutable calls: u64 = 0u64;
+    mutable buffer: Buffer = Buffer { value: 99u64 };
+    mutable calls: u64 = 0u64;
     let result: u64 = buffer[next(@mutable calls)];
     result == 1u64 && calls == 1u64 && buffer.value == 1u64
 }
@@ -524,7 +616,7 @@ machine supplied(items: @mutable [u32; 4], index: u64)
 {requirement} reaches none
 {{ items[index] = 7u32; }}
 machine entry() -> bool {{
-    let mutable items: [u32; 4];
+    mutable items: [u32; 4];
     supplied(@mutable items, 1u64);
     items[1u64] == 7u32
 }}
@@ -1133,6 +1225,61 @@ machine build_entry() -> bool {{
 }
 
 #[test]
+fn a_sibling_requirement_can_compare_its_closed_qualified_results() {
+    use crate::tests::build_purpose::roster;
+
+    let source = r#"
+        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        trait Reader {
+            machine read(offset: u32) -> u8 in |numeric_policy|::Saturating reaches none;
+            machine stable(offset: u32)
+                requires read(offset) == read(offset);
+        }
+        machine entry() {}
+    "#;
+    let lower = |source: &str| {
+        let typed = crate::tests::boundary_calls::try_typed(source).expect("type Reader");
+        let entry = crate::tests::boundary_calls::entry(&typed);
+        let subject = typed.symbols.symbol_package_identity(entry);
+        let prepared = crate::prepare_fixture(typed);
+        let compilation = crate::lowering::prepare_compilation(
+            &prepared,
+            roster(
+                &[entry],
+                &[subject],
+                source_provenance::DependencyScope::Product,
+            ),
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .map_err(|errors| format!("{errors:?}"))?;
+        match crate::tests::entryless::whole_subject_result(crate::judge_compilation(
+            compilation.program,
+        )) {
+            Ok(RouteVerdict::Accepted(_)) => Ok(()),
+            other => Err(format!("{other:?}")),
+        }
+    };
+    lower(source).expect("compare u8 in Saturating using its concrete domain application");
+    let unrelated_membership = r#"
+        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+        domain u8::Small requires self < 16u8;
+        machine small(byte: u8 in |numeric_policy|::Saturating) -> bool
+            reaches none requires byte in Small { true }
+        trait Reader {
+            machine stable(byte: u8 in |numeric_policy|::Saturating) requires small(byte);
+        }
+        machine entry() {}
+    "#;
+    lower(unrelated_membership).expect_err("Saturating cannot discharge a different membership");
+    let effectful = lower(&source.replace(" reaches none", ""))
+        .expect_err("a sibling without a pure reach declaration has no unconditional denotation");
+    assert!(
+        effectful.contains("unconditional pure and total operation"),
+        "{effectful:?}"
+    );
+}
+
+#[test]
 fn policy_contract_diagnostics_keep_the_operator_and_substitute_the_actual() {
     let source = r#"
         use {omega}/language/core/numeric_policy/numeric_policy.omg;
@@ -1188,7 +1335,7 @@ fn nominal_cleanup_contract_diagnostics_keep_the_operator() {
     let source = r#"
         use {omega}/language/core/numeric_policy/numeric_policy.omg;
         data Room dropped by drop_room { count: u32 in |numeric_policy|::Wrapping; }
-        machine drop_room(mutable room: Room) requires room.count == 10u32 {
+        machine drop_room(room: Room) requires room.count == 10u32 {
             let Room { count } = move room;
         }
         machine entry() -> bool {

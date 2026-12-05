@@ -8,7 +8,7 @@ machine mark(page: @mutable Page, value: u8) {
 }
 
 machine qualified_array_element_copy() -> u8 {
-    let mutable first: Page;
+    mutable first: Page;
     mark(@mutable first, 42);
     let second: Page = first;
     mark(@mutable first, 1);

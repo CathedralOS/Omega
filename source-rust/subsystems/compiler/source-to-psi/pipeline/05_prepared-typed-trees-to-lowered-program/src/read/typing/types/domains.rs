@@ -124,6 +124,15 @@ impl Program<'_> {
         id: MachineId,
         domain: crate::body::DomainInstance,
     ) -> Checked<crate::body::DomainInstance> {
+        self.supplied_domain_instance_in_scope(id, domain, &self.source_scope)
+    }
+
+    pub(in crate::read) fn supplied_domain_instance_in_scope(
+        &self,
+        id: MachineId,
+        domain: crate::body::DomainInstance,
+        scope: &std::sync::Arc<crate::source_state::SourceTypeScope>,
+    ) -> Checked<crate::body::DomainInstance> {
         let typed = self.typed;
         let Some(application) = typed
             .domain_application(domain.declaration, domain.identity)
@@ -131,7 +140,6 @@ impl Program<'_> {
         else {
             return Ok(domain);
         };
-        let scope = &self.source_scope;
         let mut arguments = Vec::with_capacity(application.arguments.len());
         let mut resolved_identities = Vec::with_capacity(application.arguments.len());
         let mut exact_handles = true;

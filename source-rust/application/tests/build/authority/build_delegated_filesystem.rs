@@ -54,7 +54,7 @@ fn helper_transfers_owned_view_and_override_reaches_only_intended_child() {
         firmware.join("build.omg"),
         r#"use {omega}/build/filesystem.omg as fs;
 machine build(plan: @mutable BuildPlan) blocks? {
-    let mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     let loaded: |fs|::IoResult = blocks? |fs|::read_all("expected.sha256", @mutable buf[..], 4u64);
     let hidden: |fs|::IoResult = blocks? |fs|::read_all("build.omg", @mutable buf[..], 1u64);
     let denied: |fs|::UnitResult = blocks? |fs|::write_all("escape.txt", "no");
@@ -112,7 +112,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
         sibling.join("build.omg"),
         r#"use {omega}/build/filesystem.omg as fs;
 machine build(plan: @mutable BuildPlan) blocks? {
-    let mutable buf: [u8; 1] = [0u8];
+    mutable buf: [u8; 1] = [0u8];
     let own: |fs|::IoResult = blocks? |fs|::read_all("sibling.cfg", @mutable buf[..], 1u64);
     let foreign: |fs|::IoResult = blocks? |fs|::read_all("expected.sha256", @mutable buf[..], 1u64);
     transition own {
@@ -157,7 +157,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
         r#"use {omega}/build/dependency.omg;
 use {omega}/build/filesystem.omg as fs;
 machine register_firmware<'storage>(plan: @mutable BuildPlan<'storage>) -> DependencyRegistration {
-    let mutable tree: |fs|::MemoryFilesystem = |fs|::create_memory(plan);
+    mutable tree: |fs|::MemoryFilesystem = |fs|::create_memory(plan);
     _ = |fs|::write_memory(@mutable tree, "expected.sha256", "OK-1");
     let view: ChildFilesystem<'storage> = |fs|::into_read_only_view(plan, tree);
     let firmware: DependencyDescription<'storage> = |dependency|::from_source(
@@ -192,7 +192,7 @@ fn borrowed_view_survives_only_when_backing_and_access_remain_valid() {
         child.join("build.omg"),
         r#"use {omega}/build/filesystem.omg as fs;
 machine build(plan: @mutable BuildPlan) blocks? {
-    let mutable buf: [u8; 1] = [0u8];
+    mutable buf: [u8; 1] = [0u8];
     let loaded: |fs|::IoResult = blocks? |fs|::read_all("token.txt", @mutable buf[..], 1u64);
     transition loaded {
         |fs|::IoResult::Ok { count } -> check(plan, count, buf[0]),
@@ -229,7 +229,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
         r#"use {omega}/build/dependency.omg;
 use {omega}/build/filesystem.omg as fs;
 machine build(plan: @mutable BuildPlan) suspends? {
-    let mutable tree: |fs|::MemoryFilesystem = |fs|::create_memory(plan);
+    mutable tree: |fs|::MemoryFilesystem = |fs|::create_memory(plan);
     _ = |fs|::write_memory(@mutable tree, "token.txt", "B");
     let view: ChildFilesystem = |fs|::borrow_read_only_view(@tree);
     let dep: DependencyDescription = |dependency|::with_filesystem(
@@ -261,7 +261,7 @@ machine build(plan: @mutable BuildPlan) suspends? {
         r#"use {omega}/build/dependency.omg;
 use {omega}/build/filesystem.omg as fs;
 machine lend_local<'storage>(plan: @mutable BuildPlan<'storage>) -> DependencyRegistration {
-    let mutable tree: |fs|::MemoryFilesystem = |fs|::create_memory(plan);
+    mutable tree: |fs|::MemoryFilesystem = |fs|::create_memory(plan);
     _ = |fs|::write_memory(@mutable tree, "token.txt", "B");
     let view: ChildFilesystem = |fs|::borrow_read_only_view(@tree);
     let dep: DependencyDescription = |dependency|::with_filesystem(
@@ -291,7 +291,7 @@ machine build(plan: @mutable BuildPlan) {
         r#"use {omega}/build/dependency.omg;
 use {omega}/build/filesystem.omg as fs;
 machine build(plan: @mutable BuildPlan) suspends? {
-    let mutable tree: |fs|::MemoryFilesystem = |fs|::create_memory(plan);
+    mutable tree: |fs|::MemoryFilesystem = |fs|::create_memory(plan);
     _ = |fs|::write_memory(@mutable tree, "token.txt", "B");
     let view: ChildFilesystem = |fs|::borrow_read_only_view(@tree);
     let dep: DependencyDescription = |dependency|::with_filesystem(
@@ -326,7 +326,7 @@ fn two_concurrent_children_read_same_path_from_different_views() {
             format!(
                 r#"use {{omega}}/build/filesystem.omg as fs;
 machine build(plan: @mutable BuildPlan) blocks? {{
-    let mutable buf: [u8; 1] = [0u8];
+    mutable buf: [u8; 1] = [0u8];
     let loaded: |fs|::IoResult = blocks? |fs|::read_all("config.txt", @mutable buf[..], 1u64);
     transition loaded {{
         |fs|::IoResult::Ok {{ count }} -> check(plan, count, buf[0]),
@@ -360,7 +360,7 @@ machine build(plan: @mutable BuildPlan) blocks? {{
                 r#"use {{omega}}/build/dependency.omg;
 use {{omega}}/build/filesystem.omg as fs;
 machine register<'storage>(plan: @mutable BuildPlan<'storage>) -> DependencyRegistration {{
-    let mutable tree: |fs|::MemoryFilesystem = |fs|::create_memory(plan);
+    mutable tree: |fs|::MemoryFilesystem = |fs|::create_memory(plan);
     _ = |fs|::write_memory(@mutable tree, "config.txt", "{content}");
     let view: ChildFilesystem<'storage> = |fs|::into_read_only_view(plan, tree);
     let dep: DependencyDescription<'storage> = |dependency|::with_filesystem(

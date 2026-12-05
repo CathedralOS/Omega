@@ -7,7 +7,7 @@ machine pick<'a>(grid: @'a mutable Grid, index: u64) -> @'a mutable i64 requires
     @mutable grid.cells[index].x
 }
 machine main() crashes? Trap {
-    let mutable grid: Grid = Grid {
+    mutable grid: Grid = Grid {
         cells: [Cell { x: 1, y: 2 }, Cell { x: 3, y: 4 }, Cell { x: 5, y: 6 }, Cell { x: 7, y: 8 }],
         tag: 0,
     };

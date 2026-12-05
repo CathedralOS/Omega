@@ -69,7 +69,7 @@ public machine buf_push_bytes(buf: @mutable TextBuf, src: @[u8]) terminates? {
 }
 
 public machine buf_push_u64(buf: @mutable TextBuf, value: u64) terminates? {
-    let mutable digits: [u8; 24];
+    mutable digits: [u8; 24];
     let count: u64 = format_digits(value, @mutable digits);
     emit_rev(buf, @digits, count)
 

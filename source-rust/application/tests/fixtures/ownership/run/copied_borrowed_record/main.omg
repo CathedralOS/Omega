@@ -7,7 +7,7 @@ requires index < cells.length
 }
 
 machine main() crashes? Trap {
-    let mutable cells: [Cell; 2] = [Cell { left: 1u32, right: 2u32 }, Cell { left: 3u32, right: 4u32 }];
+    mutable cells: [Cell; 2] = [Cell { left: 1u32, right: 2u32 }, Cell { left: 3u32, right: 4u32 }];
     let value: Cell = read(@mutable cells[..], 1u64);
     transition value.left == 3u32 && value.right == 4u32 {
         true -> done(),

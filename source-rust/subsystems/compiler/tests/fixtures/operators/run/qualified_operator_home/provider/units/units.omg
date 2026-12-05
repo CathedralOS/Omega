@@ -5,7 +5,7 @@ use {omega}/language/core/access/access.omg;
 public StampAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan =
+        mutable plan: |layout|::AccessPlan =
             |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         plan
     }

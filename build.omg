@@ -1,7 +1,7 @@
 use {omega}/build/workspace.omg;
 
 machine build(plan: @mutable BuildPlan) {
-    let mutable members: WorkspaceMembers = WorkspaceMembers {};
+    mutable members: WorkspaceMembers = WorkspaceMembers {};
     members = |workspace|::with_member(plan, members, "source/library/system");
     members = |workspace|::with_member(plan, members, "source/library/allocation");
     members = |workspace|::with_member(plan, members, "source/foundation/wire");

@@ -444,7 +444,7 @@ terminates?
     parsed.pkg_count = 0;
     parsed.snap_total = 0;
     parsed.edge_count = 0;
-    let mutable reader: SectionReader;
+    mutable reader: SectionReader;
     sr_open(@mutable reader, sections.subject_start, sections.subject_end);
     let pkgs: u64 = sr_take_count(@mutable reader, req, 37);
     parsed.pkg_count = pkgs;
@@ -641,7 +641,7 @@ terminates?
 machine hash_port_u16_decimal(ctx: @mutable |blake3|::Hasher, port: u16)
 terminates?
 {
-    let mutable tmp: [u8; 5];
+    mutable tmp: [u8; 5];
     let len: u64 = fmt_u16(port, @mutable tmp);
     |blake3|::update_u64_be(ctx, len);
     emit(ctx, @tmp, len, 0);
@@ -706,13 +706,13 @@ machine compute_row_pkg_key(
 ) -> |blake3|::Digest32
 terminates?
 {
-    let mutable ctx: |blake3|::Hasher = |blake3|::init();
+    mutable ctx: |blake3|::Hasher = |blake3|::init();
     let prefix: [u8; 29] = "omega-package-key-identity-v1";
     |blake3|::update_field(@mutable ctx, @prefix[..]);
     |blake3|::update_field_span(@mutable ctx, @req.bytes[..], name_start, name_len);
 
     let fam: u8 = |input|::request_byte(req, lin_start);
-    let mutable r: SectionReader;
+    mutable r: SectionReader;
     let lin_end: u64 = match lin_start <= 65536 && lin_len <= 65536 - lin_start {
         true -> lin_start + lin_len,
         _ -> lin_start
@@ -799,7 +799,7 @@ terminates?
 machine validate_phase3_pkg_keys(req: @|input|::Request, p: @ParsedRequest) -> |results|::Outcome
 terminates?
 {
-    let mutable zero_prev: |blake3|::Digest32;
+    mutable zero_prev: |blake3|::Digest32;
     walk(req, p, 0, zero_prev)
 
     machine walk(req: @|input|::Request, p: @ParsedRequest, i: u64, prev: |blake3|::Digest32) -> |results|::Outcome
@@ -914,8 +914,8 @@ terminates?
 
     // Kahn's topological peel over 0..pkg_count.
     machine check_acyclic(p: @ParsedRequest) -> |results|::Outcome terminates? {
-        let mutable indeg: [u8; 16];
-        let mutable done: [u8; 16];
+        mutable indeg: [u8; 16];
+        mutable done: [u8; 16];
         init_indeg(p, @mutable indeg, 0);
         let peeled: u64 = peel(p, @mutable indeg, @mutable done, 0, 0);
         transition peeled == p.pkg_count {
@@ -1006,7 +1006,7 @@ terminates?
 
     // Reachability from root_pkg along requester -> target edges.
     machine check_reachable(p: @ParsedRequest) -> |results|::Outcome terminates? {
-        let mutable vis: [u8; 16];
+        mutable vis: [u8; 16];
         mark_root(p, @mutable vis);
         propagate(p, @mutable vis, 0);
         verify_all(p, @vis, 0)
@@ -1267,7 +1267,7 @@ machine parse_invocation_phase6(
 ) -> |results|::Outcome
 terminates?
 {
-    let mutable reader: SectionReader;
+    mutable reader: SectionReader;
     sr_open(@mutable reader, sections.invocation_start, sections.invocation_end);
     parsed.inv_product = sr_take_tag(@mutable reader, req, 1, 4);
     let prof_off: u64 = reader.cursor;
@@ -1309,7 +1309,7 @@ machine validate_phase8_commitment(
 ) -> |results|::Outcome
 terminates?
 {
-    let mutable ctx: |blake3|::Hasher = |blake3|::init();
+    mutable ctx: |blake3|::Hasher = |blake3|::init();
     let dom: [u8; 29] = "omega.ocreq.subject.blake3.v1";
     |blake3|::update_slice(@mutable ctx, @dom[..]);
     |blake3|::update_byte(@mutable ctx, 0);
@@ -1412,7 +1412,7 @@ terminates?
         out_buf: @mutable |emit|::ArtifactBuffer
     ) -> |results|::Outcome
     terminates? {
-        let mutable parsed: ParsedRequest;
+        mutable parsed: ParsedRequest;
         let p2: |results|::Outcome = parse_subject_phase2(request, sections, @mutable parsed);
         transition p2.tag != |results|::TAG_COMPLETE {
             true -> p2,

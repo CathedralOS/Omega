@@ -1,9 +1,10 @@
 data Context { size: u32; entries: [u32; 128]; }
-        machine main()->u8 {let mutable ctx:Context; ctx.size=5; read(@ctx,0)}
-        machine read(ctx:@Context,mutable index:u32)->u8 requires index<128 {
-            let distance:u32=index+1;
-            index=0;
-            transition index<ctx.size {
+        machine main()->u8 {mutable ctx:Context; ctx.size=5; read(@ctx,0)}
+        machine read(ctx:@Context,index:u32)->u8 requires index<128 {
+            mutable updated_index: u32 = index;
+            let distance:u32=updated_index+1;
+            updated_index=0;
+            transition updated_index<ctx.size {
                 true->match ctx.size-distance==0 {true->42,_->7}, _->7
             }
         }

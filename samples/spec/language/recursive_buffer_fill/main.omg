@@ -26,8 +26,8 @@ requires position < bytes.length
 }
 
 machine main() crashes? Trap {
-    let mutable cells: Cells;
-    let mutable bytes: [u8; 4];
+    mutable cells: Cells;
+    mutable bytes: [u8; 4];
     let field_count: u64 = fill_field(@mutable cells, 0);
     let array_count: u64 = fill_array(@mutable bytes, 0);
     let array_filled: bool = bytes[0] == 5 && bytes[3] == 5;

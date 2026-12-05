@@ -92,8 +92,8 @@ machine test_group1_psi_header_roundtrip(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable buf: |psi|::PsiBuffer;
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     |psi|::reset_psi_module(@mutable pm);
     let prep: bool = |index|::scan_file(@src[..], ts, prog)
@@ -136,8 +136,8 @@ machine test_group2_psi_tags_trailing(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable buf: |psi|::PsiBuffer;
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
     let src: [u8; 143] = "machine add(a: u8, b: u8) -> u8 requires a <= 100, b <= 100 { a + b } machine main() -> u8 { transition 1 < 2 { true -> add(20, 22), _ -> 0 } }";
     |psi|::reset_psi_module(@mutable pm);
     let ok1: bool = |index|::scan_file(@src[..], ts, prog)
@@ -197,8 +197,8 @@ machine test_group3_psi_limits(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable buf: |psi|::PsiBuffer;
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     |psi|::reset_psi_module(@mutable pm);
     let ok0: bool = |index|::scan_file(@src[..], ts, prog)
@@ -237,9 +237,9 @@ machine test_group4_psi_interpreter(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable buf: |psi|::PsiBuffer;
-    let mutable st: |psi|::PsiExecState;
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
     let src: [u8; 106] = "machine add(a: u8, b: u8) -> u8 requires a <= 100, b <= 100 { a + b } machine main() -> u8 { add(20, 22) }";
     let r_pos: |psi|::PsiExecResult = |cli|::cli_run_source_psi(@src[..], 1000, ts, prog, ir, cs, @mutable pm, @mutable buf, @mutable st);
     let pos_ok: bool = r_pos.outcome == |psi|::PSI_OUTCOME_RETURNED && r_pos.exit_code == 42;
@@ -312,7 +312,7 @@ machine test_group6_linux_arm64_elf(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable img: |elf_a64|::Elf64Arm64Image;
+    mutable img: |elf_a64|::Elf64Arm64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_LINUX_ARM64, ts, prog, ir, cs, out);
     let pos_ok: bool = main_id == 1
@@ -345,7 +345,7 @@ machine test_group7_macos_arm64_macho(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable img: |macho_a64|::MachO64Arm64Image;
+    mutable img: |macho_a64|::MachO64Arm64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_MACOS_ARM64, ts, prog, ir, cs, out);
     let pos_ok: bool = main_id == 1
@@ -377,7 +377,7 @@ machine test_group8_windows_arm64_pe(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable img: |pe_a64|::Pe64Arm64Image;
+    mutable img: |pe_a64|::Pe64Arm64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_WINDOWS_ARM64, ts, prog, ir, cs, out);
     let pos_ok: bool = main_id == 1
@@ -406,8 +406,8 @@ machine test_group9_build_and_cli(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable cfg: |cli|::BuildConfig;
-    let mutable prov: |arena|::ProviderTable;
+    mutable cfg: |cli|::BuildConfig;
+    mutable prov: |arena|::ProviderTable;
 
     // Positive: build.omg with all 5 hosted targets
     let b_all: [u8; 353] = "use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::bind(builder, linux_x86_64::ProgramEntry, entry); Build::bind(builder, linux_arm64::ProgramEntry, entry); Build::bind(builder, macos_arm64::ProgramEntry, entry); Build::bind(builder, windows_x86_64::ProgramEntry, entry); Build::bind(builder, windows_arm64::ProgramEntry, entry); }";

@@ -135,8 +135,8 @@ public machine main() crashes? Trap {
     let b: |simd|::Lanes<u8, 16> = |packed|::load(@right);
     let xor: |simd|::Lanes<u8, 16> = |packed|::bit_xor(@a, @b);
     let fold: |simd|::Lanes<u8, 16> = |packed|::clmul_step(@a, @b);
-    let mutable x: [u8; 16];
-    let mutable product: [u8; 16];
+    mutable x: [u8; 16];
+    mutable product: [u8; 16];
     |packed|::store(@mutable x, @xor);
     |packed|::store(@mutable product, @fold);
     transition x[0] == 240u8 && x[1] == 170u8 && x[2] == 2u8 && x[3] == 214u8
@@ -169,7 +169,7 @@ public machine main() crashes? Trap {
     let a: |simd|::Lanes<u8, 16> = |u8x16|::load(@left);
     let b: |simd|::Lanes<u8, 16> = |u8x16|::load(@right);
     let sum: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@a, @b);
-    let mutable out: [u8; 16];
+    mutable out: [u8; 16];
     |u8x16|::store(@mutable out, @sum);
     transition out[0] == 0u8 && out[1] == 44u8 && out[2] == 0u8 && out[3] == 128u8 &&
                out[4] == 0u8 && out[5] == 255u8 && out[6] == 4u8 && out[7] == 0u8 &&
@@ -200,7 +200,7 @@ machine sum() -> u64 {
     let a: |simd|::Lanes<u8, 16> = |u8x16|::load(@x);
     let b: |simd|::Lanes<u8, 16> = |u8x16|::load(@y);
     let s: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@a, @b);
-    let mutable out: [u8; 16];
+    mutable out: [u8; 16];
     |u8x16|::store(@mutable out, @s);
     (out[0] as u64) + (out[15] as u64)
 }
@@ -265,7 +265,7 @@ machine up(out: @mutable [u8], raw: @[u8], prior: @[u8]) requires out.length >= 
 public machine main() crashes? Trap {
     let raw: [u8; 20] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8];
     let prior: [u8; 20] = [250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8, 250u8];
-    let mutable out: [u8; 20] = [7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8];
+    mutable out: [u8; 20] = [7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8];
     up(@mutable out[..], @raw[..], @prior[..]);
     transition out[3] == 7u8 && out[4] == 252u8 && out[9] == 1u8 && out[19] == 11u8 {
         true -> done(),
@@ -301,11 +301,11 @@ public machine main() crashes? Trap {
     let and_v: |simd|::Lanes<i16, 8> = |i16x8|::bit_and(@mask, @val);
     let andn_v: |simd|::Lanes<i16, 8> = |i16x8|::bit_and_not(@mask, @val);
 
-    let mutable out_abs: [i16; 8];
-    let mutable out_min: [i16; 8];
-    let mutable out_cmp: [i16; 8];
-    let mutable out_and: [i16; 8];
-    let mutable out_andn: [i16; 8];
+    mutable out_abs: [i16; 8];
+    mutable out_min: [i16; 8];
+    mutable out_cmp: [i16; 8];
+    mutable out_and: [i16; 8];
+    mutable out_andn: [i16; 8];
 
     |i16x8|::store(@mutable out_abs, @abs_v);
     |i16x8|::store(@mutable out_min, @min_v);
@@ -604,11 +604,11 @@ public machine main() crashes? Trap {
     let acc1: |simd|::Lanes<f32, 4> = |f32x4|::fma(@va, @vb, @vc);
     let acc2: |simd|::Lanes<f32, 4> = |f32x4|::fma(@vb, @vb, @acc1);
 
-    let mutable out_sum: [f32; 4];
-    let mutable out_diff: [f32; 4];
-    let mutable out_prod: [f32; 4];
-    let mutable out_acc1: [f32; 4];
-    let mutable out_acc2: [f32; 4];
+    mutable out_sum: [f32; 4];
+    mutable out_diff: [f32; 4];
+    mutable out_prod: [f32; 4];
+    mutable out_acc1: [f32; 4];
+    mutable out_acc2: [f32; 4];
     |f32x4|::store(@mutable out_sum, @sum);
     |f32x4|::store(@mutable out_diff, @diff);
     |f32x4|::store(@mutable out_prod, @prod);
@@ -624,7 +624,7 @@ public machine main() crashes? Trap {
     let fb: |simd|::Lanes<f32, 4> = |f32x4|::load(@fma_b_arr);
     let fc: |simd|::Lanes<f32, 4> = |f32x4|::load(@fma_c_arr);
     let fma_exact: |simd|::Lanes<f32, 4> = |f32x4|::fma(@fa, @fb, @fc);
-    let mutable out_exact: [f32; 4];
+    mutable out_exact: [f32; 4];
     |f32x4|::store(@mutable out_exact, @fma_exact);
 
     let ok_basic: bool =
@@ -663,7 +663,7 @@ public machine main() {
     let lb: |simd|::Lanes<f32, 4> = |f32x4|::load(@b);
     let lc: |simd|::Lanes<f32, 4> = |f32x4|::load(@c);
     let r: |simd|::Lanes<f32, 4> = |f32x4|::fma(@la, @lb, @lc);
-    let mutable out: [f32; 4];
+    mutable out: [f32; 4];
     |f32x4|::store(@mutable out, @r);
 }
 "#;
@@ -708,7 +708,7 @@ public machine main() crashes? Trap {
     let vc: |simd|::Lanes<u8, 16> = |u8x16|::load(@chunk);
     let vs: |simd|::Lanes<u8, 16> = |u8x16|::load(@spaces);
     let eq_spaces: |simd|::Lanes<u8, 16> = |u8x16|::eq_mask(@vc, @vs);
-    let mutable eq_out: [u8; 16];
+    mutable eq_out: [u8; 16];
     |u8x16|::store(@mutable eq_out, @eq_spaces);
     let space_mask: u32 = |u8x16|::movemask(@eq_spaces);
 
@@ -744,7 +744,7 @@ public machine main() crashes? Trap {
     let vl: |simd|::Lanes<u8, 16> = |u8x16|::load(@left_s);
     let vr: |simd|::Lanes<u8, 16> = |u8x16|::load(@right_s);
     let gt_res: |simd|::Lanes<u8, 16> = |u8x16|::gt_signed_mask(@vl, @vr);
-    let mutable gt_out: [u8; 16];
+    mutable gt_out: [u8; 16];
     |u8x16|::store(@mutable gt_out, @gt_res);
     let gt_mask: u32 = |u8x16|::movemask(@gt_res);
 
@@ -880,10 +880,10 @@ public machine main() crashes? Trap {{
     let v_shr0: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<0u64>(@va);
     let v_shl31: |simd|::Lanes<u32, 4> = |u32x4|::shift_left::<31u64>(@va);
     let v_shr31: |simd|::Lanes<u32, 4> = |u32x4|::shift_right::<31u64>(@va);
-    let mutable out_shl0: [u32; 4];
-    let mutable out_shr0: [u32; 4];
-    let mutable out_shl31: [u32; 4];
-    let mutable out_shr31: [u32; 4];
+    mutable out_shl0: [u32; 4];
+    mutable out_shr0: [u32; 4];
+    mutable out_shl31: [u32; 4];
+    mutable out_shr31: [u32; 4];
     |u32x4|::store(@mutable out_shl0, @v_shl0);
     |u32x4|::store(@mutable out_shr0, @v_shr0);
     |u32x4|::store(@mutable out_shl31, @v_shl31);
@@ -895,11 +895,11 @@ public machine main() crashes? Trap {{
     let v_andn_ba: |simd|::Lanes<u32, 4> = |u32x4|::bit_and_not(@vb, @va);
     let v_xor: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@va, @vb);
     let v_or: |simd|::Lanes<u32, 4> = |u32x4|::bit_or(@va, @vb);
-    let mutable out_and: [u32; 4];
-    let mutable out_andn_ab: [u32; 4];
-    let mutable out_andn_ba: [u32; 4];
-    let mutable out_xor: [u32; 4];
-    let mutable out_or: [u32; 4];
+    mutable out_and: [u32; 4];
+    mutable out_andn_ab: [u32; 4];
+    mutable out_andn_ba: [u32; 4];
+    mutable out_xor: [u32; 4];
+    mutable out_or: [u32; 4];
     |u32x4|::store(@mutable out_and, @v_and);
     |u32x4|::store(@mutable out_andn_ab, @v_andn_ab);
     |u32x4|::store(@mutable out_andn_ba, @v_andn_ba);
@@ -924,7 +924,7 @@ public machine main() crashes? Trap {{
 
     let round_tmp: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@s0, @ch);
     let round: |simd|::Lanes<u32, 4> = |u32x4|::bit_xor(@round_tmp, @maj);
-    let mutable out_round: [u32; 4];
+    mutable out_round: [u32; 4];
     |u32x4|::store(@mutable out_round, @round);
 
     transition {eq_shl0} && {eq_shr0} && {eq_shl31} && {eq_shr31} &&
@@ -1082,7 +1082,7 @@ public machine main() crashes? Trap {
     let left: |simd|::Lanes<u8, 16> = |bytes|::load(@a);
     let right: |simd|::Lanes<u8, 16> = |bytes|::load(@b);
     let dots: |simd|::Lanes<u32, 4> = |words|::udot_u8x16(@left, @right);
-    let mutable lanes: [u32; 4];
+    mutable lanes: [u32; 4];
     |words|::store(@mutable lanes, @dots);
     transition lanes[0u64] == 260100u32 && lanes[1u64] == 49150u32 && lanes[2u64] == 620u32 && lanes[3u64] == 48u32 {
         true -> done(),
@@ -1108,7 +1108,7 @@ public machine main() crashes? Trap {
     let values: |simd|::Lanes<u8, 16> = |u8x16|::load(@table);
     let selectors: |simd|::Lanes<u8, 16> = |u8x16|::load(@indices);
     let result: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@values, @selectors);
-    let mutable out: [u8; 16];
+    mutable out: [u8; 16];
     |u8x16|::store(@mutable out, @result);
     transition out[0] == 3u8 && out[1] == 2u8 && out[2] == 0u8 && out[3] == 0u8 &&
                out[4] == 0u8 && out[5] == 0u8 && out[6] == 0u8 && out[7] == 0u8 &&
@@ -1274,10 +1274,10 @@ public machine main() crashes? Trap {{
     let c2: |simd|::Lanes<u32, 4> = bswap_u32x4(@c2_le, @mask);
     let c3: |simd|::Lanes<u32, 4> = bswap_u32x4(@c3_le, @mask);
 
-    let mutable out0: [u32; 4];
-    let mutable out1: [u32; 4];
-    let mutable out2: [u32; 4];
-    let mutable out3: [u32; 4];
+    mutable out0: [u32; 4];
+    mutable out1: [u32; 4];
+    mutable out2: [u32; 4];
+    mutable out3: [u32; 4];
     |u32x4|::store(@mutable out0, @c0);
     |u32x4|::store(@mutable out1, @c1);
     |u32x4|::store(@mutable out2, @c2);
@@ -1336,7 +1336,7 @@ public machine main() crashes? Trap {
     let values: |simd|::Lanes<u8, 16> = |u8x16|::load(@left);
     let mask: |simd|::Lanes<u8, 16> = |u8x16|::load(@right);
     let result: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@values, @mask);
-    let mutable out: [u8; 16];
+    mutable out: [u8; 16];
     |u8x16|::store(@mutable out, @result);
     transition out[0] == 3u8 && out[1] == 31u8 && out[2] == 53u8 && out[3] == 55u8 &&
                out[4] == 95u8 && out[5] == 120u8 && out[6] == 127u8 && out[7] == 122u8 &&
@@ -1370,7 +1370,7 @@ public machine main() crashes? Trap {{
     let l: |simd|::Lanes<i16, 8> = |words|::load(@a);
     let r: |simd|::Lanes<i16, 8> = |words|::load(@b);
     let distance: |simd|::Lanes<i16, 8> = |words|::abs_diff(@l, @r);
-    let mutable lanes: [i16; 8];
+    mutable lanes: [i16; 8];
     |words|::store(@mutable lanes, @distance);
 {checks}    transition ok {{
         true -> done(),
@@ -1403,7 +1403,7 @@ public machine main() crashes? Trap {{
     let l: |simd|::Lanes<i16, 8> = |words|::load(@a);
     let r: |simd|::Lanes<i16, 8> = |words|::load(@b);
     let product: |simd|::Lanes<i16, 8> = |words|::wrapping_mul(@l, @r);
-    let mutable lanes: [i16; 8];
+    mutable lanes: [i16; 8];
     |words|::store(@mutable lanes, @product);
 {checks}    transition ok {{
         true -> done(),
@@ -1456,7 +1456,7 @@ public machine main() crashes? Trap {{
     // 1. vdot1_f32x8
     let a8: [f32; 8] = [1.0f32, -2.0f32, 3.5f32, 4.0f32, -0.5f32, 6.0f32, 7.25f32, -8.0f32];
     let b8: [f32; 8] = [2.0f32, 3.0f32, 4.0f32, -1.0f32, 8.0f32, 0.5f32, 4.0f32, -0.25f32];
-    let mutable out8: [f32; 1];
+    mutable out8: [f32; 1];
     asm {{ vdot1_f32x8 out8, a8, b8 }}
 
     // 2. vdot1_f32x64 (in-range offset 17 and clamped offset 99 -> 64)
@@ -1464,8 +1464,8 @@ public machine main() crashes? Trap {{
     let b128: [f32; 128] = {b128_lit};
     let off17: [u64; 1] = [17u64];
     let off99: [u64; 1] = [99u64];
-    let mutable out64_17: [f32; 1];
-    let mutable out64_99: [f32; 1];
+    mutable out64_17: [f32; 1];
+    mutable out64_99: [f32; 1];
     asm {{ vdot1_f32x64 out64_17, a64, b128, off17 }}
     asm {{ vdot1_f32x64 out64_99, a64, b128, off99 }}
 
@@ -1475,9 +1475,9 @@ public machine main() crashes? Trap {{
     let p_vec_tail: [u64; 2] = [5u64, 37u64];
     let p_tail_only: [u64; 2] = [12u64, 3u64];
     let p_empty: [u64; 2] = [0u64, 0u64];
-    let mutable out4_vt: [f32; 4];
-    let mutable out4_to: [f32; 4];
-    let mutable out4_em: [f32; 4];
+    mutable out4_vt: [f32; 4];
+    mutable out4_to: [f32; 4];
+    mutable out4_em: [f32; 4];
     asm {{ vdot4_f32_1024_2048 out4_vt, a1024, b2048, p_vec_tail }}
     asm {{ vdot4_f32_1024_2048 out4_to, a1024, b2048, p_tail_only }}
     asm {{ vdot4_f32_1024_2048 out4_em, a1024, b2048, p_empty }}
@@ -1596,12 +1596,12 @@ public machine main() crashes? Trap terminates? {{
     let zero_in: [f32; 1] = [0.0f32];
     let half_in: [f32; 1] = [0.5f32];
 
-    let mutable v_splat: [f32; 8];
-    let mutable v_add: [f32; 8];
-    let mutable v_sub: [f32; 8];
-    let mutable v_mul: [f32; 8];
-    let mutable v_fma: [f32; 8];
-    let mutable v_hsum: [f32; 1];
+    mutable v_splat: [f32; 8];
+    mutable v_add: [f32; 8];
+    mutable v_sub: [f32; 8];
+    mutable v_mul: [f32; 8];
+    mutable v_fma: [f32; 8];
+    mutable v_hsum: [f32; 1];
 
     asm {{ splat_f32x8 v_splat, s_in }}
     asm {{ add_f32x8 v_add, a, b }}
@@ -1610,15 +1610,15 @@ public machine main() crashes? Trap terminates? {{
     asm {{ fma_f32x8 v_fma, c, a, b }}
     asm {{ hsum_f32x8 v_hsum, a }}
 
-    let mutable acc0: [f32; 8];
-    let mutable step: [f32; 8];
+    mutable acc0: [f32; 8];
+    mutable step: [f32; 8];
     let cur_a0: [f32; 8] = {a_lit};
     asm {{ splat_f32x8 acc0, zero_in }}
     asm {{ splat_f32x8 step, half_in }}
 
     let acc: [f32; 8] = dot_loop(acc0, cur_a0, b, step);
 
-    let mutable loop_hsum: [f32; 1];
+    mutable loop_hsum: [f32; 1];
     asm {{ hsum_f32x8 loop_hsum, acc }}
 
     let ok_splat: bool =
@@ -1671,8 +1671,8 @@ machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) 
         requires k < 4u64
         terminates?
         {{
-            let mutable next_acc: [f32; 8];
-            let mutable next_a: [f32; 8];
+            mutable next_acc: [f32; 8];
+            mutable next_a: [f32; 8];
             asm {{ fma_f32x8 next_acc, acc_cur, a_cur, b_in }}
             asm {{ add_f32x8 next_a, a_cur, step_in }}
             transition {{ _ -> iter(k + 1u64, next_acc, next_a, b_in, step_in) }}
@@ -1815,12 +1815,12 @@ public machine main() crashes? Trap terminates? {{
     let zero_in: [f32; 1] = [0.0f32];
     let step_in: [f32; 1] = [0.125f32];
 
-    let mutable g: [f32; 8];
-    let mutable bi: [f32; 8];
-    let mutable m: [f32; 8];
-    let mutable s: [f32; 8];
-    let mutable f: [f32; 8];
-    let mutable chain_hsum: [f32; 1];
+    mutable g: [f32; 8];
+    mutable bi: [f32; 8];
+    mutable m: [f32; 8];
+    mutable s: [f32; 8];
+    mutable f: [f32; 8];
+    mutable chain_hsum: [f32; 1];
 
     asm {{ splat_f32x8 g, gain_in }}
     asm {{ splat_f32x8 bi, bias_in }}
@@ -1829,13 +1829,13 @@ public machine main() crashes? Trap terminates? {{
     asm {{ fma_f32x8 f, s, b, g }}
     asm {{ hsum_f32x8 chain_hsum, f }}
 
-    let mutable z: [f32; 8];
-    let mutable step: [f32; 8];
+    mutable z: [f32; 8];
+    mutable step: [f32; 8];
     asm {{ splat_f32x8 z, zero_in }}
     asm {{ splat_f32x8 step, step_in }}
 
     let combined: [f32; 8] = dual_fma_loop(z, z, a, b, step);
-    let mutable loop_hsum: [f32; 1];
+    mutable loop_hsum: [f32; 1];
     asm {{ hsum_f32x8 loop_hsum, combined }}
 
     let ok_chain: bool = chain_hsum[0] == {exp_chain:?}f32;
@@ -1882,16 +1882,16 @@ machine dual_fma_loop(
         requires k < 16u64
         terminates?
         {{
-            let mutable next0: [f32; 8];
-            let mutable next1: [f32; 8];
-            let mutable next_cur: [f32; 8];
+            mutable next0: [f32; 8];
+            mutable next1: [f32; 8];
+            mutable next_cur: [f32; 8];
             asm {{ fma_f32x8 next0, acc0, cur, b_in }}
             asm {{ fma_f32x8 next1, acc1, b_in, step_in }}
             asm {{ add_f32x8 next_cur, cur, step_in }}
             transition {{ _ -> iter(k + 1u64, next0, next1, next_cur, b_in, step_in) }}
         }}
         machine finish(acc0: [f32; 8], acc1: [f32; 8]) -> [f32; 8] {{
-            let mutable out: [f32; 8];
+            mutable out: [f32; 8];
             asm {{ sub_f32x8 out, acc0, acc1 }}
             out
         }}
@@ -1964,7 +1964,7 @@ fn vstepup_f32x64_matches_reference_bit_for_bit_across_orders_engines_and_target
         let exp = reference(ord);
         checks.push_str(&format!(
             "    let ord_{idx}: [u64; 1] = [{ord}u64];\n\
-             \x20   let mutable out_{idx}: [f32; 65];\n\
+             \x20   mutable out_{idx}: [f32; 65];\n\
              \x20   asm {{ vstepup_f32x64 out_{idx}, refl, ord_{idx} }}\n\
              \x20   let exp_{idx}: [f32; 65] = {exp_lit};\n\
              \x20   let ok_{idx}: bool = arrays_bit_equal(out_{idx}, exp_{idx});\n",
@@ -2099,7 +2099,7 @@ fn vsincdot2_f32x8_matches_reference_bit_for_bit_across_cases_engines_and_target
         let exp = reference(packed);
         checks.push_str(&format!(
             "    let idx_{idx}: [u64; 1] = [{packed}u64];\n\
-             \x20   let mutable out_{idx}: [f32; 2];\n\
+             \x20   mutable out_{idx}: [f32; 2];\n\
              \x20   asm {{ vsincdot2_f32x8 out_{idx}, buf, sinc, idx_{idx} }}\n\
              \x20   let ok_{idx}: bool = out_{idx}[0] == {e0:?}f32 && out_{idx}[1] == {e1:?}f32;\n",
             e0 = exp[0],

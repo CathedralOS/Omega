@@ -13,7 +13,7 @@ machine build(builder: @mutable BuildPlan) {
     let schema: ProductTypeSchema = BuildDeclarations::schema(@builder.declarations, "|payload|::Packet");
     let provider: ProductProviderRef = BuildDeclarations::provider(@builder.declarations, "|payload|::Provider");
     let ordinary: OrdinaryPath = OrdinaryPath {};
-    let mutable visits: Visits = Visits { value: 0 as + |numeric_policy|::Wrapping };
+    mutable visits: Visits = Visits { value: 0 as + |numeric_policy|::Wrapping };
     let schema_path: @[u8] = ProductTypeSchema::path(@schema);
     let provider_path: @[u8] = ProductProviderRef::path(@provider);
     let ordinary_path: u64 = path(@ordinary, @mutable visits);

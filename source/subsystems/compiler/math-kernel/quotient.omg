@@ -1271,8 +1271,8 @@ machine decl_18_unique(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermAr
     let _h621: u32 = |tm|::term_var(ta, 0);
     let _h622: u32 = |tm|::term_app(ta, _h620, _h621);
     let ret: u32 = |tm|::term_id(ta, _h616, _h619, _h622);
-    let mutable id_fam: u32 = 0;
-    let mutable sets_fn: u32 = 0;
+    mutable id_fam: u32 = 0;
+    mutable sets_fn: u32 = 0;
     decl_18_id_and_sets(la, ta, q7, l2, @mutable id_fam, @mutable sets_fn);
     // coherence under [A(10), R(9), P(8), sets(7), s1(6), s2(5), h(4), z(3), a(2), b(1), r(0)]:
     let q10: u32 = q_of(la, ta, 10);

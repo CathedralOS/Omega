@@ -13,9 +13,10 @@ machine change<'storage>(bundle: @mutable Bundle<'storage>, incoming: @'storage 
     incoming
 }
 
-machine replace<'storage>(mutable bundle: Bundle<'storage>, incoming: @'storage Cell) -> bool {
-    bundle.entries[0].first = change(@mutable bundle, incoming);
-    observe(@bundle)
+machine replace<'storage>(bundle: Bundle<'storage>, incoming: @'storage Cell) -> bool {
+    mutable updated_bundle: Bundle<'storage> = bundle;
+    updated_bundle.entries[0].first = change(@mutable updated_bundle, incoming);
+    observe(@updated_bundle)
 }
 
 machine main() crashes? Trap {

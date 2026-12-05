@@ -25,7 +25,7 @@ const APP_BUILD: &str = "use {omega}/build/dependency.omg;
 use main.omg as program;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: \"acceptance_app\" };
-    let mutable vendor_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../vendor\" });
+    mutable vendor_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../vendor\" });
     |dependency|::with_alias(@mutable vendor_dependency, \"vendor\");
     let vendor_registration: DependencyRegistration = Build::dependency(builder, vendor_dependency);
     Build::bind(builder, linux_x86_64::ProgramEntry, |program|::main);
@@ -419,7 +419,7 @@ fn validate_distinguishes_identical_aliases_in_build_and_product_scope() {
     .unwrap();
     let prepare = r#"use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
-    let mutable tool: DependencyDescription = |dependency|::from_source(Source::Path { location: "../build_tools" });
+    mutable tool: DependencyDescription = |dependency|::from_source(Source::Path { location: "../build_tools" });
     |dependency|::with_alias(@mutable tool, "vendor");
     let registered: DependencyRegistration = |dependency|::add(builder, tool);
     builder.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
@@ -427,7 +427,7 @@ machine build(builder: @mutable BuildPlan) {
     let configure = r#"use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "consumer" };
-    let mutable vendor: DependencyDescription = |dependency|::from_source(Source::Path { location: "../vendor" });
+    mutable vendor: DependencyDescription = |dependency|::from_source(Source::Path { location: "../vendor" });
     |dependency|::with_alias(@mutable vendor, "vendor");
     let registered: DependencyRegistration = |dependency|::add(builder, vendor);
     Build::validate(builder, @registered);
@@ -498,7 +498,7 @@ fn checking_an_incoming_library_does_not_import_it_into_the_product() {
     let root = Project::valid().write("incoming_without_product_registration");
     let preparing = r#"use {omega}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {
-    let mutable vendor: DependencyDescription = |dependency|::from_source(Source::Path { location: "../vendor" });
+    mutable vendor: DependencyDescription = |dependency|::from_source(Source::Path { location: "../vendor" });
     |dependency|::with_alias(@mutable vendor, "vendor");
     _ = |dependency|::add(plan, vendor);
     plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
@@ -592,7 +592,7 @@ fn a_root_helper_may_validate_while_a_dependency_build_cannot_enlarge_consumer_s
         r#"use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "acceptance_vendor" };
-    let mutable leaf_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../leaf" });
+    mutable leaf_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../leaf" });
     |dependency|::with_alias(@mutable leaf_dep, "leaf");
     let leaf_reg: DependencyRegistration = Build::dependency(builder, leaf_dep);
     Build::validate(builder, @leaf_reg);
@@ -661,7 +661,7 @@ machine unused_tool_build(count: u64) -> u64 { count + 1u64 }
 
     let prepare = r#"use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
-    let mutable tool: DependencyDescription = |dependency|::from_source(Source::Path { location: "../build_tools" });
+    mutable tool: DependencyDescription = |dependency|::from_source(Source::Path { location: "../build_tools" });
     |dependency|::with_alias(@mutable tool, "tools");
     _ = |dependency|::add(builder, tool);
     builder.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };

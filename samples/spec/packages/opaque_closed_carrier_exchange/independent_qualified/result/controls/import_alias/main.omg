@@ -5,7 +5,7 @@ public data AddressBox { value: |renamed|::InternetAddress in |renamed|::Interne
 public data AddressPair { first: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified; second: |renamed|::InternetAddress; }
 
 machine consume(first: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified, second: |renamed|::InternetAddress) -> bool reaches |renamed|::AddressParts, |renamed|::AddressBridge {
-    let mutable pair: AddressPair = AddressPair { first: first, second: second };
+    mutable pair: AddressPair = AddressPair { first: first, second: second };
     let old_host: u32 = |renamed|::AddressBridge::classified_host(pair.first);
     pair.first = |renamed|::classify(|renamed|::AddressBridge::make(10, 1027));
     let sibling_host: u32 = |renamed|::AddressBridge::host(pair.second);

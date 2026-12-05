@@ -59,7 +59,7 @@ fn a_field_write_does_not_keep_a_routed_domain_on_an_owned_value() {
         format!(
             "{TICKET}{STAMP}\
              machine pass(ticket: Ticket in Stamped) -> Ticket in Stamped {{\n    \
-             let mutable held: Ticket in Stamped = ticket;\n    {change}\n    held\n}}\n"
+             mutable held: Ticket in Stamped = ticket;\n    {change}\n    held\n}}\n"
         )
     };
     accepted(&program(""));
@@ -88,7 +88,7 @@ fn an_establishment_route_may_change_the_value_it_stamps() {
     accepted(&format!(
         "{TICKET}\
          machine stamp(ticket: Ticket) -> Ticket in Stamped {{\n    \
-         let mutable held: Ticket in Stamped = ticket as +Stamped;\n    \
+         mutable held: Ticket in Stamped = ticket as +Stamped;\n    \
          held.amount = 5u32;\n    held\n}}\n"
     ));
 }
@@ -146,7 +146,7 @@ fn a_store_through_a_reference_reaches_the_qualified_lender() {
              domain Holder::Sealed access |layout|::IssuedBy<|reflect|::callable(seal)>;\n\
              machine seal(holder: Holder) -> Holder in Sealed {{ holder as +Sealed }}\n\
              machine poke(holder: Holder{qualification}) -> Holder{qualification} {{\n    \
-             let mutable held: Holder{qualification} = holder;\n    \
+             mutable held: Holder{qualification} = holder;\n    \
              let inner: @mutable Inner = @mutable held.inner;\n    \
              inner.value = 3u32;\n    held\n}}\n"
         )

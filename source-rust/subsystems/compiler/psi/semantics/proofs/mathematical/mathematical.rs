@@ -38,7 +38,8 @@ pub use certificate::{
 };
 pub use certificate_abstraction::{
     AbstractedCertificate, AbstractedType, CertificateAbstractionError, MathematicalJudgmentType,
-    abstract_certificate_assumptions, abstract_judgment_type, quantify_declaration_parameters,
+    abstract_certificate_assumptions, abstract_definition_parameters, abstract_judgment_type,
+    quantify_declaration_parameters,
 };
 pub use certificate_strict::{StrictCertificateError, strict_certificate_context};
 pub use conversion::Budget;

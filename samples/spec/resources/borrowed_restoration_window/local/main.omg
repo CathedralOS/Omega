@@ -11,7 +11,7 @@ machine write_cell(cell: @mutable Cell) {
 }
 
 machine main() crashes? Trap {
-    let mutable cell: Cell = Cell { value: 0u64 };
+    mutable cell: Cell = Cell { value: 0u64 };
     write_cell(@mutable cell);
     let restored: Cell = cell;
     let val: u64 = restored.value;

@@ -1,1 +1,1 @@
-cannot prove storage index bounds
+cannot prove storage index bounds in machine `mutate_local` state `entry`

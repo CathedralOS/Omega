@@ -54,7 +54,11 @@ pub(crate) fn require_decomposition_laws(
             };
             Exchange::read(law)
                 .filter(|exchange| {
-                    exchange.projection == owner.identity && *law.algebra() == owner.algebra
+                    *law.algebra() == owner.algebra
+                        && exchange
+                            .inputs
+                            .iter()
+                            .any(|input| input.projection == owner.identity)
                 })
                 .map(|exchange| (law, exchange))
         })
@@ -107,24 +111,26 @@ pub(crate) fn require_decomposition_laws(
         .ok_or("qualified decomposition requires an owned structural result")?;
     for id in &formal.qualifications {
         let owner = conserved(id, formal.structural_type)?;
-        // A law that is not a partition licenses opening its input only when
-        // the result declares the same domain; otherwise the law names a
-        // projection the result does not have and cannot stand for the input.
-        let declared = result.qualifications.contains(id)
-            || result
-                .projected_qualifications
-                .iter()
-                .any(|qualification| qualification.domain == *id);
         let covered = laws(machine, owner).any(|(law, exchange)| {
-            (declared || is_partition(law))
-                && exchange
-                    .inputs
-                    .iter()
-                    .any(|input| input.root == formal.place)
-                && exchange
-                    .outputs
-                    .iter()
-                    .all(|output| output.root == result.place)
+            let names_input = exchange.inputs.iter().any(|input| {
+                input.projection == owner.identity && input.place.root == formal.place
+            });
+            let outputs_on_result = exchange
+                .outputs
+                .iter()
+                .all(|output| output.place.root == result.place);
+            if !(names_input && outputs_on_result) {
+                return false;
+            }
+            if is_partition(law) {
+                return true;
+            }
+            // A non-partition law licenses opening its input only when every
+            // output projection's domain is declared or promised on the result
+            // (including through a boundary requirement this machine implements).
+            exchange.outputs.iter().all(|output| {
+                output_domain_declared_or_promised(module, machine, result, output, law.algebra())
+            })
         });
         if !covered {
             // With no law for this projection at all, opening the input lets
@@ -139,6 +145,64 @@ pub(crate) fn require_decomposition_laws(
         }
     }
     Ok(true)
+}
+
+fn output_domain_declared_or_promised(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    result: &terminal_psi::StructuralResultDeclaration,
+    output: &ExchangeTerm<'_>,
+    algebra: &semantic_vocabulary::ContentAlgebra,
+) -> bool {
+    let Some(path) = super::structural_path(
+        module.types.structural_types.iter(),
+        &module.identities,
+        result.structural_type,
+        &output.place.segments,
+    ) else {
+        return false;
+    };
+    let Some((canonical, carrier)) = crate::canonical_static_projection(
+        module.types.structural_types.iter(),
+        result.structural_type,
+        &path,
+    ) else {
+        return false;
+    };
+    let Some(domain) =
+        crate::exactly_one::exactly_one(module.types.structural_domains.iter(), |domain| {
+            domain.carrier == carrier.id
+                && domain.content_projection.as_ref().is_some_and(|owner| {
+                    owner.identity == output.projection && owner.algebra == *algebra
+                })
+        })
+    else {
+        return false;
+    };
+    let declared = path.is_empty() && result.qualifications.contains(&domain.id)
+        || result.projected_qualifications.iter().any(|qualification| {
+            qualification.domain == domain.id
+                && terminal_psi::StructuralPathQualification::selected_suffix(
+                    &qualification.path,
+                    &path,
+                ) == Some(&[])
+        });
+    declared
+        || machine
+            .membership_ensures
+            .contains(&terminal_psi::RuntimeDomainMembership::Structural {
+                root: result.place,
+                version: ContentPlaceVersion::Current,
+                domain: domain.id,
+                path: canonical.clone(),
+            })
+        || super::declarations::boundary_promises_result(
+            module, machine.id, &path, &canonical, domain.id,
+        )
+        || (module.interfaces.provider_candidates.is_empty()
+            && super::declarations::any_boundary_promises_result(
+                module, &path, &canonical, domain.id,
+            ))
 }
 
 /// `ensures result in D` over the whole result.
@@ -158,16 +222,21 @@ pub(super) fn is_partition(law: &ContentConservation) -> bool {
     matches!(law.right(), ContentTerm::Separate(_))
 }
 
+pub(super) struct ExchangeTerm<'a> {
+    pub(super) projection: ContentProjectionIdentity,
+    pub(super) place: &'a ContentStructuralPlace,
+}
+
 /// The term order is canonical. Entry/current ownership determines the
-/// direction, so the same equation describes splitting and joining.
-struct Exchange<'a> {
-    projection: ContentProjectionIdentity,
-    inputs: Vec<&'a ContentStructuralPlace>,
-    outputs: Vec<&'a ContentStructuralPlace>,
+/// direction, so the same equation describes splitting, joining, and
+/// cross-projection custody transfers within one content algebra.
+pub(super) struct Exchange<'a> {
+    pub(super) inputs: Vec<ExchangeTerm<'a>>,
+    pub(super) outputs: Vec<ExchangeTerm<'a>>,
 }
 
 impl<'a> Exchange<'a> {
-    fn read(law: &'a ContentConservation) -> Option<Self> {
+    pub(super) fn read(law: &'a ContentConservation) -> Option<Self> {
         fn terms(term: &ContentTerm) -> Option<&[ContentTerm]> {
             match term {
                 ContentTerm::Separate(parts) if parts.len() >= 2 => Some(parts),
@@ -176,20 +245,19 @@ impl<'a> Exchange<'a> {
             }
         }
         let left = terms(law.left())?;
-        let ContentTerm::Projection {
-            projection,
-            subject,
-        } = left.first()?
-        else {
+        let ContentTerm::Projection { subject, .. } = left.first()? else {
             return None;
         };
         let subjects = |side: &'a [ContentTerm], version| {
             side.iter()
                 .map(|term| match term {
                     ContentTerm::Projection {
-                        projection: owner,
+                        projection,
                         subject,
-                    } if owner == projection && subject.version == version => Some(subject),
+                    } if subject.version == version => Some(ExchangeTerm {
+                        projection: *projection,
+                        place: subject,
+                    }),
                     _ => None,
                 })
                 .collect::<Option<Vec<_>>>()
@@ -203,12 +271,8 @@ impl<'a> Exchange<'a> {
         let outputs = subjects(results, ContentPlaceVersion::Current)?;
         inputs
             .iter()
-            .all(|place| place.segments.is_empty())
-            .then_some(Self {
-                projection: *projection,
-                inputs,
-                outputs,
-            })
+            .all(|term| term.place.segments.is_empty())
+            .then_some(Self { inputs, outputs })
     }
 }
 
@@ -250,8 +314,7 @@ pub(crate) type Casts = std::collections::BTreeSet<(EdgeId, PlaceId, StructuralD
 
 pub(super) struct Proof {
     pub(super) inputs: Vec<ClaimId>,
-    domain: StructuralDomainId,
-    arrivals: std::collections::BTreeSet<(EdgeId, PlaceId)>,
+    arrivals: Casts,
 }
 
 /// Recompute each transferred projection once for this body's cast sites.
@@ -275,12 +338,7 @@ pub(crate) fn checked_casts(
                 }
                 Err(failure) => return Err(failure.at(clause.obligation)),
             };
-            casts.extend(
-                proof
-                    .arrivals
-                    .into_iter()
-                    .map(|(edge, place)| (edge, place, proof.domain)),
-            );
+            casts.extend(proof.arrivals);
         }
     }
     // A cast asked for this roster. When no law transfers anything, name the
@@ -302,69 +360,67 @@ pub(super) fn checked_return(
     law: &ContentConservation,
 ) -> Result<Proof, Failure> {
     let exchange = Exchange::read(law)
-        .ok_or("partition requires one owned projection between inputs and returned pieces")?;
-    let projection = exchange.projection;
-    let carrier = machine
-        .structural_parameter(exchange.inputs[0].root)
-        .ok_or("partition input must name an owned formal")?
-        .structural_type;
-    let domain =
-        crate::exactly_one::exactly_one(module.types.structural_domains.iter(), |domain| {
-            domain.carrier == carrier
-                && domain.content_projection.as_ref().is_some_and(|owner| {
-                    owner.identity == projection && owner.algebra == *law.algebra()
-                })
-        })
-        .ok_or("partition input has no exact owner projection")?;
+        .ok_or("partition requires owned projections between inputs and returned pieces")?;
+    let mut input_places = Vec::with_capacity(exchange.inputs.len());
     let mut inputs = Vec::with_capacity(exchange.inputs.len());
     let mut claims = Vec::with_capacity(exchange.inputs.len());
-    for entry in exchange.inputs {
+    for entry in &exchange.inputs {
         let formal = machine
-            .structural_parameter(entry.root)
-            .filter(|formal| {
-                formal.access == StructuralAccess::Owned
-                    && formal.structural_type == domain.carrier
-                    && formal.qualifications.contains(&domain.id)
+            .structural_parameter(entry.place.root)
+            .ok_or("partition input must name an owned formal")?;
+        let domain =
+            crate::exactly_one::exactly_one(module.types.structural_domains.iter(), |domain| {
+                domain.carrier == formal.structural_type
+                    && domain.content_projection.as_ref().is_some_and(|owner| {
+                        owner.identity == entry.projection && owner.algebra == *law.algebra()
+                    })
             })
-            .ok_or("partition input must own the projection on its exact carrier")?;
+            .ok_or("partition input has no exact owner projection")?;
+        if formal.access != StructuralAccess::Owned || !formal.qualifications.contains(&domain.id) {
+            return Err("partition input must own the projection on its exact carrier".into());
+        }
         let claim =
             crate::exactly_one::exactly_one(machine.content_entry_claims.iter(), |binding| {
-                binding.input == *entry
+                binding.input == *entry.place
                     && binding
                         .projections
                         .iter()
-                        .any(|p| p.projection == projection && p.algebra == *law.algebra())
+                        .any(|p| p.projection == entry.projection && p.algebra == *law.algebra())
             })
             .ok_or("partition needs the consumed entry carrying its exact projection")?;
-        inputs.push(formal.place);
+        input_places.push(formal.place);
+        inputs.push(returns::Input {
+            place: formal.place,
+            projection: entry.projection,
+        });
         claims.push(claim.claim);
     }
-    inputs.sort_unstable();
+    input_places.sort_unstable();
     claims.sort_unstable();
-    if inputs.windows(2).any(|pair| pair[0] == pair[1])
+    if input_places.windows(2).any(|pair| pair[0] == pair[1])
         || claims.windows(2).any(|pair| pair[0] == pair[1])
     {
         return Err("partition consumes the same entry claim more than once".into());
     }
-    let owner = domain
-        .content_projection
-        .as_ref()
-        .ok_or("partition domain has no content projection")?;
     let result = machine
         .result
         .structural()
         .ok_or("partition has no owned result")?;
-    let mut output = Vec::new();
-    let mut canonical = std::collections::BTreeSet::new();
-    for subject in exchange.outputs {
-        if subject.root != result.place {
+    let mut outputs = Vec::with_capacity(exchange.outputs.len());
+    let mut by_domain: Vec<(
+        StructuralDomainId,
+        std::collections::BTreeSet<Vec<terminal_psi::StructuralPathSegment>>,
+        std::collections::BTreeSet<Vec<semantic_vocabulary::CanonicalStructuralPathSegment>>,
+    )> = Vec::new();
+    for subject in &exchange.outputs {
+        if subject.place.root != result.place {
             return Err("partition changes its returned subject".into());
         }
         let path = super::structural_path(
             module.types.structural_types.iter(),
             &module.identities,
             result.structural_type,
-            &subject.segments,
+            &subject.place.segments,
         )
         .ok_or("partition refers to an unknown returned field")?;
         let (field, carrier) = crate::canonical_static_projection(
@@ -373,51 +429,82 @@ pub(super) fn checked_return(
             &path,
         )
         .ok_or("partition output must be a static structural place")?;
-        if carrier.id != domain.carrier || !canonical.insert(field) {
-            return Err("partition requires distinct results of the exact input carrier".into());
+        let domain =
+            crate::exactly_one::exactly_one(module.types.structural_domains.iter(), |domain| {
+                domain.carrier == carrier.id
+                    && domain.content_projection.as_ref().is_some_and(|owner| {
+                        owner.identity == subject.projection && owner.algebra == *law.algebra()
+                    })
+            })
+            .ok_or("partition output has no exact owner projection")?;
+        let owner = domain
+            .content_projection
+            .as_ref()
+            .ok_or("partition domain has no content projection")?;
+        let (_, paths_for_domain, canonical_for_domain) =
+            if let Some(position) = by_domain.iter().position(|(id, _, _)| *id == domain.id) {
+                &mut by_domain[position]
+            } else {
+                by_domain.push((
+                    domain.id,
+                    std::collections::BTreeSet::new(),
+                    std::collections::BTreeSet::new(),
+                ));
+                by_domain.last_mut().expect("just pushed")
+            };
+        if !canonical_for_domain.insert(field) {
+            return Err("partition requires distinct results of each output domain".into());
         }
-        output.push(path);
+        paths_for_domain.insert(path.clone());
+        outputs.push(returns::Output {
+            path,
+            domain: domain.id,
+            projection: subject.projection,
+            expression: &owner.expression,
+        });
     }
-    let mut declared = result
-        .projected_qualifications
-        .iter()
-        .filter(|q| q.domain == domain.id)
-        .map(|q| q.path.clone())
-        .collect::<std::collections::BTreeSet<_>>();
-    // A whole result promised in the domain (`ensures result in D`) is an
-    // occurrence too: the law is what establishes that promise.
-    if result.qualifications.contains(&domain.id)
-        || promises_whole_result(machine, result.place, domain.id)
-    {
-        declared.insert(Vec::new());
-    }
-    let unaccounted = machine.membership_ensures.iter().any(|fact| matches!(fact,
-        terminal_psi::RuntimeDomainMembership::Structural { root, path, version: ContentPlaceVersion::Current, domain: id }
-        if *root == result.place && *id == domain.id && !canonical.contains(path)
-    ));
-    if unaccounted
-        || output
+    for (domain_id, paths_for_domain, canonical_for_domain) in &by_domain {
+        let mut declared = result
+            .projected_qualifications
             .iter()
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>()
-            != declared
-    {
-        return Err("partition must cover every returned occurrence of its domain".into());
+            .filter(|q| q.domain == *domain_id)
+            .map(|q| q.path.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        // A whole result promised in the domain (`ensures result in D`) is an
+        // occurrence too: the law is what establishes that promise.
+        if result.qualifications.contains(domain_id)
+            || promises_whole_result(machine, result.place, *domain_id)
+        {
+            declared.insert(Vec::new());
+        }
+        let boundary_paths = if module.interfaces.provider_candidates.is_empty() {
+            super::declarations::any_boundary_promised_result_paths(
+                module,
+                result.structural_type,
+                *domain_id,
+            )
+        } else {
+            super::declarations::boundary_promised_result_paths(
+                module,
+                machine.id,
+                result.structural_type,
+                *domain_id,
+            )
+        };
+        for path in boundary_paths {
+            declared.insert(path);
+        }
+        let unaccounted = machine.membership_ensures.iter().any(|fact| matches!(fact,
+            terminal_psi::RuntimeDomainMembership::Structural { root, path, version: ContentPlaceVersion::Current, domain: id }
+            if *root == result.place && *id == *domain_id && !canonical_for_domain.contains(path)
+        ));
+        if unaccounted || *paths_for_domain != declared {
+            return Err("partition must cover every returned occurrence of its domain".into());
+        }
     }
-    let arrivals = returns::check(
-        module,
-        machine,
-        &inputs,
-        &output,
-        &owner.expression,
-        &returns::Subject {
-            identity: projection,
-            algebra: law.algebra(),
-        },
-    )?;
+    let arrivals = returns::check(module, machine, &inputs, &outputs, law.algebra())?;
     Ok(Proof {
         inputs: claims,
-        domain: domain.id,
         arrivals,
     })
 }

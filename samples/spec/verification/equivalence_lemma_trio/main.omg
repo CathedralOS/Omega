@@ -1,9 +1,9 @@
-// Equivalence lemma trio: `proposition equivalent(a, b) = Identity(a, b)`
+// Equivalence lemma trio: `let equivalent(a: Representative, b: Representative): |proof|::Type<0> = Identity(a, b)`
 // declares a proposition WITH a definitional body; reflexive/
 // symmetric/transitive lemma machines give it the equivalence
 // structure {omega}/language/core/relation.omg traits consume.
 //
-//   * `proposition p(a, b) = <expr>` — body, not just a signature.
+//   * `let p(a: Representative, b: Representative): |proof|::Type<0> = <expr>` — body, not just a signature.
 //   * `Representative` is recursive, so it has no executable `==`;
 //     the laws use core identity `|proof|::Identity::<T>` (contracts.md).
 //   * Three machines whose ensures spell the equivalence laws.
@@ -18,7 +18,7 @@ data Representative {
     case Next(previous: Representative);
 }
 
-proposition equivalent(a: Representative, b: Representative) = |proof|::Identity::<Representative>(a, b);
+let equivalent(a: Representative, b: Representative): |proof|::Type<0> = |proof|::Identity::<Representative>(a, b);
 
 machine equivalent_reflexive(a: Representative)
 ensures |proof|::Identity::<Representative>(a, a)
@@ -54,6 +54,6 @@ machine main(main: @mutable Main) {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

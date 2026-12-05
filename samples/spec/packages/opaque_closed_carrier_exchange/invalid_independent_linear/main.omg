@@ -5,7 +5,7 @@ public data AddressBox { value: |producer|::InternetAddress; }
 public data AddressPair { first: |producer|::InternetAddress; second: |producer|::InternetAddress; }
 
 machine consume(first: |producer|::InternetAddress, second: |producer|::InternetAddress) -> bool reaches |producer|::AddressParts, |producer|::AddressBridge {
-    let mutable pair: AddressPair = AddressPair { first: first, second: second };
+    mutable pair: AddressPair = AddressPair { first: first, second: second };
     let old_host: u32 = |producer|::AddressBridge::host(pair.first);
     pair.first = |producer|::AddressBridge::make(10, 1027);
     let sibling_host: u32 = 513;

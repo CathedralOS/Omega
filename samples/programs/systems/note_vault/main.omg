@@ -109,7 +109,7 @@ reaches |process|::ProcessExit + |authority|::DirectoryEnumeration + |authority|
     }
 
     machine readback(context: @mutable Main, passed: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
-        let mutable back: [u8; 64];
+        mutable back: [u8; 64];
         let next_passed: i32 in |numeric_policy|::Wrapping = passed + 1;
         // 8. Read back and spot-check first ('v') and last ('\n' = 10) bytes.
         let io_result: |fs|::IoResult = blocks? |fs|::Filesystem::read_all("omega_vault/notes/current/vault.txt" as + |paths|::Path, @mutable back[..], 64);
@@ -147,7 +147,7 @@ reaches |process|::ProcessExit + |authority|::DirectoryEnumeration + |authority|
     }
 
     machine backup(context: @mutable Main, passed: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
-        let mutable scratch: [u8; 64];
+        mutable scratch: [u8; 64];
         let next_passed: i32 in |numeric_policy|::Wrapping = passed + 1;
         // 10. Snapshot the compacted vault.
         let io_result: |fs|::IoResult = blocks? |fs|::Filesystem::copy("omega_vault/notes/current/vault.txt" as + |paths|::Path, "omega_vault/notes/current/vault.bak" as + |paths|::Path, @mutable scratch[..], 64);
@@ -195,6 +195,6 @@ reaches |process|::ProcessExit + |authority|::DirectoryEnumeration + |authority|
 machine entry_start()
 terminates? blocks?
 reaches |process|::ProcessExit + |authority|::DirectoryEnumeration + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemMetadataQuery + |authority|::FilesystemNamespaceMutation + |clock_host|::TimeHost {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

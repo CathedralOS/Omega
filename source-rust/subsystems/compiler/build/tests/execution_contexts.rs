@@ -474,7 +474,7 @@ fn differing_root_grants_and_source_inputs_produce_distinct_contexts() {
         r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? {
-    let mutable data: [u8; 1] = [0u8];
+    mutable data: [u8; 1] = [0u8];
     let read: |files|::IoResult = blocks? |files|::Filesystem::read_all(
         "/data/tag.txt" as + |paths|::Path, @mutable data[..], 1u64);
     transition read {

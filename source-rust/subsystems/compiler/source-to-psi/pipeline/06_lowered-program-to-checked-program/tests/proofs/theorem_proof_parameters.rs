@@ -1421,15 +1421,12 @@ fn a_local_record_literal_whose_selection_proves_only_after_returning_cannot_be_
 #[test]
 fn a_mutable_local_record_field_cannot_be_cited() {
     let source = CALLABLE_FIELD
-        .replace(
-            "let laws: Laws = U8_LAWS;",
-            "let mutable laws: Laws = U8_LAWS;",
-        )
+        .replace("let laws: Laws = U8_LAWS;", "mutable laws: Laws = U8_LAWS;")
         .replace(
             "use_step::<U8_LAWS.step>(7u8)",
             "use_step::<laws.step>(7u8)",
         );
-    assert!(source.contains("let mutable laws"), "{source}");
+    assert!(source.contains("mutable laws: Laws"), "{source}");
     let verdict = stored(&source);
     assert!(!matches!(verdict, Ok(Verdict::Accepted)), "{verdict:?}");
     assert!(

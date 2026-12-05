@@ -829,23 +829,8 @@ impl Program<'_> {
         // Refuse any remaining subject declarations outside supported kinds.
         let unjudged = [
             (symbols_of(typed.operators(), |row| row.symbol), "operator"),
-            // Transparent type-only propositions are checked at each use
-            // (`contracts::named_proposition`); refuse other proposition forms.
             (
-                typed
-                    .propositions()
-                    .iter()
-                    .filter(|row| {
-                        !typed.proposition_binders(row).iter().all(|binder| {
-                            binder.kind
-                                == crate::source_state::proposition::PropositionBinderKind::Type
-                        }) || !matches!(
-                            row.body,
-                            crate::source_state::proposition::PropositionBody::Transparent { .. }
-                        )
-                    })
-                    .map(|row| row.symbol)
-                    .collect(),
+                symbols_of(typed.propositions(), |row| row.symbol),
                 "proposition",
             ),
             (
@@ -1264,7 +1249,13 @@ impl Program<'_> {
                     FixedArrayLength::ConstParameter { symbol, .. }
                         if own(*symbol, const_binder) => {}
                     FixedArrayLength::Expression(argument) => {
-                        self.template_array_extent(entry, declaration, parameters, *argument)?;
+                        self.template_array_extent(
+                            entry,
+                            declaration,
+                            parameters,
+                            reference,
+                            *argument,
+                        )?;
                     }
                     _ => return Err(unserved()),
                 }

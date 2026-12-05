@@ -20,7 +20,7 @@ ensures result <= 75u64
 }
 
 machine main() crashes? Trap {
-    let mutable pair: Pair = Pair { left: 10u64, right: 25u64 };
+    mutable pair: Pair = Pair { left: 10u64, right: 25u64 };
     let diff: u64 = verify(@mutable pair);
     transition diff == 50u64 && pair.left == 999u64 {
         true -> done(),

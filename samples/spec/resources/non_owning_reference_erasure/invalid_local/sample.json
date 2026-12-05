@@ -2,6 +2,7 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "`as` cannot mint routed provenance"
+    "this cast adds `Storage::Reissued`",
+    "its input has no retained membership to forward"
   ]
 }

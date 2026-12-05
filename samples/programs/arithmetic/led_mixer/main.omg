@@ -25,13 +25,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine dim() {
         // Dimming below zero stays off, never wraps to bright.
-        let mutable channel: u8 in |numeric_policy|::Saturating = 40 as + |numeric_policy|::Saturating;
+        mutable channel: u8 in |numeric_policy|::Saturating = 40 as + |numeric_policy|::Saturating;
         channel = channel - 90;
         transition channel == 0 { true -> gamma(), _ -> wrong_dim() }
     }
     machine gamma() {
         // Gamma boost: 100 * 3 = 300 -> clamps at full brightness.
-        let mutable channel: u8 in |numeric_policy|::Saturating = 100 as + |numeric_policy|::Saturating;
+        mutable channel: u8 in |numeric_policy|::Saturating = 100 as + |numeric_policy|::Saturating;
         channel = channel * 3;
         transition channel == 255 { true -> ambient_mix(), _ -> wrong_gamma() }
     }
@@ -48,7 +48,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine frame_roll() {
         // The frame counter WRAPS by design: 250 + 10 rolls to 4.
-        let mutable frames: u8 in |numeric_policy|::Wrapping = 250 as + |numeric_policy|::Wrapping;
+        mutable frames: u8 in |numeric_policy|::Wrapping = 250 as + |numeric_policy|::Wrapping;
         frames = frames + 10;
         transition frames == 4 { true -> done(), _ -> wrong_roll() }
     }
@@ -66,6 +66,6 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

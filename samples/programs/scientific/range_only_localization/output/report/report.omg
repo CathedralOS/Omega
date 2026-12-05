@@ -18,7 +18,7 @@ invokes |console|::Console
 terminates?
 {
     let raw: i32 = value as - |numeric_policy|::Wrapping;
-    let mutable decimal: Decimal;
+    mutable decimal: Decimal;
     decimal.divisor = 1;
     transition raw < 0 {
         true -> negative(raw, @mutable decimal),

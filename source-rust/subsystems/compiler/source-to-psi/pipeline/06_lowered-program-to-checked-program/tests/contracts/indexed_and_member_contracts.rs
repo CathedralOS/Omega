@@ -285,7 +285,7 @@ fn a_crash_guard_reads_the_field_version_at_the_call() {
              {{ transition p.a == 0 {{ true -> bad(), false -> (p.a) }} \
                 machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              public machine run() -> u64 {{ \
-                let mutable q: Pair = Pair {{ a: 7, b: 11 }}; {write} = 0; maybe_zero(@q) }}"
+                mutable q: Pair = Pair {{ a: 7, b: 11 }}; {write} = 0; maybe_zero(@q) }}"
         )
     };
     accepted(&program("q.b"));
@@ -399,10 +399,10 @@ fn a_crash_guard_over_a_projected_actual_reads_that_field_path() {
     accepted(&program("let pair: Pair = Pair { items: [7, 7], tag: 0 };"));
     uncovered(&program("let pair: Pair = Pair { items: [0, 7], tag: 0 };"));
     accepted(&program(
-        "let mutable pair: Pair = Pair { items: [7, 7], tag: 3 }; pair.tag = 0;",
+        "mutable pair: Pair = Pair { items: [7, 7], tag: 3 }; pair.tag = 0;",
     ));
     uncovered(&program(
-        "let mutable pair: Pair = Pair { items: [7, 7], tag: 3 }; pair.items[0] = 0;",
+        "mutable pair: Pair = Pair { items: [7, 7], tag: 3 }; pair.items[0] = 0;",
     ));
 }
 
@@ -662,8 +662,8 @@ fn lending_a_view_of_partitions_forgets_the_storage_their_views_borrow() {
             "{PARTITIONS} machine need(value: i32) requires value == 1 {{}} \
              machine peek<'storage>(partitions: @[Partition<'storage>]) {{}} \
              machine main() {{ \
-               let mutable first: [i32; 2] = [1i32, 2i32]; \
-               let mutable partitions: [Partition; 1] = \
+               mutable first: [i32; 2] = [1i32, 2i32]; \
+               mutable partitions: [Partition; 1] = \
                  [Partition {{ records: @mutable first[..], count: 0 }}]; \
                {call} need(first[0]); }}"
         )

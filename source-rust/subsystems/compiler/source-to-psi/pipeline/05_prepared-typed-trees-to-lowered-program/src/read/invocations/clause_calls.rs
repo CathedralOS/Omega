@@ -193,11 +193,15 @@ impl Program<'_> {
         owner: SymbolHandle,
         position: usize,
     ) -> Checked<Qualification> {
-        if let Some(unfolding) = self
-            .unfolding_calls
-            .last_mut()
-            .filter(|frame| frame.machine == owner)
-        {
+        if let Some(unfolding) = self.unfolding_calls.last_mut().filter(|frame| {
+            // Contracts name their machine, while its body names its entry state.
+            frame.machine == owner
+                || self
+                    .typed
+                    .machine_by_symbol(frame.machine)
+                    .and_then(|machine| self.typed.machine_states(machine).first())
+                    .is_some_and(|entry| entry.symbol == owner)
+        }) {
             let used = unfolding.used.get_mut(position).ok_or_else(|| {
                 refuse_at(
                     id,
@@ -439,7 +443,7 @@ impl Program<'_> {
         })();
         self.lifetime_owner = saved_lifetime_owner;
         self.elision = saved_elision;
-        self.source_scope = saved_source_scope;
+        let callee_source_scope = std::mem::replace(&mut self.source_scope, saved_source_scope);
         self.scope = saved_scope;
         let (formals, result) = signature_types?;
         let Some(result) = result else {
@@ -607,20 +611,27 @@ impl Program<'_> {
             for fact in typed.proof_facts.span_or_empty(contract.facts) {
                 // The argument already has its formal's exact static type.
                 // Only that formal's own retained membership is discharged
-                // by type agreement. Other predicates still need evidence.
+                // by type agreement. Instantiate its domain in the same callee
+                // scope as the formal. Other predicates still need evidence.
                 if let crate::source_state::domain::ProofFact::Membership(member) = fact
                     && member.value.is_valid()
                     && member.semantic_domain != semantic_vocabulary::SemanticDomainId::NULL
                     && let crate::source_state::expression::ExpressionNode::Name(path) =
                         typed.expression_table.expression(member.value)
                     && typed.expression_table.name_path_members(path.members).len() == 1
-                    && qualifications.iter().any(|&(position, qualification)| {
-                        bound[position].0 == path.symbol
-                            && qualification.domains.members().any(|domain| {
-                                domain.declaration == member.domain_symbol
-                                    && domain.identity == member.semantic_domain
-                            })
-                    })
+                    && let Some((_, qualification)) = qualifications
+                        .iter()
+                        .find(|(position, _)| bound[*position].0 == path.symbol)
+                    && qualification
+                        .domains
+                        .contains(self.supplied_domain_instance_in_scope(
+                            id,
+                            crate::body::DomainInstance {
+                                declaration: member.domain_symbol,
+                                identity: member.semantic_domain,
+                            },
+                            &callee_source_scope,
+                        )?)
                 {
                     continue;
                 }
@@ -850,6 +861,51 @@ impl Program<'_> {
         }
         // Explicit shared borrow `@target` of a structural subject (`@self`,
         // `@formal`, `@self.field`) matching a shared borrowed parameter.
+        // A field that stores a shared reference (`source.value` of type
+        // `@'value Pair`) lends its referent, as the reference itself does.
+        if let ExpressionNode::Member(_) = typed.expression_table.expression(argument)
+            && let Some((root, mut path, stored)) =
+                self.read_projection(id, scope, argument, None)?
+            && let ValueType::Record(row, _, regions) = stored
+            && matches!(
+                self.data_type(id, row)?.shape,
+                StorageShape::Reference {
+                    access: terminal_psi::StructuralAccess::SharedBorrow,
+                    ..
+                }
+            )
+        {
+            let opened = self
+                .opened(id, Some(stored), Access::Read)?
+                .ok_or_else(|| {
+                    unserved("borrowed argument in a clause call differs from its parameter type")
+                })?;
+            let (referent, referent_regions) =
+                self.through_shared_referent(id, &mut path, opened, regions)?;
+            let referent = referent.record();
+            let ValueType::Record(formal, formal_qualification, _) = formal_type else {
+                return Err(unserved(
+                    "borrowed argument in a clause call differs from its parameter type",
+                ));
+            };
+            if referent != formal || formal_qualification != Qualification::NONE {
+                return Err(unserved(
+                    "borrowed argument in a clause call differs from its parameter type",
+                ));
+            }
+            return Ok((
+                crate::read::Slot {
+                    symbol,
+                    value_type: ValueType::Record(referent, Qualification::NONE, referent_regions),
+                    assignable: false,
+                    homed: false,
+                    erased: false,
+                    borrowed: Some(language_core::ReferenceAccess::Shared),
+                    borrowed_regions: crate::body::Regions::NONE,
+                },
+                (root, path),
+            ));
+        }
         let ExpressionNode::Borrow(borrow) = typed.expression_table.expression(argument) else {
             return Err(unserved(
                 "borrowed argument in a clause call must name a borrowed formal",

@@ -24,8 +24,8 @@ machine counter_count<T>(counter: @Counter<T>) -> i32 in |numeric_policy|::Wrapp
     transition { _ -> (counter.times) }
 }
 machine entry_start() reaches |process_exit|::ProcessExit {
-    let mutable score: Counter<i32> = Counter { value: 0, times: 0 as + |numeric_policy|::Wrapping };
-    let mutable flag: Counter<bool> = Counter { value: false, times: 0 as + |numeric_policy|::Wrapping };
+    mutable score: Counter<i32> = Counter { value: 0, times: 0 as + |numeric_policy|::Wrapping };
+    mutable flag: Counter<bool> = Counter { value: false, times: 0 as + |numeric_policy|::Wrapping };
     score = record_counter(@score, 30);
     score = record_counter(@score, 12);
     flag = record_counter(@flag, true);

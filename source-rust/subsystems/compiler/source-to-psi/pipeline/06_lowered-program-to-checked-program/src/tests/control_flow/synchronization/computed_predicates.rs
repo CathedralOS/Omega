@@ -12,7 +12,7 @@ fn one_cell(condition: &str, initial: &str) -> String {
             machine done() {{}}
         }}
         machine build_entry() terminates? {{
-            let mutable flag:Flag;
+            mutable flag:Flag;
             flag.word.store({initial},Publish);
             await_change(@flag,2);
         }}"
@@ -41,7 +41,7 @@ fn two_independent_read_operands_are_evaluated_in_the_same_retry() {
             machine done() {}
         }
         machine build_entry() terminates? {
-            let mutable pair:Pair;
+            mutable pair:Pair;
             pair.a.store(6,Publish);
             pair.b.store(6,Publish);
             await_change(@pair);

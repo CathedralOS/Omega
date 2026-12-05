@@ -292,6 +292,48 @@ impl Converter<'_, '_> {
             let entry = self.boolean(id)?;
             return Ok(self.constant(entry));
         }
+        if let Some(atom) = self.program.typed.symbols.builtin_type_atom(symbol) {
+            let scalar = crate::read::types::atom_type(atom, id)?;
+            return self
+                .value_ty(id, ValueType::plain(scalar))
+                .map(|(ty, _)| ty);
+        }
+        if self
+            .program
+            .typed
+            .unique_data_definition_by_symbol(symbol)
+            .is_some()
+        {
+            if let Some((record, _)) = self
+                .program
+                .record_sources
+                .iter()
+                .find(|(_, source)| source.declaration == symbol)
+            {
+                let entry = self.data(id, record)?;
+                return Ok(self.constant(entry));
+            }
+            return self.named_data_type(id, scope, 0, symbol, &[]);
+        }
+        if !scope.iter().any(|binder| binder.symbol == symbol)
+            && let Some(position) = self
+                .program
+                .mathematical_type_binders
+                .iter()
+                .position(|binder| *binder == symbol)
+        {
+            // A specialization inside an open machine retains that machine's
+            // rigid carrier. It is a signature assumption, not a free variable
+            // in the mathematical definition's own telescope.
+            return self
+                .ty(
+                    id,
+                    ValueType::Rigid(terminal_check_tables::values::RigidType(index(
+                        id, position,
+                    )?)),
+                )
+                .map(|(ty, _)| ty);
+        }
         self.named_variable(id, scope, symbol)
     }
 
@@ -350,7 +392,55 @@ impl Converter<'_, '_> {
                         })?;
                     return Ok(self.variable(index(id, position)?));
                 }
-                return Err(unserved(id, "mathematical field needs its enclosing value"));
+                let receiver = self.named_term(id, scope, levels, member.receiver, None)?;
+                let context = self.term_context(
+                    index(id, levels.len())?,
+                    scope.iter().map(|binder| binder.ty),
+                );
+                let ty = mathematical_kernel::infer_type(
+                    &mut self.signature.arena,
+                    &context,
+                    receiver,
+                    &mut Default::default(),
+                )
+                .map_err(|_| unserved(id, "mathematical field needs its receiver type"))?;
+                let Term::Constant {
+                    declaration,
+                    levels,
+                } = self.signature.arena.get(ty)
+                else {
+                    return Err(unserved(
+                        id,
+                        "mathematical field needs its nominal record type",
+                    ));
+                };
+                if !levels.is_empty() {
+                    return Err(unserved(
+                        id,
+                        "mathematical record has unspent universe arguments",
+                    ));
+                }
+                let record = self
+                    .data
+                    .iter()
+                    .find_map(|(record, entry)| (*entry == declaration).then_some(*record))
+                    .ok_or_else(|| unserved(id, "mathematical field has no record declaration"))?;
+                let source = self.program.record_source(id, record)?;
+                let position = source
+                    .fields
+                    .iter()
+                    .position(|field| *field == member.selection.field_symbol())
+                    .ok_or_else(|| unserved(id, "mathematical field belongs to another record"))?;
+                return self.component(id, declaration, receiver, position);
+            }
+            ExpressionNode::Name(name) if name.static_application.is_valid() => {
+                let argument = typed
+                    .expression_table
+                    .static_member(name.static_application)
+                    .ok_or_else(|| {
+                        unserved(id, "mathematical type without its static application")
+                    })?;
+                return self.named_static_type(id, scope, levels, argument);
             }
             ExpressionNode::Name(name) => (name.symbol, None),
             ExpressionNode::Boolean(value) => {
@@ -427,6 +517,43 @@ impl Converter<'_, '_> {
         Ok(term)
     }
 
+    fn named_static_type(
+        &mut self,
+        id: MachineId,
+        scope: &[NamedBinder],
+        levels: &[SymbolHandle],
+        argument: &StaticMachineArgument,
+    ) -> Checked<TermHandle> {
+        let typed = self.program.typed;
+        if let Some(fixed @ (FixedCoreDeclaration::Box | FixedCoreDeclaration::Squash)) = typed
+            .symbols
+            .fixed_core_declaration_for_symbol(argument.symbol)
+        {
+            let Some([inner]) = argument
+                .application
+                .as_ref()
+                .map(|applied| applied.arguments.as_ref())
+            else {
+                return Err(unserved(id, "foundation type needs exactly one argument"));
+            };
+            let ty = self.named_static_type(id, scope, levels, inner)?;
+            return Ok(self.signature.arena.insert(match fixed {
+                FixedCoreDeclaration::Box => Term::Box { ty },
+                _ => Term::Squash { ty },
+            }));
+        }
+        if typed
+            .type_reference_table
+            .contains_type_reference(argument.type_reference)
+            && let TypeReferenceNode::ConstExpression(expression) = typed
+                .type_reference_table
+                .type_reference(argument.type_reference)
+        {
+            return self.named_term(id, scope, levels, *expression, None);
+        }
+        self.named_type_argument(id, scope, levels, argument)
+    }
+
     fn named_type_argument(
         &mut self,
         id: MachineId,
@@ -449,6 +576,24 @@ impl Converter<'_, '_> {
         symbol: SymbolHandle,
         arguments: &[StaticMachineArgument],
     ) -> Checked<TermHandle> {
+        let entered = self.program.entered_machine(symbol);
+        if let Some((machine, _)) = self.program.symbols.iter().find(|(_, known)| {
+            **known == symbol
+                || entered
+                    .is_some_and(|target| self.program.entered_machine(**known) == Some(target))
+        }) {
+            if arguments.is_empty() {
+                let entry = self.function(machine)?;
+                return Ok(self.constant(entry));
+            }
+            let entry = self.named_machine_family(id, machine, arguments.len())?;
+            let values = arguments
+                .iter()
+                .map(|argument| self.named_type_argument(id, scope, levels, argument))
+                .collect::<Checked<Vec<_>>>()?;
+            let function = self.constant(entry);
+            return Ok(self.signature.arena.apply_arguments(function, &values));
+        }
         let entry = self.named_definition(id, symbol)?;
         let (applied_levels, values) =
             self.named_arguments(id, scope, levels, symbol, arguments)?;
@@ -457,6 +602,83 @@ impl Converter<'_, '_> {
             levels: applied_levels,
         });
         Ok(self.signature.arena.apply_arguments(constant, &values))
+    }
+
+    /// An open machine is already checked at fresh, rigid carrier types.
+    /// Abstract those carriers in its ordinary kernel definition, so a
+    /// mathematical function can apply it to its own type variables.
+    fn named_machine_family(
+        &mut self,
+        id: MachineId,
+        machine: MachineId,
+        arity: usize,
+    ) -> Checked<u32> {
+        let typed = self.program.typed;
+        let symbol = self.program.machine_symbol(machine)?;
+        let declared = typed
+            .machine_by_symbol(symbol)
+            .ok_or_else(|| unserved(id, "mathematical machine lost its declaration"))?;
+        let parameters = typed.machine_type_parameters(declared);
+        if parameters.len() != arity
+            || parameters.is_empty()
+            || parameters
+                .iter()
+                .any(|parameter| parameter.kind != TypeParameterKind::Type)
+        {
+            return Err(unserved(
+                id,
+                "mathematical machine has another static telescope",
+            ));
+        }
+        if let Some((_, entry)) = self
+            .named_machine_families
+            .iter()
+            .find(|(known, _)| *known == machine)
+        {
+            return Ok(*entry);
+        }
+        let entry = self.function(machine)?;
+        let mut selected = Vec::with_capacity(parameters.len());
+        for parameter in parameters {
+            let position = self
+                .program
+                .mathematical_type_binders
+                .iter()
+                .position(|symbol| *symbol == parameter.symbol)
+                .ok_or_else(|| unserved(id, "mathematical machine lost its rigid type binder"))?;
+            let (_, ty) = self.ty(
+                id,
+                ValueType::Rigid(terminal_check_tables::values::RigidType(index(
+                    id, position,
+                )?)),
+            )?;
+            selected.push(ty);
+        }
+        let declaration = mathematical_kernel::abstract_definition_parameters(
+            &mut self.signature.arena,
+            &self.signature.declarations,
+            &selected,
+            entry,
+            &mut Default::default(),
+        )
+        .map_err(|why| {
+            let mut refusal = unserved(
+                id,
+                "mathematical machine cannot abstract its type parameters",
+            );
+            refusal.detail.push_str(&format!(": {why}"));
+            refusal
+        })?;
+        let entry = self.push(
+            declaration,
+            SignatureEntryKind::Function {
+                machine: symbol,
+                cases: None,
+            },
+            self.name(symbol),
+        );
+        self.named_machine_families.push((machine, entry));
+        Ok(entry)
     }
 
     fn named_arguments(

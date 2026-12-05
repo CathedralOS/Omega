@@ -657,9 +657,9 @@ machine main() crashes? Trap {
         assert!(
             verdicts.iter().any(|verdict| matches!(
                 verdict,
-                Ok(RouteVerdict::Rejected { unestablished, .. })
-                    if unestablished.iter().any(|refusal|
-                        refusal.detail == "a dispatch selects no arm for a declared case")
+                Ok(RouteVerdict::Rejected { violations, .. })
+                    if violations.iter().any(|violation| violation.site.is_some()
+                        && violation.statement == "this dispatch does not cover case `Err`")
             )),
             "an unknown payload still needs its own coverage: {verdicts:?}",
         );
@@ -1609,9 +1609,12 @@ machine main() -> u32 {
 "#;
     let verdicts = program(open_generic);
     assert!(
-        verdicts
-            .iter()
-            .any(|v| !matches!(v, Ok(RouteVerdict::Accepted(_)))),
-        "generic Outcome<T, E> must still require Err arm even when called with Empty: {verdicts:?}"
+        verdicts.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|violation| violation.site.is_some()
+                    && violation.statement == "this dispatch does not cover case `Err`")
+        )),
+        "the generic match still owes Err when its only caller supplies Empty: {verdicts:?}",
     );
 }

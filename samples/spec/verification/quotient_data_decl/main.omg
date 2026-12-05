@@ -24,7 +24,7 @@ data Representative {
     case Next(previous: Representative);
 }
 
-proposition equivalent(a: Representative, b: Representative) = |proof|::Identity::<Representative>(a, b);
+let equivalent(a: Representative, b: Representative): |proof|::Type<0> = |proof|::Identity::<Representative>(a, b);
 
 machine equivalent_reflexive(a: Representative)
 ensures |proof|::Identity::<Representative>(a, a)
@@ -78,6 +78,6 @@ machine main(main: @mutable Main) {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

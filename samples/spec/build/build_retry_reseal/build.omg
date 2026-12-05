@@ -3,7 +3,7 @@ use main.omg as consumer;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "build_retry_reseal" };
-    let mutable kit_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "dependency" });
+    mutable kit_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "dependency" });
     |dependency|::with_alias(@mutable kit_dependency, "kit");
     _ = |dependency|::add(builder, kit_dependency);
     Build::bind(builder, linux_x86_64::ProgramEntry, |consumer|::main);

@@ -143,7 +143,7 @@ fn parses_binding_relevance_on_signature_parameters_and_locals() {
         data Main { v: i32; }
         machine Main::main(main: @mutable Main, n: i32, bound [erased]: i32) {
             let x [erased]: i32 = 0;
-            let mutable y: i32 = 1;
+            mutable y: i32 = 1;
         }
     "#;
     let parsed = crate::tests::parse_source(source);
