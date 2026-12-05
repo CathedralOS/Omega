@@ -64,9 +64,7 @@ mbx bench -p source-compiler --features test-support --bench resolver_timing -- 
 
 Pass `full`, `deferred`, `body`, or `extension`, followed by an input name and a positive repeat count. `tiny`, `imports`, `generics`, and `reach` exercise a single machine, cross-file overloads, a generic array extent, and an authored boundary-service reach. `machines-N` scales independent declaration count while keeping the requested body fixed—for example, `body machines-4096 4` completes `main` four times in a 4,096-declaration package.
 
-The [harness](benchmarks/resolver_timing.rs) times only the resolver call. Source setup, parsing, input copies and result checks run outside the timer. `extension` stops before joining a typed consumer; `body` starts from an open package and requests `main`.
-
-See paired benchmarks for the [resolver reorganization](../../../../../../../../wiki/drafts/measurements/psi_resolver_layout.md) and [assigning service reaches to machines](../../../../../../../../wiki/drafts/measurements/psi_service_reach.md), plus the [paired measurements](../../../../../wiki/drafts/measurements/psi_resolver_layout.md) recording the layout change's cost.
+The [harness](benchmarks/resolver_timing.rs) times only the resolver call. Source setup, parsing, input copies and result checks run outside the timer. `extension` stops before joining a typed consumer; `body` starts from an open package and requests `main`. Published per-host compiler baselines live in [wiki/benchmarks](../../../../../../wiki/benchmarks/README.md).
 
 Generated addition and subtraction on 32-bit assembly registers carry wrapping
 arithmetic directly on the operation, recording fixed instruction overflow

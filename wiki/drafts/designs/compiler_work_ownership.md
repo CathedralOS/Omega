@@ -6,9 +6,7 @@ draft proposes shared read-only interfaces and independently owned body results
 so expensive work can run in parallel without multiplying thread pools.
 
 **Status: the full flow is still a design.** Final machine checks after Psi 06
-inference now share the invocation's existing workers; the
-[measurement report](../measurements/parallel_machine_checks_2026_11_15.md)
-separates generated-workload scaling from ordinary builds. That change does not
+inference now share the invocation's existing workers. That change does not
 implement the other body boundaries below. The
 [repair queue](../../../OWNER_CODE_CONCERNS.md#entries) lists observed defects;
 this note sets the target direction and acceptance criteria. The

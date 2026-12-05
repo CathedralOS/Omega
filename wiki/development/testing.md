@@ -417,13 +417,12 @@ mbx nextest run --workspace --lib --no-fail-fast -E 'rdeps(=x86_64-encoding)'
 [Nextest configuration](../../.config/nextest.toml) disables retries, isolates
 process-limit tests, and schedules slow package tests early without a global
 thread cap (doctests stay separate).
-[Temporary Windows measurements](../drafts/measurements/test_cycle_measurements.md)
-show neither thread caps nor nextest alone reliably speed up full suites.
 
 ## Slow builds
 
-Use [test-cycle measurements](../drafts/measurements/test_cycle_measurements.md)
-to separate compile, test, and landing costs, and avoid running unrelated tests.
+Separate compile, test, and landing costs, and avoid running unrelated tests.
+For standardized compiler throughput and runtime benchmarks, see
+[wiki/benchmarks](../benchmarks/README.md).
 
 By default mbx keeps edited crates and dependents in the editing worktree's
 private cache. When multiple worktrees need the same revision, run
