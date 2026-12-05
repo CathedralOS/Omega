@@ -1721,6 +1721,30 @@ fn a_generic_record_field_uses_the_product_of_its_const_arguments() {
         "the parameter it is passed for expects an array with 5 elements \
          but the supplied array has 6 while reading the body of `read`"
     );
+
+    let narrow = r"
+        public data Sized<const Left: u8, const Right: u8> [copy] {
+            contents: [u8; Left * Right];
+        }
+        machine width(value: @Sized<LEFT, RIGHT>) -> u64 { value.contents.length }
+        machine main() { let value: Sized<LEFT, RIGHT>; _ = width(@value); }
+    ";
+    for suffix in ["", "u8"] {
+        let sized = |left| {
+            narrow
+                .replace("LEFT", &format!("{left}{suffix}"))
+                .replace("RIGHT", &format!("16{suffix}"))
+        };
+        assert!(!publish(&sized(15)).unwrap().to_bytes().is_empty());
+        let errors = publish(&sized(16)).unwrap_err();
+        assert!(
+            errors.iter().any(|error| {
+                error.message.contains("computed array extent")
+                    && error.message.contains("overflow `u8`")
+            }),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]
