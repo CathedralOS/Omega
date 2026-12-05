@@ -1065,7 +1065,7 @@ fn check_prepared_machine(
                             unproved.detail
                         )
                     },
-                    obligation: None,
+                    obligation: Some(window.obligation),
                 };
                 match uses.iter_mut().find(|used| used.at == consumption.at) {
                     Some(used) if used.verdict.is_ok() => used.verdict = Err(unestablished.clone()),

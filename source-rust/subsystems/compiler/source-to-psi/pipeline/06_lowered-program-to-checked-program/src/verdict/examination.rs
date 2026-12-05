@@ -472,20 +472,18 @@ pub(super) fn conclude(
             if refused.reason != RefusalReason::Unestablished {
                 return fall_back_or_defect(Roster::of(&elaboration).locate(refused.clone()));
             }
-            let mut declared = None;
-            for consumed in &result.windows {
-                if consumed.at == used.at
-                    && matches!(&consumed.verdict, Err(open) if open.reason == RefusalReason::Unestablished)
-                {
-                    declared = Some(*terminal_check_tables::row(
+            let declared = refused
+                .obligation
+                .map(|opening| {
+                    terminal_check_tables::row(
                         &sources.obligations,
-                        consumed.opened_by,
+                        opening,
                         machine,
-                        Construct::Obligation(consumed.opened_by),
-                    )?);
-                    break;
-                }
-            }
+                        Construct::Obligation(opening),
+                    )
+                    .copied()
+                })
+                .transpose()?;
             unestablished.push(UnestablishedUse {
                 machine,
                 at: used.at,
