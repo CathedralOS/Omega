@@ -2423,18 +2423,18 @@ machine emit_one_domain_pred(
     requires bit >= 4, bit < 64 terminates? {
         let de: |arena|::DomainEntry = prog.domains[bit];
         transition de.pred_len > 0 && de.pred_start <= src.length && de.pred_len <= src.length - de.pred_start {
-            true -> run_pred(src, prog, bit, de.pred_start, de.pred_len, emit_op, self_vid, err_pos, ir),
+            true -> run_pred(src, prog, bit, de.decl_id, de.pred_start, de.pred_len, emit_op, self_vid, err_pos, ir),
             _ -> true
         }
     }
-    machine run_pred(src: @[u8], prog: @|arena|::ProgramArena, bit: u64, ps: u64, pl: u64, emit_op: u8, self_vid: u64, err_pos: u64, ir: @mutable |fir|::FlatIR) -> bool
+    machine run_pred(src: @[u8], prog: @|arena|::ProgramArena, bit: u64, owner: u64, ps: u64, pl: u64, emit_op: u8, self_vid: u64, err_pos: u64, ir: @mutable |fir|::FlatIR) -> bool
     requires ps <= src.length, pl <= src.length - ps terminates? {
         mutable cts: |lex|::SmallTokenStream;
         let lex_ok: bool = |lex|::lex_slice_small(@src[ps .. ps + pl], @mutable cts);
         let old_em: u8 = ir.erased_mode;
         ir.erased_mode = |fir|::INST_ERASED;
-        let res: ExprResult = match lex_ok {
-            true -> lower_contract_bool_expr(src, prog, @cts, 1, ps, 0, 0, self_vid, ir),
+        let res: ExprResult = match lex_ok && owner > 0 && owner < |arena|::MAX_DECLS {
+            true -> lower_contract_bool_expr(src, prog, @cts, 1, ps, owner, 0, self_vid, ir),
             _ -> err_expr_d(ir, 119, err_pos)
         };
         let iid: u64 = match res.val_id > 0 && cts.count < |lex|::TOK_CAP && res.next_tok == cts.count + 1 {

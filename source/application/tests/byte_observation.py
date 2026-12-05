@@ -238,6 +238,8 @@ machine non_ascii(view: @[u8]) requires !|bytes|::ascii_only(view) {}
         ("false arm", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> { consume(view); } };", False),
         ("unchecked join", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> {} }; consume(view);", False),
         ("different view", "requires |bytes|::ascii_only(other)", "consume(view);", False),
+        ("justified postcondition", "requires |bytes|::ascii_only(view) ensures |bytes|::ascii_only(view)", "", True),
+        ("unjustified postcondition", "ensures |bytes|::ascii_only(view)", "", False),
         ("different predicate", "requires |bytes|::no_nul(view)", "consume(view);", False),
     ]
     with scratch_dir() as tmp:
@@ -252,8 +254,10 @@ machine non_ascii(view: @[u8]) requires !|bytes|::ascii_only(view) {}
                     cwd=directory, capture_output=True, text=True, timeout=120,
                 )
                 output = run.stdout + run.stderr
-                precondition_error = "cannot prove requires" in output or "callee requires precondition not proved" in output
-                if (run.returncode == 0) != accepted or (not accepted and not precondition_error):
+                messages = ("cannot prove ensures", "ensures postcondition not proved") if clause.startswith("ensures") else (
+                    "cannot prove requires", "callee requires precondition not proved",
+                )
+                if (run.returncode == 0) != accepted or (not accepted and not any(msg in output for msg in messages)):
                     raise AssertionError(f"{label} ({compiler}): exit {run.returncode}\n{output}")
 
 
