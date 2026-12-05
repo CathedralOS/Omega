@@ -65,4 +65,14 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-None currently recorded.
+<a id="divisibility-through-exact-addition"></a>
+
+### 1. May an arithmetic certificate carry two divisibility proofs through exact addition?
+
+A firmware descriptor walker reads a table whose header supplies a byte stride. If both the current offset and the stride are multiples of eight, advancing by that stride preserves the alignment required to borrow the next record. Rechecking alignment at every iteration adds a runtime branch for a fact already implied by the two contracts.
+
+The [integer certificate rules](wiki/spec/terminal-psi/integer_certificates.md#integeraffinebound) admit a zero remainder when every coefficient of the dividend's polynomial is divisible by the divisor. In `off + stride` the coefficients are both one. The two available facts, `off % 8 == 0` and `stride % 8 == 0`, each concern a separate operand. The present rule cannot cite them. The [automatic discharge floor](wiki/spec/proofs/contracts.md#required-automatic-discharge) permits further proofs, and the [foundation](wiki/spec/proofs/foundation.md#admitting-an-arithmetic-rule) distinguishes a theorem checked in the mathematical core from a new trusted certificate rule.
+
+**Recommended decision.** Admit a provisional certificate rule for a completed exact addition on one unsigned fixed-width integer carrier. For a positive literal divisor on that carrier, two independently checked zero-remainder premises for the actual addends and that same divisor establish a zero remainder for the sum. The certificate retains the exact sum definition and both premise dependencies. The addition must already have passed its overflow check. A missing premise, a different divisor, or a wrapping sum cannot establish this conclusion. Record the rule in the [proof-rule classification](wiki/spec/proofs/classicality.md).
+
+**Alternative.** Keep the current trusted rules and require the compiler to supply a theorem checked in the mathematical core, including its connection to fixed-carrier exact addition and remainder, before using this implication. Until then the original walk is refused. A diagnostic copy with an explicit alignment guard exited 50 on native and Psi on macOS ARM64. Removing the stride premise must still refuse the unguarded walk because a stride of one can misalign the next record.
