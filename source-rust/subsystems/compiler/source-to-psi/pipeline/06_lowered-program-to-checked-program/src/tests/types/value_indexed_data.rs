@@ -678,6 +678,23 @@ machine main() -> i32 {
         );
     }
 
+    // Integer is checked separately. A fixed i32 cannot supply T in the
+    // remaining Boolean case even if no caller selects another type.
+    for source in [default_eq_neg, &unused] {
+        let literal = source.replace(
+            "Value::Boolean { value } -> value",
+            "Value::Boolean { .. } -> 3i32",
+        );
+        let checked = judge_build(&build(&literal));
+        assert!(
+            matches!(&checked, Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|violation| violation.site.is_some()
+                    && violation.statement.contains("this value has type `i32`")
+                    && violation.statement.contains("requires the type parameter `T`"))),
+            "{checked:?}"
+        );
+    }
+
     // 2. Named-domain case-type equation recovery + carrier-cast rejection.
     let named_eq_pos = r#"
 data NamedValue [copy] {
