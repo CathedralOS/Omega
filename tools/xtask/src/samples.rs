@@ -63,7 +63,9 @@ impl IncompleteExpectation {
                 .and_then(|body| body.rsplit_once(provision.as_str()))
                 .filter(|(_, coordinate)| coordinate.parse::<u64>().is_ok())
             else {
-                return Err(format!("expected {provision}<row>] at end of diagnostic: {error}"));
+                return Err(format!(
+                    "expected {provision}<row>] at end of diagnostic: {error}"
+                ));
             };
             matched |= obligation.contains(&self.obligation_contains);
         }
