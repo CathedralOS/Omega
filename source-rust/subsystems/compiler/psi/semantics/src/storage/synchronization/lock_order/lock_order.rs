@@ -97,7 +97,6 @@ pub(super) fn check_execution_order(
     };
 
     if check_entry_self_loops
-        || open_interface
         || !body.prepared_workers.is_empty()
         || (body.summary.prepares_workers && !serial)
     {
@@ -120,6 +119,13 @@ pub(super) fn check_execution_order(
                 cause: ProgressFailure::Unproved,
             });
         }
+    } else if open_interface && let Some((machine, operation)) = body.summary.unknown_while_holding
+    {
+        return Some(PrivateWaitFailure {
+            machine,
+            operation,
+            cause: ProgressFailure::Unproved,
+        });
     }
 
     // 1. Definite self-reacquisition (`A < A`) and unproved waits when path-exact

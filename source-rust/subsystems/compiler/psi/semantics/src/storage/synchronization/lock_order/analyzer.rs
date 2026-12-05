@@ -333,11 +333,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut exit_stores: Option<Vec<(LockResource, Scalar)>> = None;
         let mut exit_mask: Option<MaskState> = None;
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
-        let mut unresolved_binding = if super::super::spin::has_atomic_dependent_same_arg_cycle(
-            self.module,
-            machine,
-            self.boundary,
-        ) {
+        let mut unresolved_binding = if super::super::spin::spin_observation(self.module, machine)
+            .is_none_or(|(_, wait)| wait.can_block_without_inputs())
+            && super::super::spin::has_atomic_dependent_same_arg_cycle(
+                self.module,
+                machine,
+                self.boundary,
+            ) {
             let op_id = machine
                 .operations()
                 .find(|op| matches!(op.kind, OperationKind::AtomicAccess { .. }))

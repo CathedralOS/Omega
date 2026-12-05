@@ -828,6 +828,195 @@ pub(super) fn may_spin(module: &TerminalModule, machine: &TerminalMachine) -> bo
         }))
 }
 
+/// Conservatively returns `true` if `callee`'s return value (or control flow)
+/// may depend on its `param_idx`-th scalar parameter. Returns `false` only when
+/// the scalar parameter provably cannot influence any branch, call with side
+/// effects, or returned value.
+fn callee_return_uses_scalar_param(
+    module: &TerminalModule,
+    callee: TargetMachineCallable,
+    param_idx: usize,
+    boundary: &impl Fn(semantic_vocabulary::BoundaryMachineId) -> Option<super::selected::SelectedCall>,
+    visiting: &mut Vec<(semantic_vocabulary::MachineId, usize)>,
+) -> bool {
+    let id = match super::selected::SelectedCall::resolve(callee, boundary) {
+        Some(super::selected::SelectedCall::Local(id)) => id,
+        _ => return true,
+    };
+    if visiting.contains(&(id, param_idx)) {
+        return true;
+    }
+    let Some(body) = module.machine(id) else {
+        return true;
+    };
+    let Some(param) = body.parameters.get(param_idx) else {
+        return false;
+    };
+    visiting.push((id, param_idx));
+    let mut tainted_values = Facts::<ValueId, ()>::default();
+    let mut tainted_places = Facts::<PlaceId, ()>::default();
+    tainted_values.insert(param.id, ());
+    let mut changed = true;
+    let mut result = false;
+    'fixpoint: while changed {
+        changed = false;
+        for block in &body.blocks {
+            for op in &block.operations {
+                if op.kind.callable_invocation().is_some() {
+                    result = true;
+                    break 'fixpoint;
+                }
+                let mut uses_tainted_scalar = false;
+                if let Some(call) = op.declared_invocation()
+                    && call.structural_arguments.is_empty()
+                {
+                    uses_tainted_scalar = call.arguments.iter().enumerate().any(|(idx, arg)| {
+                        tainted_values.get(arg).is_some()
+                            && callee_return_uses_scalar_param(
+                                module,
+                                call.callee,
+                                idx,
+                                boundary,
+                                visiting,
+                            )
+                    });
+                } else {
+                    op.kind.clone().map_scalar_uses(&mut |v| {
+                        if tainted_values.get(&v).is_some() {
+                            uses_tainted_scalar = true;
+                        }
+                        v
+                    });
+                }
+                let mut uses_tainted_place = false;
+                op.kind.clone().map_structural_uses(&mut |p| {
+                    if tainted_places.get(&p).is_some() {
+                        uses_tainted_place = true;
+                    }
+                    p
+                });
+                if uses_tainted_scalar || uses_tainted_place {
+                    if let Some(res) = op.result.scalar()
+                        && tainted_values.insert(res.id, ()).is_none()
+                    {
+                        changed = true;
+                    }
+                    if let Some(res) = op.result.as_structural()
+                        && tainted_places.insert(res.place, ()).is_none()
+                    {
+                        changed = true;
+                    }
+                    if let OperationKind::StoreStructuralField { destination, .. } = &op.kind
+                        && tainted_places.insert(*destination, ()).is_none()
+                    {
+                        changed = true;
+                    }
+                }
+            }
+            match &block.terminator {
+                Terminator::Conditional { condition, .. }
+                    if tainted_values.get(condition).is_some() =>
+                {
+                    result = true;
+                    break 'fixpoint;
+                }
+                Terminator::StructuralCase { source, .. }
+                    if tainted_places.get(source).is_some() =>
+                {
+                    result = true;
+                    break 'fixpoint;
+                }
+                Terminator::Return { value, .. } if tainted_values.get(value).is_some() => {
+                    result = true;
+                    break 'fixpoint;
+                }
+                Terminator::ReturnStructural { source, .. }
+                    if tainted_places.get(source).is_some() =>
+                {
+                    result = true;
+                    break 'fixpoint;
+                }
+                Terminator::InvokeNoNormal {
+                    callee: next,
+                    arguments,
+                    structural_arguments,
+                    ..
+                } if !structural_arguments.is_empty()
+                    || arguments.iter().enumerate().any(|(idx, arg)| {
+                        tainted_values.get(arg).is_some()
+                            && callee_return_uses_scalar_param(
+                                module,
+                                TargetMachineCallable::Machine(*next),
+                                idx,
+                                boundary,
+                                visiting,
+                            )
+                    }) =>
+                {
+                    result = true;
+                    break 'fixpoint;
+                }
+                _ => {}
+            }
+            let mut propagate_edge =
+                |target: &BlockId,
+                 arguments: &[ValueId],
+                 structural_arguments: &[StructuralArgument]| {
+                    if let Some(dest) = body.block(target) {
+                        for (formal, arg) in dest.parameters.iter().zip(arguments) {
+                            if tainted_values.get(arg).is_some()
+                                && tainted_values.insert(formal.id, ()).is_none()
+                            {
+                                changed = true;
+                            }
+                        }
+                        for (formal, arg) in
+                            dest.structural_parameters.iter().zip(structural_arguments)
+                        {
+                            if tainted_places.get(&arg.place).is_some()
+                                && tainted_places.insert(formal.place, ()).is_none()
+                            {
+                                changed = true;
+                            }
+                        }
+                    }
+                };
+            match &block.terminator {
+                Terminator::Jump {
+                    target,
+                    arguments,
+                    structural_arguments,
+                    ..
+                } => propagate_edge(target, arguments, structural_arguments),
+                Terminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    propagate_edge(
+                        &when_true.target,
+                        &when_true.arguments,
+                        &when_true.structural_arguments,
+                    );
+                    propagate_edge(
+                        &when_false.target,
+                        &when_false.arguments,
+                        &when_false.structural_arguments,
+                    );
+                }
+                Terminator::StructuralCase { cases, .. } => {
+                    for case in cases {
+                        propagate_edge(&case.target, &[], &case.structural_arguments);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    visiting.pop();
+    result
+}
+
 /// Returns true when `machine` is not proved `Termination::Terminates` and has
 /// a control cycle containing a branch whose decision depends transitively on
 /// an atomic observation (directly or through a helper / boundary / callback).
@@ -947,12 +1136,27 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                     }
                 };
                 let mut uses_tainted_scalar = false;
-                op.kind.clone().map_scalar_uses(&mut |v| {
-                    if tainted_values.get(&v).is_some() {
-                        uses_tainted_scalar = true;
-                    }
-                    v
-                });
+                if let Some(call) = op.declared_invocation()
+                    && call.structural_arguments.is_empty()
+                {
+                    uses_tainted_scalar = call.arguments.iter().enumerate().any(|(idx, arg)| {
+                        tainted_values.get(arg).is_some()
+                            && callee_return_uses_scalar_param(
+                                module,
+                                call.callee,
+                                idx,
+                                boundary,
+                                &mut Vec::new(),
+                            )
+                    });
+                } else {
+                    op.kind.clone().map_scalar_uses(&mut |v| {
+                        if tainted_values.get(&v).is_some() {
+                            uses_tainted_scalar = true;
+                        }
+                        v
+                    });
+                }
                 let mut uses_tainted_place = false;
                 op.kind.clone().map_structural_uses(&mut |p| {
                     if tainted_places.get(&p).is_some() {
