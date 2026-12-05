@@ -21,6 +21,89 @@ use semantic_vocabulary::{IntegerType, IntegerValue, MachineId, Proposition, Sca
 use symbols::SymbolHandle;
 
 impl Program<'_> {
+    pub(crate) fn index_arguments(&self, id: MachineId) -> terminal_check_tables::IndexArguments {
+        use crate::source_state::static_applications::StaticMachineBindingValue;
+        use semantic_vocabulary::ClauseDeclaration;
+
+        let mut arguments = terminal_check_tables::IndexArguments::default();
+        if let Some(context) = self.machine_context(id) {
+            for input in &context.const_scope {
+                if input.owner == id {
+                    arguments.scalars.push((
+                        input.symbol,
+                        ScalarTerm::value(input.value, input.scalar_type),
+                    ));
+                }
+            }
+        }
+        let Some(instance) = self
+            .machine_symbol(id)
+            .ok()
+            .and_then(|symbol| self.typed.machine_instantiation(symbol).ok().flatten())
+        else {
+            return arguments;
+        };
+        for binding in self
+            .typed
+            .expression_table
+            .static_machine_application_bindings(instance.binding_application())
+        {
+            let operand = match &binding.value {
+                StaticMachineBindingValue::Const(reference) => {
+                    let Ok(operand) = self.typed.static_operand_from_type_reference(*reference)
+                    else {
+                        continue;
+                    };
+                    if let Some(parameter) =
+                        self.typed.data_type_parameter_by_symbol(binding.parameter)
+                        && let TypeParameterKind::Const { type_reference }
+                        | TypeParameterKind::Value { type_reference } = parameter.kind
+                        && let Some(primitive) = self.typed.primitive_type_reference(type_reference)
+                        && let Ok(decoded) = self.typed.callable_scalar_value(primitive, &operand)
+                        && let Some(term) = index_literal(decoded)
+                    {
+                        arguments.scalars.push((binding.parameter, term));
+                        continue;
+                    }
+                    operand
+                }
+                StaticMachineBindingValue::Conformance(operand) => operand.clone(),
+                _ => continue,
+            };
+            // An applied or projected supplier needs the operation of that exact
+            // application. A symbol alone identifies only a closed named supplier.
+            if operand.application.is_some()
+                || operand.evidence_projection.is_some()
+                || !self
+                    .typed
+                    .conformance_by_symbol(operand.symbol)
+                    .is_some_and(|supplier| {
+                        supplier.type_parameters.is_empty()
+                            && supplier.lifetime_parameters.is_empty()
+                    })
+            {
+                continue;
+            }
+            let binder = binding.parameter;
+            for applied in self
+                .applied_operations
+                .iter()
+                .filter(|applied| applied.owner == id && applied.supplier == operand.symbol)
+            {
+                let member = applied.requirement;
+                let open = ClauseDeclaration::Source {
+                    supplier: Some((binder.arena_index(), binder.generation())),
+                    member: (member.arena_index(), member.generation()),
+                };
+                let pair = (open, applied.declaration);
+                if !arguments.operations.contains(&pair) {
+                    arguments.operations.push(pair);
+                }
+            }
+        }
+        arguments
+    }
+
     /// Lower two same-family const/value index type references into an optional
     /// equality proposition over the owning machine's `const_scope`. Returns
     /// `None` if either index cannot be formed, `Some(None)` if both lower to
@@ -90,22 +173,7 @@ impl Program<'_> {
                                         };
                                     let decoded =
                                         self.typed.callable_scalar_value(expected, &arg).ok()?;
-                                    let term = match decoded {
-                                        application_identity::const_value::DecodedCanonicalConstValue::Boolean(value) => {
-                                            ScalarTerm::Boolean(value)
-                                        }
-                                        application_identity::const_value::DecodedCanonicalConstValue::Integer {
-                                            integer_type,
-                                            value,
-                                        } => {
-                                            let int_ty = landed_to_integer_type(integer_type)?;
-                                            let integer_value =
-                                                bignum_to_integer_value(integer_type, &value)?;
-                                            ScalarTerm::integer(int_ty, integer_value).ok()?
-                                        }
-                                        _ => return None,
-                                    };
-                                    values.push(term);
+                                    values.push(index_literal(decoded)?);
                                 }
                             }
                             TypeReferenceNode::ConstExpression(expression) => {
@@ -158,22 +226,7 @@ impl Program<'_> {
                                         };
                                     let decoded =
                                         self.typed.callable_scalar_value(expected, &arg).ok()?;
-                                    let term = match decoded {
-                                        application_identity::const_value::DecodedCanonicalConstValue::Boolean(value) => {
-                                            ScalarTerm::Boolean(value)
-                                        }
-                                        application_identity::const_value::DecodedCanonicalConstValue::Integer {
-                                            integer_type,
-                                            value,
-                                        } => {
-                                            let int_ty = landed_to_integer_type(integer_type)?;
-                                            let integer_value =
-                                                bignum_to_integer_value(integer_type, &value)?;
-                                            ScalarTerm::integer(int_ty, integer_value).ok()?
-                                        }
-                                        _ => return None,
-                                    };
-                                    values.push(term);
+                                    values.push(index_literal(decoded)?);
                                 }
                             }
                             ExpressionNode::Binary(binary) => {
@@ -329,20 +382,7 @@ impl Program<'_> {
                             symbol: *symbol,
                             ..Default::default()
                         };
-                        match this.typed.callable_scalar_value(expected, &arg).ok()? {
-                            application_identity::const_value::DecodedCanonicalConstValue::Boolean(
-                                value,
-                            ) => ScalarTerm::Boolean(value),
-                            application_identity::const_value::DecodedCanonicalConstValue::Integer {
-                                integer_type,
-                                value,
-                            } => {
-                                let int_ty = landed_to_integer_type(integer_type)?;
-                                let integer_value = bignum_to_integer_value(integer_type, &value)?;
-                                ScalarTerm::integer(int_ty, integer_value).ok()?
-                            }
-                            _ => return None,
-                        }
+                        index_literal(this.typed.callable_scalar_value(expected, &arg).ok()?)?
                     };
                     let position = u32::try_from(values.len()).ok()?;
                     values.push(semantic_vocabulary::ClauseValue {
@@ -1029,6 +1069,24 @@ fn scope_lookup(scope: &SourceTypeScope, symbol: SymbolHandle) -> Option<TypeRef
         current = frame.parent.as_deref();
     }
     None
+}
+
+fn index_literal(
+    decoded: application_identity::const_value::DecodedCanonicalConstValue,
+) -> Option<ScalarTerm> {
+    use application_identity::const_value::DecodedCanonicalConstValue;
+    match decoded {
+        DecodedCanonicalConstValue::Boolean(value) => Some(ScalarTerm::Boolean(value)),
+        DecodedCanonicalConstValue::Integer {
+            integer_type,
+            value,
+        } => ScalarTerm::integer(
+            landed_to_integer_type(integer_type)?,
+            bignum_to_integer_value(integer_type, &value)?,
+        )
+        .ok(),
+        _ => None,
+    }
 }
 
 fn landed_to_integer_type(landed: numeric_literals::LandedIntegerType) -> Option<IntegerType> {
