@@ -436,13 +436,12 @@ impl StaticRecordBinding {
     /// Look up one already prepared logical instance; no source selection is inferred.
     pub fn instance(
         &self,
-        parameter: SymbolHandle,
-        application: &str,
+        record: &crate::program::SelectedStaticRecordOperand,
         declaring_trait: SymbolHandle,
         requirement: SymbolHandle,
         arguments: &[semantic_vocabulary::ScalarTerm],
     ) -> Option<MachineId> {
-        if self.parameter != parameter || self.application != application {
+        if self.parameter != record.parameter || self.application != record.application {
             return None;
         }
         let mut matching = self
@@ -451,8 +450,12 @@ impl StaticRecordBinding {
             .filter(|member| {
                 member.declaring_trait == declaring_trait && member.requirement == requirement
             })
-            .flat_map(|member| &member.instances)
-            .filter(|instance| instance.arguments == arguments);
+            .flat_map(|member| {
+                let signature = record.method_application.unwrap_or(member.signature);
+                member.instances.iter().filter(move |instance| {
+                    instance.signature == signature && instance.arguments == arguments
+                })
+            });
         match (matching.next(), matching.next()) {
             (Some(instance), None) => Some(instance.machine),
             _ => None,
@@ -582,32 +585,37 @@ mod static_record_instance_tests {
             }],
             applied: Vec::new(),
         };
+        let record = |parameter, application: &str| crate::program::SelectedStaticRecordOperand {
+            parameter: symbol(parameter),
+            application: application.to_owned(),
+            method_application: None,
+        };
         let first = binding(4, 11);
         let mut second = binding(5, 12);
         assert_eq!(
-            first.instance(symbol(4), "Ops<u32>", symbol(2), symbol(3), &[]),
+            first.instance(&record(4, "Ops<u32>"), symbol(2), symbol(3), &[]),
             Some(machine(11))
         );
         assert_eq!(
-            second.instance(symbol(5), "Ops<u32>", symbol(2), symbol(3), &[]),
+            second.instance(&record(5, "Ops<u32>"), symbol(2), symbol(3), &[]),
             Some(machine(12))
         );
         assert_eq!(
-            first.instance(symbol(5), "Ops<u32>", symbol(2), symbol(3), &[]),
+            first.instance(&record(5, "Ops<u32>"), symbol(2), symbol(3), &[]),
             None
         );
         assert_eq!(
-            first.instance(symbol(4), "Ops<u64>", symbol(2), symbol(3), &[]),
+            first.instance(&record(4, "Ops<u64>"), symbol(2), symbol(3), &[]),
             None
         );
         assert_eq!(
-            first.instance(symbol(4), "Ops<u32>", symbol(2), symbol(9), &[]),
+            first.instance(&record(4, "Ops<u32>"), symbol(2), symbol(9), &[]),
             None
         );
         let repeated = second.members[0].instances[0].clone();
         second.members[0].instances.push(repeated);
         assert_eq!(
-            second.instance(symbol(5), "Ops<u32>", symbol(2), symbol(3), &[]),
+            second.instance(&record(5, "Ops<u32>"), symbol(2), symbol(3), &[]),
             None
         );
     }

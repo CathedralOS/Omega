@@ -367,6 +367,7 @@ impl Program<'_> {
         call: crate::source_state::references::StaticArgumentCall<'_>,
         selected: &crate::source_state::expression::StaticMachineArgument,
         selected_supplier: SymbolHandle,
+        signature: SymbolHandle,
     ) -> Checked<
         Option<(
             crate::source_state::expression::StaticMachineArgument,
@@ -393,6 +394,11 @@ impl Program<'_> {
                         terminal_check_tables::program::SelectedStaticRecordOperand {
                             parameter: record.parameter,
                             application: record.application,
+                            method_application: self
+                                .typed
+                                .closed_requirement_application(signature)
+                                .filter(|application| !application.local_arguments.is_empty())
+                                .map(|_| signature),
                         },
                     )
                 })
@@ -1255,6 +1261,7 @@ mod tests {
                     ),
                     selected,
                     fixture.instance,
+                    fixture.requirement,
                 )
             };
             let (_, supplier, first) = read(&a, &left).unwrap().unwrap();

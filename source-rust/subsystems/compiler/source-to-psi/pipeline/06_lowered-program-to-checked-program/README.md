@@ -1977,6 +1977,11 @@ requirements say the requirement's `requires` imply the implementation's; its
 guarantees say the implementation's `ensures` imply the requirement's.
 `discharge` proves it like any machine, once per implementation.
 
+For calls through a static implementation parameter, a conformance proof
+belongs to the method signature selected at the call. Two calls with the same
+constant argument can have different type arguments. The checker matches the
+selected signature when it looks up the requirement in the generic body.
+
 **Carrying.** `reverify_specialization` takes the generic body's verdicts,
 one witness per selected implementation, and the concrete module in which the
 specialization calls the implementation directly. For each obligation of the
