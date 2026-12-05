@@ -641,14 +641,23 @@ machine main() -> i32 {
     extract(n)
 }
 "#;
-    match judge_build(&build(default_eq_neg)) {
-        Ok(RouteVerdict::Rejected { violations, .. })
-            if violations.iter().any(|violation| {
-                violation.statement.contains(
+    let (declarations, _) = default_eq_neg.split_once("machine main()").unwrap();
+    // Every admitted type must support the return, even when no caller chooses i32.
+    let unused = format!("{declarations}machine main() {{}}");
+    let bool_only = format!(
+        "{declarations}machine main() -> bool {{ \
+         let flag: Value<bool> = Value::Boolean {{ value: true }}; extract(flag) }}"
+    );
+    for source in [default_eq_neg, &unused, &bool_only] {
+        let checked = judge_build(&build(source));
+        assert!(
+            matches!(&checked, Ok(RouteVerdict::Rejected { violations, .. })
+            if violations.iter().any(|violation| violation.site.is_some()
+                && violation.statement.contains(
                     "this value has scalar carrier `bool` but the match's common result type requires `i32`",
-                )
-            }) => {}
-        other => panic!("omitting T == bool must reject extract::<i32>, got: {other:?}"),
+                ))),
+            "the Boolean arm cannot supply an i32 for the open declaration: {checked:?}"
+        );
     }
 
     // 2. Named-domain case-type equation recovery + carrier-cast rejection.

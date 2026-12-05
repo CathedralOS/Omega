@@ -212,9 +212,10 @@ impl Program<'_> {
             *found = Some((position, alternatives));
             Ok(())
         };
-        let scan_clause_expression = |found: &mut FoundPartition,
-                                      expression: ExpressionHandle,
-                                      binders: &[(SymbolHandle, usize)]|
+        let mut guarded_types = Vec::new();
+        let mut scan_clause_expression = |found: &mut FoundPartition,
+                                          expression: ExpressionHandle,
+                                          binders: &[(SymbolHandle, usize)]|
          -> Checked<()> {
             let mut conjuncts = Vec::new();
             self.connective_parts(expression, BinaryOperator::And, &mut conjuncts);
@@ -224,17 +225,19 @@ impl Program<'_> {
             for expression in conjuncts {
                 let mut disjuncts = Vec::new();
                 self.connective_parts(expression, BinaryOperator::Or, &mut disjuncts);
-                let listed = binders.iter().find_map(|&(binder_symbol, position)| {
-                    disjuncts
+                for &(binder, position) in binders {
+                    let listed: Vec<_> = disjuncts
                         .iter()
-                        .map(|disjunct| disjunct_alternative(binder_symbol, *disjunct))
-                        .collect::<Option<Vec<_>>>()
-                        .map(|listed| (position, listed))
-                });
-                let Some((position, listed)) = listed else {
-                    continue;
-                };
-                record_partition(found, position, listed)?;
+                        .filter_map(|&disjunct| disjunct_alternative(binder, disjunct))
+                        .collect();
+                    if listed.len() == disjuncts.len() {
+                        record_partition(found, position, listed)?;
+                        break;
+                    }
+                    // An unguarded disjunct leaves other types possible. Keep the
+                    // known cases for the open partition, including its remainder.
+                    guarded_types.extend(listed.into_iter().map(|reference| (position, reference)));
+                }
             }
             Ok(())
         };
@@ -400,7 +403,6 @@ impl Program<'_> {
                 let mut active = arena::HandleKeyMap::<SymbolHandle, usize>::default();
                 let mut pending_instances = vec![(0, true)];
                 let mut selected = None;
-                let mut listed = Vec::new();
                 while let Some((instance, entering)) = pending_instances.pop() {
                     let (owner, mapping, parent) = &instances[instance];
                     let owner = *owner;
@@ -481,12 +483,7 @@ impl Program<'_> {
                                     );
                                 }
                                 selected = Some(position);
-                                let identity = self.typed.normalized_type_identity(reference);
-                                if !listed.iter().any(|known| {
-                                    self.typed.normalized_type_identity(*known) == identity
-                                }) {
-                                    listed.push(reference);
-                                }
+                                guarded_types.push((position, reference));
                             }
                             _ => {}
                         }
@@ -591,7 +588,10 @@ impl Program<'_> {
                         pending_instances.push((next, true));
                     }
                 }
-                let Some(position) = selected else {
+                // An explicit body guard picks the partition axis first. The other
+                // binders stay rigid and retain their ordinary proof obligations.
+                let Some(position) = selected.or_else(|| guarded_types.first().map(|&(p, _)| p))
+                else {
                     if let Some(carrier_alternatives) =
                         self.carrier_family_alternatives(id, machine, parameters)?
                     {
@@ -599,6 +599,17 @@ impl Program<'_> {
                     }
                     return unserved("type parameter that has no complete static partition");
                 };
+                let mut listed = Vec::new();
+                for (binder, reference) in guarded_types {
+                    if binder == position
+                        && !listed.iter().any(|&known| {
+                            self.typed.normalized_type_identity(known)
+                                == self.typed.normalized_type_identity(reference)
+                        })
+                    {
+                        listed.push(reference);
+                    }
+                }
                 let mut alternatives = listed
                     .iter()
                     .map(|reference| {
