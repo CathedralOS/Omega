@@ -179,6 +179,17 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }]
                     })
                     .unwrap_or_default();
+                let all_protocol_events = first_op
+                    .map(|op_id| {
+                        vec![ProtocolEvent::AcquireLock {
+                            subject: LockResource::Formal(subject.clone()),
+                            while_value: condition,
+                            machine: id,
+                            operation: op_id,
+                        }]
+                    })
+                    .unwrap_or_default();
+                let exit_held = vec![(LockResource::Formal(subject.clone()), condition)];
                 return Some(BodyAnalysis {
                     summary: LockOrderSummary {
                         acquires: vec![subject.clone()],
@@ -189,8 +200,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         ..LockOrderSummary::default()
                     },
                     all_constraints: Vec::new(),
-                    all_protocol_events: Vec::new(),
-                    exit_held: Vec::new(),
+                    all_protocol_events,
+                    exit_held,
                     prepared_workers: Vec::new(),
                 });
             }
@@ -200,7 +211,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 return Some(BodyAnalysis {
                     summary: LockOrderSummary {
                         protocol_events: vec![ProtocolEvent::WaitSignal {
-                            subject,
+                            subject: subject.clone(),
                             while_value,
                             held_locks: Vec::new(),
                             machine: id,
@@ -210,7 +221,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         ..LockOrderSummary::default()
                     },
                     all_constraints: Vec::new(),
-                    all_protocol_events: Vec::new(),
+                    all_protocol_events: vec![ProtocolEvent::WaitSignal {
+                        subject: LockResource::Formal(subject),
+                        while_value,
+                        held_locks: Vec::new(),
+                        machine: id,
+                        operation: op_id,
+                    }],
                     exit_held: Vec::new(),
                     prepared_workers: Vec::new(),
                 });
@@ -388,6 +405,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut unknown_call,
                         &mut unresolved_binding,
                         prepared_workers,
+                        &mut callee_prepares_workers,
                         preceded_by_crash_or_wait,
                     );
                     if may_have_crashed {
@@ -455,6 +473,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     unknown_while_holding.get_or_insert((machine.id, op.id));
                                 }
                                 callee_may_diverge |= callee.summary.may_diverge;
+                                callee_prepares_workers |= callee.summary.prepares_workers;
                                 if !callee.prepared_workers.is_empty() {
                                     let caller_args: Vec<Option<LockBinding>> = call
                                         .structural_arguments
@@ -938,6 +957,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         if callee_body.summary.unknown_while_holding.is_some() {
                             unknown_while_holding.get_or_insert((machine.id, cleanup_op));
                         }
+                        callee_prepares_workers |= callee_body.summary.prepares_workers;
                         if !callee_body.prepared_workers.is_empty() {
                             let caller_args: Vec<Option<LockBinding>> = structural_arguments
                                 .iter()
@@ -1280,6 +1300,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         unknown_call: &mut Option<(MachineId, OperationId)>,
         unresolved_binding: &mut Option<PrivateWaitFailure>,
         prepared_workers: &mut Vec<PreparedWorker>,
+        callee_prepares_workers: &mut bool,
         preceded_by_crash_or_wait: bool,
     ) -> bool {
         if let TargetMachineCallable::Boundary(slot) = call.callee {
@@ -1359,6 +1380,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if callee.summary.unknown_while_holding.is_some() {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
                     }
+                    *callee_prepares_workers |= callee.summary.prepares_workers;
                     bind_returned_value(&callee.summary, op, call.structural_arguments, places);
                     if !callee.prepared_workers.is_empty() {
                         let caller_args: Vec<Option<LockBinding>> = call
@@ -1512,6 +1534,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             }
             Some(SelectedCall::ImportedLockOrder(summary))
             | Some(SelectedCall::ImportedEffects(_, Some(summary))) => {
+                *callee_prepares_workers |= summary.prepares_workers;
                 if let Err(failure) = apply_callee_summary(
                     &summary,
                     call.structural_arguments,

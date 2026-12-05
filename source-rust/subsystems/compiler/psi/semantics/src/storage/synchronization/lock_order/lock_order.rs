@@ -492,6 +492,27 @@ fn check_installed_interrupts_with_analyzer<
                 {
                     return Some(failure);
                 }
+                if !body.prepared_workers.is_empty() || body.summary.prepares_workers {
+                    let (machine, operation) = body
+                        .prepared_workers
+                        .first()
+                        .map(|w| w.preparation)
+                        .unwrap_or_else(|| {
+                            let op = module
+                                .machine(id)
+                                .and_then(|m| m.operations().next())
+                                .map(|o| o.id)
+                                .unwrap_or_else(|| {
+                                    OperationId::new(1).expect("non-zero operation id")
+                                });
+                            (id, op)
+                        });
+                    return Some(PrivateWaitFailure {
+                        machine,
+                        operation,
+                        cause: ProgressFailure::Unproved,
+                    });
+                }
                 if body.summary.unknown_call.is_some()
                     || body.summary.unknown_while_holding.is_some()
                 {
@@ -506,13 +527,25 @@ fn check_installed_interrupts_with_analyzer<
         let any_handler_acquires = handler_summaries
             .iter()
             .any(|handler| !handler.acquires.is_empty());
+        let mut combined_interrupt_edges: Vec<LockOrderEdge<LockSubject>> = Vec::new();
+        for handler in &handler_summaries {
+            for edge in &handler.constraints {
+                if edge.before.parameter == 0 && edge.after.parameter == 0 {
+                    insert_edge(&mut combined_interrupt_edges, edge.clone());
+                }
+            }
+        }
         // If any interrupt handler re-enables interrupts, it can itself be preempted
         // by installed handlers while holding locks unmasked.
         for handler in &handler_summaries {
             if !handler.enables_interrupts {
                 continue;
             }
-            if let Some(failure) = check_interrupt_preemption(handler, &handler_refs) {
+            if let Some(failure) = collect_interrupt_preemption_edges(
+                handler,
+                &handler_refs,
+                &mut combined_interrupt_edges,
+            ) {
                 return Some(failure);
             }
             if any_unsummarized_handler
@@ -566,7 +599,10 @@ fn check_installed_interrupts_with_analyzer<
                                                extra: &mut Vec<(
             MachineId,
             analyzer::PreparedWorker,
-        )>|
+        )>,
+                                               shared_edges: &mut Vec<
+            LockOrderEdge<LockSubject>,
+        >|
          -> Option<PrivateWaitFailure> {
             let Some(work) = analyzer.summarize_machine(work_id, entry_mask) else {
                 let op = module
@@ -671,7 +707,7 @@ fn check_installed_interrupts_with_analyzer<
                     },
                 ));
             }
-            let check_summary_in_machine_coords =
+            let mut check_summary_in_machine_coords =
                 |coord_machine: MachineId, summary: &LockOrderSummary| {
                     let param0_matches_context = context_types.is_empty()
                         || module
@@ -679,7 +715,8 @@ fn check_installed_interrupts_with_analyzer<
                             .and_then(|m| m.structural_parameters.first())
                             .is_some_and(|p| context_types.contains(&p.structural_type));
                     if param0_matches_context
-                        && let Some(failure) = check_interrupt_preemption(summary, &handler_refs)
+                        && let Some(failure) =
+                            collect_interrupt_preemption_edges(summary, &handler_refs, shared_edges)
                     {
                         return Some(failure);
                     }
@@ -707,9 +744,11 @@ fn check_installed_interrupts_with_analyzer<
                                 edge.before.parameter = swap_param(edge.before.parameter);
                                 edge.after.parameter = swap_param(edge.after.parameter);
                             }
-                            if let Some(failure) =
-                                check_interrupt_preemption(&remapped, &handler_refs)
-                            {
+                            if let Some(failure) = collect_interrupt_preemption_edges(
+                                &remapped,
+                                &handler_refs,
+                                shared_edges,
+                            ) {
                                 return Some(failure);
                             }
                         }
@@ -756,17 +795,28 @@ fn check_installed_interrupts_with_analyzer<
                 {
                     return Some(failure);
                 }
-                substituted.constraints = sub_edges
-                    .into_iter()
-                    .filter_map(|e| {
-                        Some(LockOrderEdge {
-                            before: e.before.as_formal()?.clone(),
-                            after: e.after.as_formal()?.clone(),
+                let mut formal_constraints = Vec::with_capacity(sub_edges.len());
+                for e in sub_edges {
+                    if let (Some(before), Some(after)) = (e.before.as_formal(), e.after.as_formal())
+                    {
+                        formal_constraints.push(LockOrderEdge {
+                            before: before.clone(),
+                            after: after.clone(),
                             machine: e.machine,
                             operation: e.operation,
-                        })
-                    })
-                    .collect();
+                        });
+                    } else if any_handler_acquires || any_unsummarized_handler {
+                        // A concurrent worker's lock-order edge on a caller-local
+                        // allocation may alias the interrupt scope's `@Context`
+                        // storage; fail closed rather than dropping it.
+                        return Some(PrivateWaitFailure {
+                            machine: e.machine,
+                            operation: e.operation,
+                            cause: ProgressFailure::Unproved,
+                        });
+                    }
+                }
+                substituted.constraints = formal_constraints;
                 if let Some(failure) = check_summary_in_machine_coords(coord_machine, &substituted)
                 {
                     return Some(failure);
@@ -810,6 +860,7 @@ fn check_installed_interrupts_with_analyzer<
                     true,
                     None,
                     &mut extra_workers,
+                    &mut combined_interrupt_edges,
                 )
             {
                 return Some(failure);
@@ -820,17 +871,19 @@ fn check_installed_interrupts_with_analyzer<
         while checked_extra < extra_workers.len() {
             let (root_machine, prepared) = extra_workers[checked_extra].clone();
             checked_extra += 1;
-            if !handler_ids.contains(&prepared.entry_machine)
-                && let Some(failure) = check_work_against_handlers(
-                    prepared.entry_machine,
-                    MaskState::MayUnmasked,
-                    false,
-                    Some((root_machine, &prepared.arguments)),
-                    &mut extra_workers,
-                )
-            {
+            if let Some(failure) = check_work_against_handlers(
+                prepared.entry_machine,
+                MaskState::MayUnmasked,
+                false,
+                Some((root_machine, &prepared.arguments)),
+                &mut extra_workers,
+                &mut combined_interrupt_edges,
+            ) {
                 return Some(failure);
             }
+        }
+        if let Some(failure) = find_cycle(&combined_interrupt_edges) {
+            return Some(failure);
         }
     }
 
@@ -872,6 +925,15 @@ pub fn lock_order_summary_masked(
 pub fn check_interrupt_preemption(
     work: &LockOrderSummary,
     handlers: &[&LockOrderSummary],
+) -> Option<PrivateWaitFailure> {
+    let mut shared_edges: Vec<LockOrderEdge<LockSubject>> = Vec::new();
+    collect_interrupt_preemption_edges(work, handlers, &mut shared_edges)
+}
+
+fn collect_interrupt_preemption_edges(
+    work: &LockOrderSummary,
+    handlers: &[&LockOrderSummary],
+    shared_context_edges: &mut Vec<LockOrderEdge<LockSubject>>,
 ) -> Option<PrivateWaitFailure> {
     if let Some(failure) = work.unresolved_binding.or_else(|| {
         handlers
@@ -918,7 +980,18 @@ pub fn check_interrupt_preemption(
             cause: ProgressFailure::Unproved,
         });
     }
-    find_cycle(&combined)
+    if let Some(failure) = find_cycle(&combined) {
+        return Some(failure);
+    }
+    // Contribute `@Context` (parameter 0) edges into the registration-wide graph
+    // so cross-participant cycles (e.g. StaticInterruptWork + Worker + Handler)
+    // are caught without colliding unrelated non-zero parameters across machines.
+    for edge in combined {
+        if edge.before.parameter == 0 && edge.after.parameter == 0 {
+            insert_edge(shared_context_edges, edge);
+        }
+    }
+    None
 }
 
 /// Compose any set of concurrent participants' lock-order summaries over their
