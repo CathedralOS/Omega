@@ -3340,13 +3340,13 @@ machine entry() -> u32 reaches none { selected::<Owner>(7u32) }
                 crate::preparation::prepare_typed_trees(typed, &[], &[])
                     .map_err(|errors| format!("{errors:?}"))
             })
-            .and_then(|prepared| {
-                judge(invocation(prepared.into_inner())).map_err(|error| format!("{error:?}"))
-            })
+            .map(|prepared| compilation_results_for_subjects(&prepared, &[None]))
     };
-    let matched = check(source);
+    let matched = check(source).unwrap();
     assert!(
-        matches!(matched, Ok(RouteVerdict::Accepted(_))),
+        matched
+            .iter()
+            .all(|part| matches!(part, Ok(RouteVerdict::Accepted(_)))),
         "{matched:?}"
     );
 
