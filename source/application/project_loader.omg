@@ -80,9 +80,8 @@ data SourceScan {
 }
 
 data SavedImport [copy] {
-    root_start: u64; root_len: u64;
-    path_start: u64; path_len: u64;
-    alias_start: u64; alias_len: u64;
+    start: u64;
+    end: u64;
 }
 
 public data ProjectPool {
@@ -286,52 +285,51 @@ machine pool_copy_span_to_meta(pool: @mutable ProjectPool, src_s: u64, src_l: u6
     }
 }
 
-// The source window will be overwritten. Keep this file's declared imports in
-// the stable prefix and replay them into each batch before ordinary name resolution.
-machine restore_file_imports(pool: @mutable ProjectPool, prog: @mutable |arena|::ProgramArena, fid: u64) -> bool terminates? {
-    let previous: u64 = pool.saved_import_count;
-    let authored: u64 = prog.import_count;
-    transition previous < 128 && authored < 128 && previous + authored < 128 {
-        true -> save(pool, prog, authored, 1) && replay(pool, prog, fid, previous, 0),
+// Save the declaration text while its window is live. A later batch can then
+// use the regular import parser, including its defaults and builtin bindings.
+machine scan_file_item(pool: @mutable ProjectPool, win_len: u64, item_s: u64, item_e: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
+requires win_len <= STREAM_WIN_CAP, item_s < item_e, item_e <= META_CAP + win_len terminates? {
+    let before: u64 = prog.import_count;
+    let scanned: bool = |index|::scan_stream_item(@pool.buf[0 .. META_CAP + win_len], item_s, item_e, ts, prog);
+    transition {
+        !scanned || prog.import_count == before -> scanned,
+        pool.saved_import_count < |arena|::MAX_IMPORTS -> save(pool, item_s, item_e - item_s),
         _ -> pool_fail(pool, LOAD_ERR_POOL_CAP)
     }
-    machine save(pool: @mutable ProjectPool, prog: @|arena|::ProgramArena, authored: u64, i: u64) -> bool terminates? {
-        transition {
-            i > authored -> true,
-            i < 128 && pool.saved_import_count < 128 -> save_one(pool, prog, authored, i),
+    machine save(pool: @mutable ProjectPool, item_s: u64, length: u64) -> bool
+    requires pool.saved_import_count < 128 terminates? {
+        let n: u64 = pool.saved_import_count;
+        let start: u64 = pool_copy_span_to_meta(pool, item_s, length);
+        transition start < META_CAP && length <= META_CAP - start {
+            true -> {
+                pool.saved_imports[n] = SavedImport { start: start, end: start + length };
+                pool.saved_import_count = n + 1;
+                true
+            },
             _ -> false
         }
     }
-    machine save_one(pool: @mutable ProjectPool, prog: @|arena|::ProgramArena, authored: u64, i: u64) -> bool
-    requires i < 128, pool.saved_import_count < 128 terminates? {
-        let next: u64 = pool.saved_import_count;
-        let rl: u64 = prog.mods.imp_root_len[i];
-        let pl: u64 = prog.mods.imp_rel_len[i];
-        let al: u64 = prog.mods.imp_eff_alias_len[i];
-        let rs: u64 = pool_copy_span_to_meta(pool, prog.mods.imp_root_start[i], rl);
-        let ps: u64 = pool_copy_span_to_meta(pool, prog.mods.imp_rel_start[i], pl);
-        let as_s: u64 = pool_copy_span_to_meta(pool, prog.mods.imp_eff_alias_start[i], al);
-        pool.saved_imports[next] = SavedImport { root_start: rs, root_len: rl, path_start: ps, path_len: pl, alias_start: as_s, alias_len: al };
-        pool.saved_import_count = next + 1;
-        transition { _ -> pool.ok && save(pool, prog, authored, i + 1) }
-    }
-    machine replay(pool: @ProjectPool, prog: @mutable |arena|::ProgramArena, fid: u64, previous: u64, i: u64) -> bool terminates? {
+}
+
+machine begin_file_batch(pool: @ProjectPool, pkg: u16, path: u64, path_len: u64, win_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> u64
+requires win_len <= STREAM_WIN_CAP terminates? {
+    let src: @[u8] = @pool.buf[0 .. META_CAP + win_len];
+    let fid: u64 = |index|::begin_stream_file_batch(src, pkg, 0, path, path_len, META_CAP, win_len, prog);
+    transition fid > 0 && replay(pool, src, ts, prog, 0) { true -> fid, _ -> 0 }
+    machine replay(pool: @ProjectPool, src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, i: u64) -> bool terminates? {
         transition {
-            i >= previous -> true,
-            i < 128 -> replay_one(pool, prog, fid, previous, i),
+            i >= pool.saved_import_count -> true,
+            i < 128 -> one(pool, src, ts, prog, i),
             _ -> false
         }
     }
-    machine replay_one(pool: @ProjectPool, prog: @mutable |arena|::ProgramArena, fid: u64, previous: u64, i: u64) -> bool
+    machine one(pool: @ProjectPool, src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, i: u64) -> bool
     requires i < 128 terminates? {
-        let row: SavedImport = pool.saved_imports[i];
-        let imp: |arena|::Import = |arena|::Import { file_id: fid, path_start: row.path_start, path_len: row.path_len, alias_start: row.alias_start, alias_len: row.alias_len };
-        let ok: bool = |arena|::push_import(prog, imp, row.path_start);
-        match ok {
-            true -> |arena|::set_import_meta(prog, prog.import_count, row.root_start, row.root_len, row.path_start, row.path_len, row.alias_start, row.alias_len),
-            _ -> {}
-        };
-        transition { _ -> ok && replay(pool, prog, fid, previous, i + 1) }
+        let imp: SavedImport = pool.saved_imports[i];
+        transition imp.start < imp.end && imp.end <= src.length {
+            true -> |index|::scan_stream_item(src, imp.start, imp.end, ts, prog) && replay(pool, src, ts, prog, i + 1),
+            _ -> false
+        }
     }
 }
 
@@ -2157,8 +2155,6 @@ reaches |fsauth|::FilesystemContentRead
         let rel_s: u64 = pool.file_path_start[fidx];
         let rel_l: u64 = pool.file_path_len[fidx];
         let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..META_CAP], rel_s, rel_l);
-        let meta_before_imports: u64 = pool.meta_len;
-        pool.saved_import_count = 0;
         |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
         mutable dpath: [u8; 512];
         let dlen: u64 = resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
@@ -2176,7 +2172,6 @@ reaches |fsauth|::FilesystemContentRead
                 pool_fail(pool, LOAD_ERR_INVALID_PATH)
             }
         };
-        pool.meta_len = meta_before_imports;
         let is_bund_idx: bool = pool.file_scanned[fidx] == 4;
         transition {
             ok -> blocks? finish_scan_one(pool, rounds, done_mask, fidx, ts, prog, sidx),
@@ -2224,10 +2219,14 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    transition |bytes|::no_nul(dpath) {
+    let meta_before_imports: u64 = pool.meta_len;
+    pool.saved_import_count = 0;
+    let ok: bool = match |bytes|::no_nul(dpath) {
         true -> blocks? open_and_stream(pool, scan, dpath, ts, prog, sidx),
         _ -> { pool.err_file_idx = scan.file_index; pool_fail(pool, LOAD_ERR_INVALID_PATH) }
-    }
+    };
+    pool.meta_len = meta_before_imports;
+    ok
 
     machine open_and_stream(
         pool: @mutable ProjectPool,
@@ -2377,7 +2376,7 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires win_len <= STREAM_WIN_CAP terminates? {
         materialize_stream_boundaries(@pool.buf[0 .. META_CAP + win_len], prog, sidx);
-        let ok: bool = restore_file_imports(pool, prog, fid) && |index|::finish_stream_file_batch(@pool.buf[0 .. META_CAP + win_len], fid, ts, prog);
+        let ok: bool = |index|::finish_stream_file_batch(@pool.buf[0 .. META_CAP + win_len], fid, ts, prog);
         transition ok {
             true -> {
                 let pkg_id: u16 = scan.package;
@@ -2433,16 +2432,7 @@ reaches |fsauth|::FilesystemContentRead
     requires win_len <= STREAM_WIN_CAP
     blocks?
     reaches |fsauth|::FilesystemContentRead terminates? {
-        let fid: u64 = |index|::begin_stream_file_batch(
-            @pool.buf[0 .. META_CAP + win_len],
-            scan.package,
-            0,
-            scan.path_start,
-            scan.path_len,
-            META_CAP,
-            win_len,
-            prog
-        );
+        let fid: u64 = begin_file_batch(pool, scan.package, scan.path_start, scan.path_len, win_len, ts, prog);
         transition fid > 0 {
             true -> blocks? item_loop(pool, scan, file, META_CAP, win_len, eof, fid, false, ts, prog, sidx),
             _ -> { pool.err_file_idx = scan.file_index; pool_fail(pool, LOAD_ERR_INDEX) }
@@ -2633,20 +2623,11 @@ reaches |fsauth|::FilesystemContentRead
             _ -> true
         };
         let cur_fid: u64 = match fl_ok && need_flush {
-            true -> |index|::begin_stream_file_batch(
-                @pool.buf[0 .. META_CAP + win_len],
-                scan.package,
-                0,
-                scan.path_start,
-                scan.path_len,
-                META_CAP,
-                win_len,
-                prog
-            ),
+            true -> begin_file_batch(pool, scan.package, scan.path_start, scan.path_len, win_len, ts, prog),
             _ -> fid
         };
         let scan_ok: bool = fl_ok && cur_fid > 0
-            && |index|::scan_stream_item(@pool.buf[0 .. META_CAP + win_len], item_s, item_e, ts, prog);
+            && scan_file_item(pool, win_len, item_s, item_e, ts, prog);
         match scan_ok {
             true -> |index|::resolve_stream_const_expr(@pool.buf[0 .. META_CAP + win_len], ts, prog, sidx),
             _ -> {}
@@ -6009,16 +5990,7 @@ reaches |fsauth|::FilesystemContentRead
     requires fidx < MAX_LOADED_FILES, win_len <= STREAM_WIN_CAP
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
-        let fid: u64 = |index|::begin_stream_file_batch(
-            @pool.buf[0 .. META_CAP + win_len],
-            pkg_id,
-            0,
-            pool.file_path_start[fidx],
-            pool.file_path_len[fidx],
-            META_CAP,
-            win_len,
-            prog
-        );
+        let fid: u64 = begin_file_batch(pool, pkg_id, pool.file_path_start[fidx], pool.file_path_len[fidx], win_len, ts, prog);
         transition fid > 0 {
             true -> blocks? item_loop_p2(pool, sidx, fidx, pkg_id, fhash, file, META_CAP, win_len, eof, fid, false, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> fail_p2(stats, fidx, STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos)
@@ -6227,20 +6199,11 @@ reaches |fsauth|::FilesystemContentRead
             _ -> true
         };
         let cur_fid: u64 = match fl_ok && need_flush {
-            true -> |index|::begin_stream_file_batch(
-                @pool.buf[0 .. META_CAP + win_len],
-                pkg_id,
-                0,
-                pool.file_path_start[fidx],
-                pool.file_path_len[fidx],
-                META_CAP,
-                win_len,
-                prog
-            ),
+            true -> begin_file_batch(pool, pkg_id, pool.file_path_start[fidx], pool.file_path_len[fidx], win_len, ts, prog),
             _ -> fid
         };
         let scan_ok: bool = fl_ok && cur_fid > 0
-            && |index|::scan_stream_item(@pool.buf[0 .. META_CAP + win_len], item_s, item_e, ts, prog);
+            && scan_file_item(pool, win_len, item_s, item_e, ts, prog);
         match scan_ok {
             true -> |index|::resolve_stream_const_expr(@pool.buf[0 .. META_CAP + win_len], ts, prog, sidx),
             _ -> {}
@@ -6255,7 +6218,7 @@ reaches |fsauth|::FilesystemContentRead
     }
 
     machine run_batch_p234(
-        pool: @mutable ProjectPool,
+        pool: @ProjectPool,
         sidx: @mutable |arena|::StreamDeclIndex,
         fidx: u64,
         pkg_id: u16,
@@ -6279,10 +6242,9 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires fidx < MAX_LOADED_FILES, win_len <= STREAM_WIN_CAP
     blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
-        let imports_ok: bool = restore_file_imports(pool, prog, fid);
         let src: @[u8] = @pool.buf[0 .. META_CAP + win_len];
         materialize_stream_boundaries(src, prog, sidx);
-        let fin_ok: bool = imports_ok && |index|::finish_stream_file_batch(src, fid, ts, prog);
+        let fin_ok: bool = |index|::finish_stream_file_batch(src, fid, ts, prog);
         transition fin_ok {
             true -> blocks? do_batch_machines(pool, src, sidx, fidx, pkg_id, fhash, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> fail_p2(stats, fidx, STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos)
