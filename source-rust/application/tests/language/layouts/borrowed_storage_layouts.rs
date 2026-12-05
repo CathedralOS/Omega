@@ -268,7 +268,9 @@ public machine inspect(table: @|tables|::EfiSystemTable) -> u8 {{
     let report = String::from_utf8_lossy(&invalid.stdout);
     assert!(!invalid.status.success());
     assert!(
-        report.contains("reference formation changes its captured referent type"),
+        report.contains(
+            "source and target types are not representation-compatible in machine `inspect`"
+        ),
         "{report}"
     );
 }
