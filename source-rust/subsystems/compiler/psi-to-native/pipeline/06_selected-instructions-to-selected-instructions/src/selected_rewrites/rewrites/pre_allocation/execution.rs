@@ -39,6 +39,9 @@ use selected_instructions::{
 };
 
 use super::PRE_ALLOCATION_RULE_CATALOG;
+#[path = "progress_measure.rs"]
+mod progress_measure;
+use progress_measure::ProgressMeasure;
 
 pub(crate) enum CandidateAttempt {
     Clean {
@@ -494,74 +497,8 @@ fn published_flag_units(instruction: &SelectedInstruction) -> usize {
         .len()
 }
 
-// Folding an address or bypassing a copied call operand redirects the use to an
-// earlier definition. A live-in ranks below every definition in the block.
-// Rewriting a producer in place preserves the rank of its downstream uses.
-fn operand_definition_rank(
-    instructions: &[SelectedInstruction],
-    consumer_index: usize,
-    operand_index: usize,
-) -> usize {
-    let Some(operand) = instructions[consumer_index].operands.get(operand_index) else {
-        return 0;
-    };
-    if operand.access != RegisterOperandAccess::Use {
-        return 0;
-    }
-    last_definition_before(instructions, consumer_index, operand.virtual_register)
-        .map_or(0, |position| position + 1)
-}
-
 pub(crate) fn is_call_consumer(kind: SelectedInstructionKind) -> bool {
     matches!(kind, selected_instructions::selected_call_pattern!(..))
-}
-
-fn measure(
-    plan: &SelectedInstructionPlan,
-    virtual_registers: usize,
-) -> Result<usize, OptimizedPreAllocationCustodyError> {
-    let mut total = virtual_registers;
-    let mut add = |units| {
-        total = total
-            .checked_add(units)
-            .ok_or(OptimizedPreAllocationCustodyError::WorkOverflow)?;
-        Ok::<_, OptimizedPreAllocationCustodyError>(())
-    };
-    for function in &plan.functions {
-        add(function.memory_accesses.len())?;
-        for block in &function.blocks {
-            for (index, instruction) in block.instructions.iter().enumerate() {
-                // A narrow load already extends its result. Forwarding makes that
-                // extension explicit while removing one memory access.
-                if is_narrow_load(instruction.kind) || is_extension_candidate(instruction.kind) {
-                    add(1)?;
-                }
-                if is_fold_consumer(instruction.kind) {
-                    add(operand_definition_rank(&block.instructions, index, 0))?;
-                }
-                if is_call_consumer(instruction.kind) {
-                    for operand_index in 0..instruction.operands.len() {
-                        add(operand_definition_rank(
-                            &block.instructions,
-                            index,
-                            operand_index,
-                        ))?;
-                    }
-                }
-                if is_boolean_reader(instruction.kind) {
-                    add(instruction.implicit_uses.len())?;
-                }
-                if is_compare_publisher(instruction.kind) {
-                    add(1)?;
-                }
-            }
-            let terminator = terminator_instruction(&block.terminator);
-            if is_branch_reader(terminator.kind) {
-                add(terminator.implicit_uses.len())?;
-            }
-        }
-    }
-    Ok(total)
 }
 
 fn candidate_context<'a>(
@@ -1018,18 +955,22 @@ pub(crate) fn copied_call_operand_candidate(
     ))
 }
 
+struct PreAllocationPasses {
+    steps: Vec<StagedOptimizedPreAllocationStep>,
+    attempt: StagedOptimizedPreAllocationAttempt,
+    usage: OptimizationWorkUsage,
+    iteration_bound: usize,
+}
+
 fn run_passes(
     source: &StagedOptimizedAllocationLegality,
     policy: PreAllocationPolicy,
-    iteration_bound: usize,
-) -> Result<
-    (
-        Vec<StagedOptimizedPreAllocationStep>,
-        StagedOptimizedPreAllocationAttempt,
-        OptimizationWorkUsage,
-    ),
-    OptimizedPreAllocationCustodyError,
-> {
+) -> Result<PreAllocationPasses, OptimizedPreAllocationCustodyError> {
+    let mut measure = ProgressMeasure::default();
+    let iteration_bound = measure.count(
+        source.selected().selected_plan(),
+        source.legality().receipt().virtual_register_count(),
+    )?;
     let budget = source.budget_per_pass();
     let mut contexts: Vec<_> = source
         .selected()
@@ -1124,7 +1065,7 @@ fn run_passes(
                     RewriteBase::of(source, &steps),
                     source,
                 )?;
-                let current_measure = measure(
+                let current_measure = measure.count(
                     step.transformation.transformed(),
                     step.legality.receipt().virtual_register_count(),
                 )?;
@@ -1173,14 +1114,15 @@ fn run_passes(
             .checked_add(refusals)
             .ok_or(OptimizedPreAllocationCustodyError::WorkOverflow)?;
     }
-    Ok((
+    Ok(PreAllocationPasses {
         steps,
-        StagedOptimizedPreAllocationAttempt {
+        attempt: StagedOptimizedPreAllocationAttempt {
             candidates,
             declined,
         },
         usage,
-    ))
+        iteration_bound,
+    })
 }
 
 pub(crate) fn execute_pre_allocation_optimizations(
@@ -1191,11 +1133,12 @@ pub(crate) fn execute_pre_allocation_optimizations(
 ) -> Result<StagedPreAllocationOptimizationRun, OptimizedPreAllocationCustodyError> {
     let upstream = source.custody();
     let budget = source.budget_per_pass();
-    let iteration_bound = measure(
-        source.selected().selected_plan(),
-        source.legality().receipt().virtual_register_count(),
-    )?;
-    let (steps, attempt, usage) = run_passes(&source, policy, iteration_bound)?;
+    let PreAllocationPasses {
+        steps,
+        attempt,
+        usage,
+        iteration_bound,
+    } = run_passes(&source, policy)?;
     let custody = pre_allocation_custody_receipt(
         upstream,
         &selections,
@@ -1241,11 +1184,12 @@ pub(crate) fn validate_pre_allocation_optimization_custody(
     {
         return Err(OptimizedPreAllocationCustodyError::SelectionProjectionMismatch);
     }
-    let iteration_bound = measure(
-        run.source.selected().selected_plan(),
-        run.source.legality().receipt().virtual_register_count(),
-    )?;
-    let (replayed, terminal, usage) = run_passes(&run.source, policy, iteration_bound)?;
+    let PreAllocationPasses {
+        steps: replayed,
+        attempt: terminal,
+        usage,
+        iteration_bound,
+    } = run_passes(&run.source, policy)?;
     if replayed != run.steps {
         return Err(OptimizedPreAllocationCustodyError::StepMismatch { step: 0 });
     }

@@ -275,8 +275,11 @@ fn forwarding_into_address_uses_strictly_decreases_the_scheduler_measure() {
         .unwrap() else {
             panic!("expected a proved store-to-load rewrite")
         };
-        let before = measure(program.selected_plan(), registers).unwrap();
-        let after = measure(transformation.transformed(), registers).unwrap();
+        let mut measure = ProgressMeasure::default();
+        let before = measure.count(program.selected_plan(), registers).unwrap();
+        let after = measure
+            .count(transformation.transformed(), registers)
+            .unwrap();
         // Only the removed read changes the ranking. Both stores still use the
         // same definition. A narrow load keeps its extension after forwarding.
         assert_eq!(after + 1, before, "load width {width}");
