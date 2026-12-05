@@ -647,10 +647,37 @@ impl<'t> Program<'t> {
                 .executable_callable_template(target)
                 .map_err(|what| refuse_at(id, Unserved::Call(what)))?,
         };
+        let mathematical_template = self
+            .mathematical_definition(target)
+            .and_then(|(_, definition)| definition.application.as_ref())
+            .map(|application| application.template);
+        // A copied trait clause still selects its authored relation parameter.
+        // Its receiving scope must supply exactly the called definition; the
+        // parameter's spelling alone does not authorize another callee.
+        let supplied_relation = |symbol: SymbolHandle| {
+            self.typed.symbols.symbols().nodes().is_valid(symbol)
+                && self.typed.symbols.get(symbol).kind == SymbolKind::PropositionParameter
+                && self
+                    .source_scope
+                    .argument_for_parameter(symbol)
+                    .and_then(|argument| {
+                        argument
+                            .scope
+                            .supplied_type_reference(self.typed, argument.reference)
+                            .ok()
+                    })
+                    .is_some_and(|argument| {
+                        matches!(self.typed.type_reference_table.type_reference(argument.reference),
+                            crate::source_state::types::TypeReferenceNode::Named { symbol, .. }
+                                if *symbol == target || mathematical_template == Some(*symbol))
+                    })
+        };
         let names_target = |symbol: SymbolHandle| {
             symbol == target
+                || mathematical_template == Some(symbol)
                 || closed_requirement == Some(symbol)
                 || self.instantiates_callable(target, symbol)
+                || supplied_relation(symbol)
         };
         let selects_target = |symbol| {
             names_target(symbol)

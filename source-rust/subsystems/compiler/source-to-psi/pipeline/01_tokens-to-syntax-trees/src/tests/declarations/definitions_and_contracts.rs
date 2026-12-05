@@ -340,7 +340,7 @@ fn rejects_empty_domain_bodies_with_migration_guidance() {
 #[test]
 fn domain_semicolon_preserves_following_mathematical_declarations() {
     for following in [
-        "proposition same(value: u64) = value == value;",
+        "let same(value: u64): bool = value == value;",
         "let identity(value: u64): u64 = value;",
     ] {
         let source = format!("domain u64::Positive requires self > 0;\n{following}");

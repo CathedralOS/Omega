@@ -137,6 +137,8 @@ fn compare_conditions(
 /// no declaration, and each `let` with its value.
 pub(in crate::read) struct AppliedProposition {
     pub(in crate::read) declaration: Option<SymbolHandle>,
+    /// Actual arguments are written in the caller, outside this definition.
+    pub(in crate::read) argument_owner: Option<SymbolHandle>,
     pub(in crate::read) arguments: Vec<(SymbolHandle, ExpressionHandle)>,
 }
 

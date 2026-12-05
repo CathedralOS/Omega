@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::bodies::{expressions, qualified_calls, repeated_locals, statements};
-use super::clauses::{contracts, domain_facts, mathematical, measures, propositions};
+use super::clauses::{contracts, domain_facts, mathematical, measures};
 use super::declarations::top_level;
 use super::namespaces::file_imports::NamespaceDeclarations;
 use super::namespaces::{requirement_namespaces, scopes};
@@ -101,7 +101,6 @@ fn assign_program_symbols(
         return diagnostics;
     }
     type_references::assign_declaration_type_value_expression_symbols(program, symbols);
-    propositions::assign_proposition_expression_symbols(program, symbols);
     mathematical::assign_mathematical_expression_symbols(program, symbols);
     measures::assign_measure_expression_symbols(program, symbols);
     if let Err(errors) = assign_contract_reference_symbols(

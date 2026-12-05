@@ -37,6 +37,7 @@ pub enum CertificateAbstractionError {
     UnknownAssumption(u32),
     DuplicateAssumption(u32),
     NotAnAssumption(u32),
+    NotADefinition(u32),
     PolymorphicAssumption(u32),
     DependentAssumption(u32),
     LaterBinder(u32),
@@ -61,7 +62,7 @@ impl std::error::Error for CertificateAbstractionError {}
 enum Binding {
     Global(u32),
     Bound(u32),
-    Definition(TermHandle),
+    Definition(TermHandle, u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -221,16 +222,25 @@ impl Rewriter<'_> {
                                         .ok_or(CertificateAbstractionError::DepthOverflow)?,
                                 )
                             }
-                            Binding::Definition(body) => {
+                            Binding::Definition(body, level_arity) => {
                                 // A dependent definition is expanded under this
                                 // exact context; it adds no hypothesis or grant.
-                                if !levels.is_empty() {
-                                    return Err(
-                                        CertificateAbstractionError::PolymorphicAssumption(
-                                            *declaration,
-                                        ),
-                                    );
+                                if levels.len() != level_arity as usize {
+                                    return Err(CoreError::DeclarationArityMismatch {
+                                        declaration: *declaration,
+                                        expected: level_arity,
+                                        supplied: levels.len(),
+                                    }
+                                    .into());
                                 }
+                                let body = crate::instantiate_levels(self.arena, body, levels)
+                                    .map_err(|index| CoreError::UnboundLevelParameter {
+                                        index,
+                                        arity: level_arity,
+                                    })?;
+                                // Universe instantiation can append fresh terms;
+                                // they share the same scoped rewriting table.
+                                self.by_slot.resize(self.arena.len() + 1, None);
                                 pending.push(Work::Alias(handle, scope));
                                 pending.push(Work::Visit(body, scope));
                                 continue;
@@ -344,6 +354,75 @@ pub fn quantify_declaration_parameters(
     Ok(ty)
 }
 
+/// Abstract a definition over selected assumptions while keeping independent
+/// declaration identities in the original signature. Dependent definitions
+/// are inlined; a dependent assumption must itself be an explicit parameter.
+/// The result is ordinary syntax for the caller's next kernel judgment.
+pub fn abstract_definition_parameters(
+    arena: &mut TermArena,
+    declarations: &[Declaration],
+    selected: &[u32],
+    definition: u32,
+    budget: &mut Budget,
+) -> Result<Declaration, CertificateAbstractionError> {
+    let source = declarations
+        .get(definition as usize)
+        .ok_or(CertificateAbstractionError::NotADefinition(definition))?;
+    let body = source
+        .body
+        .ok_or(CertificateAbstractionError::NotADefinition(definition))?;
+    let count =
+        u32::try_from(selected.len()).map_err(|_| CertificateAbstractionError::DepthOverflow)?;
+    let mut bindings = parameter_bindings(declarations, selected)?;
+    let slots = arena.len() + 1;
+    let mut dependent = Vec::with_capacity(declarations.len());
+    let mut dependencies = vec![None; slots];
+    for (index, declaration) in declarations.iter().enumerate() {
+        let mut depends = matches!(bindings[index], Binding::Bound(_));
+        for root in std::iter::once(declaration.ty).chain(declaration.body) {
+            depends |= depends_on_selected(arena, root, &dependent, &mut dependencies, budget)?;
+        }
+        dependent.push(depends);
+        if depends && !matches!(bindings[index], Binding::Bound(_)) {
+            let body = declaration
+                .body
+                .ok_or(CertificateAbstractionError::DependentAssumption(
+                    index as u32,
+                ))?;
+            bindings[index] = Binding::Definition(body, declaration.level_arity);
+        }
+    }
+    let mut rewrite = Rewriter {
+        arena,
+        bindings: &bindings,
+        budget,
+        by_slot: vec![None; slots],
+        rewritten: Vec::new(),
+    };
+    let scope = Scope {
+        available: count,
+        context: 0,
+        depth: 0,
+    };
+    let mut ty = rewrite.term(source.ty, scope)?;
+    let mut body = rewrite.term(body, scope)?;
+    for (ordinal, &index) in selected.iter().enumerate().rev() {
+        let domain = rewrite.term(
+            declarations[index as usize].ty,
+            Scope {
+                available: ordinal as u32,
+                ..scope
+            },
+        )?;
+        ty = rewrite.arena.insert(Term::Pi {
+            domain,
+            codomain: ty,
+        });
+        body = rewrite.arena.insert(Term::Lambda { domain, body });
+    }
+    Ok(Declaration::definition(source.level_arity, ty, body))
+}
+
 /// Select assumptions in the caller's intended binder order. A retained global
 /// assumption cannot depend on a new local input: the caller must explicitly
 /// include that premise too. Definitions may follow their subjects by inlining.
@@ -386,7 +465,7 @@ pub fn abstract_certificate_assumptions(
                     u32::try_from(index).map_err(|_| CertificateAbstractionError::DepthOverflow)?,
                 ));
             }
-            bindings.push(Binding::Definition(body));
+            bindings.push(Binding::Definition(body, declaration.level_arity));
             retained_declarations.push(None);
         } else {
             bindings.push(Binding::Global(global_count));

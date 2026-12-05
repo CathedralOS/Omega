@@ -10,7 +10,7 @@
 //! Each closed application, `SequenceLength<u8>`, is its own data
 //! declaration from resolution on, whose carrier, relation and conformance
 //! are applied at `u8`. Here the application selects what they name: the
-//! relation `same_length` at `u8` ([`super::propositions`]), and the
+//! relation `same_length` at `u8` ([`super::mathematical_definitions`]), and the
 //! conformance `SameLength` at `u8`, a closed conformance whose rows are the
 //! machines `SameLength`'s rows are with `u8` in place of `T`. Its schema
 //! arguments are `SameLength`'s, applied at `u8`, so the lowering reader can
@@ -20,7 +20,7 @@
 //! named type) is unserved and refused by name on the application.
 
 use super::copy::{copied_symbol, copy_declarations};
-use super::propositions::{self, GeneratedPropositions};
+use super::mathematical_definitions::{self, GeneratedDefinitions};
 use crate::source_state::TypedTrees;
 use crate::source_state::data::{QuotientDefinition, TypeParameterKind};
 use crate::source_state::expression::StaticMachineArgument;
@@ -35,7 +35,7 @@ use typed_trees::static_operand_binding::{Operand, Served, Stop, unserved};
 /// Closes every quotient application in the program. A quotient whose
 /// application cannot be closed keeps its arguments, and the lowering
 /// reader refuses it by name.
-pub(super) fn close(program: &mut TypedTrees, generated: &mut GeneratedPropositions) {
+pub(super) fn close(program: &mut TypedTrees, generated: &mut GeneratedDefinitions) {
     // Every declaration, the applications resolution made among them.
     let handles = program
         .tables
@@ -68,7 +68,7 @@ fn closed(
     program: &mut TypedTrees,
     owner: SymbolHandle,
     mut quotient: QuotientDefinition,
-    generated: &mut GeneratedPropositions,
+    generated: &mut GeneratedDefinitions,
 ) -> Served<QuotientDefinition> {
     quotient.relation_symbol = relation(
         program,
@@ -105,13 +105,15 @@ fn relation(
     program: &mut TypedTrees,
     relation: SymbolHandle,
     arguments: HandleSpan<TypeReferenceHandle>,
-    generated: &mut GeneratedPropositions,
+    generated: &mut GeneratedDefinitions,
 ) -> Served<SymbolHandle> {
     if arguments.is_empty() {
         return Ok(relation);
     }
     let name = program
-        .proposition_definition_by_symbol(relation)
+        .mathematical_definitions()
+        .iter()
+        .find(|definition| definition.symbol == relation)
         .map(|definition| definition.name.clone())
         .ok_or(unserved(
             "a generic quotient's relation is no declared proposition",
@@ -142,7 +144,7 @@ fn relation(
         binder_arguments: binder_arguments.into_boxed_slice(),
         arguments: HandleSpan::empty(),
     };
-    let (instance, formula) = propositions::select(program, &application, generated)?;
+    let (instance, formula) = mathematical_definitions::select(program, &application, generated)?;
     // The formula's calls are served with the first clause applying it.
     if let Some(formula) = formula {
         generated.defer(instance, formula);
@@ -156,7 +158,7 @@ fn conformance(
     owner: SymbolHandle,
     declared: SymbolHandle,
     arguments: HandleSpan<TypeReferenceHandle>,
-    generated: &mut GeneratedPropositions,
+    generated: &mut GeneratedDefinitions,
 ) -> Served<SymbolHandle> {
     let template = program
         .conformance_by_symbol(declared)
@@ -216,11 +218,13 @@ fn conformance(
                 arguments,
                 ..
             } if program.symbols.symbols().nodes().is_valid(base_symbol)
-                && program.symbols.get(base_symbol).kind == SymbolKind::Proposition =>
+                && program.symbols.get(base_symbol).kind == SymbolKind::MathematicalDefinition =>
             {
                 let instance = relation(program, base_symbol, arguments, generated)?;
                 let name = program
-                    .proposition_definition_by_symbol(instance)
+                    .mathematical_definitions()
+                    .iter()
+                    .find(|definition| definition.symbol == instance)
                     .map(|definition| definition.name.clone())
                     .ok_or(Stop::Defect("a selected relation lost its declaration"))?;
                 program

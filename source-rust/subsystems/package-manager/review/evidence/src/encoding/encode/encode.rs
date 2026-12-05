@@ -78,3 +78,6 @@ pub(in crate::encoding::encode) fn type_identity_in_scope(
 
 #[cfg(test)]
 pub(super) use values::contracts::encode_contract_fact;
+
+#[cfg(test)]
+pub(super) use values::declarations::encode_proposition_shape;

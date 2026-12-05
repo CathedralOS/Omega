@@ -353,64 +353,51 @@ impl TypedTrees {
         .type_reference(self, original)
     }
 
-    /// The proposition a closed application of `definition`, generic over
-    /// types, selects: each binder replaced by its type and each parameter
-    /// a fresh symbol, wherever the parameters and the formula name them.
-    /// Only a proposition declared as one boolean formula is copied.
-    pub fn copy_proposition_application(
+    /// Instantiate a mathematical definition using the same capture-avoiding
+    /// type and expression substitution as callable bodies and contracts.
+    pub fn copy_mathematical_application(
         &mut self,
-        definition: &crate::source_state::proposition::PropositionDefinition,
+        definition: &crate::source_state::mathematical::MathematicalDefinition,
         instance: SymbolHandle,
         name: crate::source_state::name::Identifier,
         substitutions: &[(SymbolHandle, types::TypeReferenceHandle)],
-    ) -> Result<crate::source_state::proposition::PropositionDefinition, &'static str> {
-        use crate::source_state::proposition::{PropositionBody, PropositionFormula};
-        let PropositionBody::Transparent {
-            proposition: PropositionFormula::BooleanExpression(formula),
-        } = &definition.body
-        else {
-            return Err("a generic proposition is copied only from one boolean formula");
+    ) -> Result<crate::source_state::mathematical::MathematicalDefinition, &'static str> {
+        use crate::source_state::mathematical::{
+            MathematicalBody, MathematicalDefinition, MathematicalDefinitionApplication,
         };
         let mut application = CallableApplication {
             region_scope: definition.symbol,
             types: substitutions.to_vec(),
             ..CallableApplication::default()
         };
-        // What the formula writes, its static applications among them, was
-        // written in the generated proposition.
         application.symbols.push((definition.symbol, instance));
-        let declared = self
-            .state_parameters
-            .span_or_empty(definition.parameters)
-            .to_vec();
-        for parameter in &declared {
-            let kind = self.symbols.get(parameter.symbol).kind;
-            let fresh = self.symbols.insert_generated_root_from(
-                parameter.symbol,
-                kind,
-                parameter.name.as_str(),
-            );
-            application.symbols.push((parameter.symbol, fresh));
-        }
-        let mut parameters = arena::HandleSpan::empty();
-        for mut parameter in declared {
-            parameter.symbol = application.symbol(parameter.symbol);
-            parameter.type_reference =
-                application.type_reference(self, parameter.type_reference)?;
-            self.state_parameters
-                .append_to_span(&mut parameters, parameter);
-        }
-        let formula = application.expression(self, *formula)?;
-        Ok(crate::source_state::proposition::PropositionDefinition {
+        let parameters = application.mathematical_parameters(self, definition.parameters)?;
+        let result = application.mathematical_type(self, definition.result)?;
+        let body = match definition.body {
+            MathematicalBody::Assumption => MathematicalBody::Assumption,
+            MathematicalBody::Definition(body) => {
+                MathematicalBody::Definition(application.expression(self, body)?)
+            }
+            MathematicalBody::DependentArrow { binders, body } => {
+                let binders = application.mathematical_parameters(self, binders)?;
+                MathematicalBody::DependentArrow {
+                    binders,
+                    body: application.expression(self, body)?,
+                }
+            }
+        };
+        Ok(MathematicalDefinition {
             symbol: instance,
             name,
             is_public: false,
-            binders: arena::HandleSpan::empty(),
+            binders: Default::default(),
             parameters,
-            transparent_formula_source_span: definition.transparent_formula_source_span,
-            body: PropositionBody::Transparent {
-                proposition: PropositionFormula::BooleanExpression(formula),
-            },
+            result,
+            body,
+            application: Some(MathematicalDefinitionApplication {
+                template: definition.symbol,
+                arguments: substitutions.iter().map(|(_, actual)| *actual).collect(),
+            }),
         })
     }
 
@@ -659,5 +646,87 @@ impl TypedTrees {
             self.data_type_parameters.get_mut(handle).kind = kind;
         }
         Ok(())
+    }
+}
+
+impl CallableApplication {
+    fn mathematical_parameters(
+        &mut self,
+        program: &mut TypedTrees,
+        parameters: arena::HandleSpan<crate::source_state::mathematical::MathematicalParameter>,
+    ) -> Result<
+        arena::HandleSpan<crate::source_state::mathematical::MathematicalParameter>,
+        &'static str,
+    > {
+        let declared = program.mathematical_parameters(parameters).to_vec();
+        let mut copied = Vec::with_capacity(declared.len());
+        for mut parameter in declared {
+            parameter.ty = self.mathematical_type(program, parameter.ty)?;
+            let fresh = program.symbols.insert_generated_root_from(
+                parameter.symbol,
+                program.symbols.get(parameter.symbol).kind,
+                parameter.name.as_str(),
+            );
+            self.symbols.push((parameter.symbol, fresh));
+            parameter.symbol = fresh;
+            copied.push(parameter);
+        }
+        Ok(program.mathematical_parameters.insert_many(copied))
+    }
+
+    fn mathematical_type(
+        &mut self,
+        program: &mut TypedTrees,
+        original: crate::source_state::mathematical::MathematicalTypeHandle,
+    ) -> Result<crate::source_state::mathematical::MathematicalTypeHandle, &'static str> {
+        use crate::source_state::mathematical::MathematicalType;
+        let copied = match program.mathematical_type(original).clone() {
+            MathematicalType::Ordinary(reference) => {
+                MathematicalType::Ordinary(self.type_reference(program, reference)?)
+            }
+            MathematicalType::Application { callee, arguments } => {
+                let callee = self.mathematical_type(program, callee)?;
+                let arguments = program
+                    .expression_table
+                    .expression_handles(arguments)
+                    .to_vec();
+                let arguments = arguments
+                    .into_iter()
+                    .map(|argument| self.expression(program, argument))
+                    .collect::<Result<Vec<_>, _>>()?;
+                MathematicalType::Application {
+                    callee,
+                    arguments: program
+                        .expression_table
+                        .insert_expression_handles(arguments),
+                }
+            }
+            MathematicalType::Arrow {
+                binder,
+                domain,
+                codomain,
+            } => {
+                let domain = self.mathematical_type(program, domain)?;
+                let saved = self.symbols.len();
+                let binder = binder.map(|symbol| {
+                    let name = program.symbols.name(symbol).to_owned();
+                    let fresh = program.symbols.insert_generated_root_from(
+                        symbol,
+                        program.symbols.get(symbol).kind,
+                        &name,
+                    );
+                    self.symbols.push((symbol, fresh));
+                    fresh
+                });
+                let codomain = self.mathematical_type(program, codomain)?;
+                self.symbols.truncate(saved);
+                MathematicalType::Arrow {
+                    binder,
+                    domain,
+                    codomain,
+                }
+            }
+        };
+        Ok(program.mathematical_types.insert(copied))
     }
 }

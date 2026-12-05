@@ -171,6 +171,7 @@ impl<'a> MathematicalAddressContext<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::read) enum MathematicalCarrier {
     Scalar(ScalarType),
+    Record(ValueType),
     Abstract(SymbolHandle),
 }
 
@@ -190,7 +191,7 @@ impl MathematicalInputs {
         parameters: arena::RootRows<'_, crate::source_state::mathematical::MathematicalParameter>,
         address: MathematicalAddressContext<'_>,
     ) -> Checked<Self> {
-        Self::with_binders(typed, machine, &[], parameters, address)
+        Self::with_binders(typed, machine, &[], parameters, &[], address)
     }
 
     /// Builds mathematical inputs for a definition with value/type binders
@@ -202,6 +203,7 @@ impl MathematicalInputs {
         machine: MachineId,
         binders: &[crate::read::mathematics::DefinitionBinder],
         parameters: arena::RootRows<'_, crate::source_state::mathematical::MathematicalParameter>,
+        records: &[SymbolHandle],
         address: MathematicalAddressContext<'_>,
     ) -> Checked<Self> {
         let mut inputs = Inputs::default();
@@ -291,6 +293,9 @@ impl MathematicalInputs {
                     .find(|(formal, _)| *formal == *symbol)
             {
                 abstract_values.push((parameter.symbol, *type_binder));
+                continue;
+            }
+            if records.contains(&parameter.symbol) {
                 continue;
             }
             inputs.leaves.push(Leaf {

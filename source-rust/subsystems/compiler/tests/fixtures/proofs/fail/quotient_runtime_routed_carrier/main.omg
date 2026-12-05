@@ -8,7 +8,7 @@ domain i32::Issued access |layout|::IssuedBy<|reflect|::callable(Issuer::issue)>
 trait Issuer { machine issue() -> i32 ensures result in i32::Issued; }
 data Representative [copy] { value: i32 in Issued; }
 
-proposition equivalent(a: Representative, b: Representative) = |proof|::Identity::<Representative>(a, b);
+let equivalent(a: Representative, b: Representative): |proof|::Type<0> = |proof|::Identity::<Representative>(a, b);
 
 machine equivalent_reflexive(a: Representative)
 ensures |proof|::Identity::<Representative>(a, a)

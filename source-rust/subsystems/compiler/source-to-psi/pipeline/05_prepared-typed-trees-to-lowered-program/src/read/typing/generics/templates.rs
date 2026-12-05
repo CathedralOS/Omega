@@ -590,6 +590,7 @@ impl<'t> Program<'t> {
         // proposition's parameter stands for its argument.
         self.applied_propositions.push(AppliedProposition {
             declaration: None,
+            argument_owner: None,
             arguments: Vec::new(),
         });
         let statements = typed.statement_table.statements(state.statement_nodes);

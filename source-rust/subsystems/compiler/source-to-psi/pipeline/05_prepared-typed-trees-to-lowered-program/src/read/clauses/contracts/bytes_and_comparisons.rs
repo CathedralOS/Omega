@@ -338,6 +338,7 @@ impl Program<'_> {
             // methods with a dot and package-qualified targets with "::".
             ExpressionNode::Call(call) if self.typed.symbols.fixed_core_declaration_for_symbol(call.target_symbol)
                     == Some(symbols::FixedCoreDeclaration::Identity)
+                || self.mathematical_definition(call.target_symbol).is_some()
                 || table.name_path_node(call.receiver).is_some_and(|name|
                     self.typed.symbols.symbols().nodes().is_valid(name.symbol)
                     && self.typed.symbols.get(name.symbol).kind == symbols::SymbolKind::TypeParameter) => {

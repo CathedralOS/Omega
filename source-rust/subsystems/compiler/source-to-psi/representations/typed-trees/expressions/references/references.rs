@@ -15,7 +15,7 @@ use crate::source_state::{
         TableMatchArm, TableNamePath,
     },
     machine::TraitConformance,
-    proposition::{PropositionApplication, PropositionBinderArgumentKind, PropositionFormula},
+    proposition::{PropositionApplication, PropositionBinderArgumentKind},
     signature::{AuthoredInvocationTarget, SignatureContract},
     statement::{StatementHandle, StatementNode, StatementRootRole, TransitionTargetNode},
     types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode},
