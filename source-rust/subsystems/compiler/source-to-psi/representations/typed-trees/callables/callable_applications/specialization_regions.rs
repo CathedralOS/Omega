@@ -19,6 +19,15 @@ pub(super) struct RegionUse {
     pub(super) slot: usize,
     pub(super) name: Identifier,
     pub(super) region: LifetimeParameterIdentity,
+    elided: bool,
+}
+
+impl RegionUse {
+    /// An inferred field type keeps the declaration's lifetime name even when
+    /// the record omitted that lifetime. Its value supplies the call's region.
+    fn supplied_type_region(&self) -> Option<LifetimeParameterIdentity> {
+        (!self.elided).then_some(self.region)
+    }
 }
 
 pub(super) fn operand_regions(
@@ -85,6 +94,7 @@ pub(super) fn operand_regions(
                 slot,
                 name: name.clone(),
                 region,
+                elided: supplied.is_some_and(|id| !id.declaration.is_valid()),
             });
         }
         stack.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
@@ -113,7 +123,7 @@ fn static_binding_regions(
     program: &TypedTrees,
     bindings: &[crate::source_state::static_applications::StaticMachineBinding],
     lexical_owner: SymbolHandle,
-) -> Result<Vec<LifetimeParameterIdentity>, &'static str> {
+) -> Result<Vec<Option<LifetimeParameterIdentity>>, &'static str> {
     let mut regions = Vec::new();
     for binding in bindings {
         match binding.value {
@@ -121,7 +131,7 @@ fn static_binding_regions(
                 regions.extend(
                     operand_regions(program, reference, lexical_owner)?
                         .into_iter()
-                        .map(|site| site.region),
+                        .map(|site| site.supplied_type_region()),
                 );
             }
             StaticMachineBindingValue::Const(reference)
@@ -130,7 +140,7 @@ fn static_binding_regions(
                 regions.extend(
                     operand_regions(program, reference, lexical_owner)?
                         .into_iter()
-                        .map(|site| site.region),
+                        .map(|site| Some(site.region)),
                 );
             }
             _ => {}
@@ -840,7 +850,8 @@ impl TypedTrees {
 
     /// The same region positions that were generalized when creating the
     /// executable or closed requirement are now bound using this call's own
-    /// retained type and applied-conformance operands.
+    /// retained type and applied-conformance operands. An elided field lifetime
+    /// leaves its formal free for the runtime argument to supply.
     pub fn specialization_type_argument_regions(
         &self,
         instance: SymbolHandle,
@@ -885,6 +896,9 @@ impl TypedTrees {
             }
             let mut bound: Vec<(LifetimeParameterIdentity, LifetimeParameterIdentity)> = Vec::new();
             for (&formal, actual_region) in operand_region_formals.iter().zip(actual) {
+                let Some(actual_region) = actual_region else {
+                    continue;
+                };
                 if let Some((_, existing)) = bound.iter().find(|(existing, _)| *existing == formal)
                 {
                     if *existing != actual_region {
@@ -904,13 +918,17 @@ impl TypedTrees {
                 actual.extend(
                     operand_regions(self, reference, source.lexical_owner)?
                         .into_iter()
-                        .map(|site| site.region),
+                        .map(|site| site.supplied_type_region()),
                 );
             }
         }
         if actual.len() != extra.len() {
             return Err("specialization has another set of type-argument region positions");
         }
-        Ok(extra.into_iter().zip(actual).collect())
+        Ok(extra
+            .into_iter()
+            .zip(actual)
+            .filter_map(|(formal, actual)| actual.map(|actual| (formal, actual)))
+            .collect())
     }
 }

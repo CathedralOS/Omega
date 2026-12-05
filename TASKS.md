@@ -7,7 +7,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 ## Priority (human-set only)
 
 - **LOWERED-FORM-CHECKER.** Highest priority by owner ruling. Finish the [lowered-form checker](wiki/drafts/designs/check_on_lowered_form.md) for the accepted language. Every valid program must reach publication with its obligations proved, and an invalid program must be refused at the responsible obligation. [Checker entry](source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/verdict/verdict.rs)
-  - Infer the lifetime-bearing type argument for `drop(cell.pending)` when `cell` is a local `RawCell` and its `pending` field holds a `Pending` token. Exercise the direct call in `foreign_retained_shared_borrow/controls/raw_same_carrier_borrow`.
   - Prove the unguarded call in the [NaN crash-route sample](samples/spec/language/crash_entry_nan_equality/local/main.omg). Replace the transition in `read_value` with `maybe_ordered(observed)`. For `observed = nan` from `0.0f32 / 0.0f32`, the checker currently reports an uncovered Trap. The program must compile and exit 0. With `observed = 1.0f32` the same call must still be refused. [IEEE equality](wiki/spec/terminal-psi/mathematical_values.md#float-equality-and-source-identity)
 
 - **STATIC-MACHINE-MIGRATION.** (covers **NAMED-IMPLEMENTATION-CONFORMANCE-MIGRATION**, **TRAIT-IMPLEMENTATION-SOURCE-MIGRATION**) Finish static machines, implementations and `dropped by`.
