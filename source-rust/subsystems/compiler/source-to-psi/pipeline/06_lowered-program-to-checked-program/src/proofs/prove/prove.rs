@@ -1322,16 +1322,19 @@ impl<'a> Prover<'a> {
         // which `prove` splits; the narrowest that holds is taken. A side
         // the value already has a bound on is left as it is: the search is
         // for what nothing else says, and each try costs a proof search.
+        let (mut try_lower, mut try_upper) = (lower.is_none(), upper.is_none());
+        let has_disjunction_bounds = !self.bound_facts.disjunctions(value).is_empty();
+        try_lower |= has_disjunction_bounds;
+        try_upper |= has_disjunction_bounds;
         let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
         let mut compared = Vec::new();
-        if lower.is_none() || upper.is_none() {
+        if try_lower || try_upper {
             for fact in &self.facts {
                 if matches!(fact.proposition(), Proposition::Disjunction(_)) {
                     compared_literals(fact.proposition(), &subject, &mut compared);
                 }
             }
         }
-        let (try_lower, try_upper) = (lower.is_none(), upper.is_none());
         let mut candidates = Vec::new();
         for literal in compared {
             for candidate in [step(literal, false), Some(literal), step(literal, true)]
@@ -1360,6 +1363,9 @@ impl<'a> Prover<'a> {
                 .copied()
                 .filter(|&candidate| {
                     integer.compare(candidate, minimum) != Some(Ordering::Equal)
+                        && lower.is_none_or(|current| {
+                            integer.compare(candidate, current) == Some(Ordering::Greater)
+                        })
                         && !models
                             .iter()
                             .flatten()
@@ -1397,6 +1403,9 @@ impl<'a> Prover<'a> {
                 .copied()
                 .filter(|&candidate| {
                     integer.compare(candidate, maximum) != Some(Ordering::Equal)
+                        && upper.is_none_or(|current| {
+                            integer.compare(candidate, current) == Some(Ordering::Less)
+                        })
                         && !models
                             .iter()
                             .flatten()

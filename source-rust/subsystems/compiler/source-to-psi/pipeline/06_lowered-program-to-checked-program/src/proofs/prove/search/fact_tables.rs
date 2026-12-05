@@ -208,6 +208,7 @@ impl ExactFactWork {
 pub(in crate::proofs::prove) struct BoundFacts {
     pub(in crate::proofs::prove) has_mixed_or_shifted_order: bool,
     pub(in crate::proofs::prove) by_value: ValueRows<Vec<usize>>,
+    pub(in crate::proofs::prove) disjunctions_by_value: ValueRows<Vec<usize>>,
     pub(in crate::proofs::prove) fallback: Vec<usize>,
 }
 
@@ -225,11 +226,25 @@ impl BoundFacts {
         let mut result = Self {
             has_mixed_or_shifted_order: false,
             by_value: declarations.like(Vec::new()),
+            disjunctions_by_value: declarations.like(Vec::new()),
             fallback: Vec::new(),
         };
         for (index, fact) in facts.iter().enumerate() {
+            if let Proposition::Disjunction(arms) = fact.proposition()
+                && !arms.is_empty()
+                && arms.len() <= 64
+            {
+                for value in unanimous_disjunction_bound_values(arms) {
+                    if let Some(indices) = result.disjunctions_by_value.get_mut(value)
+                        && indices.last() != Some(&index)
+                    {
+                        indices.push(index);
+                    }
+                }
+                continue;
+            }
             // Bound construction and order chains use these comparisons.
-            // Contradictions and disjunctions keep their own searches.
+            // Contradictions and other disjunctions keep their own searches.
             if !matches!(
                 fact.proposition(),
                 Proposition::LessOrEqual(..)
@@ -274,6 +289,13 @@ impl BoundFacts {
         result
     }
 
+    pub(in crate::proofs::prove) fn disjunctions(&self, value: ValueId) -> &[usize] {
+        self.disjunctions_by_value
+            .get(value)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
     pub(in crate::proofs::prove) fn next(
         &self,
         value: ValueId,
@@ -306,6 +328,85 @@ impl BoundFacts {
             (None, None) => None,
         }
     }
+}
+
+fn direct_scalar_bound_value(proposition: &Proposition) -> Option<(ValueId, bool, bool)> {
+    let is_literal = |term: &ScalarTerm| BoundLiteral::from_scalar(term).is_some();
+    match proposition {
+        Proposition::Equal(ScalarTerm::Value { id, scalar_type }, other)
+        | Proposition::Equal(other, ScalarTerm::Value { id, scalar_type })
+            if scalar_type.as_integer().is_some() && is_literal(other) =>
+        {
+            Some((*id, true, true))
+        }
+        Proposition::LessOrEqual(ScalarTerm::Value { id, scalar_type }, other)
+        | Proposition::LessThan(ScalarTerm::Value { id, scalar_type }, other)
+            if scalar_type.as_integer().is_some() && is_literal(other) =>
+        {
+            Some((*id, false, true))
+        }
+        Proposition::LessOrEqual(other, ScalarTerm::Value { id, scalar_type })
+        | Proposition::LessThan(other, ScalarTerm::Value { id, scalar_type })
+            if scalar_type.as_integer().is_some() && is_literal(other) =>
+        {
+            Some((*id, true, false))
+        }
+        _ => None,
+    }
+}
+
+fn arm_direct_bound_directions(arm: &Proposition, target: ValueId) -> (bool, bool) {
+    let (mut has_lower, mut has_upper) = (false, false);
+    let mut stack = vec![arm];
+    while let Some(current) = stack.pop() {
+        match current {
+            Proposition::Conjunction(parts) => stack.extend(parts.iter()),
+            _ => {
+                if let Some((id, lower, upper)) = direct_scalar_bound_value(current)
+                    && id == target
+                {
+                    has_lower |= lower;
+                    has_upper |= upper;
+                    if has_lower && has_upper {
+                        return (true, true);
+                    }
+                }
+            }
+        }
+    }
+    (has_lower, has_upper)
+}
+
+fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
+    let mut candidates = Vec::new();
+    let mut stack = vec![&arms[0]];
+    while let Some(current) = stack.pop() {
+        match current {
+            Proposition::Conjunction(parts) => stack.extend(parts.iter()),
+            _ => {
+                if let Some((id, _, _)) = direct_scalar_bound_value(current)
+                    && !candidates.contains(&id)
+                {
+                    candidates.push(id);
+                }
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|&id| {
+            let (mut all_lower, mut all_upper) = (true, true);
+            for arm in arms {
+                let (lower, upper) = arm_direct_bound_directions(arm, id);
+                all_lower &= lower;
+                all_upper &= upper;
+                if !all_lower && !all_upper {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect()
 }
 
 /// Searches started during one explicit proof invocation. Callers retain the
