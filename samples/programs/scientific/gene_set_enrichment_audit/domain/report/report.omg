@@ -62,12 +62,16 @@ invokes |console|::Console
  false -> done()
  }
     }
-    machine inspect(mask: u64 in |numeric_policy|::Wrapping, gene: u64 in |numeric_policy|::Wrapping) terminates? {
+    machine inspect(mask: u64 in |numeric_policy|::Wrapping, gene: u64 in |numeric_policy|::Wrapping)
+    requires gene < 10
+    terminates? {
         transition |sets|::member(mask, gene) { true -> emit(mask, gene),
  false -> step(mask, gene + 1)
  }
     }
-    machine emit(mask: u64 in |numeric_policy|::Wrapping, gene: u64 in |numeric_policy|::Wrapping) terminates? {
+    machine emit(mask: u64 in |numeric_policy|::Wrapping, gene: u64 in |numeric_policy|::Wrapping)
+    requires gene < 10
+    terminates? {
         |console|::Console::write_byte((gene + 65) as - |numeric_policy|::Wrapping as i32);
         transition { _ -> step(mask, gene + 1) }
     }
