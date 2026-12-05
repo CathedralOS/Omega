@@ -832,7 +832,11 @@ pub(crate) fn at_call_actuals<'a>(
         invocation,
     )?;
     let formals = call.structural_inputs();
-    match row.site {
+    let site = match row.site {
+        InvocationSite::Operation(operation) => terminal_psi::CallSite::Operation(operation),
+        InvocationSite::InvokeNoNormal(edge) | InvocationSite::ExternalCompletion(edge) => {
+            terminal_psi::CallSite::Edge(edge)
+        }
         InvocationSite::Cleanup {
             edge,
             action_ordinal,
@@ -846,6 +850,20 @@ pub(crate) fn at_call_actuals<'a>(
                 action_ordinal,
                 concerns,
             )?;
+            return state(
+                clause,
+                &mut ErasedTerms {
+                    terms: &erased,
+                    runtime: &mut runtime,
+                },
+            )
+            .map_err(|unbound| unbound.refusal(id, concerns));
+        }
+    };
+    let mut runtime = storage.at_call(references, tables, &row.actuals, formals, site, concerns)?;
+    runtime
+        .freeze_erased_terms(&mut erased, |id| clause.any_value_id(|found| found == id))
+        .and_then(|()| {
             state(
                 clause,
                 &mut ErasedTerms {
@@ -853,24 +871,8 @@ pub(crate) fn at_call_actuals<'a>(
                     runtime: &mut runtime,
                 },
             )
-        }
-        site => {
-            let mut runtime =
-                storage.at_call(references, tables, &row.actuals, formals, site, concerns)?;
-            runtime
-                .freeze_erased_terms(&mut erased, |id| clause.any_value_id(|found| found == id))
-                .and_then(|()| {
-                    state(
-                        clause,
-                        &mut ErasedTerms {
-                            terms: &erased,
-                            runtime: &mut runtime,
-                        },
-                    )
-                })
-        }
-    }
-    .map_err(|unbound| unbound.refusal(id, concerns))
+        })
+        .map_err(|unbound| unbound.refusal(id, concerns))
 }
 
 /// The scalar value an operation defines, if any: a call's result value.

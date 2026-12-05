@@ -1437,7 +1437,7 @@ pub(super) fn fill_contract_facts<'a>(
                     tables,
                     &row.actuals,
                     call.structural_inputs(),
-                    row.site,
+                    terminal_psi::CallSite::Operation(operation),
                     concerns,
                 )?
                 .freeze_erased_terms(&mut erased, |id| {
