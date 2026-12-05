@@ -338,16 +338,19 @@ pub(in crate::read) fn formal_place(
     slots: &[Slot],
     slot: usize,
 ) -> Checked<PlaceId> {
-    let formal = slots
+    // The result place sits immediately after the last formal.
+    if slots
         .get(slot)
-        .ok_or_else(|| refuse_at(id, Unserved::Contract("formal place identity")))?;
-    if formal.erased && formal.borrowed.is_some() {
+        .is_some_and(|formal| formal.erased && formal.borrowed.is_some())
+    {
         return Err(refuse_at(
             id,
             Unserved::Contract("erased reference has no storage address"),
         ));
     }
-    let earlier = slots[..slot]
+    let earlier = slots
+        .get(..slot)
+        .ok_or_else(|| refuse_at(id, Unserved::Contract("formal place identity")))?
         .iter()
         .filter(|formal| {
             crate::body::formal_is_place(

@@ -516,6 +516,9 @@ impl<'a> Analysis<'a> {
         ) {
             self.end_references(&mut state, at, site)?;
         }
+        if let Some(call) = block.terminator.module_invocation() {
+            self.erased_observations(&state, call.erased_arguments, site)?;
+        }
         match &block.terminator {
             Terminator::StructuralCase {
                 source,
@@ -676,6 +679,24 @@ impl<'a> Analysis<'a> {
             self.successor = successor.map(|_| (ordinal, edge));
             let target = successor.map(|(_, target, _)| target);
             if let Some((_, target, arguments)) = successor {
+                let erased = match &block.terminator {
+                    Terminator::Jump {
+                        erased_arguments, ..
+                    } => erased_arguments.as_slice(),
+                    Terminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => {
+                        if edge == when_true.edge {
+                            &when_true.erased_arguments
+                        } else {
+                            &when_false.erased_arguments
+                        }
+                    }
+                    _ => &[],
+                };
+                self.erased_observations(&outgoing, erased, Site::Edge(edge))?;
                 self.capture_successor(machine, &mut outgoing, edge, target, arguments)
                     .map_err(|error| error.at(Site::Edge(edge)))?;
             }

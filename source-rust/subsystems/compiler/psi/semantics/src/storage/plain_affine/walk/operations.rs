@@ -9,6 +9,19 @@ impl<'a> Analysis<'a> {
     ) -> Result<(), Error> {
         use terminal_psi::OperationKind as Op;
         let site = Site::Operation(operation.id);
+        if let Some(arguments) = operation
+            .kind
+            .module_invocation()
+            .map(|call| call.erased_arguments)
+            .or_else(|| {
+                operation
+                    .kind
+                    .callable_invocation()
+                    .map(|call| call.erased_arguments)
+            })
+        {
+            self.erased_observations(state, arguments, site)?;
+        }
         if let Op::DecomposeStructuralValue { subject } = &operation.kind {
             if operation.result != terminal_psi::OperationResult::Unit {
                 return Err(Error::malformed(

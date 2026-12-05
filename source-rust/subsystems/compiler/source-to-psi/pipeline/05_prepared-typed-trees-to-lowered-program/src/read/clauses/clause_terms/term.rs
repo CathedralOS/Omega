@@ -842,10 +842,10 @@ impl Program<'_> {
                                 scope.values.get(slot).copied().flatten().ok_or_else(|| {
                                     unavailable("erased referent has no proof value")
                                 })?;
-                            return Ok(ClauseTerm::Scalar(
+                            break 'read (
                                 ScalarTerm::Value { id, scalar_type },
                                 ValueType::Scalar(scalar_type, qualification),
-                            ));
+                            );
                         }
                         let root = formal_place(id, scope.slots, slot)?;
                         let version = semantic_vocabulary::ContentPlaceVersion::Current;

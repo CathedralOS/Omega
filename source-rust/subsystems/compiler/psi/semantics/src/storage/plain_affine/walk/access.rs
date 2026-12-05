@@ -476,6 +476,60 @@ impl<'a> Analysis<'a> {
         self.observed_region(place, &selected)
     }
 
+    /// Erased arguments observe storage at the call or successor prestate.
+    /// Check the same live owner as a shared argument, without forming a
+    /// runtime reference or keeping the storage alive for execution.
+    pub(super) fn erased_observations(
+        &mut self,
+        state: &State,
+        arguments: &[semantic_vocabulary::ScalarTerm],
+        site: Site,
+    ) -> Result<(), Error> {
+        use semantic_vocabulary::{ContentPlaceVersion, ScalarTerm};
+        let mut pending: Vec<_> = arguments.iter().collect();
+        while let Some(term) = pending.pop() {
+            let (place, path) = match term {
+                ScalarTerm::BooleanField {
+                    root,
+                    path,
+                    version: ContentPlaceVersion::Current,
+                }
+                | ScalarTerm::IntegerField {
+                    root,
+                    path,
+                    version: ContentPlaceVersion::Current,
+                    ..
+                }
+                | ScalarTerm::IeeeFloatField {
+                    root,
+                    path,
+                    version: ContentPlaceVersion::Current,
+                    ..
+                } => (*root, path),
+                _ => {
+                    term.append_operands(&mut pending);
+                    continue;
+                }
+            };
+            let Some(root) = self.root(place)? else {
+                continue;
+            };
+            let selected = crate::canonical_structural_storage_path(
+                self.types.iter(),
+                root.structural_type,
+                path,
+            )
+            .ok_or_else(|| {
+                Error::malformed("erased observation has no declared field path").at(site)
+            })?;
+            let (region, _) = self
+                .observed(place, &selected)
+                .map_err(|error| error.at(site))?;
+            self.read(state, place, &region, site)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn unavailable_at(
         &mut self,
         state: &State,
