@@ -30,7 +30,6 @@ public machine number(reader: @mutable Reader) -> Number
 reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
-crashes? Trap
 terminates?
 {
     transition { _ -> blocks? start(reader) }
@@ -51,7 +50,7 @@ terminates?
     machine digit(reader: @mutable Reader, value: i32, sign: f64, accumulated: f64, digits: i32, fraction: i32, decimal: bool, divisor: f64) -> Number blocks? terminates? {
         transition value >= 48 && value <= 57 && digits >= 0 && digits < 320 && fraction >= 0 && fraction < 17 {
             true -> blocks? append(reader, value, sign, accumulated, digits, fraction, decimal, divisor),
-            _ -> blocks? punctuation(reader, value, sign, accumulated, digits, fraction, decimal, divisor)
+            _ -> blocks? punctuation(reader, value, sign, accumulated, digits, fraction, decimal)
         }
     }
     machine append(reader: @mutable Reader, value: i32, sign: f64, accumulated: f64, digits: i32, fraction: i32, decimal: bool, divisor: f64) -> Number
@@ -66,28 +65,24 @@ terminates?
         let observed: i32 = blocks? character(reader);
         transition { _ -> blocks? digit(reader, observed, sign, next, digits + 1, next_fraction, decimal, next_divisor) }
     }
-    machine punctuation(reader: @mutable Reader, value: i32, sign: f64, accumulated: f64, digits: i32, fraction: i32, decimal: bool, divisor: f64) -> Number blocks? terminates? {
-        transition value == 46 && !decimal && digits > 0 {
-            true -> blocks? point(reader, sign, accumulated, digits),
-            _ -> finish(value, sign, accumulated, digits, fraction, decimal)
+    machine punctuation(reader: @mutable Reader, value: i32, sign: f64, accumulated: f64, digits: i32, fraction: i32, decimal: bool) -> Number blocks? terminates? {
+        let separator: bool = value == -1 || whitespace(value);
+        let complete: bool = digits > 0 && (!decimal || fraction > 0);
+        transition {
+            value == 46 && !decimal && digits > 0 -> blocks? point(reader, sign, accumulated, digits),
+            separator && complete && |float_operations|::F64::is_finite(accumulated) -> Number { valid: true, value: sign * accumulated },
+            _ -> Number { valid: false, value: 0.0 }
         }
     }
     machine point(reader: @mutable Reader, sign: f64, accumulated: f64, digits: i32) -> Number blocks? terminates? {
         let observed: i32 = blocks? character(reader);
         transition { _ -> blocks? digit(reader, observed, sign, accumulated, digits, 0, true, 1.0) }
     }
-    machine finish(value: i32, sign: f64, accumulated: f64, digits: i32, fraction: i32, decimal: bool) -> Number {
-        transition digits > 0 && |float_operations|::F64::is_finite(accumulated) && (!decimal || fraction > 0) && (whitespace(value) || value == -1) {
-            true -> Number { valid: true, value: sign * accumulated },
-            _ -> Number { valid: false, value: 0.0 }
-        }
-    }
 }
 public machine ended(reader: @mutable Reader) -> bool
 reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
-crashes? Trap
 terminates?
 {
     transition { _ -> blocks? scan(reader) }
