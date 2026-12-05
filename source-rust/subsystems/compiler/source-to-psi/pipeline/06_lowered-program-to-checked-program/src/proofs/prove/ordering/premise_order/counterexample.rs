@@ -617,6 +617,13 @@ impl Prover<'_> {
     /// scope, returns a validated integer assignment satisfying the premises
     /// and violating `goal`.
     pub(crate) fn order_counterexample(&self, goal: &Proposition) -> Option<OrderCounterexample> {
+        // An assignment violating one conjunct refutes the whole requirement.
+        // Each candidate must still satisfy every premise at the call or exit.
+        if let Proposition::Conjunction(parts) = goal {
+            return parts
+                .iter()
+                .find_map(|part| self.order_counterexample(part));
+        }
         let goal_atom = parse_atom(goal, true)?;
         let mut graph = Graph::new(self.definitions.like(None));
         // Register the goal's own subjects first so they have deterministic

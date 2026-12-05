@@ -279,6 +279,19 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
         .expect("strict gap has a counterexample");
     assert_eq!(find(&cx, 1), find(&cx, 2));
 
+    // The non-strict bound holds, but equality still refutes the strict conjunct.
+    let bounds = vec![facts[0].clone(), goal.clone()];
+    let cx = prover
+        .order_counterexample(&Proposition::Conjunction(bounds.clone()))
+        .expect("one failed bound refutes a conjunction");
+    assert_eq!(find(&cx, 1), find(&cx, 2));
+    assert!(
+        prover
+            .order_counterexample(&Proposition::Disjunction(bounds))
+            .is_none(),
+        "the non-strict alternative holds for every allowed input"
+    );
+
     // `halves`: 2 * i <= n && n <= 2 * j implies i <= j, so no counterexample exists.
     let two = Term::literal(IntegerValue::Unsigned(2));
     let facts = [
