@@ -47,9 +47,10 @@ producer identity. Explicit target checking/emission is not foreign-host executi
 The current source uses ordinary named implementations and explicit target-keyed
 Build selections. `Answer` retains the exact Small/Large choices above.
 `ExpectedExtent` publishes the complete `4 || 8` expectation, and the target-body
-place selects `DerivedObservationCode`, whose original body still returns
-`OBSERVED_SIZE`. Its public `5..9` interval justifies the caller's subtraction;
-it does not claim general normalization of `result == OBSERVED_SIZE`.
+place selects `DerivedObservationCode`. Its public guarantee
+`ensures result == OBSERVED_SIZE` lets the caller use the same selected
+layout value as the provider. The three-byte negative keeps this guarantee
+true and fails at the caller's `observed - 5u64`.
 
 The match place executes both original value paths, snapshots route 17 before
 route 23 is written, and performs both exact subtractions before observing either
