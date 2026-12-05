@@ -91,7 +91,7 @@ machine compile_all_diag(
         let sub: |mono|::TypeSubst = |mono|::empty_subst();
         let ok_l: bool = |lower|::lower_machine_mono(src, prog, mono, did, @sub, 0, ts, ir);
         let ok_c: bool = ok_l && |chk|::check_machine(prog, ir, cs);
-        let ok_p: bool = ok_c && |psi|::append_checked_ir_to_psi(ir, cs, pm);
+        let ok_p: bool = ok_c && |psi|::append_checked_ir_to_psi(prog, ir, cs, pm);
         transition {
             !ok_l -> match did < 20 { true -> (100 + (did as u8)), _ -> 120 },
             !ok_c -> match did < 20 { true -> (140 + (did as u8)), _ -> 160 },

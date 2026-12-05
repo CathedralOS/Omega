@@ -74,7 +74,7 @@ machine run_single_psi(
     mutable st: |psi|::PsiExecState;
     |psi|::reset_psi_module(@mutable pm);
     let ok: bool = compile_and_check(src, ts, prog, mono, ir, cs, 1)
-        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 1;
     let rt: bool = ok
         && |psi|::encode_psi_module(prog, @pm, @mutable buf)

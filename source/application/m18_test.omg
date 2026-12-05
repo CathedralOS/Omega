@@ -602,7 +602,7 @@ machine g12_state_plan_and_psi_halt(
     |psi|::reset_psi_module(@mutable pm);
     |psi|::reset_psi_buffer(@mutable pb);
     pm.entry_machine_id = 1;
-    let enc_ok: bool = |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm)
+    let enc_ok: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
         && |psi|::encode_psi_module(prog, @pm, @mutable pb)
         && |psi|::decode_psi_module(@mutable pb, |psi|::PSI_MAX_BYTES, @mutable pm);
     let env_hlt: |psi|::PsiTargetEnv = |psi|::PsiTargetEnv { target_id: 0, supports_native_dll: 0, supports_syscall: 0, supports_hw_io: 0, halt_allowed: 1 };
@@ -617,7 +617,7 @@ machine g12_state_plan_and_psi_halt(
     let f_ir_ok: bool = close_unit_ir(ir) && |chk|::check_machine(prog, ir, cs);
     |psi|::reset_psi_module(@mutable pm);
     pm.entry_machine_id = 1;
-    let f_app_ok: bool = |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+    let f_app_ok: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     let f_res: |psi|::PsiExecResult = |psi|::run_psi_module_with_env(@pm, env_hlt, 1000, @mutable pst);
     let neg_env: bool = f_ir_ok && f_app_ok && f_res.outcome == |psi|::PSI_OUTCOME_FAULTED;
 

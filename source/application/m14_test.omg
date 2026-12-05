@@ -87,7 +87,7 @@ machine test_group1_psi_header_roundtrip(
     let prep: bool = |index|::scan_file(@src[..], ts, prog)
         && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 1;
     let enc1: bool = prep && |psi|::encode_psi_module(prog, @pm, @mutable buf);
     let len1: u64 = buf.len;
@@ -131,10 +131,10 @@ machine test_group2_psi_tags_trailing(
     let ok1: bool = |index|::scan_file(@src[..], ts, prog)
         && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm)
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
         && |lower|::lower_machine(@src[..], prog, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
     let pos_ok: bool = ok1
         && |psi|::encode_psi_module(prog, @pm, @mutable buf)
@@ -163,7 +163,7 @@ machine test_group2_psi_tags_trailing(
     let _m_ok: bool = |index|::scan_file(@src_min[..], ts, prog)
         && |lower|::lower_machine(@src_min[..], prog, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 1;
     let enc_min: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf);
     // Header(12) + entry(9) + 4*u32(16) + m_cnt(4) + mid(8)+nid(4)+rty(4)+pcnt(4)+bcnt(4) + bid(8)+bpcnt(4)+ocnt(4)
@@ -192,7 +192,7 @@ machine test_group3_psi_limits(
     let ok0: bool = |index|::scan_file(@src[..], ts, prog)
         && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 1;
     let enc: bool = ok0 && |psi|::encode_psi_module(prog, @pm, @mutable buf);
     let orig_len: u64 = buf.len;

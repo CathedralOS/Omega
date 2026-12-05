@@ -783,26 +783,39 @@ machine count_ir_params(ir: @|fir|::FlatIR) -> u64 terminates? {
     }
 }
 
-public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable PsiModule) -> bool terminates? {
+// Dereference stores carry zero for a scalar and one plus the byte count for a record.
+// This operand survives the scalar wire type encoding, including for an empty record.
+machine record_store_extent(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
+    let did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, ty));
+    transition did > 0 && did < |arena|::MAX_DECLS {
+        true -> {
+            let size: u64 = prog.decls[did].byte_size;
+            match size < 18446744073709551615 { true -> size + 1, _ -> size }
+        },
+        _ -> 0
+    }
+}
+
+public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable PsiModule) -> bool terminates? {
     transition ir.ok && cs.ok {
-        true -> check_cap(ir, m),
+        true -> check_cap(prog, ir, m),
         _ -> fail_m(m, PSI_ERR_LIMIT)
     }
-    machine check_cap(ir: @|fir|::FlatIR, m: @mutable PsiModule) -> bool terminates? {
+    machine check_cap(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule) -> bool terminates? {
         transition m.machine_count < 127 && m.blk_count < PSI_MAX_BLKS && ir.decl_id > 0 {
-            true -> check_order(ir, m),
+            true -> check_order(prog, ir, m),
             _ -> fail_m(m, PSI_ERR_LIMIT)
         }
     }
-    machine check_order(ir: @|fir|::FlatIR, m: @mutable PsiModule) -> bool
+    machine check_order(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule) -> bool
     requires m.machine_count < 127, m.blk_count < PSI_MAX_BLKS terminates? {
         let prev_id: u64 = match m.machine_count > 0 { true -> m.machine_ids[m.machine_count], _ -> 0 };
         transition ir.decl_id > prev_id {
-            true -> add_machine(ir, m),
+            true -> add_machine(prog, ir, m),
             _ -> fail_m(m, PSI_ERR_ORDER)
         }
     }
-    machine add_machine(ir: @|fir|::FlatIR, m: @mutable PsiModule) -> bool
+    machine add_machine(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule) -> bool
     requires m.machine_count < 127, m.blk_count < PSI_MAX_BLKS terminates? {
         let mslot: u64 = m.machine_count + 1;
         let first_blk: u64 = m.blk_count + 1;
@@ -814,22 +827,22 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
         m.machine_first_param[mslot] = 1;
         m.machine_param_count[mslot] = pcnt;
         m.machine_count = mslot;
-        walk_blks(ir, m, 1)
+        walk_blks(prog, ir, m, 1)
     }
-    machine walk_blks(ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool terminates? {
+    machine walk_blks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool terminates? {
         transition bi <= ir.block_count && bi < 256 {
-            true -> step_blk(ir, m, bi),
+            true -> step_blk(prog, ir, m, bi),
             _ -> finish_m(m)
         }
     }
-    machine step_blk(ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool
+    machine step_blk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool
     requires bi < 256 terminates? {
         transition m.blk_count < 511 && m.op_count < 2048 {
-            true -> emit_blk(ir, m, bi),
+            true -> emit_blk(prog, ir, m, bi),
             _ -> fail_m(m, PSI_ERR_LIMIT)
         }
     }
-    machine emit_blk(ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool
+    machine emit_blk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bi: u64) -> bool
     requires bi < 256, m.blk_count < 511, m.op_count < 2048 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let bslot: u64 = m.blk_count + 1;
@@ -842,46 +855,46 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
         m.blk_term_arg1[bslot] = 0;
         m.blk_term_arg2[bslot] = 0;
         m.blk_count = bslot;
-        let ok: bool = copy_blk_insts(ir, m, bslot, b.first_inst, b.inst_count);
+        let ok: bool = copy_blk_insts(prog, ir, m, bslot, b.first_inst, b.inst_count);
         transition ok {
-            true -> walk_blks(ir, m, bi + 1),
+            true -> walk_blks(prog, ir, m, bi + 1),
             _ -> false
         }
     }
-    machine copy_blk_insts(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64) -> bool
+    machine copy_blk_insts(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64) -> bool
     requires bslot < PSI_MAX_BLKS terminates? {
-        walk_i(ir, m, bslot, first_i, cnt, 0)
-        machine walk_i(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
+        walk_i(prog, ir, m, bslot, first_i, cnt, 0)
+        machine walk_i(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
         requires bslot < PSI_MAX_BLKS terminates? {
             transition first_i < |fir|::MAX_INSTS && off < cnt {
-                true -> check_i(ir, m, bslot, first_i, cnt, off),
+                true -> check_i(prog, ir, m, bslot, first_i, cnt, off),
                 _ -> true
             }
         }
-        machine check_i(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
+        machine check_i(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
         requires bslot < PSI_MAX_BLKS, first_i < |fir|::MAX_INSTS terminates? {
             transition off < |fir|::MAX_INSTS - first_i {
-                true -> step_i(ir, m, bslot, first_i, cnt, off),
+                true -> step_i(prog, ir, m, bslot, first_i, cnt, off),
                 _ -> true
             }
         }
-        machine step_i(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
+        machine step_i(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, first_i: u64, cnt: u64, off: u64) -> bool
         requires bslot < PSI_MAX_BLKS, first_i < |fir|::MAX_INSTS, off < |fir|::MAX_INSTS - first_i terminates? {
-            transition process_one_inst(ir, m, bslot, first_i + off) {
-                true -> walk_i(ir, m, bslot, first_i, cnt, off + 1),
+            transition process_one_inst(prog, ir, m, bslot, first_i + off) {
+                true -> walk_i(prog, ir, m, bslot, first_i, cnt, off + 1),
                 _ -> false
             }
         }
     }
-    machine process_one_inst(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, idx: u64) -> bool
+    machine process_one_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, idx: u64) -> bool
     requires bslot < PSI_MAX_BLKS, idx < |fir|::MAX_INSTS terminates? {
         let flags: u8 = ir.inst_flags[idx];
         transition (flags & |fir|::INST_ERASED) != 0 {
             true -> true,
-            _ -> handle_inst(ir, m, bslot, ir.insts[idx])
+            _ -> handle_inst(prog, ir, m, bslot, ir.insts[idx])
         }
     }
-    machine handle_inst(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
+    machine handle_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
     requires bslot < PSI_MAX_BLKS terminates? {
         transition inst.op {
             6  -> set_ret(m, bslot, inst),
@@ -890,7 +903,7 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
             58 -> set_exit(m, bslot, inst),
             47 -> set_crash(m, bslot),
             57 -> set_crash(m, bslot),
-            _  -> push_op(ir, m, bslot, inst)
+            _  -> push_op(prog, ir, m, bslot, inst)
         }
     }
     machine set_ret(m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
@@ -924,23 +937,23 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
         m.blk_term_tag[bslot] = P_TERM_CRASH;
         true
     }
-    machine push_op(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
+    machine push_op(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst) -> bool
     requires bslot < PSI_MAX_BLKS terminates? {
         let ptag: u8 = map_fir_op_to_psi(inst.op, inst.dst);
         transition {
             inst.op == |fir|::OP_ATOMIC_CAS || inst.op == |fir|::OP_ATOMIC_RMW -> fail_m(m, PSI_ERR_LIMIT),
             ptag == 0 -> true,
-            _ -> check_op_cap(ir, m, bslot, inst, ptag)
+            _ -> check_op_cap(prog, ir, m, bslot, inst, ptag)
         }
     }
-    machine check_op_cap(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst, ptag: u8) -> bool
+    machine check_op_cap(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst, ptag: u8) -> bool
     requires bslot < PSI_MAX_BLKS terminates? {
         transition m.op_count < 2047 {
-            true -> write_op(ir, m, bslot, inst, ptag),
+            true -> write_op(prog, ir, m, bslot, inst, ptag),
             _ -> fail_m(m, PSI_ERR_LIMIT)
         }
     }
-    machine write_op(ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst, ptag: u8) -> bool
+    machine write_op(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, m: @mutable PsiModule, bslot: u64, inst: |fir|::Inst, ptag: u8) -> bool
     requires bslot < PSI_MAX_BLKS, m.op_count < 2047 terminates? {
         let oslot: u64 = m.op_count + 1;
         let a0_ty: u16 = match inst.arg0 > 0 && inst.arg0 < 512 { true -> ir.vals[inst.arg0].type_id, _ -> 0 };
@@ -974,7 +987,10 @@ public machine append_checked_ir_to_psi(ir: @|fir|::FlatIR, cs: @|chk|::CheckSta
         m.op_res_ty[oslot] = inst.type_id;
         m.op_dst[oslot] = inst.dst;
         m.op_arg0[oslot] = inst.arg0;
-        m.op_arg1[oslot] = eff_a1;
+        m.op_arg1[oslot] = match inst.op == |fir|::OP_DEREF_WRITE || inst.op == |fir|::OP_DEREF_FIELD_WRITE {
+            true -> record_store_extent(prog, inst.type_id),
+            _ -> eff_a1
+        };
         m.op_imm[oslot] = eff_imm;
         m.op_count = oslot;
         let cur_oc: u64 = m.blk_op_count[bslot];
@@ -2087,23 +2103,30 @@ machine get_place(st: @PsiExecState, f: u64, pid: u64) -> u64 requires f < PSI_M
     mem_read_le(st, place_addr(st, f, pid), 8)
 }
 
-machine mem_copy_64(st: @mutable PsiExecState, dst_addr: u64, src_addr: u64) terminates? {
-    match dst_addr <= 65472 && src_addr <= 65472 {
-        true -> walk(st, dst_addr, src_addr, 0),
-        _ -> {}
-    };
-    machine walk(st: @mutable PsiExecState, d: u64, s: u64, k: u64)
-    requires d <= 65472, s <= 65472 terminates? {
-        transition k < 64 {
-            true -> step(st, d, s, k),
-            _ -> {}
+// A projected write can start inside a 64-byte place. Check both complete ranges
+// before writing, and copy backwards when the destination overlaps the source.
+machine copy_place_bytes(st: @mutable PsiExecState, dst: u64, src: u64, size: u64) -> bool terminates? {
+    transition dst < PSI_MAX_MEM && src < PSI_MAX_MEM && size <= 64 - (dst & 63)
+        && size <= 64 - (src & 63) && size <= PSI_MAX_MEM - dst && size <= PSI_MAX_MEM - src {
+        true -> walk(st, dst, src, size, 0),
+        _ -> false
+    }
+    machine walk(st: @mutable PsiExecState, dst: u64, src: u64, size: u64, k: u64) -> bool terminates? {
+        transition k < size && size <= 64 {
+            true -> {
+                let i: u64 = match dst > src { true -> size - 1 - k, _ -> k };
+                transition dst < PSI_MAX_MEM && src < PSI_MAX_MEM && i < PSI_MAX_MEM - dst && i < PSI_MAX_MEM - src {
+                    true -> { st.mem[dst + i] = st.mem[src + i]; walk(st, dst, src, size, k + 1) },
+                    _ -> false
+                }
+            },
+            _ -> true
         }
     }
-    machine step(st: @mutable PsiExecState, d: u64, s: u64, k: u64)
-    requires d <= 65472, s <= 65472, k < 64 terminates? {
-        st.mem[d + k] = st.mem[s + k];
-        transition { _ -> walk(st, d, s, k + 1) }
-    }
+}
+
+machine mem_copy_64(st: @mutable PsiExecState, dst_addr: u64, src_addr: u64) terminates? {
+    _ = copy_place_bytes(st, dst_addr, src_addr, 64);
 }
 
 machine set_place(st: @mutable PsiExecState, f: u64, pid: u64, v: u64) requires f < PSI_MAX_FRAMES terminates? {
@@ -2717,9 +2740,9 @@ requires f < PSI_MAX_FRAMES, oidx < 2048 terminates? {
         164 -> { let addr: u64 = place_addr(st, f, a0); do_set(st, f, dst, add_addr(addr, imm & 4294967295)) },
         165 -> do_set(st, f, dst, add_addr(pv, imm & 4294967295)),
         166 -> do_deref_field_read(st, f, dst, rty, pv, 0),
-        167 -> do_deref_field_write(st, f, dst, rty, v0, 0),
+        167 -> do_deref_field_write(st, f, dst, rty, a0, v0, 0, a1),
         168 -> do_deref_field_read(st, f, dst, rty, pv, imm),
-        169 -> do_deref_field_write(st, f, dst, rty, v0, imm),
+        169 -> do_deref_field_write(st, f, dst, rty, a0, v0, imm, a1),
         170 -> do_make_record(m, st, f, dst, a0, a1),
         99 -> do_fpol(st, f, dst, rty, v0, v1, imm),
         101 -> do_fcvt_or_class(st, f, dst, rty, v0, imm),
@@ -2867,12 +2890,17 @@ requires f < PSI_MAX_FRAMES, oidx < 2048 terminates? {
         let rv: u64 = mem_read_le(st, add_addr(ptr, foff), sz);
         do_set(st, f, dst, mask_carrier(rty, rv))
     }
-    machine do_deref_field_write(st: @mutable PsiExecState, f: u64, borrow_p: u64, rty: u16, v: u64, foff: u64) -> bool
+    machine do_deref_field_write(st: @mutable PsiExecState, f: u64, borrow_p: u64, rty: u16, operand: u64, value: u64, offset: u64, extent: u64) -> bool
     requires f < PSI_MAX_FRAMES terminates? {
         let ptr: u64 = get_place(st, f, borrow_p);
-        let sz: u64 = |fir|::scalar_byte_size(rty);
-        mem_write_le(st, add_addr(ptr, foff), sz, v);
-        true
+        let dst: u64 = add_addr(ptr, offset);
+        let aggregate: bool = get_val_agg(st, f, operand) != 0;
+        transition {
+            extent > 0 && extent <= 65 && aggregate && offset <= 64 - (ptr & 63) && extent - 1 <= 64 - (ptr & 63) - offset
+                -> copy_place_bytes(st, dst, value, extent - 1),
+            extent == 0 && !aggregate -> { mem_write_le(st, dst, |fir|::scalar_byte_size(rty), value); true },
+            _ -> false
+        }
     }
     machine do_index_read(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, arr_p: u64, idx: u64) -> bool
     requires f < PSI_MAX_FRAMES terminates? {
