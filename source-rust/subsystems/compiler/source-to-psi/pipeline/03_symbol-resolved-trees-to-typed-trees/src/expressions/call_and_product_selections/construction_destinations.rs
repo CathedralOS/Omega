@@ -68,6 +68,7 @@ fn prepare_inner(
     final_pass: bool,
 ) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
     let mut destinations = Vec::<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>::new();
+    let mut mathematical_destinations = Vec::new();
     let mut calls = Vec::new();
     let mut constructors = Vec::new();
     let mut result_calls = Vec::new();
@@ -139,7 +140,11 @@ fn prepare_inner(
                                 &call.machine_arguments,
                             )
                         {
-                            destinations.push((argument, destination, definition.symbol));
+                            mathematical_destinations.push((
+                                argument,
+                                destination,
+                                definition.symbol,
+                            ));
                             continue;
                         }
                         // Stage 05 can check a mathematical call with a known result at the formal.
@@ -179,6 +184,13 @@ fn prepare_inner(
             }
             _ => {}
         }
+    }
+
+    for (argument, (formal, substitutions), owner) in mathematical_destinations {
+        let destination = program
+            .substitute_type_parameters(formal, owner, &substitutions)
+            .map_err(Diagnostic::error)?;
+        destinations.push((argument, destination, owner));
     }
 
     for (ordinal, machine) in program.machines().iter().enumerate() {
@@ -878,7 +890,10 @@ fn binder_destination(
     definition: &crate::source_state::mathematical::MathematicalDefinition,
     formal: crate::source_state::mathematical::MathematicalTypeHandle,
     written: &[StaticMachineArgument],
-) -> Option<TypeReferenceHandle> {
+) -> Option<(
+    TypeReferenceHandle,
+    Vec<(SymbolHandle, TypeReferenceHandle)>,
+)> {
     use crate::source_state::data::TypeParameterKind;
     if !program.mathematical_types.is_valid(formal) {
         return None;
@@ -891,14 +906,9 @@ fn binder_destination(
     if !program.contains_type_reference(*ty) {
         return None;
     }
-    let TypeReferenceNode::Named { symbol, .. } = program.type_reference_table.type_reference(*ty)
-    else {
-        return None;
-    };
     let binders = program
         .data_type_parameters
         .span_or_empty(definition.binders);
-    let position = binders.iter().position(|binder| binder.symbol == *symbol)?;
     let elided = binders.len().checked_sub(written.len())?;
     if binders
         .iter()
@@ -907,10 +917,23 @@ fn binder_destination(
     {
         return None;
     }
-    let argument = written.get(position.checked_sub(elided)?)?;
-    program
-        .contains_type_reference(argument.type_reference)
-        .then_some(argument.type_reference)
+    let substitutions = binders
+        .iter()
+        .skip(elided)
+        .zip(written)
+        .filter(|(_, actual)| program.contains_type_reference(actual.type_reference))
+        .map(|(binder, actual)| (binder.symbol, actual.type_reference))
+        .collect::<Vec<_>>();
+    if !program.type_reference_mentions_any(
+        *ty,
+        &substitutions
+            .iter()
+            .map(|(symbol, _)| *symbol)
+            .collect::<Vec<_>>(),
+    ) {
+        return None;
+    }
+    Some((*ty, substitutions))
 }
 
 fn needs_destination(program: &TypedTrees, value: ExpressionHandle) -> bool {

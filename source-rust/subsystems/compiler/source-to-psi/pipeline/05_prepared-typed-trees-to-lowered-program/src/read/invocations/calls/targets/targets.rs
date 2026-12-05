@@ -647,8 +647,13 @@ impl<'t> Program<'t> {
                 .executable_callable_template(target)
                 .map_err(|what| refuse_at(id, Unserved::Call(what)))?,
         };
+        let mathematical_template = self
+            .mathematical_definition(target)
+            .and_then(|(_, definition)| definition.application.as_ref())
+            .map(|application| application.template);
         let names_target = |symbol: SymbolHandle| {
             symbol == target
+                || mathematical_template == Some(symbol)
                 || closed_requirement == Some(symbol)
                 || self.instantiates_callable(target, symbol)
         };

@@ -445,6 +445,22 @@ impl Program<'_> {
         else {
             return false;
         };
+        // Recursive mathematical data has no executable record layout. All
+        // formulas over it, including strict squashes, are checked in the
+        // kernel signature that owns its inductive type.
+        if matches!(definition.body, MathematicalBody::Definition(_))
+            && self.typed.mathematical_sort_argument(*reference).is_some()
+            && self
+                .typed
+                .mathematical_parameters(definition.parameters)
+                .iter()
+                .any(|input| {
+                    matches!(self.typed.mathematical_type(input.ty),
+                    MathematicalType::Ordinary(reference) if self.proof_only_type(*reference))
+                })
+        {
+            return true;
+        }
         self.typed
             .mathematical_sort_argument(*reference)
             .is_some_and(|(sort, _)| sort == symbols::FixedCoreDeclaration::Type)
@@ -476,7 +492,7 @@ impl Program<'_> {
                     {
                         return false;
                     }
-                    if self.names_data(carrier.type_reference).is_some() {
+                    if self.proof_only_type(carrier.type_reference) {
                         return true;
                     }
                     let binders = self
@@ -492,7 +508,7 @@ impl Program<'_> {
                             else {
                                 return false;
                             };
-                            self.names_data(*reference).is_some()
+                            self.proof_only_type(*reference)
                                 || (reference.is_valid()
                                     && matches!(
                                         self.typed.type_reference_table.type_reference(*reference),
