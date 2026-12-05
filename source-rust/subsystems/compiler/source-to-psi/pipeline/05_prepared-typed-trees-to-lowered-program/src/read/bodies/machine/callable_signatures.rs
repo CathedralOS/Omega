@@ -12,6 +12,7 @@ impl<'t> Program<'t> {
         arguments: &[semantic_vocabulary::ScalarTerm],
     ) -> Checked<(Signature, MachineNames)> {
         self.declared_record_requirement_signature(id, requirement, arguments, &[])
+            .map(|row| (row.signature, row.context.names))
     }
 
     pub(in crate::read) fn declared_record_requirement_signature(
@@ -20,7 +21,7 @@ impl<'t> Program<'t> {
         requirement: &StateSignature,
         arguments: &[semantic_vocabulary::ScalarTerm],
         enclosing: &[ValueBinder],
-    ) -> Checked<(Signature, MachineNames)> {
+    ) -> Checked<MachineRow> {
         let values = if enclosing.is_empty() {
             RequirementValues::Bound(arguments)
         } else {
@@ -53,6 +54,7 @@ impl<'t> Program<'t> {
                 declares_no_crash_route: signature.contract_axes.declares_no_crash_route(),
             },
         )
+        .map(|row| (row.signature, row.context.names))
     }
 
     /// Boundary omission rules belong to its published interface. Its
@@ -70,6 +72,7 @@ impl<'t> Program<'t> {
                 declares_no_crash_route: signature.contract_axes.declares_no_crash_route(),
             },
         )
+        .map(|row| (row.signature, row.context.names))
     }
 
     /// Type-check a requirement in its exact declaration or applied scope.
@@ -207,6 +210,7 @@ impl<'t> Program<'t> {
                 declares_no_crash_route: requirement.contract_axes.declares_no_crash_route(),
             },
         )
+        .map(|row| (row.signature, row.context.names))
     }
 
     /// Machine requirements and stored callable types share one signature
@@ -217,7 +221,7 @@ impl<'t> Program<'t> {
         requirement: &StateSignature,
         arguments: RequirementValues<'_>,
         declared: Declarer,
-    ) -> Checked<(Signature, MachineNames)> {
+    ) -> Checked<MachineRow> {
         // These are the declaration's parameters, not a new family whenever
         // another call reads its header. Each invocation later substitutes
         // them with its own actual regions (`call_of`).
@@ -239,9 +243,9 @@ impl<'t> Program<'t> {
         {
             *count = (*count).max(previous_elisions.unwrap_or(0));
         }
-        let (mut signature, names) = read?;
-        self.complete_callable_signature(id, requirement, &mut signature)?;
-        Ok((signature, names))
+        let mut row = read?;
+        self.complete_callable_signature(id, requirement, &mut row.signature)?;
+        Ok(row)
     }
 
     // Every bodyless signature uses its own invocation row. Omission closes
@@ -296,7 +300,7 @@ impl<'t> Program<'t> {
         requirement: &StateSignature,
         arguments: RequirementValues<'_>,
         declared: Declarer,
-    ) -> Checked<(Signature, MachineNames)> {
+    ) -> Checked<MachineRow> {
         self.served(id, requirement.symbol)?;
         let unserved = |what| Err(refuse_at(id, Unserved::Machine(what)));
         if let Some(closed) = self
@@ -451,6 +455,11 @@ impl<'t> Program<'t> {
             }
             _ => requirement.symbol,
         };
+        let first_enclosing = if matches!(arguments, RequirementValues::Rigid) {
+            rigid.len()
+        } else {
+            0
+        };
         let mut rigid = rigid;
         if let Some(view_owner) = self.signature_view_owner {
             let enclosing_conformance = self
@@ -494,6 +503,10 @@ impl<'t> Program<'t> {
                 }
             }
         }
+        let enclosing_inputs = rigid[first_enclosing..]
+            .iter()
+            .map(|binder| binder.symbol)
+            .collect();
         // An enclosing `const` binder read as this form's input (a callback
         // binder `CountedCallback<Count>` in `apply<const Count: u64, ..>`)
         // sizes the form's formals (`value: @[u8; Count]`), so it needs the
@@ -647,6 +660,13 @@ impl<'t> Program<'t> {
             .typed
             .symbols
             .symbol_provenance_source_span(requirement.symbol);
-        Ok((signature, names))
+        Ok(MachineRow {
+            signature,
+            context: MachineContext {
+                names,
+                enclosing_inputs,
+                ..Default::default()
+            },
+        })
     }
 }

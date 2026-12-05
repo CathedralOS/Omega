@@ -994,7 +994,8 @@ fn a_generic_call_forwards_the_callers_const_service_argument() {
     let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
     assert!(
         errors.iter().any(|error| error.message.contains("Sensor")
-            && error.message.contains("second")),
+            && error.message.contains("second")
+            && error.message.contains("service reach")),
         "{errors:?}"
     );
 }

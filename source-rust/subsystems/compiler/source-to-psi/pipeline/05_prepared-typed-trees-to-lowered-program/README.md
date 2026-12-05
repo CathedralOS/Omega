@@ -670,6 +670,11 @@ source preparation does not prove that judgment. Open static bounds remain
 explicit in static schema questions and never become an empty runtime promise.
 See [effects](../../../../../../wiki/spec/language/effects.md).
 
+When a generic machine calls a boundary such as `Sensor::<K>::read()`, the
+requirement header records which enclosing const parameters it takes, in
+formal order. The call passes each value from the caller slot for that
+parameter. Record members and callback requirements use the same bindings.
+
 ### Template requirements
 
 A trait requirement with binders of its own that a trait schema cannot state

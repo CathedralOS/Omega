@@ -135,6 +135,54 @@ impl<'t> Program<'t> {
         )
     }
 
+    /// A requirement header lists the enclosing consts it reads after the
+    /// authored arguments. Each operand must name that exact caller binding.
+    pub(super) fn call_requirement_header(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        header: MachineId,
+        arguments: &[ExpressionHandle],
+        source: SourceOrigin,
+        expected: Option<ValueType>,
+    ) -> Checked<Expression> {
+        let context = self.machine_context(header).ok_or_else(|| {
+            refuse_at(
+                id,
+                Unserved::Call("requirement header has no machine context"),
+            )
+        })?;
+        let mut operands = Vec::with_capacity(context.enclosing_inputs.len());
+        for symbol in &context.enclosing_inputs {
+            let slot = slots
+                .iter()
+                .position(|slot| slot.symbol == *symbol)
+                .ok_or_else(|| {
+                    refuse_at(
+                        id,
+                        Unserved::Call("requirement has no matching enclosing const input"),
+                    )
+                })?;
+            operands.push(Expression {
+                call_context: None,
+                kind: ExpressionKind::Slot(slot),
+                result: Some(slots[slot].value_type),
+                source,
+            });
+        }
+        self.call_of_values(
+            id,
+            slots,
+            (header.into(), None),
+            arguments,
+            source,
+            expected,
+            &operands,
+            &[],
+            &[],
+        )
+    }
+
     pub(super) fn call_of_values(
         &mut self,
         id: MachineId,

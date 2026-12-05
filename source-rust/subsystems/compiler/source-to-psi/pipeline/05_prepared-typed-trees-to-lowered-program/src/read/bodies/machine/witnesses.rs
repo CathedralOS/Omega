@@ -568,11 +568,18 @@ impl<'t> Program<'t> {
             }
         }
         let id = self.read_row(symbol, |program, id| {
-            let (signature, names) = program.applied_requirement_signature(id, declared, values)?;
+            let mut row = program.callable_signature(
+                id,
+                declared,
+                values,
+                Declarer::Requirement {
+                    declares_no_crash_route: declared.contract_axes.declares_no_crash_route(),
+                },
+            )?;
             program.retain_requirement_policy(id, declared, declared.symbol)?;
             if let RequirementHeaderOrigin::CallableParameter(parameter) = origin
                 && let Some((declaration, statement)) =
-                    callback_result_relation_statement(program, id, parameter, &signature)?
+                    callback_result_relation_statement(program, id, parameter, &row.signature)?
                 && !program
                     .callback_result_relations
                     .iter()
@@ -600,21 +607,13 @@ impl<'t> Program<'t> {
                 .state_parameters
                 .span_or_empty(declared.parameters)
                 .len();
-            let value_parameters =
-                parameters.max(signature.parameters.len().saturating_sub(formal_count));
-            Ok(MachineRow {
-                signature,
-                context: MachineContext {
-                    names,
-                    value_parameters,
-                    value_arguments: arguments.to_vec(),
-                    scope: program.scope.clone(),
-                    source_scope: program.source_scope.clone(),
-                    const_scope: Vec::new(),
-                    signature_lifetimes: Some(declared.symbol),
-                    ..Default::default()
-                },
-            })
+            row.context.value_parameters =
+                parameters.max(row.signature.parameters.len().saturating_sub(formal_count));
+            row.context.value_arguments = arguments.to_vec();
+            row.context.scope = program.scope.clone();
+            row.context.source_scope = program.source_scope.clone();
+            row.context.signature_lifetimes = Some(declared.symbol);
+            Ok(row)
         })?;
         self.requirements.push(id);
         self.requirement_headers.push((origin, id));
