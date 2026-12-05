@@ -143,6 +143,7 @@ pub const NATIVE_PUBLICATION_DOMAIN: &[u8] = b"omega.native-publication-facts.v3
 pub struct NativeByteLiteral {
     pub operation: OperationId,
     pub place: PlaceId,
+    pub alignment: u8,
     pub bytes: Arc<[u8]>,
 }
 
@@ -238,6 +239,13 @@ impl NativePublicationFacts {
             }) {
                 return Err("publication literal has no source occurrence");
             }
+            if function
+                .byte_literals
+                .iter()
+                .any(|row| !row.alignment.is_power_of_two() || row.alignment > 16)
+            {
+                return Err("publication literal has unsupported alignment");
+            }
         }
         let mut digest = DomainDigestEncoder::new(b"");
         encode(&functions, &code_catalogs, |bytes| digest.raw(bytes));
@@ -304,6 +312,7 @@ fn encode(
         for literal in &function.byte_literals {
             write(&literal.operation.get().to_le_bytes());
             write(&literal.place.get().to_le_bytes());
+            write(&[literal.alignment]);
             write(&(literal.bytes.len() as u64).to_le_bytes());
             write(&literal.bytes);
         }
