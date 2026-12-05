@@ -55,6 +55,31 @@ fn a_lifted_quotient_runs_natively_and_in_psi() {
 }
 
 #[test]
+fn a_stored_quotient_requires_the_fourth_equivalence_law() {
+    let run = fixture("run", "lifted_join");
+    let row = "    machine proofs_agree(a: Representative, b: Representative)\n    ensures |relation|::IsMere(equivalent(a, b)) { }\n";
+    assert_eq!(run.matches(row).count(), 1);
+    let plain = run
+        .replace(row, "")
+        .replace("::MereEquivalence<", "::Equivalence<");
+    let (output, report) = invoke(&plain, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("quotient must select a closed MereEquivalence conformance"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_stored_quotient_requires_proof_agreement_for_both_inputs() {
+    refused(
+        "ensures |relation|::IsMere(equivalent(a, b))",
+        "ensures |relation|::IsMere(equivalent(a, a))",
+        &["is not the `proofs_agree` law"],
+    );
+}
+
+#[test]
 fn a_lift_argument_must_meet_the_representative_precondition() {
     refused(
         "(value, 3i32)",

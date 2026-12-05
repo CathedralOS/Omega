@@ -156,8 +156,10 @@ even when a product uses an imported quotient only in a type annotation.
 Stage 06 checks reflexivity, symmetry, transitivity and agreement of proofs
 against that exact relation. A conformance whose every row is proved by a
 machine over mathematical data states laws only, and the ordinary reader
-skips it. A quotient of data that has storage is run by the ordinary
-reader. A contract's class of such data, `value as Quotient`, is the
+skips it. A stored quotient selects the same four laws. The mathematical
+reader supplies their statements to the kernel, and the ordinary reader
+checks that its representative is copyable and free of custody before
+assigning storage. A contract's class of such data, `value as Quotient`, is the
 quotient's declaration applied to `value`; an Identity of two classes also
 records the quotient's relation read at their representatives
 (`QuotientSoundness`), from which stage 06 may prove it by soundness.

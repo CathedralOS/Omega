@@ -40,7 +40,6 @@ RepresentativeEquivalence satisfies |relation|::MereEquivalence<Representative, 
     machine transitive(left: Representative, middle: Representative, right: Representative) requires equivalent(left, middle), equivalent(middle, right) ensures equivalent(left, right) { equivalent_transitive(left, middle, right) }
     machine proofs_agree(a: Representative, b: Representative)
     ensures |relation|::IsMere(equivalent(a, b)) { }
-
 }
 
 data EquivalenceClass [copy] = Representative % equivalent

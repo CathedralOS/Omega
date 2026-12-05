@@ -480,8 +480,8 @@ impl Program<'_> {
                         }
                     }
             };
-        // Mathematical quotients belong to the signature and have no members (`quotients`).
-        if self.mathematical && data.quotient.is_some() && self.is_mathematical_data(data) {
+        // The mathematical signature checks the selected relation and its four laws.
+        if self.mathematical && data.quotient.is_some() {
             return self.quotient_record(id, symbol, data);
         }
         // Only mathematical data and opaque provider types take static machine binders.

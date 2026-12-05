@@ -230,19 +230,18 @@ impl<'t> Program<'t> {
         let widths = std::mem::replace(&mut self.const_scope, outer_widths);
         let open_extents = std::mem::replace(&mut self.open_extents, outer_extents);
         let rigid_carriers = std::mem::replace(&mut self.rigid_carriers, outer_rigid_carriers);
-        let (signature, names, value_parameters, synthetic_width_binders) =
-            read.map_err(|refusal| {
-                let refusal = self.read_failure_at(refusal, symbol, "the signature");
-                if self.collected.is_some()
-                    && !self
-                        .refused_signatures
-                        .iter()
-                        .any(|(declaration, _)| *declaration == symbol)
-                {
-                    self.refused_signatures.push((symbol, refusal.clone()));
-                }
-                refusal
-            })?;
+        let (signature, context) = read.map_err(|refusal| {
+            let refusal = self.read_failure_at(refusal, symbol, "the signature");
+            if self.collected.is_some()
+                && !self
+                    .refused_signatures
+                    .iter()
+                    .any(|(declaration, _)| *declaration == symbol)
+            {
+                self.refused_signatures.push((symbol, refusal.clone()));
+            }
+            refusal
+        })?;
         self.admitted_declarations.include(symbol);
         if matches!(
             reading,
@@ -279,17 +278,12 @@ impl<'t> Program<'t> {
         Ok(MachineRow {
             signature,
             context: MachineContext {
-                names,
-                value_parameters,
-                enclosing_inputs: Box::default(),
-                value_arguments: Vec::new(),
                 scope,
                 source_scope,
                 const_scope: widths,
                 rigid_carriers,
-                synthetic_width_binders,
                 open_extents,
-                signature_lifetimes: None,
+                ..context
             },
         })
     }

@@ -1788,6 +1788,82 @@ fn correlated_forbidden_roots_positive_negative_out_of_interval_and_mutations() 
 // ------------------------------------------------------------------------
 
 #[test]
+fn source_integer_identity_proofs_agree_without_arithmetic_assumptions() {
+    use mathematical_kernel::{check_signature, check_type, judgment_assumption_closure};
+
+    let mut arena = TermArena::new();
+    let mut declarations = Vec::new();
+    let theory = SourceIntegerTheory::new(&mut arena, &mut declarations).unwrap();
+    let positions = theory.positions();
+    let carrier = positions.vocabulary.carrier;
+    let term = SourceIntegerTheory::set_proof(&mut arena, &declarations, carrier).unwrap();
+    let int = arena.insert(Term::Constant {
+        declaration: carrier,
+        levels: vec![],
+    });
+    let x = arena.insert(Term::Variable(1));
+    let y = arena.insert(Term::Variable(0));
+    let path = arena.insert(Term::Id {
+        ty: int,
+        left: x,
+        right: y,
+    });
+    let under_p = shift(&mut arena, path, 0, 1);
+    let under_pq = shift(&mut arena, path, 0, 2);
+    let equal = arena.insert(Term::Id {
+        ty: under_pq,
+        left: x,
+        right: y,
+    });
+    let mut statement = equal;
+    for domain in [under_p, path, int, int] {
+        statement = arena.insert(Term::Pi {
+            domain,
+            codomain: statement,
+        });
+    }
+    let mut budget = Budget::new(250_000);
+    let signature = check_signature(&mut arena, &declarations, &mut budget).unwrap();
+    let context = Context::empty().with_signature(signature.clone());
+    check_type(&mut arena, &context, term, statement, &mut budget).unwrap();
+    assert!(judgment_assumption_closure(&arena, &signature, &[term, statement]).is_empty());
+    SourceIntegerTheory::resume(&mut arena, &mut declarations, positions).unwrap();
+    declarations.remove(carrier as usize + 1);
+    assert!(SourceIntegerTheory::resume(&mut arena, &mut declarations, positions).is_err());
+    assert!(SourceIntegerTheory::set_proof(&mut arena, &declarations, carrier).is_none());
+}
+
+#[test]
+fn legacy_abstract_source_integer_resumes_without_an_identity_proof() {
+    let mut arena = TermArena::new();
+    let universe = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    let mut declarations = vec![Declaration::assumption(0, universe)];
+    let carrier = 1;
+    let mut legacy = Denotation::new_in(arena, declarations);
+    assert_eq!(legacy.integer().unwrap(), carrier);
+    let vocabulary = SourceIntegerVocabulary {
+        carrier,
+        less_than: legacy.integer_less_than().unwrap(),
+        less_or_equal: legacy.integer_less_or_equal().unwrap(),
+        add: legacy.binary_op_position(BinaryOp::Add).unwrap(),
+        subtract: legacy.binary_op_position(BinaryOp::Sub).unwrap(),
+        multiply: legacy.binary_op_position(BinaryOp::Mul).unwrap(),
+    };
+    let numerals = legacy.declare_numerals().unwrap();
+    let positions = SourceIntegerPositions {
+        vocabulary,
+        numeral_zero: numerals.zero,
+        numeral_double: numerals.double,
+        numeral_odd: numerals.odd,
+        numeral_negate: numerals.negate,
+    };
+    arena = legacy.arena;
+    declarations = legacy.declarations;
+    SourceIntegerTheory::resume(&mut arena, &mut declarations, positions).unwrap();
+    assert!(SourceIntegerTheory::set_proof(&mut arena, &declarations, carrier).is_none());
+}
+
+#[test]
 fn source_content_and_source_integer_theories() {
     let mut arena = TermArena::new();
     let mut decls = Vec::new();
@@ -1868,6 +1944,7 @@ fn source_content_and_source_integer_theories() {
             levels: Vec::new(),
         })
     };
+    let first_input = decls.len() as u32;
     let (total, len, item, next_total, next_len) = (
         decl_int(&mut arena, &mut decls),
         decl_int(&mut arena, &mut decls),
@@ -1875,6 +1952,7 @@ fn source_content_and_source_integer_theories() {
         decl_int(&mut arena, &mut decls),
         decl_int(&mut arena, &mut decls),
     );
+    let after_inputs = decls.len() as u32;
     let ten = theory
         .literal(&mut arena, &mut decls, BigInt::from_u64(10))
         .unwrap();
@@ -1928,7 +2006,7 @@ fn source_content_and_source_integer_theories() {
     let roster: BTreeSet<u32> = theory.source_safety_roster().into_iter().collect();
     for d in certificate_assumption_closure(&arena, &cert) {
         assert!(
-            roster.contains(&d) || (10..15).contains(&d),
+            roster.contains(&d) || (first_input..after_inputs).contains(&d),
             "unexpected assumption {d}"
         );
     }

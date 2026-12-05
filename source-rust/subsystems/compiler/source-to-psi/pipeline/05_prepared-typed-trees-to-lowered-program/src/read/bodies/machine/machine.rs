@@ -253,6 +253,7 @@ pub(in crate::read) fn open_extent_binder(index: usize) -> ValueBinder {
 
 #[derive(Default)]
 pub(crate) struct MachineContext {
+    pub(crate) has_body_law_contract: bool,
     pub(crate) names: MachineNames,
     pub(crate) value_parameters: usize,
     /// Enclosing const inputs of a requirement, in its formal parameter order.

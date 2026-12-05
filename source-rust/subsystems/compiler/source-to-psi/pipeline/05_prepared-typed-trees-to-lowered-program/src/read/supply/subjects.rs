@@ -521,7 +521,7 @@ impl Program<'_> {
             if self.owner(entry, declared.symbol, subjects, purpose)? == Owner::Subject
                 && !names_only(declared)
                 && declared.type_parameters.is_empty()
-                && self.is_mathematical_data(declared)
+                && (self.is_mathematical_data(declared) || declared.quotient.is_some())
             {
                 data.push(declared.symbol);
             }

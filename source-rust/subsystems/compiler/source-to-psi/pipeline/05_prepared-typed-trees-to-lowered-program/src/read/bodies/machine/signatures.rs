@@ -6,7 +6,7 @@ impl<'t> Program<'t> {
         id: MachineId,
         symbol: SymbolHandle,
         reading: &Reading,
-    ) -> Checked<(Signature, MachineNames, usize, usize)> {
+    ) -> Checked<(Signature, MachineContext)> {
         let (machine, state) = self.declaration(id, symbol)?;
         self.served(id, symbol)?;
         self.machine_shape(id, machine, reading)?;
@@ -402,6 +402,7 @@ impl<'t> Program<'t> {
             .symbols
             .symbol_provenance_source_span(authored.symbol);
         names.state = state.name.as_str().to_owned();
+        let mut has_body_law_contract = true;
         if (matches!(reading, Reading::Closed | Reading::Provider)
             || matches!(reading, Reading::Applied(_)) && self.unapplied_map_body(symbol))
             && let Some((owner, requirement)) = self.conformer_requirement(id, machine)?
@@ -470,6 +471,10 @@ impl<'t> Program<'t> {
                 self.realized_ensures
                     .push((machine.symbol, signature.ensures.clone()));
             }
+            // The kernel proves the body's own law. A public entry can reuse it
+            // only at the same premises and conclusions.
+            has_body_law_contract =
+                signature.requires == routed.requires && signature.ensures == routed.ensures;
             signature.requires = routed.requires;
             signature.ensures = routed.ensures;
             signature.membership_requires = routed.membership_requires;
@@ -510,9 +515,13 @@ impl<'t> Program<'t> {
         }
         Ok((
             signature,
-            names,
-            binders.len(),
-            synthetic_width_values.len(),
+            MachineContext {
+                names,
+                value_parameters: binders.len(),
+                synthetic_width_binders: synthetic_width_values.len(),
+                has_body_law_contract,
+                ..Default::default()
+            },
         ))
     }
 }

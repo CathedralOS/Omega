@@ -172,6 +172,13 @@ impl<'p> Converter<'p, '_> {
             };
             return Ok((self.constant(entry), level));
         }
+        if !callable_operand
+            && let ValueType::Scalar(integer @ ScalarType::Integer(_), _) = value
+            && value == ValueType::plain(integer)
+        {
+            let (domain, _) = self.value_ty(id, value)?;
+            return Ok((domain, Level::Constant(0)));
+        }
         let ValueType::Scalar(ScalarType::Callable(contract), _) = value else {
             return Err(unserved(
                 id,

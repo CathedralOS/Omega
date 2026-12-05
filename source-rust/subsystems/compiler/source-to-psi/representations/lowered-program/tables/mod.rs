@@ -419,6 +419,9 @@ pub struct IndexArguments {
 /// machine-local"), so these tables are machine-local too.
 #[derive(Debug, Clone, Default)]
 pub struct MachineTables {
+    /// The entry retains the premises and guarantees that the mathematical
+    /// signature reads from the body. A routed entry may have another contract.
+    pub has_body_law_contract: bool,
     pub values: MachineValues,
     pub knowledge: MachineKnowledge,
     /// Propositions stored for knowledge rows, allocated by `push`. Terminal
