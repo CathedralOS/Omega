@@ -144,6 +144,18 @@ impl<'t> Program<'t> {
         } else {
             None
         };
+        // An unsuffixed number needs a numeric destination before it can acquire
+        // a scalar type. A reference destination already establishes the mismatch.
+        if let Some(place @ ValueType::Record(..)) = expected
+            && match node {
+                ExpressionNode::Integer(literal) => literal.landing().is_none(),
+                ExpressionNode::Float(literal) => literal.landing().is_none(),
+                _ => false,
+            }
+            && let Some(rejection) = self.scalar_in_reference_place(id, source, place)
+        {
+            return Err(rejection);
+        }
         let (kind, result) = match node {
             ExpressionNode::MachineValue(value) => return self.machine_value(id, value, source),
             ExpressionNode::Block(block) => {
