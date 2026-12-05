@@ -11,6 +11,10 @@ impl<'t> Program<'t> {
         parameters: impl Iterator<Item = &'a StateParameter>,
         return_type: crate::source_state::types::TypeReferenceHandle,
     ) -> Checked<(Vec<LoweredFormal>, Option<ValueType>)> {
+        // A clause may read a signature already checked on its own. Reuse
+        // the same elided parameter ordinals on each reading of that owner.
+        let key = owner.arena_index() as usize;
+        let previous = self.elided_lifetimes.get_mut(&key).map(std::mem::take);
         let saved_elision = std::mem::replace(
             &mut self.elision,
             crate::read::regions::Elision::Inputs(owner),
@@ -36,6 +40,9 @@ impl<'t> Program<'t> {
         })();
         self.elision = saved_elision;
         self.lifetime_owner = saved_owner;
+        if let Some(count) = self.elided_lifetimes.get_mut(&key) {
+            *count = (*count).max(previous.unwrap_or_default());
+        }
         signature
     }
 

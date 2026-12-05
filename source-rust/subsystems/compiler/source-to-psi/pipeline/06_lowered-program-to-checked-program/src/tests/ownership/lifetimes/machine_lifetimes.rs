@@ -797,14 +797,20 @@ machine weigh(shape: Shape) -> u32 {
 #[test]
 fn an_ambiguous_elided_result_is_refused_without_a_caller() {
     for returned in ["view", "other"] {
+        let source = format!(
+            "machine build_entry() {{ }}\n\
+             machine pick(view: @[u8], other: @[u8]) -> @[u8] {{ {returned} }}\n"
+        );
+        let refusal = match judge_build(&source) {
+            Err(crate::CompilationRefusal::Elaboration(refusal))
+            | Ok(RouteVerdict::FallBack(refusal)) => refusal,
+            other => panic!("expected an ambiguous signature for {returned}: {other:?}"),
+        };
+        assert_eq!(refusal.reason, RefusalReason::Violation);
         assert_eq!(
-            verdict(&format!(
-                "machine build_entry() {{ }}\n\
-                 machine pick(view: @[u8], other: @[u8]) -> @[u8] {{ {returned} }}\n"
-            )),
-            "the elided result lifetime is ambiguous because the inputs carry distinct lifetimes. Name the source lifetime in the input and the result while \
-             reading the signature of `pick`",
-            "{returned}"
+            refusal.detail,
+            "the elided result lifetime is ambiguous because the inputs carry distinct lifetimes. \
+             Name the source lifetime in the input and the result while reading the signature of `pick`"
         );
     }
 }
