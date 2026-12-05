@@ -151,8 +151,11 @@ contract, supplier, target locator, and Build evaluation receipt. Older locks
 without this row supply zero native bindings. A receiver selects a reviewed
 application lock via `OMEGA_HOST_PACKAGE_LOCK` (an absolute path) and
 `OMEGA_HOST_PACKAGE_LOCK_BLAKE3` (the host-approved file digest), taking
-semantic permissions from the root Product occurrence while still requiring
-separate producer trust for the saved Psi program.
+semantic permissions from the root Product occurrence. To interpret saved Psi
+with these bindings, the host sets both variables and runs
+`omega run --target <target> <program.psi>`. The pin is the 64 hexadecimal
+digits of the BLAKE3 hash of the complete lock file. Native compilation of
+saved Psi also requires separate producer trust.
 
 Compilation, review, and update all read outer version 4 and the current
 acceptance schema (`PACKAGE_POLICY_ROW_VERSION`). Every stored occurrence
