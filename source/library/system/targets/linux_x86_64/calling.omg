@@ -187,6 +187,7 @@ machine sysv_classify_root(signature: @|abi|::BoundarySignature, root: u64) -> S
 
     machine by_class(signature: @|abi|::BoundarySignature, root: u64,
         shape: @|abi|::ValueShape) -> SysvClassified
+    requires shape.byte_size >= 1
     {
         transition shape.class {
             |abi|::ValueClass::Integer -> SysvClassified {
@@ -217,6 +218,7 @@ machine sysv_classify_root(signature: @|abi|::BoundarySignature, root: u64) -> S
 
     machine aggregate_shape(signature: @|abi|::BoundarySignature, root: u64,
         shape: @|abi|::ValueShape) -> SysvClassified
+    requires shape.byte_size >= 1
     {
         transition shape.byte_size > 16 {
             true -> SysvClassified {

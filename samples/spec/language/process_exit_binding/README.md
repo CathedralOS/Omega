@@ -1,5 +1,5 @@
 # process_exit_binding
 
-The entry writes through `Console::write_line`, then calls `ProcessExit::exit_process(pick(35))`. Its `reaches StandardOutput + ProcessExit` ceiling covers both operations.
+On Linux x86-64 the program prints `before` followed by a newline, then calls `ProcessExit::exit_process(pick(35))` and exits with status 35. The sample gate checks both observations under native execution and Psi.
 
-Compile-checked only: run a check target, not native.
+The Build grants the bundled `system` dependency both `StandardOutput` and `ProcessExit`. The entry and its helper declare the same two services in their `reaches` clauses.
