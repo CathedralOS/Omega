@@ -53,6 +53,7 @@ use {compiler_source_to_psi}/check.omg as chk;
 
 public const PSI_MAX_BYTES: u64      = 65536;
 public const PSI_MAX_MEM: u64        = 65536;
+const PSI_PLACE_BYTES: u64           = 64;
 public const PSI_MAX_FRAMES: u64     = 1024;
 public const PSI_MAX_BLKS: u64       = 512;
 public const PSI_MAX_CALL_ARGS: u64  = 512;
@@ -783,16 +784,18 @@ machine count_ir_params(ir: @|fir|::FlatIR) -> u64 terminates? {
     }
 }
 
-// Dereference stores carry zero for a scalar and one plus the byte count for a record.
-// This operand survives the scalar wire type encoding, including for an empty record.
-machine record_store_extent(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
+// Keep the field ordinal in the low word. A record store also carries its byte
+// count plus one in the high word, so an empty record is distinct from a scalar.
+// Older artifacts and scalar stores have only the ordinal.
+machine store_operand(prog: @|arena|::ProgramArena, ty: u16, field: u64) -> u64 terminates? {
     let did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, ty));
     transition did > 0 && did < |arena|::MAX_DECLS {
         true -> {
             let size: u64 = prog.decls[did].byte_size;
-            match size < 18446744073709551615 { true -> size + 1, _ -> size }
+            let encoded: u64 = match size < 4294967295 { true -> size + 1, _ -> 4294967295 };
+            (encoded << 32) | (field & 4294967295)
         },
-        _ -> 0
+        _ -> field
     }
 }
 
@@ -988,7 +991,7 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
         m.op_dst[oslot] = inst.dst;
         m.op_arg0[oslot] = inst.arg0;
         m.op_arg1[oslot] = match inst.op == |fir|::OP_DEREF_WRITE || inst.op == |fir|::OP_DEREF_FIELD_WRITE {
-            true -> record_store_extent(prog, inst.type_id),
+            true -> store_operand(prog, inst.type_id, inst.arg1),
             _ -> eff_a1
         };
         m.op_imm[oslot] = eff_imm;
@@ -2740,9 +2743,9 @@ requires f < PSI_MAX_FRAMES, oidx < 2048 terminates? {
         164 -> { let addr: u64 = place_addr(st, f, a0); do_set(st, f, dst, add_addr(addr, imm & 4294967295)) },
         165 -> do_set(st, f, dst, add_addr(pv, imm & 4294967295)),
         166 -> do_deref_field_read(st, f, dst, rty, pv, 0),
-        167 -> do_deref_field_write(st, f, dst, rty, a0, v0, 0, a1),
+        167 -> do_deref_field_write(st, f, dst, rty, a0, v0, 0, a1 >> 32),
         168 -> do_deref_field_read(st, f, dst, rty, pv, imm),
-        169 -> do_deref_field_write(st, f, dst, rty, a0, v0, imm, a1),
+        169 -> do_deref_field_write(st, f, dst, rty, a0, v0, imm, a1 >> 32),
         170 -> do_make_record(m, st, f, dst, a0, a1),
         99 -> do_fpol(st, f, dst, rty, v0, v1, imm),
         101 -> do_fcvt_or_class(st, f, dst, rty, v0, imm),
@@ -2896,7 +2899,7 @@ requires f < PSI_MAX_FRAMES, oidx < 2048 terminates? {
         let dst: u64 = add_addr(ptr, offset);
         let aggregate: bool = get_val_agg(st, f, operand) != 0;
         transition {
-            extent > 0 && extent <= 65 && aggregate && offset <= 64 - (ptr & 63) && extent - 1 <= 64 - (ptr & 63) - offset
+            extent > 0 && aggregate && offset < PSI_PLACE_BYTES - (ptr & 63) && extent - 1 <= PSI_PLACE_BYTES - (ptr & 63) - offset
                 -> copy_place_bytes(st, dst, value, extent - 1),
             extent == 0 && !aggregate -> { mem_write_le(st, dst, |fir|::scalar_byte_size(rty), value); true },
             _ -> false
