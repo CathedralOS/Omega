@@ -1,7 +1,6 @@
 // Fact: authorized typed visitation borrows each non-erased field with its exact type and invokes the selected callback once in declaration order.
-// Expected exit: 0
+// Expected rejection: the callback excludes the first field’s u8 type.
 use {omega}/language/core/reflect/reflect.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data FortyFields [copy] {
     field_0: u8;
     field_1: u16;
@@ -49,10 +48,10 @@ machine observe<Kind [copy]>(context: @mutable Totals, field: @|reflect|::FieldI
 requires Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool
 {
     let number: u64 = scalar::<Kind>(value);
-    context.calls = ((context.calls as u64 + |numeric_policy|::Wrapping) + (1u64 as u64 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    context.sum = ((context.sum as u64 + |numeric_policy|::Wrapping) + (number as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    context.order = ((context.order as u64 + |numeric_policy|::Wrapping) * (131u64 as u64 + |numeric_policy|::Wrapping) + (number as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-    let valid_field: bool = (((field.declaration_position as u64 + |numeric_policy|::Wrapping) + (1u64 as u64 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping) == context.calls && field.name.length > 0u64 && field.qualified_type.length > 0u64;
+    context.calls = context.calls +% 1u64;
+    context.sum = context.sum +% number;
+    context.order = (context.order *% 131u64) +% number;
+    let valid_field: bool = (field.declaration_position +% 1u64) == context.calls && field.name.length > 0u64 && field.qualified_type.length > 0u64;
     context.ok = context.ok && valid_field;
     machine scalar<Kind [copy]>(value: @Kind) -> u64
     requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool
