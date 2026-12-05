@@ -70,8 +70,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 1 sample: "not supported yet: contract clause application needs an unconditional pure and total operation". Families: `denotational_self_requirement` 1. Its trait requirement `value` omits `reaches`, so no member is vouched for; adding `reaches none` then stops at "contract called machine in a clause has a non-expression precondition while reading the trait".
   - 1 sample: "not supported yet: machine declared requirement with external supply or an alias". Families: `ring_law_trait` 1.
 
-- **APPLIED-RECORD-MACHINE-ARGUMENT.** Preserve the type arguments of a named implementation passed as a static record argument. A machine call such as `read::<Selected<u8>>()` at `const E: Base<u8>` currently stops at “a canonical operation record lost its finite selected-value identity”. The same call through a refined bound also needs the applied member contracts.
-
 - **SAMPLE-SECTOR-SINGLE-FAMILY-B.** The original audit counted 225 failing samples in this sector. A session claimed this sector (single-family rows 33-45) on 2026-12-04.
   - 18 samples: "not supported yet: parameter mutable binding of a shared reference". Families: `shared_byte_view_rebinding` 18.
   - 18 samples: "type argument … has the wrong arity (expected N lifetime and N ordinary arguments, found N and N)". Families: `fixed_layout_byte_roundtrip` 18.

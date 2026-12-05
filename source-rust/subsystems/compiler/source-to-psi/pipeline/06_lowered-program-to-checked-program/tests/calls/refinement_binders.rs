@@ -164,6 +164,21 @@ Selected satisfies Base { machine value() -> u8 reaches none ensures result == 1
     );
 }
 
+#[test]
+fn a_call_checks_the_contract_of_the_applied_implementation_it_receives() {
+    check_result_bound(
+        r#"
+trait Base<T> { machine value(n: T) -> u8 reaches none; }
+trait Nonzero<T> = Base<T> { machine value ensures result != 0u8; }
+Selected<T> satisfies Base<T> {
+    machine value(n: T) -> u8 reaches none ensures result == 1u8 { 1u8 }
+}
+"#,
+        "machine read<const E: Nonzero<u8>>(n: u8) -> u8 reaches none { E::value(n) }
+         machine main() { let value: u8 = read::<Selected<u8>>(64u8); }",
+    );
+}
+
 const FOUNDATION: &str = include_str!("../../../../../../../../source/library/core/foundation.omg");
 
 /// A trait law that calls through its refinement-bounded evidence binder,

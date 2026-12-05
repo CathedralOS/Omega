@@ -92,6 +92,10 @@ member, and the source and entry of every copied private machine. Even unused ma
 parameters contribute to copy identity. Ordinary named calls still reject map
 lifetimes, non-type map parameters and installation-bound reach rows.
 
+When a call passes a record such as `Selected<u8>`, its copied members retain
+the caller that supplied `u8` and the prepared trait arguments used to check
+their bodies. These identify the same selection when the record is forwarded.
+
 A copied implementation member with its own static parameters, such as a default
 `forward<const Count: u64>` called as `forward::<17u64>`, stays a template copy
 and is closed by a second specialization under the call's lexical owner.
