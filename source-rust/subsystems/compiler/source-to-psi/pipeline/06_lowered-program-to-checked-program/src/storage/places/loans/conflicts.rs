@@ -20,7 +20,7 @@ impl<'a> super::super::Storage<'a> {
         prepared: &mut PreparedSiteEffects,
         events: &mut Vec<(usize, u32, LoanCheckEvent)>,
         prove_distinct: &mut IndexProof<'_>,
-    ) -> Checked<Option<(Construct, LoanConflict, Option<PlaceId>)>> {
+    ) -> Checked<Option<(Construct, LoanConflict, Option<DescriptorLocation>)>> {
         let Some(lifetime) = &loan.lifetime else {
             return Ok(None);
         };
@@ -145,8 +145,7 @@ impl<'a> super::super::Storage<'a> {
                             {
                                 lifetime.surviving.get(&at).and_then(|holders| {
                                     let holder = holders.first()?;
-                                    (holders.len() == 1 && holder.path.is_empty())
-                                        .then_some(holder.root)
+                                    (holders.len() == 1).then(|| holder.clone())
                                 })
                             } else {
                                 None

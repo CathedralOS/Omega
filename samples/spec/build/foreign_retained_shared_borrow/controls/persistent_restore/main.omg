@@ -7,7 +7,19 @@ use {omega}/language/core/reflect/reflect.omg as reflect;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
 machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }
-public domain Buffer::Owned;
+public domain Buffer::Owned access |layout|::IssuedBy<|reflect|::callable(BufferRoots::grant)>;
+// Fresh `Owned` content enters through this admitted provider, which the Build selects.
+public boundary trait BufferRoots {
+    machine grant(root: Buffer) -> Buffer
+    reaches none
+    ensures result in Buffer::Owned, result.value == root.value;
+}
+TestBufferRoots satisfies BufferRoots {
+    machine grant(root: Buffer) -> Buffer
+    reaches none
+    ensures result.value == root.value
+    { root }
+}
 machine Owned::content(buffer: @Buffer) -> |content|::CountedQuantity<ByteUnit>
 satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {
     |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
@@ -38,14 +50,14 @@ reaches Reader crashes? Trap {
     let installed: Pending<'a> in Pending::Retained = main.stored;
     main.stored = old;
     mutable observed: u64 = 0;
-    let capacity: Capacity in Capacity::Available = Reader::complete(installed as +Pending::Retained, @mutable observed) as +Capacity::Available;
+    let capacity: Capacity in Capacity::Available = Reader::complete(installed, @mutable observed) as +Capacity::Available;
     Reader::release(capacity);
 }
 machine main() reaches Reader crashes? Trap {
     let first_capacity: Capacity in Capacity::Available = Reader::acquire() as +Capacity::Available;
     let second_capacity: Capacity in Capacity::Available = Reader::acquire() as +Capacity::Available;
-    mutable first_buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
-    mutable second_buffer: Buffer in Buffer::Owned = Buffer { value: 91 } as +Buffer::Owned;
+    mutable first_buffer: Buffer in Buffer::Owned = BufferRoots::grant(Buffer { value: 37 }) as +Buffer::Owned;
+    mutable second_buffer: Buffer in Buffer::Owned = BufferRoots::grant(Buffer { value: 91 }) as +Buffer::Owned;
     let first: Pending in Pending::Retained = Reader::register(first_capacity, @first_buffer) as +Pending::Retained;
     let second: Pending in Pending::Retained = Reader::register(second_capacity, @second_buffer) as +Pending::Retained;
     mutable state: Main = Main { stored: first };

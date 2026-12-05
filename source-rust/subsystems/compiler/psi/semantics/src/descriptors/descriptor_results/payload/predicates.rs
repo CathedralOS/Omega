@@ -6,6 +6,7 @@ use semantic_vocabulary::{
     StructuralPlaceKind,
 };
 use std::borrow::{Borrow, Cow};
+use terminal_psi::types::descriptor_locations::canonical_path;
 use terminal_psi::{StructuralDomainDeclaration, StructuralTypeDeclaration};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,29 +46,6 @@ impl PayloadScalarObservation {
         });
         changed
     }
-}
-
-pub(crate) fn canonical_path(
-    path: &[DescriptorPathSegment],
-) -> Option<Vec<CanonicalStructuralPathSegment>> {
-    path.iter()
-        .map(|segment| match segment {
-            DescriptorPathSegment::Field(field) => {
-                Some(CanonicalStructuralPathSegment::Field(*field))
-            }
-            DescriptorPathSegment::FixedIndex(index) => {
-                Some(CanonicalStructuralPathSegment::FixedIndex(*index))
-            }
-            DescriptorPathSegment::Case(case) => Some(CanonicalStructuralPathSegment::Case(*case)),
-            DescriptorPathSegment::Referent => Some(CanonicalStructuralPathSegment::Referent),
-            DescriptorPathSegment::FixedRange { .. }
-            | DescriptorPathSegment::RepresentationView { .. }
-            | DescriptorPathSegment::RuntimeIndex { .. }
-            | DescriptorPathSegment::AnyElement
-            | DescriptorPathSegment::UnknownContents
-            | DescriptorPathSegment::Extent => None,
-        })
-        .collect()
 }
 
 #[cfg(test)]

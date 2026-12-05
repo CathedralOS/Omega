@@ -1,6 +1,6 @@
 //! The stored place and path of a descriptor at a specific position in a Psi machine.
 
-use semantic_vocabulary::{BlockId, PlaceId};
+use semantic_vocabulary::{BlockId, CanonicalStructuralPathSegment, PlaceId};
 
 pub type DescriptorPosition = (BlockId, u32);
 
@@ -11,6 +11,30 @@ pub struct DescriptorLocation {
 }
 
 pub use crate::ResolvedStructuralPathSegment as DescriptorPathSegment;
+
+/// Returns the portable path when every captured step has a declared counterpart.
+pub fn canonical_path(
+    path: &[DescriptorPathSegment],
+) -> Option<Vec<CanonicalStructuralPathSegment>> {
+    path.iter()
+        .map(|segment| match segment {
+            DescriptorPathSegment::Field(field) => {
+                Some(CanonicalStructuralPathSegment::Field(*field))
+            }
+            DescriptorPathSegment::FixedIndex(index) => {
+                Some(CanonicalStructuralPathSegment::FixedIndex(*index))
+            }
+            DescriptorPathSegment::Case(case) => Some(CanonicalStructuralPathSegment::Case(*case)),
+            DescriptorPathSegment::Referent => Some(CanonicalStructuralPathSegment::Referent),
+            DescriptorPathSegment::FixedRange { .. }
+            | DescriptorPathSegment::RepresentationView { .. }
+            | DescriptorPathSegment::RuntimeIndex { .. }
+            | DescriptorPathSegment::AnyElement
+            | DescriptorPathSegment::UnknownContents
+            | DescriptorPathSegment::Extent => None,
+        })
+        .collect()
+}
 
 impl DescriptorLocation {
     /// Retain a captured address without translating its storage steps.

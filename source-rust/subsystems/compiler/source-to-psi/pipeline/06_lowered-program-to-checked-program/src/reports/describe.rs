@@ -871,6 +871,20 @@ enum CounterexampleStep {
     Other(&'static str),
 }
 
+pub(crate) fn named_path(
+    module: &TerminalModule,
+    ty: semantic_vocabulary::StructuralTypeId,
+    root_name: &str,
+    path: Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
+) -> String {
+    counterexample_path(
+        module,
+        Some(ty),
+        root_name.to_owned(),
+        path.into_iter().map(CounterexampleStep::Declared),
+    )
+}
+
 pub(crate) fn named_projection(
     module: &TerminalModule,
     ty: semantic_vocabulary::StructuralTypeId,
@@ -888,12 +902,7 @@ pub(crate) fn named_projection(
     } else {
         terminal_semantics::canonical_static_projection(types, ty, projection.path)?.0
     };
-    Some(counterexample_path(
-        module,
-        Some(ty),
-        root_name.to_owned(),
-        path.into_iter().map(CounterexampleStep::Declared),
-    ))
+    Some(named_path(module, ty, root_name, path))
 }
 
 /// Formats an order counterexample using parameter and local names when available.

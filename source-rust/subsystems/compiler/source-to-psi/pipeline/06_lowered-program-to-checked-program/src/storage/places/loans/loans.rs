@@ -151,15 +151,15 @@ pub use terminal_check_tables::LoanConflict;
 /// A loan that may not be formed: its row, optional call invocation and
 /// argument position. A persistent reference has its own formation operation
 /// and no fabricated invocation. `with` names an earlier conflicting position.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConflictingLoan {
     pub loan: ObligationId,
     pub invocation: Option<InvocationId>,
     pub position: usize,
     pub with: Option<usize>,
     pub earlier_loan: Option<ObligationId>,
-    /// The one whole place still carrying the loan when this operation changed its backing.
-    pub(crate) borrow_holder: Option<PlaceId>,
+    /// The one stored location still carrying the loan when this operation changed its backing.
+    pub(crate) borrow_holder: Option<DescriptorLocation>,
     pub conflict: LoanConflict,
     pub at: Construct,
 }
