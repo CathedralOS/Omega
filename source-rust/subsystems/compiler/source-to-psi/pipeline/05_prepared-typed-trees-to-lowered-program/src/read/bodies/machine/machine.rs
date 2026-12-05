@@ -255,6 +255,8 @@ pub(in crate::read) fn open_extent_binder(index: usize) -> ValueBinder {
 pub(crate) struct MachineContext {
     pub(crate) names: MachineNames,
     pub(crate) value_parameters: usize,
+    /// Enclosing const inputs of a requirement, in its formal parameter order.
+    pub(in crate::read) enclosing_inputs: Box<[SymbolHandle]>,
     pub(crate) value_arguments: Vec<semantic_vocabulary::ScalarTerm>,
     pub(in crate::read) scope: Vec<(SymbolHandle, ValueType)>,
     pub(in crate::read) source_scope: std::sync::Arc<crate::source_state::SourceTypeScope>,

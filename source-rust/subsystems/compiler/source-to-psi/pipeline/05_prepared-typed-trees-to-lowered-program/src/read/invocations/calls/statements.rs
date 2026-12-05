@@ -442,14 +442,7 @@ impl<'t> Program<'t> {
             .expression_table
             .expression_handles(call.arguments);
         let mut read = if let Some(header) = abstract_service {
-            self.call_of(
-                id,
-                slots,
-                (header.into(), None),
-                arguments,
-                source,
-                expected,
-            )?
+            self.call_requirement_header(id, slots, header, arguments, source, expected)?
         } else if let Some(selected) = named {
             self.named_call(
                 id,

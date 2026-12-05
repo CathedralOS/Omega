@@ -281,6 +281,7 @@ impl<'t> Program<'t> {
             context: MachineContext {
                 names,
                 value_parameters,
+                enclosing_inputs: Box::default(),
                 value_arguments: Vec::new(),
                 scope,
                 source_scope,

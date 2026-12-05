@@ -285,7 +285,6 @@ impl<'t> Program<'t> {
                 values: value_arguments,
             }
         };
-        let evidence_free = evidence.is_none();
         let callee = if let (Some((receiver, position, _)), Some(member)) =
             (record.as_ref(), record_member.as_ref())
         {
@@ -340,99 +339,7 @@ impl<'t> Program<'t> {
                 .then(|| self.static_reach_parameter(id, parameter, callee))
                 .transpose()?
         };
-        let enclosing_operands = if let Some((receiver, _, _)) = record.as_ref()
-            && let Some(view_owner) = self
-                .record_parameter(*receiver)
-                .map(|binding| binding.account.owner)
-        {
-            let mut operands = Vec::new();
-            for parameter in self.typed.declaration_type_parameters(view_owner) {
-                let (crate::source_state::data::TypeParameterKind::Const { .. }
-                | crate::source_state::data::TypeParameterKind::Value { .. }) = parameter.kind
-                else {
-                    continue;
-                };
-                let named_by_arguments = self.const_scope.iter().any(|input| {
-                    input.symbol == parameter.symbol
-                        && value_arguments
-                            .iter()
-                            .any(|argument| argument.any_value_id(|value| value == input.value))
-                });
-                if self.record_parameter(parameter.symbol).is_some()
-                    || (!self.binder_application_names(view_owner, *receiver, parameter.symbol)
-                        && !named_by_arguments)
-                {
-                    continue;
-                }
-                let slot = slots
-                    .iter()
-                    .position(|slot| slot.symbol == parameter.symbol)
-                    .ok_or_else(|| unserved("const record call lost its enclosing const slot"))?;
-                operands.push(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Slot(slot),
-                    result: Some(slots[slot].value_type),
-                    source,
-                });
-            }
-            operands
-        } else if record.is_none()
-            && evidence_free
-            && self
-                .typed
-                .retained_static_machine_contract(target)
-                .is_some()
-        {
-            // A callback binder sized by its owner's `const` binder
-            // (`CountedCallback<Count>`) reads that binder as an input after
-            // its own (`callable_signature`), so the call forwards it.
-            let view_owner = self.typed.symbols.get(target).parent;
-            let mut operands = Vec::new();
-            for parameter in self.typed.declaration_type_parameters(view_owner) {
-                let (crate::source_state::data::TypeParameterKind::Const { .. }
-                | crate::source_state::data::TypeParameterKind::Value { .. }) = parameter.kind
-                else {
-                    continue;
-                };
-                if !self
-                    .const_scope
-                    .iter()
-                    .any(|binding| binding.symbol == parameter.symbol)
-                {
-                    continue;
-                }
-                let Some(slot) = slots
-                    .iter()
-                    .position(|slot| slot.symbol == parameter.symbol)
-                else {
-                    continue;
-                };
-                operands.push(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Slot(slot),
-                    result: Some(slots[slot].value_type),
-                    source,
-                });
-            }
-            operands
-        } else {
-            Vec::new()
-        };
-        let mut call = if enclosing_operands.is_empty() {
-            self.call_of(id, slots, (callee.into(), None), arguments, source, None)?
-        } else {
-            self.call_of_values(
-                id,
-                slots,
-                (callee.into(), None),
-                arguments,
-                source,
-                None,
-                &enclosing_operands,
-                &[],
-                &[],
-            )?
-        };
+        let mut call = self.call_requirement_header(id, slots, callee, arguments, source, None)?;
         if let Some(position) = position {
             let ExpressionKind::Call {
                 static_reach_binding,

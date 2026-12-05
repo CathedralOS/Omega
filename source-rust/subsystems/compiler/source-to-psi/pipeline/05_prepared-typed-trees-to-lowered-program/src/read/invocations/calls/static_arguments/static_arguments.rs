@@ -480,15 +480,8 @@ impl<'t> Program<'t> {
         }
         let header =
             self.applied_service_requirement_at(id, call.target, &scope, types, type_sources)?;
-        self.call_of(
-            id,
-            slots,
-            (header.into(), None),
-            call.arguments,
-            source,
-            None,
-        )
-        .map(Some)
+        self.call_requirement_header(id, slots, header, call.arguments, source, None)
+            .map(Some)
     }
 
     pub(super) fn generic_application_call(

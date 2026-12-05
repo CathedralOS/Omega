@@ -259,7 +259,7 @@ impl Program<'_> {
             .record_parameter(receiver)
             .map(|binding| binding.account.owner);
         let id = self.reserve_row(signature.symbol)?;
-        let read_result = (|| -> Checked<(crate::body::Signature, crate::MachineNames, usize)> {
+        let read_result = (|| {
             let mut enclosing_binders = Vec::new();
             if let Some(view_owner) = owner {
                 let parameters = self.typed.declaration_type_parameters(view_owner);
@@ -302,11 +302,10 @@ impl Program<'_> {
             );
             self.clause_supplier = outer;
             self.signature_view_owner = outer_view;
-            let (lowered, names) = lowered?;
-            Ok((lowered, names, enclosing_binders.len()))
+            lowered
         })();
-        let (lowered, names, value_parameters) = match read_result {
-            Ok(parts) => parts,
+        let mut row = match read_result {
+            Ok(row) => row,
             Err(refused) => {
                 self.abandon_row(id);
                 return Err(refused);
@@ -325,10 +324,13 @@ impl Program<'_> {
                 member.instances.iter().find(|instance| {
                     self.symbols.get(instance.machine) == Some(&signature.symbol)
                         && instance.arguments == arguments
+                        && self.machine_context(instance.machine).is_some_and(|prior| {
+                            prior.enclosing_inputs == row.context.enclosing_inputs
+                        })
                         && self.signatures.get(instance.machine).is_some_and(|prior| {
-                            prior.parameters == lowered.parameters
-                                && prior.borrowed == lowered.borrowed
-                                && prior.result == lowered.result
+                            prior.parameters == row.signature.parameters
+                                && prior.borrowed == row.signature.borrowed
+                                && prior.result == row.signature.result
                         })
                 })
             })
@@ -341,18 +343,9 @@ impl Program<'_> {
             self.abandon_row(id);
             return Err(refused);
         }
-        let row = crate::read::machine::MachineRow {
-            signature: lowered,
-            context: crate::read::machine::MachineContext {
-                names,
-                value_parameters,
-                value_arguments: arguments.to_vec(),
-                scope: Vec::new(),
-                source_scope: self.source_scope.clone(),
-                const_scope: Vec::new(),
-                ..Default::default()
-            },
-        };
+        row.context.value_parameters = row.context.enclosing_inputs.len();
+        row.context.value_arguments = arguments.to_vec();
+        row.context.source_scope = self.source_scope.clone();
         if let Err(refused) = self.complete_row(id, row) {
             self.abandon_row(id);
             return Err(refused);
