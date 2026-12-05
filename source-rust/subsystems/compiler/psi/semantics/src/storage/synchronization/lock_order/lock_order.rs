@@ -513,14 +513,28 @@ fn check_installed_interrupts_with_analyzer<
                         cause: ProgressFailure::Unproved,
                     });
                 }
-                if body.summary.unknown_call.is_some()
-                    || body.summary.unknown_while_holding.is_some()
-                {
+                if let Some((machine, operation)) = body.summary.unknown_while_holding {
+                    return Some(PrivateWaitFailure {
+                        machine,
+                        operation,
+                        cause: ProgressFailure::Unproved,
+                    });
+                }
+                if body.summary.unknown_call.is_some() {
                     any_unsummarized_handler = true;
                 }
                 handler_summaries.push(body.summary);
             } else {
-                any_unsummarized_handler = true;
+                let op = module
+                    .machine(id)
+                    .and_then(|m| m.operations().next())
+                    .map(|o| o.id)
+                    .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+                return Some(PrivateWaitFailure {
+                    machine: id,
+                    operation: op,
+                    cause: ProgressFailure::Unproved,
+                });
             }
         }
         let handler_refs: Vec<&LockOrderSummary> = handler_summaries.iter().collect();
@@ -707,6 +721,7 @@ fn check_installed_interrupts_with_analyzer<
                     },
                 ));
             }
+            let has_shared_edges = !shared_edges.is_empty();
             let mut check_summary_in_machine_coords =
                 |coord_machine: MachineId, summary: &LockOrderSummary| {
                     let param0_matches_context = context_types.is_empty()
@@ -805,7 +820,7 @@ fn check_installed_interrupts_with_analyzer<
                             machine: e.machine,
                             operation: e.operation,
                         });
-                    } else if any_handler_acquires || any_unsummarized_handler {
+                    } else if has_shared_edges || any_handler_acquires || any_unsummarized_handler {
                         // A concurrent worker's lock-order edge on a caller-local
                         // allocation may alias the interrupt scope's `@Context`
                         // storage; fail closed rather than dropping it.
