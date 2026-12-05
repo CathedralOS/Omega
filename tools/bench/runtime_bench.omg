@@ -45,6 +45,15 @@ data ParsedKernelOut [copy] {
     elapsed_ns: u64;
 }
 
+machine same_timed_observation(first: @ParsedKernelOut, sample: @ParsedKernelOut) -> bool terminates? {
+    let n: u64 = first.work_kind_len;
+    let m: u64 = sample.work_kind_len;
+    transition first.iters == sample.iters && first.work_units == sample.work_units && first.tokens == sample.tokens && first.checksum == sample.checksum && n <= 24 && m <= 24 {
+        true -> |text|::bytes_eq(@first.work_kind[0..n], @sample.work_kind[0..m]),
+        false -> false
+    }
+}
+
 data RuntimeMeasurement [copy] {
     ok: bool;
     verify_status: u64; // 0=SKIP, 1=AGREE, 2=MISMATCH, 3=PSI_FAIL, 4=NATIVE_FAIL
@@ -881,7 +890,7 @@ terminates? {
         let cap: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/rust_lexer", @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..]);
         transition run_result_start_failed(cap.outcome) {
             true -> {
-                $started = false;
+                $started = k > 0;
                 false
             },
             false -> blocks? record_run(k, n, iters_s, cap, k_ns, w_ns, c_ns, rsss, parsed, started, stdout_buf, stderr_buf)
@@ -907,10 +916,13 @@ terminates? {
     reaches |prog_auth|::ProgramLaunch
     terminates? {
         let olen: u64 = match cap.stdout_len <= CAPTURE_OUT_CAP { true -> cap.stdout_len, false -> CAPTURE_OUT_CAP };
-        let ok: bool = run_result_exited_zero(cap.outcome) && parse_rust_lexer_stdout(@stdout_buf[0..olen], parsed);
-        transition ok {
+        mutable sample: ParsedKernelOut;
+        let ok: bool = run_result_exited_zero(cap.outcome) && parse_rust_lexer_stdout(@stdout_buf[0..olen], @mutable sample);
+        let consistent: bool = k == 0 || same_timed_observation(parsed, @sample);
+        transition ok && consistent {
             true -> {
-                k_ns[k] = parsed.elapsed_ns;
+                $parsed = sample;
+                k_ns[k] = sample.elapsed_ns;
                 w_ns[k] = cap.elapsed_ns;
                 c_ns[k] = cap.cpu_ns;
                 rsss[k] = cap.peak_rss_bytes;
@@ -938,7 +950,8 @@ terminates? {
     reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentWrite
     terminates? {
         mutable rmeas: RuntimeMeasurement;
-        rmeas.ok = ok;
+        let bytes: bool = omega_meas.work_kind_len == 5 && |text|::bytes_eq(@omega_meas.work_kind[0..5], "bytes");
+        rmeas.ok = ok && bytes && parsed.work_units == omega_meas.work_units;
         rmeas.verify_status = 0;
         rmeas.runs = runs;
         rmeas.iters = iters;
@@ -948,7 +961,7 @@ terminates? {
         rmeas.tokens = parsed.tokens;
         rmeas.checksum = parsed.checksum;
         rmeas.bin_bytes = 0;
-        match ok {
+        match rmeas.ok {
             true -> {
                 |text|::sort_u64_prefix(k_ns, runs);
                 |text|::sort_u64_prefix(w_ns, runs);
@@ -969,7 +982,15 @@ terminates? {
         };
         render_runtime_row("rust_psi00_lexer", @rmeas, text_buf);
         |console|::Console::write(@text_buf.bytes[0..text_buf.len]);
-        match ok && omega_meas.ok {
+        ks.ran_count = match ks.ran_count < 1000000 { true -> ks.ran_count + 1, false -> ks.ran_count };
+        match !rmeas.ok {
+            true -> {
+                ks.fail_count = match ks.fail_count < 1000000 { true -> ks.fail_count + 1, false -> ks.fail_count };
+                |console|::Console::write_line("  Rust Psi 00 parity requires successful, repeatable samples over the same byte count as the Omega lexer.");
+            },
+            false -> {}
+        };
+        match rmeas.ok && omega_meas.ok {
             true -> {
                 let omg_mib_x10: u64 = |text|::mib_per_sec_tenths(omega_meas.work_units, omega_meas.kernel_ns);
                 let rst_mib_x10: u64 = |text|::mib_per_sec_tenths(rmeas.work_units, rmeas.kernel_ns);
@@ -1026,6 +1047,7 @@ terminates? {
     mutable rsss: [u64; 16];
     mutable first_parsed: ParsedKernelOut;
     first_parsed.ok = false;
+    first_parsed.iters = iters;
 
     let timed_ok: bool = match verify_ok {
         true -> blocks? timed_loop(
@@ -1142,8 +1164,8 @@ terminates? {
         mutable cur: ParsedKernelOut;
         let ok: bool = run_result_exited_zero(cap.outcome) && parse_kernel_stdout(@stdout_buf[0..olen], @mutable cur);
         let chk_match: bool = match k == 0 {
-            true -> true,
-            false -> cur.checksum == first_parsed.checksum && cur.work_units == first_parsed.work_units
+            true -> cur.iters == first_parsed.iters,
+            false -> same_timed_observation(first_parsed, @cur)
         };
         transition ok && chk_match {
             true -> {
