@@ -166,4 +166,4 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **SAMPLE-SECTOR-UNCLAIMED.** Remaining groups from the 35 unclaimed sample failures measured on main `05edb0d8fa0` on 2026-12-04 with `mbx xtask sample-gate --source-only --out /tmp/source.json` over all 1,908 samples (38 minutes on omega-linux; 130 fail, and every failure not listed here belongs to a claimed sector item). Recount with `mbx xtask sample-gate --summarize`. When you take a bullet, move it into its own sector item.
   - 2 samples under `samples/programs/scientific/`: "the evaluated call operand is not a runtime callable". Programs: laboratory_protocol, molecular_pair_distribution.
-  - 4 samples under `samples/programs/scientific/`, one diagnostic each: dimensional_stack_audit, error_correcting_telemetry, mold_front_vent_analysis, rigid_point_registration. List their diagnostics with the summarize command above.
+  - 2 samples under `samples/programs/scientific/`, one diagnostic each: dimensional_stack_audit, rigid_point_registration. List their diagnostics with the summarize command above.

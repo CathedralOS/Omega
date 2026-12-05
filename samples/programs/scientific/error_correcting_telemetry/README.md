@@ -44,6 +44,9 @@ records; none performs field-code recovery, error/erasure radius admission,
 correction masks or exhaustive received-frame decoding. This sample adds that
 workflow rather than renaming their constants.
 
+On Linux x86-64, native and Psi both produced the exact frozen stdout,
+empty stderr and expected exit status for all five streams.
+
 From the repository root, run the encoder on Linux x86-64. The two symbols
 in `E23` encode to `C 2031`. Use a fresh output directory for each Psi run.
 

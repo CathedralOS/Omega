@@ -58,14 +58,14 @@ partition coverage, `resin = injected`, and `injected <= budget` before reportin
 Expected maps and region/volume reports in `data/*.expected` were frozen before
 any Omega check or execution. `validation/frozen.json` records the selected
 fixtures, batches, exhaustive counts and tolerance. `validation/oracle.sha256`
-pins the reference and freeze. The tolerance is **zero**: every tick, mask,
+pins the frozen summary. The tolerance is **zero**: every tick, mask,
 count and byte must match exactly. The reference parser is only a fixture
 reader; it is not an oracle for every possible input spelling. Runtime grammar
 rejection is checked separately against the declared input contract and the
 twelve authored invalid inputs.
 
 The independent flood check enumerates all simple paths for every air/vent
-assignment on an embedded 2×2 (256 combinations). Native validation enumerates
+assignment on an embedded 2×2 (256 combinations). The Linux native and Psi runs covered
 all wall/gate/vent/ordinary assignments with at least one gate and budgets from
 the seed count through four (619 configurations), comparing complete stdout,
 empty stderr and exit 0. Ten selected fixtures add larger merging fronts,
