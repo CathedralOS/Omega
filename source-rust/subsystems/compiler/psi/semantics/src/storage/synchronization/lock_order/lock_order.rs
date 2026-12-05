@@ -97,6 +97,7 @@ pub(super) fn check_execution_order(
     };
 
     if check_entry_self_loops
+        || open_interface
         || !body.prepared_workers.is_empty()
         || (body.summary.prepares_workers && !serial)
     {
@@ -122,8 +123,8 @@ pub(super) fn check_execution_order(
     }
 
     // 1. Definite self-reacquisition (`A < A`) and unproved waits when path-exact
-    //    analysis did not cover entry.
-    if check_entry_self_loops
+    //    analysis did not cover entry (including open-interface shared parameters).
+    if (check_entry_self_loops || open_interface)
         && let Some(self_loop) = body.all_constraints.iter().find(|e| e.before == e.after)
     {
         return Some(PrivateWaitFailure {

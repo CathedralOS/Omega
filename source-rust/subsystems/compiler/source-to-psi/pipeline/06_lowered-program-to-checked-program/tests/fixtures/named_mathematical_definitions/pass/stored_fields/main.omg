@@ -1,0 +1,10 @@
+use {omega}/language/core/foundation.omg as proof;
+
+data Tagged<K [copy], T [copy]> [copy] { key: K; payload: T; }
+
+let key<K [copy], T [copy]>(a: Tagged<K, T>): K = a.key;
+let same_key<K [copy], T [copy]>(a: Tagged<K, T>, b: Tagged<K, T>): |proof|::Type<0> =
+    |proof|::Identity::<K>(key::<K, T>(a), key::<K, T>(b));
+
+let keep<T [copy]>(x: T): T = x;
+let forward<T [copy]>(x: T): T = keep::<T>(x);
