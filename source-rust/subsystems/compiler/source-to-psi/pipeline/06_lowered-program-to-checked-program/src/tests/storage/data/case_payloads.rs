@@ -739,7 +739,7 @@ fn arm_read(arm: &str) -> String {
 data Slot {{ case Full(n: u32); case Empty; }}
 machine peek(held: @mutable Slot) -> u32 {{ 0 }}
 machine refill(held: @mutable Slot) -> u32 {{
-    held = Slot::Full {{ n: 9 }};
+    $held = Slot::Full {{ n: 9 }};
     0
 }}
 machine build_entry() crashes? Trap {{

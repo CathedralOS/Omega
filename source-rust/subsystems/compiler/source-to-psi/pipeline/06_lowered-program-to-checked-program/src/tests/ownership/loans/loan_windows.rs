@@ -14,7 +14,7 @@ fn span(lent: &str, restore: &str) -> String {
     format!(
         r#"
 data Span requires self.low <= self.high {{ low: u32; high: u32; spare: u32; }}
-machine bump(value: @mutable u32) {{ value = 99; }}
+machine bump(value: @mutable u32) {{ $value = 99; }}
 machine width(s: Span) -> u32 {{ s.high - s.low }}
 machine entry() crashes? Trap {{
     mutable s: Span = Span {{ low: 1, high: 5, spare: 0 }};

@@ -287,8 +287,8 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    out_start = 0;
-    out_len = 0;
+    $out_start = 0;
+    $out_len = 0;
     let slot_s: u64 = META_CAP + depth * 8192;
     let slot_e: u64 = slot_s + 8192;
     transition |bytes|::no_nul(path) && path.length > 0 && slot_e <= POOL_CAP {
@@ -312,8 +312,8 @@ reaches |fsauth|::FilesystemContentRead
         let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable pool.buf[slot_s..slot_e], 8192);
         transition io_res {
             |fs|::IoResult::Ok { count } -> {
-                out_start = slot_s;
-                out_len = match count <= 8192 { true -> count, _ -> 8192 };
+                $out_start = slot_s;
+                $out_len = match count <= 8192 { true -> count, _ -> 8192 };
                 true
             },
             _ -> false
@@ -339,9 +339,9 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    out_start = META_CAP;
-    out_avail_len = 0;
-    out_total_len = 0;
+    $out_start = META_CAP;
+    $out_avail_len = 0;
+    $out_total_len = 0;
     transition |bytes|::no_nul(path) && path.length > 0 {
         true -> blocks? do_open(pool, path, out_start, out_avail_len, out_total_len),
         _ -> false
@@ -476,9 +476,9 @@ reaches |fsauth|::FilesystemContentRead
             true -> { pool.total_source_bytes = pool.total_source_bytes + acc; },
             _ -> {}
         };
-        out_start = start;
-        out_avail_len = acc;
-        out_total_len = acc;
+        $out_start = start;
+        $out_avail_len = acc;
+        $out_total_len = acc;
         true
     }
     machine spill_to_stream(
@@ -596,9 +596,9 @@ reaches |fsauth|::FilesystemContentRead
             true -> { pool.total_source_bytes = pool.total_source_bytes + total; },
             _ -> {}
         };
-        out_start = META_CAP;
-        out_avail_len = kept;
-        out_total_len = total;
+        $out_start = META_CAP;
+        $out_avail_len = kept;
+        $out_total_len = total;
         true
     }
 }
@@ -2181,8 +2181,8 @@ reaches |fsauth|::FilesystemContentRead
         transition cur_len < 229376 {
             true -> blocks? step_fill(pool, file, cur_len, out_len, out_eof),
             _ -> {
-                out_len = cur_len;
-                out_eof = false;
+                $out_len = cur_len;
+                $out_eof = false;
                 true
             }
         }
@@ -2226,8 +2226,8 @@ reaches |fsauth|::FilesystemContentRead
         transition rres {
             |fs|::IoResult::Ok { count } -> match count == 0 {
                 true -> {
-                    out_len = cur_len;
-                    out_eof = true;
+                    $out_len = cur_len;
+                    $out_eof = true;
                     true
                 },
                 _ -> match count <= rem {
@@ -5902,7 +5902,7 @@ reaches |fsauth|::FilesystemContentRead
     reaches |fsauth|::FilesystemContentRead terminates? {
         transition cur_len < 229376 {
             true -> blocks? step_f(pool, file, cur_len, out_len, out_eof),
-            _ -> { out_len = cur_len; out_eof = false; true }
+            _ -> { $out_len = cur_len; $out_eof = false; true }
         }
         machine step_f(pool: @mutable ProjectPool, file: |fs|::File, cur_len: u64, out_len: @mutable u64, out_eof: @mutable bool) -> bool
         requires cur_len < 229376
@@ -5924,7 +5924,7 @@ reaches |fsauth|::FilesystemContentRead
             let rres: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable pool.buf[pos .. end_p], want);
             transition rres {
                 |fs|::IoResult::Ok { count } -> match count == 0 {
-                    true -> { out_len = cur_len; out_eof = true; true },
+                    true -> { $out_len = cur_len; $out_eof = true; true },
                     _ -> match count <= rem {
                         true -> blocks? fill_win_p2(pool, file, cur_len + count, out_len, out_eof),
                         _ -> false

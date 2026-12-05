@@ -301,7 +301,7 @@ fn an_authored_indexer_is_an_effectful_guard_evaluation() {
 fn a_complete_prefix_does_not_enumerate_later_storage_versions() {
     let suffix = "flip(value) == true -> {}, value == true -> {}, ".repeat(20);
     let program = resolve(&format!(
-        "machine flip(value: @mutable bool) -> bool {{ value = false; false }} machine covered(value: @mutable bool) {{ transition {{ value == true -> {{}}, value == false -> {{}}, {suffix} }} }}"
+        "machine flip(value: @mutable bool) -> bool {{ $value = false; false }} machine covered(value: @mutable bool) {{ transition {{ value == true -> {{}}, value == false -> {{}}, {suffix} }} }}"
     ));
     validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
         .expect("the first pair covers every arrival before the later guards");

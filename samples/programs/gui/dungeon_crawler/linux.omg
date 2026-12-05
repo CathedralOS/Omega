@@ -452,11 +452,11 @@ terminates? {
     }
 
     machine on_close(close_requested: @mutable bool) {
-        close_requested = true;
+        $close_requested = true;
     }
 
     machine set_closed(close_requested: @mutable bool) {
-        close_requested = true;
+        $close_requested = true;
     }
 
     machine done() {}
