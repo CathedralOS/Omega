@@ -12,7 +12,7 @@ use review_evidence::record::PackageReviewTypeIdentity;
 use review_evidence::record::{
     PackagePolicyServiceAuthority, PackagePolicyServiceSignature, PackagePolicyTerminalPermission,
     PackagePolicyTerminalPermissions, PackagePolicyTerminalService,
-    PackageReviewSignatureParameter, PackageReviewSynchronousInvocation,
+    PackageReviewSignatureParameter,
 };
 use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_state::signature::StateSignature;
@@ -256,8 +256,6 @@ fn service_authority<'a>(
     signature: &StateSignature,
     method: &ServiceMethod,
 ) -> Result<PackagePolicyServiceAuthority, Vec<Diagnostic>> {
-    use source_compiler::representations::source_state::invocations::{self, InvocationTarget};
-    let source = input.typed();
     if signature.termination_guarantee.promises_termination() != method.terminates_guarantee
         || !method.termination_premises.is_empty()
         || matches!(&signature.termination_guarantee, source_declarations::TerminationGuarantee::Terminates{premises} if !premises.is_empty())
@@ -266,50 +264,9 @@ fn service_authority<'a>(
             "the checked progress contract of a permission-service method",
         ));
     }
-    let mut reach = Vec::new();
-    for &id in source
-        .service_reach_rows
-        .services(signature.service_reach_row)
-    {
-        let mut members = Vec::new();
-        source
-            .service_effect_scope(id, Some(receiver))
-            .map_err(unavailable)?
-            .try_visit(source, &mut |scope| {
-                if scope.declaration.is_boundary {
-                    members.push(scope.clone());
-                }
-                Ok(())
-            })
-            .map_err(unavailable)?;
-        for member in members {
-            reach.push(input.effect_identity(&member)?);
-        }
-    }
-    reach.sort_unstable();
-    reach.dedup();
-    let mut synchronous = invocations::declared_signature_invocations(source, signature)
-        .map_err(unavailable)?
-        .into_iter()
-        .map(|target| match target {
-            InvocationTarget::Parameter(position) => {
-                Ok(PackageReviewSynchronousInvocation::Parameter(position))
-            }
-            InvocationTarget::Service(service) => input
-                .unapplied_service(service)
-                .map(PackageReviewSynchronousInvocation::Service),
-            InvocationTarget::AppliedService(id) => source
-                .service_effect_scope(id, Some(receiver))
-                .map_err(unavailable)
-                .and_then(|scope| input.effect_identity(&scope))
-                .map(PackageReviewSynchronousInvocation::Service),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    synchronous.sort_unstable();
-    synchronous.dedup();
     Ok(PackagePolicyServiceAuthority {
-        service_reach: reach,
-        synchronous_invocations: synchronous,
+        service_reach: input.signature_service_reach(signature, Some(receiver))?,
+        synchronous_invocations: input.signature_invocations(signature, Some(receiver))?,
         progress_premises: Vec::new(),
     })
 }

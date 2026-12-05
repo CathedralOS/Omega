@@ -192,14 +192,16 @@ impl PolicySource<'_> {
         nested: &source_compiler::representations::source_state::signature::StateSignature,
     ) -> Result<PackagePolicyMachineParameterContract, Vec<Diagnostic>> {
         let source = self.typed();
-        let nested_reach = source.service_reach_rows.services(nested.service_reach_row);
+        let closed_reach = nested.contract_axes.reaches.is_closed();
         if !nested.type_parameters.is_empty()
             || !nested.conformance_bounds.is_empty()
-            || !nested.invokes.is_empty()
             || !nested.native_callback_parameters.is_empty()
-            || !nested_reach.is_empty()
-            || (nested.service_reach_is_installation_bound
-                && !nested.contract_axes.reaches.is_closed())
+            || (!closed_reach
+                && (nested.service_reach_is_installation_bound
+                    || !source
+                        .service_reach_rows
+                        .services(nested.service_reach_row)
+                        .is_empty()))
         {
             return Err(unavailable(
                 "the requirement's complete static parameter contract",
@@ -300,11 +302,9 @@ impl PolicySource<'_> {
                 )
             })
             .transpose()?;
-        let nested_service_reach = nested
-            .contract_axes
-            .reaches
-            .is_closed()
-            .then_some(Vec::new());
+        let nested_service_reach = closed_reach
+            .then(|| self.signature_service_reach(nested, None))
+            .transpose()?;
         Ok(PackagePolicyMachineParameterContract::Structural(
             review_evidence::record::PackagePolicyMachineParameterSignature {
                 lifetime_parameter_count: nested.lifetime_parameters.len(),
@@ -316,7 +316,7 @@ impl PolicySource<'_> {
                 published_crash: nested_published_crash,
                 service_reach: nested_service_reach,
                 service_reach_is_installation_bound: nested.service_reach_is_installation_bound,
-                synchronous_invocations: Vec::new(),
+                synchronous_invocations: self.signature_invocations(nested, None)?,
                 suspends: nested.suspends,
                 blocks: nested.blocks,
                 termination,
