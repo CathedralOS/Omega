@@ -909,19 +909,12 @@ pub(crate) fn returned_for_result(
             format,
             left,
             right,
-        } => {
-            let mut left = term(left);
-            let mut right = term(right);
-            if kind.is_symmetric() && left > right {
-                std::mem::swap(&mut left, &mut right);
-            }
-            Proposition::ScalarIeeeFloatComparison {
-                kind: *kind,
-                format: *format,
-                left,
-                right,
-            }
-        }
+        } => Proposition::ScalarIeeeFloatComparison {
+            kind: *kind,
+            format: *format,
+            left: term(left),
+            right: term(right),
+        },
         Proposition::DeclarationIdentity(identity) if identity.is_float_meaning() => {
             Proposition::DeclarationIdentity(identity.map_float_sources_or_invalid(term))
         }
