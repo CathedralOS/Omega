@@ -26,10 +26,10 @@ In local copies of `call_result` and `invalid_call_result`, split the existing
 control exited 0 natively and returned unit in Psi. The code-6 control was
 refused at `deliver` because it could not establish `keeper.code == 7`.
 
-Run the original family from the checkout root on a Linux x86-64 host.
+Run the maintained family from the checkout root on a Linux x86-64 host.
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/core/domain_selected_cleanup --target linux_x86_64 --out build/domain-selected-cleanup.json < /dev/null
+mbx xtask sample-gate --filter samples/spec/resources/domain_selected_cleanup --target linux_x86_64 --out build/domain-selected-cleanup.json < /dev/null
 ```
 
 ## macOS ARM64 qualification
