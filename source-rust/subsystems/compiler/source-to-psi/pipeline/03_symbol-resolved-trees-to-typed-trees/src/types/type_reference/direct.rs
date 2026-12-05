@@ -564,41 +564,6 @@ pub(crate) fn lower_fixed_array_type(
                 exposure,
             )?;
             extent_argument = Some(argument);
-            if let typed::types::TypeReferenceNode::ConstExpression(expression) =
-                *typed_trees.type_reference_table.type_reference(argument)
-                && !typed_trees
-                    .expression_table
-                    .constructed_value_type_reference(expression)
-                    .is_valid()
-            {
-                use typed::const_integer::{ExactInteger, Operators, exact_value};
-                // A closed calculation can arrive here after the owner's const
-                // parameters become literals. Give the ordinary constant evaluator
-                // its integer result carrier. Wholly anonymous counts land at u64.
-                if let ExactInteger::Value { landing, .. } = exact_value(
-                    &typed_trees.expression_table,
-                    expression,
-                    Operators::WithQuotients,
-                    &|_| None,
-                ) {
-                    let carrier = match landing {
-                        None => Some(numerics::integer_carrier::FixedInteger::U64),
-                        Some(numeric_literals::IntegerLanding {
-                            landed_type: numeric_literals::LandedIntegerType::Fixed(carrier),
-                            domain: numerics::arithmetic::ArithmeticDomain::Exact,
-                        }) => Some(carrier),
-                        _ => None,
-                    };
-                    if let Some(carrier) = carrier {
-                        let ty = typed_trees
-                            .fixed_integer_reference(carrier)
-                            .map_err(Diagnostic::error)?;
-                        typed_trees
-                            .expression_table
-                            .set_constructed_value_type_reference(expression, ty);
-                    }
-                }
-            }
             let completed = match typed_trees.type_reference_table.type_reference(argument) {
                 typed::types::TypeReferenceNode::ConstExpression(expression)
                     if typed_trees
