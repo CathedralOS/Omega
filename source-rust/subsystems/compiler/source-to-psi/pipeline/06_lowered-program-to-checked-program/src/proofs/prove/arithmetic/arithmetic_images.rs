@@ -89,6 +89,10 @@ impl<'a> Prover<'a> {
         left: &IntegerMathTerm,
         right: &IntegerMathTerm,
     ) -> Result<ProofNode, Unproven> {
+        if self.landing_depth >= MAX_LANDING_DEPTH {
+            self.subgoal_landing_truncated = true;
+            return Err("arithmetic interval search exceeded its nesting limit");
+        }
         let (term, limit, direction) = match (left, right) {
             (term, IntegerMathTerm::IntegerLiteral(_)) => (term, right, Direction::Upper),
             (IntegerMathTerm::IntegerLiteral(_), term) => (term, left, Direction::Lower),
@@ -235,16 +239,20 @@ impl<'a> Prover<'a> {
                 IntegerMathTerm::Add(Box::new(left.clone()), addend.clone()),
                 IntegerMathTerm::Add(Box::new(right.clone()), addend.clone()),
             );
-            return Ok((
-                Ok(node(
+            let image = self.normalize_image_endpoint(
+                node(
                     conclusion,
                     ProofRule::IntegerMathOrderTranslation {
                         relation: Box::new(inner_bound),
                         addend: (**addend).clone(),
                     },
-                )),
-                None,
-            ));
+                ),
+                direction,
+            );
+            if !super::mathematical_bounds::image_makes_progress(term, &image, direction) {
+                return Err("translated arithmetic bound image makes no progress");
+            }
+            return Ok((Ok(image), None));
         }
         if let IntegerMathTerm::Add(first, second) = term {
             let target = arithmetic_target(Arithmetic::Add, first, second).ok();
@@ -689,23 +697,21 @@ impl<'a> Prover<'a> {
             Proposition::IntegerMathLessOrEqual(left, right) => (left, right),
             _ => return Err("the bound image is not an order"),
         };
+        let gap = match direction {
+            Direction::Upper => {
+                Proposition::IntegerMathLessOrEqual(image_right.clone(), limit.clone())
+            }
+            Direction::Lower => {
+                Proposition::IntegerMathLessOrEqual(limit.clone(), image_left.clone())
+            }
+        };
+        self.landing_depth += 1;
+        let bridged = self.prove_direct_subgoal(&gap);
+        self.landing_depth -= 1;
+        let bridged = bridged.map_err(|_| "the operands' bounds exceed the carrier")?;
         let (first_step, second_step) = match direction {
-            Direction::Upper => (
-                affine,
-                self.prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
-                    image_right.clone(),
-                    limit.clone(),
-                ))
-                .map_err(|_| "the operands' bounds exceed the carrier")?,
-            ),
-            Direction::Lower => (
-                self.prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
-                    limit.clone(),
-                    image_left.clone(),
-                ))
-                .map_err(|_| "the operands' bounds exceed the carrier")?,
-                affine,
-            ),
+            Direction::Upper => (affine, bridged),
+            Direction::Lower => (bridged, affine),
         };
         Ok(node(
             goal,

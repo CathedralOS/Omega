@@ -4058,3 +4058,116 @@ fn a_mask_or_an_or_with_a_literal_takes_both_bounds_of_its_operand() {
         }
     }
 }
+
+#[test]
+fn open_self_containing_sum_image_fails_without_exhausting_steps() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(ty);
+    // 1: base, 2: addend, 3: sum (= base + addend), 4: outer_limit, 5: guard_limit
+    let values = IdTable::from_rows((0..5u32).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
+    let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
+    let lit =
+        |value: u64| ScalarTerm::integer(ty, IntegerValue::Unsigned(u128::from(value))).unwrap();
+    let exact_sum = ScalarTerm::exact_integer_add(ty, scalar(1), scalar(2)).unwrap();
+
+    let base_assumptions = vec![
+        Proposition::Equal(scalar(3), exact_sum),
+        Proposition::LessOrEqual(scalar(2), lit(16)),
+        Proposition::LessOrEqual(scalar(1), scalar(3)),
+    ];
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let goal = Proposition::LessOrEqual(scalar(3), scalar(4));
+
+    // Negative twin: `sum == base + addend` with `base <= sum` and `addend <= 16`
+    // must not expand `sum <= Embed(sum) + 16` indefinitely into step exhaustion.
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &base_assumptions, &[], &values, &mut activity);
+    assert!(prover.prove(&goal).is_err());
+    assert!(
+        !prover.steps_exhausted(),
+        "unprovable self-containing sum image should terminate cleanly without step exhaustion"
+    );
+
+    // Positive twin: when `sum <= guard_limit` and `guard_limit <= outer_limit`
+    // hold alongside the open relation, the goal proves and passes admission.
+    let mut positive_assumptions = base_assumptions;
+    positive_assumptions.push(Proposition::LessOrEqual(scalar(3), scalar(5)));
+    positive_assumptions.push(Proposition::LessOrEqual(scalar(5), scalar(4)));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &positive_assumptions, &[], &values, &mut activity);
+    let proof = prover.prove(&goal).unwrap();
+    assert!(!prover.steps_exhausted());
+    proof_admission::accept_certificate(&context, &goal, &positive_assumptions, &[], &proof)
+        .unwrap();
+}
+
+#[test]
+fn mutual_open_sum_cycle_terminates_cleanly_at_landing_limit() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(ty);
+    // 1: x, 2: y, 3: step_one (= 1), 4: x_plus (= y + 1), 5: y_plus (= x + 1), 6: limit
+    let values = IdTable::from_rows((0..6u32).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
+    let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
+    let lit =
+        |value: u64| ScalarTerm::integer(ty, IntegerValue::Unsigned(u128::from(value))).unwrap();
+
+    let x_eq = ScalarTerm::exact_integer_add(ty, scalar(2), lit(1)).unwrap();
+    let y_eq = ScalarTerm::exact_integer_add(ty, scalar(1), lit(1)).unwrap();
+    let mut assumptions = vec![
+        Proposition::Equal(scalar(4), x_eq),
+        Proposition::Equal(scalar(5), y_eq),
+        Proposition::LessOrEqual(scalar(1), scalar(4)),
+        Proposition::LessOrEqual(scalar(2), scalar(5)),
+        Proposition::LessOrEqual(scalar(3), lit(10)),
+        Proposition::LessOrEqual(lit(10), scalar(6)),
+    ];
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+
+    let unprovable = Proposition::LessOrEqual(scalar(1), scalar(6));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    assert!(prover.prove(&unprovable).is_err());
+    assert!(
+        !prover.steps_exhausted(),
+        "mutual open cycle must hit landing depth limit without burning the step budget"
+    );
+
+    // An independent provable goal afterward must still succeed.
+    let provable = Proposition::LessOrEqual(scalar(3), scalar(6));
+    let proof = prover.prove(&provable).unwrap();
+    proof_admission::accept_certificate(&context, &provable, &assumptions, &[], &proof).unwrap();
+
+    // Even when `x <= limit` becomes provable under a branch/different prover with `x <= 5`,
+    // clean failure caching on truncated searches must not reject a direct fact.
+    assumptions.push(Proposition::LessOrEqual(scalar(1), scalar(3)));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover.prove(&unprovable).unwrap();
+    proof_admission::accept_certificate(&context, &unprovable, &assumptions, &[], &proof).unwrap();
+}
