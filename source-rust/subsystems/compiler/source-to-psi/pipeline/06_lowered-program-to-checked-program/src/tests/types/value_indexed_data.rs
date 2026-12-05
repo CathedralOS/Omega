@@ -623,7 +623,7 @@ machine main() -> i32 {
     assert_eq!(verdict(default_eq_pos), "accepted");
 
     let default_eq_neg = r#"
-data Value<T> [copy]
+public data Value<T> [copy]
     requires ((self in Value::Integer) && T == i32)
        || (self in Value::Boolean)
 {
