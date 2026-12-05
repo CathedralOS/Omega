@@ -1,4 +1,5 @@
 use super::*;
+use semantic_vocabulary::ValueId;
 
 impl Program<'_> {
     pub(in crate::read) fn clause_term(
