@@ -199,6 +199,53 @@ fn a_shared_specialization_keeps_each_callers_type_argument_regions() {
 }
 
 #[test]
+fn an_inferred_field_type_keeps_the_borrow_of_its_local_source() {
+    let typed = typed_source(
+        r"
+        data Number { n: u64; }
+        data View<'source> { value: @'source Number; }
+        data Boxed<'stored> { stored: View<'stored>; }
+        machine identity<T>(value: T) -> T { value }
+        machine read_local_field_view() -> u64 {
+            let local: Number = Number { n: 91 };
+            mutable holder: Boxed = Boxed { stored: View { value: @local } };
+            let observed: View = identity(holder.stored);
+            observed.value.n
+        }
+        machine escape_local_field_view<'external>() -> View<'external> {
+            let local: Number = Number { n: 91 };
+            mutable holder: Boxed = Boxed { stored: View { value: @local } };
+            identity(holder.stored)
+        }
+    ",
+    );
+    let prepared = PreparedBuildMachineProgram::prepare(&typed, None).unwrap();
+    let inspect = typed
+        .realized_machine_named("read_local_field_view")
+        .unwrap()
+        .symbol;
+    let value = prepared
+        .entry(inspect, inspect, &[])
+        .unwrap()
+        .invoke_recorded(target(&facts()), &mut SourceCompletionAccounting::default())
+        .unwrap();
+    assert_eq!(value, BuildTimeValue::Int(91));
+
+    let escape = typed
+        .realized_machine_named("escape_local_field_view")
+        .unwrap()
+        .symbol;
+    let error = prepared
+        .entry(escape, escape, &[])
+        .err()
+        .expect("a local borrow cannot escape");
+    assert!(
+        error.contains("Storage for `local` does not outlive the call"),
+        "{error}"
+    );
+}
+
+#[test]
 fn preparing_two_workers_keeps_the_selected_machine_in_each_return_type() {
     let source = r"
         use {omega}/language/core/activation.omg;
