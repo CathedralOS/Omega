@@ -168,6 +168,45 @@ fn contiguous_spans_coalesce_without_absorbing_neighboring_operations() {
 }
 
 #[test]
+fn an_empty_instruction_can_name_another_operation_inside_a_byte_range() {
+    let (mut fragment, source) = fixture();
+    let instructions = &mut fragment.blocks[0].instructions;
+    // The second operation has a zero-byte site between the first operation's
+    // two emitted spans, and a real instruction after them.
+    let mut marker = instructions[2].clone();
+    marker.instruction = SelectedInstructionId(4);
+    marker.offset = 2;
+    marker.bytes.clear();
+    instructions.insert(1, marker);
+    let rows = produce(&fragment, &source).unwrap();
+    validate(&fragment, &source, &rows).unwrap();
+    assert_eq!((rows[0].code_offset, rows[0].byte_count), (0, 5));
+    let anchor = rows
+        .iter()
+        .position(|row| {
+            row.site == SemanticCodeSite::Operation(OperationId::new(2).unwrap())
+                && row.byte_count == 0
+        })
+        .unwrap();
+    assert_eq!(rows[anchor].code_offset, 2);
+    let mut shifted = rows.clone();
+    shifted[anchor].code_offset += 1;
+    let mut widened = rows.clone();
+    widened[0].byte_count += 2;
+    for (changed, broken) in [(&shifted, anchor), (&widened, 0)] {
+        assert!(validate(&fragment, &source, changed).is_err());
+        assert!(!super::interval_is_exact(&fragment, &changed[broken]).unwrap());
+    }
+    assert!(
+        rows.iter()
+            .all(|row| super::interval_is_exact(&fragment, row).unwrap())
+    );
+    let mut missing = rows;
+    missing.remove(anchor);
+    assert!(validate(&fragment, &source, &missing).is_err());
+}
+
+#[test]
 fn omitted_operation_and_return_attribution_reject() {
     let (fragment, source) = fixture();
     let rows = produce(&fragment, &source).unwrap();
