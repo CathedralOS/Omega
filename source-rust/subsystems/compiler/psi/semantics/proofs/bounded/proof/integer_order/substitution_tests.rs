@@ -142,3 +142,35 @@ fn strict_substitution_preserves_existing_fixed_to_math_conclusion_projection() 
     proof.conclusion = lift_fixed_integer_relation(&proof.conclusion).unwrap();
     check_certificate(&context, &proof.conclusion, &[], &axioms, &proof).unwrap();
 }
+
+#[test]
+fn a_fixed_premise_supplies_the_width_of_literal_order_endpoints() {
+    // x <= 7 and x = 3 establish 3 <= 7 even when its literals carry no width.
+    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let fixed = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let x = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(integer));
+    let relation = Proposition::LessOrEqual(x.clone(), fixed(7));
+    let equality = Proposition::Equal(x, fixed(3));
+    let math = |n| semantic_vocabulary::IntegerMathTerm::literal(IntegerValue::Unsigned(n));
+    let check = |left, right| {
+        super::integer_order_rules::endpoint_substitution(
+            &relation,
+            &equality,
+            0,
+            &Proposition::IntegerMathLessOrEqual(math(left), math(right)),
+        )
+    };
+    assert!(check(3, 7).is_ok());
+    assert!(
+        check(259, 7).is_err(),
+        "259 cannot represent 3 in a u8 proof"
+    );
+    assert!(matches!(
+        check(4, 7),
+        Err(ProofError::IntegerOrderSubstitutionMismatch)
+    ));
+    assert!(matches!(
+        check(3, 8),
+        Err(ProofError::IntegerOrderUnchangedEndpointMismatch)
+    ));
+}
