@@ -14,6 +14,12 @@
 //! equality (`Model::valid(source.frame) == (result in Ok)` in
 //! `RepresentationDecoding`). The base requirement's view in the refining
 //! scope carries that clause, so the call that reads the view answers it.
+//!
+//! An `Identity` between such a binder's call and `Ok { value: frame }`
+//! constructs a payload sum whose payload is a type binder (`Frame`). The
+//! sum's kernel constructor takes the declared payload carrier, so a
+//! construction from the binder's own carrier stays an uninterpreted
+//! constructor and a caller can forward the identity as its callee requires.
 
 #[path = "../support/source_handoff.rs"]
 mod program;
@@ -82,6 +88,25 @@ machine agreement<'frame, Frame,
 machine main() { }
 "#;
 
+const FORWARDED_IDENTITY: &str = r#"
+use {omega}/language/core/conversion.omg;
+use {omega}/language/core/foundation.omg as proof;
+
+data Failure [copy] { case Bad; }
+trait Pure<Source, Destination, Error> = |conversion|::TryFrom<Source, Destination, Error> {
+    machine * reaches none;
+}
+machine needs<Frame, const E: Pure<u8, Frame, Failure>>(value: u8, frame: Frame) reaches none
+requires |proof|::Identity::<|conversion|::Result<Frame, Failure>>(E::try_from(value), |conversion|::Result::Ok { value: frame })
+{ }
+machine forwards<Frame, const E: Pure<u8, Frame, Failure>>(value: u8, frame: Frame) reaches none
+requires |proof|::Identity::<|conversion|::Result<Frame, Failure>>(E::try_from(value), |conversion|::Result::Ok { value: frame })
+{
+    needs::<Frame, E>(value, frame);
+}
+machine main() { }
+"#;
+
 fn program(source: &str) -> Program {
     Program::try_of(&[
         ("product/main.omg", source),
@@ -144,4 +169,9 @@ fn a_refinement_binder_is_forwarded_to_its_refined_trait() {
 #[test]
 fn a_refinement_member_clause_compares_boolean_results() {
     program(DECODED).judged(|_| ()).accepted();
+}
+
+#[test]
+fn an_identity_over_a_generic_payload_is_forwarded() {
+    program(FORWARDED_IDENTITY).judged(|_| ()).accepted();
 }
