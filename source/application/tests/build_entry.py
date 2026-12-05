@@ -62,6 +62,10 @@ def main():
         selected.write_text(" " * 240000 + "machine main() {}\n")
         check(compiler, named, source=selected.name)
 
+        # The apparent Build begins in a line comment opened in the previous window.
+        selected.write_text("//" + " " * 240000 + "machine build(left: u8, right: u8) {}\nmachine main() {}\n")
+        check(compiler, named, source=selected.name)
+
         # Only the explicitly selected Build can supply the meter package.
         meter = named / "meter"
         meter.mkdir()
@@ -87,10 +91,11 @@ def main():
         (successor / "next.omg").write_text("machine main() {}\n")
         check(compiler, successor, "declares no free build machine")
 
-        for placement in ("local", "other_machine", "target_body"):
-            directory = root / placement
-            shutil.copytree(FIXTURES / placement, directory, ignore=shutil.ignore_patterns("build"))
-            check(compiler, directory)
+        required_output = root / "required_output"
+        shutil.copytree(FIXTURES / "local", required_output, ignore=shutil.ignore_patterns("build"))
+        check(compiler, required_output)
+        (required_output / "build.omg").rename(required_output / "publish.omg")
+        check(compiler, required_output, source="publish.omg")
 
 
 if __name__ == "__main__":

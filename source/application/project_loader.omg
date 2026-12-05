@@ -84,6 +84,7 @@ public data ProjectPool {
     len: u64;
     total_source_bytes: u64;
     streaming_mode: bool;
+    stream_line_comment: bool;
     stream_indexed_files: u64;
     stream_indexed_decls: u64;
     ledger: |slab|::ExtentLedger;
@@ -179,6 +180,7 @@ public machine project_pool_init(pool: @mutable ProjectPool) terminates? {
     pool.len = META_CAP;
     pool.total_source_bytes = 0;
     pool.streaming_mode = false;
+    pool.stream_line_comment = false;
     pool.stream_indexed_files = 0;
     pool.stream_indexed_decls = 0;
     pool.ledger = |slab|::extent_ledger_init();
@@ -2316,6 +2318,7 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     blocks?
     reaches |fsauth|::FilesystemContentRead terminates? {
+        pool.stream_line_comment = false;
         let mutable win_len: u64 = 0;
         let mutable eof: bool = false;
         let rd_ok: bool = blocks? fill_win(pool, file, 0, @mutable win_len, @mutable eof);
@@ -2371,10 +2374,11 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead terminates? {
         let win_end: u64 = META_CAP + win_len;
-        let item_s: u64 = |index|::skip_ws_and_comments(@pool.buf[0 .. win_end], cur, win_end);
+        let trivia: |index|::StreamTrivia = |index|::skip_stream_ws_and_comments(@pool.buf[0 .. win_end], cur, win_end, pool.stream_line_comment);
+        pool.stream_line_comment = trivia.in_line_comment;
+        let item_s: u64 = trivia.next;
         transition {
             item_s >= win_end && eof -> finish_file(pool, scan, win_len, fid, has_items, ts, prog, sidx),
-            item_s >= win_end && cur > META_CAP -> blocks? refill_after_flush(pool, scan, file, cur, win_len, fid, has_items, ts, prog, sidx),
             item_s >= win_end -> blocks? refill_after_flush(pool, scan, file, win_end, win_len, fid, has_items, ts, prog, sidx),
             item_s >= META_CAP && item_s < win_end -> blocks? scan_next_item(pool, scan, file, item_s, win_len, eof, fid, has_items, ts, prog, sidx),
             _ -> false
@@ -5969,6 +5973,7 @@ reaches |fsauth|::FilesystemContentRead
     requires fidx < MAX_LOADED_FILES
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
+        pool.stream_line_comment = false;
         let mutable win_len: u64 = 0;
         let mutable eof: bool = false;
         let rd_ok: bool = blocks? fill_win_p2(pool, file, 0, @mutable win_len, @mutable eof);
@@ -6052,13 +6057,14 @@ reaches |fsauth|::FilesystemContentRead
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
         let win_end: u64 = META_CAP + win_len;
-        let item_s: u64 = |index|::skip_ws_and_comments(@pool.buf[0 .. win_end], cur, win_end);
+        let trivia: |index|::StreamTrivia = |index|::skip_stream_ws_and_comments(@pool.buf[0 .. win_end], cur, win_end, pool.stream_line_comment);
+        pool.stream_line_comment = trivia.in_line_comment;
+        let item_s: u64 = trivia.next;
         transition {
             item_s >= win_end && eof -> match has_items {
                 true -> blocks? run_batch_p234(pool, sidx, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
                 _ -> true
             },
-            item_s >= win_end && cur > META_CAP -> blocks? refill_p2(pool, sidx, fidx, pkg_id, fhash, file, cur, win_len, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             item_s >= win_end -> blocks? refill_p2(pool, sidx, fidx, pkg_id, fhash, file, win_end, win_len, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             item_s >= META_CAP && item_s < win_end -> blocks? scan_item_p2(pool, sidx, fidx, pkg_id, fhash, file, item_s, win_len, eof, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> false
