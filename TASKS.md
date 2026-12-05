@@ -113,9 +113,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 1 samples: "not supported yet: parameter erased parameter of a data type". Families: `erased_array_evidence` 1.
   - 1 samples: "not supported yet: type data with an erased field that is not a plain scalar while reading the record application … while reading the record applicati". Families: `erased_witness` 1.
 
-- **SAMPLE-SECTOR-PROPOSITIONS.** 6 failing samples. A session claimed this sector (propositions / dynamic selection) on 2026-12-04.
-  - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
-
 - **SAMPLE-SECTOR-UNCLAIMED-HEAD.** 261 failing samples. A session claimed this sector (unclaimed part 1: the larger half of the unclaimed groups, re-measured at `a6ad2d70`) on 2026-12-04. The split and gate report are in the project files under `samples-unclaimed/`. Groups whose family another sector already works (`named_const_callable_family`, `reference_recast_backing_footprint`, the `checked_asm_*` families) stay with that sector.
   - 1 sample: "root grant … must name a visible provider or allowed machine declaration". Families: `write_only_reference_store` 1.
   - 10 samples: "machine … has an uncovered Trap crash; publish a same-cause … route whose guard covers this site. (no proof found from the facts available here: the g…". Families: `build_target_provider` 9, `inferred_record_equation_call` 1.
