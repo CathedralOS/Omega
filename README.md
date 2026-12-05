@@ -28,6 +28,10 @@ Additionally, Omega can serve as a native language, interpreted language, or emb
 **Pre-Alpha.** The Rust compiler is under active development. The language
 design is ahead of its implementation; native support is not finished. ([Contributing](#development))
 
+<p align="center">
+  <a href="wiki/benchmarks/README.md#gh-dark-mode-only"><img alt="Omega Compiler and Runtime Benchmarks Dashboard" src="wiki/assets/readme/bench-dashboard-dark.svg" width="900"></a><a href="wiki/benchmarks/README.md#gh-light-mode-only"><img alt="Omega Compiler and Runtime Benchmarks Dashboard" src="wiki/assets/readme/bench-dashboard-light.svg" width="900"></a>
+</p>
+
 <a id="language-overview"></a>
 <p align="center">
   <img alt="Part I — Language Overview" src="wiki/assets/readme/part-overview-dark.svg#gh-dark-mode-only" width="900"><img alt="Part I — Language Overview" src="wiki/assets/readme/part-overview-light.svg#gh-light-mode-only" width="900">
