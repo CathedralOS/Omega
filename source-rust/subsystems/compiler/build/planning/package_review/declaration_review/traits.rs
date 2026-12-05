@@ -7,10 +7,10 @@ use super::super::telescope::SignatureScope;
 use diagnostics::Diagnostic;
 use review_evidence::record::{
     PackagePolicyConformanceShape, PackagePolicyTermination, PackagePolicyTraitRequirement,
-    PackagePolicyTraitShape, PackageReviewBorrowOrigin, PackageReviewEvidenceInterface,
-    PackageReviewEvidenceRequirement, PackageReviewParameterQualification,
-    PackageReviewReturnedBorrowOrigin, PackageReviewSemanticDependencyExposure,
-    PackageReviewSignatureParameter, PackageReviewTypeIdentity,
+    PackagePolicyTraitShape, PackageReviewEvidenceInterface, PackageReviewEvidenceRequirement,
+    PackageReviewParameterQualification, PackageReviewReturnedBorrowOrigin,
+    PackageReviewSemanticDependencyExposure, PackageReviewSignatureParameter,
+    PackageReviewTypeIdentity,
 };
 use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_state::trait_definition::AppliedTraitScope;
@@ -437,13 +437,9 @@ impl PolicySource<'_> {
             } else {
                 PackagePolicyTermination::NoGuarantee
             },
-            returned_borrow_origins: metadata
-                .returned_parameters
-                .iter()
-                .map(|index| PackageReviewReturnedBorrowOrigin {
-                    origin: PackageReviewBorrowOrigin::Parameter { index: *index },
-                })
-                .collect(),
+            returned_borrow_origins: PackageReviewReturnedBorrowOrigin::from_lifetimes(
+                &metadata.result_lifetimes,
+            ),
             parameter_qualification_preconditions: qualifications,
         })
     }

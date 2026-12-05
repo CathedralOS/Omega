@@ -796,7 +796,7 @@ data Interval<const Bound: u64> [copy]
     case Range(lo: u64, hi: u64);
 }
 machine clear_span(span: @mutable Interval<32>) -> u64 requires span in Interval::Range {
-    span = Interval::Empty;
+    $span = Interval::Empty;
     0
 }
 machine read_hi(span: @mutable Interval<32>) -> u64 requires span in Interval::Range {

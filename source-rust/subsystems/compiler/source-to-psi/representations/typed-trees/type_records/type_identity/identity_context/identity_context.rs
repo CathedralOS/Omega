@@ -144,7 +144,7 @@ pub(crate) struct TypeIdentityContext<'binders> {
 /// output, one unambiguous reference input supplies the relation", and
 /// with none the result lifetime is chosen by the caller. Stage 05's
 /// `Elision::Inputs` and `Elision::Result` read the same rule, counting
-/// the requirement's own lifetimes, declared and minted.
+/// the distinct regions actually carried by the input types.
 pub(crate) struct SignatureElision {
     /// The next schema ordinal a fresh lifetime takes.
     next: Cell<usize>,
@@ -154,10 +154,15 @@ pub(crate) struct SignatureElision {
 
 #[derive(Clone, Copy)]
 enum ElidedPosition {
-    Fresh,
-    FirstResult,
-    Only(usize),
-    Ambiguous,
+    Inputs(InputRegions),
+    Result(InputRegions),
+}
+
+#[derive(Clone, Copy)]
+enum InputRegions {
+    None,
+    One(SignatureRegion),
+    Several,
 }
 
 impl SignatureElision {
@@ -166,7 +171,7 @@ impl SignatureElision {
         Self {
             next: Cell::new(first),
             minted: Cell::new(0),
-            position: Cell::new(ElidedPosition::Fresh),
+            position: Cell::new(ElidedPosition::Inputs(InputRegions::None)),
         }
     }
 
@@ -174,35 +179,44 @@ impl SignatureElision {
         self.minted.get()
     }
 
-    /// Enter the result, whose elided lifetime is the requirement's one
-    /// lifetime at ordinal `only`, a fresh one when it has none, and
-    /// ambiguous when it has several.
-    pub(crate) fn enter_result(&self, declared: usize, only: usize) {
-        self.position.set(match declared + self.minted.get() {
-            0 => ElidedPosition::FirstResult,
-            1 => ElidedPosition::Only(only),
-            _ => ElidedPosition::Ambiguous,
-        });
+    fn observe_inputs(&self, regions: InputRegions) {
+        if let ElidedPosition::Inputs(inputs) = self.position.get() {
+            self.position
+                .set(ElidedPosition::Inputs(match (inputs, regions) {
+                    (InputRegions::None, regions) | (regions, InputRegions::None) => regions,
+                    (InputRegions::One(left), InputRegions::One(right)) if left == right => inputs,
+                    _ => InputRegions::Several,
+                }));
+        }
     }
 
-    /// The schema ordinal of one elided position, or `None` when it is
-    /// ambiguous and needs an explicit relation.
-    pub(crate) fn region(&self) -> Option<usize> {
-        match self.position.get() {
-            ElidedPosition::Fresh | ElidedPosition::FirstResult => {
-                let ordinal = self.next.get();
-                self.next.set(ordinal + 1);
-                self.minted.set(self.minted.get() + 1);
-                // With no inputs the first result occurrence introduces
-                // one caller-chosen lifetime; later occurrences reuse it.
-                if matches!(self.position.get(), ElidedPosition::FirstResult) {
-                    self.position.set(ElidedPosition::Only(ordinal));
-                }
-                Some(ordinal)
-            }
-            ElidedPosition::Only(ordinal) => Some(ordinal),
-            ElidedPosition::Ambiguous => None,
+    pub(crate) fn observe(&self, region: SignatureRegion) {
+        self.observe_inputs(InputRegions::One(region));
+    }
+
+    pub(crate) fn enter_result(&self) {
+        if let ElidedPosition::Inputs(regions) = self.position.get() {
+            self.position.set(ElidedPosition::Result(regions));
         }
+    }
+
+    pub(crate) fn region(&self, argument: Option<usize>) -> Option<SignatureRegion> {
+        match self.position.get() {
+            ElidedPosition::Result(InputRegions::One(region)) => return Some(region),
+            ElidedPosition::Result(InputRegions::Several) => return None,
+            ElidedPosition::Inputs(_) | ElidedPosition::Result(InputRegions::None) => {}
+        }
+        let ordinal = self.next.get();
+        self.next.set(ordinal + 1);
+        self.minted.set(self.minted.get() + 1);
+        let region = argument.map_or(SignatureRegion::Bound(ordinal), |binding| {
+            SignatureRegion::Argument { binding, ordinal }
+        });
+        if matches!(self.position.get(), ElidedPosition::Result(_)) {
+            self.position
+                .set(ElidedPosition::Result(InputRegions::One(region)));
+        }
+        Some(region)
     }
 }
 
@@ -473,6 +487,9 @@ impl TypeIdentityContext<'_> {
         program: &TypedTrees,
         region: SignatureRegion,
     ) -> String {
+        if let Some(elision) = self.signature_elision {
+            elision.observe(region);
+        }
         let region = self
             .signature_region_projection
             .map_or(region, |projection| projection(region));
@@ -525,13 +542,9 @@ impl TypeIdentityContext<'_> {
         )
     }
 
-    fn encode_elided_signature_region(&self, program: &TypedTrees, ordinal: usize) -> String {
-        let region = self
-            .signature_argument
-            .map_or(SignatureRegion::Bound(ordinal), |binding| {
-                SignatureRegion::Argument { binding, ordinal }
-            });
-        self.encode_signature_region(program, region)
+    fn elided_signature_region(&self, program: &TypedTrees) -> Option<String> {
+        let region = self.signature_elision?.region(self.signature_argument)?;
+        Some(self.encode_signature_region(program, region))
     }
 
     fn lifetime_slot(
@@ -730,12 +743,8 @@ fn generic_type_identity(
             (0..elided_signature_lifetime_count(program, symbol, context))
                 .map(|_| {
                     context
-                        .signature_elision
-                        .and_then(SignatureElision::region)
-                        .map_or_else(
-                            || substitution::rejected(context),
-                            |ordinal| context.encode_elided_signature_region(program, ordinal),
-                        )
+                        .elided_signature_region(program)
+                        .unwrap_or_else(|| substitution::rejected(context))
                 })
                 .collect::<Vec<_>>()
         } else {
@@ -1169,7 +1178,13 @@ pub(crate) fn normalize_type_identity(
             } else {
                 replacement_context
             };
-            break normalize_type_identity(program, *replacement, &replacement_context);
+            let identity = normalize_type_identity(program, *replacement, &replacement_context);
+            if let Some(enclosing) = context.signature_elision
+                && let ElidedPosition::Inputs(inputs) = argument_elision.position.get()
+            {
+                enclosing.observe_inputs(inputs);
+            }
+            break identity;
         }
         match program.type_reference_table.type_reference(type_reference) {
             TypeReferenceNode::Reference {
@@ -1192,10 +1207,9 @@ pub(crate) fn normalize_type_identity(
                     .map(|_| {
                         lifetime.as_ref().map_or_else(
                             || {
-                                if let Some(elision) = context.signature_elision {
-                                    if let Some(ordinal) = elision.region() {
-                                        return context
-                                            .encode_elided_signature_region(program, ordinal);
+                                if context.signature_elision.is_some() {
+                                    if let Some(region) = context.elided_signature_region(program) {
+                                        return region;
                                     }
                                 } else if let Some(region) = program
                                     .type_reference_table

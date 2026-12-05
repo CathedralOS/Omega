@@ -52,30 +52,19 @@ nominal, coefficient, tolerance, named-offset and fit bounds before calculation.
 Saturating arithmetic is declared explicitly; validated limits bound every
 intermediate far below i32 limits, so accepted calculations remain exact.
 
-From the repository root, using a compiler built from this exact base:
+From the repository root, run the conditional-fit example on Linux x86-64.
+Give each Psi run a fresh output directory.
 
 ```sh
+sample=samples/programs/scientific/dimensional_stack_audit
 export OMEGA_LIBRARY_ROOT="$PWD/source/library"
-OMEGA=/absolute/path/to/verified/omega
-SAMPLE=samples/cli/scientific/dimensional_stack_audit
-"$OMEGA" update --project "$SAMPLE" --target linux_x86_64
-# Read the pending review and accept only the required documented package plan.
-# Resume only if that acceptance was authorized; a denial is a blocker.
-"$OMEGA" --check --target linux_x86_64 "$SAMPLE/main.omg"
-"$OMEGA" run "$SAMPLE/main.omg" < "$SAMPLE/data/profile_3.stdin"
-"$OMEGA" update --project "$SAMPLE/controls/invalid_contract" --target linux_x86_64
-# Review its local plan independently if requested.
+omega --target linux_x86_64 --build-dir build/stack-native "$sample/build.omg"
+build/stack-native/omega-program < "$sample/data/profile_3.stdin"
+omega run --target linux_x86_64 --outputs build/stack-psi "$sample/build.omg" < "$sample/data/profile_3.stdin"
 ```
 
-`build.omg` binds main explicitly on Linux x86-64, macOS ARM64 and Windows
-x86-64. Other hosts have no declared entry binding. Generated products and
-validation logs stay in ignored `build/`; local package policy is not copied
-into the source delivery. The intended-invalid project is separate and complete:
-its literal -1 violates nonnegative_tolerance's `requires value >= 0`.
-Its expected diagnostic is pinned separately; unrelated rejection is not a pass.
-
-`ORACLE_FREEZE.md` records its immutable digest; validation refuses changed oracle
-inputs. Numerical absolute and relative tolerances are zero. The comparison checks
-termination and the exact stdout and stderr bytes from
-both engines. Its limitation is reported
-explicitly.
+The independent reference enumerates all 64 joint endpoints for each valid
+input. The stored intervals, classifications and contributor lists use exact
+integers. The control under `controls/invalid_contract` calls
+`nonnegative_tolerance(-1)` and must be refused at that precondition.
+[Oracle and input provenance](ORACLE_FREEZE.md)

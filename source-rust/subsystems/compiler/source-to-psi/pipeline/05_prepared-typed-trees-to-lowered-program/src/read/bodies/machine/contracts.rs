@@ -1,6 +1,51 @@
 use super::*;
 
+pub(in crate::read) type LoweredFormal = (ValueType, bool, Option<crate::body::Borrowed>);
+
 impl<'t> Program<'t> {
+    /// Read a clause callee's inputs and result in its own lifetime scope.
+    pub(in crate::read) fn clause_signature_types<'a>(
+        &mut self,
+        id: MachineId,
+        owner: SymbolHandle,
+        parameters: impl Iterator<Item = &'a StateParameter>,
+        return_type: crate::source_state::types::TypeReferenceHandle,
+    ) -> Checked<(Vec<LoweredFormal>, Option<ValueType>)> {
+        // A clause may read a signature already checked on its own. Reuse
+        // the same elided parameter ordinals on each reading of that owner.
+        let key = owner.arena_index() as usize;
+        let previous = self.elided_lifetimes.get_mut(&key).map(std::mem::take);
+        let saved_elision = std::mem::replace(
+            &mut self.elision,
+            crate::read::regions::Elision::Inputs(owner),
+        );
+        let saved_owner = std::mem::replace(&mut self.lifetime_owner, owner);
+        let signature = (|| {
+            let formals = parameters
+                .map(|parameter| self.formal(id, parameter))
+                .collect::<Checked<Vec<_>>>()?;
+            self.elision = self.result_elision(
+                owner,
+                formals.iter().map(|(value, _, borrowed)| {
+                    (
+                        *value,
+                        borrowed
+                            .as_ref()
+                            .map_or(crate::body::Regions::NONE, |borrowed| borrowed.regions),
+                    )
+                }),
+            );
+            let result = self.result_type(id, return_type)?;
+            Ok((formals, result))
+        })();
+        self.elision = saved_elision;
+        self.lifetime_owner = saved_owner;
+        if let Some(count) = self.elided_lifetimes.get_mut(&key) {
+            *count = (*count).max(previous.unwrap_or_default());
+        }
+        signature
+    }
+
     /// Reads the parameters, return type, and contract clauses of one callable.
     /// `owner` owns the reserved `result` symbol; `declared` controls what an
     /// omitted `crashes` clause means; `binders` are trailing rigid value
@@ -121,7 +166,13 @@ impl<'t> Program<'t> {
         // Resolve elided result lifetimes from input lifetimes (`regions::Elision::Result`).
         let inputs = self.elision;
         if let crate::read::regions::Elision::Inputs(owner) = inputs {
-            self.elision = crate::read::regions::Elision::Result(owner);
+            self.elision = self.result_elision(
+                owner,
+                slots
+                    .iter()
+                    .take(formals.len())
+                    .map(|slot| (slot.value_type, slot.borrowed_regions)),
+            );
         }
         let result = self.result_type(id, return_type);
         self.elision = inputs;
@@ -787,7 +838,7 @@ impl<'t> Program<'t> {
         &mut self,
         id: MachineId,
         formal: &StateParameter,
-    ) -> Checked<(ValueType, bool, Option<crate::body::Borrowed>)> {
+    ) -> Checked<LoweredFormal> {
         if !formal.symbol.is_valid() {
             return Err(refuse_at(
                 id,

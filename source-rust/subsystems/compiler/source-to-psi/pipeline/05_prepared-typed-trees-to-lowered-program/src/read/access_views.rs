@@ -92,7 +92,7 @@ pub(crate) struct ReadAccessAccessor {
 
 impl Program<'_> {
     /// Returns placed access view metadata when `record` is an `AccessView` record.
-    pub(super) fn access_view_for_carrier(
+    pub(crate) fn access_view_for_carrier(
         &self,
         record: StructuralTypeId,
     ) -> Option<&ReadAccessView> {
@@ -193,15 +193,21 @@ impl Program<'_> {
         false
     }
 
-    /// Returns `value_type`'s domains, including any domain absorbed into an `AccessView`.
+    /// Returns `value_type`'s domains, including any domain absorbed into an
+    /// `AccessView` (owned or borrowed by reference).
     pub(super) fn effective_qualification(&self, value_type: ValueType) -> Qualification {
         let mut qualification = value_type.qualification();
-        if let ValueType::Record(record, _, _) = value_type
-            && let Some(view) = self.access_view_for_carrier(record)
-            && !qualification.domains.contains(view.domain)
-            && let Some(updated) = qualification.domains.with(view.domain)
-        {
-            qualification.domains = updated;
+        if let ValueType::Record(record, _, _) = value_type {
+            let view_carrier = match self.records.get(record).map(|row| &row.shape) {
+                Some(StorageShape::Reference { referent, .. }) => *referent,
+                _ => record,
+            };
+            if let Some(view) = self.access_view_for_carrier(view_carrier)
+                && !qualification.domains.contains(view.domain)
+                && let Some(updated) = qualification.domains.with(view.domain)
+            {
+                qualification.domains = updated;
+            }
         }
         qualification
     }

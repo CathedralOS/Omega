@@ -242,7 +242,7 @@ machine arg_starts_with_dash(av: @CliArgv, idx: u64) -> bool terminates? {
 }
 
 machine parse_u64_span(buf: @[u8], s: u64, l: u64, out_val: @mutable u64) -> bool terminates? {
-    out_val = 0;
+    $out_val = 0;
     transition l > 0 && l <= 20 && buf.length <= 4096 && s <= buf.length && l <= buf.length - s {
         true -> walk(buf, s, l, 0, 0, out_val),
         _ -> false
@@ -251,7 +251,7 @@ machine parse_u64_span(buf: @[u8], s: u64, l: u64, out_val: @mutable u64) -> boo
     requires buf.length <= 4096, s <= buf.length, l <= buf.length - s terminates? {
         transition i < l {
             true -> step(buf, s, l, i, acc, out_val),
-            _ -> { out_val = acc; true }
+            _ -> { $out_val = acc; true }
         }
     }
     machine step(buf: @[u8], s: u64, l: u64, i: u64, acc: u64, out_val: @mutable u64) -> bool
@@ -998,7 +998,7 @@ public machine cli_verify_saved_psi(
     |pkey|::blake3_init(@mutable ctx);
     |pkey|::blake3_update_bytes(@mutable ctx, psi_bytes);
     let dig: |pkey|::Digest32 = |pkey|::blake3_final(@mutable ctx);
-    out_digest = dig;
+    $out_digest = dig;
     transition {
         p.has_max_psi_in && psi_bytes.length > p.max_psi_input_bytes -> EXIT_REJECT,
         p.has_trusted_artifact -> check_trust(dig, av, p.trusted_start as u64, p.trusted_len as u64),
@@ -1047,7 +1047,7 @@ machine tsv_append(dst: @mutable [u8], len: @mutable u64, s: @[u8]) terminates? 
     requires dst.length <= 4096, base <= dst.length, s.length <= dst.length - base terminates? {
         transition i < s.length {
             true -> step(dst, base, s, i, len),
-            _ -> { len = base + s.length; }
+            _ -> { $len = base + s.length; }
         }
     }
     machine step(dst: @mutable [u8], base: u64, s: @[u8], i: u64, len: @mutable u64)
@@ -1063,7 +1063,7 @@ machine tsv_append_digit(dst: @mutable [u8], len: @mutable u64, d: u64) terminat
         true -> {
             let b: u8 = (48 + (d % 10)) as u8;
             dst[base] = b;
-            len = base + 1;
+            $len = base + 1;
         },
         _ -> {}
     }

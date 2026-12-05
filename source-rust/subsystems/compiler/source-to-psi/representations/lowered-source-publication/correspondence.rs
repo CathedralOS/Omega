@@ -76,7 +76,7 @@ pub struct RequirementReviewMetadata {
     pub synchronous_invocations: Vec<RequirementInvocation>,
     /// None is open. A closed declaration owns all of its checked crash routes.
     pub published_crash_routes: Option<Vec<terminal_psi::CrashRouteBucket>>,
-    pub returned_parameters: Vec<u32>,
+    pub result_lifetimes: Vec<terminal_psi::DeclaredResultLifetime<terminal_psi::LifetimeMember>>,
     /// Root domain applications keyed by source parameter position.
     pub parameter_qualifications: Vec<(u32, terminal_check_tables::program::DomainInstance)>,
     /// Source parameter position, scalar carrier and selected core arithmetic policy.

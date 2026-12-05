@@ -251,6 +251,9 @@ fn incomplete_diagnostic(entry: &crate::UnprovedObligation) -> Diagnostic {
         UnprovedCause::BudgetExhausted | UnprovedCause::GoalStepsExhausted { .. } => {
             "proof search ran out of steps, so the checker could not judge it either way"
         }
+        UnprovedCause::IndexExpansionTermsExhausted { .. } => {
+            "the attempted expansion exceeds the summand allowance"
+        }
         _ => "the checker could not judge it either way",
     };
     diagnostic.message = format!("not supported yet: {}; {note}", diagnostic.message);
@@ -261,14 +264,8 @@ fn incomplete_diagnostic(entry: &crate::UnprovedObligation) -> Diagnostic {
     goal_form_provision(diagnostic, entry.cause, row)
 }
 
-/// A goal whose form the prover has no rule for, or whose search ran out of
-/// its step budget, leaves the request `Incomplete` at its resource code,
-/// naming the obligation: code 36, `coverage_proof_goal_forms`, or code 37,
-/// `proof_search_goal_steps`, with the limit that goal was given
-/// (`wiki/spec/build/compiler_request.md`, "Unproved goal form
-/// publication"). Every other cause keeps its diagnostic as it is. Without
-/// an obligation identity the provision cannot be named, so the diagnostic
-/// stays a refusal rather than an `Incomplete` with an invented coordinate.
+/// Name the missing proof rule or exhausted allowance at the actual lowered
+/// obligation. A refusal without a row cannot publish an internal-row coordinate.
 fn goal_form_provision(
     diagnostic: Diagnostic,
     cause: UnprovedCause,
@@ -286,6 +283,10 @@ fn goal_form_provision(
         UnprovedCause::GoalStepsExhausted { limit } => (
             CoverageForm::ProofGoalSteps,
             CoverageForm::ProofGoalSteps.exceeded_at(obligation.get(), u64::from(limit)),
+        ),
+        UnprovedCause::IndexExpansionTermsExhausted { limit, requested } => (
+            CoverageForm::ProofIndexExpansionTerms,
+            CoverageForm::ProofIndexExpansionTerms.requested_at(obligation.get(), limit, requested),
         ),
         _ => return diagnostic,
     };
@@ -451,6 +452,28 @@ mod tests {
             assert_eq!(diagnostic.exceeded_provision, Some(provision));
             assert!(diagnostic.message.contains("same-family record indices"));
         }
+    }
+
+    #[test]
+    fn an_index_expansion_reports_its_summands_at_the_unproved_row() {
+        let diagnostic = goal_form_provision(
+            Diagnostic::error("record indices could not be proved equal"),
+            UnprovedCause::IndexExpansionTermsExhausted {
+                limit: 1,
+                requested: 4,
+            },
+            semantic_vocabulary::ObligationId::new(7),
+        );
+        assert_eq!(
+            diagnostic.exceeded_provision,
+            Some(diagnostics::ExceededProvision {
+                resource: "proof_index_expansion_terms",
+                coordinate: 7,
+                limit: 1,
+                requested: 4,
+            })
+        );
+        assert!(diagnostic.message.contains("Incomplete code 38"));
     }
 
     /// A goal of a form the prover has rules for, left unproved, is a

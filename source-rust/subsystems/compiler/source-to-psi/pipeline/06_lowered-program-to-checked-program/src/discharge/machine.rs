@@ -852,10 +852,10 @@ fn check_prepared_machine(
                     Ok(Discharged::RetainedMembership)
                 } else {
                     Err(refusal(
-                        RefusalReason::Unestablished,
+                        RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
                         id,
                         concerns,
-                        "a case `let` pattern requires live facts that prove the subject holds that case",
+                        "the saved case test is not known to hold here",
                     ))
                 }
             }
