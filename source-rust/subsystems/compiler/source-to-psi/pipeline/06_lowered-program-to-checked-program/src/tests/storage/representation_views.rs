@@ -61,6 +61,47 @@ machine read_count(word: @mutable [u32; 1]) -> u32 {
 }
 
 #[test]
+fn an_exclusive_recast_can_return_plain_storage_while_its_target_is_still_unestablished() {
+    let source = |body: &str| {
+        format!(
+            r#"
+data Packet [copy] requires self.count >= 42u32 {{ count: u32; }}
+machine consume(p: @Packet) -> u32 {{ p.count }}
+machine write_back(word: @mutable [u32; 1], payload: u32) {{
+    let view: @mutable Packet = @mutable word as @mutable Packet;
+    {body}
+}}
+"#
+        )
+    };
+    assert_eq!(verdict(&source("view.count = payload;")), "accepted");
+    let judge = |body| crate::tests::entryless::judged(&source(body), false);
+    let escaped = judge("view.count = payload; let x: u32 = consume(view);");
+    assert!(
+        matches!(&escaped, RouteVerdict::Rejected { unestablished, .. }
+        if unestablished.iter().any(|failure| failure.detail.contains("unestablished recast target"))),
+        "{escaped:?}"
+    );
+
+    // Both a restoring write and a guarded use can establish the whole value.
+    // At a join, one established arrival is enough to require restoration.
+    for established in [
+        "view.count = 42u32;",
+        "let x: u32 = match view.count >= 42u32 { true -> consume(view), _ -> 0u32 };",
+    ] {
+        let broken = crate::tests::entryless::judged(
+            &source(&format!("{established} view.count = payload;")),
+            false,
+        );
+        assert!(
+            matches!(&broken, RouteVerdict::Rejected { unproved, .. }
+            if unproved.iter().any(|row| row.consumed.is_some() && matches!(row.kind, ObligationKind::DataDomain { .. }))),
+            "{broken:?}"
+        );
+    }
+}
+
+#[test]
 fn scalar_reference_recasts_keep_their_backing_and_presented_fields() {
     let source = r#"
 data Envelope [copy] { before: u64; bits: u64; after: u64; }

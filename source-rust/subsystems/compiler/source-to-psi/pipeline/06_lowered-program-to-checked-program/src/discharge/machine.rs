@@ -993,26 +993,7 @@ fn check_prepared_machine(
             .map(|(_, operation)| *operation)
             .collect();
     }
-    // A store inside an open mutation window on the same place updates contents
-    // without opening a second window (`dependent_values.md`). Zeroed storage keeps its own.
-    let mut opened: Vec<places::Window> = Vec::with_capacity(windows.len());
-    for window in windows {
-        let mut within = false;
-        for earlier in &opened {
-            if earlier.origin == places::WindowOrigin::Mutation
-                && earlier.owner == window.owner
-                && storage.open_before(references, tables, earlier, window.opened_by)?
-                && storage.open_after(references, tables, earlier, window.opened_by)?
-            {
-                within = true;
-                break;
-            }
-        }
-        if !within {
-            opened.push(window);
-        }
-    }
-    let windows = opened;
+    let windows = storage.independent_windows(references, tables, &windows)?;
     let (mut uses, case_goals) = storage.uses(
         references,
         tables,

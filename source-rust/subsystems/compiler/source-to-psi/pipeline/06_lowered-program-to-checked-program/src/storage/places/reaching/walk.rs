@@ -610,6 +610,21 @@ impl<'a> Storage<'a> {
                         continue;
                     }
                 }
+                // A whole typed use ends initial establishment, even when it
+                // only reads. A later write then owes restoration as a mutation.
+                if let Asked::Window {
+                    established_uses, ..
+                } = asked
+                {
+                    let end = established_uses.partition_point(|point| *point <= (block, up_to));
+                    if let Some(&(owner, position)) = established_uses[..end].last()
+                        && owner == block
+                        && last.is_none_or(|(_, row)| row.position <= position)
+                    {
+                        budget.add_supply(destination, Supply::Direct(Reached::Closed));
+                        continue;
+                    }
+                }
                 if let Some((index, _)) = last {
                     let supply = self
                         .supplied(references, tables, index, asked, resolved, budget, concerns)?;

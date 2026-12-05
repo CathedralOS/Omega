@@ -870,6 +870,7 @@ impl<'a> Storage<'a> {
             | Reached::BytePredicate(_)
             | Reached::Unestablished
             | Reached::Cycle
+            | Reached::PossiblyOpen
             | Reached::Open
             | Reached::Closed => None,
         })

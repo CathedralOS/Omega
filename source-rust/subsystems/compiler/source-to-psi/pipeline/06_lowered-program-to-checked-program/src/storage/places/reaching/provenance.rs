@@ -273,6 +273,7 @@ impl<'a> Storage<'a> {
                 backing: &row.backing,
                 by: row.operation,
                 restored: &[],
+                established_uses: &[],
             },
             (use_block, use_up_to),
             &mut sub,
