@@ -39,8 +39,7 @@ pub(super) fn verdict(fixture: &str) -> String {
     }
 }
 
-/// The record's erased field is declared and supplied but has no storage,
-/// so a machine reading its relevant field is judged like any other.
+/// A direct loan and a named reference supply the same checked prestate.
 #[test]
 fn erased_shared_reference_names_the_scalar_at_the_call() {
     let source = "
@@ -61,6 +60,69 @@ fn erased_shared_reference_names_the_scalar_at_the_call() {
     assert!(rejected.contains("erased"), "{rejected}");
 }
 
+/// A record proof keeps fields of the same carrier distinct. Passing a
+/// record and a scalar by erased reference adds no executable call lanes.
+#[test]
+fn erased_shared_reference_fields_keep_their_identity_and_have_no_executable_lanes() {
+    let source = "
+        data Pair { left: i32; right: i32; }
+        machine keep(runtime: i32, proof [erased]: @Pair, tag [erased]: @i32) -> i32
+        requires proof.left == 3
+        requires proof.right == 7
+        requires $tag == 9 { runtime }
+        machine build_entry() {
+            let pair: Pair = Pair { left: 3, right: 7 };
+            let tag: i32 = 9;
+            _ = keep(41, @pair, @tag);
+        }";
+    let verdict = judge_build(source).unwrap();
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("{verdict:?}");
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let module = publication.artifact.view().module();
+    let keep = module
+        .machines
+        .iter()
+        .find(|machine| machine.erased_scalar_formals.len() == 3)
+        .unwrap();
+    assert_eq!(keep.parameters.len(), 1);
+    assert_eq!(keep.parameter_order.len(), 1);
+    assert!(keep.structural_parameters.is_empty());
+    assert!(keep.operations().next().is_none());
+    assert!(keep.blocks.iter().all(|block| matches!(&block.terminator,
+        terminal_psi::Terminator::Return { cleanup_actions, .. } if cleanup_actions.is_empty())));
+    let calls = module
+        .machines
+        .iter()
+        .flat_map(|machine| machine.operations())
+        .filter_map(|op| match &op.kind {
+            terminal_psi::OperationKind::Call {
+                callee,
+                arguments,
+                erased_arguments,
+                ..
+            } if *callee == keep.id => Some((arguments.len(), erased_arguments.len())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(calls, vec![(1, 3)]);
+
+    for (from, to) in [
+        ("left: 3,", "left: 8,"),
+        ("right: 7 }", "right: 8 }"),
+        ("tag: i32 = 9", "tag: i32 = 8"),
+    ] {
+        let rejected = self::verdict(&source.replace(from, to));
+        assert!(rejected.starts_with("unproved:"), "{from}: {rejected}");
+    }
+    let runtime = source.replace("{ runtime }", "{ proof.right }");
+    let rejected = self::verdict(&runtime);
+    assert!(rejected.contains("runtime use of an erased"), "{rejected}");
+}
+
+/// The record's erased field is declared and supplied but has no storage,
+/// so a machine reading its relevant field is judged like any other.
 #[test]
 fn data_with_an_erased_field_is_stored_without_it() {
     assert_eq!(verdict(PASS), "accepted");

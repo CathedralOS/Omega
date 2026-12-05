@@ -888,7 +888,9 @@ impl<'t> Program<'t> {
         } else if let Some(scalar) = value_type.scalar() {
             vec![(None, scalar)]
         } else if let ValueType::Record(record, ..) = value_type
-            && let crate::StorageShape::Record(fields) = &self.data_type(id, record)?.shape
+            && let declared = self.data_type(id, record)?
+            && declared.erased.is_empty()
+            && let crate::StorageShape::Record(fields) = &declared.shape
             && !fields.is_empty()
         {
             fields

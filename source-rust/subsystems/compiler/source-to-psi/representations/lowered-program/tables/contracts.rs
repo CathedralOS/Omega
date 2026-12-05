@@ -260,10 +260,7 @@ impl StaticSignature {
     pub fn formal_values(&self) -> Vec<Option<ValueId>> {
         formal_value_columns(
             self.parameters.iter().enumerate().map(|(position, value)| {
-                let borrowed = self
-                    .borrowed
-                    .iter()
-                    .find(|formal| formal.position == position);
+                let borrowed = self.borrowed(position);
                 (
                     value.is_value(),
                     self.is_erased(position),

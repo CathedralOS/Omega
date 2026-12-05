@@ -177,8 +177,12 @@ impl<'a> AtCall<'_, 'a> {
     pub(crate) fn freeze_erased_terms(
         &mut self,
         terms: &mut [(ValueId, ScalarTerm)],
+        needed: impl Fn(ValueId) -> bool,
     ) -> Result<(), crate::Unbound> {
-        for (_, term) in terms {
+        for (formal, term) in terms {
+            if !needed(*formal) {
+                continue;
+            }
             let (root, path) = match &*term {
                 ScalarTerm::IntegerField { root, path, .. }
                 | ScalarTerm::BooleanField { root, path, .. }

@@ -286,7 +286,8 @@ fn call_site<'a>(
         (invocation, row, &call),
         id,
         concerns,
-        |bindings| crate::substitute(&guard, bindings),
+        &guard,
+        |clause, bindings| crate::substitute(clause, bindings),
     )
     .map(Guard::Route)
 }

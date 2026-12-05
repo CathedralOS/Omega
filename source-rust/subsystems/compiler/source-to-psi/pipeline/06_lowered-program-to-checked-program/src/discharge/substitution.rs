@@ -551,6 +551,10 @@ pub(crate) fn erased_actuals(
         .iter()
         .zip(supplied)
         .map(|(formal, term)| match term {
+            term if term.scalar_type() != formal.scalar_type => Err(refuse(
+                RefusalReason::ForeignIdentity,
+                "erased actual type differs from its formal",
+            )),
             ScalarTerm::BooleanField {
                 version: semantic_vocabulary::ContentPlaceVersion::Current,
                 ..
@@ -816,7 +820,8 @@ pub(crate) fn at_call_actuals<'a>(
     ),
     id: MachineId,
     concerns: Construct,
-    state: impl FnOnce(&mut dyn Bindings<Error = Unbound>) -> Result<Proposition, Unbound>,
+    clause: &Proposition,
+    state: impl FnOnce(&Proposition, &mut dyn Bindings<Error = Unbound>) -> Result<Proposition, Unbound>,
 ) -> Checked<Proposition> {
     let mut erased = erased_actuals(&call.contract, call.inputs, id, invocation)?;
     let formals = call.structural_inputs();
@@ -834,20 +839,28 @@ pub(crate) fn at_call_actuals<'a>(
                 action_ordinal,
                 concerns,
             )?;
-            state(&mut ErasedTerms {
-                terms: &erased,
-                runtime: &mut runtime,
-            })
+            state(
+                clause,
+                &mut ErasedTerms {
+                    terms: &erased,
+                    runtime: &mut runtime,
+                },
+            )
         }
         site => {
             let mut runtime =
                 storage.at_call(references, tables, &row.actuals, formals, site, concerns)?;
-            runtime.freeze_erased_terms(&mut erased).and_then(|()| {
-                state(&mut ErasedTerms {
-                    terms: &erased,
-                    runtime: &mut runtime,
+            runtime
+                .freeze_erased_terms(&mut erased, |id| clause.any_value_id(|found| found == id))
+                .and_then(|()| {
+                    state(
+                        clause,
+                        &mut ErasedTerms {
+                            terms: &erased,
+                            runtime: &mut runtime,
+                        },
+                    )
                 })
-            })
         }
     }
     .map_err(|unbound| unbound.refusal(id, concerns))
