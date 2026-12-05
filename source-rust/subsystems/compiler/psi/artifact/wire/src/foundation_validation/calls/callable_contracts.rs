@@ -310,24 +310,26 @@ fn validate_contract_formals(
             .chain(result_place.map(|(place, _)| (place, StructuralPlaceKind::Result))),
     )
     .map_err(CodecError::MalformedProposition)?;
-    for proposition in contract
+    for (proposition, normal_return) in contract
         .ensures
         .iter()
-        .map(|clause| &clause.proposition)
+        .map(|clause| (&clause.proposition, true))
         .chain(
             contract
                 .outcome_specific_ensures
                 .iter()
-                .map(|clause| &clause.proposition),
+                .map(|clause| (&clause.proposition, false)),
         )
     {
         ensures
             .validate(proposition)
             .map_err(CodecError::MalformedProposition)?;
-        scalar_observations::validate(
+        scalar_observations::validate_with_returned_stores(
             analyses,
             owner,
             proposition,
+            (normal_return && owner.is_some() && contract.selected_application.is_none())
+                .then_some(contract),
             &|place| {
                 input_root(place).or_else(|| {
                     result_place
