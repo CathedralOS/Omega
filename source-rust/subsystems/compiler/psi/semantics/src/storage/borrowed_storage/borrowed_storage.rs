@@ -598,6 +598,23 @@ pub fn precise_call_write_regions(
     Ok(Some(regions))
 }
 
+/// An inline read through a fixed-array reference to a captured window.
+pub struct CapturedArrayWindow {
+    path: Vec<StructuralPathSegment>,
+    depth: usize,
+    pub array: semantic_vocabulary::StructuralTypeId,
+}
+
+impl CapturedArrayWindow {
+    pub fn backing(&self) -> &[StructuralPathSegment] {
+        &self.path[..self.depth]
+    }
+
+    pub fn selection(&self) -> &[StructuralPathSegment] {
+        &self.path[self.depth + 1..]
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Projection {
     address: Option<Vec<AddressStep>>,
@@ -682,6 +699,31 @@ fn fixed_byte_array_length(
 }
 
 impl Projection {
+    /// The fixed array presents the view's payload at the same address. Keep
+    /// the original descriptor path when recording the type used for reads.
+    pub(crate) fn fixed_array_presentation(array: semantic_vocabulary::StructuralTypeId) -> Self {
+        let mut projection = Self::new(&[]);
+        projection.address = Some(vec![AddressStep::Path(
+            vec![StructuralPathSegment::RepresentationView {
+                structural_type: array,
+                stored_scalar: None,
+            }],
+            None,
+        )]);
+        projection
+    }
+
+    pub(crate) fn only_presents_array(&self) -> bool {
+        self.path.is_empty()
+            && self.exact
+            && !self.upgraded_mutability
+            && !self.native_enclosing_storage
+            && !self.within_region_enclosing_storage
+            && !self.resident_extent_view
+            && matches!(self.address.as_deref(), Some([AddressStep::Path(path, None)])
+                if matches!(path.as_slice(), [StructuralPathSegment::RepresentationView { stored_scalar: None, .. }]))
+    }
+
     pub fn new(path: &[StructuralPathSegment]) -> Self {
         let length = path
             .iter()
@@ -893,6 +935,60 @@ impl Projection {
             }
         }
         Some((path, window_depth?))
+    }
+
+    /// Recover the declared array on each side of a view-to-array conversion.
+    /// Only inline selections can use the backing array's initialization.
+    pub fn captured_array_window<'a>(
+        &self,
+        types: impl Iterator<Item = &'a terminal_psi::StructuralTypeDeclaration> + Clone,
+        root: semantic_vocabulary::StructuralTypeId,
+        position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<CapturedArrayWindow> {
+        use terminal_psi::{ArrayExtent, StructuralTypeShape};
+
+        self.window?;
+        self.captured_at?;
+        if self.indirect
+            || self.native_enclosing_storage
+            || self.within_region_enclosing_storage
+            || self.resident_extent_view
+        {
+            return None;
+        }
+        self.validate_captured_storage_address(position_exists)
+            .ok()?;
+        let (path, depth) = self.captured_window_carrier_path()?;
+        let (backing, presented) = path.split_at(depth);
+        let (
+            StructuralPathSegment::RepresentationView {
+                structural_type,
+                stored_scalar: None,
+            },
+            selection,
+        ) = presented.split_first()?
+        else {
+            return None;
+        };
+        let source = crate::runtime_structural_path_tip(types.clone(), root, backing)?;
+        let StructuralTypeShape::FixedArray {
+            element,
+            length: ArrayExtent::Literal(length),
+        } = crate::structural_shape(types.clone(), *structural_type)?
+        else {
+            return None;
+        };
+        if source.shape.fixed_range_element(0, *length)? != *element
+            || !crate::projection_stays_in_inline_storage(types.clone(), root, backing)
+            || !crate::projection_stays_in_inline_storage(types, *structural_type, selection)
+        {
+            return None;
+        }
+        Some(CapturedArrayWindow {
+            array: *structural_type,
+            path,
+            depth,
+        })
     }
 
     /// Validate the complete retained address without erasing dynamic

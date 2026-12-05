@@ -207,3 +207,35 @@ public machine main() {
     let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
     assert!(!output.status.success(), "{report}");
 }
+
+const CAPTURED_WINDOW: &str =
+    include_str!("../../../fixtures/ownership/run/captured_array_window/main.omg");
+
+#[test]
+fn fixed_array_reads_start_at_the_captured_offset_in_an_inline_field() {
+    observations::assert_silent_return(
+        || stage("inline-array-window", CAPTURED_WINDOW),
+        &["build.omg"],
+    );
+}
+
+#[test]
+fn a_captured_array_window_requires_its_extent_and_keeps_its_loan() {
+    for (name, source, expected) in [
+        (
+            "short-inline-window",
+            CAPTURED_WINDOW.replace("off + 2]", "off + 1]"),
+            "cannot prove operation safety",
+        ),
+        (
+            "conflicting-inline-write",
+            CAPTURED_WINDOW.replace("    bytes[1]", "    main.buf[off] = 77;\n    bytes[1]"),
+            "storage is changed while a conflicting reference remains live",
+        ),
+    ] {
+        let scratch = stage(name, &source);
+        let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+        assert!(!output.status.success(), "{name}: {report}");
+        assert!(report.contains(expected), "{name}: {report}");
+    }
+}

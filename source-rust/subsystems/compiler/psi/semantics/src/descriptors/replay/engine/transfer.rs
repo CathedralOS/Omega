@@ -101,6 +101,47 @@ impl<'a> Replay<'a> {
         if *projection == Projection::new(&[]) {
             return value;
         }
+        // Presenting a view as an array leaves its slot, access and loan
+        // unchanged. Only a captured window needs the type at its start.
+        if projection.only_presents_array() {
+            let present = |origin: &mut DescriptorCallOrigin| {
+                if let DescriptorCallOrigin::Argument {
+                    projection: address,
+                    ..
+                } = origin
+                    && address.window.is_some()
+                {
+                    *address = address.then(projection);
+                }
+            };
+            return Some(
+                value?
+                    .into_iter()
+                    .map(|mut origin| {
+                        match &mut origin {
+                            Origin::Backing(source)
+                            | Origin::CapturedStorage(
+                                StorageResolution::Projected(source)
+                                | StorageResolution::OpaqueProjection(source, _),
+                            ) => present(source),
+                            Origin::CapturedStorage(
+                                StorageResolution::Alternatives(sources)
+                                | StorageResolution::OpaqueAlternatives(sources, _),
+                            ) => {
+                                for source in sources {
+                                    present(source);
+                                }
+                            }
+                            Origin::IncomingContents(_, address) if address.window.is_some() => {
+                                *address = address.then(projection);
+                            }
+                            _ => {}
+                        }
+                        origin
+                    })
+                    .collect(),
+            );
+        }
         value?
             .into_iter()
             .map(|origin| match origin {

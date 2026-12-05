@@ -200,7 +200,9 @@ impl Backing {
     /// The incoming places whose payload every captured region of this
     /// backing selects directly, when there is at least one region and each
     /// is such a selection.
-    pub(in crate::storage::places) fn captured_argument_sources(&self) -> Option<Vec<PlaceId>> {
+    pub(in crate::storage::places) fn captured_arguments(
+        &self,
+    ) -> Option<Vec<(PlaceId, &terminal_semantics::borrowed_storage::Projection)>> {
         if self.regions.is_empty() {
             return None;
         }
@@ -210,7 +212,7 @@ impl Backing {
                 Some(DescriptorCallOrigin::Argument { source, projection })
                     if !projection.indirect =>
                 {
-                    Some(*source)
+                    Some((*source, projection))
                 }
                 _ => None,
             })
