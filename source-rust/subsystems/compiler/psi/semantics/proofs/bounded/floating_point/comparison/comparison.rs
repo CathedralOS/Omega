@@ -84,19 +84,30 @@ pub(crate) fn check_chain<'a>(
     if !equality_only(&first) {
         return Err(invalid("an equality chain cites an order premise"));
     }
-    let mut last = step_from(goal.left, &first)
-        .ok_or_else(|| invalid("first premise changes the format or subject"))?;
+    // Equality has canonical endpoint order. The submitted chain can run
+    // from either endpoint, even when its first edge touches both of them.
+    let mut forward = step_from(goal.left, &first);
+    let mut reverse = goal
+        .symmetric
+        .then(|| step_from(goal.right, &first))
+        .flatten();
+    if forward.is_none() && reverse.is_none() {
+        return Err(invalid("first premise changes the format or subject"));
+    }
     let mut strict = first.strict;
     for premise in premises {
         let next = order(premise).ok_or_else(|| invalid("premise is not positive IEEE order"))?;
         if !equality_only(&next) {
             return Err(invalid("an equality chain cites an order premise"));
         }
-        last = step_from(last, &next)
-            .ok_or_else(|| invalid("middle subject or format does not rejoin"))?;
+        forward = forward.and_then(|from| step_from(from, &next));
+        reverse = reverse.and_then(|from| step_from(from, &next));
+        if forward.is_none() && reverse.is_none() {
+            return Err(invalid("middle subject or format does not rejoin"));
+        }
         strict |= next.strict;
     }
-    if last != goal.right {
+    if forward != Some(goal.right) && reverse != Some(goal.left) {
         return Err(invalid("last premise changes the result subject"));
     }
     if goal.strict && !strict {

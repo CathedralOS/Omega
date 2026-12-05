@@ -211,6 +211,23 @@ fn ordered_certificates_keep_actual_premises_and_reject_changed_subjects() {
     let context =
         PropositionContext::from_value_types((1..=4).map(|id| (ValueId::new(id).unwrap(), scalar)))
             .unwrap();
+    let eq = |left, right| {
+        relation(
+            IeeeFloatComparisonKind::Equal,
+            IeeeFloatFormat::Binary64,
+            left,
+            right,
+        )
+    };
+    let goal = eq(a.clone(), c.clone());
+    let reverse = [eq(c.clone(), middle.clone()), eq(middle.clone(), a.clone())];
+    let proof = certificate(goal.clone(), &reverse);
+    let accepted = accept_certificate(&context, &goal, &reverse, &[], &proof).unwrap();
+    assert_eq!(accepted.assumptions.len(), 2);
+    let disconnected = [reverse[0].clone(), eq(other.clone(), a.clone())];
+    let proof = certificate(goal.clone(), &disconnected);
+    assert!(accept_certificate(&context, &goal, &disconnected, &[], &proof).is_err());
+
     let le = |left, right| {
         relation(
             IeeeFloatComparisonKind::LessOrEqual,
