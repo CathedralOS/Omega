@@ -1198,6 +1198,39 @@ fn a_later_named_result_can_bound_the_same_expression_more_tightly() {
 }
 
 #[test]
+fn an_unfolded_expression_keeps_its_known_range() {
+    let integer = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let input = values.push(ValueRow {
+        scalar_type,
+        origin: ValueOrigin::MachineParameter { position: 0 },
+        rigid: None,
+    });
+    let context = PropositionContext::from_value_types([(input, scalar_type)]).unwrap();
+    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
+    let tens = ScalarTerm::saturating_integer_divide(
+        integer,
+        ScalarTerm::value(input, scalar_type),
+        literal(10),
+    )
+    .unwrap();
+    let digit = ScalarTerm::saturating_integer_add(integer, tens, literal(48)).unwrap();
+    let lower = |n| Proposition::LessOrEqual(literal(n), digit.clone());
+    let upper = |n| Proposition::LessOrEqual(digit.clone(), literal(n));
+    let assumptions = [lower(48), upper(57)];
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    for goal in [lower(47), upper(58)] {
+        let proof = prover.prove(&goal).unwrap();
+        proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+    }
+    for goal in [lower(49), upper(56)] {
+        assert!(prover.prove(&goal).is_err());
+    }
+}
+
+#[test]
 fn wrapping_product_bounds_stop_at_the_first_overflowing_input() {
     let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);
