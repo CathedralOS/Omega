@@ -9,6 +9,11 @@
 //! A generic machine can then forward a binder bounded by such a refinement
 //! to a callee whose binder is bounded by the refined trait, as the
 //! `representation_agreement` sample's `standard_agreement` does.
+//!
+//! A refinement member's own clause compares Boolean results with the builtin
+//! equality (`Model::valid(source.frame) == (result in Ok)` in
+//! `RepresentationDecoding`). The base requirement's view in the refining
+//! scope carries that clause, so the call that reads the view answers it.
 
 #[path = "../support/source_handoff.rs"]
 mod program;
@@ -45,6 +50,34 @@ machine agreement<'value, Frame,
     (value: @'value Pair) -> bool
 {
     use_encode::<Frame, Encode>(value)
+}
+machine main() { }
+"#;
+
+const DECODED: &str = r#"
+use {omega}/language/core/conversion.omg;
+use {omega}/language/core/representation.omg;
+
+data Pair [copy] { first: u8; last: u8; }
+data NoResources [copy] { }
+data Failure [copy] { case InvalidTag; }
+
+machine use_decode<'frame, Frame,
+    const Decode: |conversion|::TryFrom<|representation|::RepresentationDecodeRequest<'frame, Frame, NoResources>, |representation|::RepresentationRequest<Pair, NoResources>, Failure>>
+    (frame: @'frame Frame) -> bool
+{
+    let decoded: |conversion|::Result<|representation|::RepresentationRequest<Pair, NoResources>, Failure> = Decode::try_from(|representation|::RepresentationDecodeRequest { frame: frame, resources: NoResources { } });
+    transition decoded {
+        |conversion|::Result::Ok { value as v } -> true,
+        |conversion|::Result::Err { error as e } -> false
+    }
+}
+machine agreement<'frame, Frame,
+    const Model: |representation|::RepresentationModel<Pair, Frame>,
+    const Decode: |representation|::RepresentationDecoding<'frame, Pair, NoResources, Frame, Failure, Model>>
+    (frame: @'frame Frame) -> bool
+{
+    use_decode::<Frame, Decode>(frame)
 }
 machine main() { }
 "#;
@@ -106,4 +139,9 @@ fn a_field_of_an_applied_payload_selects_through_the_application() {
 #[test]
 fn a_refinement_binder_is_forwarded_to_its_refined_trait() {
     program(FORWARDED).judged(|_| ()).accepted();
+}
+
+#[test]
+fn a_refinement_member_clause_compares_boolean_results() {
+    program(DECODED).judged(|_| ()).accepted();
 }
