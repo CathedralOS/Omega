@@ -2310,7 +2310,8 @@ public machine emit_macho64_arm64_linked(
         let txt_ok: bool = hdr_ok && write_text_and_stubs(spec, code, code_len, main_off, uc_off, img, b);
         let got_ok: bool = txt_ok && write_got_binds(spec, img, b, 0);
         // 4. Write LC_CODE_SIGNATURE (SHA-256 over all 14 4-KiB pages with zero-page fast path):
-        let sig_ok: bool = got_ok && write_dyn_codesig(spec, uc_off + code_len, exp_off + exp_sz, img, b);
+        let exp_end: u64 = match exp_sz <= 4096 { true -> exp_off + exp_sz, _ -> exp_off };
+        let sig_ok: bool = got_ok && write_dyn_codesig(spec, uc_off + code_len, exp_end, img, b);
         transition sig_ok {
             true -> finish_m(base_vm, hcur.nc, hcur.szc, uc_off, fix_sz, exp_off, exp_sz, total, img),
             _ -> fail_m(img)
@@ -2329,7 +2330,8 @@ public machine emit_macho64_arm64_linked(
         }
     }
 
-    machine write_chained_fixups(spec: @MachOLinkSpec, img: @mutable |slab|::ImageView, b: @mutable [u8], base: u64) -> u64 terminates? {
+    machine write_chained_fixups(spec: @MachOLinkSpec, img: @mutable |slab|::ImageView, b: @mutable [u8], base: u64) -> u64
+    requires base <= 65536 terminates? {
         // Header (28B -> pad to 32B): starts_offset = 32
         // Starts-in-image (20B): seg_count = 4 (__PAGEZERO/__TEXT/__DATA_CONST/__LINKEDIT) or 3 (dylib)
         //   seg_info_offset[dc_idx] = 24 -> starts_in_segment (24B) at base + 56
@@ -2556,7 +2558,8 @@ public machine emit_macho64_arm64_linked(
             && |slab|::img_view_put_u32_le(img, b, 24, flags)
             && |slab|::img_view_put_u32_le(img, b, 28, 0)
     }
-    machine emit_seg64(img: @mutable |slab|::ImageView, b: @mutable [u8], hc: @mutable MachOCursor, csz: u64, name: @[u8], vm: u64, vmsz: u64, foff: u64, fsz: u64, maxp: u32, initp: u32, nsects: u32) -> bool terminates? {
+    machine emit_seg64(img: @mutable |slab|::ImageView, b: @mutable [u8], hc: @mutable MachOCursor, csz: u64, name: @[u8], vm: u64, vmsz: u64, foff: u64, fsz: u64, maxp: u32, initp: u32, nsects: u32) -> bool
+    requires csz <= 512 terminates? {
         let p: u64 = hc.pos;
         let ok: bool = p <= 16000
             && |slab|::img_view_put_u32_le(img, b, p, 25)

@@ -1454,8 +1454,13 @@ public machine run_psi_opt_pipeline_with_mask(
             true -> { opt_pass_proof_elision(ir, cs, st); st.passes_run = st.passes_run | OPT_PROOF_ELISION; },
             _ -> {}
         };
-        // Mandatory post-optimization Pass 3 recheck:
-        let rc: u8 = recheck_opt_ir(prog, ir, cs);
+        // Post-optimization Pass 3 recheck (skip when all passes made zero IR mutations:
+        // `check_unopt` already proved the identical IR and populated `cs` and `prog`):
+        let any_mut: bool = (st.cfg_cleaned | st.sccp_folded | st.copies_propagated | st.gvn_eliminated | st.dead_eliminated | st.proofs_elided) != 0;
+        let rc: u8 = match any_mut {
+            true -> recheck_opt_ir(prog, ir, cs),
+            _ -> |chk|::CHK_OK
+        };
         st.ok = rc == |chk|::CHK_OK;
         st.err_code = rc;
         PsiOptStats {

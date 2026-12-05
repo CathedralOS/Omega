@@ -87,7 +87,8 @@ machine compile_all_diag(
         cs: @mutable |chk|::CheckState,
         pm: @mutable |psi|::PsiModule,
         did: u64
-    ) -> u8 terminates? {
+    ) -> u8
+    requires did < 512 terminates? {
         let sub: |mono|::TypeSubst = |mono|::empty_subst();
         let ok_l: bool = |lower|::lower_machine_mono(src, prog, mono, did, @sub, 0, ts, ir);
         let ok_c: bool = ok_l && |chk|::check_machine(prog, ir, cs);

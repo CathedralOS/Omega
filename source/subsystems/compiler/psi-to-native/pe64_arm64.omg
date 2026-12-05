@@ -414,17 +414,20 @@ public machine emit_pe64_arm64_linked(
             _ -> write_a64_exit_entry(lay, f, bl_delta, img, b)
         }
     }
-    machine write_a64_dll_entry(f: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
+    machine write_a64_dll_entry(f: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
+    requires f <= 4294967295 terminates? {
         |slab|::img_view_put_u32_le(img, b, f,     |a64|::enc_movz(|a64|::REG_X0, 1, 0))
             && |slab|::img_view_put_u32_le(img, b, f + 4, |a64|::enc_ret())
     }
-    machine write_a64_ret_entry(f: u64, bl_delta: u32, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
+    machine write_a64_ret_entry(f: u64, bl_delta: u32, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
+    requires f <= 4294967295 terminates? {
         |slab|::img_view_put_u32_le(img, b, f,      |a64|::enc_stp_fp_lr_pre())
             && |slab|::img_view_put_u32_le(img, b, f + 4,  |a64|::enc_bl(bl_delta))
             && |slab|::img_view_put_u32_le(img, b, f + 8,  |a64|::enc_ldp_fp_lr_post())
             && |slab|::img_view_put_u32_le(img, b, f + 12, |a64|::enc_ret())
     }
-    machine write_a64_exit_entry(lay: |pe64|::Pe64LinkedLayout, f: u64, bl_delta: u32, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
+    machine write_a64_exit_entry(lay: |pe64|::Pe64LinkedLayout, f: u64, bl_delta: u32, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
+    requires f <= 4294967295 terminates? {
         let iat0: u64 = lay.iat_rvas[0] as u64;
         let adrp_page: u64 = ((lay.text_rva as u64) + 8) >> 12;
         let iat_page: u64 = iat0 >> 12;

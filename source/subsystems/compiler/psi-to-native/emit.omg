@@ -385,12 +385,14 @@ machine arg_reg_rex(abi: u8, k: u64) -> u8 terminates? {
     }
 }
 
-machine arg_reg_modrm(abi: u8, k: u64) -> u8 terminates? {
+machine arg_reg_modrm(abi: u8, k: u64) -> u8
+ensures result <= 189 terminates? {
     transition abi == ABI_WIN64 {
         true -> win_modrm(k),
         _ -> sysv_modrm(k)
     }
-    machine win_modrm(k: u64) -> u8 terminates? {
+    machine win_modrm(k: u64) -> u8
+    ensures result <= 189 terminates? {
         transition k {
             0 -> 141, // rcx (0x8D)
             1 -> 149, // rdx (0x95)
@@ -399,7 +401,8 @@ machine arg_reg_modrm(abi: u8, k: u64) -> u8 terminates? {
             _ -> 0
         }
     }
-    machine sysv_modrm(k: u64) -> u8 terminates? {
+    machine sysv_modrm(k: u64) -> u8
+    ensures result <= 189 terminates? {
         transition k {
             0 -> 189, // rdi (0xBD)
             1 -> 181, // rsi (0xB5)
@@ -720,7 +723,7 @@ machine emit_const(out: @mutable OutputBuffer, vb: u64, dst_v: u64, neg_flag: u6
         false
     }
     machine do_emit(out: @mutable OutputBuffer, dst_off: u64, neg_flag: u64, imm: u64) -> bool
-    requires dst_off > 0, dst_off <= 33554432, out.len <= 65519 terminates? {
+    requires dst_off <= 33554432, out.len <= 65519 terminates? {
         let z: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
         let m: u64 in |numeric_policy|::Wrapping = imm as + |numeric_policy|::Wrapping;
         let bits: u64 = match neg_flag != 0 { true -> (z - m) as - |numeric_policy|::Wrapping, _ -> imm };
@@ -1935,7 +1938,7 @@ machine emit_binop(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1:
         _ -> fail_b3(out)
     }
     machine write_b3(out: @mutable OutputBuffer, o0: u64, o1: u64, od: u64, alu_op: u8) -> bool
-    requires o0 > 0, o0 <= 33554432, o1 > 0, o1 <= 33554432, od > 0, od <= 33554432, out.len <= 65515 terminates? {
+    requires o0 <= 33554432, o1 <= 33554432, od <= 33554432, out.len <= 65515 terminates? {
         let d0: u64 = 4294967296 - o0;
         let d1: u64 = 4294967296 - o1;
         let dd: u64 = 4294967296 - od;
@@ -3621,8 +3624,8 @@ machine emit_m18_op(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bo
 
 // --- M21 x86-64 Register-Aware Encoders, Parallel Copy & Peephole Lowering ---
 
-machine x64_reg_lo(r: u8) -> u8 terminates? { r & 7 }
-machine x64_reg_hi(r: u8) -> u8 terminates? { (r >> 3) & 1 }
+machine x64_reg_lo(r: u8) -> u8 ensures result <= 7 terminates? { r & 7 }
+machine x64_reg_hi(r: u8) -> u8 ensures result <= 1 terminates? { (r >> 3) & 1 }
 
 machine x64_rex_w(reg_f: u8, rm_f: u8) -> u8 terminates? {
     72 | ((x64_reg_hi(reg_f)) << 2) | x64_reg_hi(rm_f)
