@@ -88,6 +88,7 @@ struct OutcomeCounts {
     total: usize,
     pass: usize,
     rejected: usize,
+    incomplete: usize,
     checked: usize,
     no_oracle: usize,
     not_host_runnable: usize,
@@ -100,6 +101,7 @@ impl OutcomeCounts {
         match result {
             "pass" => self.pass += 1,
             "rejected" => self.rejected += 1,
+            "incomplete" => self.incomplete += 1,
             "checked" => self.checked += 1,
             "no-oracle" => self.no_oracle += 1,
             "not-host-runnable" => self.not_host_runnable += 1,
@@ -810,6 +812,11 @@ mod tests {
                     detail: String::new(),
                 },
                 SampleRow {
+                    sample: "samples/spec/verification/proof_goal_form/incomplete".to_owned(),
+                    result: "incomplete".to_owned(),
+                    detail: String::new(),
+                },
+                SampleRow {
                     sample: "samples/programs/gui/window_demo".to_owned(),
                     result: "not-host-runnable".to_owned(),
                     detail: "requires desktop display".to_owned(),
@@ -826,8 +833,8 @@ mod tests {
                 .map(|r| r.sample)
                 .collect(),
             clean_revision: Some("aaa".to_owned()),
-            total_samples: 4,
-            groups: BTreeMap::from([("cli".to_owned(), 3), ("gui".to_owned(), 1)]),
+            total_samples: 5,
+            groups: BTreeMap::from([("cli".to_owned(), 4), ("gui".to_owned(), 1)]),
         }
     }
 
@@ -970,6 +977,7 @@ mod tests {
             .unwrap();
         assert_eq!(win.counts.pass, 1);
         assert_eq!(win.counts.rejected, 1);
+        assert_eq!(win.counts.incomplete, 1);
         assert_eq!(win.counts.not_host_runnable, 1);
         assert_eq!(win.counts.fail, 1);
         assert_eq!(win.status, "partial");
