@@ -575,20 +575,31 @@ impl LockOrderSummary {
             || !self.protocol_events.is_empty()
     }
 
+    /// Whether calling this summary requires the caller to discharge a
+    /// synchronization progress condition (locks, waits, workers, divergence,
+    /// or unresolved callbacks/cycles). Pure lock-context hazards
+    /// (`opaque_boundary_call`, `enables_interrupts`, `may_crash`) are
+    /// enforced by `lock_order` whenever a caller holds a lock or masks
+    /// interrupts, and do not impose a progress obligation on callers holding
+    /// no locks.
+    pub fn has_progress_obligation(&self) -> bool {
+        self.has_lock_behavior()
+            || self.unknown_call.is_some()
+            || self.unknown_while_holding.is_some()
+            || self.may_diverge
+            || self.prepares_workers
+            || self.nonformal_wait.is_some()
+            || !self.cycle_wait_formals.is_empty()
+    }
+
     /// Whether this summary has any synchronization, interrupt, divergence,
     /// crash, worker-preparation, or unknown-call effect that must not be
     /// downgraded to an inert closed import.
     pub fn has_nontrivial_summary(&self) -> bool {
-        self.has_lock_behavior()
+        self.has_progress_obligation()
             || self.enables_interrupts
-            || self.unknown_call.is_some()
-            || self.unknown_while_holding.is_some()
-            || self.may_diverge
             || self.may_crash
-            || self.prepares_workers
-            || self.nonformal_wait.is_some()
             || self.opaque_boundary_call.is_some()
-            || !self.cycle_wait_formals.is_empty()
     }
 
     pub(in crate::storage::synchronization) fn map_subjects(
