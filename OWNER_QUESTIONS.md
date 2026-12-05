@@ -65,4 +65,24 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-None currently recorded.
+### Which Windows convention defines a hosted program’s arguments?
+
+A Cathedral tool accepting a pathname needs to distinguish one argument
+`"notes draft"` from two arguments `"notes"` and `"draft"`, and an empty
+argument from the end of the list. The [launch contract](wiki/spec/build/program_launch.md#source-interface)
+already requires Omega launchers to preserve these distinctions for UTF-8
+arguments. Programs can also start from a shell or another launcher.
+Linux supplies a byte vector. Windows supplies a UTF-16 command line and
+leaves interpretation to the receiving program. The [entry design](wiki/drafts/designs/structured_program_entry.md)
+proposes Microsoft C quoting. The [installed Windows reader](source/library/system/targets/windows_x86_64/arguments_impl.omg)
+currently uses the ANSI command line, which can lose characters before the
+library sees them. [Cathedral customer](https://github.com/CathedralOS/Cathedral/pull/143)
+
+Should the portable reader use Microsoft C wide-argument rules on Windows
+(including the special program-name rule) and return an explicit encoding
+error for an argument containing an unpaired UTF-16 surrogate? **Recommend
+yes.** This gives callers the same argument boundaries as a wide C startup
+and preserves every representable argument. A reversible byte encoding such
+as WTF-8 would preserve unpaired code units too, at the cost of admitting
+non-UTF-8 Windows arguments into the portable interface. POSIX can return
+the original NUL-free bytes in either design.
