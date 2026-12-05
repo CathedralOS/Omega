@@ -113,8 +113,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 1 samples: "not supported yet: parameter erased parameter of a data type". Families: `erased_array_evidence` 1.
   - 1 samples: "not supported yet: type data with an erased field that is not a plain scalar while reading the record application … while reading the record applicati". Families: `erased_witness` 1.
 
-- **SAMPLE-SECTOR-GENERIC-DATA.** When a stored quotient relates a field whose type is itself generic, the checker refuses `Identity::<Key<T>>(a.key, b.key)` with "Identity is missing a nested type selection". Preserve the authored selection of `T` through specialization and check the exact type supplied for it.
-
 - **SAMPLE-SECTOR-PROPOSITIONS.** 6 failing samples. A session claimed this sector (propositions / dynamic selection) on 2026-12-04.
   - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
 
