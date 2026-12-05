@@ -47,10 +47,17 @@ impl Program<'_> {
         base.result = self.borrowed_argument_type(id, slots, &base, contextual, formal)?;
         if let ExpressionKind::Borrow { place, .. } = &base.kind {
             let actual = self.loan_regions(id, slots, place)?;
-            self.unify_regions(id, &free, formal.regions, actual, &mut bound)?;
+            self.unify_regions(
+                id,
+                Some(base.source),
+                &free,
+                formal.regions,
+                actual,
+                &mut bound,
+            )?;
         }
         if let Some(actual) = base.result {
-            self.unify(id, &free, declared, actual, &mut bound)?;
+            self.unify(id, Some(base.source), &free, declared, actual, &mut bound)?;
         }
         let expected = self.substitute(declared, &bound);
         if !self.same_type(base.result, expected) {

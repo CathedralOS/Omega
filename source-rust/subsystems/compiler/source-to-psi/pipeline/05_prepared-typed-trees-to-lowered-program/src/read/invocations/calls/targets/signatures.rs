@@ -514,7 +514,7 @@ impl<'t> Program<'t> {
         if !free.is_empty()
             && let (Some(result), Some(expected)) = (declared_result, expected)
         {
-            self.unify(id, &free, result, expected, &mut bound)?;
+            self.unify(id, None, &free, result, expected, &mut bound)?;
         }
         if let Some(span) = source.span() {
             let requires = match &callee {
@@ -611,6 +611,7 @@ impl<'t> Program<'t> {
                 let result = expr.result;
                 (expr, result)
             };
+            let at = argument_source(&expr);
             read.push(expr);
             emitted_results.push(emitted_result);
             if !free.is_empty()
@@ -621,7 +622,7 @@ impl<'t> Program<'t> {
                 }) = read.last()
             {
                 let actual = self.loan_regions(id, slots, place)?;
-                self.unify_regions(id, &free, borrowed.regions, actual, &mut bound)?;
+                self.unify_regions(id, Some(at), &free, borrowed.regions, actual, &mut bound)?;
             }
             if !free.is_empty()
                 && let Some(actual) = read.last().and_then(|argument| argument.result)
@@ -638,10 +639,9 @@ impl<'t> Program<'t> {
                         )
                         .map_or_else(|| "_".to_owned(), |name| name.as_str().to_owned())
                     };
-                    let argument = read.last().expect("the argument was just read");
                     return Err(crate::reject(
                         id,
-                        argument_source(argument),
+                        at,
                         format!(
                             "this call needs `{}`'s lifetime `'{}` to be both `'{}` and `'{}`, which are distinct lifetimes",
                             self.typed
@@ -653,7 +653,7 @@ impl<'t> Program<'t> {
                         ),
                     ));
                 }
-                self.unify(id, &free, *declared, actual, &mut bound)?;
+                self.unify(id, Some(at), &free, *declared, actual, &mut bound)?;
             }
         }
         read.extend_from_slice(const_values);

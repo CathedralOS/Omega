@@ -310,19 +310,27 @@ impl Program<'_> {
                 ),
             );
         }
-        if expected.erased() == found.erased()
-            && self.names_own_storage_as_declared_lifetime(id, expected, found)
-        {
-            return reject(
-                id,
-                at,
-                format!(
-                    "this view borrows storage owned by the current invocation, but {} requires \
-                     one of the machine's declared lifetimes: local storage cannot establish \
-                     that promise, even for an empty view",
-                    destination.named(),
-                ),
-            );
+        if expected.erased() == found.erased() {
+            let declared = self.region_tuple(expected.regions());
+            let supplied = self.region_tuple(found.regions());
+            if declared.len() == supplied.len()
+                && let Some(rejection) =
+                    declared
+                        .iter()
+                        .zip(supplied)
+                        .find_map(|(required, actual)| {
+                            self.local_lifetime_rejection(
+                                id,
+                                at,
+                                *required,
+                                *actual,
+                                destination,
+                                self.is_borrowed_view(found),
+                            )
+                        })
+            {
+                return rejection;
+            }
         }
         // Two lifetime parameters of one machine are unrelated wherever the
         // value goes: a result, a field of a record literal, a local or an
@@ -850,35 +858,56 @@ impl Program<'_> {
 
     /// Only an exact local-storage ceiling supplies this error. Unknown fixed
     /// regions and unresolved loan classes retain their ordinary refusal.
-    fn names_own_storage_as_declared_lifetime(
+    pub(in crate::read) fn local_lifetime_rejection(
         &self,
         id: MachineId,
-        expected: ValueType,
-        found: ValueType,
-    ) -> bool {
-        let Some(symbol) = self.symbols.get(id) else {
-            return false;
+        at: SourceOrigin,
+        required: Region,
+        actual: Region,
+        destination: Destination,
+        is_view: bool,
+    ) -> Option<Refusal> {
+        use crate::read::regions::OwnedStorageRoot;
+        let Region::Parameter(lifetime) = self.resolved(required) else {
+            return None;
         };
-        let declared = self.region_tuple(expected.regions());
-        let supplied = self.region_tuple(found.regions());
-        declared.len() == supplied.len()
-            && declared.iter().zip(supplied).any(|(declared, supplied)| {
-                matches!(
-                    (self.resolved(*declared), self.named_ceiling(*supplied)),
-                    (Region::Parameter(parameter), Region::Storage { machine, .. })
-                        if machine == id
-                            && (self.machine_lifetimes(*symbol).contains(&parameter)
-                                || self
-                                    .typed
-                                    .enclosing_source_conformance(
-                                        self.typed.lifetime_declaration_owner(*symbol),
-                                    )
-                                    .is_some_and(|conformance| {
-                                        self.machine_lifetimes(conformance.symbol)
-                                            .contains(&parameter)
-                                    }))
-                )
-            })
+        let Region::Storage { machine, root } = self.named_ceiling(actual) else {
+            return None;
+        };
+        let symbol = *self.symbols.get(id)?;
+        if machine != id
+            || !(self.machine_lifetimes(symbol).contains(&lifetime)
+                || self
+                    .typed
+                    .enclosing_source_conformance(self.typed.lifetime_declaration_owner(symbol))
+                    .is_some_and(|conformance| {
+                        self.machine_lifetimes(conformance.symbol)
+                            .contains(&lifetime)
+                    }))
+        {
+            return None;
+        }
+        let backing = match root {
+            OwnedStorageRoot::Binding(binding) if binding.is_valid() => {
+                format!("Storage for `{}`", self.typed.symbols.name(binding))
+            }
+            OwnedStorageRoot::Binding(_) | OwnedStorageRoot::Temporary(_) => {
+                "The borrowed storage".to_owned()
+            }
+        };
+        let empty_view = if is_view {
+            ", even for an empty view"
+        } else {
+            ""
+        };
+        Some(reject(
+            id,
+            at,
+            format!(
+                "{} requires one of the machine's declared lifetimes. {backing} does not outlive the call, so local storage cannot establish that promise{empty_view}",
+                destination.named(),
+            ),
+        ))
     }
 
     /// The source region when a view is bounded by an unrelated input of this

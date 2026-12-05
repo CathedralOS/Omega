@@ -657,6 +657,7 @@ impl Program<'_> {
     pub(crate) fn unify(
         &mut self,
         id: MachineId,
+        argument_site: Option<crate::SourceOrigin>,
         free: &[LifetimeParameterIdentity],
         formal: ValueType,
         actual: ValueType,
@@ -681,7 +682,7 @@ impl Program<'_> {
         {
             return Ok(());
         }
-        self.unify_regions(id, free, formal, actual, bound)
+        self.unify_regions(id, argument_site, free, formal, actual, bound)
     }
 
     /// The two distinct lifetime parameters a call would bind one of the
@@ -738,6 +739,7 @@ impl Program<'_> {
     pub(crate) fn unify_regions(
         &mut self,
         id: MachineId,
+        argument_site: Option<crate::SourceOrigin>,
         free: &[LifetimeParameterIdentity],
         formal: Regions,
         actual: Regions,
@@ -763,6 +765,18 @@ impl Program<'_> {
                 // Two regions for one parameter agree only if a region
                 // variable can be decided as the other (`agrees`).
                 Some(region) if !self.same_region(region, *actual) => {
+                    if let Some(at) = argument_site
+                        && let Some(rejection) = self.local_lifetime_rejection(
+                            id,
+                            at,
+                            region,
+                            *actual,
+                            crate::read::rejections::Destination::Parameter,
+                            false,
+                        )
+                    {
+                        return Err(rejection);
+                    }
                     return Err(refuse_at(
                         id,
                         Unserved::Typing("call that gives one lifetime two regions"),
@@ -1604,10 +1618,10 @@ impl Program<'_> {
             .collect();
         let mut bound = Substitution::new();
         for (formal, actual) in &pairs {
-            self.unify(id, free, *formal, *actual, &mut bound)?;
+            self.unify(id, None, free, *formal, *actual, &mut bound)?;
         }
         for (formal, actual) in supplied.borrowed.iter().zip(&required.borrowed) {
-            self.unify_regions(id, free, formal.regions, actual.regions, &mut bound)?;
+            self.unify_regions(id, None, free, formal.regions, actual.regions, &mut bound)?;
         }
         Ok(pairs
             .iter()
