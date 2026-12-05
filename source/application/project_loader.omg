@@ -79,12 +79,21 @@ data SourceScan {
     output: ScanOutput;
 }
 
+data SavedImport [copy] {
+    root_start: u64; root_len: u64;
+    path_start: u64; path_len: u64;
+    alias_start: u64; alias_len: u64;
+}
+
 public data ProjectPool {
     // Partitioned 256 KiB arena:
     //   [0 .. META_CAP)        : persistent metadata (pkg names/dirs, file rel paths, entry name)
     //   [META_CAP .. POOL_CAP) : contiguous source bytes (small/medium projects) OR streaming window (large projects)
     buf: [u8; 262144];
     meta_len: u64;
+    // These import spans live in the metadata area until the current file finishes.
+    saved_imports: [SavedImport; 128];
+    saved_import_count: u64;
     len: u64;
     total_source_bytes: u64;
     streaming_mode: bool;
@@ -274,6 +283,55 @@ machine pool_copy_span_to_meta(pool: @mutable ProjectPool, src_s: u64, src_l: u6
     requires src_s <= POOL_CAP, src_l <= POOL_CAP - src_s, dst <= META_CAP, src_l <= META_CAP - dst, i < src_l terminates? {
         pool.buf[dst + i] = pool.buf[src_s + i];
         transition { _ -> cp_loop(pool, src_s, src_l, dst, i + 1) }
+    }
+}
+
+// The source window will be overwritten. Keep this file's declared imports in
+// the stable prefix and replay them into each batch before ordinary name resolution.
+machine restore_file_imports(pool: @mutable ProjectPool, prog: @mutable |arena|::ProgramArena, fid: u64) -> bool terminates? {
+    let previous: u64 = pool.saved_import_count;
+    let authored: u64 = prog.import_count;
+    transition previous < 128 && authored < 128 && previous + authored < 128 {
+        true -> save(pool, prog, authored, 1) && replay(pool, prog, fid, previous, 0),
+        _ -> pool_fail(pool, LOAD_ERR_POOL_CAP)
+    }
+    machine save(pool: @mutable ProjectPool, prog: @|arena|::ProgramArena, authored: u64, i: u64) -> bool terminates? {
+        transition {
+            i > authored -> true,
+            i < 128 && pool.saved_import_count < 128 -> save_one(pool, prog, authored, i),
+            _ -> false
+        }
+    }
+    machine save_one(pool: @mutable ProjectPool, prog: @|arena|::ProgramArena, authored: u64, i: u64) -> bool
+    requires i < 128, pool.saved_import_count < 128 terminates? {
+        let next: u64 = pool.saved_import_count;
+        let rl: u64 = prog.mods.imp_root_len[i];
+        let pl: u64 = prog.mods.imp_rel_len[i];
+        let al: u64 = prog.mods.imp_eff_alias_len[i];
+        let rs: u64 = pool_copy_span_to_meta(pool, prog.mods.imp_root_start[i], rl);
+        let ps: u64 = pool_copy_span_to_meta(pool, prog.mods.imp_rel_start[i], pl);
+        let as_s: u64 = pool_copy_span_to_meta(pool, prog.mods.imp_eff_alias_start[i], al);
+        pool.saved_imports[next] = SavedImport { root_start: rs, root_len: rl, path_start: ps, path_len: pl, alias_start: as_s, alias_len: al };
+        pool.saved_import_count = next + 1;
+        transition { _ -> pool.ok && save(pool, prog, authored, i + 1) }
+    }
+    machine replay(pool: @ProjectPool, prog: @mutable |arena|::ProgramArena, fid: u64, previous: u64, i: u64) -> bool terminates? {
+        transition {
+            i >= previous -> true,
+            i < 128 -> replay_one(pool, prog, fid, previous, i),
+            _ -> false
+        }
+    }
+    machine replay_one(pool: @ProjectPool, prog: @mutable |arena|::ProgramArena, fid: u64, previous: u64, i: u64) -> bool
+    requires i < 128 terminates? {
+        let row: SavedImport = pool.saved_imports[i];
+        let imp: |arena|::Import = |arena|::Import { file_id: fid, path_start: row.path_start, path_len: row.path_len, alias_start: row.alias_start, alias_len: row.alias_len };
+        let ok: bool = |arena|::push_import(prog, imp, row.path_start);
+        match ok {
+            true -> |arena|::set_import_meta(prog, prog.import_count, row.root_start, row.root_len, row.path_start, row.path_len, row.alias_start, row.alias_len),
+            _ -> {}
+        };
+        transition { _ -> ok && replay(pool, prog, fid, previous, i + 1) }
     }
 }
 
@@ -2099,6 +2157,8 @@ reaches |fsauth|::FilesystemContentRead
         let rel_s: u64 = pool.file_path_start[fidx];
         let rel_l: u64 = pool.file_path_len[fidx];
         let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..META_CAP], rel_s, rel_l);
+        let meta_before_imports: u64 = pool.meta_len;
+        pool.saved_import_count = 0;
         |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
         mutable dpath: [u8; 512];
         let dlen: u64 = resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
@@ -2116,6 +2176,7 @@ reaches |fsauth|::FilesystemContentRead
                 pool_fail(pool, LOAD_ERR_INVALID_PATH)
             }
         };
+        pool.meta_len = meta_before_imports;
         let is_bund_idx: bool = pool.file_scanned[fidx] == 4;
         transition {
             ok -> blocks? finish_scan_one(pool, rounds, done_mask, fidx, ts, prog, sidx),
@@ -2316,14 +2377,13 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires win_len <= STREAM_WIN_CAP terminates? {
         materialize_stream_boundaries(@pool.buf[0 .. META_CAP + win_len], prog, sidx);
-        let ok: bool = |index|::finish_stream_file_batch(@pool.buf[0 .. META_CAP + win_len], fid, ts, prog);
+        let ok: bool = restore_file_imports(pool, prog, fid) && |index|::finish_stream_file_batch(@pool.buf[0 .. META_CAP + win_len], fid, ts, prog);
         transition ok {
             true -> {
                 let pkg_id: u16 = scan.package;
                 let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..META_CAP], scan.path_start, scan.path_len);
                 let inc_priv: bool = true;
                 let orig_decls: u64 = prog.decl_count;
-                |arena|::stream_decl_record_imports(@pool.buf[0 .. META_CAP + win_len], prog, pkg_id, sidx);
                 materialize_stream_stubs_for_file(@pool.buf[0 .. META_CAP + win_len], prog, sidx, ts, pkg_id, fhash);
                 let _lay_ok: bool = |index|::resolve_batch_layouts(@pool.buf[0 .. META_CAP + win_len], prog);
                 prog.ok = true;
@@ -4602,58 +4662,20 @@ public machine materialize_stream_stubs_for_file(
         with_fields: bool
     ) terminates? {
         let already: u64 = |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, as_s, as_l, ns, nl, 0);
-        transition already == 0 && as_l > 0 && nl > 0 {
-            true -> find_imp(src, prog, sidx, cur_fid, cur_pkg, as_s, as_l, ns, nl, with_fields, 1),
+        let imp: u64 = match already == 0 && as_l > 0 && nl > 0 {
+            true -> |arena|::find_file_import(src, prog, cur_fid, as_s, as_l),
+            _ -> 0
+        };
+        transition imp > 0 && imp < 128 {
+            true -> mat_from_imp(src, prog, sidx, cur_pkg, imp, ns, nl, with_fields),
             _ -> {}
-        }
-        machine find_imp(
-            src: @[u8],
-            prog: @mutable |arena|::ProgramArena,
-            sidx: @|arena|::StreamDeclIndex,
-            cur_fid: u64,
-            cur_pkg: u16,
-            as_s: u64,
-            as_l: u64,
-            ns: u64,
-            nl: u64,
-            with_fields: bool,
-            i: u64
-        ) terminates? {
-            transition i <= prog.import_count && i < 128 {
-                true -> step_imp(src, prog, sidx, cur_fid, cur_pkg, as_s, as_l, ns, nl, with_fields, i),
-                _ -> fallback_alias(src, prog, sidx, cur_fid, cur_pkg, as_s, as_l, ns, nl, with_fields)
-            }
-        }
-        machine step_imp(
-            src: @[u8],
-            prog: @mutable |arena|::ProgramArena,
-            sidx: @|arena|::StreamDeclIndex,
-            cur_fid: u64,
-            cur_pkg: u16,
-            as_s: u64,
-            as_l: u64,
-            ns: u64,
-            nl: u64,
-            with_fields: bool,
-            i: u64
-        ) requires i < 128 terminates? {
-            let imp: |arena|::Import = prog.imports[i];
-            let eff_s: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_start[i], _ -> imp.alias_start };
-            let eff_l: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_len[i], _ -> imp.alias_len };
-            transition imp.file_id == cur_fid && eff_l > 0 && eff_l == as_l && |arena|::fnv1a_span(src, eff_s, eff_l) == |arena|::fnv1a_span(src, as_s, as_l) {
-                true -> mat_from_imp(src, prog, sidx, cur_fid, cur_pkg, i, as_s, as_l, ns, nl, with_fields),
-                _ -> find_imp(src, prog, sidx, cur_fid, cur_pkg, as_s, as_l, ns, nl, with_fields, i + 1)
-            }
         }
         machine mat_from_imp(
             src: @[u8],
             prog: @mutable |arena|::ProgramArena,
             sidx: @|arena|::StreamDeclIndex,
-            cur_fid: u64,
             cur_pkg: u16,
             i: u64,
-            as_s: u64,
-            as_l: u64,
             ns: u64,
             nl: u64,
             with_fields: bool
@@ -4677,107 +4699,8 @@ public machine materialize_stream_stubs_for_file(
                         _ -> {}
                     };
                 },
-                _ -> fallback_alias_ex(src, prog, sidx, cur_fid, cur_pkg, as_s, as_l, ns, nl, with_fields, false)
-            }
-        }
-        machine fallback_alias(
-            src: @[u8],
-            prog: @mutable |arena|::ProgramArena,
-            sidx: @|arena|::StreamDeclIndex,
-            cur_fid: u64,
-            cur_pkg: u16,
-            as_s: u64,
-            as_l: u64,
-            ns: u64,
-            nl: u64,
-            with_fields: bool
-        ) terminates? {
-            fallback_alias_ex(src, prog, sidx, cur_fid, cur_pkg, as_s, as_l, ns, nl, with_fields, true)
-        }
-        machine fallback_alias_ex(
-            src: @[u8],
-            prog: @mutable |arena|::ProgramArena,
-            sidx: @|arena|::StreamDeclIndex,
-            cur_fid: u64,
-            cur_pkg: u16,
-            as_s: u64,
-            as_l: u64,
-            ns: u64,
-            nl: u64,
-            with_fields: bool,
-            need_imp: bool
-        ) terminates? {
-            let ah: u64 = |arena|::fnv1a_span(src, as_s, as_l);
-            let aidx1: u64 = |arena|::stream_alias_lookup(sidx, ah);
-            transition aidx1 > 0 && aidx1 <= 64 {
-                true -> mat_from_saved(src, prog, sidx, cur_fid, cur_pkg, as_s, as_l, ns, nl, with_fields, need_imp, aidx1 - 1),
                 _ -> {}
             }
-        }
-        machine mat_from_saved(
-            src: @[u8],
-            prog: @mutable |arena|::ProgramArena,
-            sidx: @|arena|::StreamDeclIndex,
-            cur_fid: u64,
-            cur_pkg: u16,
-            as_s: u64,
-            as_l: u64,
-            ns: u64,
-            nl: u64,
-            with_fields: bool,
-            need_imp: bool,
-            aidx: u64
-        ) requires aidx < 64 terminates? {
-            let ae: |arena|::StreamAliasEntry = sidx.cur_aliases[aidx];
-            match ae.target_pkg_id == |arena|::PKG_OMEGA && ae.target_file_hash == |arena|::byte_observation_file_hash() {
-                true -> { prog.byte_obs_saved_alias_hash = ae.alias_hash; },
-                _ -> {}
-            };
-            let nh: u64 = |arena|::fnv1a_span(src, ns, nl);
-            let slot: u64 = |arena|::stream_decl_lookup(sidx, ae.target_pkg_id, ae.target_file_hash, nh, 0, ae.target_pkg_id != cur_pkg);
-            match slot > 0 && slot < 8192 {
-                true -> {
-                    let tfid: u64 = ensure_stub_file(src, prog, cur_pkg, as_s, as_l);
-                    match tfid > 0 && tfid < 64 {
-                        true -> {
-                            match need_imp && prog.import_count < 127 {
-                                true -> push_saved_imp(prog, cur_fid, cur_pkg, tfid, as_s, as_l),
-                                _ -> {}
-                            };
-                            push_stub_decl(src, prog, sidx, tfid, ns, nl, sidx.entries[slot], with_fields);
-                        },
-                        _ -> {}
-                    };
-                },
-                _ -> {}
-            };
-        }
-        machine push_saved_imp(
-            prog: @mutable |arena|::ProgramArena,
-            cur_fid: u64,
-            cur_pkg: u16,
-            tfid: u64,
-            as_s: u64,
-            as_l: u64
-        ) requires tfid < 64 terminates? {
-            let imp_e: |arena|::Import = |arena|::Import {
-                file_id: cur_fid, path_start: as_s, path_len: as_l, alias_start: as_s, alias_len: as_l
-            };
-            let imp_ok: bool = |arena|::push_import(prog, imp_e, as_s);
-            match imp_ok && prog.import_count > 0 && prog.import_count < 128 {
-                true -> {
-                    let iid: u64 = prog.import_count;
-                    prog.mods.dirty = 1;
-                    prog.mods.imp_root_start[iid] = 0;
-                    prog.mods.imp_root_len[iid] = 0;
-                    prog.mods.imp_rel_start[iid] = as_s;
-                    prog.mods.imp_rel_len[iid] = as_l;
-                    prog.mods.imp_eff_alias_start[iid] = as_s;
-                    prog.mods.imp_eff_alias_len[iid] = as_l;
-                    prog.mods.file_pkg_id[tfid] = cur_pkg;
-                },
-                _ -> {}
-            };
         }
     }
 
@@ -5287,33 +5210,7 @@ machine resolve_batch_decl_sym(
         let slot1: u64 = |arena|::stream_decl_lookup(sidx, fp_pkg, fp_hash, nh, |arena|::DECL_MACHINE, false);
         transition slot1 > 0 && slot1 < 8192 {
             true -> intern_from_slot(sidx, slot1, link),
-            _ -> res_via_alias(src, sidx, sf.path_start, sf.path_len, nh, fp_pkg, fp_hash, link)
-        }
-    }
-    machine res_via_alias(
-        src: @[u8],
-        sidx: @|arena|::StreamDeclIndex,
-        as_s: u64,
-        as_l: u64,
-        nh: u64,
-        fp_pkg: u16,
-        fp_hash: u32,
-        link: @mutable StreamLinkView
-    ) -> u32 terminates? {
-        let ah: u64 = |arena|::fnv1a_span(src, as_s, as_l);
-        let aidx1: u64 = |arena|::stream_alias_lookup(sidx, ah);
-        transition aidx1 > 0 && aidx1 <= 64 {
-            true -> do_alias(sidx, aidx1 - 1, nh, link),
             _ -> stream_sym_intern(link, fp_pkg, fp_hash, 0, nh)
-        }
-    }
-    machine do_alias(sidx: @|arena|::StreamDeclIndex, aidx: u64, nh: u64, link: @mutable StreamLinkView) -> u32
-    requires aidx < 64 terminates? {
-        let ae: |arena|::StreamAliasEntry = sidx.cur_aliases[aidx];
-        let slot2: u64 = |arena|::stream_decl_lookup(sidx, ae.target_pkg_id, ae.target_file_hash, nh, |arena|::DECL_MACHINE, false);
-        transition slot2 > 0 && slot2 < 8192 {
-            true -> intern_from_slot(sidx, slot2, link),
-            _ -> stream_sym_intern(link, ae.target_pkg_id, ae.target_file_hash, 0, nh)
         }
     }
     machine intern_from_slot(sidx: @|arena|::StreamDeclIndex, slot: u64, link: @mutable StreamLinkView) -> u32
@@ -5811,6 +5708,8 @@ reaches |fsauth|::FilesystemContentRead
         let rel_s: u64 = pool.file_path_start[fidx];
         let rel_l: u64 = pool.file_path_len[fidx];
         let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..META_CAP], rel_s, rel_l);
+        let meta_before_imports: u64 = pool.meta_len;
+        pool.saved_import_count = 0;
         |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
         mutable dpath: [u8; 512];
         let dlen: u64 = resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
@@ -5818,6 +5717,7 @@ reaches |fsauth|::FilesystemContentRead
             true -> blocks? open_file_p2(pool, sidx, fidx, pkg_id, fhash, @dpath[0..dlen], mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> fail_p2(stats, fidx, STREAM_FAIL_IO, 0, 0)
         };
+        pool.meta_len = meta_before_imports;
         let is_scan: bool = mode == STREAM_MODE_SCAN;
         let file_failed: bool = !ok || stats.file_fail_stage[fidx] != 0;
         transition ok || is_scan {
@@ -6355,7 +6255,7 @@ reaches |fsauth|::FilesystemContentRead
     }
 
     machine run_batch_p234(
-        pool: @ProjectPool,
+        pool: @mutable ProjectPool,
         sidx: @mutable |arena|::StreamDeclIndex,
         fidx: u64,
         pkg_id: u16,
@@ -6379,9 +6279,10 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires fidx < MAX_LOADED_FILES, win_len <= STREAM_WIN_CAP
     blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
+        let imports_ok: bool = restore_file_imports(pool, prog, fid);
         let src: @[u8] = @pool.buf[0 .. META_CAP + win_len];
         materialize_stream_boundaries(src, prog, sidx);
-        let fin_ok: bool = |index|::finish_stream_file_batch(src, fid, ts, prog);
+        let fin_ok: bool = imports_ok && |index|::finish_stream_file_batch(src, fid, ts, prog);
         transition fin_ok {
             true -> blocks? do_batch_machines(pool, src, sidx, fidx, pkg_id, fhash, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> fail_p2(stats, fidx, STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos)
@@ -6413,7 +6314,6 @@ reaches |fsauth|::FilesystemContentRead
     requires fidx < MAX_LOADED_FILES
     blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         let orig_decls: u64 = prog.decl_count;
-        |arena|::stream_decl_record_imports(src, prog, pkg_id, sidx);
         materialize_stream_stubs_for_file(src, prog, sidx, ts, pkg_id, fhash);
         let _lay_ok: bool = |index|::resolve_batch_layouts(src, prog);
         |arena|::stream_decl_refresh_data(src, prog, pkg_id, fhash, orig_decls, sidx);
