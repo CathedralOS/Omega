@@ -936,18 +936,11 @@ pub(super) fn validate_machine(
                     let Some(carrier) = result_type else {
                         return malformed(id, "scalar array has no declared result carrier");
                     };
-                    let mut depth = 0usize;
-                    let mut current = carrier;
-                    while let Some(declaration) = module.structural_type(current) {
-                        match declaration.shape {
-                            StructuralTypeShape::FixedArray { element, .. } => {
-                                depth += 1;
-                                current = element;
-                            }
-                            _ => break,
-                        }
-                    }
-                    let path = vec![StructuralPathSegment::AllElements; depth];
+                    let Some(path) =
+                        crate::scalar_qualifications::array_leaf_membership_path(module, carrier)
+                    else {
+                        return malformed(id, "scalar array has no primitive leaf");
+                    };
                     let Some(first) = elements.first() else {
                         if !produced.is_empty() {
                             return malformed(
