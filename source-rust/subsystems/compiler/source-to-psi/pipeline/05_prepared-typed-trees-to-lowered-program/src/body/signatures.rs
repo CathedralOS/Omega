@@ -370,9 +370,13 @@ impl Signature {
     /// Returns true if the formal at `position` is a structural place (record or borrowed).
     /// The `k`-th such formal (0-based) gets place ID `k + 1` in clauses.
     pub fn is_place(&self, position: usize) -> bool {
-        !self.is_erased(position)
-            && (self.borrowed(position).is_some()
-                || matches!(self.parameters.get(position), Some(ValueType::Record(..))))
+        self.parameters.get(position).is_some_and(|ty| {
+            formal_is_place(
+                *ty,
+                self.borrowed(position).is_some(),
+                self.is_erased(position),
+            )
+        })
     }
 
     /// Returns the structural result place ID, numbered after all structural inputs.
@@ -397,6 +401,15 @@ impl Signature {
             &self.borrowed,
             self.result,
         )
+    }
+}
+
+/// A shared erased reference denotes proof scalars instead of a place.
+pub(crate) fn formal_is_place(ty: ValueType, borrowed: bool, erased: bool) -> bool {
+    if borrowed {
+        !erased
+    } else {
+        matches!(ty, ValueType::Record(..))
     }
 }
 
