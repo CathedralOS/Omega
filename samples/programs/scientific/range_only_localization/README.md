@@ -76,29 +76,23 @@ index and must reject its missing index bound.
 
 ## Commands
 
-From the repository root, set `OMEGA_LIBRARY_ROOT` to this checkout's absolute
-`source/library` path and use a binary built from the recorded candidate:
+From the repository root, use the Linux x86-64 compiler from this checkout. Build the project once, compare its native output for the unique solution, then replay all saved inputs in Psi:
 
 ```sh
-sample=samples/cli/scientific/range_only_localization
-omega packages update --project "$sample" --target linux_x86_64
-# Read the pending review, accept the local system entry/provider decisions,
-# then resume using the normal package-review workflow.
-omega packages update --resume --project "$sample"
-omega --check --target linux_x86_64 "$sample/main.omg"
-omega --target linux_x86_64 "$sample/main.omg"
-omega run "$sample/main.omg" < "$sample/data/unique.stdin"
-# Reuse the corpus runner built from this exact compiler source.
-omega --check --target linux_x86_64 "$sample/intended_invalid/rejected.omg"
+export OMEGA_LIBRARY_ROOT="$PWD/source/library"
+sample=samples/programs/scientific/range_only_localization
+out=$(mktemp -d)
+omega build --target linux_x86_64 --build-dir "$out/native" "$sample/build.omg"
+"$out/native/omega-program" < "$sample/data/unique.stdin" > "$out/unique.stdout"
+cmp "$sample/data/unique.stdout" "$out/unique.stdout"
+omega run --target linux_x86_64 --inputs "$sample/data" --outputs "$out/psi" "$sample/build.omg"
+omega --check --target linux_x86_64 "$sample/intended_invalid/build.omg"
 ```
 
-The final command must exit nonzero and identify the unproved index bound. Native
-support was exercised on Linux x86_64; the build also binds existing Windows
-x86_64 and macOS arm64 Console entry contracts, without claiming those hosts were
-tested.
+The final command must reject the unconstrained array index with the diagnostic in [expected_error.txt](intended_invalid/expected_error.txt).
 
 A separately frozen wide-band fixture admits all 121 points of an 11x11
 window, testing multi-digit coordinates, residuals and counts and complete
 output ordering.
 
-Outputs and per-case commands are retained under `build/terminal_validation/`.
+The replay writes per-case stdout, stderr and termination results under `$out/psi`.
