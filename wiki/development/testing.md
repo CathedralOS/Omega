@@ -98,9 +98,7 @@ Once scoped checks and required reviews pass, push and follow
 [admission and squash-merge landing](landing.md) without padding extra suites or
 rebuilding unchanged code. Semantic reviews inspect changed behavior and
 controls without redoing earlier reviews. Keep revision, command, and outcome in
-the PR or claim, reporting pending or failed extended tests honestly. See the
-[PR #730 retrospective](../drafts/measurements/merge_validation_2026_10_31/README.md)
-for the cost analysis behind this budget.
+the PR or claim, reporting pending or failed extended tests honestly.
 
 ### Historical pilot records
 
