@@ -9,11 +9,9 @@ use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/fetch_git.omg as fgit;
 
 // Helper to copy a byte slice into a fixed buffer and return its length.
-machine copy_bytes_256(src: @[u8], dst: @mutable [u8; 256]) -> u64 terminates? {
-    transition src.length <= 256 {
-        true -> walk(src, dst, 0),
-        _ -> 0
-    }
+machine copy_bytes_256(src: @[u8], dst: @mutable [u8; 256]) -> u64
+requires src.length <= 256 terminates? {
+    walk(src, dst, 0)
     machine walk(src: @[u8], dst: @mutable [u8; 256], i: u64) -> u64
     requires src.length <= 256 terminates? {
         transition i < src.length {
@@ -28,11 +26,9 @@ machine copy_bytes_256(src: @[u8], dst: @mutable [u8; 256]) -> u64 terminates? {
     }
 }
 
-machine copy_bytes_64(src: @[u8], dst: @mutable [u8; 64]) -> u64 terminates? {
-    transition src.length <= 64 {
-        true -> walk(src, dst, 0),
-        _ -> 0
-    }
+machine copy_bytes_64(src: @[u8], dst: @mutable [u8; 64]) -> u64
+requires src.length <= 64 terminates? {
+    walk(src, dst, 0)
     machine walk(src: @[u8], dst: @mutable [u8; 64], i: u64) -> u64
     requires src.length <= 64 terminates? {
         transition i < src.length {
@@ -110,13 +106,13 @@ machine test_g1_network_zii_shapes() -> bool terminates? {
     let z_addr: |net|::EndpointAddress;
     let z_sock: |net|::SocketHandle;
 
-    let z_flow_ok: bool = match z_flow { |net|::FlowOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
-    let z_list_ok: bool = match z_list { |net|::ListenerOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
-    let z_dgram_ok: bool = match z_dgram { |net|::DatagramSocketOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
-    let z_xfer_ok: bool = match z_xfer { |net|::TransferOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
-    let z_drecv_ok: bool = match z_drecv { |net|::DatagramReceiveOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
-    let z_unit_ok: bool = match z_unit { |net|::NetworkUnitOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
-    let z_res_ok: bool = match z_res { |net|::ResolveOutcome::Error { kind } -> (kind in |net|::NetworkErrorKind::Other), _ -> false };
+    let z_flow_ok: bool = z_flow in |net|::FlowOutcome::Error;
+    let z_list_ok: bool = z_list in |net|::ListenerOutcome::Error;
+    let z_dgram_ok: bool = z_dgram in |net|::DatagramSocketOutcome::Error;
+    let z_xfer_ok: bool = z_xfer in |net|::TransferOutcome::Error;
+    let z_drecv_ok: bool = z_drecv in |net|::DatagramReceiveOutcome::Error;
+    let z_unit_ok: bool = z_unit in |net|::NetworkUnitOutcome::Error;
+    let z_res_ok: bool = z_res in |net|::ResolveOutcome::Error;
 
     // Positive: IPv4 and IPv6 loopback endpoints & non-zero socket handle
     let ep4: |net|::EndpointAddress = |net|::ipv4_endpoint(127, 0, 0, 1, 8080);

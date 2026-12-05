@@ -41,6 +41,11 @@ Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
 Positive and negative twin tests live in `source/mark3/main.omg`.
 */
 
+// --- Token stream capacity ---
+
+public const TOK_CAP: u64  = 4096;
+public const TOK_LAST: u64 = TOK_CAP - 1;
+
 // --- Token kind vocabulary (0 = ZII sentinel / EOF) ---
 
 public const TOK_EOF: u16 = 0;
@@ -944,8 +949,7 @@ requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start
         7  -> kw7(src, start, b0, b1),
         8  -> kw8(src, start, b0, b1),
         9  -> kw9(src, start, b0, b1),
-        10 -> kw10(src, start, b0, b1),
-        _  -> TOK_IDENT
+        _  -> kw10(src, start, b0, b1)
     }
     machine kw2(b0: u8, b1: u8) -> u16 terminates? {
         transition b0 {

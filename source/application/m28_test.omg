@@ -444,11 +444,10 @@ machine test_g9_editable_build() -> bool terminates? {
 
 // --- G10: txn_journal.omg & local_snapshot.omg ---
 
-machine copy_lit_512(dst: @mutable [u8; 512], lit: @[u8]) -> u64 terminates? {
-    transition lit.length <= 512 {
-        true -> { walk(dst, lit, 0); lit.length },
-        _ -> 0
-    }
+machine copy_lit_512(dst: @mutable [u8; 512], lit: @[u8]) -> u64
+requires lit.length <= 512 terminates? {
+    walk(dst, lit, 0);
+    lit.length
     machine walk(dst: @mutable [u8; 512], lit: @[u8], i: u64)
     requires lit.length <= 512, i <= lit.length terminates? {
         transition i < lit.length { true -> step(dst, lit, i), _ -> {} }

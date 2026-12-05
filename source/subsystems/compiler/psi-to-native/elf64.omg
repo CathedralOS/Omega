@@ -139,12 +139,12 @@ machine write_elf_headers(img: @mutable Elf64Image, total_len: u64) terminates? 
 }
 
 machine write_start_and_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, main_off: u64) -> bool terminates? {
-    transition out.ok && out.len <= 65536 && main_off < out.len {
+    transition out.ok && out.len <= |emit|::OUT_BUF_CAP && main_off < out.len {
         true -> do_write(img, out, main_off),
         _ -> false
     }
     machine do_write(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, main_off: u64) -> bool
-    requires out.len <= 65536, main_off < out.len terminates? {
+    requires out.len <= |emit|::OUT_BUF_CAP, main_off < out.len terminates? {
         // 14-byte `_start` at offset 120 (0x78):
         //   0..5:   E8 <rel32>        call main (target = 14 + main_off, next_pc = 5 => rel = 9 + main_off)
         //   5..7:   89 C7             mov edi, eax
@@ -159,15 +159,15 @@ machine write_start_and_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffe
         true
     }
     machine copy_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 65536 terminates? {
+    requires out.len <= |emit|::OUT_BUF_CAP terminates? {
         transition {
             i <= 65520 && i + 16 <= out.len -> step16(img, out, i),
-            i < out.len && i < 65536 -> step(img, out, i),
+            i < out.len && i < |emit|::OUT_BUF_CAP -> step(img, out, i),
             _ -> {}
         }
     }
     machine step16(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 65536, i <= 65520 terminates? {
+    requires out.len <= |emit|::OUT_BUF_CAP, i <= 65520 terminates? {
         img.bytes[134 + i] = out.bytes[i]; img.bytes[134 + i + 1] = out.bytes[i + 1];
         img.bytes[134 + i + 2] = out.bytes[i + 2]; img.bytes[134 + i + 3] = out.bytes[i + 3];
         img.bytes[134 + i + 4] = out.bytes[i + 4]; img.bytes[134 + i + 5] = out.bytes[i + 5];
@@ -179,7 +179,7 @@ machine write_start_and_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffe
         transition { _ -> copy_code(img, out, i + 16) }
     }
     machine step(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 65536, i < 65536 terminates? {
+    requires out.len <= |emit|::OUT_BUF_CAP, i < |emit|::OUT_BUF_CAP terminates? {
         img.bytes[134 + i] = out.bytes[i];
         transition { _ -> copy_code(img, out, i + 1) }
     }
@@ -187,19 +187,19 @@ machine write_start_and_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffe
 
 public machine emit_elf64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Elf64Image) -> bool terminates? {
     reset_elf64(img);
-    transition out.ok && out.len <= 65536 && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && out.len <= |emit|::OUT_BUF_CAP && main_decl_id > 0 && main_decl_id < 512 {
         true -> check_main(out, main_decl_id, img),
         _ -> false
     }
     machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable Elf64Image) -> bool
-    requires out.len <= 65536, did < 512 terminates? {
+    requires out.len <= |emit|::OUT_BUF_CAP, did < 512 terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> build_img(out, out.decl_offsets[did], img),
             _ -> false
         }
     }
     machine build_img(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable Elf64Image) -> bool
-    requires out.len <= 65536 terminates? {
+    requires out.len <= |emit|::OUT_BUF_CAP terminates? {
         let total: u64 = 134 + out.len;
         img.dirty_end = total;
         write_elf_headers(img, total);
@@ -1161,8 +1161,9 @@ public machine write_elf64_linked_metadata(
         dc.soname_off = 0;
 
         let ok1: bool = copy_needed_strs(spec, lay, img, b, @mutable dc, 0);
-        let ok2: bool = ok1 && match spec.is_shared && spec.soname_len > 0 && dc.str_cur <= 65536 {
-            true -> write_soname(spec, lay, img, b, @mutable dc),
+        let cur_so: u64 = dc.str_cur;
+        let ok2: bool = ok1 && match spec.is_shared && spec.soname_len > 0 && cur_so <= 65536 {
+            true -> write_soname(spec, lay, img, b, @mutable dc, cur_so),
             _ -> true
         };
         let ok3: bool = ok2 && write_imports(spec, lay, img, b, @mutable dc, 0);
@@ -1194,12 +1195,12 @@ public machine write_elf64_linked_metadata(
         }
     }
 
-    machine write_soname(spec: @ElfLinkSpec, lay: Elf64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], dc: @mutable ElfDynCursor) -> bool terminates? {
-        let cur: u64 = dc.str_cur;
-        let ok: bool = cur <= 65536 && lay.dynstr_off <= 65536
+    machine write_soname(spec: @ElfLinkSpec, lay: Elf64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], dc: @mutable ElfDynCursor, cur: u64) -> bool
+    requires cur <= 65536 terminates? {
+        let ok: bool = lay.dynstr_off <= 65536
             && copy_pool_to_img(spec, spec.soname_off, spec.soname_len, img, b, lay.dynstr_off + cur);
         dc.soname_off = (cur & 4294967295) as u32;
-        dc.str_cur = match cur <= 65536 { true -> cur + (spec.soname_len as u64) + 1, _ -> cur };
+        dc.str_cur = cur + (spec.soname_len as u64) + 1;
         ok
     }
 

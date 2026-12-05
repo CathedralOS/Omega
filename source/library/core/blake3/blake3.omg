@@ -244,17 +244,14 @@ machine push_chunk_cv(hasher: @mutable Hasher, cv: @mutable [u32; 8], total_chun
 requires hasher.stack_len < STACK_CAP
 reaches none {
     let depth: u64 = hasher.stack_len;
-    match depth <= STACK_CAP && hasher.stack_len == depth {
-        true -> merge_loop(hasher, cv, total_chunks, depth),
-        _ -> {}
-    };
+    merge_loop(hasher, cv, total_chunks, depth);
     let pos: u64 = hasher.stack_len;
     transition pos < STACK_CAP {
         true -> store_cv(hasher, pos, cv),
         _ -> done()
     }
     machine merge_loop(hasher: @mutable Hasher, cv: @mutable [u32; 8], remaining: u64, depth: u64)
-    requires depth <= STACK_CAP && hasher.stack_len == depth
+    requires depth <= STACK_CAP
     reaches none
     terminates by depth -> |nat|::Nat::Descending {
         transition (remaining & 1u64) == 0u64 && depth > 0u64 {
@@ -263,25 +260,17 @@ reaches none {
         }
     }
     machine merge_one(hasher: @mutable Hasher, cv: @mutable [u32; 8], remaining: u64, depth: u64)
-    requires depth >= 1u64 && depth <= STACK_CAP && hasher.stack_len == depth
+    requires depth >= 1u64 && depth <= STACK_CAP
     reaches none
     terminates by depth -> |nat|::Nat::Descending {
         let top_idx: u64 = depth - 1u64;
         mutable left: [u32; 8];
-        transition top_idx < STACK_CAP {
-            true -> {
-                load_stack_cv(hasher, top_idx, @mutable left);
-                hasher.stack_len = top_idx;
-                mutable combined: [u32; 8];
-                compress_parent_into(@left, cv, PARENT, @mutable combined);
-                copy_cv(@combined, cv);
-                transition top_idx <= STACK_CAP && hasher.stack_len == top_idx {
-                    true -> merge_loop(hasher, cv, remaining >> 1u64, top_idx),
-                    _ -> done()
-                }
-            },
-            _ -> done()
-        }
+        load_stack_cv(hasher, top_idx, @mutable left);
+        hasher.stack_len = top_idx;
+        mutable combined: [u32; 8];
+        compress_parent_into(@left, cv, PARENT, @mutable combined);
+        copy_cv(@combined, cv);
+        merge_loop(hasher, cv, remaining >> 1u64, top_idx)
     }
     machine store_cv(hasher: @mutable Hasher, pos: u64, cv: @[u32; 8])
     requires pos < STACK_CAP
@@ -372,12 +361,9 @@ reaches none {
 public machine update_slice(hasher: @mutable Hasher, data: @[u8])
 reaches none {
     let total: u64 = data.length;
-    transition total <= data.length {
-        true -> loop_bytes(hasher, data, 0u64, total),
-        _ -> done()
-    }
+    loop_bytes(hasher, data, 0u64, total)
     machine loop_bytes(hasher: @mutable Hasher, data: @[u8], idx: u64, total: u64)
-    requires idx <= total && total <= data.length
+    requires idx <= total
     reaches none
     terminates by idx -> |nat|::Nat::IncreasingTo(total) {
         transition idx < total && idx < data.length {
@@ -386,15 +372,12 @@ reaches none {
         }
     }
     machine feed(hasher: @mutable Hasher, data: @[u8], idx: u64, total: u64)
-    requires idx < total && idx < data.length && total <= data.length
+    requires idx < total && idx < data.length
     reaches none
     terminates by idx -> |nat|::Nat::IncreasingTo(total) {
         update_byte(hasher, data[idx]);
         let next: u64 = idx + 1u64;
-        transition next <= total && total <= data.length {
-            true -> loop_bytes(hasher, data, next, total),
-            _ -> done()
-        }
+        loop_bytes(hasher, data, next, total)
     }
     machine done() reaches none {}
 }

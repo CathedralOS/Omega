@@ -35,15 +35,9 @@ use cli.omg as cli;
 
 // --- Helpers ---
 
-machine read_u16_le_arr(b: @[u8], pos: u64) -> u16 terminates? {
-    transition pos < 1000000 && pos + 1 < b.length {
-        true -> rd(b, pos),
-        _ -> 0
-    }
-    machine rd(b: @[u8], pos: u64) -> u16
-    requires pos < 1000000, pos + 1 < b.length terminates? {
-        (b[pos] as u16) | ((b[pos + 1] as u16) << 8)
-    }
+machine read_u16_le_arr(b: @[u8], pos: u64) -> u16
+requires pos < 1000000, pos + 1 < b.length terminates? {
+    (b[pos] as u16) | ((b[pos + 1] as u16) << 8)
 }
 
 machine read_u32_le_arr(b: @[u8], pos: u64) -> u32 terminates? {
@@ -57,15 +51,9 @@ machine read_u32_le_arr(b: @[u8], pos: u64) -> u32 terminates? {
     }
 }
 
-machine read_u32_be_arr(b: @[u8], pos: u64) -> u32 terminates? {
-    transition pos < 1000000 && pos + 3 < b.length {
-        true -> rd(b, pos),
-        _ -> 0
-    }
-    machine rd(b: @[u8], pos: u64) -> u32
-    requires pos < 1000000, pos + 3 < b.length terminates? {
-        ((b[pos] as u32) << 24) | ((b[pos + 1] as u32) << 16) | ((b[pos + 2] as u32) << 8) | (b[pos + 3] as u32)
-    }
+machine read_u32_be_arr(b: @[u8], pos: u64) -> u32
+requires pos < 1000000, pos + 3 < b.length terminates? {
+    ((b[pos] as u32) << 24) | ((b[pos + 1] as u32) << 16) | ((b[pos + 2] as u32) << 8) | (b[pos + 3] as u32)
 }
 
 machine hash_psi_buf(buf: @|psi|::PsiBuffer) -> u64 terminates? {

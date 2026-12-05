@@ -75,7 +75,7 @@ public machine contains_any_inductive(ta: @|tm|::TermArena, root: u32, base: u32
         }
     }
     machine inspect(ta: @|tm|::TermArena, st: @mutable [u32; 128], nsp: u32, base: u32, end: u32, h: u32) -> bool
-    requires nsp < 128, h < 16384 terminates? {
+    requires nsp < 128, h < |tm|::MAX_TERMS terminates? {
         let t: u8 = ta.tag[h];
         transition t == |tm|::T_CONST {
             true -> chk_c(ta, st, nsp, base, end, ta.c0[h]),
@@ -125,7 +125,7 @@ machine levels_match_identity(la: @mutable |lvl|::LevelArena, ta: @|tm|::TermAre
         _ -> false
     }
     machine chk(la: @mutable |lvl|::LevelArena, ta: @|tm|::TermArena, head: u32, arity: u32) -> bool
-    requires head < 16384, arity <= 8 terminates? {
+    requires head < |tm|::MAX_TERMS, arity <= 8 terminates? {
         let start: u32 = ta.c1[head];
         let n: u32 = ta.c2[head];
         transition n == arity {
@@ -135,21 +135,21 @@ machine levels_match_identity(la: @mutable |lvl|::LevelArena, ta: @|tm|::TermAre
     }
     machine loop_l(la: @mutable |lvl|::LevelArena, ta: @|tm|::TermArena, start: u32, i: u32, n: u32) -> bool
     requires n <= 8 terminates? {
-        transition i < n && i < 8 && start < 4096 {
+        transition i < n && i < 8 && start < |tm|::MAX_CONST_LEVELS {
             true -> chk_one(la, ta, start, i, n),
             _ -> true
         }
     }
     machine chk_one(la: @mutable |lvl|::LevelArena, ta: @|tm|::TermArena, start: u32, i: u32, n: u32) -> bool
-    requires n <= 8, i < 8, start < 4096 terminates? {
+    requires n <= 8, i < 8, start < |tm|::MAX_CONST_LEVELS terminates? {
         let pos: u32 = start + i;
-        transition pos < 4096 {
+        transition pos < |tm|::MAX_CONST_LEVELS {
             true -> cmp_one(la, ta, start, i, n, pos),
             _ -> false
         }
     }
     machine cmp_one(la: @mutable |lvl|::LevelArena, ta: @|tm|::TermArena, start: u32, i: u32, n: u32, pos: u32) -> bool
-    requires n <= 8, i < 8, pos < 4096 terminates? {
+    requires n <= 8, i < 8, pos < |tm|::MAX_CONST_LEVELS terminates? {
         let actual: u16 = ta.const_levels[pos];
         let expected: u16 = |lvl|::level_param(la, i);
         transition |lvl|::levels_equal(la, actual, expected) {
@@ -191,7 +191,7 @@ machine check_inductive_head(
         _ -> IndHeadRes { matched_m: 0, num_indices: 0, err: wrong_head_err }
     }
     machine chk_const(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ibs: @IndBlockScratch, head: u32, args: @[u32; 32], argc: u32, base: u32, expected_target: u32, level_arity: u32, dap: u32, budget: @mutable |lvl|::Budget, werr: u8, out_idx: @mutable [u32; 8]) -> IndHeadRes
-    requires head < 16384 terminates? {
+    requires head < |tm|::MAX_TERMS terminates? {
         let t: u8 = ta.tag[head];
         let decl: u32 = ta.c0[head];
         let nm: u32 = ibs.nm;
@@ -236,7 +236,7 @@ machine check_inductive_head(
         }
     }
     machine cmp_pvar(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ibs: @IndBlockScratch, args: @[u32; 32], base: u32, dap: u32, budget: @mutable |lvl|::Budget, out_idx: @mutable [u32; 8], m: u32, np: u32, ni: u32, p: u32, h: u32) -> IndHeadRes
-    requires np <= 8, ni <= 8, p < np, h < 16384, dap <= 1024 terminates? {
+    requires np <= 8, ni <= 8, p < np, h < |tm|::MAX_TERMS, dap <= 1024 terminates? {
         let exp_var: u32 = dap + ((np - 1) - p);
         let th: u8 = ta.tag[h];
         let c0h: u32 = ta.c0[h];
@@ -756,7 +756,7 @@ requires nm <= 4, np <= 8, nc <= 8, pos < 64 terminates? {
         }
     }
     machine peel_ind_step(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, ibs: @mutable IndBlockScratch, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, larity: u32, m: u32, ind_pos: u32, head: u32, bcount: u32, budget: @mutable |lvl|::Budget) -> IndCheckRes
-    requires nm <= 4, np <= 8, nc <= 8, pos < 64, m < nm, head < 16384 terminates? {
+    requires nm <= 4, np <= 8, nc <= 8, pos < 64, m < nm, head < |tm|::MAX_TERMS terminates? {
         let ht: u8 = ta.tag[head];
         let h0: u32 = ta.c0[head];
         let h1: u32 = ta.c1[head];
@@ -857,19 +857,19 @@ requires nm <= 4, np <= 8, nc <= 8, pos < 64 terminates? {
     }
     machine peel_sort(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, ibs: @mutable IndBlockScratch, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, larity: u32, m: u32, ind_pos: u32, ht: u8, h0: u32, h1: u32, bcount: u32, budget: @mutable |lvl|::Budget) -> IndCheckRes
     requires nm <= 4, np <= 8, nc <= 8, pos < 64, m < nm terminates? {
-        transition ht == |tm|::T_SORT && h1 == |tm|::SORT_TYPE && h0 < 512 {
+        transition ht == |tm|::T_SORT && h1 == |tm|::SORT_TYPE && h0 < |lvl|::MAX_LEVELS {
             true -> chk_np(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, m, ind_pos, h0, bcount, budget),
             _ -> IndCheckRes { consumed: 0, failed_decl: ind_pos, err: |lvl|::ERR_INDUCTIVE_SORT_NOT_RELEVANT }
         }
         machine chk_np(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, ibs: @mutable IndBlockScratch, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, larity: u32, m: u32, ind_pos: u32, h0: u32, bcount: u32, budget: @mutable |lvl|::Budget) -> IndCheckRes
-        requires nm <= 4, np <= 8, nc <= 8, pos < 64, m < nm, h0 < 512 terminates? {
+        requires nm <= 4, np <= 8, nc <= 8, pos < 64, m < nm, h0 < |lvl|::MAX_LEVELS terminates? {
             transition bcount >= np {
                 true -> save_lvl(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, m, h0, budget),
                 _ -> IndCheckRes { consumed: 0, failed_decl: ind_pos, err: |lvl|::ERR_INDUCTIVE_PARAM_MISMATCH }
             }
         }
         machine save_lvl(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, ibs: @mutable IndBlockScratch, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, larity: u32, m: u32, h0: u32, budget: @mutable |lvl|::Budget) -> IndCheckRes
-        requires nm <= 4, np <= 8, nc <= 8, pos < 64, m < nm, h0 < 512 terminates? {
+        requires nm <= 4, np <= 8, nc <= 8, pos < 64, m < nm, h0 < |lvl|::MAX_LEVELS terminates? {
             ibs.ind_levels[m] = h0 as u16;
             check_formers(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, m + 1, budget)
         }
@@ -940,7 +940,7 @@ requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64 terminates? {
         }
     }
     machine cpp_pi(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, ibs: @mutable IndBlockScratch, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, larity: u32, c: u32, cpos: u32, target_m: u32, head: u32, p: u32, budget: @mutable |lvl|::Budget) -> IndCheckRes
-    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, p < np, head < 16384 terminates? {
+    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, p < np, head < |tm|::MAX_TERMS terminates? {
         let dom: u32 = ta.c0[head];
         let cod: u32 = ta.c1[head];
         transition ta.tag[head] == |tm|::T_PI {
@@ -988,7 +988,7 @@ requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64 terminates? {
         }
     }
     machine cpf_step(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, ibs: @mutable IndBlockScratch, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, larity: u32, c: u32, cpos: u32, target_m: u32, head: u32, budget: @mutable |lvl|::Budget) -> IndCheckRes
-    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, head < 16384 terminates? {
+    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, head < |tm|::MAX_TERMS terminates? {
         let dom: u32 = ta.c0[head];
         let cod: u32 = ta.c1[head];
         transition ta.tag[head] == |tm|::T_PI {
@@ -1048,7 +1048,7 @@ requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64 terminates? {
         }
     }
     machine crf_step(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, ibs: @mutable IndBlockScratch, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, larity: u32, c: u32, cpos: u32, target_m: u32, orig_dom: u32, cod: u32, budget: @mutable |lvl|::Budget, tlvl: u16, fidx: u32, rfi: u32, fh: u32, rlen: u32) -> IndCheckRes
-    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, rfi < 16, fh < 16384 terminates? {
+    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, rfi < 16, fh < |tm|::MAX_TERMS terminates? {
         let ad: u32 = ta.c0[fh];
         let ac: u32 = ta.c1[fh];
         transition ta.tag[fh] == |tm|::T_PI {
@@ -1472,7 +1472,7 @@ requires np <= 8, nm <= 4 terminates? {
         }
     }
     machine pi_step(ta: @|tm|::TermArena, ibs: @mutable IndBlockScratch, cur: u32, np: u32, m: u32, bc: u32)
-    requires np <= 8, m < 4, cur < 16384, bc < 16 terminates? {
+    requires np <= 8, m < 4, cur < |tm|::MAX_TERMS, bc < 16 terminates? {
         transition ta.tag[cur] == |tm|::T_PI {
             true -> pi_rec(ta, ibs, ta.c0[cur], ta.c1[cur], np, m, bc),
             _ -> ind_done()
@@ -1537,7 +1537,7 @@ requires nm <= 4, np <= 8, nc <= 8, base < 64 terminates? {
             _ -> cur
         }
         machine sp_step(ta: @|tm|::TermArena, cur: u32, nrem: u32) -> u32
-        requires cur < 16384 terminates? {
+        requires cur < |tm|::MAX_TERMS terminates? {
             transition ta.tag[cur] == |tm|::T_PI {
                 true -> skip_pis(ta, ta.c1[cur], nrem),
                 _ -> cur
@@ -1552,7 +1552,7 @@ requires nm <= 4, np <= 8, nc <= 8, base < 64 terminates? {
         }
     }
     machine pcf_step(ta: @|tm|::TermArena, ibs: @mutable IndBlockScratch, base: u32, nm: u32, np: u32, c: u32, cur: u32)
-    requires nm <= 4, np <= 8, c < 8, base < 64, cur < 16384 terminates? {
+    requires nm <= 4, np <= 8, c < 8, base < 64, cur < |tm|::MAX_TERMS terminates? {
         transition ta.tag[cur] == |tm|::T_PI {
             true -> pcf_field(ta, ibs, base, nm, np, c, ta.c0[cur], ta.c1[cur]),
             _ -> pcf_ret(ta, ibs, np, c, cur)
@@ -1581,7 +1581,7 @@ requires nm <= 4, np <= 8, nc <= 8, base < 64 terminates? {
             let head_t: u32 = peel_rf_b(ta, ibs, dom, rfi);
             mutable args: [u32; 32];
             let uw: |whnf|::UnwindRes = |whnf|::unwind_app(ta, head_t, @mutable args);
-            let rec_m: u32 = match uw.head < 16384 { true -> get_recm(ta, uw.head, base, nm), _ -> 0 };
+            let rec_m: u32 = match uw.head < |tm|::MAX_TERMS { true -> get_recm(ta, uw.head, base, nm), _ -> 0 };
             ibs.rf_target_m[rfi] = rec_m;
             ibs.rf_idx_start[rfi] = ibs.rf_idx_tot;
             let ni: u32 = match uw.argc >= np { true -> sub_u(uw.argc, np), _ -> 0 };
@@ -1607,7 +1607,7 @@ requires nm <= 4, np <= 8, nc <= 8, base < 64 terminates? {
             }
         }
         machine prb_step(ta: @|tm|::TermArena, ibs: @mutable IndBlockScratch, cur: u32, rfi: u32) -> u32
-        requires rfi < 16, cur < 16384 terminates? {
+        requires rfi < 16, cur < |tm|::MAX_TERMS terminates? {
             transition ta.tag[cur] == |tm|::T_PI {
                 true -> prb_push(ta, ibs, ta.c0[cur], ta.c1[cur], rfi),
                 _ -> cur
@@ -1631,12 +1631,12 @@ requires nm <= 4, np <= 8, nc <= 8, base < 64 terminates? {
         }
         machine get_recm(ta: @|tm|::TermArena, h: u32, base: u32, nm: u32) -> u32
         requires base < 64, nm <= 4 terminates? {
-            transition h < 16384 {
+            transition h < |tm|::MAX_TERMS {
                 true -> gm_r(ta, h, base, nm),
                 _ -> 0
             }
             machine gm_r(ta: @|tm|::TermArena, h: u32, base: u32, nm: u32) -> u32
-            requires h < 16384, base < 64, nm <= 4 terminates? {
+            requires h < |tm|::MAX_TERMS, base < 64, nm <= 4 terminates? {
                 let d: u32 = ta.c0[h];
                 transition ta.tag[h] == |tm|::T_CONST && d >= base && d < base + nm {
                     true -> (d - base),
@@ -1644,10 +1644,7 @@ requires nm <= 4, np <= 8, nc <= 8, base < 64 terminates? {
                 }
             }
         }
-        machine sub_u(a: u32, b: u32) -> u32 terminates? {
-            transition a >= b { true -> do_sub(a, b), _ -> 0 }
-            machine do_sub(a: u32, b: u32) -> u32 requires a >= b terminates? { a - b }
-        }
+        machine sub_u(a: u32, b: u32) -> u32 requires a >= b terminates? { a - b }
         machine cp_a_rf(ibs: @mutable IndBlockScratch, args: @[u32; 32], np: u32, i: u32, n: u32)
         requires np <= 8 terminates? {
             let dp: u32 = ibs.rf_idx_tot;
@@ -1688,10 +1685,7 @@ requires nm <= 4, np <= 8, nc <= 8, base < 64 terminates? {
         ibs.ctor_out_len[c] = ni;
         cp_a_o(ibs, @args, np, 0, ni);
 
-        machine sub_u2(a: u32, b: u32) -> u32 terminates? {
-            transition a >= b { true -> do_sub(a, b), _ -> 0 }
-            machine do_sub(a: u32, b: u32) -> u32 requires a >= b terminates? { a - b }
-        }
+        machine sub_u2(a: u32, b: u32) -> u32 requires a >= b terminates? { a - b }
         machine cp_a_o(ibs: @mutable IndBlockScratch, args: @[u32; 32], np: u32, i: u32, n: u32)
         requires np <= 8 terminates? {
             let dp: u32 = ibs.ctor_out_tot;

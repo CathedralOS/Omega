@@ -19,9 +19,9 @@ machine rd_u8(b: @[u8], off: u64) -> u8 terminates? {
     machine r(b: @[u8], off: u64) -> u8 requires off < b.length terminates? { b[off] }
 }
 
-machine wr_u8(b: @mutable [u8], off: u64, v: u8) terminates? {
-    transition off < b.length { true -> w(b, off, v), _ -> {} }
-    machine w(b: @mutable [u8], off: u64, v: u8) requires off < b.length terminates? { b[off] = v; }
+machine wr_u8(b: @mutable [u8], off: u64, v: u8)
+requires off < b.length terminates? {
+    b[off] = v;
 }
 
 machine rd_u16_le(b: @[u8], off: u64) -> u16 terminates? {
@@ -62,7 +62,8 @@ machine str_eq_at(b: @[u8], off: u64, want: @[u8]) -> bool terminates? {
 
 // --- G1: Dynamic ELF64 x86-64 (ET_EXEC, 5 Phdrs, .gnu.version_r, PLT/GOT, call patching) ---
 
-machine test_g1_elf64_x64_dynamic(buf: @mutable [u8]) -> bool terminates? {
+machine test_g1_elf64_x64_dynamic(buf: @mutable [u8]) -> bool
+requires buf.length == 81920 terminates? {
     mutable spec: |elf64|::ElfLinkSpec;
     |elf64|::elf_link_spec_init(false, false, @mutable spec);
     let lib0: [u8; 9]  = "libc.so.6";
@@ -148,7 +149,8 @@ machine test_g2_elf64_arm64_dynamic(buf: @mutable [u8]) -> bool terminates? {
 
 // --- G3: ELF64 ET_DYN Shared Library (`.so`, 4 Phdrs, no PT_INTERP, e_entry=0, .gnu.hash exports) ---
 
-machine test_g3_elf64_et_dyn_shared(buf: @mutable [u8]) -> bool terminates? {
+machine test_g3_elf64_et_dyn_shared(buf: @mutable [u8]) -> bool
+requires buf.length == 81920 terminates? {
     mutable spec: |elf64|::ElfLinkSpec;
     |elf64|::elf_link_spec_init(true, false, @mutable spec);
     let so: [u8; 13] = "libomega.so.1";
@@ -188,7 +190,8 @@ machine test_g3_elf64_et_dyn_shared(buf: @mutable [u8]) -> bool terminates? {
 
 // --- G4: Dynamic Mach-O ARM64 (MH_EXECUTE, 16 KiB pages, stubs/GOT, chained fixups, SHA-256 sig) ---
 
-machine test_g4_macho_arm64_dynamic(buf: @mutable [u8]) -> bool terminates? {
+machine test_g4_macho_arm64_dynamic(buf: @mutable [u8]) -> bool
+requires buf.length == 81920 terminates? {
     mutable spec: |macho|::MachOLinkSpec;
     |macho|::macho_link_spec_init(false, @mutable spec);
     let d0: [u8; 26] = "/usr/lib/libSystem.B.dylib";
@@ -388,7 +391,8 @@ machine test_g7_pe64_arm64_multi_dll(buf: @mutable [u8]) -> bool terminates? {
 
 // --- G8: PE32+ Subsystems (GUI=2, UEFI EFI_APPLICATION=10 with 0 imports, >=128 KiB stack, .reloc) ---
 
-machine test_g8_pe64_gui_and_uefi(buf: @mutable [u8]) -> bool terminates? {
+machine test_g8_pe64_gui_and_uefi(buf: @mutable [u8]) -> bool
+requires buf.length == 81920 terminates? {
     // 1. GUI Subsystem (PE_SUBSYS_GUI = 2)
     mutable gui_s: |pe64|::PeLinkSpec;
     |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_GUI, false, false, @mutable gui_s);
@@ -483,7 +487,8 @@ machine test_g9_pe64_shared_dll(buf: @mutable [u8]) -> bool terminates? {
 
 // --- G10: Callback Trampolines (x64 24B, ARM64 20B) & Byte-for-Byte Determinism ---
 
-machine test_g10_trampolines_and_determinism(buf: @mutable [u8]) -> bool terminates? {
+machine test_g10_trampolines_and_determinism(buf: @mutable [u8]) -> bool
+requires buf.length == 81920 terminates? {
     mutable t_x64: [u8; 32];
     mutable t_a64: [u8; 32];
     let n_x64: u64 = |pe64|::emit_callback_trampoline_x64(64, 1024, @mutable t_x64[..], 0);
@@ -553,13 +558,13 @@ machine fnv1a_slice(b: @[u8], len: u64) -> u64 terminates? {
 public machine run_all_diag() -> u64 terminates? {
     mutable slab_buf: [u8; 81920];
     transition test_g1_elf64_x64_dynamic(@mutable slab_buf[..]) { true -> g2(@mutable slab_buf[..]), _ -> 1 }
-    machine g2(b: @mutable [u8]) -> u64 terminates? { transition test_g2_elf64_arm64_dynamic(b) { true -> g3(b), _ -> 2 } }
-    machine g3(b: @mutable [u8]) -> u64 terminates? { transition test_g3_elf64_et_dyn_shared(b) { true -> g4(b), _ -> 3 } }
-    machine g4(b: @mutable [u8]) -> u64 terminates? { transition test_g4_macho_arm64_dynamic(b) { true -> g5(b), _ -> 4 } }
-    machine g5(b: @mutable [u8]) -> u64 terminates? { transition test_g5_macho_mh_dylib(b) { true -> g6(b), _ -> 5 } }
-    machine g6(b: @mutable [u8]) -> u64 terminates? { transition test_g6_pe64_x64_multi_dll(b) { true -> g7(b), _ -> 6 } }
-    machine g7(b: @mutable [u8]) -> u64 terminates? { transition test_g7_pe64_arm64_multi_dll(b) { true -> g8(b), _ -> 7 } }
-    machine g8(b: @mutable [u8]) -> u64 terminates? { transition test_g8_pe64_gui_and_uefi(b) { true -> g9(b), _ -> 8 } }
-    machine g9(b: @mutable [u8]) -> u64 terminates? { transition test_g9_pe64_shared_dll(b) { true -> g10(b), _ -> 9 } }
-    machine g10(b: @mutable [u8]) -> u64 terminates? { transition test_g10_trampolines_and_determinism(b) { true -> 0, _ -> 10 } }
+    machine g2(b: @mutable [u8]) -> u64 requires b.length == 81920 terminates? { transition test_g2_elf64_arm64_dynamic(b) { true -> g3(b), _ -> 2 } }
+    machine g3(b: @mutable [u8]) -> u64 requires b.length == 81920 terminates? { transition test_g3_elf64_et_dyn_shared(b) { true -> g4(b), _ -> 3 } }
+    machine g4(b: @mutable [u8]) -> u64 requires b.length == 81920 terminates? { transition test_g4_macho_arm64_dynamic(b) { true -> g5(b), _ -> 4 } }
+    machine g5(b: @mutable [u8]) -> u64 requires b.length == 81920 terminates? { transition test_g5_macho_mh_dylib(b) { true -> g6(b), _ -> 5 } }
+    machine g6(b: @mutable [u8]) -> u64 requires b.length == 81920 terminates? { transition test_g6_pe64_x64_multi_dll(b) { true -> g7(b), _ -> 6 } }
+    machine g7(b: @mutable [u8]) -> u64 requires b.length == 81920 terminates? { transition test_g7_pe64_arm64_multi_dll(b) { true -> g8(b), _ -> 7 } }
+    machine g8(b: @mutable [u8]) -> u64 requires b.length == 81920 terminates? { transition test_g8_pe64_gui_and_uefi(b) { true -> g9(b), _ -> 8 } }
+    machine g9(b: @mutable [u8]) -> u64 requires b.length == 81920 terminates? { transition test_g9_pe64_shared_dll(b) { true -> g10(b), _ -> 9 } }
+    machine g10(b: @mutable [u8]) -> u64 requires b.length == 81920 terminates? { transition test_g10_trampolines_and_determinism(b) { true -> 0, _ -> 10 } }
 }

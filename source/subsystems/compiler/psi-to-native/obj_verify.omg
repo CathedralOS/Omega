@@ -740,8 +740,7 @@ public machine verify_object_for_target(target: u8, img: @[u8], img_len: u64) ->
             3 -> verify_macho64_image(img, img_len),
             4 -> verify_pe64_image(img, img_len),
             5 -> verify_pe64_image(img, img_len),
-            6 -> verify_macho64_image(img, img_len),
-            _ -> ov_fail(|chk|::CHK_OBJ_HEADER)
+            _ -> verify_macho64_image(img, img_len)
         };
         transition r.ok && r.machine_arch != expected_arch {
             true -> ov_fail(|chk|::CHK_OBJ_HEADER),

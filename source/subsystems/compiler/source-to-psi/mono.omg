@@ -116,13 +116,13 @@ public machine reset_mono(mono: @mutable MonoTable) terminates? {
     clear_dirty(mono, 0, dbc);
 
     machine clear_dirty(mono: @mutable MonoTable, i: u64, lim: u64) terminates? {
-        transition i < lim && i < 128 {
+        transition i < lim && i < MAX_MONOS {
             true -> step_d(mono, i, lim),
             _ -> {}
         }
     }
     machine step_d(mono: @mutable MonoTable, i: u64, lim: u64)
-    requires i < 128 terminates? {
+    requires i < MAX_MONOS terminates? {
         let b: u64 = mono.dirty_buckets[i] as u64;
         match b < 256 {
             true -> { mono.buckets[b] = 0; },
@@ -142,12 +142,12 @@ public machine fail_mono(mono: @mutable MonoTable, code: u8, pos: u64) -> bool t
 }
 
 public machine load_subst(mono: @MonoTable, mid: u64) -> TypeSubst terminates? {
-    transition mid > 0 && mid <= mono.mono_count && mid < 128 {
+    transition mid > 0 && mid <= mono.mono_count && mid < MAX_MONOS {
         true -> read_s(mono, mid, mid * 4),
         _ -> empty_subst()
     }
     machine read_s(mono: @MonoTable, mid: u64, base: u64) -> TypeSubst
-    requires mid < 128, base < 509 terminates? {
+    requires mid < MAX_MONOS, base < 509 terminates? {
         TypeSubst {
             template_decl: mono.template_decl[mid],
             arg_count: mono.arg_count[mid],
@@ -287,13 +287,13 @@ public machine type_copy_kind(prog: @|arena|::ProgramArena, ty: u16) -> u8 termi
         _ -> |arena|::COPY_COPY
     }
     machine data_ck(prog: @|arena|::ProgramArena, did: u64) -> u8 terminates? {
-        transition did > 0 && did <= prog.decl_count && did < 512 {
+        transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> read_ck(prog, did),
             _ -> |arena|::COPY_AFFINE
         }
     }
     machine read_ck(prog: @|arena|::ProgramArena, did: u64) -> u8
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         prog.decls[did].copy_kind
     }
 }
@@ -306,8 +306,8 @@ machine scalar_or_data_size(prog: @|arena|::ProgramArena, ty: u16) -> u64 termin
         _ -> |fir|::scalar_byte_size(ty)
     }
     machine data_sz(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
-        transition did > 0 && did <= prog.decl_count && did < 512 { true -> r_sz(prog, did), _ -> 0 }
-        machine r_sz(prog: @|arena|::ProgramArena, did: u64) -> u64 requires did < 512 terminates? { prog.decls[did].byte_size }
+        transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS { true -> r_sz(prog, did), _ -> 0 }
+        machine r_sz(prog: @|arena|::ProgramArena, did: u64) -> u64 requires did < |arena|::MAX_DECLS terminates? { prog.decls[did].byte_size }
     }
 }
 
@@ -319,8 +319,8 @@ machine scalar_or_data_align(prog: @|arena|::ProgramArena, ty: u16) -> u64 termi
         _ -> |fir|::scalar_align(ty)
     }
     machine data_al(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
-        transition did > 0 && did <= prog.decl_count && did < 512 { true -> r_al(prog, did), _ -> 1 }
-        machine r_al(prog: @|arena|::ProgramArena, did: u64) -> u64 requires did < 512 terminates? {
+        transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS { true -> r_al(prog, did), _ -> 1 }
+        machine r_al(prog: @|arena|::ProgramArena, did: u64) -> u64 requires did < |arena|::MAX_DECLS terminates? {
             let a: u64 = prog.decls[did].align;
             match a == 0 { true -> 1, _ -> a }
         }
@@ -350,27 +350,27 @@ machine type_align_mono(prog: @|arena|::ProgramArena, ty: u16, elem_ty: u16) -> 
 // --- Generic parameter lookup helpers ---
 
 public machine count_non_lt_gparams(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
-    transition did > 0 && did <= prog.decl_count && did < 512 {
+    transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> start_c(prog, did),
         _ -> 0
     }
     machine start_c(prog: @|arena|::ProgramArena, did: u64) -> u64
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition d.first_gparam <= 256 && d.gparam_count <= 256 && d.first_gparam + d.gparam_count <= 256 {
+        transition d.first_gparam <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && d.first_gparam + d.gparam_count <= |arena|::MAX_GPARAMS {
             true -> walk(prog, d.first_gparam, d.gparam_count, 0, 0),
             _ -> 0
         }
     }
     machine walk(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64, cnt: u64) -> u64
-    requires fg <= 256, gc <= 256, fg + gc <= 256 terminates? {
-        transition k < gc && fg + k < 256 && cnt < 16 {
+    requires fg <= |arena|::MAX_GPARAMS, gc <= |arena|::MAX_GPARAMS, fg + gc <= |arena|::MAX_GPARAMS terminates? {
+        transition k < gc && fg + k < |arena|::MAX_GPARAMS && cnt < 16 {
             true -> step(prog, fg, gc, k, fg + k, cnt),
             _ -> cnt
         }
     }
     machine step(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64, slot: u64, cnt: u64) -> u64
-    requires fg <= 256, gc <= 256, fg + gc <= 256, k < 256, slot < 256, cnt < 16 terminates? {
+    requires fg <= |arena|::MAX_GPARAMS, gc <= |arena|::MAX_GPARAMS, fg + gc <= |arena|::MAX_GPARAMS, k < 256, slot < 256, cnt < 16 terminates? {
         let gp: |arena|::GenericParam = prog.gparams[slot];
         let inc: u64 = match gp.kind != |arena|::GPARAM_LIFETIME && gp.kind != |arena|::GPARAM_NONE && gp.kind != |arena|::GPARAM_SOME { true -> 1, _ -> 0 };
         walk(prog, fg, gc, k + 1, cnt + inc)
@@ -379,27 +379,27 @@ public machine count_non_lt_gparams(prog: @|arena|::ProgramArena, did: u64) -> u
 
 public machine get_non_lt_gparam(prog: @|arena|::ProgramArena, did: u64, nth: u64) -> |arena|::GenericParam terminates? {
     let empty_gp: |arena|::GenericParam = |arena|::GenericParam { kind: 0, prop_bound: 0, const_ty_id: 0, name_start: 0, name_len: 0, trait_decl_id: 0, trait_args_start: 0, trait_args_len: 0 };
-    transition did > 0 && did <= prog.decl_count && did < 512 && nth < 4 {
+    transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS && nth < 4 {
         true -> start_g(prog, did, nth, empty_gp),
         _ -> empty_gp
     }
     machine start_g(prog: @|arena|::ProgramArena, did: u64, nth: u64, empty_gp: |arena|::GenericParam) -> |arena|::GenericParam
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition d.first_gparam <= 256 && d.gparam_count <= 256 && d.first_gparam + d.gparam_count <= 256 {
+        transition d.first_gparam <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && d.first_gparam + d.gparam_count <= |arena|::MAX_GPARAMS {
             true -> walk(prog, d.first_gparam, d.gparam_count, 0, 0, nth, empty_gp),
             _ -> empty_gp
         }
     }
     machine walk(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64, seen: u64, nth: u64, empty_gp: |arena|::GenericParam) -> |arena|::GenericParam
-    requires fg <= 256, gc <= 256, fg + gc <= 256 terminates? {
-        transition k < gc && fg + k < 256 {
+    requires fg <= |arena|::MAX_GPARAMS, gc <= |arena|::MAX_GPARAMS, fg + gc <= |arena|::MAX_GPARAMS terminates? {
+        transition k < gc && fg + k < |arena|::MAX_GPARAMS {
             true -> step(prog, fg, gc, k, fg + k, seen, nth, empty_gp),
             _ -> empty_gp
         }
     }
     machine step(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64, slot: u64, seen: u64, nth: u64, empty_gp: |arena|::GenericParam) -> |arena|::GenericParam
-    requires fg <= 256, gc <= 256, fg + gc <= 256, k < 256, slot < 256 terminates? {
+    requires fg <= |arena|::MAX_GPARAMS, gc <= |arena|::MAX_GPARAMS, fg + gc <= |arena|::MAX_GPARAMS, k < 256, slot < 256 terminates? {
         let gp: |arena|::GenericParam = prog.gparams[slot];
         let is_nl: bool = gp.kind != |arena|::GPARAM_LIFETIME && gp.kind != |arena|::GPARAM_NONE;
         transition {
@@ -411,27 +411,27 @@ public machine get_non_lt_gparam(prog: @|arena|::ProgramArena, did: u64, nth: u6
 }
 
 public machine find_non_lt_gparam(src: @[u8], prog: @|arena|::ProgramArena, did: u64, want_kind: u8, ns: u64, nl: u64) -> u64 terminates? {
-    transition did > 0 && did <= prog.decl_count && did < 512 && nl > 0 {
+    transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS && nl > 0 {
         true -> start_f(src, prog, did, want_kind, ns, nl),
         _ -> 0
     }
     machine start_f(src: @[u8], prog: @|arena|::ProgramArena, did: u64, want_kind: u8, ns: u64, nl: u64) -> u64
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition d.first_gparam <= 256 && d.gparam_count <= 256 && d.first_gparam + d.gparam_count <= 256 {
+        transition d.first_gparam <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && d.first_gparam + d.gparam_count <= |arena|::MAX_GPARAMS {
             true -> walk(src, prog, d.first_gparam, d.gparam_count, 0, 0, want_kind, ns, nl),
             _ -> 0
         }
     }
     machine walk(src: @[u8], prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64, seen: u64, want_kind: u8, ns: u64, nl: u64) -> u64
-    requires fg <= 256, gc <= 256, fg + gc <= 256 terminates? {
-        transition k < gc && fg + k < 256 && seen < 4 {
+    requires fg <= |arena|::MAX_GPARAMS, gc <= |arena|::MAX_GPARAMS, fg + gc <= |arena|::MAX_GPARAMS terminates? {
+        transition k < gc && fg + k < |arena|::MAX_GPARAMS && seen < 4 {
             true -> step(src, prog, fg, gc, k, fg + k, seen, want_kind, ns, nl),
             _ -> 0
         }
     }
     machine step(src: @[u8], prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64, slot: u64, seen: u64, want_kind: u8, ns: u64, nl: u64) -> u64
-    requires fg <= 256, gc <= 256, fg + gc <= 256, k < 256, slot < 256, seen < 4 terminates? {
+    requires fg <= |arena|::MAX_GPARAMS, gc <= |arena|::MAX_GPARAMS, fg + gc <= |arena|::MAX_GPARAMS, k < 256, slot < 256, seen < 4 terminates? {
         let gp: |arena|::GenericParam = prog.gparams[slot];
         let is_nl: bool = gp.kind != |arena|::GPARAM_LIFETIME && gp.kind != |arena|::GPARAM_NONE;
         transition {
@@ -658,12 +658,12 @@ machine hash_mono_key(template_id: u64, subst: @TypeSubst) -> u64 terminates? {
 }
 
 machine mono_entry_matches(mono: @MonoTable, mid: u64, template_id: u64, subst: @TypeSubst) -> bool terminates? {
-    transition mid > 0 && mid <= mono.mono_count && mid < 128 {
+    transition mid > 0 && mid <= mono.mono_count && mid < MAX_MONOS {
         true -> check_hdr(mono, mid, template_id, subst),
         _ -> false
     }
     machine check_hdr(mono: @MonoTable, mid: u64, template_id: u64, subst: @TypeSubst) -> bool
-    requires mid < 128 terminates? {
+    requires mid < MAX_MONOS terminates? {
         transition mono.template_decl[mid] == template_id && mono.arg_count[mid] == subst.arg_count {
             true -> walk(mono, mid * 4, subst, 0),
             _ -> false
@@ -744,7 +744,7 @@ machine insert_mono_bucket(mono: @mutable MonoTable, mid: u64, h: u64) -> bool t
 }
 
 machine check_gparam_bounds(prog: @|arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, subst: @TypeSubst) -> bool
-requires template_id < 512 terminates? {
+requires template_id < |arena|::MAX_DECLS terminates? {
     let want_cnt: u64 = count_non_lt_gparams(prog, template_id);
     let pos: u64 = prog.decls[template_id].name_start;
     transition want_cnt == (subst.arg_count as u64) && want_cnt <= 4 {
@@ -752,14 +752,14 @@ requires template_id < 512 terminates? {
         _ -> fail_mono(mono, |arena|::CHK_GENERIC_ARITY, pos)
     }
     machine walk(prog: @|arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, subst: @TypeSubst, cnt: u64, k: u64, pos: u64) -> bool
-    requires template_id < 512, cnt <= 4 terminates? {
+    requires template_id < |arena|::MAX_DECLS, cnt <= 4 terminates? {
         transition k < cnt && k < 4 {
             true -> step(prog, mono, template_id, subst, cnt, k, pos),
             _ -> true
         }
     }
     machine step(prog: @|arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, subst: @TypeSubst, cnt: u64, k: u64, pos: u64) -> bool
-    requires template_id < 512, cnt <= 4, k < 4 terminates? {
+    requires template_id < |arena|::MAX_DECLS, cnt <= 4, k < 4 terminates? {
         let gp: |arena|::GenericParam = get_non_lt_gparam(prog, template_id, k);
         let sk: u8 = subst.arg_kinds[k];
         let ck: u8 = type_copy_kind(prog, subst.arg_types[k]);
@@ -788,7 +788,7 @@ data AllocMonoRes [copy] {
 }
 
 machine alloc_mono_decl(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, subst: @TypeSubst, depth: u64) -> AllocMonoRes
-requires template_id < 512 terminates? {
+requires template_id < |arena|::MAX_DECLS terminates? {
     let ok_cap: bool = depth < MAX_MONO_DEPTH && mono.mono_count < 127 && prog.decl_count < 511;
     transition ok_cap {
         true -> do_alloc(src, prog, mono, template_id, subst, depth),
@@ -799,7 +799,7 @@ requires template_id < 512 terminates? {
         AllocMonoRes { new_did: 0, new_mid: 0, ok: false }
     }
     machine do_alloc(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, subst: @TypeSubst, depth: u64) -> AllocMonoRes
-    requires template_id < 512, mono.mono_count < 127, prog.decl_count < 511 terminates? {
+    requires template_id < |arena|::MAX_DECLS, mono.mono_count < 127, prog.decl_count < 511 terminates? {
         let td: |arena|::Decl = prog.decls[template_id];
         let new_mid: u64 = mono.mono_count + 1;
         let new_d: |arena|::Decl = |arena|::Decl {
@@ -824,20 +824,20 @@ requires template_id < 512 terminates? {
             true -> {
                 |arena|::copy_decl_effects(prog, template_id, new_did);
                 |arena|::copy_decl_term(prog, template_id, new_did);
-                match template_id < 512 && new_did < 512 {
+                match template_id < |arena|::MAX_DECLS && new_did < |arena|::MAX_DECLS {
                     true -> { prog.decl_proof_flags[new_did] = prog.decl_proof_flags[template_id]; },
                     _ -> {}
                 };
             },
             _ -> {}
         };
-        transition pushed && new_did < 512 && new_mid < 128 {
+        transition pushed && new_did < |arena|::MAX_DECLS && new_mid < 128 {
             true -> write_mono(src, prog, mono, template_id, new_did, new_mid, subst, depth),
             _ -> AllocMonoRes { new_did: 0, new_mid: 0, ok: false }
         }
     }
     machine write_mono(src: @[u8], prog: @|arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, new_did: u64, new_mid: u64, subst: @TypeSubst, depth: u64) -> AllocMonoRes
-    requires template_id < 512, new_did < 512, new_mid < 128 terminates? {
+    requires template_id < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < 128 terminates? {
         let base: u64 = new_mid * 4;
         let h: u64 = hash_mono_key(template_id, subst);
         let name_h: u64 = |arena|::fnv1a_span(src, prog.decls[template_id].name_start, prog.decls[template_id].name_len);
@@ -1062,7 +1062,7 @@ machine tws_step_app_args(src: @[u8], prog: @mutable |arena|::ProgramArena, mono
     }
 
     machine start_alias_rhs(prog: @|arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, aid: u64, child_sub: TypeSubst)
-    requires aid < 512 terminates? {
+    requires aid < |arena|::MAX_DECLS terminates? {
         let ad: u64 = stk.alias_depth;
         let has_cyc: bool = alias_in_stack(stk, aid) || ad >= 16;
         let rhs_s: u64 = prog.decls[aid].alias_type_start;
@@ -1085,7 +1085,7 @@ machine tws_step_app_args(src: @[u8], prog: @mutable |arena|::ProgramArena, mono
     }
 
     machine start_data_mono(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, did: u64, child_sub: TypeSubst, depth: u64)
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let hit: u64 = lookup_mono(mono, did, @child_sub);
         transition {
             hit > 0 && hit < 128 -> return_hit(prog, mono, stk, hit),
@@ -1098,14 +1098,14 @@ machine tws_step_app_args(src: @[u8], prog: @mutable |arena|::ProgramArena, mono
     machine return_hit(prog: @|arena|::ProgramArena, mono: @MonoTable, stk: @mutable TypeWorkStack, hit: u64)
     requires hit < 128 terminates? {
         let cdid: u64 = mono.concrete_decl[hit];
-        let ck: u8 = match cdid > 0 && cdid < 512 { true -> get_ck(prog, cdid), _ -> |arena|::COPY_AFFINE };
-        let tid: u16 = match cdid > 0 && cdid < 512 { true -> |fir|::TY_DATA_BASE + (cdid as u16), _ -> 0 };
+        let ck: u8 = match cdid > 0 && cdid < |arena|::MAX_DECLS { true -> get_ck(prog, cdid), _ -> |arena|::COPY_AFFINE };
+        let tid: u16 = match cdid > 0 && cdid < |arena|::MAX_DECLS { true -> |fir|::TY_DATA_BASE + (cdid as u16), _ -> 0 };
         tws_set_val(stk, ResolvedType { type_id: tid, elem_type: 0, array_len: 0, copy_kind: ck, ok: tid > 0 });
         machine get_ck(prog: @|arena|::ProgramArena, d: u64) -> u8 requires d < 512 terminates? { prog.decls[d].copy_kind }
     }
 
     machine begin_data_inst(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, did: u64, child_sub: TypeSubst, depth: u64)
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let al: AllocMonoRes = alloc_mono_decl(src, prog, mono, did, @child_sub, depth);
         let nfm: u64 = match prog.member_count < 511 { true -> prog.member_count + 1, _ -> 0 };
         let df: TypeFrame = TypeFrame {
@@ -1136,19 +1136,19 @@ machine tws_step_data_fields(prog: @mutable |arena|::ProgramArena, mono: @mutabl
         let new_did: u64 = f.u1;
         let new_mid: u64 = f.u2;
         let k: u64 = f.u3;
-        transition tdid < 512 && new_did < 512 && new_mid < 128 {
+        transition tdid < |arena|::MAX_DECLS && new_did < |arena|::MAX_DECLS && new_mid < 128 {
             true -> check_k(prog, mono, stk, top, tdid, new_did, new_mid, k),
             _ -> tws_fail(mono, stk, 0, 0)
         }
     }
 
     machine check_k(prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, top: u64, tdid: u64, new_did: u64, new_mid: u64, k: u64)
-    requires top < 24, tdid < 512, new_did < 512, new_mid < 128 terminates? {
+    requires top < 24, tdid < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < 128 terminates? {
         let td: |arena|::Decl = prog.decls[tdid];
         let have_val: bool = stk.val.ok;
         transition {
-            have_val && k < td.member_count && td.first_member < 512 && k < 512 && td.first_member + k < 512 -> record_field(prog, mono, stk, top, td.first_member + k, td.member_count),
-            k < td.member_count && td.first_member < 512 && k < 512 && td.first_member + k < 512 -> request_field(prog, stk, top, td.first_member + k),
+            have_val && k < td.member_count && td.first_member < |arena|::MAX_MEMBERS && k < 512 && td.first_member + k < 512 -> record_field(prog, mono, stk, top, td.first_member + k, td.member_count),
+            k < td.member_count && td.first_member < |arena|::MAX_MEMBERS && k < 512 && td.first_member + k < 512 -> request_field(prog, stk, top, td.first_member + k),
             _ -> finalize_data(prog, mono, stk, top, tdid, new_did, new_mid, td.member_count)
         }
     }
@@ -1196,7 +1196,7 @@ machine tws_step_data_fields(prog: @mutable |arena|::ProgramArena, mono: @mutabl
     }
 
     machine finalize_data(prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, top: u64, tdid: u64, new_did: u64, new_mid: u64, mc: u64)
-    requires top < 24, tdid < 512, new_did < 512, new_mid < 128 terminates? {
+    requires top < 24, tdid < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < 128 terminates? {
         let f: TypeFrame = stk.frames[top];
         let d_fl: u8 = prog.decls[new_did].flags;
         let d_pos: u64 = prog.decls[new_did].name_start;
@@ -1212,7 +1212,7 @@ machine tws_step_data_fields(prog: @mutable |arena|::ProgramArena, mono: @mutabl
     }
 
     machine commit_d(prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, top: u64, new_did: u64, new_mid: u64, nfm: u64, mc: u64, cur_off: u64, max_al: u64, has_nev: bool, is_copy_decl: bool, is_lin_decl: bool, aln: bool)
-    requires top < 24, new_did < 512, new_mid < 128 terminates? {
+    requires top < 24, new_did < |arena|::MAX_DECLS, new_mid < 128 terminates? {
         let total: u64 = |arena|::align_up(cur_off, max_al);
         let eff_ck: u8 = match is_lin_decl || aln {
             true -> |arena|::COPY_LINEAR,
@@ -1354,7 +1354,7 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
         let base_e: u64 = trim_end(src, s, lt_pos);
         let base_l: u64 = match base_e > s { true -> base_e - s, _ -> 0 };
         let args_s: u64 = lt_pos + 1;
-        let max_d: u64 = match prog.decl_count < 512 { true -> prog.decl_count + 1, _ -> 512 };
+        let max_d: u64 = match prog.decl_count < |arena|::MAX_DECLS { true -> prog.decl_count + 1, _ -> 512 };
         let ls_tid: u16 = |idx|::resolve_layout_storage_type(src, prog, s, (gt_pos + 1) - s, max_d);
         transition {
             ls_tid > 0 && ls_tid < 256 -> tws_set_val(stk, ResolvedType { type_id: |fir|::TY_LAYOUT_BASE + ls_tid, elem_type: 0, array_len: 0, copy_kind: prog.types[ls_tid as u64].copy_kind, ok: true }),
@@ -1443,9 +1443,9 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
         };
         let rtid: u16 = match !qn.is_qual && aid == 0 && did == 0 && cdid == 0 { true -> match_m16_desc_ty(src, s, l), _ -> 0 };
         transition {
-            aid > 0 && aid < 512 -> expand_plain_al(prog, mono, stk, aid, s),
-            did > 0 && did < 512 -> use_plain_d(prog, mono, stk, did, s),
-            cdid > 0 && cdid < 512 -> tws_set_val(stk, ResolvedType { type_id: |fir|::TY_CALLABLE_BASE + (cdid as u16), elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true }),
+            aid > 0 && aid < |arena|::MAX_DECLS -> expand_plain_al(prog, mono, stk, aid, s),
+            did > 0 && did < |arena|::MAX_DECLS -> use_plain_d(prog, mono, stk, did, s),
+            cdid > 0 && cdid < |arena|::MAX_DECLS -> tws_set_val(stk, ResolvedType { type_id: |fir|::TY_CALLABLE_BASE + (cdid as u16), elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true }),
             rtid != 0 -> tws_set_val(stk, ResolvedType { type_id: rtid, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true }),
             _ -> tws_fail(mono, stk, 0, s)
         }
@@ -1468,7 +1468,7 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
     }
 
     machine expand_plain_al(prog: @|arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, aid: u64, pos: u64)
-    requires aid < 512 terminates? {
+    requires aid < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[aid];
         let ad: u64 = stk.alias_depth;
         let is_gen: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
@@ -1476,8 +1476,7 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
         transition {
             is_gen -> tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, pos),
             has_cyc -> tws_fail(mono, stk, |arena|::CHK_ALIAS_CYCLE, pos),
-            ad < 16 -> push_al(stk, mono, aid, ad, d.alias_type_start, d.alias_type_len),
-            _ -> tws_fail(mono, stk, |arena|::CHK_ALIAS_CYCLE, pos)
+            _ -> push_al(stk, mono, aid, ad, d.alias_type_start, d.alias_type_len)
         }
     }
 
@@ -1493,7 +1492,7 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
     }
 
     machine use_plain_d(prog: @|arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, did: u64, pos: u64)
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_some_only: bool = prog.some_tbl.some_count[did] > 0 && count_non_lt_gparams(prog, did) == 0;
         transition (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && !is_some_only {
@@ -1665,13 +1664,13 @@ machine resolve_fast_plain_data(src: @[u8], prog: @|arena|::ProgramArena, s: u64
     }
     machine check_d(src: @[u8], prog: @|arena|::ProgramArena, s: u64, l: u64) -> ResolvedType terminates? {
         let did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, s, l);
-        transition did > 0 && did < 512 {
+        transition did > 0 && did < |arena|::MAX_DECLS {
             true -> read_d(prog, did),
             _ -> ResolvedType { type_id: 0, elem_type: 0, array_len: 0, copy_kind: 0, ok: false }
         }
     }
     machine read_d(prog: @|arena|::ProgramArena, did: u64) -> ResolvedType
-    requires did < 512 terminates? {
+    requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         transition (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0 {
             true -> ResolvedType { type_id: |fir|::TY_DATA_BASE + (did as u16), elem_type: 0, array_len: 0, copy_kind: d.copy_kind, ok: true },
@@ -1965,7 +1964,7 @@ public machine resolve_type_mono(
         true -> resolve_fast_plain_data(src, prog, start, len),
         _ -> ResolvedType { type_id: 0, elem_type: 0, array_len: 0, copy_kind: 0, ok: false }
     };
-    let max_d: u64 = match prog.decl_count < 512 { true -> prog.decl_count + 1, _ -> 512 };
+    let max_d: u64 = match prog.decl_count < |arena|::MAX_DECLS { true -> prog.decl_count + 1, _ -> 512 };
     let ls_tid: u16 = match fast_ty == 0 && !fast_b.ok && !fast_d.ok && len > 8 {
         true -> |idx|::resolve_layout_storage_type(src, prog, start, len, max_d),
         _ -> 0
@@ -2206,7 +2205,7 @@ public machine resolve_trait_impl_arg(
     let bnd_did: u64 = match sat_did == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, a_s, a_l), _ -> 0 };
     let fwd_idx: u64 = match sat_did == 0 && bnd_did == 0 { true -> find_non_lt_gparam(src, prog, cur_subst.template_decl, |arena|::GPARAM_TRAIT_IMPL, a_s, a_l), _ -> 0 };
     transition {
-        sat_did > 0 && sat_did < 512 -> check_sat(src, prog, mono, gp, sat_did, a_s, out_subst, depth),
+        sat_did > 0 && sat_did < |arena|::MAX_DECLS -> check_sat(src, prog, mono, gp, sat_did, a_s, out_subst, depth),
         bnd_did > 0 && bnd_did < 512 -> check_bnd(src, prog, mono, gp, bnd_did, a_s, out_subst, depth),
         fwd_idx > 0 && fwd_idx <= 4 -> forward_sub(src, prog, mono, gp, cur_subst, fwd_idx - 1, a_s, out_subst, depth),
         _ -> fail_ti(mono, a_s)
@@ -2218,7 +2217,7 @@ public machine resolve_trait_impl_arg(
     }
 
     machine check_sat(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, gp: |arena|::GenericParam, sat_did: u64, pos: u64, out_subst: @TypeSubst, depth: u64) -> TraitImplArgRes
-    requires sat_did < 512 terminates? {
+    requires sat_did < |arena|::MAX_DECLS terminates? {
         let sd: |arena|::Decl = prog.decls[sat_did];
         let ok: bool = trait_matches_or_inherits(src, prog, mono, sd.const_val, sd.alias_type_start, sd.alias_type_len, gp.trait_decl_id, gp.trait_args_start, gp.trait_args_len, out_subst, depth);
         transition ok {
@@ -2241,8 +2240,8 @@ public machine resolve_trait_impl_arg(
         let sk: u8 = cur_subst.arg_kinds[k];
         let did: u64 = cur_subst.arg_consts[k];
         transition {
-            sk == |arena|::GPARAM_TRAIT_IMPL && did > 0 && did < 512 -> check_sat(src, prog, mono, gp, did, pos, out_subst, depth),
-            sk == |arena|::GPARAM_BOUNDARY && did > 0 && did < 512 -> check_bnd(src, prog, mono, gp, did, pos, out_subst, depth),
+            sk == |arena|::GPARAM_TRAIT_IMPL && did > 0 && did < |arena|::MAX_DECLS -> check_sat(src, prog, mono, gp, did, pos, out_subst, depth),
+            sk == |arena|::GPARAM_BOUNDARY && did > 0 && did < |arena|::MAX_DECLS -> check_bnd(src, prog, mono, gp, did, pos, out_subst, depth),
             _ -> fail_ti(mono, pos)
         }
     }
@@ -2250,7 +2249,7 @@ public machine resolve_trait_impl_arg(
 
 // Check that concrete machine `impl_did` satisfies callable alias `alias_did` (M11 universal hypothesis).
 machine check_callable_contract_compat(src: @[u8], prog: @|arena|::ProgramArena, alias_did: u64, impl_did: u64) -> bool terminates? {
-    transition alias_did > 0 && alias_did < 512 && impl_did > 0 && impl_did < 512 {
+    transition alias_did > 0 && alias_did < 512 && impl_did > 0 && impl_did < |arena|::MAX_DECLS {
         true -> do_chk(src, prog, alias_did, impl_did),
         _ -> false
     }
@@ -2444,17 +2443,17 @@ machine check_type_eq_reqs(
     subst: @TypeSubst,
     depth: u64
 ) -> bool
-requires template_id < 512 terminates? {
+requires template_id < |arena|::MAX_DECLS terminates? {
     let fr: u64 = prog.decls[template_id].first_req;
     let rc: u64 = prog.decls[template_id].req_count;
     let pos: u64 = prog.decls[template_id].name_start;
-    transition rc > 0 && fr <= 512 && rc <= 512 && fr + rc <= 512 {
+    transition rc > 0 && fr <= |arena|::MAX_REQS && rc <= |arena|::MAX_REQS && fr + rc <= |arena|::MAX_REQS {
         true -> walk_groups(src, prog, mono, fr, rc, subst, depth, 0, pos),
         _ -> true
     }
 
     machine walk_groups(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, fr: u64, rc: u64, subst: @TypeSubst, depth: u64, grp: u64, pos: u64) -> bool
-    requires fr <= 512, rc <= 512, fr + rc <= 512 terminates? {
+    requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS terminates? {
         transition grp < 8 {
             true -> check_one_group(src, prog, mono, fr, rc, subst, depth, grp, pos),
             _ -> true
@@ -2462,7 +2461,7 @@ requires template_id < 512 terminates? {
     }
 
     machine check_one_group(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, fr: u64, rc: u64, subst: @TypeSubst, depth: u64, grp: u64, pos: u64) -> bool
-    requires fr <= 512, rc <= 512, fr + rc <= 512, grp < 8 terminates? {
+    requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, grp < 8 terminates? {
         let res: u8 = scan_group(src, prog, mono, fr, rc, subst, depth, grp, 0, 0, 0);
         transition {
             res == 1 -> fail_mono(mono, |arena|::CHK_TYPE_EQ_FAILED, pos),
@@ -2471,7 +2470,7 @@ requires template_id < 512 terminates? {
     }
 
     machine scan_group(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, fr: u64, rc: u64, subst: @TypeSubst, depth: u64, grp: u64, k: u64, seen: u8, matched: u8) -> u8
-    requires fr <= 512, rc <= 512, fr + rc <= 512 terminates? {
+    requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS terminates? {
         transition k < rc && fr + k < 512 {
             true -> step_clause(src, prog, mono, fr, rc, subst, depth, grp, k, fr + k, seen, matched),
             _ -> match seen == 0 { true -> 0, _ -> match matched != 0 { true -> 2, _ -> 1 } }
@@ -2479,7 +2478,7 @@ requires template_id < 512 terminates? {
     }
 
     machine step_clause(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, fr: u64, rc: u64, subst: @TypeSubst, depth: u64, grp: u64, k: u64, slot: u64, seen: u8, matched: u8) -> u8
-    requires fr <= 512, rc <= 512, fr + rc <= 512, k < 512, slot < 512 terminates? {
+    requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, k < 512, slot < 512 terminates? {
         let r: |arena|::ReqClause = prog.reqs[slot];
         let r_grp: u64 = r.param_index >> 4;
         let r_gp: u64 = r.param_index & 15;
@@ -2491,7 +2490,7 @@ requires template_id < 512 terminates? {
     }
 
     machine eval_disj(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, fr: u64, rc: u64, subst: @TypeSubst, depth: u64, grp: u64, k: u64, gp_k: u64, imm: u64, matched: u8) -> u8
-    requires fr <= 512, rc <= 512, fr + rc <= 512, k < 512, gp_k < 4 terminates? {
+    requires fr <= |arena|::MAX_REQS, rc <= |arena|::MAX_REQS, fr + rc <= |arena|::MAX_REQS, k < 512, gp_k < 4 terminates? {
         let ty_s: u64 = imm >> 32;
         let ty_l: u64 = imm & 4294967295;
         let empty_s: TypeSubst = empty_subst();
@@ -2513,7 +2512,7 @@ machine clone_machine_params_and_reqs(
     subst: @TypeSubst,
     depth: u64
 ) -> bool
-requires template_id < 512, new_did < 512 terminates? {
+requires template_id < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS terminates? {
     let td: |arena|::Decl = prog.decls[template_id];
     let nfp: u64 = match prog.param_count < 1023 { true -> prog.param_count + 1, _ -> 0 };
     let ok_p: bool = nfp > 0 && clone_params(src, prog, mono, td.first_param, td.param_count, 0, subst, depth);
@@ -2525,14 +2524,14 @@ requires template_id < 512, new_did < 512 terminates? {
     }
 
     machine clone_params(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, fp: u64, pc: u64, k: u64, subst: @TypeSubst, depth: u64) -> bool terminates? {
-        transition k < pc && fp <= 1024 && k < 1024 && fp + k < 1024 {
+        transition k < pc && fp <= |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS {
             true -> step_p(src, prog, mono, fp, pc, k, fp + k, subst, depth),
             _ -> (k >= pc)
         }
     }
 
     machine step_p(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, fp: u64, pc: u64, k: u64, slot: u64, subst: @TypeSubst, depth: u64) -> bool
-    requires k < 1024, slot < 1024 terminates? {
+    requires k < |arena|::MAX_PARAMS, slot < |arena|::MAX_PARAMS terminates? {
         let p: |arena|::Param = prog.params[slot];
         let next_d: u64 = match depth < 64 { true -> depth + 1, _ -> 64 };
         let rt: ResolvedType = resolve_type_mono(src, prog, mono, p.type_start, p.type_len, subst, next_d);
@@ -2547,7 +2546,7 @@ requires template_id < 512, new_did < 512 terminates? {
     }
 
     machine clone_reqs(prog: @mutable |arena|::ProgramArena, fr: u64, rc: u64, k: u64, copied: u64) -> u64 terminates? {
-        transition k < rc && fr <= 512 && k < 512 && fr + k < 512 && copied < 512 {
+        transition k < rc && fr <= |arena|::MAX_REQS && k < 512 && fr + k < 512 && copied < 512 {
             true -> step_r(prog, fr, rc, k, fr + k, copied),
             _ -> copied
         }
@@ -2562,7 +2561,7 @@ requires template_id < 512, new_did < 512 terminates? {
     }
 
     machine write_pr(prog: @mutable |arena|::ProgramArena, new_did: u64, nfp: u64, pc: u64, nfr: u64, nrc: u64) -> bool
-    requires new_did < 512 terminates? {
+    requires new_did < |arena|::MAX_DECLS terminates? {
         prog.decls[new_did].first_param = match pc > 0 { true -> nfp, _ -> 0 };
         prog.decls[new_did].param_count = pc;
         prog.decls[new_did].first_req = match nrc > 0 { true -> nfr, _ -> 0 };
@@ -2581,13 +2580,13 @@ public machine instantiate_decl(
     subst: @TypeSubst,
     depth: u64
 ) -> u64 terminates? {
-    transition template_id > 0 && template_id <= prog.decl_count && template_id < 512 {
+    transition template_id > 0 && template_id <= prog.decl_count && template_id < |arena|::MAX_DECLS {
         true -> check_cache(src, prog, mono, template_id, subst, depth),
         _ -> 0
     }
 
     machine check_cache(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, subst: @TypeSubst, depth: u64) -> u64
-    requires template_id < 512 terminates? {
+    requires template_id < |arena|::MAX_DECLS terminates? {
         let hit: u64 = lookup_mono(mono, template_id, subst);
         transition {
             hit > 0 && hit < 128 -> read_hit(mono, hit),
@@ -2608,7 +2607,7 @@ public machine instantiate_decl(
     }
 
     machine validate(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, subst: @TypeSubst, depth: u64) -> u64
-    requires template_id < 512 terminates? {
+    requires template_id < |arena|::MAX_DECLS terminates? {
         let ok_b: bool = check_gparam_bounds(prog, mono, template_id, subst);
         let ok_eq: bool = ok_b && check_type_eq_reqs(src, prog, mono, template_id, subst, depth);
         let kind: u8 = prog.decls[template_id].kind;
@@ -2619,28 +2618,28 @@ public machine instantiate_decl(
     }
 
     machine dispatch_kind(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, kind: u8, subst: @TypeSubst, depth: u64) -> u64
-    requires template_id < 512 terminates? {
+    requires template_id < |arena|::MAX_DECLS terminates? {
         let al: AllocMonoRes = alloc_mono_decl(src, prog, mono, template_id, subst, depth);
         transition {
             !al.ok -> 0,
-            kind == |arena|::DECL_DATA && al.new_did < 512 && al.new_mid < 128 -> finish_data(src, prog, mono, template_id, al.new_did, al.new_mid, subst, depth),
-            al.new_did < 512 -> finish_machine(src, prog, mono, template_id, al.new_did, subst, depth),
+            kind == |arena|::DECL_DATA && al.new_did < |arena|::MAX_DECLS && al.new_mid < 128 -> finish_data(src, prog, mono, template_id, al.new_did, al.new_mid, subst, depth),
+            al.new_did < |arena|::MAX_DECLS -> finish_machine(src, prog, mono, template_id, al.new_did, subst, depth),
             _ -> 0
         }
     }
 
     machine finish_data(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, new_did: u64, new_mid: u64, subst: @TypeSubst, depth: u64) -> u64
-    requires template_id < 512, new_did < 512, new_mid < 128 terminates? {
+    requires template_id < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < 128 terminates? {
         let td: |arena|::Decl = prog.decls[template_id];
         let nfm: u64 = match prog.member_count < 511 { true -> prog.member_count + 1, _ -> 0 };
-        transition nfm > 0 && td.first_member <= 512 && td.member_count <= 512 && td.first_member + td.member_count <= 512 {
+        transition nfm > 0 && td.first_member <= |arena|::MAX_MEMBERS && td.member_count <= |arena|::MAX_MEMBERS && td.first_member + td.member_count <= |arena|::MAX_MEMBERS {
             true -> walk_f(src, prog, mono, new_did, new_mid, td.first_member, td.member_count, nfm, 0, 0, 1, 0, 0, 0, subst, depth),
             _ -> 0
         }
     }
 
     machine walk_f(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, new_did: u64, new_mid: u64, tfm: u64, mc: u64, nfm: u64, k: u64, cur_off: u64, max_al: u64, has_nev: u8, anc: u8, aln: u8, subst: @TypeSubst, depth: u64) -> u64
-    requires new_did < 512, new_mid < 128, tfm <= 512, mc <= 512, tfm + mc <= 512 terminates? {
+    requires new_did < |arena|::MAX_DECLS, new_mid < 128, tfm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, tfm + mc <= |arena|::MAX_MEMBERS terminates? {
         transition k < mc && tfm + k < 512 {
             true -> step_f(src, prog, mono, new_did, new_mid, tfm, mc, nfm, k, tfm + k, cur_off, max_al, has_nev, anc, aln, subst, depth),
             _ -> commit_data(prog, mono, new_did, new_mid, nfm, mc, cur_off, max_al, has_nev, anc, aln)
@@ -2648,7 +2647,7 @@ public machine instantiate_decl(
     }
 
     machine step_f(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, new_did: u64, new_mid: u64, tfm: u64, mc: u64, nfm: u64, k: u64, t_slot: u64, cur_off: u64, max_al: u64, has_nev: u8, anc: u8, aln: u8, subst: @TypeSubst, depth: u64) -> u64
-    requires new_did < 512, new_mid < 128, tfm <= 512, mc <= 512, tfm + mc <= 512, k < 512, t_slot < 512 terminates? {
+    requires new_did < |arena|::MAX_DECLS, new_mid < 128, tfm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, tfm + mc <= |arena|::MAX_MEMBERS, k < 512, t_slot < 512 terminates? {
         let tm: |arena|::Member = prog.members[t_slot];
         let next_d: u64 = match depth < 64 { true -> depth + 1, _ -> 64 };
         let rt: ResolvedType = resolve_type_mono(src, prog, mono, tm.type_start, tm.type_len, subst, next_d);
@@ -2670,7 +2669,7 @@ public machine instantiate_decl(
     }
 
     machine commit_data(prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, new_did: u64, new_mid: u64, nfm: u64, mc: u64, cur_off: u64, max_al: u64, has_nev: u8, anc: u8, aln: u8) -> u64
-    requires new_did < 512, new_mid < 128 terminates? {
+    requires new_did < |arena|::MAX_DECLS, new_mid < 128 terminates? {
         let d_fl: u8 = prog.decls[new_did].flags;
         let d_pos: u64 = prog.decls[new_did].name_start;
         let is_copy_decl: bool = (d_fl & |arena|::FLAG_COPY) != 0;
@@ -2682,7 +2681,7 @@ public machine instantiate_decl(
     }
 
     machine write_d(prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, new_did: u64, new_mid: u64, nfm: u64, mc: u64, cur_off: u64, max_al: u64, has_nev: u8, is_copy_decl: bool, is_lin_decl: bool, aln: u8) -> u64
-    requires new_did < 512, new_mid < 128 terminates? {
+    requires new_did < |arena|::MAX_DECLS, new_mid < 128 terminates? {
         let total: u64 = |arena|::align_up(cur_off, max_al);
         let eff_ck: u8 = match is_lin_decl || aln != 0 {
             true -> |arena|::COPY_LINEAR,
@@ -2704,7 +2703,7 @@ public machine instantiate_decl(
     }
 
     machine finish_machine(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, new_did: u64, subst: @TypeSubst, depth: u64) -> u64
-    requires template_id < 512, new_did < 512 terminates? {
+    requires template_id < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS terminates? {
         let ok_pr: bool = clone_machine_params_and_reqs(src, prog, mono, template_id, new_did, subst, depth);
         let lim: u64 = prog.decl_count;
         let ok_ch: bool = ok_pr && clone_nested(src, prog, mono, template_id, new_did, subst, depth, 1, lim);
@@ -2712,7 +2711,7 @@ public machine instantiate_decl(
     }
 
     machine clone_nested(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, new_outer: u64, subst: @TypeSubst, depth: u64, i: u64, lim: u64) -> bool
-    requires template_id < 512, new_outer < 512 terminates? {
+    requires template_id < |arena|::MAX_DECLS, new_outer < |arena|::MAX_DECLS terminates? {
         transition i <= lim && i < 512 {
             true -> step_ch(src, prog, mono, template_id, new_outer, subst, depth, i, lim),
             _ -> true
@@ -2720,7 +2719,7 @@ public machine instantiate_decl(
     }
 
     machine step_ch(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, new_outer: u64, subst: @TypeSubst, depth: u64, i: u64, lim: u64) -> bool
-    requires template_id < 512, new_outer < 512, i < 512 terminates? {
+    requires template_id < |arena|::MAX_DECLS, new_outer < |arena|::MAX_DECLS, i < 512 terminates? {
         let cd: |arena|::Decl = prog.decls[i];
         transition cd.kind == |arena|::DECL_MACHINE && cd.parent_decl == template_id && cd.mono_origin_decl == 0 {
             true -> spawn_ch(src, prog, mono, template_id, new_outer, i, subst, depth, lim),
@@ -2729,7 +2728,7 @@ public machine instantiate_decl(
     }
 
     machine spawn_ch(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, new_outer: u64, child_tid: u64, subst: @TypeSubst, depth: u64, lim: u64) -> bool
-    requires template_id < 512, new_outer < 512, child_tid < 512 terminates? {
+    requires template_id < |arena|::MAX_DECLS, new_outer < |arena|::MAX_DECLS, child_tid < |arena|::MAX_DECLS terminates? {
         transition prog.decl_count < 511 && mono.mono_count < 127 {
             true -> write_ch(src, prog, mono, template_id, new_outer, child_tid, subst, depth, lim),
             _ -> false
@@ -2737,7 +2736,7 @@ public machine instantiate_decl(
     }
 
     machine write_ch(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, new_outer: u64, child_tid: u64, subst: @TypeSubst, depth: u64, lim: u64) -> bool
-    requires template_id < 512, new_outer < 512, child_tid < 512, prog.decl_count < 511, mono.mono_count < 127 terminates? {
+    requires template_id < |arena|::MAX_DECLS, new_outer < |arena|::MAX_DECLS, child_tid < |arena|::MAX_DECLS, prog.decl_count < 511, mono.mono_count < 127 terminates? {
         let cd0: |arena|::Decl = prog.decls[child_tid];
         let cmid: u64 = mono.mono_count + 1;
         let cd: |arena|::Decl = |arena|::Decl {
@@ -2769,7 +2768,7 @@ public machine instantiate_decl(
     }
 
     machine finish_ch(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, new_outer: u64, child_tid: u64, new_cid: u64, cmid: u64, subst: @TypeSubst, depth: u64, lim: u64) -> bool
-    requires template_id < 512, new_outer < 512, child_tid < 512, new_cid < 512, cmid < 128 terminates? {
+    requires template_id < |arena|::MAX_DECLS, new_outer < |arena|::MAX_DECLS, child_tid < |arena|::MAX_DECLS, new_cid < 512, cmid < 128 terminates? {
         let base: u64 = cmid * 4;
         mono.mono_count = cmid;
         mono.template_decl[cmid] = subst.template_decl;
@@ -2956,14 +2955,14 @@ machine unify_type_span(
     machine load_mid(src: @[u8], prog: @|arena|::ProgramArena, mono: @MonoTable, callee_did: u64, args_s: u64, args_e: u64, actual_did: u64, out_subst: @mutable TypeSubst, ust: @mutable UnifyState) -> bool
     requires actual_did < 512, args_s <= args_e, args_e <= src.length terminates? {
         let mid: u64 = prog.decls[actual_did].mono_id;
-        transition mid > 0 && mid <= mono.mono_count && mid < 128 {
+        transition mid > 0 && mid <= mono.mono_count && mid < MAX_MONOS {
             true -> walk_args(src, prog, mono, callee_did, args_s, args_e, mid, 0, out_subst, ust),
             _ -> false
         }
     }
 
     machine walk_args(src: @[u8], prog: @|arena|::ProgramArena, mono: @MonoTable, callee_did: u64, cur: u64, end: u64, mid: u64, k: u64, out_subst: @mutable TypeSubst, ust: @mutable UnifyState) -> bool
-    requires end <= src.length, mid < 128 terminates? {
+    requires end <= src.length, mid < MAX_MONOS terminates? {
         let s: u64 = trim_start(src, cur, end);
         transition s < end && k < (mono.arg_count[mid] as u64) && k < 4 {
             true -> step_arg(src, prog, mono, callee_did, s, end, mid, k, out_subst, ust),
@@ -2972,7 +2971,7 @@ machine unify_type_span(
     }
 
     machine step_arg(src: @[u8], prog: @|arena|::ProgramArena, mono: @MonoTable, callee_did: u64, s: u64, end: u64, mid: u64, k: u64, out_subst: @mutable TypeSubst, ust: @mutable UnifyState) -> bool
-    requires s < end, end <= src.length, mid < 128, k < 4 terminates? {
+    requires s < end, end <= src.length, mid < MAX_MONOS, k < 4 terminates? {
         let comma: u64 = find_top_byte(src, s, end, 44);
         let ae: u64 = trim_end(src, s, comma);
         let next_c: u64 = match comma < end { true -> comma + 1, _ -> end };
@@ -3037,14 +3036,14 @@ public machine infer_call_generic_args(
     }
 
     machine walk_p(src: @[u8], prog: @|arena|::ProgramArena, mono: @MonoTable, callee_did: u64, fp: u64, pc: u64, arg_tys: @[u16], argc: u64, k: u64, out_subst: @mutable TypeSubst, ust: @mutable UnifyState) -> bool terminates? {
-        transition k < pc && k < argc && k < arg_tys.length && fp <= 1024 && k < 1024 && fp + k < 1024 {
+        transition k < pc && k < argc && k < arg_tys.length && fp <= |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS {
             true -> step_p(src, prog, mono, callee_did, fp, pc, arg_tys, argc, k, fp + k, out_subst, ust),
             _ -> true
         }
     }
 
     machine step_p(src: @[u8], prog: @|arena|::ProgramArena, mono: @MonoTable, callee_did: u64, fp: u64, pc: u64, arg_tys: @[u16], argc: u64, k: u64, slot: u64, out_subst: @mutable TypeSubst, ust: @mutable UnifyState) -> bool
-    requires slot < 1024, k < arg_tys.length terminates? {
+    requires slot < |arena|::MAX_PARAMS, k < arg_tys.length terminates? {
         let p: |arena|::Param = prog.params[slot];
         transition unify_type_span(src, prog, mono, callee_did, p.type_start, p.type_len, arg_tys[k], out_subst, ust) {
             true -> walk_p(src, prog, mono, callee_did, fp, pc, arg_tys, argc, k + 1, out_subst, ust),
@@ -3062,22 +3061,22 @@ public machine instantiate_default_op(
     sat_did: u64,
     depth: u64
 ) -> u64 terminates? {
-    transition sig_did > 0 && sig_did < 512 && sat_did > 0 && sat_did < 512 {
+    transition sig_did > 0 && sig_did < |arena|::MAX_DECLS && sat_did > 0 && sat_did < |arena|::MAX_DECLS {
         true -> prep(src, prog, mono, sig_did, sat_did, depth),
         _ -> 0
     }
 
     machine prep(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, sig_did: u64, sat_did: u64, depth: u64) -> u64
-    requires sig_did < 512, sat_did < 512 terminates? {
+    requires sig_did < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS terminates? {
         let tdid: u64 = prog.decls[sig_did].parent_decl;
-        transition tdid > 0 && tdid < 512 {
+        transition tdid > 0 && tdid < |arena|::MAX_DECLS {
             true -> build_sub(src, prog, mono, sig_did, sat_did, tdid, depth),
             _ -> 0
         }
     }
 
     machine build_sub(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, sig_did: u64, sat_did: u64, tdid: u64, depth: u64) -> u64
-    requires sig_did < 512, sat_did < 512, tdid < 512 terminates? {
+    requires sig_did < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS, tdid < |arena|::MAX_DECLS terminates? {
         // Inherit trait's gparams onto sig_did if sig_did has none, so resolve_type_mono finds `T` inside default body.
         match prog.decls[sig_did].gparam_count == 0 && prog.decls[tdid].gparam_count > 0 {
             true -> {
@@ -3105,7 +3104,7 @@ public machine instantiate_default_op(
     }
 
     machine finish_sub(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, sig_did: u64, sat_did: u64, slot: u64, sub: @mutable TypeSubst, depth: u64) -> u64
-    requires sig_did < 512, sat_did < 512, slot < 4 terminates? {
+    requires sig_did < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS, slot < 4 terminates? {
         sub.arg_kinds[slot] = |arena|::GPARAM_TRAIT_IMPL;
         sub.arg_consts[slot] = sat_did;
         sub.arg_count = (slot + 1) as u8;
@@ -3122,16 +3121,16 @@ public machine instantiate_default_op(
     }
 
     machine do_alloc(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, sig_did: u64, sat_did: u64, sub: @TypeSubst, depth: u64) -> u64
-    requires sig_did < 512, sat_did < 512 terminates? {
+    requires sig_did < |arena|::MAX_DECLS, sat_did < |arena|::MAX_DECLS terminates? {
         let al: AllocMonoRes = alloc_mono_decl(src, prog, mono, sig_did, sub, depth);
-        transition al.ok && al.new_did > 0 && al.new_did < 512 {
+        transition al.ok && al.new_did > 0 && al.new_did < |arena|::MAX_DECLS {
             true -> commit(src, prog, mono, sig_did, sat_did, al.new_did, sub, depth),
             _ -> 0
         }
     }
 
     machine commit(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, sig_did: u64, sat_did: u64, new_did: u64, sub: @TypeSubst, depth: u64) -> u64
-    requires sig_did < 512, new_did < 512 terminates? {
+    requires sig_did < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS terminates? {
         prog.decls[new_did].const_val = sat_did;
         let ok: bool = clone_machine_params_and_reqs(src, prog, mono, sig_did, new_did, sub, depth);
         match ok { true -> new_did, _ -> 0 }
