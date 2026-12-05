@@ -543,14 +543,11 @@ fn match_joins_references_without_explicit_lifetimes() {
             chosen[1u64] = value;
             chosen.length
         }
-        machine join_shared(flag: bool, left: @[u32], right: @[u32]) -> u32
+        machine join_shared(flag: bool, left: @[u32], right: @[u32], expected: u32, reversed: u32) -> bool
         requires left.length > 1u64 requires right.length > 1u64 {
             let annotated: @[u32] = match flag { true -> right, false -> left, };
             let direct: u32 = (match flag { true -> left, false -> right, })[1u64];
-            match direct == 41u32 && annotated[1u64] == 52u32 {
-                true -> 93u32,
-                false -> 0u32,
-            }
+            direct == expected && annotated[1u64] == reversed
         }
         machine join_three(tag: u32, a: @mutable [u32], b: @mutable [u32], c: @mutable [u32], value: u32) -> u64
         requires a.length > 0u64 requires b.length > 0u64 requires c.length > 0u64 {
@@ -585,7 +582,8 @@ fn match_joins_references_without_explicit_lifetimes() {
             let len_u: u64 = join_unannotated_expr(true, @mutable a[..], @mutable b[..]);
             let len_a: u64 = join_annotated(true, @mutable a[..], @mutable b[..], 41u32);
             let len_b: u64 = join_annotated(false, @mutable a[..], @mutable b[..], 52u32);
-            let sum: u32 = join_shared(true, @a[..], @b[..]);
+            let left_first: bool = join_shared(true, @a[..], @b[..], 41u32, 52u32);
+            let right_first: bool = join_shared(false, @a[..], @b[..], 52u32, 41u32);
             let len_c: u64 = join_three(2u32, @mutable a[..], @mutable b[..], @mutable c[..], 88u32);
             let kept_local: u32 = join_formal_and_local(true, @mutable a[..], 11u32);
             let updated_local: u32 = join_formal_and_local(false, @mutable a[..], 77u32);
@@ -594,7 +592,7 @@ fn match_joins_references_without_explicit_lifetimes() {
             let rx: u32 = join_scalar_refs(true, @mutable x, @mutable y, 13u32);
             let ry: u32 = join_scalar_refs(false, @mutable x, @mutable y, 29u32);
             let vlen: u64 = join_view_records(false, View { slice: @a[..] }, View { slice: @b[..] });
-            match len_u == 3u64 && len_a == 3u64 && len_b == 4u64 && sum == 93u32 && len_c == 2u64
+            match len_u == 3u64 && len_a == 3u64 && len_b == 4u64 && left_first && right_first && len_c == 2u64
                 && a[0u64] == 11u32 && a[1u64] == 41u32 && b[1u64] == 52u32 && c[0u64] == 88u32
                 && kept_local == 10u32 && updated_local == 77u32
                 && rx == 13u32 && ry == 29u32 && x == 13u32 && y == 29u32 && vlen == 4u64 {
