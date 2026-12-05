@@ -1,18 +1,17 @@
 # Checked dependency reuse
 
-Owner: `CHECKED-PACKAGE-REUSE`.
+The application calls three machines in a separately checked package. It
+borrows a field through `project`, subtracts 19 from the result of
+`count(19)`, and calls a machine whose entry condition uses the dependency’s
+`equal` predicate. It exits zero after checking the borrowed field still
+holds 19 and the difference is zero.
 
-`dependency` publishes three bodies and no result guarantees. `project`
-returns a reference to the caller's cell. `count` returns its argument, so
-`observed - 19` is proved from that arrival. `equal` is an observation-free
-denotation used by `require_equal`. The caller accepts only the live view 19
-and the difference 0. The other arm traps. `Expected exit: 0`.
-
-Those queries read the dependency through one declaration, state, and
-expression correspondence. A second consumer reuses that frozen body instead
-of judging it from source again. A different typed program does not take the
-first consumer's whole-program judgment.
+The caller can prove that subtraction because `count` publishes
+`ensures result == value`. Removing that guarantee leaves the implementation
+and its runtime result unchanged, but the caller then lacks the lower bound
+it needs for unsigned subtraction. The CLI test exercises both contracts.
+[Verification-unit boundary](../../../../wiki/spec/language/state_contracts.md#verification-unit-boundary)
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/checked_dependency_reuse
+mbx xtask sample-gate --filter samples/spec/language/checked_dependency_reuse
 ```

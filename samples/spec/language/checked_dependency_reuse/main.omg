@@ -1,6 +1,5 @@
-// The caller reads the dependency's frozen body: a returned reference, a
-// counted arrival, and an observation-free predicate. The match arm exits.
-// The fallback traps.
+// The caller uses the returned borrow, the published count guarantee,
+// and the dependency predicate. The fallback traps.
 // Expected exit: 0
 use {dependency}/main.omg as dependency;
 
