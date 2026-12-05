@@ -89,7 +89,7 @@ machine test_lower_borrowed_assignment(ts: @mutable |lex|::TokenStream, prog: @m
 
     machine last_write(ir: @|fir|::FlatIR, op: u8, dst: u64) -> bool terminates? {
         let count: u64 = ir.inst_count;
-        count >= 2 && count < 1024 && ir.insts[count].op == |fir|::OP_RETURN
+        count >= 2 && count < |fir|::MAX_INSTS && ir.insts[count].op == |fir|::OP_RETURN
             && ir.insts[count - 1].op == op && ir.insts[count - 1].dst == dst
     }
 }

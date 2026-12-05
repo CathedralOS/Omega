@@ -361,20 +361,19 @@ impl<'a> Storage<'a> {
                 }
             }
         };
-        // A borrowed view's payload is established by whoever lent it. A
-        // fixed-array reference to an incoming view's window reads that
-        // payload, so its contents are established here too.
+        // An incoming view's lender supplies its payload. An inline window
+        // reads the captured array, which must still be initialized here.
         if matches!(asked, Asked::Contents(_))
             && resolved.place == *original
             && let Some(crossing) = original
                 .segments
                 .iter()
                 .position(|segment| *segment == Segment::Referent)
-            && let Some(sources) = resolved.captured_argument_sources()
+            && let Some(sources) = resolved.captured_arguments()
         {
-            let mut incoming_views = true;
-            for source in sources {
-                incoming_views &= matches!(
+            let mut all_initialized = true;
+            for (source, projection) in sources {
+                if matches!(
                     self.root_kind(source, concerns)?,
                     StructuralPlaceKind::Parameter { .. }
                 ) && matches!(
@@ -383,9 +382,38 @@ impl<'a> Storage<'a> {
                         | StructuralTypeShape::ByteSequence(
                             terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
                         )
-                );
+                ) {
+                    continue;
+                }
+                let root = self.root_type(source, concerns)?;
+                let Some(window) =
+                    projection.captured_array_window(self.types.iter(), root, |(block, index)| {
+                        self.block(block)
+                            .is_ok_and(|block| (index as usize) < block.operations.len())
+                    })
+                else {
+                    all_initialized = false;
+                    break;
+                };
+                let array = self.stored_at(source, window.backing(), concerns)?;
+                let mut contents = self.initialization_budget();
+                contents.initialization = Initialization::WholeArray;
+                contents.used = budget.used;
+                contents.partial_write_depth = budget.partial_write_depth;
+                if self.reaching(
+                    references,
+                    tables,
+                    Asked::Contents(&array),
+                    (block, up_to),
+                    &mut contents,
+                    concerns,
+                )? == Reached::Unestablished
+                {
+                    all_initialized = false;
+                    break;
+                }
             }
-            if incoming_views {
+            if all_initialized {
                 let address = budget.add_equation();
                 budget.add_supply(
                     address,

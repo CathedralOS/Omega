@@ -1583,7 +1583,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
     {
         stack[filesystem.rda_depth] = filesystem.rda_sub;
         filesystem.rda_depth = filesystem.rda_depth + 1;
-        transition true { true -> rds_continue(filesystem), _ -> rds_fail(filesystem) }
+        transition { _ -> rds_continue(filesystem) }
     }
 
     machine rds_continue(filesystem: @mutable PosixFilesystem) { filesystem.rda_verdict = 1; }
@@ -1600,7 +1600,7 @@ terminates by remaining
     terminates by remaining
     {
         let index: u64 = remaining - 1;
-        transition index < 4096 { true -> present(filesystem, stack, index), _ -> done(filesystem) }
+        transition { _ -> present(filesystem, stack, index) }
     }
     machine present(filesystem: @mutable PosixFilesystem, stack: @mutable [i32; 4096], index: u64)
         requires index <= 4095

@@ -49,6 +49,24 @@ fn validate_call_tail(
     Ok(())
 }
 
+fn validate_aggregate_proofs(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    formals: &[terminal_psi::ErasedProofFormal],
+    actuals: &[semantic_vocabulary::ProofTerm],
+) -> Result<(), CodecError> {
+    for (formal, actual) in formals.iter().zip(actuals) {
+        if matches!(
+            formal.source,
+            terminal_psi::ProofFormalSource::ValueParameter(_)
+        ) && !terminal_semantics::aggregate_proof_matches(module, machine.id, formal, actual)
+        {
+            return malformed("erased aggregate argument does not match its declared type");
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_module_invocation_entry(
     module: &TerminalModule,
     machine: &TerminalMachine,
@@ -67,6 +85,12 @@ pub(crate) fn validate_module_invocation_entry(
     {
         return malformed("module invocation has the wrong entry or obligation arity");
     }
+    validate_aggregate_proofs(
+        module,
+        machine,
+        &callee.erased_proof_formals,
+        invocation.erased_proof_arguments,
+    )?;
     for (actual, formal) in invocation.arguments.iter().zip(&callee.parameters) {
         if super::super::unique_scalar_decl(machine, *actual)
             .is_none_or(|declaration| declaration.scalar_type != formal.scalar_type)
@@ -282,6 +306,12 @@ pub(crate) fn validate_call_machine(
     {
         return malformed("machine call disagrees with its retained contract shape");
     }
+    validate_aggregate_proofs(
+        module,
+        machine,
+        &contract.proof.erased_proof_formals,
+        erased_proof_arguments,
+    )?;
     for (actual, formal) in arguments.iter().zip(&contract.scalar_parameters) {
         if super::super::unique_scalar_decl(machine, *actual).map(|value| value.scalar_type)
             != Some(formal.scalar_type)

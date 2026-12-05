@@ -142,8 +142,8 @@ fn a_runtime_result_cannot_inspect_an_erased_option() {
     assert!(
         verdicts
             .iter()
-            .any(|part| matches!(part, RouteVerdict::FallBack(refusal)
-        if refusal.detail.contains("erased parameter of a data type"))),
+            .any(|part| matches!(part, RouteVerdict::Rejected { violations, .. }
+        if violations.iter().any(|violation| violation.statement.contains("runtime use of an erased binding") && violation.statement.contains("classify")))),
         "{verdicts:?}"
     );
 }

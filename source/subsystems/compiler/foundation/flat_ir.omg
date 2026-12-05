@@ -1711,13 +1711,13 @@ machine binding_flag(p: Place) -> u8 {
 }
 
 public machine can_reassign_binding(ir: @FlatIR, pid: u64) -> bool
-requires pid < 128 terminates? {
+requires pid < MAX_PLACES terminates? {
     (ir.place_flags[pid] & PLACE_WRITABLE_BINDING) != 0
 }
 
 // A descriptor's binding and its referent have independent write permissions.
 public machine set_binding_mutability(ir: @mutable FlatIR, pid: u64, writable: u8) terminates? {
-    match pid > 0 && pid < 128 {
+    match pid > 0 && pid < MAX_PLACES {
         true -> {
             let other: u8 = ir.place_flags[pid] & (255u8 ^ PLACE_WRITABLE_BINDING);
             ir.place_flags[pid] = match writable == 1 { true -> other | PLACE_WRITABLE_BINDING, _ -> other };

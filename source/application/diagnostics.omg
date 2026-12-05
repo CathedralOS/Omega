@@ -139,8 +139,7 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         27  -> "cyclic type alias definition",
         28  -> "monomorphization recursion depth exceeded",
         29  -> "invalid integer bit width",
-        30  -> "integer bit width exceeds target limit",
-        _   -> "compiler check error"
+        _   -> "integer bit width exceeds target limit"
     }
     }
     machine msg_2(code: u8) -> @[u8] terminates? {
@@ -174,8 +173,7 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         57  -> "erased proof value flows into runtime code",
         58  -> "mathematical type used in runtime position",
         59  -> "theorem obligation not proved",
-        60  -> "lemma precondition not proved",
-        _   -> "compiler check error"
+        _   -> "lemma precondition not proved"
     }
     }
     machine msg_3(code: u8) -> @[u8] terminates? {
@@ -209,8 +207,7 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         87  -> "SIMD memory access alignment not proved",
         88  -> "SIMD slice access out of bounds",
         89  -> "declare the callable signature with `data Name = machine(...);` and use its alias here",
-        90  -> "open callable value cannot escape to runtime",
-        _   -> "compiler check error"
+        _   -> "open callable value cannot escape to runtime"
     }
     }
     machine msg_4(code: u8) -> @[u8] terminates? {
@@ -244,8 +241,7 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         117 -> "run custody obligation violated",
         118 -> "DMA buffer confinement violated",
         119 -> "DMA memory ordering role mismatch",
-        120 -> "content projection out of bounds",
-        _   -> "compiler check error"
+        _   -> "content projection out of bounds"
     }
     }
     machine msg_5(code: u8) -> @[u8] terminates? {
@@ -279,8 +275,7 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         147 -> "state plan clobber set violation",
         148 -> "invalid package identity key",
         149 -> "invalid lockfile format version",
-        150 -> "stale lockfile input digest",
-        _   -> "compiler check error"
+        _   -> "stale lockfile input digest"
     }
     }
     machine msg_6(code: u8) -> @[u8] terminates? {
@@ -314,8 +309,7 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         177 -> "Psi summary content hash mismatch",
         178 -> "unresolved symbol during Psi link",
         179 -> "executable image section overflow",
-        180 -> "build dependency graph contains cycle",
-        _   -> "unknown compiler diagnostic code"
+        _   -> "build dependency graph contains cycle"
     }
     }
     machine msg_7(code: u8) -> @[u8] terminates? {

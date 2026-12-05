@@ -33,21 +33,21 @@ public machine inferred_reset(inf: @mutable InferredTypes) terminates? {
     inf.last_scope = 0;
 
     machine clear(inf: @mutable InferredTypes, i: u32, n: u32) terminates? {
-        transition i < n && i < 1024 {
+        transition i < n && i < |tm|::REMAP_CACHE_CAP {
             true -> clr_one(inf, i, n),
             _ -> done()
         }
     }
     machine clr_one(inf: @mutable InferredTypes, i: u32, n: u32)
-    requires i < 1024 terminates? {
+    requires i < |tm|::REMAP_CACHE_CAP terminates? {
         let slot: u32 = inf.dirty_slots[i] as u32;
-        transition slot < 1024 {
+        transition slot < |tm|::REMAP_CACHE_CAP {
             true -> do_clr(inf, slot, i, n),
             _ -> clear(inf, i + 1, n)
         }
     }
     machine do_clr(inf: @mutable InferredTypes, slot: u32, i: u32, n: u32)
-    requires slot < 1024, i < 1024 terminates? {
+    requires slot < |tm|::REMAP_CACHE_CAP, i < |tm|::REMAP_CACHE_CAP terminates? {
         inf.occupied[slot] = 0;
         clear(inf, i + 1, n)
     }
@@ -60,34 +60,31 @@ machine inf_hash(scope: u16, term: u32) -> u32 terminates? {
 
 machine inferred_get(inf: @InferredTypes, scope: u16, term: u32) -> u32 terminates? {
     let h0: u32 = inf_hash(scope, term);
-    transition h0 < 1024 {
+    transition h0 < |tm|::REMAP_CACHE_CAP {
         true -> probe(inf, scope, term, h0, 0),
         _ -> 0
     }
     machine probe(inf: @InferredTypes, scope: u16, term: u32, h0: u32, step: u32) -> u32
-    requires h0 < 1024 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP terminates? {
         transition step < 16 {
             true -> chk(inf, scope, term, h0, step),
             _ -> 0
         }
     }
     machine chk(inf: @InferredTypes, scope: u16, term: u32, h0: u32, step: u32) -> u32
-    requires h0 < 1024, step < 16 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP, step < 16 terminates? {
         let idx: u32 = (h0 + step) & 1023;
-        transition idx < 1024 {
-            true -> test_s(inf, scope, term, h0, step, idx),
-            _ -> 0
-        }
+        test_s(inf, scope, term, h0, step, idx)
     }
     machine test_s(inf: @InferredTypes, scope: u16, term: u32, h0: u32, step: u32, idx: u32) -> u32
-    requires h0 < 1024, step < 16, idx < 1024 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP, step < 16, idx < |tm|::REMAP_CACHE_CAP terminates? {
         transition inf.occupied[idx] == 0 {
             true -> 0,
             _ -> cmp_k(inf, scope, term, h0, step, idx)
         }
     }
     machine cmp_k(inf: @InferredTypes, scope: u16, term: u32, h0: u32, step: u32, idx: u32) -> u32
-    requires h0 < 1024, step < 16, idx < 1024 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP, step < 16, idx < |tm|::REMAP_CACHE_CAP terminates? {
         let ks: u16 = inf.keys_scope[idx];
         let kt: u32 = inf.keys_term[idx];
         transition ks == scope && kt == term {
@@ -99,51 +96,48 @@ machine inferred_get(inf: @InferredTypes, scope: u16, term: u32) -> u32 terminat
 
 machine inferred_put(inf: @mutable InferredTypes, scope: u16, term: u32, ty: u32) terminates? {
     let h0: u32 = inf_hash(scope, term);
-    transition h0 < 1024 {
+    transition h0 < |tm|::REMAP_CACHE_CAP {
         true -> probe(inf, scope, term, ty, h0, 0),
         _ -> done()
     }
     machine probe(inf: @mutable InferredTypes, scope: u16, term: u32, ty: u32, h0: u32, step: u32)
-    requires h0 < 1024 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP terminates? {
         transition step < 16 {
             true -> chk(inf, scope, term, ty, h0, step),
             _ -> done()
         }
     }
     machine chk(inf: @mutable InferredTypes, scope: u16, term: u32, ty: u32, h0: u32, step: u32)
-    requires h0 < 1024, step < 16 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP, step < 16 terminates? {
         let idx: u32 = (h0 + step) & 1023;
-        transition idx < 1024 {
-            true -> test_s(inf, scope, term, ty, h0, step, idx),
-            _ -> done()
-        }
+        test_s(inf, scope, term, ty, h0, step, idx)
     }
     machine test_s(inf: @mutable InferredTypes, scope: u16, term: u32, ty: u32, h0: u32, step: u32, idx: u32)
-    requires h0 < 1024, step < 16, idx < 1024 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP, step < 16, idx < |tm|::REMAP_CACHE_CAP terminates? {
         transition inf.occupied[idx] == 0 {
             true -> ins_new(inf, scope, term, ty, idx),
             _ -> cmp_k(inf, scope, term, ty, h0, step, idx)
         }
     }
     machine ins_new(inf: @mutable InferredTypes, scope: u16, term: u32, ty: u32, idx: u32)
-    requires idx < 1024 terminates? {
+    requires idx < |tm|::REMAP_CACHE_CAP terminates? {
         inf.occupied[idx] = 1;
         inf.keys_scope[idx] = scope;
         inf.keys_term[idx] = term;
         inf.vals[idx] = ty;
         let dl: u32 = inf.dirty_len;
-        transition dl < 1024 {
+        transition dl < |tm|::REMAP_CACHE_CAP {
             true -> rec_d(inf, dl, idx),
             _ -> done()
         }
     }
     machine rec_d(inf: @mutable InferredTypes, dl: u32, idx: u32)
-    requires dl < 1024, idx < 1024 terminates? {
+    requires dl < |tm|::REMAP_CACHE_CAP, idx < |tm|::REMAP_CACHE_CAP terminates? {
         inf.dirty_slots[dl] = idx as u16;
         inf.dirty_len = dl + 1;
     }
     machine cmp_k(inf: @mutable InferredTypes, scope: u16, term: u32, ty: u32, h0: u32, step: u32, idx: u32)
-    requires h0 < 1024, step < 16, idx < 1024 terminates? {
+    requires h0 < |tm|::REMAP_CACHE_CAP, step < 16, idx < |tm|::REMAP_CACHE_CAP terminates? {
         let ks: u16 = inf.keys_scope[idx];
         let kt: u32 = inf.keys_term[idx];
         transition ks == scope && kt == term {
@@ -152,7 +146,7 @@ machine inferred_put(inf: @mutable InferredTypes, scope: u16, term: u32, ty: u32
         }
     }
     machine upd(inf: @mutable InferredTypes, ty: u32, idx: u32)
-    requires idx < 1024 terminates? {
+    requires idx < |tm|::REMAP_CACHE_CAP terminates? {
         inf.vals[idx] = ty;
     }
     machine done() terminates? {}
@@ -345,15 +339,15 @@ machine inferred_sort_from_ty(
         }
     }
     machine read_s(ta: @|tm|::TermArena, h: u32) -> SortRes
-    requires h < 16384 terminates? {
+    requires h < |tm|::MAX_TERMS terminates? {
         let lvl_u: u32 = ta.c0[h];
-        transition ta.tag[h] == |tm|::T_SORT && lvl_u < 512 {
+        transition ta.tag[h] == |tm|::T_SORT && lvl_u < |lvl|::MAX_LEVELS {
             true -> mk_s(lvl_u, ta.c1[h] == |tm|::SORT_STRICT),
             _ -> SortRes { level: 0, is_strict: false, err: |lvl|::ERR_NOT_A_SORT }
         }
     }
     machine mk_s(lvl_u: u32, is_s: bool) -> SortRes
-    requires lvl_u < 512 terminates? {
+    requires lvl_u < |lvl|::MAX_LEVELS terminates? {
         SortRes { level: lvl_u as u16, is_strict: is_s, err: |lvl|::ERR_OK }
     }
 }
@@ -379,7 +373,7 @@ machine infer_leaf(
         ts: @TypingScratch,
         term: u32
     ) -> |sub|::TermRes
-    requires term < 16384 terminates? {
+    requires term < |tm|::MAX_TERMS terminates? {
         let t: u8 = ta.tag[term];
         let a0: u32 = ta.c0[term];
         let a1: u32 = ta.c1[term];
@@ -396,13 +390,13 @@ machine infer_leaf(
         }
     }
     machine chk_sort(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ts: @TypingScratch, t: u8, a0: u32, a1: u32, a2: u32) -> |sub|::TermRes terminates? {
-        transition t == |tm|::T_SORT && a0 < 512 {
+        transition t == |tm|::T_SORT && a0 < |lvl|::MAX_LEVELS {
             true -> do_sort(la, ta, ts.level_arity, a0),
             _ -> chk_two(la, ta, sa, rs, ts, t, a0, a1, a2)
         }
     }
     machine do_sort(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, arity: u32, a0: u32) -> |sub|::TermRes
-    requires a0 < 512 terminates? {
+    requires a0 < |lvl|::MAX_LEVELS terminates? {
         let cerr: u8 = |lvl|::level_check(la, arity, a0 as u16);
         transition cerr == |lvl|::ERR_OK {
             true -> succ_sort(la, ta, a0 as u16),
@@ -473,21 +467,21 @@ machine infer_leaf(
     }
     machine read_and_check_lvls(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, arity: u32, start: u32, i: u32, n: u32, buf: @mutable [u16; 8]) -> u8
     requires n <= 8 terminates? {
-        transition i < n && i < 8 && start < 4096 {
+        transition i < n && i < 8 && start < |tm|::MAX_CONST_LEVELS {
             true -> rc_pos(la, ta, arity, start, i, n, buf),
             _ -> |lvl|::ERR_OK
         }
     }
     machine rc_pos(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, arity: u32, start: u32, i: u32, n: u32, buf: @mutable [u16; 8]) -> u8
-    requires n <= 8, i < 8, start < 4096 terminates? {
+    requires n <= 8, i < 8, start < |tm|::MAX_CONST_LEVELS terminates? {
         let pos: u32 = start + i;
-        transition pos < 4096 {
+        transition pos < |tm|::MAX_CONST_LEVELS {
             true -> rc_one(la, ta, arity, start, i, n, buf, pos),
             _ -> |lvl|::ERR_ARENA_OVERFLOW
         }
     }
     machine rc_one(la: @|lvl|::LevelArena, ta: @|tm|::TermArena, arity: u32, start: u32, i: u32, n: u32, buf: @mutable [u16; 8], pos: u32) -> u8
-    requires n <= 8, i < 8, pos < 4096 terminates? {
+    requires n <= 8, i < 8, pos < |tm|::MAX_CONST_LEVELS terminates? {
         let lh: u16 = ta.const_levels[pos];
         let cerr: u8 = |lvl|::level_check(la, arity, lh);
         transition cerr == |lvl|::ERR_OK {
@@ -503,15 +497,12 @@ machine infer_leaf(
     machine inst_decl_ty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, decl: u32, llen: u32, buf: @[u16; 8]) -> |sub|::TermRes
     requires decl < 64, llen <= 8 terminates? {
         let dty: u32 = sa.ty[decl];
-        transition llen == 0 || (dty < 16384 && read_lp(ta, dty) == 0) {
+        transition llen == 0 || (dty < |tm|::MAX_TERMS && read_lp(ta, dty) == 0) {
             true -> |sub|::TermRes { handle: dty, err: |lvl|::ERR_OK },
             _ -> |sub|::instantiate_levels(la, ta, rs, dty, @buf[0..(llen as u64)])
         }
     }
-    machine read_lp(ta: @|tm|::TermArena, h: u32) -> u8 terminates? {
-        transition h < 16384 { true -> get_it(ta, h), _ -> 0 }
-        machine get_it(ta: @|tm|::TermArena, h: u32) -> u8 requires h < 16384 terminates? { ta.has_lparam[h] }
-    }
+    machine read_lp(ta: @|tm|::TermArena, h: u32) -> u8 requires h < |tm|::MAX_TERMS terminates? { ta.has_lparam[h] }
 }
 
 // Continuation tags
@@ -843,7 +834,7 @@ machine chk_pair_or_lam(
     slvl: u32,
     pfx: u32
 ) -> StepOut
-requires term < 16384 terminates? {
+requires term < |tm|::MAX_TERMS terminates? {
     let tt: u8 = ta.tag[term];
     let a0: u32 = ta.c0[term];
     let a1: u32 = ta.c1[term];
@@ -916,7 +907,7 @@ machine do_sigma_chk(
     second: u32,
     head: u32
 ) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     let dom: u32 = ta.c0[head];
     let cod: u32 = ta.c1[head];
     transition ta.tag[head] == |tm|::T_SIGMA {
@@ -1028,7 +1019,7 @@ machine do_pi_chk(
     body: u32,
     head: u32
 ) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     let exp_dom: u32 = ta.c0[head];
     let cod: u32 = ta.c1[head];
     transition ta.tag[head] == |tm|::T_PI {
@@ -1089,7 +1080,7 @@ machine check_with_sort(
     is_strict: bool,
     slvl: u32
 ) -> StepOut terminates? {
-    transition slvl < 512 {
+    transition slvl < |lvl|::MAX_LEVELS {
         true -> do_cws(la, ta, sa, rs, ws, ts, inf, budget, term, expected, is_strict, slvl),
         _ -> tr_done(0, |lvl|::ERR_ARENA_OVERFLOW )
     }
@@ -1108,7 +1099,7 @@ machine do_cws(
     is_strict: bool,
     slvl: u32
 ) -> StepOut
-requires slvl < 512 terminates? {
+requires slvl < |lvl|::MAX_LEVELS terminates? {
     let shared_ty: u32 = |tm|::term_sort(la, ta, slvl as u16, is_strict);
     let e1: u8 = push_cont(ts, K_CHECK_ACTUAL, expected, shared_ty, 0, 0, 0, 0);
     transition e1 == |lvl|::ERR_OK {
@@ -1145,7 +1136,7 @@ machine check_cache(
     budget: @mutable |lvl|::Budget,
     term: u32
 ) -> StepOut
-requires term < 16384 terminates? {
+requires term < |tm|::MAX_TERMS terminates? {
     let tg: u8 = ta.tag[term];
     transition tg == |tm|::T_VAR || tg == |tm|::T_SORT || tg == |tm|::T_TWO || tg == |tm|::T_TWO_ZERO || tg == |tm|::T_TWO_ONE {
         true -> dispatch_infer(la, ta, sa, rs, ws, ts, inf, budget, term),
@@ -1163,7 +1154,7 @@ machine lookup_cache(
     budget: @mutable |lvl|::Budget,
     term: u32
 ) -> StepOut
-requires term < 16384 terminates? {
+requires term < |tm|::MAX_TERMS terminates? {
     let rb: u16 = ta.req_bind[term];
     let sc: u16 = match rb == 0 { true -> 0, _ -> inf_scope(inf, ts) };
     let cached: u32 = inferred_get(inf, sc, term);
@@ -1184,7 +1175,7 @@ machine miss_infer(
     term: u32,
     sc: u16
 ) -> StepOut
-requires term < 16384 terminates? {
+requires term < |tm|::MAX_TERMS terminates? {
     let e1: u8 = push_cont(ts, K_REMEMBER_INFER, sc as u32, term, 0, 0, 0, 0);
     transition e1 == |lvl|::ERR_OK {
         true -> dispatch_infer(la, ta, sa, rs, ws, ts, inf, budget, term),
@@ -1202,7 +1193,7 @@ machine dispatch_infer(
     budget: @mutable |lvl|::Budget,
     term: u32
 ) -> StepOut
-requires term < 16384 terminates? {
+requires term < |tm|::MAX_TERMS terminates? {
     let t: u8 = ta.tag[term];
     let a0: u32 = ta.c0[term];
     let a1: u32 = ta.c1[term];
@@ -1546,13 +1537,13 @@ machine k_form_dom2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena
 machine k_form_cod(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_sig: u32, dlvl: u32, dstrict: u32, pfx: u32, inferred: u32) -> StepOut terminates? {
     let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
     ctx_restore_len(ts, pfx);
-    transition sr.err == |lvl|::ERR_OK && dlvl < 512 {
+    transition sr.err == |lvl|::ERR_OK && dlvl < |lvl|::MAX_LEVELS {
         true -> k_form_cod2(la, ta, sa, rs, ws, ts, inf, budget, is_sig, dlvl, dstrict, sr.level, sr.is_strict),
         _ -> tr_done(0, match sr.err == |lvl|::ERR_OK { true -> |lvl|::ERR_ARENA_OVERFLOW, _ -> sr.err  })
     }
 }
 machine k_form_cod2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_sig: u32, dlvl: u32, dstrict: u32, clvl: u16, cstrict: bool) -> StepOut
-requires dlvl < 512 terminates? {
+requires dlvl < |lvl|::MAX_LEVELS terminates? {
     let ml: u16 = |lvl|::level_max(la, dlvl as u16, clvl);
     let res_strict: bool = match is_sig == 0 {
         true -> cstrict,
@@ -1637,7 +1628,7 @@ machine k_app_func2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena
     }
 }
 machine k_app_func3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, arg: u32, head: u32) -> StepOut
-requires head < 16384, arg < 16384 terminates? {
+requires head < |tm|::MAX_TERMS, arg < |tm|::MAX_TERMS terminates? {
     let dom: u32 = ta.c0[head];
     let cod: u32 = ta.c1[head];
     let is_pair: bool = ta.tag[arg] == |tm|::T_PAIR;
@@ -1696,7 +1687,7 @@ machine k_proj(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa:
     }
 }
 machine k_proj2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, is_fst: u32, pair: u32, head: u32) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     let dom: u32 = ta.c0[head];
     let cod: u32 = ta.c1[head];
     transition ta.tag[head] == |tm|::T_SIGMA {
@@ -1746,12 +1737,12 @@ machine k_id_left(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, 
     }
 }
 machine k_id_right(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, slvl: u32) -> StepOut terminates? {
-    transition slvl < 512 {
+    transition slvl < |lvl|::MAX_LEVELS {
         true -> mk_r(la, ta, sa, rs, ws, ts, inf, budget, slvl),
         _ -> tr_done(0, |lvl|::ERR_ARENA_OVERFLOW )
     }
     machine mk_r(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, slvl: u32) -> StepOut
-    requires slvl < 512 terminates? {
+    requires slvl < |lvl|::MAX_LEVELS terminates? {
         let st: u32 = |tm|::term_sort(la, ta, slvl as u16, false);
         tr_resume(VAL_INFERRED, st)
     }
@@ -1823,7 +1814,7 @@ machine k_mot_ty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, s
     }
 }
 machine k_mot_ty2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, scr_ty: u32, ukind: u32, d: u32, e: u32, f: u32, head: u32) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     let dom: u32 = ta.c0[head];
     let cod: u32 = ta.c1[head];
     transition ta.tag[head] == |tm|::T_PI {
@@ -1870,7 +1861,7 @@ machine k_cmp_mot2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena,
     }
 }
 machine k_cmp_mot3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ukind: u32, d: u32, e: u32, f: u32, head: u32) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     let ht: u8 = ta.tag[head];
     let h0: u32 = ta.c0[head];
     let h1: u32 = ta.c1[head];
@@ -1974,7 +1965,7 @@ machine k_box_scr(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, 
     }
 }
 machine k_box_scr2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, body: u32, scr: u32, head: u32) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     let payload: u32 = ta.c0[head];
     transition ta.tag[head] == |tm|::T_BOX {
         true -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_MOTIVE_TYPE, motive, head, 2, payload, body, scr, motive),
@@ -1991,7 +1982,7 @@ machine k_sq_scr(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, s
     }
 }
 machine k_sq_scr2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, prop: u32, func: u32, head: u32) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     let carrier: u32 = ta.c0[head];
     transition ta.tag[head] == |tm|::T_SQUASH {
         true -> push_and_infer(la, ta, sa, rs, ws, ts, inf, budget, K_SQUASH_TARGET, prop, func, carrier, 0, 0, 0, prop),
@@ -2030,7 +2021,7 @@ machine k_id_proof(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena,
     }
 }
 machine k_id_proof2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, base: u32, endpt: u32, proof: u32, head: u32) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     let ty: u32 = ta.c0[head];
     let fixed: u32 = ta.c1[head];
     let rec_r: u32 = ta.c2[head];
@@ -2092,7 +2083,7 @@ machine k_cmp_idm2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena,
     }
 }
 machine k_cmp_idm3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, motive: u32, ty: u32, fixed: u32, base: u32, head: u32) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     let ht: u8 = ta.tag[head];
     let h1: u32 = ta.c1[head];
     transition ht == |tm|::T_SORT {
@@ -2163,7 +2154,7 @@ machine enter_heads(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena
     }
 }
 machine eh_disp(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, shared_ty: u32) -> StepOut
-requires l < 16384, r < 16384 terminates? {
+requires l < |tm|::MAX_TERMS, r < |tm|::MAX_TERMS terminates? {
     let lt: u8 = ta.tag[l];
     let rt: u8 = ta.tag[r];
     let l0: u32 = ta.c0[l];
@@ -2190,7 +2181,7 @@ machine eh_lambda(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, 
     }
 }
 machine eh_lam2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, lt: u8, rt: u8, lb: u32, rb: u32, ty: u32) -> StepOut
-requires ty < 16384 terminates? {
+requires ty < |tm|::MAX_TERMS terminates? {
     let dom: u32 = ta.c0[ty];
     let cod: u32 = ta.c1[ty];
     transition ta.tag[ty] == |tm|::T_PI {
@@ -2234,7 +2225,7 @@ machine eh_pair(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa
     }
 }
 machine eh_pair2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, l: u32, r: u32, lt: u8, rt: u8, l0: u32, l1: u32, r0: u32, r1: u32, ty: u32) -> StepOut
-requires ty < 16384 terminates? {
+requires ty < |tm|::MAX_TERMS terminates? {
     let dom: u32 = ta.c0[ty];
     let cod: u32 = ta.c1[ty];
     transition ta.tag[ty] == |tm|::T_SIGMA {
@@ -2314,7 +2305,7 @@ machine eh_intro(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, s
     }
 }
 machine eh_intro2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, t: u8, lv: u32, rv: u32, ty: u32) -> StepOut
-requires ty < 16384 terminates? {
+requires ty < |tm|::MAX_TERMS terminates? {
     let tt: u8 = ta.tag[ty];
     let inner: u32 = ta.c0[ty];
     let ok: bool = (t == |tm|::T_REFL && tt == |tm|::T_ID)
@@ -2444,7 +2435,7 @@ machine k_cmp_fty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, 
     }
 }
 machine k_cmp_fty2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lf: u32, rf: u32, la_: u32, ra: u32, fty: u32, head: u32) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     let dom: u32 = ta.c0[head];
     transition ta.tag[head] == |tm|::T_PI {
         true -> k_cmp_fty3(la, ta, sa, rs, ws, ts, inf, budget, lf, rf, la_, ra, fty, dom),
@@ -2468,7 +2459,7 @@ machine k_cmp_pty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, 
     }
 }
 machine k_cmp_pty2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lp: u32, rp: u32, head: u32) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     transition ta.tag[head] == |tm|::T_SIGMA {
         true -> tr_convert(lp, rp, head),
         _ -> tr_resume(VAL_CONVERTED, 0)
@@ -2513,7 +2504,7 @@ machine k_cmp_sqty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena,
     }
 }
 machine k_cmp_sqty2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, prop: u32, lf: u32, rf: u32, ls: u32, rs_: u32, head: u32) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     let carrier: u32 = ta.c0[head];
     transition ta.tag[head] == |tm|::T_SQUASH {
         true -> k_cmp_sqty3(la, ta, sa, rs, ws, ts, inf, budget, prop, lf, rf, ls, rs_, head, carrier),
@@ -2590,7 +2581,7 @@ machine k_cmp_idpt(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena,
     }
 }
 machine k_cmp_idpt2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, le: u32, re: u32, lp: u32, rp: u32, head: u32) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     let ty: u32 = ta.c0[head];
     let fixed: u32 = ta.c1[head];
     transition ta.tag[head] == |tm|::T_ID {
@@ -2644,7 +2635,7 @@ machine k_cmp_bxty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena,
     }
 }
 machine k_cmp_bxty2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, lm: u32, lb: u32, rb: u32, ls: u32, rs_: u32, head: u32) -> StepOut
-requires head < 16384 terminates? {
+requires head < |tm|::MAX_TERMS terminates? {
     let payload: u32 = ta.c0[head];
     transition ta.tag[head] == |tm|::T_BOX {
         true -> k_cmp_bxty3(la, ta, sa, rs, ws, ts, inf, budget, lm, lb, rb, ls, rs_, head, payload),

@@ -1750,6 +1750,41 @@ fn availability_is_owned_by_the_region_not_its_scalar_leaves() {
 }
 
 #[test]
+fn fixed_window_requires_each_selected_element_to_be_available() {
+    let window = [
+        AffineSegment::Static(field(1)),
+        AffineSegment::Window { start: 1, end: 3 },
+    ];
+    let available = |root: &Region| root.available_with(&window, &mut static_index_relation);
+    let index = |i| [field(1), Segment::FixedIndex(i)];
+    let mut record = Region::new(true);
+    record.set(&index(3), false);
+    assert!(available(&record));
+    record.set(&index(2), false);
+    assert!(!available(&record));
+
+    let mut record = Region::new(false);
+    record.set(&index(1), true);
+    assert!(!available(&record));
+    record.set(&index(2), true);
+    assert!(
+        !available(&record),
+        "the enclosing array must be established"
+    );
+
+    let mut record = Region::new(true);
+    record.set_with(
+        &[
+            AffineSegment::Static(field(1)),
+            AffineSegment::RuntimeIndex(id(1)),
+        ],
+        false,
+        &mut static_index_relation,
+    );
+    assert!(!available(&record));
+}
+
+#[test]
 fn reading_a_sum_tag_after_moving_a_payload_still_requires_the_sum_itself() {
     let sum = [field(1)];
     let payload = [field(1), Segment::Case(id(1)), field(2)];

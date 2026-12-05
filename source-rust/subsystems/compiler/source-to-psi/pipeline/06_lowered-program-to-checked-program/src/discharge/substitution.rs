@@ -513,6 +513,7 @@ impl From<&'static str> for Unbound {
 /// Terminal Psi keeps it (`erased_arguments`). A term names values of the
 /// caller or literals; any other form is refused, as in `substitute`.
 pub(crate) fn erased_actuals(
+    module: &TerminalModule,
     contract: &call_contracts::PublicContract<'_>,
     inputs: call_contracts::Inputs<'_>,
     id: MachineId,
@@ -520,23 +521,24 @@ pub(crate) fn erased_actuals(
 ) -> Checked<Vec<(ValueId, ScalarTerm)>> {
     let refuse = |reason, detail| refusal(reason, id, Construct::Invocation(invocation), detail);
     if contract.erased_proof_formals.len() != inputs.erased_proof_arguments.len()
-        || contract.erased_proof_formals.iter().any(|formal| {
-            !matches!(
-                formal.source,
-                terminal_psi::ProofFormalSource::GenericParameter(_)
-            )
-        })
-        || inputs.erased_proof_arguments.iter().any(|actual| {
-            !matches!(
-                actual,
-                semantic_vocabulary::ProofTerm::Mathematical { .. }
-                    | semantic_vocabulary::ProofTerm::InvocationFormal { .. }
-            )
-        })
+        || !contract
+            .erased_proof_formals
+            .iter()
+            .zip(inputs.erased_proof_arguments)
+            .all(|(formal, actual)| match formal.source {
+                terminal_psi::ProofFormalSource::GenericParameter(_) => matches!(
+                    actual,
+                    semantic_vocabulary::ProofTerm::Mathematical { .. }
+                        | semantic_vocabulary::ProofTerm::InvocationFormal { .. }
+                ),
+                terminal_psi::ProofFormalSource::ValueParameter(_) => {
+                    terminal_semantics::aggregate_proof_matches(module, id, formal, actual)
+                }
+            })
     {
         return Err(refuse(
             RefusalReason::Unsupported,
-            "callee lost its exact checked theorem supply",
+            "erased proof argument does not supply its declared evidence",
         ));
     }
     let supplied = inputs.erased_arguments;
@@ -823,7 +825,13 @@ pub(crate) fn at_call_actuals<'a>(
     clause: &Proposition,
     state: impl FnOnce(&Proposition, &mut dyn Bindings<Error = Unbound>) -> Result<Proposition, Unbound>,
 ) -> Checked<Proposition> {
-    let mut erased = erased_actuals(&call.contract, call.inputs, id, invocation)?;
+    let mut erased = erased_actuals(
+        storage.module(),
+        &call.contract,
+        call.inputs,
+        id,
+        invocation,
+    )?;
     let formals = call.structural_inputs();
     match row.site {
         InvocationSite::Cleanup {

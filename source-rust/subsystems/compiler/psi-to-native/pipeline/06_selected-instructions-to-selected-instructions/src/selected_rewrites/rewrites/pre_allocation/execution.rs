@@ -1,4 +1,6 @@
-use crate::selected_rewrites::{StoredLoadForwardingError, forward_selected_stored_load};
+use crate::selected_rewrites::{
+    ForwardingIndex, StoredLoadForwardingError, forward_selected_stored_load,
+};
 use selected_instruction_analyses::SelectedProgramView;
 use std::collections::BTreeSet;
 
@@ -145,7 +147,7 @@ pub(crate) type PreAllocationSiteAttempt =
     fn(
         SelectedProgramRef<'_>,
         CandidateSite,
-        &PreAllocationAdmissionContext<'_>,
+        &mut PreAllocationAdmissionContext<'_>,
     ) -> Result<CandidateAttempt, OptimizedPreAllocationCustodyError>;
 
 impl PreAllocationRuleAdmission {
@@ -172,6 +174,7 @@ impl PreAllocationRuleAdmission {
 pub(crate) struct PreAllocationAdmissionContext<'environment> {
     pub(crate) environment: &'environment ValidatedTargetRegisterEnvironment,
     pub(crate) budget: OptimizationWorkBudget,
+    forwarding: Option<Box<ForwardingIndex>>,
 }
 
 impl<'environment> PreAllocationAdmissionContext<'environment> {
@@ -182,6 +185,7 @@ impl<'environment> PreAllocationAdmissionContext<'environment> {
         Self {
             environment,
             budget,
+            forwarding: None,
         }
     }
 }
@@ -376,7 +380,7 @@ macro_rules! pre_allocation_candidate {
         pub(crate) fn $name(
             current: SelectedProgramRef<'_>,
             site: CandidateSite,
-            context: &PreAllocationAdmissionContext<'_>,
+            context: &mut PreAllocationAdmissionContext<'_>,
         ) -> Result<CandidateAttempt, OptimizedPreAllocationCustodyError> {
             let ($function_index, $function, $instruction) = candidate_context(&current, site)?;
             let $current = &current;
@@ -615,7 +619,7 @@ pre_allocation_candidate!(
 pub(crate) fn address_fold_candidate(
     current: SelectedProgramRef<'_>,
     site: CandidateSite,
-    context: &PreAllocationAdmissionContext<'_>,
+    context: &mut PreAllocationAdmissionContext<'_>,
 ) -> Result<CandidateAttempt, OptimizedPreAllocationCustodyError> {
     use crate::selected_rewrites::address_and_load_rewrites::address_fold::admission::AddressFoldSite;
     let CandidatePosition::Body(consumer_index) = site.position else {
@@ -912,7 +916,7 @@ use super::super::operand_probes::last_definition_before;
 pub(crate) fn stored_load_forwarding_candidate(
     current: SelectedProgramRef<'_>,
     site: CandidateSite,
-    context: &PreAllocationAdmissionContext<'_>,
+    context: &mut PreAllocationAdmissionContext<'_>,
 ) -> Result<CandidateAttempt, OptimizedPreAllocationCustodyError> {
     let function_index = site.function_index;
     site.instruction(current.selected_plan())?;
@@ -926,6 +930,7 @@ pub(crate) fn stored_load_forwarding_candidate(
         position,
         context.environment,
         context.budget,
+        &mut context.forwarding,
     );
     match result {
         Ok(forwarding) => Ok(CandidateAttempt::applied(
@@ -944,7 +949,7 @@ pub(crate) fn stored_load_forwarding_candidate(
 pub(crate) fn copied_call_operand_candidate(
     current: SelectedProgramRef<'_>,
     site: CandidateSite,
-    context: &PreAllocationAdmissionContext<'_>,
+    context: &mut PreAllocationAdmissionContext<'_>,
 ) -> Result<CandidateAttempt, OptimizedPreAllocationCustodyError> {
     let function_index = site.function_index;
     let function = &current.selected_plan().functions[function_index];
@@ -1026,7 +1031,7 @@ fn run_passes(
     OptimizedPreAllocationCustodyError,
 > {
     let budget = source.budget_per_pass();
-    let function_budgets: Vec<OptimizationWorkBudget> = source
+    let mut contexts: Vec<_> = source
         .selected()
         .selected_plan()
         .functions
@@ -1041,12 +1046,13 @@ fn run_passes(
                         .checked_add(1)
                 })
                 .ok_or(OptimizedPreAllocationCustodyError::WorkOverflow)?;
-            Ok::<OptimizationWorkBudget, OptimizedPreAllocationCustodyError>(
+            Ok::<_, OptimizedPreAllocationCustodyError>(PreAllocationAdmissionContext::new(
+                source.register_environment(),
                 budget.for_extent(extent),
-            )
+            ))
         })
         .collect::<Result<_, _>>()?;
-    let mut function_usages = vec![OptimizationWorkUsage::default(); function_budgets.len()];
+    let mut function_usages = vec![OptimizationWorkUsage::default(); contexts.len()];
     let mut usage = OptimizationWorkUsage {
         iterations: 1,
         ..OptimizationWorkUsage::default()
@@ -1060,9 +1066,8 @@ fn run_passes(
     while let Some(position) = positions.find(|&position| frontier.is_ready(position)) {
         let pending = &frontier.pending[position];
         let site = pending.site;
-        let function_budget = function_budgets[site.function_index];
-        let context =
-            PreAllocationAdmissionContext::new(source.register_environment(), function_budget);
+        let context = &mut contexts[site.function_index];
+        let function_budget = context.budget;
         let previous_body_count = current.selected_plan().functions[site.function_index].blocks
             [site.block_index]
             .instructions
@@ -1070,7 +1075,7 @@ fn run_passes(
         let admission = PRE_ALLOCATION_RULE_CATALOG[pending.family_index]
             .payload()
             .admission();
-        let attempt = (admission.attempt())(current, site, &context)?;
+        let attempt = (admission.attempt())(current, site, context)?;
         match attempt {
             CandidateAttempt::Clean {
                 declined,
@@ -1132,6 +1137,8 @@ fn run_passes(
                     );
                 }
                 previous_measure = current_measure;
+                // Row positions and register definitions belong to the previous revision.
+                context.forwarding = None;
                 frontier.committed(site, previous_body_count, step.transformation.transformed())?;
                 // A commit can reopen an earlier site or change the ordered list.
                 positions = 0..frontier.pending.len();

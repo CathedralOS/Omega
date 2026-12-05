@@ -6,6 +6,32 @@ use super::{
     TargetMachineCallable, TerminalModule, Terminator, Trace, Word,
 };
 
+/// Returns `true` for compiler-implemented boundaries that only project a
+/// structural view or installed interrupt context without invoking runtime
+/// profile hooks, observing atomics, acquiring locks, or changing interrupt
+/// masks.
+pub(in crate::storage::synchronization) fn is_inert_compiler_boundary(
+    module: &TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    let is_access_primitive = module.access.access_lifecycle_plans.iter().any(|plan| {
+        plan.boundary == boundary
+            && matches!(
+                &plan.execution,
+                terminal_psi::TerminalAccessLifecycleExecution::CompilerPrimitive { .. }
+            )
+    });
+    if is_access_primitive {
+        return true;
+    }
+    module
+        .boundary_machine(boundary)
+        .and_then(|row| row.declaration.as_ref())
+        .is_some_and(|decl| {
+            decl.execution == terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
+        })
+}
+
 /// Whole-module O(V + E) equivalent of
 /// `module.machines.iter().any(|machine| may_spin(module, machine))`.
 /// Computes direct non-store atomic observers first and propagates backward
@@ -44,6 +70,7 @@ pub(super) fn may_any_machine_spin(
             if let Some(call) = op.declared_invocation()
                 && !call.structural_arguments.is_empty()
                 && let TargetMachineCallable::Boundary(b_slot) = call.callee
+                && !is_inert_compiler_boundary(module, b_slot)
                 && !matches!(
                     boundary(b_slot),
                     Some(super::super::selected::SelectedCall::Local(_))
@@ -184,6 +211,11 @@ pub(super) fn may_observe(module: &TerminalModule, entry: TargetMachineCallable)
     let mut seen = Facts::default();
     while let Some(call) = pending.pop() {
         let TargetMachineCallable::Machine(id) = call else {
+            if let TargetMachineCallable::Boundary(b_slot) = call
+                && is_inert_compiler_boundary(module, b_slot)
+            {
+                continue;
+            }
             return true;
         };
         if seen.insert(id, ()).is_some() {

@@ -34,7 +34,7 @@ reachable private wait. Source compilation and publication happen before the tim
 
 Formation builds the control-flow graph and value-type context once for each machine. Return inference, entry inference and final checking share that structure. Each phase judges its obligations against the contracts available in that phase.
 
-The checker refuses a field write under an issuer-restricted domain when the writer is outside its issuance routes. Whether a driver can keep that membership when reusing a released buffer depends on [which fields the issuer endorses](../../../../../../OWNER_QUESTIONS.md#issued-membership-after-field-write).
+Establishment routes (`Issuance::Only` / `IssuedBy`) and writer rules (`allow_writers`) are decoupled under [domains.md](../../../../../../wiki/spec/language/domains.md) and [access.md](../../../../../../wiki/spec/resources/access.md#plans-and-admitted-supply): field writes beneath an issued value are governed by `allow_writers`, predicates, `Content`, and borrows rather than `Issuance::Only`. Removing the legacy issuer-only write check (`unauthorized_routed_write`) is tracked under `SAMPLE-SECTOR-UNCLAIMED-HEAD` in `TASKS.md`.
 
 ## Find the code
 
@@ -48,7 +48,7 @@ Start at [`judge_compilation`](src/verdict/verdict.rs) to follow the checks in o
 - [Proofs](src/proofs/) derives and reuses evidence and judges laws. The kernel decides the certificates submitted to it.
 - [Reports](src/reports/) explains refusals and unreachable branches.
 
-The law checker reports the summands needed when expansion exceeds the root Build’s allowance. Publishing a structured incomplete result for a standalone law depends on the [scope of the root expansion limit](../../../../../../OWNER_QUESTIONS.md#standalone-law-expansion-limit).
+The law checker applies the root Build’s `index_expansion_terms` allowance to automatic distributive product expansion in standalone mathematical laws as well as record-index compatibility proofs, reporting exhaustion under [proof-work policy](../../../../../../wiki/spec/build/configuration.md#proof-work-policy) as [code 38 (`proof_index_expansion_terms`)](../../../../../../wiki/spec/build/compiler_request.md#outcomes).
 
 An abstract algebra can cite a law of its supplied record to prove identity of
 two operation results. The checker instantiates the law's signature and records

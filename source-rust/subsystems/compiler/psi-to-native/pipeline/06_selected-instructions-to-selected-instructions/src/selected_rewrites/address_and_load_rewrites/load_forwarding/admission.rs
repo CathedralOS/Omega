@@ -1,4 +1,4 @@
-use super::work::ForwardingWork;
+use super::{ForwardingIndex, work::ForwardingWork};
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{
@@ -14,7 +14,7 @@ use super::StoredLoadForwardingError;
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
 use crate::selected_rewrites::rewrites::block_edges::{edge_surface, terminator_successors};
 use crate::selected_rewrites::rewrites::place_storage::{
-    constant_index, extent_intersects, extent_reached_by, local_slot_is_place_storage,
+    extent_intersects, extent_reached_by, local_slot_is_place_storage,
     structural_place_declarations,
 };
 use crate::selected_rewrites::rewrites::window_hazards::{UnrosteredReach, unrostered_reach};
@@ -48,13 +48,19 @@ impl Forwarded {
         )
     }
 
-    fn reached_by(&self, access: &SelectedMemoryAccess, function: &SelectedFunction) -> bool {
+    fn reached_by<'a>(
+        &self,
+        access: &SelectedMemoryAccess,
+        index: &ForwardingIndex,
+        instruction_rows: impl Iterator<Item = &'a SelectedMemoryAccess>,
+    ) -> bool {
         extent_reached_by(
             self.byte_offset,
             self.byte_count,
             self.sequence_index.is_some(),
             access,
-            function,
+            |value| index.constant(value),
+            instruction_rows,
         )
     }
 }
@@ -66,6 +72,7 @@ pub(crate) fn admit<'source>(
     load_index: usize,
     environment: &'source ValidatedTargetRegisterEnvironment,
     work: &mut ForwardingWork,
+    cached_index: &mut Option<Box<ForwardingIndex>>,
 ) -> Result<Admission<'source>, StoredLoadForwardingError> {
     work.scan(1)?;
     let (plan, function) = crate::selected_rewrites::rewrites::plan_function(
@@ -89,18 +96,19 @@ pub(crate) fn admit<'source>(
         SelectedInstructionKind::Load8Indexed => (0, 1),
         _ => return Err(StoredLoadForwardingError::UnsupportedInstruction),
     };
-    work.scan(function.memory_accesses.len())?;
-    let mut rows = function
-        .memory_accesses
-        .iter()
-        .enumerate()
-        .filter(|(_, access)| access.instruction == load);
-    let (load_access, read) = rows
-        .next()
+    let index = match cached_index {
+        Some(index) => index,
+        None => cached_index.insert(Box::new(ForwardingIndex::build(function, work)?)),
+    };
+    work.scan(1)?;
+    let positions = index
+        .rows_by_instruction
+        .get(&load)
         .ok_or(StoredLoadForwardingError::UnsupportedInstruction)?;
-    if rows.next().is_some() {
+    let &[load_access] = positions.as_slice() else {
         return Err(StoredLoadForwardingError::UnsupportedPair);
-    }
+    };
+    let read = &function.memory_accesses[load_access];
     let sequence_index = match read.role {
         SelectedMemoryAccessRole::ReadPlace
             if !indexed && read.byte_offset == encoded_offset && read.byte_count == width =>
@@ -121,10 +129,10 @@ pub(crate) fn admit<'source>(
         sequence_index,
     };
     if forwarded.sequence_index.is_some() {
-        work.constant_lookup(function)?;
+        work.scan(index.constant_lookup_steps())?;
     }
-    if let Some(index) = forwarded.sequence_index
-        && let Some(landed) = constant_index(function, index)
+    if let Some(subscript) = forwarded.sequence_index
+        && let Some(landed) = index.constant(subscript)
         && let Some(position) = u64::from(forwarded.byte_offset).checked_add(landed)
         && let Ok(position) = u32::try_from(position)
     {
@@ -192,8 +200,14 @@ pub(crate) fn admit<'source>(
             let candidate = &current.instructions[candidate_index];
             work.scan(1)?;
             reject_barrier(candidate)?;
-            let accesses =
-                candidate_accesses(function, &forwarded, candidate, structural_places, work)?;
+            let accesses = candidate_accesses(
+                function,
+                index,
+                &forwarded,
+                candidate,
+                structural_places,
+                work,
+            )?;
             if accesses.interfered {
                 found = Some(forwarding_source(
                     candidate,
@@ -204,6 +218,7 @@ pub(crate) fn admit<'source>(
                     function,
                     environment,
                     work,
+                    index,
                 )?);
                 between.push((cursor, candidate_index + 1, cursor_end));
                 break;
@@ -211,10 +226,10 @@ pub(crate) fn admit<'source>(
             if let Some(row) = accesses.single {
                 work.scan(candidate.operands.len())?;
                 if matches!(candidate.kind, SelectedInstructionKind::Load8Indexed) {
-                    work.constant_lookup(function)?;
+                    work.scan(index.constant_lookup_steps())?;
                 }
                 if let Some(reused) =
-                    load_reuse_source(candidate, row, &forwarded, function, environment)
+                    load_reuse_source(candidate, row, &forwarded, function, environment, index)
                 {
                     found = Some(reused);
                     between.push((cursor, candidate_index + 1, cursor_end));
@@ -233,34 +248,38 @@ pub(crate) fn admit<'source>(
         if current.id == function.entry_block {
             return Err(StoredLoadForwardingError::UnsupportedPair);
         }
-        work.scan(function.blocks.len())?;
-        let mut predecessors = Vec::new();
-        for (predecessor_index, predecessor) in function.blocks.iter().enumerate() {
+        work.scan(1)?;
+        let incoming = &index.predecessors[cursor];
+        if incoming.is_empty() {
+            return Err(StoredLoadForwardingError::UnsupportedPair);
+        }
+        work.scan(incoming.len())?;
+        for &predecessor_index in incoming {
+            let predecessor = &function.blocks[predecessor_index];
             let successors = terminator_successors(&predecessor.terminator);
             work.scan(successors.len())?;
-            let edges: Vec<&SelectedSuccessor> = successors
+            let edges = successors
                 .into_iter()
-                .filter(|successor| successor.block == current.id)
-                .collect();
-            if edges.is_empty() {
-                continue;
-            }
+                .filter(|successor| successor.block == current.id);
             let terminator = terminator_instruction(&predecessor.terminator);
-            if candidate_accesses(function, &forwarded, terminator, structural_places, work)?
-                .interfered
+            if candidate_accesses(
+                function,
+                index,
+                &forwarded,
+                terminator,
+                structural_places,
+                work,
+            )?
+            .interfered
             {
                 return Err(StoredLoadForwardingError::AliasingWrite);
             }
-            crossed.extend(edges.iter().map(|edge| (predecessor_index, cursor, *edge)));
-            predecessors.push(predecessor_index);
+            crossed.extend(edges.map(|edge| (predecessor_index, cursor, edge)));
             if !visited[predecessor_index] {
                 pending.push((predecessor_index, predecessor.instructions.len()));
             }
         }
-        if predecessors.is_empty() {
-            return Err(StoredLoadForwardingError::UnsupportedPair);
-        }
-        deferred.push((cursor, predecessors));
+        deferred.push((cursor, incoming.as_slice()));
     }
     let mut merged = vec![None; function.blocks.len()];
 
@@ -338,7 +357,7 @@ pub(crate) fn admit<'source>(
             let mut candidate = None;
             let mut conflict = false;
             work.scan(predecessors.len())?;
-            for predecessor in predecessors {
+            for predecessor in *predecessors {
                 if conflicted[*predecessor] {
                     conflict = true;
                     break;
@@ -418,14 +437,27 @@ pub(crate) fn admit<'source>(
         for candidate in tail {
             work.scan(1)?;
             reject_barrier(candidate)?;
-            let accesses =
-                candidate_accesses(function, &forwarded, candidate, structural_places, work)?;
+            let accesses = candidate_accesses(
+                function,
+                index,
+                &forwarded,
+                candidate,
+                structural_places,
+                work,
+            )?;
             if accesses.interfered {
                 let row = accesses
                     .single
                     .ok_or(StoredLoadForwardingError::AliasingWrite)?;
-                if forwarding_source(candidate, row, &forwarded, function, environment, work)?
-                    != value
+                if forwarding_source(
+                    candidate,
+                    row,
+                    &forwarded,
+                    function,
+                    environment,
+                    work,
+                    index,
+                )? != value
                 {
                     return Err(StoredLoadForwardingError::AliasingWrite);
                 }
@@ -523,11 +555,12 @@ fn single_def(
     Ok(result.virtual_register)
 }
 
-fn interferes(
+fn interferes<'a>(
     forwarded: &Forwarded,
     access: &SelectedMemoryAccess,
     structural_places: &[StructuralPlaceDeclaration],
-    function: &SelectedFunction,
+    facts: &ForwardingIndex,
+    instruction_rows: impl Iterator<Item = &'a SelectedMemoryAccess>,
 ) -> bool {
     match access.role {
         SelectedMemoryAccessRole::WriteBacking | SelectedMemoryAccessRole::WriteBackingSpan => true,
@@ -539,7 +572,7 @@ fn interferes(
         | SelectedMemoryAccessRole::WriteElementView { .. }
         | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
         | SelectedMemoryAccessRole::WriteIndexedStructural { .. } => {
-            access.place != forwarded.place || forwarded.reached_by(access, function)
+            access.place != forwarded.place || forwarded.reached_by(access, facts, instruction_rows)
         }
         SelectedMemoryAccessRole::WriteLocal { slot } => {
             (access.place != forwarded.place
@@ -571,6 +604,7 @@ fn load_reuse_source(
     forwarded: &Forwarded,
     function: &SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
+    facts: &ForwardingIndex,
 ) -> Option<VirtualRegisterId> {
     if row.place != forwarded.place {
         return None;
@@ -612,7 +646,7 @@ fn load_reuse_source(
                 false
             } else if let Some(target_idx) = forwarded.sequence_index {
                 index == target_idx && row.byte_offset == forwarded.byte_offset
-            } else if let Some(landed) = constant_index(function, index)
+            } else if let Some(landed) = facts.constant(index)
                 && let Some(pos) = u64::from(row.byte_offset).checked_add(landed)
                 && let Ok(pos) = u32::try_from(pos)
             {
@@ -653,6 +687,7 @@ fn forwarding_source(
     function: &SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     work: &mut ForwardingWork,
+    facts: &ForwardingIndex,
 ) -> Result<VirtualRegisterId, StoredLoadForwardingError> {
     work.scan(instruction.operands.len())?;
     let reject = || StoredLoadForwardingError::AliasingWrite;
@@ -662,12 +697,12 @@ fn forwarding_source(
     }
     if let SelectedMemoryAccessRole::WriteByteSequence { index, .. } = row.role {
         if forwarded.sequence_index != Some(index) {
-            work.constant_lookup(function)?;
+            work.scan(facts.constant_lookup_steps())?;
             if forwarded.sequence_index.is_some() {
-                work.constant_lookup(function)?;
+                work.scan(facts.constant_lookup_steps())?;
             }
         }
-        return sequence_source(instruction, forwarded, row, index, function, environment);
+        return sequence_source(instruction, forwarded, row, index, facts, environment);
     }
     work.scan(structural_places.len())?;
     if row.byte_offset != forwarded.byte_offset || row.byte_count != forwarded.byte_count {
@@ -766,7 +801,7 @@ fn sequence_source(
     forwarded: &Forwarded,
     row: &SelectedMemoryAccess,
     written: semantic_vocabulary::ValueId,
-    function: &SelectedFunction,
+    facts: &ForwardingIndex,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<VirtualRegisterId, StoredLoadForwardingError> {
     let reject = || StoredLoadForwardingError::AliasingWrite;
@@ -783,15 +818,13 @@ fn sequence_source(
     let lands_on_read = match forwarded.sequence_index {
         None => {
             forwarded.byte_count == 1
-                && constant_index(function, written)
+                && facts
+                    .constant(written)
                     .and_then(|landed| u64::from(row.byte_offset).checked_add(landed))
                     == Some(u64::from(forwarded.byte_offset))
         }
         Some(index) if written == index => row.byte_offset == forwarded.byte_offset,
-        Some(index) => match (
-            constant_index(function, written),
-            constant_index(function, index),
-        ) {
+        Some(index) => match (facts.constant(written), facts.constant(index)) {
             (Some(written), Some(read)) => {
                 u64::from(row.byte_offset).checked_add(written)
                     == u64::from(forwarded.byte_offset).checked_add(read)
@@ -942,18 +975,24 @@ struct CandidateAccesses<'function> {
 
 fn candidate_accesses<'function>(
     function: &'function SelectedFunction,
+    index: &ForwardingIndex,
     forwarded: &Forwarded,
     candidate: &SelectedInstruction,
     structural_places: &[StructuralPlaceDeclaration],
     work: &mut ForwardingWork,
 ) -> Result<CandidateAccesses<'function>, StoredLoadForwardingError> {
-    work.scan(function.memory_accesses.len())?;
+    work.scan(1)?;
     let mut result = CandidateAccesses::default();
-    for access in function
-        .memory_accesses
-        .iter()
-        .filter(|access| access.instruction == candidate.id)
-    {
+    let Some(positions) = index.rows_by_instruction.get(&candidate.id) else {
+        return Ok(result);
+    };
+    work.scan(positions.len())?;
+    let instruction_rows = || {
+        positions
+            .iter()
+            .map(|&position| &function.memory_accesses[position])
+    };
+    for access in instruction_rows() {
         result.single = (!result.has_row).then_some(access);
         result.has_row = true;
         match access.role {
@@ -966,25 +1005,31 @@ fn candidate_accesses<'function>(
             SelectedMemoryAccessRole::WriteByteSequence { .. }
                 if access.place == forwarded.place =>
             {
-                work.constant_lookup(function)?;
+                work.scan(index.constant_lookup_steps())?;
             }
             SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
             | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
                 if access.place == forwarded.place =>
             {
-                work.scan(function.memory_accesses.len())?;
-                // A projected write may need one constant-index search per dimension.
-                for _ in function.memory_accesses.iter().filter(|row| {
-                    row.instruction == access.instruction
-                        && row.origin == access.origin
-                        && row.place == access.place
-                }) {
-                    work.constant_lookup(function)?;
-                }
+                // Resolving the position visits these rows and looks up at
+                // most one constant subscript per row.
+                work.scan(positions.len())?;
+                work.scan(
+                    positions
+                        .len()
+                        .checked_mul(index.constant_lookup_steps())
+                        .ok_or(StoredLoadForwardingError::IdentityOverflow)?,
+                )?;
             }
             _ => {}
         }
-        result.interfered |= interferes(forwarded, access, structural_places, function);
+        result.interfered |= interferes(
+            forwarded,
+            access,
+            structural_places,
+            index,
+            instruction_rows(),
+        );
     }
     Ok(result)
 }

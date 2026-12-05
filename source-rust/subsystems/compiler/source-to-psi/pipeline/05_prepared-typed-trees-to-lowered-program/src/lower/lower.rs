@@ -453,6 +453,7 @@ struct Formals {
     order: Vec<BoundaryParameterKind>,
     /// `[erased]` scalar parameters declared in the contract, omitted from runtime lanes.
     erased: Vec<ValueDeclaration>,
+    proofs: Vec<terminal_psi::ErasedProofFormal>,
 }
 
 fn contract_header(
@@ -494,6 +495,7 @@ fn contract_header(
         },
         crash_routes: outcome.crash_routes.clone(),
         erased_scalar_formals: formals.erased,
+        erased_proof_formals: formals.proofs,
         requires: signature.requires.clone(),
         ensures,
         ..MachineContract::empty(id)
@@ -682,14 +684,44 @@ impl Lowering<'_> {
         formal_values: &[Option<ValueId>],
         formals: &mut Formals,
     ) -> Checked<()> {
-        let positions =
-            crate::body::formal_positions(signature.parameters.len(), &signature.borrowed);
+        let positions = crate::body::formal_positions(
+            &signature.parameters,
+            &signature.erased,
+            &signature.borrowed,
+        );
         for (position, checked) in positions
             .enumerate()
             .filter(|(position, _)| signature.is_erased(*position))
         {
             let ty = signature.parameters[position];
             let reference = signature.borrowed(position);
+            if let ValueType::Record(record, _, _) = ty
+                && reference.is_none()
+            {
+                if block.is_some() {
+                    return Err(refuse(
+                        self.id,
+                        Construct::Machine,
+                        Unserved::Parameter("erased aggregate loop parameter"),
+                    ));
+                }
+                let declaration = self
+                    .structural_types
+                    .get((record.get() - 1) as usize)
+                    .filter(|row| row.id == record)
+                    .ok_or_else(|| {
+                        self.internal("erased parameter has no structural declaration")
+                    })?;
+                let proof = self.position(formals.proofs.len())?;
+                formals.proofs.push(terminal_psi::ErasedProofFormal {
+                    source: terminal_psi::ProofFormalSource::ValueParameter(
+                        self.position(position)?,
+                    ),
+                    type_identity: declaration.identity,
+                });
+                *self.slot_mut(position)? = Some(Bound::ErasedFormal(proof));
+                continue;
+            }
             let types = reference
                 .into_iter()
                 .flat_map(|reference| reference.proof_fields.iter().map(|(_, ty)| *ty))
@@ -738,8 +770,11 @@ impl Lowering<'_> {
     ) -> Checked<Formals> {
         let mut formals = Formals::default();
         let formal_values = signature.formal_values();
-        let positions =
-            crate::body::formal_positions(signature.parameters.len(), &signature.borrowed);
+        let positions = crate::body::formal_positions(
+            &signature.parameters,
+            &signature.erased,
+            &signature.borrowed,
+        );
         for ((position, value_type), checked) in
             signature.parameters.iter().enumerate().zip(positions)
         {

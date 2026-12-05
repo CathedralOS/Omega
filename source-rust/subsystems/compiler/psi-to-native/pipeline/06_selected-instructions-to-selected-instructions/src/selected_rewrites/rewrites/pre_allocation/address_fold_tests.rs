@@ -27,7 +27,7 @@ fn attempt(
             block_index: 0,
             position: CandidatePosition::Body(2),
         },
-        &PreAllocationAdmissionContext::new(environment, budget),
+        &mut PreAllocationAdmissionContext::new(environment, budget),
     )
 }
 

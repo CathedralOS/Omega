@@ -129,7 +129,8 @@ pub(crate) use selected_instruction_analyses::rewriting::*;
 pub(crate) use selected_instruction_analyses::sealed;
 
 pub(crate) use load_forwarding::{
-    StoredLoadForwardingError, ValidatedStoredLoadForwarding, forward_selected_stored_load,
+    ForwardingIndex, StoredLoadForwardingError, ValidatedStoredLoadForwarding,
+    forward_selected_stored_load,
 };
 
 use crate::selected_rewrites::rewrites::catalog::selected_stage_catalog_contains;

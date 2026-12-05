@@ -1,5 +1,111 @@
 use super::*;
 
+pub(super) struct ObservedSpinState {
+    observed_atomics: Option<Vec<LockSubject>>,
+    callee_interrupt_wait_subjects: Option<Vec<LockSubject>>,
+    has_callee_interrupt_wait: bool,
+    non_interrupt_unresolved: bool,
+}
+
+impl ObservedSpinState {
+    fn new() -> Self {
+        Self {
+            observed_atomics: Some(Vec::new()),
+            callee_interrupt_wait_subjects: Some(Vec::new()),
+            has_callee_interrupt_wait: false,
+            non_interrupt_unresolved: false,
+        }
+    }
+
+    fn record_targets(dest: &mut Option<Vec<LockSubject>>, target: &LockTargets) {
+        let Some(subjects) = dest.as_mut() else {
+            return;
+        };
+        for resource in target.resources() {
+            if let Some(formal) = resource.as_formal() {
+                if !subjects.contains(formal) {
+                    subjects.push(formal.clone());
+                }
+            } else {
+                *dest = None;
+                return;
+            }
+        }
+    }
+
+    fn merge_subjects(
+        dest: &mut Option<Vec<LockSubject>>,
+        callee_subjects: Option<&[LockSubject]>,
+        actuals: &[StructuralArgument],
+        places: &Facts<PlaceId, LockBinding>,
+    ) {
+        let Some(callee_subjects) = callee_subjects else {
+            *dest = None;
+            return;
+        };
+        if callee_subjects.is_empty() || dest.is_none() {
+            return;
+        }
+        let bindings: Vec<_> = actuals
+            .iter()
+            .map(|arg| capture_argument_binding(places, arg))
+            .collect();
+        for subject in callee_subjects {
+            if let Some(mapped) = substitute_in_bindings(subject, &bindings) {
+                Self::record_targets(dest, &mapped);
+            } else {
+                *dest = None;
+                return;
+            }
+        }
+    }
+
+    fn record_atomic_observation(&mut self, target: &LockTargets) {
+        Self::record_targets(&mut self.observed_atomics, target);
+    }
+
+    fn mark_unknown_observation(&mut self) {
+        self.observed_atomics = None;
+    }
+
+    fn mark_non_interrupt_unresolved(&mut self) {
+        self.non_interrupt_unresolved = true;
+    }
+
+    fn merge_callee_observations(
+        &mut self,
+        summary: &LockOrderSummary,
+        actuals: &[StructuralArgument],
+        places: &Facts<PlaceId, LockBinding>,
+    ) {
+        Self::merge_subjects(
+            &mut self.observed_atomics,
+            summary.observed_atomics.as_deref(),
+            actuals,
+            places,
+        );
+    }
+
+    fn record_callee_unresolved(
+        &mut self,
+        summary: &LockOrderSummary,
+        actuals: &[StructuralArgument],
+        places: &Facts<PlaceId, LockBinding>,
+    ) {
+        if summary.interrupt_wait_subjects.is_some() && summary.nonformal_wait.is_none() {
+            self.has_callee_interrupt_wait = true;
+            Self::merge_subjects(
+                &mut self.callee_interrupt_wait_subjects,
+                summary.interrupt_wait_subjects.as_deref(),
+                actuals,
+                places,
+            );
+        } else {
+            self.non_interrupt_unresolved = true;
+        }
+    }
+}
+
 /// Maskable-interrupt state at a CFG point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum MaskState {
@@ -193,10 +299,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 return Some(BodyAnalysis {
                     summary: LockOrderSummary {
                         acquires: vec![subject.clone()],
-                        holds_on_return: vec![(subject, condition)],
+                        holds_on_return: vec![(subject.clone(), condition)],
                         held_while_unmasked,
                         protocol_events,
                         masks_on_return: entry_mask == MaskState::Masked,
+                        observed_atomics: Some(vec![subject]),
                         ..LockOrderSummary::default()
                     },
                     all_constraints: Vec::new(),
@@ -218,6 +325,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             operation: op_id,
                         }],
                         masks_on_return: entry_mask == MaskState::Masked,
+                        observed_atomics: Some(vec![subject.clone()]),
                         ..LockOrderSummary::default()
                     },
                     all_constraints: Vec::new(),
@@ -333,7 +441,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut exit_stores: Option<Vec<(LockResource, Scalar)>> = None;
         let mut exit_mask: Option<MaskState> = None;
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
-        let mut unresolved_binding = if super::super::spin::spin_observation(self.module, machine)
+        let spin_cycle_failure = if super::super::spin::spin_observation(self.module, machine)
             .is_none_or(|(_, wait)| wait.can_block_without_inputs())
             && super::super::spin::has_atomic_dependent_same_arg_cycle(
                 self.module,
@@ -343,6 +451,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             let op_id = machine
                 .operations()
                 .find(|op| matches!(op.kind, OperationKind::AtomicAccess { .. }))
+                .or_else(|| {
+                    machine.operations().find(|op| {
+                        op.declared_invocation().is_some()
+                            || op.kind.callable_invocation().is_some()
+                    })
+                })
                 .or_else(|| machine.operations().next())
                 .map(|op| op.id)
                 .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
@@ -354,6 +468,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         } else {
             None
         };
+        let mut unresolved_binding: Option<PrivateWaitFailure> = None;
+        let mut spin_state = ObservedSpinState::new();
         let mut unknown_call: Option<(MachineId, OperationId)> = None;
         let mut opaque_boundary_call: Option<(MachineId, OperationId)> = None;
         let mut callee_may_diverge = false;
@@ -418,6 +534,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut unknown_call,
                         &mut opaque_boundary_call,
                         &mut unresolved_binding,
+                        &mut spin_state,
                         prepared_workers,
                         &mut callee_prepares_workers,
                         preceded_by_crash_or_wait,
@@ -451,6 +568,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 if let Some(call) = op.kind.callable_invocation() {
                     may_have_crashed = true;
                     block_may_crash[b_idx] = true;
+                    spin_state.mark_unknown_observation();
                     // Always resolve runtime callback targets even when `held` is empty so
                     // callbacks cannot hide AB-BA lock-order edges, interrupt-unmasked locks,
                     // or signal waits/resets. Only record `unknown_while_holding` if targets
@@ -482,6 +600,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     &mut events,
                                 ) {
                                     unresolved_binding.get_or_insert(failure);
+                                    spin_state.mark_non_interrupt_unresolved();
                                 }
                                 // Indirect call targets are conditional, so never promote
                                 // their WriteSignal events to unconditional enablers, while
@@ -784,33 +903,51 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         path,
                         event,
                         resident_obligation: _,
-                    } if !matches!(event, AtomicAccessEvent::Load { .. }) => {
-                        if let Some(target) = resolve_resource(&places, *place, path) {
-                            if let AtomicAccessEvent::Store { value, .. } = event
-                                && let Some(&scalar) = scalars.get(value)
-                            {
-                                apply_store_to_targets(&target, scalar, &mut held, &mut def_stores);
-                                for lock in target.resources() {
-                                    events.push(ProtocolEvent::WriteSignal {
-                                        subject: lock.clone(),
-                                        value: scalar,
-                                        guaranteed: !may_have_crashed && target.exact().is_some(),
-                                    });
+                    } => {
+                        let resolved = resolve_resource(&places, *place, path);
+                        if !matches!(event, AtomicAccessEvent::Store { .. }) {
+                            if let Some(target) = &resolved {
+                                spin_state.record_atomic_observation(target);
+                            } else {
+                                spin_state.mark_unknown_observation();
+                            }
+                        }
+                        if !matches!(event, AtomicAccessEvent::Load { .. }) {
+                            if let Some(target) = resolved {
+                                if let AtomicAccessEvent::Store { value, .. } = event
+                                    && let Some(&scalar) = scalars.get(value)
+                                {
+                                    apply_store_to_targets(
+                                        &target,
+                                        scalar,
+                                        &mut held,
+                                        &mut def_stores,
+                                    );
+                                    for lock in target.resources() {
+                                        events.push(ProtocolEvent::WriteSignal {
+                                            subject: lock.clone(),
+                                            value: scalar,
+                                            guaranteed: !may_have_crashed
+                                                && target.exact().is_some(),
+                                        });
+                                    }
+                                } else {
+                                    def_stores
+                                        .retain(|(lock, _)| !target.resources().contains(lock));
+                                    for lock in target.resources() {
+                                        events.push(ProtocolEvent::MayResetSignal {
+                                            subject: lock.clone(),
+                                        });
+                                    }
                                 }
                             } else {
-                                def_stores.retain(|(lock, _)| !target.resources().contains(lock));
-                                for lock in target.resources() {
-                                    events.push(ProtocolEvent::MayResetSignal {
-                                        subject: lock.clone(),
-                                    });
-                                }
+                                unresolved_binding.get_or_insert(PrivateWaitFailure {
+                                    machine: machine.id,
+                                    operation: op.id,
+                                    cause: ProgressFailure::Unproved,
+                                });
+                                spin_state.mark_non_interrupt_unresolved();
                             }
-                        } else {
-                            unresolved_binding.get_or_insert(PrivateWaitFailure {
-                                machine: machine.id,
-                                operation: op.id,
-                                cause: ProgressFailure::Unproved,
-                            });
                         }
                     }
                     OperationKind::TrappingInteger { .. } => {
@@ -859,6 +996,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut unknown_call,
                         &mut opaque_boundary_call,
                         &mut unresolved_binding,
+                        &mut spin_state,
                         &mut callee_prepares_workers,
                     );
                     if may_have_crashed {
@@ -910,6 +1048,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 &mut unknown_call,
                                 &mut opaque_boundary_call,
                                 &mut unresolved_binding,
+                                &mut spin_state,
                                 &mut callee_prepares_workers,
                             );
                             if may_have_crashed || multi_arm {
@@ -993,6 +1132,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         };
                         let held_before_call = !held.is_empty();
                         let prev_len = events.len();
+                        spin_state.merge_callee_observations(
+                            &callee_body.summary,
+                            structural_arguments,
+                            &places,
+                        );
                         if let Err(failure) = apply_callee_summary(
                             &callee_body.summary,
                             structural_arguments,
@@ -1009,6 +1153,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             &mut events,
                         ) {
                             unresolved_binding.get_or_insert(failure);
+                            spin_state.record_callee_unresolved(
+                                &callee_body.summary,
+                                structural_arguments,
+                                &places,
+                            );
                         }
                         if may_have_crashed {
                             for ev in &mut events[prev_len..] {
@@ -1094,6 +1243,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             }
                         }
                     } else {
+                        spin_state.mark_unknown_observation();
                         unknown_call.get_or_insert((machine.id, cleanup_op));
                         if !held.is_empty() {
                             unknown_while_holding.get_or_insert((machine.id, cleanup_op));
@@ -1334,6 +1484,58 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             })
             .collect();
         let prepares_workers = !prepared_workers.is_empty() || callee_prepares_workers;
+        let has_unmasked_cycle = spin_cycle_failure.is_some()
+            && crate::control_graph::control_cycle_members(machine)
+                .iter()
+                .flatten()
+                .flatten()
+                .any(|block_id| {
+                    block_indices
+                        .get(block_id)
+                        .is_some_and(|&idx| block_mask[idx] == Some(MaskState::MayUnmasked))
+                });
+        if let Some(failure) = spin_cycle_failure {
+            unresolved_binding.get_or_insert(failure);
+        }
+        let interrupt_wait_subjects = if !spin_state.non_interrupt_unresolved
+            && unresolved_binding.is_some()
+            && (spin_cycle_failure.is_none() || has_unmasked_cycle)
+        {
+            let mut combined: Option<Vec<LockSubject>> = Some(Vec::new());
+            if spin_cycle_failure.is_some() {
+                if let Some(obs) = &spin_state.observed_atomics {
+                    if obs.is_empty() {
+                        combined = None;
+                    } else if let Some(dest) = combined.as_mut() {
+                        for subject in obs {
+                            if !dest.contains(subject) {
+                                dest.push(subject.clone());
+                            }
+                        }
+                    }
+                } else {
+                    combined = None;
+                }
+            }
+            if spin_state.has_callee_interrupt_wait {
+                if let Some(callee_waits) = &spin_state.callee_interrupt_wait_subjects {
+                    if callee_waits.is_empty() {
+                        combined = None;
+                    } else if let Some(dest) = combined.as_mut() {
+                        for subject in callee_waits {
+                            if !dest.contains(subject) {
+                                dest.push(subject.clone());
+                            }
+                        }
+                    }
+                } else {
+                    combined = None;
+                }
+            }
+            combined.filter(|subjects| !subjects.is_empty())
+        } else {
+            None
+        };
 
         Some(BodyAnalysis {
             summary: LockOrderSummary {
@@ -1355,6 +1557,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 nonformal_wait,
                 opaque_boundary_call,
                 may_crash: machine_may_crash,
+                observed_atomics: spin_state.observed_atomics,
+                interrupt_wait_subjects,
             },
             all_constraints,
             all_protocol_events,
@@ -1382,6 +1586,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         unknown_call: &mut Option<(MachineId, OperationId)>,
         opaque_boundary_call: &mut Option<(MachineId, OperationId)>,
         unresolved_binding: &mut Option<PrivateWaitFailure>,
+        spin_state: &mut ObservedSpinState,
         prepared_workers: &mut Vec<PreparedWorker>,
         callee_prepares_workers: &mut bool,
         preceded_by_crash_or_wait: bool,
@@ -1441,6 +1646,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         def_stores.clone()
                     };
                     let held_before_call = !held.is_empty();
+                    spin_state.merge_callee_observations(
+                        &callee.summary,
+                        call.structural_arguments,
+                        places,
+                    );
                     if let Err(failure) = apply_callee_summary(
                         &callee.summary,
                         call.structural_arguments,
@@ -1457,6 +1667,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         events,
                     ) {
                         unresolved_binding.get_or_insert(failure);
+                        spin_state.record_callee_unresolved(
+                            &callee.summary,
+                            call.structural_arguments,
+                            places,
+                        );
                     }
                     if callee.summary.unknown_call.is_some() {
                         unknown_call.get_or_insert((machine.id, op.id));
@@ -1537,6 +1752,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     }
                     return (callee.summary.may_diverge, callee.summary.may_crash);
                 } else {
+                    spin_state.mark_unknown_observation();
                     unknown_call.get_or_insert((machine.id, op.id));
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
@@ -1551,6 +1767,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 }
             }
             Some(SelectedCall::ImportedWait(wait)) => {
+                spin_state.mark_unknown_observation();
                 if let Some((subject, condition)) = exclusive_acquisition(&wait) {
                     let summary = LockOrderSummary {
                         acquires: vec![subject.clone()],
@@ -1629,6 +1846,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             | Some(SelectedCall::ImportedEffects(_, Some(summary))) => {
                 let held_before_call = !held.is_empty();
                 *callee_prepares_workers |= summary.prepares_workers;
+                spin_state.merge_callee_observations(&summary, call.structural_arguments, places);
                 if let Err(failure) = apply_callee_summary(
                     &summary,
                     call.structural_arguments,
@@ -1645,6 +1863,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     events,
                 ) {
                     unresolved_binding.get_or_insert(failure);
+                    spin_state.record_callee_unresolved(
+                        &summary,
+                        call.structural_arguments,
+                        places,
+                    );
                 }
                 if summary.unknown_call.is_some() {
                     unknown_call.get_or_insert((machine.id, op.id));
@@ -1668,6 +1891,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 // Imported NormalEffects without lock-order or protocol events.
             }
             Some(SelectedCall::PendingProvider) => {
+                spin_state.mark_unknown_observation();
                 // Only declared result borrows depend on the future selection.
                 // The lifetime group identifies the field but cannot name its backing lock.
                 if let TargetMachineCallable::Boundary(slot) = call.callee
@@ -1688,6 +1912,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 }
             }
             Some(SelectedCall::UnresolvedImport) => {
+                spin_state.mark_unknown_observation();
                 unknown_call.get_or_insert((machine.id, op.id));
                 if !held.is_empty() {
                     unknown_while_holding.get_or_insert((machine.id, op.id));
@@ -1704,18 +1929,20 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 // Ignore inert boundary calls that cannot touch any lock, crash, or mask state.
                 let is_inert = match call.callee {
                     TargetMachineCallable::Boundary(slot) => {
-                        self.module.boundary_machine(slot).is_some_and(|row| {
-                            call.structural_arguments.is_empty()
-                                && row.published_service_ceiling.is_empty()
-                                && row.published_synchronous_entries.is_empty()
-                                && row.crash_routes.is_empty()
-                                && row.completion
-                                    == semantic_vocabulary::BoundaryCompletion::NormalReturn
-                        })
+                        super::super::spin::is_inert_compiler_boundary(self.module, slot)
+                            || self.module.boundary_machine(slot).is_some_and(|row| {
+                                call.structural_arguments.is_empty()
+                                    && row.published_service_ceiling.is_empty()
+                                    && row.published_synchronous_entries.is_empty()
+                                    && row.crash_routes.is_empty()
+                                    && row.completion
+                                        == semantic_vocabulary::BoundaryCompletion::NormalReturn
+                            })
                     }
                     TargetMachineCallable::Machine(_) => false,
                 };
                 if !is_inert {
+                    spin_state.mark_unknown_observation();
                     opaque_boundary_call.get_or_insert((machine.id, op.id));
                     *mask = MaskState::MayUnmasked;
                     *enables_interrupts = true;
@@ -1766,6 +1993,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         unknown_call: &mut Option<(MachineId, OperationId)>,
         opaque_boundary_call: &mut Option<(MachineId, OperationId)>,
         unresolved_binding: &mut Option<PrivateWaitFailure>,
+        spin_state: &mut ObservedSpinState,
         callee_prepares_workers: &mut bool,
     ) -> bool {
         let mut any_may_fail = false;
@@ -1781,6 +2009,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             let Some(binding) = places.get(&invocation.subject.place) else {
                 if let Some(destructor) = self.summarize_machine(invocation.cleanup_machine, *mask)
                 {
+                    if destructor
+                        .summary
+                        .observed_atomics
+                        .as_ref()
+                        .is_none_or(|subjects| !subjects.is_empty())
+                    {
+                        spin_state.mark_unknown_observation();
+                    }
                     this_may_fail |= destructor.summary.may_diverge || destructor.summary.may_crash;
                     if destructor.summary.enables_interrupts {
                         *enables_interrupts = true;
@@ -1806,6 +2042,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             operation: caller_operation,
                             cause: ProgressFailure::Unproved,
                         });
+                        spin_state.mark_non_interrupt_unresolved();
                     }
                     if destructor.summary.unknown_call.is_some() {
                         unknown_call.get_or_insert((caller_machine, caller_operation));
@@ -1826,6 +2063,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     }
                 } else {
                     this_may_fail = true;
+                    spin_state.mark_unknown_observation();
                     unknown_call.get_or_insert((caller_machine, caller_operation));
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((caller_machine, caller_operation));
@@ -1874,6 +2112,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     path: invocation.subject.path.clone(),
                     access: terminal_psi::StructuralAccess::Owned,
                 }];
+                spin_state.merge_callee_observations(&destructor.summary, &subject_arg, places);
                 if let Err(failure) = apply_callee_summary(
                     &destructor.summary,
                     &subject_arg,
@@ -1890,6 +2129,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     events,
                 ) {
                     unresolved_binding.get_or_insert(failure);
+                    spin_state.mark_non_interrupt_unresolved();
                 }
                 if destructor.summary.prepares_workers {
                     *callee_prepares_workers = true;
@@ -1898,6 +2138,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         operation: caller_operation,
                         cause: ProgressFailure::Unproved,
                     });
+                    spin_state.mark_non_interrupt_unresolved();
                 }
                 if destructor.summary.unknown_call.is_some() {
                     unknown_call.get_or_insert((caller_machine, caller_operation));
@@ -1918,6 +2159,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 }
             } else {
                 this_may_fail = true;
+                spin_state.mark_unknown_observation();
                 unknown_call.get_or_insert((caller_machine, caller_operation));
                 if !held.is_empty() {
                     unknown_while_holding.get_or_insert((caller_machine, caller_operation));

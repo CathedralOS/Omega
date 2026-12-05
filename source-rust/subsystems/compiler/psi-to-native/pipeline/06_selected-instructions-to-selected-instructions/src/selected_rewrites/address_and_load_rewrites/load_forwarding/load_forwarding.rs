@@ -1,4 +1,6 @@
 mod admission;
+mod index;
+pub(crate) use index::ForwardingIndex;
 mod work;
 use work::ForwardingWork;
 
@@ -9,6 +11,7 @@ pub(crate) fn forward_selected_stored_load(
     position: usize,
     environment: &ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
+    index: &mut Option<Box<ForwardingIndex>>,
 ) -> (
     Result<ValidatedStoredLoadForwarding, StoredLoadForwardingError>,
     u64,
@@ -21,6 +24,7 @@ pub(crate) fn forward_selected_stored_load(
         position,
         environment,
         &mut work,
+        index,
     )
     .and_then(|admitted| {
         let mut transformed = source.selected_plan().clone();

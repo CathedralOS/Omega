@@ -76,7 +76,7 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
                 block_index: 0,
                 position: CandidatePosition::Body(1),
             },
-            &PreAllocationAdmissionContext::new(
+            &mut PreAllocationAdmissionContext::new(
                 &env,
                 OptimizationWorkBudget::new(1, 1, steps, 1, 1).unwrap(),
             ),
@@ -104,7 +104,13 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
             (input, result)
         );
         assert_eq!(transformation.instruction(), load);
-        assert_eq!(transformed.memory_accesses, function.memory_accesses[..1]);
+        let remaining: Vec<_> = function
+            .memory_accesses
+            .iter()
+            .filter(|row| row.instruction != load)
+            .cloned()
+            .collect();
+        assert_eq!(transformed.memory_accesses, remaining);
         validation_steps
     };
     let default_validation_steps = 64_000_000;
@@ -118,6 +124,21 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
             StoredLoadForwardingError::WorkBudgetExceeded
         ))
     ));
+    // Stores after the load never enter its backward walk. Each adds at most
+    // one indexed row plus the instruction and access copied on commit.
+    let mut suffix = function.clone();
+    for i in 0..64 {
+        let id = SelectedInstructionId(256 + i);
+        let mut write = suffix.blocks[0].instructions[0].clone();
+        write.id = id;
+        suffix.blocks[0].instructions.push(write);
+        suffix
+            .memory_accesses
+            .push(access(id, SelectedMemoryAccessRole::WritePlace));
+    }
+    suffix.memory_accesses.rotate_left(1);
+    applied(&suffix, 0, small + 3 * 64);
+
     function.memory_accesses[0].role = SelectedMemoryAccessRole::WriteBacking;
     let declined = |function: &SelectedFunction, others| {
         let CandidateAttempt::Clean {
@@ -246,7 +267,7 @@ fn forwarding_into_address_uses_strictly_decreases_the_scheduler_measure() {
                 block_index: 0,
                 position: CandidatePosition::Body(2),
             },
-            &PreAllocationAdmissionContext::new(
+            &mut PreAllocationAdmissionContext::new(
                 &env,
                 OptimizationWorkBudget::new(1, 1, 64_000_000, 1, 1).unwrap(),
             ),

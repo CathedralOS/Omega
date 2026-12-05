@@ -18,29 +18,17 @@ use {compiler_psi_to_native}/macho64_arm64.omg as macho;
 use diagnostics.omg as diag;
 use cli.omg as cli;
 
-machine rd_u16_le(b: @[u8], off: u64) -> u16 terminates? {
-    transition off < 1000000 && off + 2 <= b.length {
-        true -> rd(b, off),
-        _ -> 0
-    }
-    machine rd(b: @[u8], off: u64) -> u16
-    requires off < 1000000, off + 2 <= b.length terminates? {
-        (b[off] as u16) | ((b[off + 1] as u16) << 8)
-    }
+machine rd_u16_le(b: @[u8], off: u64) -> u16
+requires off < 1000000, off + 2 <= b.length terminates? {
+    (b[off] as u16) | ((b[off + 1] as u16) << 8)
 }
 
-machine rd_u32_le(b: @[u8], off: u64) -> u32 terminates? {
-    transition off < 1000000 && off + 4 <= b.length {
-        true -> rd(b, off),
-        _ -> 0
-    }
-    machine rd(b: @[u8], off: u64) -> u32
-    requires off < 1000000, off + 4 <= b.length terminates? {
-        (b[off] as u32)
-            | ((b[off + 1] as u32) << 8)
-            | ((b[off + 2] as u32) << 16)
-            | ((b[off + 3] as u32) << 24)
-    }
+machine rd_u32_le(b: @[u8], off: u64) -> u32
+requires off < 1000000, off + 4 <= b.length terminates? {
+    (b[off] as u32)
+        | ((b[off + 1] as u32) << 8)
+        | ((b[off + 2] as u32) << 16)
+        | ((b[off + 3] as u32) << 24)
 }
 
 machine slice_contains(hay: @[u8], hay_len: u64, needle: @[u8]) -> bool terminates? {
@@ -51,37 +39,30 @@ machine slice_contains(hay: @[u8], hay_len: u64, needle: @[u8]) -> bool terminat
     }
     machine walk(hay: @[u8], lim: u64, needle: @[u8], i: u64) -> bool
     requires lim <= 1000000, lim <= hay.length, needle.length <= lim terminates? {
-        transition i <= lim - needle.length {
+        transition i <= lim && needle.length <= lim - i {
             true -> check_at(hay, lim, needle, i),
             _ -> false
         }
     }
     machine check_at(hay: @[u8], lim: u64, needle: @[u8], i: u64) -> bool
-    requires lim <= 1000000, lim <= hay.length, needle.length <= lim, i <= lim - needle.length terminates? {
-        transition cmp(hay, needle, i, 0) {
+    requires lim <= 1000000, lim <= hay.length, needle.length <= lim, i <= lim, needle.length <= lim - i terminates? {
+        transition cmp(hay, lim, needle, i, 0) {
             true -> true,
             _ -> walk(hay, lim, needle, i + 1)
         }
     }
-    machine cmp(hay: @[u8], needle: @[u8], base: u64, j: u64) -> bool
-    requires base <= 1000000, needle.length <= 1000000, base + needle.length <= hay.length terminates? {
+    machine cmp(hay: @[u8], lim: u64, needle: @[u8], base: u64, j: u64) -> bool
+    requires lim <= 1000000, lim <= hay.length, base <= lim, needle.length <= lim - base terminates? {
         transition j < needle.length {
-            true -> step_c(hay, needle, base, j),
+            true -> step_c(hay, lim, needle, base, j),
             _ -> true
         }
     }
-    machine step_c(hay: @[u8], needle: @[u8], base: u64, j: u64) -> bool
-    requires base <= 1000000, needle.length <= 1000000, base + needle.length <= hay.length, j < needle.length terminates? {
+    machine step_c(hay: @[u8], lim: u64, needle: @[u8], base: u64, j: u64) -> bool
+    requires lim <= 1000000, lim <= hay.length, base <= lim, needle.length <= lim - base, j < needle.length terminates? {
         let idx: u64 = base + j;
-        transition idx < hay.length {
-            true -> chk_byte(hay, needle, base, j, idx),
-            _ -> false
-        }
-    }
-    machine chk_byte(hay: @[u8], needle: @[u8], base: u64, j: u64, idx: u64) -> bool
-    requires base <= 1000000, needle.length <= 1000000, base + needle.length <= hay.length, j < needle.length, idx < hay.length terminates? {
         transition hay[idx] == needle[j] {
-            true -> cmp(hay, needle, base, j + 1),
+            true -> cmp(hay, lim, needle, base, j + 1),
             _ -> false
         }
     }

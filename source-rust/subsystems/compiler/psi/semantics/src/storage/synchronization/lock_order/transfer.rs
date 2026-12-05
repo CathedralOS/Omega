@@ -185,7 +185,12 @@ pub(super) fn apply_callee_summary(
         operation: call_op,
         cause: ProgressFailure::Unproved,
     };
-    if callee.unresolved_binding.is_some() || callee.nonformal_wait.is_some() {
+    let interrupt_wait_only = callee.unresolved_binding.is_some()
+        && callee.interrupt_wait_subjects.is_some()
+        && callee.nonformal_wait.is_none();
+    if (callee.unresolved_binding.is_some() && !interrupt_wait_only)
+        || callee.nonformal_wait.is_some()
+    {
         return Err(unresolved);
     }
     let held_before_call: Vec<LockResource> = held.iter().map(|(r, _)| r.clone()).collect();
@@ -283,6 +288,10 @@ pub(super) fn apply_callee_summary(
             insert_held(held, target.clone(), *condition);
             def_stores.retain(|(r, _)| r != target);
         }
+    }
+
+    if interrupt_wait_only {
+        return Err(unresolved);
     }
 
     Ok(())

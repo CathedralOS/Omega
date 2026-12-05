@@ -1420,7 +1420,7 @@ pub(super) fn fill_contract_facts<'a>(
         };
         let call = sites.invocation(module, lowered, tables, row)?;
         let contract = &call.contract;
-        let mut erased = erased_actuals(contract, call.inputs, id, invocation)?;
+        let mut erased = erased_actuals(module, contract, call.inputs, id, invocation)?;
         // Selected operation equations for this call (`AppliedOperation`).
         let applied = match row.callee {
             Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) => tables

@@ -89,10 +89,6 @@ impl<'a> Prover<'a> {
         left: &IntegerMathTerm,
         right: &IntegerMathTerm,
     ) -> Result<ProofNode, Unproven> {
-        if self.landing_depth >= MAX_LANDING_DEPTH {
-            self.subgoal_landing_truncated = true;
-            return Err("arithmetic interval search exceeded its nesting limit");
-        }
         let (term, limit, direction) = match (left, right) {
             (term, IntegerMathTerm::IntegerLiteral(_)) => (term, right, Direction::Upper),
             (IntegerMathTerm::IntegerLiteral(_), term) => (term, left, Direction::Lower),
@@ -697,18 +693,26 @@ impl<'a> Prover<'a> {
             Proposition::IntegerMathLessOrEqual(left, right) => (left, right),
             _ => return Err("the bound image is not an order"),
         };
-        let gap = match direction {
-            Direction::Upper => {
-                Proposition::IntegerMathLessOrEqual(image_right.clone(), limit.clone())
-            }
-            Direction::Lower => {
-                Proposition::IntegerMathLessOrEqual(limit.clone(), image_left.clone())
-            }
+        let (gap_lhs, gap_rhs) = match direction {
+            Direction::Upper => (image_right, limit),
+            Direction::Lower => (limit, image_left),
         };
-        self.landing_depth += 1;
-        let bridged = self.prove_direct_subgoal(&gap);
-        self.landing_depth -= 1;
-        let bridged = bridged.map_err(|_| "the operands' bounds exceed the carrier")?;
+        let gap = Proposition::IntegerMathLessOrEqual(gap_lhs.clone(), gap_rhs.clone());
+        let bridged = if let Some(proof) = self.closed(gap.clone()) {
+            proof
+        } else if matches!(gap_lhs, IntegerMathTerm::IntegerLiteral(_))
+            && matches!(gap_rhs, IntegerMathTerm::IntegerLiteral(_))
+        {
+            return Err("the operands' bounds exceed the carrier");
+        } else if self.landing_depth >= MAX_LANDING_DEPTH {
+            self.subgoal_landing_truncated = true;
+            return Err("arithmetic interval search exceeded its nesting limit");
+        } else {
+            self.landing_depth += 1;
+            let bridged = self.prove_direct_subgoal(&gap);
+            self.landing_depth -= 1;
+            bridged.map_err(|_| "the operands' bounds exceed the carrier")?
+        };
         let (first_step, second_step) = match direction {
             Direction::Upper => (affine, bridged),
             Direction::Lower => (bridged, affine),

@@ -209,6 +209,42 @@ impl<'t> Program<'t> {
         Ok(expression)
     }
 
+    pub(in crate::read) fn erased_aggregate(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        handle: ExpressionHandle,
+        expected: ValueType,
+    ) -> Checked<Expression> {
+        match self.node(id, handle)? {
+            ExpressionNode::Name(path) => {
+                let position = self.slot_of(id, slots, path)?;
+                let slot = &slots[position];
+                if !slot.erased || slot.borrowed.is_some() || slot.value_type != expected {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Expression(
+                            "erased argument needs a proof binding of its declared type",
+                        ),
+                    ));
+                }
+                Ok(Expression {
+                    kind: ExpressionKind::Slot(position),
+                    result: Some(slot.value_type),
+                    source: SourceOrigin::of(self.typed.expression_table.source_span(handle)),
+                    call_context: None,
+                })
+            }
+            ExpressionNode::ArrayLiteral(_) | ExpressionNode::StructLiteral(_) => {
+                self.expression(id, slots, handle, Some(expected))
+            }
+            _ => Err(refuse_at(
+                id,
+                Unserved::Expression("erased aggregate needs a constructor or an erased binding"),
+            )),
+        }
+    }
+
     /// Reads the term at an erased position: an `[erased]` local's
     /// initializer or the argument for an `[erased]` formal. Literals, scalar
     /// bindings and eligible declaration applications contribute terms

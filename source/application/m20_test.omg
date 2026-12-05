@@ -348,11 +348,9 @@ machine m20_rd_u8(b: @[u8], off: u64) -> u8 terminates? {
     machine r(b: @[u8], off: u64) -> u8 requires off < b.length terminates? { b[off] }
 }
 
-machine m20_rd_u16(b: @[u8], off: u64) -> u16 terminates? {
-    transition off <= 268435456 && off + 2 <= b.length { true -> r(b, off), _ -> 0 }
-    machine r(b: @[u8], off: u64) -> u16 requires off <= 268435456, off + 2 <= b.length terminates? {
-        (b[off] as u16) | ((b[off + 1] as u16) << 8)
-    }
+machine m20_rd_u16(b: @[u8], off: u64) -> u16
+requires off <= 268435456, off + 2 <= b.length terminates? {
+    (b[off] as u16) | ((b[off + 1] as u16) << 8)
 }
 
 machine m20_rd_u32(b: @[u8], off: u64) -> u32 terminates? {

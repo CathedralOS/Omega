@@ -981,6 +981,12 @@ record/enum carrier construction and never stands in for a runtime operand.
 | 8 | MixedMathematicalApplication | tag 6's fields, except each counted argument is a `u8` kind: 0 + `u32` caller proof-formal position; 1 + scalar source carrier identity string + scalar term table |
 | 9 | Projection | type identity string + `u32` formal position + counted field identity strings |
 
+For a by-value erased aggregate parameter, the call identifies the declared
+type of the record or fixed array. The decoder checks constructor fields in
+declaration order, all array elements against the declared extent and element
+type, and scalar literals against their carriers. A forwarded argument names a
+proof parameter of the same type in the caller's machine contract.
+
 ## Content terms and places
 
 The conservation algebra and content-place grammar used by proposition 9.
