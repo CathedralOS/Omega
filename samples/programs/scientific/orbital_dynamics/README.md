@@ -57,7 +57,8 @@ digit and 511/512 byte boundaries were subsequently frozen in
 never regenerates them. SciPy is needed only to regenerate references, not to run or
 validate the sample.
 
-The checker compares every native and captured Terminal checkpoint to the ODE,
+The frozen reference covers every reported checkpoint. Validation compares position
+and velocity to the independent ODE solution,
 recomputes energy and momentum from reported coordinates, checks their drift
 columns, validates eccentric periapsis against time pi, and verifies second-order
 timestep-halving convergence. The unit circular final-position tolerance is
@@ -66,32 +67,19 @@ times the corresponding position tolerance. Angular momentum drift is bounded
 by `1e-10`. Reversed, rotated, oblique, general, maximum-step and collision
 trajectories accompany invalid syntax, radius, bounds and overflow controls.
 
-With an exact qualified compiler, from the repository root:
+From the repository root, run a short trajectory on Linux x86-64. Give each
+Psi run a fresh output directory.
 
 ```sh
-project=samples/cli/scientific/orbital_dynamics
-omega packages update --project "$project" --target linux_x86_64
-# Read the generated review; accept only the intended scoped decisions.
-omega packages update --resume --project "$project"
-omega --check "$project/main.omg"
-omega run --keep "$project/main.omg" < "$project/data/circular.stdin"
-# This observer has its own executable identity: prepare its normal review first.
-/path/to/terminal-observer --review "$project"
-# Read the review; preserve existing scoped authority decisions; then resume.
-/path/to/terminal-observer --resume-review "$project"
-/path/to/terminal-observer "$project" /path/to/terminal-observations
+sample=samples/programs/scientific/orbital_dynamics
+export OMEGA_LIBRARY_ROOT="$PWD/source/library"
+omega --target linux_x86_64 --build-dir build/orbit-native "$sample/build.omg"
+build/orbit-native/omega-program < "$sample/data/read511.stdin"
+omega run --target linux_x86_64 --outputs build/orbit-psi "$sample/build.omg" < "$sample/data/read511.stdin"
 ```
 
-System source-risk disclosures do not authorize host access. Package preparation
-and the Terminal observer retain the normal acceptance, executable identity,
-provider, authority and custody checks. Denial is a blocker. The native/Psi comparison checks
-termination parity when both routes complete. Its default reference work can be
-exhausted by a complete one-period numerical report; that DECLINED result does
-not establish parity. The public observer uses a bounded 200-million-unit work
-allowance. Numerical acceptance comes from the actual captured outputs.
-The observer executes the exact retained Terminal artifact using the ordinary
-runtime provisions of the accepted native product, with finite stdin and bounded
-work. It never substitutes source interpretation or reconstructed grants.
+For a full orbit, select `data/circular.stdin` and give the interpreter
+`--psi-work-budget 1000000000` to cover the complete numerical report.
 
 `controls/intended_invalid/main.omg` independently calls the same coordinate
 bound contract with `1000001.0`. It must be rejected because that precondition is

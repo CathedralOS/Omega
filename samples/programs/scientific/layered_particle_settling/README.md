@@ -66,26 +66,18 @@ steps. `bouncing_particles` and `bouncing_ball_2d` cover grid/wall reflection an
 rendering. None provides buoyancy, density validation, changing fluid drag,
 terminal root search, force residuals or layered bidirectional crossings.
 
-From this repository root, with a matching current compiler at OMEGA_BINARY:
+From the repository root, run the settling case on Linux x86-64. Give each
+Psi run a fresh output directory.
 
 ```sh
-OMEGA_LIBRARY_ROOT="$PWD/source/library" "$OMEGA_BINARY" update --project samples/cli/independent/layered_particle_settling --target linux_x86_64
-# Read the emitted package review and accept only its reviewed decisions.
-# Resume once if approved; do not retry a denied acceptance.
-OMEGA_LIBRARY_ROOT="$PWD/source/library" "$OMEGA_BINARY" update --resume --project samples/cli/independent/layered_particle_settling
+sample=samples/programs/scientific/layered_particle_settling
+export OMEGA_LIBRARY_ROOT="$PWD/source/library"
+omega --target linux_x86_64 --build-dir build/settling-native "$sample/build.omg"
+build/settling-native/omega-program < "$sample/data/settle.stdin"
+omega run --target linux_x86_64 --outputs build/settling-psi "$sample/build.omg" < "$sample/data/settle.stdin"
 ```
 
-Each route runs one Omega operation at a time and records exact commands,
-exits, binary/oracle hashes, stdout and stderr under local `build/<route>/`.
-Native validation checks all trace rows for nine substantive fixtures, LF/CRLF/
-EOF variants and nine invalid requests. The CLI checks termination, stdout and stderr for
-native and Psi executions of the
-same requests. It forwards native stdout and declines unsupported comparisons.
-The separate complete `controls/missing_layer_bound` source intentionally indexes
-three layers by an arbitrary runtime index without a guard or requirement. Its
-expected diagnostic pins the documented index-bound obligation. A caller's known
-constant does not prove the general machine valid.
-
-Linux x86_64 is the validated target. Build metadata binds existing hosted
-entrypoints on five targets; other native hosts require their own validation.
-Package locks and generated output are local, excluded from the candidate.
+The nine frozen trajectories cover all six modes. Two more inputs repeat the
+settling case with EOF and CRLF, and nine malformed requests exercise the input
+refusals. The separate `controls/missing_layer_bound` project indexes three
+layers with an unconstrained runtime index. The checker must reject that access.
