@@ -1,0 +1,8 @@
+public boundary trait Parent<const Id: u64> {}
+public boundary trait Child<const Id: u64>: Parent<0u64> {}
+
+public data StepFn = machine(value: i32) -> i32 reaches Child<17u64> invokes Child<17u64>;
+public machine apply<const Step: StepFn>(value: i32) -> i32 { Step(value) }
+
+public machine child() reaches Child<17u64> {}
+public machine parent() reaches Parent<0u64> {}

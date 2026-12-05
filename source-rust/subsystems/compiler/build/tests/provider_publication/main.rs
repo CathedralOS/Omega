@@ -12,6 +12,7 @@ mod function_table;
 mod linux_arguments;
 mod owned_psi;
 mod provider_grants;
+mod structural_callback;
 
 use compiler::{Artifact, CompileRequest, NativeTarget, Program, TargetProviderInstallation};
 use host_provider_inputs::ProviderInstallationInputs;

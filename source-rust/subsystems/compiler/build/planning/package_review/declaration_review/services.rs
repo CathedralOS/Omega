@@ -2,9 +2,14 @@
 use super::super::declarations::{nominal_identity, unavailable};
 use super::super::input::PolicySource;
 use diagnostics::Diagnostic;
-use review_evidence::record::{PackageReviewServiceIdentity, PackageReviewTypeIdentity};
+use review_evidence::record::{
+    PackageReviewServiceIdentity, PackageReviewSynchronousInvocation, PackageReviewTypeIdentity,
+};
 use semantic_vocabulary::ServiceId;
-use source_compiler::representations::source_state::trait_definition::TraitDefinition;
+use source_compiler::representations::source_state::signature::StateSignature;
+use source_compiler::representations::source_state::trait_definition::{
+    AppliedTraitScope, TraitDefinition,
+};
 use terminal_psi::TerminalModule;
 
 #[derive(Clone)]
@@ -119,6 +124,66 @@ pub(in crate::planning::package_review) fn reviewed_service(
 }
 
 impl<'a> PolicySource<'a> {
+    pub(in crate::planning::package_review) fn signature_service_reach(
+        &self,
+        signature: &StateSignature,
+        receiver: Option<&AppliedTraitScope<'a>>,
+    ) -> Result<Vec<PackageReviewServiceIdentity>, Vec<Diagnostic>> {
+        let source = self.typed();
+        let mut reach = Vec::new();
+        for &id in source
+            .service_reach_rows
+            .services(signature.service_reach_row)
+        {
+            let mut members = Vec::new();
+            source
+                .service_effect_scope(id, receiver)
+                .map_err(unavailable)?
+                .try_visit(source, &mut |scope| {
+                    if scope.declaration.is_boundary {
+                        members.push(scope.clone());
+                    }
+                    Ok(())
+                })
+                .map_err(unavailable)?;
+            for member in members {
+                reach.push(self.effect_identity(&member)?);
+            }
+        }
+        reach.sort_unstable();
+        reach.dedup();
+        Ok(reach)
+    }
+
+    pub(in crate::planning::package_review) fn signature_invocations(
+        &self,
+        signature: &StateSignature,
+        receiver: Option<&AppliedTraitScope<'a>>,
+    ) -> Result<Vec<PackageReviewSynchronousInvocation>, Vec<Diagnostic>> {
+        use source_compiler::representations::source_state::invocations::{self, InvocationTarget};
+        let source = self.typed();
+        let mut synchronous = invocations::declared_signature_invocations(source, signature)
+            .map_err(unavailable)?
+            .into_iter()
+            .map(|target| match target {
+                InvocationTarget::Parameter(position) => {
+                    Ok(PackageReviewSynchronousInvocation::Parameter(position))
+                }
+                InvocationTarget::Service(service) => self
+                    .unapplied_service(service)
+                    .map(PackageReviewSynchronousInvocation::Service),
+                InvocationTarget::AppliedService(id) => source
+                    .service_effect_scope(id, receiver)
+                    .map_err(unavailable)
+                    .and_then(|scope| self.effect_identity(&scope))
+                    .map(PackageReviewSynchronousInvocation::Service),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        synchronous.sort_unstable();
+        synchronous.dedup();
+        Ok(synchronous)
+    }
+
     /// A bare service reference carries no authority over other applications.
     pub(in crate::planning::package_review) fn unapplied_service(
         &self,
