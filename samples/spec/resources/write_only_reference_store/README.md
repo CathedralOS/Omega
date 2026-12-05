@@ -68,6 +68,15 @@ share an explicit lifetime, so the contract keeps the new reference valid for
 its use after the call. Build chooses code; it does not choose another
 destination or grant readable access.
 
+The [archived invalid Build](https://github.com/CathedralOS/Omega/blob/a6ad2d70/samples/cli/facts/core/write_only_reference_store/invalid_target_body/build.omg)
+names the `SelectedStore` trait in its root trust grant, so Build rejects the
+grant before the compiler checks the provider body. To reproduce the write-only
+read diagnostic, use the four `Build::accept_boundary` declarations from the
+[positive Build](https://github.com/CathedralOS/Omega/blob/a6ad2d70/samples/cli/facts/core/write_only_reference_store/target_body/build.omg).
+They name the selected providers. The compiler then rejects the read on the
+right of `slot.target = slot.target` with
+`cannot read stored contents through write-only access`.
+
 The selected body performs the store directly. A requirement that only returns
 `@write Held` with an input-related lifetime does not promise that it returns
 the same reference: a lifetime constrains validity, not the pointer's identity.
