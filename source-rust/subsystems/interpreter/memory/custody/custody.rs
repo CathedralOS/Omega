@@ -1211,44 +1211,27 @@ pub(crate) fn complete_claims(
     caller_arguments: &[StructuralArgument],
     receipts: &[CompletionReceipt],
 ) -> Result<BTreeMap<ClaimId, LiveClaim>, TerminalInterpretError> {
-    let mut expected = caller_arguments
+    let held = caller_claims
         .iter()
-        .enumerate()
-        .flat_map(|(index, argument)| {
-            caller_claims.iter().filter_map(move |(claim, live)| {
-                if live.place != Some(argument.place) {
-                    return None;
-                }
-                live.path
-                    .strip_prefix(argument.path.as_slice())
-                    .map(|path| (index as u32, *claim, path))
-            })
+        .filter_map(|(&claim, live)| Some((claim, live.place?, live.path.as_slice())));
+    // Activation can assemble receipts one argument at a time. The shared
+    // transfer check compares them in claim order against the caller’s live places.
+    let mut rows: Vec<_> = receipts
+        .iter()
+        .map(|receipt| {
+            (
+                receipt.claim,
+                receipt.argument_index,
+                receipt.path.as_slice(),
+            )
         })
-        .collect::<BTreeSet<_>>();
+        .collect();
+    rows.sort_unstable_by_key(|row| row.0);
+    terminal_semantics::owned_structure::validate_claim_transfers(caller_arguments, held, rows)
+        .map_err(|_| TerminalInterpretError::CompletionReceiptMismatch)?;
     let mut remaining = caller_claims.clone();
     for receipt in receipts {
-        let occurrence = (
-            receipt.argument_index,
-            receipt.claim,
-            receipt.path.as_slice(),
-        );
-        if !expected.remove(&occurrence) {
-            return Err(TerminalInterpretError::CompletionReceiptMismatch);
-        }
-        let argument = caller_arguments
-            .get(receipt.argument_index as usize)
-            .ok_or(TerminalInterpretError::CompletionReceiptMismatch)?;
-        let claim = remaining
-            .remove(&receipt.claim)
-            .ok_or(TerminalInterpretError::CompletionReceiptMismatch)?;
-        if claim.place != Some(argument.place)
-            || claim.path.strip_prefix(argument.path.as_slice()) != Some(receipt.path.as_slice())
-        {
-            return Err(TerminalInterpretError::CompletionReceiptMismatch);
-        }
-    }
-    if !expected.is_empty() {
-        return Err(TerminalInterpretError::CompletionReceiptMismatch);
+        remaining.remove(&receipt.claim);
     }
     Ok(remaining)
 }

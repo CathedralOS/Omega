@@ -715,6 +715,50 @@ fn pair_transfer(
 }
 
 #[test]
+fn a_borrow_keeps_its_claim_while_an_owned_sibling_transfers() {
+    let claims = BTreeMap::from([
+        (claim(1), linear(5, vec![field("left")])),
+        (claim(2), linear(5, vec![field("right")])),
+    ]);
+    let receipt = terminal_psi::CompletionReceipt {
+        claim: claim(2),
+        argument_index: 1,
+        path: vec![],
+    };
+    let forged = terminal_psi::CompletionReceipt {
+        claim: claim(1),
+        argument_index: 0,
+        path: vec![],
+    };
+    for access in [
+        StructuralAccess::SharedBorrow,
+        StructuralAccess::MutableBorrow,
+        StructuralAccess::WriteOnlyBorrow,
+    ] {
+        let arguments = [
+            StructuralArgument {
+                place: place(5),
+                path: vec![field("left")],
+                access,
+            },
+            StructuralArgument {
+                place: place(5),
+                path: vec![field("right")],
+                access: StructuralAccess::Owned,
+            },
+        ];
+        assert_eq!(
+            super::complete_claims(&claims, &arguments, std::slice::from_ref(&receipt)).unwrap(),
+            BTreeMap::from([(claim(1), linear(5, vec![field("left")]))])
+        );
+        assert_eq!(
+            super::complete_claims(&claims, &arguments, &[forged.clone(), receipt.clone()]),
+            Err(TerminalInterpretError::CompletionReceiptMismatch)
+        );
+    }
+}
+
+#[test]
 fn completion_receipts_cover_each_projected_claim_once() {
     let claims = BTreeMap::from([
         (claim(1), linear(5, vec![field("left")])),
