@@ -12,6 +12,7 @@ use std::{
 #[serde(rename_all = "snake_case")]
 pub(super) enum HostFixture {
     NestedRecordBacking,
+    RetainedMutableBorrow,
     RetainedSharedBorrow,
 }
 
@@ -19,6 +20,7 @@ impl HostFixture {
     fn family(self) -> &'static str {
         match self {
             Self::NestedRecordBacking => "foreign_nested_record_backing",
+            Self::RetainedMutableBorrow => "foreign_retained_mutable_borrow",
             Self::RetainedSharedBorrow => "foreign_retained_shared_borrow",
         }
     }

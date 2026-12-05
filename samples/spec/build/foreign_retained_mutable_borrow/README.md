@@ -58,11 +58,15 @@ inserts one read of the original Buffer before its registration completes.
 
 ## Running
 
-Build the matching provider with `python3
-samples/cli/facts/foreign_retained_mutable_borrow/fixture/prepare.py`. Put
-`build/foreign_retained_mutable_fixture` on `LD_LIBRARY_PATH` (Linux),
-`DYLD_LIBRARY_PATH` (macOS), or `PATH` (Windows), then run `mbx xtask sample-gate --filter samples/cli/facts/foreign_retained_mutable_borrow/local`. The mixed-issuer
-control also needs the shared fixture and its library directory.
+Run the local registration and its premature-read control on a matching host.
+
+```sh
+mbx xtask sample-gate --no-cache --exact --filter samples/spec/build/foreign_retained_mutable_borrow/local,samples/spec/build/foreign_retained_mutable_borrow/invalid_local
+```
+
+The gate builds the C writer and runs its lifecycle checks. The writer accepts the initialized buffer, then registers its backing. After completion, both the native executable and Psi check that the buffer contains 73 and the earlier copy still contains 37. The control reads the buffer before completion and must identify the active registration.
+
+The mixed-issuer control uses both the [mutable fixture](fixture/prepare.py) and the [shared fixture](../foreign_retained_shared_borrow/fixture/prepare.py).
 
 ## Verification and remaining scope
 

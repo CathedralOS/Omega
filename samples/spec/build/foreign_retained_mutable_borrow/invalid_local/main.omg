@@ -21,6 +21,7 @@ satisfies |content|::Content<Pending<'source>, |content|::CountedQuantity<ByteUn
 public data Capacity [linear] { token: u64; }
 public domain Capacity::Available access |layout|::IssuedByAny<2, [|reflect|::callable(Writer::acquire), |reflect|::callable(Writer::complete)]>;
 public boundary trait Writer {
+    machine adopt(buffer: @mutable Buffer) reaches none ensures buffer in Buffer::Owned crashes? Trap;
     machine acquire() -> Capacity reaches none ensures result in Capacity::Available crashes? Trap;
     machine register<'source>(capacity: Capacity in Capacity::Available, buffer: @'source mutable Buffer in Buffer::Owned) -> Pending<'source>
     reaches none
@@ -34,7 +35,9 @@ public boundary trait Writer {
 data Main {}
 machine main(main: @mutable Main) reaches Writer crashes? Trap {
     let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
-    mutable buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
+    mutable fresh: Buffer = Buffer { value: 37 };
+    Writer::adopt(@mutable fresh);
+    mutable buffer: Buffer in Buffer::Owned = fresh as +Buffer::Owned;
     let original: u64 = buffer.value;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
     let conflicting: u64 = buffer.value;

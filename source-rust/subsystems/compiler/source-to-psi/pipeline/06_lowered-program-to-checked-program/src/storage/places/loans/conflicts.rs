@@ -20,7 +20,7 @@ impl<'a> super::super::Storage<'a> {
         prepared: &mut PreparedSiteEffects,
         events: &mut Vec<(usize, u32, LoanCheckEvent)>,
         prove_distinct: &mut IndexProof<'_>,
-    ) -> Checked<Option<(Construct, LoanConflict, Option<DescriptorLocation>)>> {
+    ) -> Checked<Option<(Construct, LoanConflict, Option<RetainedAccess>)>> {
         let Some(lifetime) = &loan.lifetime else {
             return Ok(None);
         };
@@ -132,25 +132,19 @@ impl<'a> super::super::Storage<'a> {
                             at,
                             prove_distinct,
                         )? {
-                            let operation = &block.operations[pos as usize];
-                            // A store can also consume its source. Only name the
-                            // destination when that was the conflicting touch.
-                            let holder = if conflict == LoanConflict::ChangeWhileBorrowed
-                                && (matches!(
-                                    operation.kind,
-                                    terminal_psi::OperationKind::MoveStructuralField { .. }
-                                        | terminal_psi::OperationKind::MoveStructuralValue { .. }
-                                ) || self.field_destination(operation).ok().flatten().as_ref()
-                                    == Some(place))
-                            {
-                                lifetime.surviving.get(&at).and_then(|holders| {
-                                    let holder = holders.first()?;
-                                    (holders.len() == 1).then(|| holder.clone())
-                                })
-                            } else {
-                                None
-                            };
-                            return Ok(Some((concerns, conflict, holder)));
+                            // Record the exact touch that conflicted. An instruction can
+                            // read one field and write another, or have several operands.
+                            let access = lifetime.surviving.get(&at).and_then(|holders| {
+                                // Upgrading a borrow requests permission to write. No write has occurred.
+                                let holder = holders.first()?;
+                                (holders.len() == 1 && !matches!(touch, Touch::CallUpgrade)).then(
+                                    || RetainedAccess {
+                                        holder: holder.clone(),
+                                        target: place.descriptor_location(),
+                                    },
+                                )
+                            });
+                            return Ok(Some((concerns, conflict, access)));
                         }
                     }
                 }

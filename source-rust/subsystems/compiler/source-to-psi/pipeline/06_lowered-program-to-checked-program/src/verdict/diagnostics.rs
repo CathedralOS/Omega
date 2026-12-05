@@ -423,7 +423,7 @@ pub(super) fn owned_local_name<'a>(
     }
 }
 
-fn change_while_borrowed(
+fn retained_access_conflict(
     elaboration: &Elaboration,
     machine: MachineId,
     conflict: &crate::ConflictingLoan,
@@ -431,41 +431,42 @@ fn change_while_borrowed(
     let body = elaboration.module.machine(machine)?;
     let sources = elaboration.sources.get(machine)?;
     let names = elaboration.names.get(machine)?;
-    let location = conflict.borrow_holder.as_ref()?;
-    let local = owned_local_name(body, sources, names, location.root)?;
-    let ty = body.structural_place_type(location.root)?;
-    let path = terminal_psi::types::descriptor_locations::canonical_path(&location.path)?;
-    let holder = crate::reports::describe::named_path(&elaboration.module, ty, local, path);
+    let access = conflict.retained_access.as_ref()?;
+    let describe = |location: &terminal_semantics::descriptor_lifetimes::DescriptorLocation| {
+        let local = owned_local_name(body, sources, names, location.root)?;
+        let ty = body.structural_place_type(location.root)?;
+        let path = terminal_psi::types::descriptor_locations::canonical_path(&location.path)?;
+        Some(crate::reports::describe::named_path(
+            &elaboration.module,
+            ty,
+            local,
+            path,
+        ))
+    };
+    let holder = describe(&access.holder)?;
     let Construct::Operation(id) = conflict.at else {
         return None;
     };
     let op = body.operation(id)?;
-    if matches!(
-        op.kind,
-        terminal_psi::OperationKind::MoveStructuralField { .. }
-            | terminal_psi::OperationKind::MoveStructuralValue { .. }
-    ) {
+    if conflict.conflict == crate::LoanConflict::ChangeWhileBorrowed
+        && matches!(
+            op.kind,
+            terminal_psi::OperationKind::MoveStructuralField { .. }
+                | terminal_psi::OperationKind::MoveStructuralValue { .. }
+        )
+    {
         return Some(format!(
             "the destination of this move receives an owned value while local borrow `{holder}` is still active"
         ));
     }
-    // Multiple write operands cannot identify which destination conflicted.
-    let uses = op.kind.storage_uses();
-    let mut writes = uses
-        .iter()
-        .filter(|(_, access)| access.is_some_and(|access| access.reads_and_writes().1));
-    let (terminal_psi::StructuralStorageUse::Projection(projection), _) = writes.next()? else {
-        return None;
+    let verb = match conflict.conflict {
+        crate::LoanConflict::ObserveWhileExclusive => "reads",
+        crate::LoanConflict::ChangeWhileBorrowed => "mutates",
+        _ => return None,
     };
-    if writes.next().is_some() {
-        return None;
-    }
-    let local = owned_local_name(body, sources, names, projection.root)?;
-    let ty = body.structural_place_type(projection.root)?;
-    let target =
-        crate::reports::describe::named_projection(&elaboration.module, ty, local, *projection)?;
+    let target = describe(access.target.as_ref()?)?;
     Some(format!(
-        "mutates `{target}` while local borrow `{holder}` is still active"
+        "{verb} `{target}` while local borrow `{holder}` is still active"
     ))
 }
 
@@ -507,10 +508,12 @@ pub(super) fn conflict_statement(
             "as mutable through a shared reference, which grants no mutation"
         }
         crate::LoanConflict::ObserveWhileExclusive => {
-            return "storage is observed outside its live exclusive reference".into();
+            return retained_access_conflict(elaboration, machine, conflict).unwrap_or_else(|| {
+                "storage is observed outside its live exclusive reference".into()
+            });
         }
         crate::LoanConflict::ChangeWhileBorrowed => {
-            return change_while_borrowed(elaboration, machine, conflict).unwrap_or_else(|| {
+            return retained_access_conflict(elaboration, machine, conflict).unwrap_or_else(|| {
                 "storage is changed while a conflicting reference remains live".into()
             });
         }
