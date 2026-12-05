@@ -136,14 +136,14 @@ boundary machine finish_static_interrupt_completion(
 ) reaches none;
 
 // Runs `Completion` for `acknowledgement` and marks the interrupt complete.
-// If `Completion` traps or does not return, the interrupt is not marked done.
+// `Completion` must return normally with no crash route so the installed
+// controller finishes before the interrupt is marked done.
 public machine complete_installed_interrupt<
     const Completion: |interrupt|::InterruptAcknowledgementCompletion::complete
 >(
     acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 )
 reaches |assembly|::MachineControl + |assembly|::PortIo
-crashes? Trap
 {
     let permit: StaticInterruptCompletionPermit =
         begin_static_interrupt_completion::<Completion>(@acknowledgement);
