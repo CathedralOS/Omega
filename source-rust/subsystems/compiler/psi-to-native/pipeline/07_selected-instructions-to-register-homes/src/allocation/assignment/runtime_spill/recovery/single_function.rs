@@ -197,6 +197,18 @@ fn recover_single_function_pass(
         } else {
             None
         };
+        let remat = if split.is_none() && before_use.is_none() {
+            admissible_rematerialization_indexed(
+                domain.as_ref(),
+                roster,
+                &selected,
+                environment,
+                budget,
+                &mut dominance,
+            )?
+        } else {
+            None
+        };
         let mut failed_crossing = None;
         let rewritten_candidate;
         let rewrite = if let Some(split) = before_use {
@@ -224,6 +236,10 @@ fn recover_single_function_pass(
                 );
             }
             RuntimeSpillStepRewrite::Split(split)
+        } else if let Some((candidate, remat)) = remat {
+            rewritten_candidate = candidate;
+            roster.remove_register(candidate.1);
+            RuntimeSpillStepRewrite::Rematerialization(remat)
         } else {
             let Some((function, register)) =
                 select_roster_candidate(&failure, roster, domain.as_ref())

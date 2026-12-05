@@ -263,7 +263,6 @@ impl<'program> Collector<'program, '_> {
         self.state_parameters(declaration.parameters)?;
         match &declaration.body {
             PropositionBody::Transparent { proposition } => self.queue_expression(*proposition),
-            PropositionBody::Witness { evidence } => self.queue_type(evidence),
             PropositionBody::Primitive => {}
         }
         Ok(())

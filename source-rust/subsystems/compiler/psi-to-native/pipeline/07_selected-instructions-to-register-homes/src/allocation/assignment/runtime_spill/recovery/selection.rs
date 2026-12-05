@@ -387,6 +387,60 @@ impl<'ranges> FailedDomain<'ranges> {
     }
 
     #[inline]
+    fn occurrence_count_of(&self, register: VirtualRegisterId) -> u32 {
+        if let Some(index) = self.index {
+            index
+                .occurrence_counts
+                .get(register.0 as usize)
+                .copied()
+                .unwrap_or(0)
+        } else {
+            self.ranges
+                .virtual_registers
+                .iter()
+                .find(|range| range.virtual_register == register)
+                .map_or(0, |range| {
+                    u32::try_from(range.occurrences.len()).unwrap_or(u32::MAX)
+                })
+        }
+    }
+
+    #[inline]
+    fn is_zero_relief(&self, register: VirtualRegisterId) -> bool {
+        if let Some(index) = self.index {
+            index
+                .zero_relief
+                .get(register.0 as usize)
+                .copied()
+                .unwrap_or(false)
+        } else {
+            if self
+                .ranges
+                .edge_transfers
+                .iter()
+                .any(|t| t.argument == register || t.parameter == register)
+            {
+                return false;
+            }
+            self.ranges
+                .virtual_registers
+                .iter()
+                .find(|range| range.virtual_register == register)
+                .is_some_and(|range| {
+                    let points: u64 = range
+                        .fragments
+                        .iter()
+                        .map(|fragment| u64::from(fragment.end.0 - fragment.start.0))
+                        .sum();
+                    points > 0
+                        && points <= 2
+                        && range.fragments.len() == 1
+                        && range.edge_connectors.is_empty()
+                })
+        }
+    }
+
+    #[inline]
     fn loop_uses_of(&self, register: VirtualRegisterId) -> u64 {
         if let Some(index) = self.index {
             index.loop_uses_of(self.ranges, register)
@@ -468,6 +522,7 @@ pub(super) struct FunctionRoster {
     entries: Vec<(usize, VirtualRegisterId)>,
     pos_by_reg: Vec<u32>,
     split_inadmissible_bits: Vec<u64>,
+    remat_inadmissible_bits: Vec<u64>,
 }
 
 impl FunctionRoster {
@@ -486,6 +541,7 @@ impl FunctionRoster {
             entries,
             pos_by_reg,
             split_inadmissible_bits: Vec::new(),
+            remat_inadmissible_bits: Vec::new(),
         }
     }
 
@@ -521,6 +577,23 @@ impl FunctionRoster {
         self.split_inadmissible_bits[word] |= 1u64 << (register.0 & 63);
     }
 
+    #[inline]
+    fn is_remat_inadmissible(&self, register: VirtualRegisterId) -> bool {
+        let word = (register.0 as usize) >> 6;
+        self.remat_inadmissible_bits
+            .get(word)
+            .is_some_and(|&bits| (bits & (1u64 << (register.0 & 63))) != 0)
+    }
+
+    #[inline]
+    fn mark_remat_inadmissible(&mut self, register: VirtualRegisterId) {
+        let word = (register.0 as usize) >> 6;
+        if word >= self.remat_inadmissible_bits.len() {
+            self.remat_inadmissible_bits.resize(word + 1, 0);
+        }
+        self.remat_inadmissible_bits[word] |= 1u64 << (register.0 & 63);
+    }
+
     pub(super) fn extend(&mut self, iter: impl IntoIterator<Item = (usize, VirtualRegisterId)>) {
         for (func, reg) in iter {
             let pos = self.entries.len() as u32;
@@ -531,6 +604,57 @@ impl FunctionRoster {
             }
             self.pos_by_reg[reg_idx] = pos;
         }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SpillCandidateRank {
+    indirect: bool,
+    zero_relief: bool,
+    loop_uses: u64,
+    live_points: u64,
+    not_member: bool,
+    direct_relief: usize,
+    register: VirtualRegisterId,
+}
+
+impl Ord for SpillCandidateRank {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // Capping the span denominator at one local pressure window (`64` live
+        // points) protects short intra-block temporaries via high use density
+        // (`loop_uses / live_points`) without letting function-wide hot values
+        // (`tbl`, `out`) look artificially cheap just because their total span
+        // spans hundreds of blocks.
+        const MAX_RELIEF_SPAN: u64 = 64;
+        // 1. Direct pressure on the failed domain precedes indirect peers.
+        // 2. Multi-step live ranges precede zero-relief single-step temps
+        //    (adjacent def -> use whose spill cannot break interference and
+        //    adds an immediate store-to-load-forwarding stall).
+        // 3. Lower capped loop-use density (`loop_uses / min(live_points, 64)`,
+        //    exact u128 cross-multiplication) spills 0-loop-use cold values or
+        //    low-use long-lived values before hot loop values or short temps.
+        // 4. Tie-break: unplaced domain members, higher direct relief, longer
+        //    live range, deterministic VirtualRegisterId.
+        let self_span = self.live_points.clamp(1, MAX_RELIEF_SPAN);
+        let other_span = other.live_points.clamp(1, MAX_RELIEF_SPAN);
+        self.indirect
+            .cmp(&other.indirect)
+            .then_with(|| self.zero_relief.cmp(&other.zero_relief))
+            .then_with(|| {
+                let lhs = u128::from(self.loop_uses) * u128::from(other_span);
+                let rhs = u128::from(other.loop_uses) * u128::from(self_span);
+                lhs.cmp(&rhs)
+            })
+            .then_with(|| self.not_member.cmp(&other.not_member))
+            .then_with(|| other.direct_relief.cmp(&self.direct_relief))
+            .then_with(|| other.live_points.cmp(&self.live_points))
+            .then_with(|| self.register.cmp(&other.register))
+    }
+}
+
+impl PartialOrd for SpillCandidateRank {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -559,33 +683,19 @@ pub(super) fn select_roster_candidate(
     if domain.function() != roster.function {
         return None;
     }
-    // Prefer candidates that directly relieve the failed domain and minimize
-    // loop-weighted uses (especially 0-use cold/outer values) so hot loop
-    // accumulators stay in registers. Among equal loop-use counts, unplaced
-    // component members precede neighbors, then higher direct relief, then
-    // longer live ranges, with deterministic VirtualRegisterId tie-breaking.
-    let mut best: Option<(
-        (
-            bool,
-            u64,
-            bool,
-            std::cmp::Reverse<usize>,
-            std::cmp::Reverse<u64>,
-            VirtualRegisterId,
-        ),
-        VirtualRegisterId,
-    )> = None;
+    let mut best: Option<(SpillCandidateRank, VirtualRegisterId)> = None;
     domain.visit_overlapping_registers_with_direct_relief(|reg, direct_relief| {
         if roster.active_position(reg).is_some() {
             let is_member = domain.members.binary_search(&reg).is_ok();
-            let key = (
-                direct_relief == 0,
-                domain.loop_uses_of(reg),
-                !is_member,
-                std::cmp::Reverse(direct_relief),
-                std::cmp::Reverse(domain.live_points_of(reg)),
-                reg,
-            );
+            let key = SpillCandidateRank {
+                indirect: direct_relief == 0,
+                zero_relief: domain.is_zero_relief(reg),
+                loop_uses: domain.loop_uses_of(reg),
+                live_points: domain.live_points_of(reg),
+                not_member: !is_member,
+                direct_relief,
+                register: reg,
+            };
             if best.is_none_or(|(best_key, _)| key < best_key) {
                 best = Some((key, reg));
             }
@@ -687,4 +797,148 @@ pub(super) fn admissible_split_indexed(
         }
     }
     Ok(None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn admissible_rematerialization_indexed(
+    domain: Option<&FailedDomain<'_>>,
+    roster: &mut FunctionRoster,
+    selected: &impl ValidatedSelectedAnalysis,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    budget: OptimizationWorkBudget,
+    dominance: &mut Option<BlockDominance>,
+) -> Result<
+    Option<(
+        (usize, VirtualRegisterId),
+        ValidatedRuntimeRematerialization,
+    )>,
+    RuntimeSpillAllocationError,
+> {
+    // Only pre-empt spills for cheap, low-use rematerializations: an immediate
+    // used at most 3 times (`occurrences <= 4`) or a frame address used at most
+    // 2 times (`occurrences <= 3`). High-use struct frame pointers (e.g. a
+    // 48-byte aggregate copied word-by-word 12 times) stay in the spill roster
+    // and are only rematerialized if normal cost ranking selects them.
+    const MAX_PREEMPTIVE_IMM_OCCURRENCES: u32 = 4;
+    const MAX_PREEMPTIVE_FRAME_ADDR_OCCURRENCES: u32 = 3;
+
+    let Some(domain) = domain else {
+        return Ok(None);
+    };
+    if domain.function() != roster.function {
+        return Ok(None);
+    }
+    let Some(body) = selected.selected_plan().functions.get(domain.function()) else {
+        return Ok(None);
+    };
+    let mut ordered: Vec<(
+        (
+            std::cmp::Reverse<usize>,
+            bool,
+            u64,
+            u32,
+            std::cmp::Reverse<u64>,
+            VirtualRegisterId,
+        ),
+        (usize, VirtualRegisterId),
+    )> = Vec::new();
+    domain.visit_overlapping_registers_with_direct_relief(|reg, direct_relief| {
+        if direct_relief == 0
+            || roster.active_position(reg).is_none()
+            || roster.is_remat_inadmissible(reg)
+            || domain.is_zero_relief(reg)
+        {
+            return;
+        }
+        let Some(kind) = rematerializable_kind(body, reg) else {
+            roster.mark_remat_inadmissible(reg);
+            return;
+        };
+        let occs = domain.occurrence_count_of(reg);
+        let max_occs = match kind {
+            RematerializableKind::Immediate => MAX_PREEMPTIVE_IMM_OCCURRENCES,
+            RematerializableKind::FrameAddress => MAX_PREEMPTIVE_FRAME_ADDR_OCCURRENCES,
+        };
+        if occs > max_occs {
+            return;
+        }
+        ordered.push((
+            (
+                std::cmp::Reverse(direct_relief),
+                kind == RematerializableKind::FrameAddress,
+                domain.loop_uses_of(reg),
+                occs,
+                std::cmp::Reverse(domain.live_points_of(reg)),
+                reg,
+            ),
+            (roster.function, reg),
+        ));
+    });
+    if ordered.is_empty() {
+        return Ok(None);
+    }
+    ordered.sort_unstable_by_key(|&(key, _)| key);
+    for (_, (function, register)) in ordered {
+        match rematerialize_selected_runtime_value(
+            selected,
+            function,
+            register,
+            environment,
+            budget,
+            step_dominance(dominance, selected, function)?,
+        ) {
+            Ok(remat) => return Ok(Some(((function, register), remat))),
+            Err(_) => {
+                roster.mark_remat_inadmissible(register);
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RematerializableKind {
+    Immediate,
+    FrameAddress,
+}
+
+fn rematerializable_kind(
+    body: &selected_instructions::SelectedFunction,
+    register: VirtualRegisterId,
+) -> Option<RematerializableKind> {
+    let vreg = body.virtual_register(register)?;
+    if vreg.entry_fixed_view.is_some() {
+        return None;
+    }
+    let definition = match vreg.origin {
+        selected_instructions::VirtualRegisterOrigin::InstructionResult { instruction, .. }
+        | selected_instructions::VirtualRegisterOrigin::InstructionScratch {
+            instruction, ..
+        }
+        | selected_instructions::VirtualRegisterOrigin::AbiTransport { instruction, .. } => {
+            instruction
+        }
+        _ => return None,
+    };
+    let block_index = body.blocks.instruction_block(definition)?;
+    let inst_index = body
+        .blocks
+        .instruction_index_in_block(block_index, definition)?;
+    let defined = body.blocks[block_index].instructions.get(inst_index)?;
+    match defined.kind {
+        selected_instructions::SelectedInstructionKind::MaterializeI64 { .. } => {
+            Some(RematerializableKind::Immediate)
+        }
+        selected_instructions::SelectedInstructionKind::FrameAddress {
+            slot: selected_instructions::FrameStorageSlotId::Local(slot),
+            ..
+        } if !matches!(
+            slot,
+            selected_instructions::LocalStorageSlotId::Spill { .. }
+        ) =>
+        {
+            Some(RematerializableKind::FrameAddress)
+        }
+        _ => None,
+    }
 }

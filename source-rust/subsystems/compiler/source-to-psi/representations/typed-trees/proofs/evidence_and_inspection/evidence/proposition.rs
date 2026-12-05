@@ -1,7 +1,6 @@
 use crate::source_state::data::DataProperties;
 use crate::source_state::expression::ExpressionHandle;
 use crate::source_state::name::Identifier;
-use crate::source_state::type_identity::TypeIdentityRequest;
 use crate::source_state::types::TypeReferenceHandle;
 use crate::source_symbols::JoinedPath;
 use arena::HandleSpan;
@@ -42,9 +41,6 @@ pub enum PropositionBinderKind {
 pub enum PropositionBody {
     #[default]
     Primitive,
-    Witness {
-        evidence: TypeReferenceHandle,
-    },
     Transparent {
         proposition: PropositionFormula,
     },
@@ -88,174 +84,8 @@ impl PropositionBinderArgument {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NormalizedPropositionFormula {
-    Proposition {
-        label: String,
-        classification: PropositionEvidenceClassification,
-    },
-    Boolean {
-        label: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PropositionEvidenceClassification {
-    FactOnly,
-    Witness {
-        evidence: String,
-        interface: Option<NormalizedEvidenceInterfaceIdentity>,
-    },
-}
-
-fn normalize_evidence_interface(
-    program: &crate::source_state::TypedTrees,
-    evidence: TypeReferenceHandle,
-    binders: arena::RootRows<'_, PropositionBinder>,
-    binder_labels: &[String],
-    binder_identities: &[Option<String>],
-) -> Option<(String, Option<NormalizedEvidenceInterfaceIdentity>)> {
-    let display_substitutions = binders
-        .iter()
-        .zip(binder_labels)
-        .map(|(binder, replacement)| (binder.symbol, replacement.clone()))
-        .collect::<Vec<_>>();
-    let label = render_evidence_type(program, evidence, &display_substitutions);
-    let (trait_symbol, arguments) = match program.type_reference_table.type_reference(evidence) {
-        crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => (*symbol, &[][..]),
-        crate::source_state::types::TypeReferenceNode::Generic {
-            base_symbol,
-            arguments,
-            ..
-        } => (*base_symbol, program.type_reference_handles(*arguments)),
-        _ => return Some((label, None)),
-    };
-    if !trait_symbol.is_valid()
-        || program.symbols.get(trait_symbol).kind != symbols::SymbolKind::Trait
-    {
-        return Some((label, None));
-    }
-    let unresolved_binders = binders
-        .iter()
-        .zip(binder_identities)
-        .filter_map(|(binder, identity)| identity.is_none().then_some(binder.symbol))
-        .collect::<Vec<_>>();
-    if arguments
-        .iter()
-        .any(|argument| type_reference_mentions_any(program, *argument, &unresolved_binders))
-    {
-        return Some((label, None));
-    }
-    let exact_substitutions = binders
-        .iter()
-        .zip(binder_identities)
-        .filter_map(|(binder, replacement)| replacement.clone().map(|value| (binder.symbol, value)))
-        .collect::<Vec<_>>();
-    let arguments = arguments
-        .iter()
-        .map(|argument| {
-            program.type_identity(TypeIdentityRequest {
-                binders: &exact_substitutions,
-                ..TypeIdentityRequest::ordinary(*argument)
-            })
-        })
-        .collect::<Vec<_>>();
-    let root_arguments = arguments
-        .iter()
-        .map(|argument| program.type_identity_text(*argument).unwrap_or_default())
-        .collect::<Vec<_>>();
-    Some((
-        label,
-        Some(NormalizedEvidenceInterfaceIdentity {
-            trait_symbol,
-            arguments,
-            requirements: normalized_evidence_requirements(program, trait_symbol, &root_arguments)
-                .ok()?,
-        }),
-    ))
-}
-
-pub(crate) fn normalized_evidence_requirements(
-    program: &crate::source_state::TypedTrees,
-    root: SymbolHandle,
-    root_arguments: &[String],
-) -> Result<
-    Vec<NormalizedEvidenceRequirementIdentity>,
-    crate::source_state::runtime_callable_identity::RuntimeCallableIdentityError,
-> {
-    fn collect(
-        program: &crate::source_state::TypedTrees,
-        trait_symbol: SymbolHandle,
-        trait_arguments: &[String],
-        visited: &mut Vec<(SymbolHandle, Vec<String>)>,
-        requirements: &mut Vec<NormalizedEvidenceRequirementIdentity>,
-    ) -> Result<(), crate::source_state::runtime_callable_identity::RuntimeCallableIdentityError>
-    {
-        let visit = (trait_symbol, trait_arguments.to_vec());
-        if visited.contains(&visit) {
-            return Ok(());
-        }
-        visited.push(visit);
-        let definition = program.trait_definition_by_symbol(trait_symbol)
-            .ok_or(crate::source_state::runtime_callable_identity::RuntimeCallableIdentityError::UnresolvedContractFact)?;
-        if program.trait_type_parameters(definition).len() != trait_arguments.len() {
-            return Err(crate::source_state::runtime_callable_identity::RuntimeCallableIdentityError::UnresolvedContractFact);
-        }
-        for requirement in program.trait_machine_signatures(definition) {
-            if !requirements.iter().any(|candidate| {
-                candidate.declaring_trait == definition.symbol
-                    && candidate.declaring_trait_arguments == trait_arguments
-                    && candidate.requirement == requirement.symbol
-            }) {
-                requirements.push(NormalizedEvidenceRequirementIdentity {
-                    declaring_trait: definition.symbol,
-                    declaring_trait_arguments: trait_arguments.to_vec(),
-                    requirement: requirement.symbol,
-                });
-            }
-        }
-        let substitutions = program
-            .trait_type_parameters(definition)
-            .iter()
-            .zip(trait_arguments)
-            .map(|(parameter, argument)| (parameter.symbol, argument.clone()))
-            .collect::<Vec<_>>();
-        for parent in program.trait_requirements(definition) {
-            let parent_arguments = program
-                .type_reference_handles(parent.arguments)
-                .iter()
-                .map(|argument| {
-                    program.runtime_callable_type_identity(TypeIdentityRequest {
-                        binders: &substitutions,
-                        ..TypeIdentityRequest::ordinary(*argument)
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            collect(
-                program,
-                parent.symbol,
-                &parent_arguments,
-                visited,
-                requirements,
-            )?;
-        }
-        Ok(())
-    }
-
-    let mut requirements = Vec::new();
-    collect(
-        program,
-        root,
-        root_arguments,
-        &mut Vec::new(),
-        &mut requirements,
-    )?;
-    requirements.sort_by_key(|requirement| {
-        (
-            requirement.declaring_trait.arena_index(),
-            requirement.requirement.arena_index(),
-            requirement.declaring_trait_arguments.clone(),
-        )
-    });
-    Ok(requirements)
+    Proposition { label: String },
+    Boolean { label: String },
 }
 
 impl crate::source_state::TypedTrees {
@@ -395,94 +225,12 @@ fn binder_argument_identities_for_labels(
         .then(|| vec![None; binder_labels.len()])
 }
 
-fn render_evidence_type(
-    program: &crate::source_state::TypedTrees,
-    type_reference: TypeReferenceHandle,
-    substitutions: &[(SymbolHandle, String)],
-) -> String {
-    use crate::source_state::types::TypeReferenceNode;
-
-    match program.type_reference_table.type_reference(type_reference) {
-        TypeReferenceNode::Reference {
-            referee, access, ..
-        } => format!(
-            "{}{}",
-            access.borrow_prefix(),
-            render_evidence_type(program, *referee, substitutions)
-        ),
-        TypeReferenceNode::Constrained {
-            base_type,
-            constraints,
-        } => format!(
-            "{}[{}]",
-            render_evidence_type(program, *base_type, substitutions),
-            match constraints.count() {
-                1 => "1 constraint".to_owned(),
-                count => format!("{count} constraints"),
-            }
-        ),
-        TypeReferenceNode::FixedArray {
-            element_type,
-            length,
-        } => format!(
-            "[{}; {length}]",
-            render_evidence_type(program, *element_type, substitutions)
-        ),
-        TypeReferenceNode::Slice { element_type } => format!(
-            "[{}]",
-            render_evidence_type(program, *element_type, substitutions)
-        ),
-        TypeReferenceNode::Generic {
-            base_name,
-            arguments,
-            ..
-        } => format!(
-            "{base_name}<{}>",
-            program
-                .type_reference_handles(*arguments)
-                .iter()
-                .map(|argument| render_evidence_type(program, *argument, substitutions))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        TypeReferenceNode::Named { symbol, name } => substitutions
-            .iter()
-            .find(|(candidate, _)| candidate == symbol)
-            .map(|(_, replacement)| replacement.clone())
-            .unwrap_or_else(|| name.to_string()),
-        TypeReferenceNode::Callable { .. } => {
-            program.type_identity_request_text(TypeIdentityRequest {
-                binders: substitutions,
-                ..TypeIdentityRequest::ordinary(type_reference)
-            })
-        }
-        TypeReferenceNode::ConstExpression(_) | TypeReferenceNode::Unit => {
-            program.display_type_reference(type_reference)
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NormalizedEvidenceInterfaceIdentity {
-    pub trait_symbol: SymbolHandle,
-    pub arguments: Vec<crate::source_state::type_identity::NormalizedTypeIdentity>,
-    pub requirements: Vec<NormalizedEvidenceRequirementIdentity>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NormalizedEvidenceRequirementIdentity {
-    pub declaring_trait: SymbolHandle,
-    pub declaring_trait_arguments: Vec<String>,
-    pub requirement: SymbolHandle,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedPropositionApplicationIdentity {
     pub declaration: SymbolHandle,
     pub name: String,
     pub binder_arguments: Vec<NormalizedPropositionBinderArgument>,
     pub arguments: Vec<String>,
-    pub classification: PropositionEvidenceClassification,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -494,14 +242,7 @@ pub struct NormalizedPropositionBinderArgument {
 impl NormalizedPropositionFormula {
     pub fn identity_label(&self) -> String {
         match self {
-            Self::Proposition {
-                label,
-                classification: PropositionEvidenceClassification::FactOnly,
-            } => format!("proposition:fact:{label}"),
-            Self::Proposition {
-                label,
-                classification: PropositionEvidenceClassification::Witness { evidence, .. },
-            } => format!("proposition:witness:{evidence}:{label}"),
+            Self::Proposition { label } => format!("proposition:fact:{label}"),
             Self::Boolean { label } => format!("boolean:{label}"),
         }
     }
@@ -595,7 +336,7 @@ impl crate::source_state::TypedTrees {
                     .map(|(parameter, label)| (parameter.symbol, label.clone())),
             )
             .collect::<Vec<_>>();
-        let endpoint = |classification| NormalizedPropositionApplicationIdentity {
+        let endpoint = || NormalizedPropositionApplicationIdentity {
             declaration: declaration.symbol,
             name: declaration.name.as_str().to_owned(),
             binder_arguments: binders
@@ -611,27 +352,9 @@ impl crate::source_state::TypedTrees {
                 })
                 .collect(),
             arguments: argument_labels.to_vec(),
-            classification,
         };
         match &declaration.body {
-            PropositionBody::Primitive => {
-                Ok(Some(endpoint(PropositionEvidenceClassification::FactOnly)))
-            }
-            PropositionBody::Witness { evidence } => {
-                let Some((evidence, interface)) = normalize_evidence_interface(
-                    self,
-                    *evidence,
-                    binders,
-                    binder_labels,
-                    binder_identities,
-                ) else {
-                    return Ok(None);
-                };
-                Ok(Some(endpoint(PropositionEvidenceClassification::Witness {
-                    evidence,
-                    interface,
-                })))
-            }
+            PropositionBody::Primitive => Ok(Some(endpoint())),
             PropositionBody::Transparent {
                 proposition: PropositionFormula::BooleanExpression(_),
             } => Ok(None),
@@ -780,7 +503,6 @@ impl crate::source_state::TypedTrees {
                     binder_labels,
                     argument_labels,
                 ),
-                classification: PropositionEvidenceClassification::FactOnly,
             }));
         }
         let Some(declaration) = declaration else {
@@ -810,30 +532,7 @@ impl crate::source_state::TypedTrees {
                     binder_labels,
                     argument_labels,
                 ),
-                classification: PropositionEvidenceClassification::FactOnly,
             })),
-            PropositionBody::Witness { evidence } => {
-                let Some((evidence, interface)) = normalize_evidence_interface(
-                    self,
-                    *evidence,
-                    binders,
-                    binder_labels,
-                    binder_identities,
-                ) else {
-                    return Ok(None);
-                };
-                Ok(Some(NormalizedPropositionFormula::Proposition {
-                    label: canonical_application_label(
-                        declaration.name.as_str(),
-                        binder_labels,
-                        argument_labels,
-                    ),
-                    classification: PropositionEvidenceClassification::Witness {
-                        evidence,
-                        interface,
-                    },
-                }))
-            }
             PropositionBody::Transparent { proposition } => {
                 visiting.push(application.proposition);
                 let normalized = (|| match proposition {

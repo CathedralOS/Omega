@@ -75,13 +75,6 @@ framework or a list of unimplemented features.
 
 ## Entries
 
-### Witness-bearing propositions are parsed away but their evidence machinery remains
-- Category: 8. Zombie machinery.
-- Where: `PropositionBody::Witness` in `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees` and its readers in typed trees (`proofs/evidence_and_inspection/evidence/proposition.rs`, `callables/runtime_callable_identity/contracts.rs`), symbol tables, and package review evidence encoding (`package-manager/review/evidence`).
-- Saw: the parser refuses `proposition ... evidence ...` since the owner's ruling (mathematical_bindings.md#scope), so no source can produce a `Witness` body, yet every stage still carries and encodes it, along with named contract bindings (`requires name: p(...)`) that existed to pass that evidence.
-- Cost: readers maintain an evidence-interface path nothing reaches; deleting it shrinks typed trees, symbol tables and the review encoding.
-- Reported: 2026-12-04, Claude Code, while retiring the proposition surface for the sample probes.
-
 ### Two readers unfold a named formula: `proposition f(x) = ...` and `let f(x): Strict<0> = ...`
 - Category: 1. One idea, several implementations.
 - Where: `source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read/clauses/contracts/reading.rs` (`named_proposition`) and `.../src/read/clauses/mathematics.rs` (`mathematical_predicate_definition`); stage 04 `passes/specialization/propositions.rs` copies generic propositions separately from generic definitions.
