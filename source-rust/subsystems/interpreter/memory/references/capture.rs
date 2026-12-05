@@ -260,6 +260,44 @@ impl TerminalExecution<'_> {
                 .path
                 .push(StructuralPathSegment::FixedRange { start, end });
         }
+        let mut storage = storage;
+        if let Some(view) = storage.as_mut()
+            && view.stored_scalar.is_none()
+            && let StructuralTypeShape::PrimitiveScalar(scalar) =
+                self.structural_declaration(referent_type)?.shape
+            && let Some((StructuralPathSegment::FixedRange { start, end }, backing)) =
+                normalized_source.path.split_last()
+        {
+            // The scalar loan's byte codec starts at an array element. A runtime
+            // window supplies its start through byte_offset; a fixed range
+            // carries the start in its path and has zero additional offset.
+            let first = if view.window_end.is_some() {
+                0
+            } else {
+                let geometry = crate::storage::provider_storage::value_image::geometry::ImageGeometry::for_execution(self);
+                if !geometry
+                    .byte_window_recast(
+                        self.live_structural_type(source.place)?,
+                        backing,
+                        reference_type,
+                    )
+                    .is_some_and(|window| window.accepts(*start, *end))
+                    || !matches!(
+                        self.scalar_value(view.byte_offset)?,
+                        crate::boundary::values::TerminalScalarValue::Integer {
+                            value: semantic_vocabulary::IntegerValue::Unsigned(0),
+                            ..
+                        }
+                    )
+                {
+                    return Err(malformed());
+                }
+                *start
+            };
+            *normalized_source.path.last_mut().ok_or(malformed())? =
+                StructuralPathSegment::FixedIndex(first);
+            view.stored_scalar = Some(scalar);
+        }
         let source = &normalized_source;
         let mut byte_region = None;
         let mut region_referent = None;

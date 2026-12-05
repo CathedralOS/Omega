@@ -120,7 +120,7 @@ pub fn reference_byte_window_layouts(
     if !check_view_layouts(module, source, path, reference, None, Some(&mut layouts))?
         || layouts.is_empty()
     {
-        return Err("byte window cannot establish the record's physical storage geometry");
+        return Err("byte window cannot establish the requested size and alignment");
     }
     Ok(layouts)
 }

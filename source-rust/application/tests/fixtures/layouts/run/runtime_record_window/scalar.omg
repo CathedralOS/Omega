@@ -1,0 +1,49 @@
+use {omega}/language/core/layout.omg;
+
+data Bytes { buf: [u8; 48]; }
+data Map = |layout|::LayoutStorage<Bytes, MapLayout>;
+
+MapLayout satisfies |layout|::FixedLayout<Bytes> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 48, size_is_dynamic: false, align: 8 }
+    }
+}
+
+machine read(map: @Map, off: u32) -> u64
+    requires off <= 40 && off % 8 == 0 {
+    let word: @u64 = @map.buf[off..off + 8] as @u64;
+    $word
+}
+
+machine write(map: @mutable Map, off: u32, value: u64)
+    requires off <= 40 && off % 8 == 0 {
+    let word: @mutable u64 = @mutable map.buf[off..off + 8] as @mutable u64;
+    $word = value;
+}
+
+machine fixed(map: @Map) -> u64 {
+    let word: @u64 = @map.buf[16..24] as @u64;
+    $word
+}
+
+public machine main() crashes? Trap {
+    mutable map: Map;
+    map.buf[0] = 10;
+    map.buf[16] = 20;
+    map.buf[40] = 30;
+    map.buf[15] = 41;
+    map.buf[24] = 42;
+    let first: u64 = read(@map, 0);
+    let second: u64 = fixed(@map);
+    let last: u64 = read(@map, 40);
+    write(@mutable map, 16, 0x1200000000000034u64);
+    transition first == 10 && second == 20 && last == 30
+        && map.buf[16] == 0x34 && map.buf[23] == 0x12
+        && map.buf[15] == 41 && map.buf[24] == 42 {
+        true -> done(), false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

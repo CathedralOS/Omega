@@ -267,7 +267,12 @@ pub(crate) fn establish(
     if let Some(storage) = storage {
         root = root.projected(&[StructuralPathSegment::RepresentationView {
             structural_type: referent,
-            stored_scalar: storage.stored_scalar,
+            stored_scalar: storage.projection_scalar(
+                &types
+                    .get(referent)
+                    .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?
+                    .shape,
+            ),
         }]);
     }
     live.references.insert(

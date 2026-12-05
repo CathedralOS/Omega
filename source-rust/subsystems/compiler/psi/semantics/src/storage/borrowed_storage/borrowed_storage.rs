@@ -965,7 +965,7 @@ impl Projection {
         let (
             StructuralPathSegment::RepresentationView {
                 structural_type,
-                stored_scalar: None,
+                stored_scalar,
             },
             selection,
         ) = presented.split_first()?
@@ -981,10 +981,13 @@ impl Projection {
         });
         let byte_recast = matches!(last_window, Some(AddressStep::Window { referent: Some(ty), .. }) if ty == structural_type);
         let typed_window = if byte_recast {
-            matches!(source.shape, StructuralTypeShape::FixedArray { .. })
+            crate::representation_view_declaration(types.clone(), *structural_type, *stored_scalar)
+                .is_some()
+                && matches!(source.shape, StructuralTypeShape::FixedArray { .. })
                 && crate::representation_byte_extent(types.clone(), source.id).is_some()
         } else {
-            matches!(crate::structural_shape(types.clone(), *structural_type)?, StructuralTypeShape::FixedArray { element, length: ArrayExtent::Literal(length) }
+            stored_scalar.is_none()
+                && matches!(crate::structural_shape(types.clone(), *structural_type)?, StructuralTypeShape::FixedArray { element, length: ArrayExtent::Literal(length) }
                 if source.shape.fixed_range_element(0, *length) == Some(*element))
         };
         if !typed_window

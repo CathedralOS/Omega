@@ -761,6 +761,50 @@ fn runtime_record_borrows_require_the_selected_bytes_and_their_alignment() {
 }
 
 #[test]
+fn scalar_references_read_and_write_the_selected_bytes() {
+    let source = include_str!("../../fixtures/layouts/run/runtime_record_window/scalar.omg");
+    observations::assert_silent_return(
+        || stage_record_window("scalar-byte-windows", source),
+        &["build.omg"],
+    );
+    for (label, program, refusal) in [
+        (
+            "short",
+            source.replacen("off + 8]", "off + 7]", 1),
+            "cannot prove operation safety",
+        ),
+        (
+            "alignment",
+            source.replacen(" && off % 8 == 0", "", 1),
+            "cannot prove operation safety",
+        ),
+        (
+            "bounds",
+            source.replacen("off <= 40", "off <= 48", 1),
+            "cannot prove operation safety",
+        ),
+        (
+            "write-through-lender",
+            source.replace("    $word = value;", "    map.buf[off] = 9;\n    $word = value;"),
+            "conflicting reference remains live",
+        ),
+        (
+            "invalid-boolean",
+            source.replace("let word: @u64 = @map.buf[16..24] as @u64;\n    $word",
+                "let word: @bool = @map.buf[16..17] as @bool;\n    transition $word { true -> yes(), false -> no() }\n    machine yes() -> u64 { 1 }\n    machine no() -> u64 { 0 }"),
+            "validity",
+        ),
+    ] {
+        let scratch = stage_record_window(label, &program);
+        let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+        assert!(
+            !output.status.success() && report.contains(refusal),
+            "{label}: {report}"
+        );
+    }
+}
+
+#[test]
 fn record_window_writes_restore_the_enclosing_maps_invariants() {
     let direct = include_str!("../../fixtures/layouts/run/runtime_record_window/mutable.omg");
     let delegated = direct
