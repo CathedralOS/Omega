@@ -1,7 +1,6 @@
 {
   "role": "intended-invalid",
-  "entry": "main.omg",
   "rejection_contains": [
-    "has an uncovered Trap crash route"
+    "call from `read_value` to `maybe_ordered` has an uncovered Trap crash route"
   ]
 }
