@@ -309,8 +309,7 @@ pub(super) fn carried<'a>(
                     });
                     let mut instances = bindings[start..end].iter().filter_map(|binding| {
                         binding.instance(
-                            record.parameter,
-                            &record.application,
+                            record,
                             selected.declaring_trait,
                             selected.requirement,
                             &selected.value_arguments,

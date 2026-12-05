@@ -380,6 +380,8 @@ pub struct SelectedSourceOperand {
 pub struct SelectedStaticRecordOperand {
     pub parameter: SymbolHandle,
     pub application: String,
+    /// The checked signature when the call applies the method's own arguments.
+    pub method_application: Option<SymbolHandle>,
 }
 
 /// The source of a retained predicate, ordered by its module declaration identity.

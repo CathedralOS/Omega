@@ -380,6 +380,72 @@ machine call(x: u8) -> u8 {{ use_keep::<Local>(x) }}"
 }
 
 #[test]
+fn two_calls_with_the_same_const_argument_keep_their_own_method_contracts() {
+    let source = r#"
+trait Keep {
+    machine keep<T, const N: u8>(value: T, n: u8) -> T requires n == N;
+}
+Local satisfies Keep {
+    machine keep<T, const N: u8>(value: T, n: u8) -> T requires n == N { value }
+}
+machine use_keep<const E: Keep>(x: u8) -> u8 {
+    let yes: bool = E::keep::<bool, 4u8>(true, 4u8);
+    let kept: u8 = E::keep::<u8, 4u8>(x, 4u8);
+    transition yes { true -> kept, false -> 0u8 }
+}
+machine call(x: u8) -> u8 { use_keep::<Local>(x) }
+"#;
+    let program = Program::of(source);
+    program.judged(|_| {}).accepted();
+    let generic = program
+        .lowered
+        .forms
+        .iter()
+        .find(|form| form.name == "use_keep")
+        .unwrap();
+    let [form] = generic.forms.as_ref().unwrap().as_slice() else {
+        panic!("expected one generic body");
+    };
+    let mut headers = Vec::new();
+    for selected in &program.elaboration().selections {
+        let Some(record) = selected
+            .source_operand
+            .as_ref()
+            .and_then(|operand| operand.static_record.as_ref())
+        else {
+            continue;
+        };
+        let mut matches = form
+            .static_schemas
+            .iter()
+            .flat_map(|schema| &schema.bindings)
+            .filter_map(|binding| {
+                binding.instance(
+                    record,
+                    selected.declaring_trait,
+                    selected.requirement,
+                    &selected.value_arguments,
+                )
+            });
+        let header = matches
+            .next()
+            .expect("the selection must find its generic requirement");
+        assert!(matches.next().is_none());
+        headers.push(header);
+    }
+    assert_eq!(headers.len(), 2);
+    assert_ne!(headers[0], headers[1]);
+    let rejected = verdict(&source.replace("(x, 4u8)", "(x, 0u8)")).rejected();
+    assert!(
+        rejected
+            .unproved
+            .iter()
+            .any(|kind| kind.starts_with("CallRequirement")),
+        "{rejected:?}"
+    );
+}
+
+#[test]
 fn a_selection_row_of_a_generic_member_checks_and_enters_its_instance() {
     let source = |requires: &str| {
         format!(

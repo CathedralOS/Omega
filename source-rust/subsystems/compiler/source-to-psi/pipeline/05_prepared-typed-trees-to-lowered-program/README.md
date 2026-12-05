@@ -702,6 +702,13 @@ size. The template's clauses are read, and their operators captured, only by
 its own form; a program's source capture leaves them to it. See
 [generics](../../../../../../wiki/spec/language/generics.md#publication-and-assumptions).
 
+Calls through a static implementation parameter use its declared trait
+application. Forwarding that parameter keeps the same requirement header.
+When the call supplies the method's own arguments, such as
+`E::keep::<u8, 4>(value, n)`, the call uses the checked header for those
+arguments. Lowering records that header on the selected implementation call
+so the checker can match its proof to the same method application.
+
 ### What one compilation elaborates
 
 Every machine the check covers is lowered, not only those the entry calls. A
