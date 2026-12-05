@@ -416,15 +416,22 @@ impl Program<'_> {
         {
             return Err("calling ABI storage lost its retained source type".into());
         }
-        // The ABI key keeps the full qualified type; strip only outer
-        // qualifications here while keeping nested field constraints intact.
-        let reference = self
+        // Read the full qualified value type first so an observation-backed
+        // `AccessPolicy` domain on `LayoutStorage` resolves to its `AccessView`
+        // carrier, then drop outer domain qualifications to match the boundary
+        // parameter's structural carrier.
+        let carrier_ref = self
             .storage_carrier(entry, reference)
             .map_err(|error| error.detail)?;
-        let value = self
-            .value_type(entry, reference)
-            .map_err(|error| error.detail)?;
-        self.storage_type(entry, reference, value)
+        let value = match self.value_type(entry, reference) {
+            Ok(value) => value
+                .qualified(crate::body::Qualification::NONE)
+                .unwrap_or(value),
+            Err(_) => self
+                .value_type(entry, carrier_ref)
+                .map_err(|error| error.detail)?,
+        };
+        self.storage_type(entry, carrier_ref, value)
             .map_err(|error| error.detail)
     }
 

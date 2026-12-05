@@ -78,7 +78,10 @@ impl<'t> Program<'t> {
                         ),
                     ));
                 }
-                let service = self.service(id, scope)?;
+                // Build::service and Build::provider_ready only designate a
+                // Product service as Build metadata; defer lowering its
+                // target-dependent Calling ABI headers to Product compilation.
+                let service = self.designated_service(id, scope)?;
                 self.awaits(service);
                 Some(service)
             }

@@ -72,8 +72,9 @@ const UEFI_X86_64_CLOSURE: &[(&str, &[u8])] = &[
     embedded_contract_file!("targets/windows_x86_64/calling.omg"),
     embedded_contract_file!("targets/uefi_x86_64/calling.omg"),
     embedded_contract_file!("targets/uefi_x86_64/tables.omg"),
+    embedded_contract_file!("targets/uefi_x86_64/session.omg"),
+    embedded_contract_file!("targets/uefi_x86_64/table_views.omg"),
     embedded_contract_file!("uefi_x86_64_handoff.omg"),
-    embedded_contract_file!("targets/uefi_x86_64/handoff.omg"),
     embedded_contract_file!("uefi_x86_64_entry.omg"),
 ];
 

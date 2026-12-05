@@ -34,6 +34,64 @@ pub(super) struct VictimUses<'source> {
     pub retained_uses: BTreeSet<(SelectedInstructionId, u16)>,
 }
 
+/// Returns whether `register` belongs to the pre-normalization return-transport
+/// sequence of a `NormalizedForeignCall`. Spilling such a register inserts spill
+/// stores or reloads inside the `NormalizedForeignCall -> [CopyI64*] ->
+/// [RestoreFloatingControl] -> [CopyI64*] -> normalization` window that Stage 09
+/// `return_transport::resolve` requires verbatim. The normalized result defined
+/// at `normalization_position` lies outside that window and remains spillable.
+pub(crate) fn is_foreign_call_return_transport(
+    function: &SelectedFunction,
+    register: &VirtualRegister,
+) -> bool {
+    if function.normalized_foreign_calls.is_empty() {
+        return false;
+    }
+    match register.origin {
+        VirtualRegisterOrigin::AbiTransport { place, .. } => {
+            function.normalized_foreign_calls.iter().any(|call| {
+                call.call
+                    .result
+                    .structural_home()
+                    .is_some_and(|home| home.place() == place)
+            })
+        }
+        VirtualRegisterOrigin::InstructionResult {
+            instruction,
+            source_value,
+        }
+        | VirtualRegisterOrigin::ScalarAbiAddress {
+            instruction,
+            source_value,
+        } => function.normalized_foreign_calls.iter().any(|call| {
+            let Some(home) = call.call.result.scalar_home() else {
+                return false;
+            };
+            if home.source_value != source_value {
+                return false;
+            }
+            if instruction == call.instruction {
+                return true;
+            }
+            let Some(block_index) = function.blocks.instruction_block(call.instruction) else {
+                return true;
+            };
+            let block = &function.blocks[block_index];
+            let Some(transport) =
+                selected_instructions::calls::normalized_foreign::return_transport::resolve(
+                    function, block, call,
+                )
+            else {
+                return true;
+            };
+            block.instructions[transport.call_position..transport.normalization_position]
+                .iter()
+                .any(|inst| inst.id == instruction)
+        }),
+        _ => false,
+    }
+}
+
 pub(super) fn collect_victim_uses<'source>(
     function: &'source SelectedFunction,
     register: VirtualRegisterId,
@@ -42,6 +100,9 @@ pub(super) fn collect_victim_uses<'source>(
     let victim = function
         .virtual_register(register)
         .ok_or(RuntimeSpillError::UnsupportedValue)?;
+    if is_foreign_call_return_transport(function, victim) {
+        return Err(RuntimeSpillError::UnsupportedValue);
+    }
     let entry_boundary = function.is_entry_register(victim);
     let (lineage, definition, block_index) = match victim.origin {
         VirtualRegisterOrigin::InstructionResult {
@@ -139,16 +200,6 @@ pub(super) fn collect_victim_uses<'source>(
             place,
             byte_offset,
         } => {
-            if matches!(victim.origin, VirtualRegisterOrigin::AbiTransport { .. })
-                && function.normalized_foreign_calls.iter().any(|call| {
-                    call.call
-                        .result
-                        .structural_home()
-                        .is_some_and(|home| home.place() == place)
-                })
-            {
-                return Err(RuntimeSpillError::UnsupportedValue);
-            }
             let block_index = slot::instruction_block(function, instruction)
                 .ok_or(RuntimeSpillError::UnsupportedValue)?;
             (

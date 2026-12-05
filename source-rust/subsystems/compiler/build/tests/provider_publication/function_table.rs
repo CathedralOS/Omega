@@ -160,8 +160,9 @@ public boundary trait TextOutput {
     assert_eq!(reopened.to_bytes(), console_psi.to_bytes());
     assert_eq!(reopened.view().identity(), console_psi.view().identity());
 
-    // 2. Exercise all four `UefiBootServices` slots (dispatch-only `this`) in the
-    //    bundled `system` library on `uefi_x86_64`.
+    // 2. Exercise the `UefiBootServices` slots plus the package-private
+    //    `UefiExitBootServicesLeaf` and `UefiRuntimeServicesLeaf` slots
+    //    (dispatch-only `this`) in the bundled `system` library on `uefi_x86_64`.
     let system_root =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../source/library/system");
     let system_build = system_root.join("build.omg");
@@ -171,6 +172,8 @@ public boundary trait TextOutput {
         "targets/windows_x86_64/calling.omg",
         "targets/uefi_x86_64/calling.omg",
         "targets/uefi_x86_64/tables.omg",
+        "targets/uefi_x86_64/session.omg",
+        "targets/uefi_x86_64/table_views.omg",
         "targets/uefi_x86_64/handoff.omg",
         "uefi_x86_64_handoff.omg",
     ];
@@ -191,6 +194,7 @@ public boundary trait TextOutput {
         &boot_build,
         r#"use {omega}/language/core/external_binding.omg as native;
 use {omega}/language/core/reflect/reflect.omg as reflect;
+use targets/uefi_x86_64/handoff.omg as uefi_handoff_session;
 use targets/uefi_x86_64/tables.omg as uefi_tables;
 use uefi_x86_64_handoff.omg as uefi_handoff;
 
@@ -212,10 +216,15 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     };
     Build::bind_native::<|uefi_handoff|::UefiBootServices::get_memory_map>(builder, uefi_x86_64, get_memory_map);
     let exit_boot_services: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
-        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::exit_boot_services::this),
+        table: |reflect|::parameter(|uefi_handoff_session|::UefiExitBootServicesLeaf::exit_boot_services::this),
         field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::exit_boot_services),
     };
-    Build::bind_native::<|uefi_handoff|::UefiBootServices::exit_boot_services>(builder, uefi_x86_64, exit_boot_services);
+    Build::bind_native::<|uefi_handoff_session|::UefiExitBootServicesLeaf::exit_boot_services>(builder, uefi_x86_64, exit_boot_services);
+    let set_virtual_address_map: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|uefi_handoff_session|::UefiRuntimeServicesLeaf::set_virtual_address_map::this),
+        field: |reflect|::field(|uefi_tables|::EfiRuntimeServicesFields::set_virtual_address_map),
+    };
+    Build::bind_native::<|uefi_handoff_session|::UefiRuntimeServicesLeaf::set_virtual_address_map>(builder, uefi_x86_64, set_virtual_address_map);
 }
 "#,
     )
@@ -228,28 +237,32 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     let stage = product.product_stage(&[target]).unwrap();
     let boot_policy = stage.review_policy(target).unwrap().policy;
 
-    // Verify all four slots: dispatch-only `this` (formal 0), exact `EfiBootServicesFields`
+    // Verify all five slots: dispatch-only `this` (formal 0), exact table
     // member position, and exact native argument counts (excluding dispatch-only `this`).
     let expected_slots = [
-        ("allocate_pages", 3u64, 4usize),
-        ("free_pages", 4u64, 2usize),
-        ("get_memory_map", 5u64, 5usize),
-        ("exit_boot_services", 27u64, 2usize),
+        ("UefiBootServices::allocate_pages", 3u64, 4usize),
+        ("UefiBootServices::free_pages", 4u64, 2usize),
+        ("UefiBootServices::get_memory_map", 5u64, 5usize),
+        (
+            "UefiExitBootServicesLeaf::exit_boot_services",
+            27u64,
+            2usize,
+        ),
+        (
+            "UefiRuntimeServicesLeaf::set_virtual_address_map",
+            5u64,
+            4usize,
+        ),
     ];
     assert_eq!(boot_policy.native_bindings.len(), expected_slots.len());
     for (slot_name, expected_field_position, expected_native_params) in expected_slots {
         let row = boot_policy
             .native_bindings
             .iter()
-            .find(|row| {
-                row.method
-                    .requirement
-                    .path
-                    .ends_with(&format!("UefiBootServices::{slot_name}"))
-            })
-            .unwrap_or_else(|| panic!("missing UefiBootServices::{slot_name} binding"));
+            .find(|row| row.method.requirement.path.ends_with(slot_name))
+            .unwrap_or_else(|| panic!("missing {slot_name} binding"));
         let PackagePolicyProviderBinding::FunctionField { selector, .. } = &row.binding else {
-            panic!("expected FunctionField binding for UefiBootServices::{slot_name}");
+            panic!("expected FunctionField binding for {slot_name}");
         };
         assert_eq!(selector.table.declaration_position, 0, "{slot_name}");
         assert_eq!(
@@ -257,7 +270,7 @@ machine build<'selection>(builder: @mutable BuildPlan) {
             "{slot_name}"
         );
         let [calling] = row.method.calling.as_slice() else {
-            panic!("expected one calling application for UefiBootServices::{slot_name}");
+            panic!("expected one calling application for {slot_name}");
         };
         assert_eq!(calling.dispatch_only_formal, Some(0), "{slot_name}");
         assert_eq!(
