@@ -346,6 +346,40 @@ fn a_whole_borrowed_record_replacement_changes_the_callers_root() {
 }
 
 #[test]
+fn a_scalar_store_requires_dereferencing_the_reference_field() {
+    let source = r#"
+data Holder<'owner> { slot: @'owner mutable i64; }
+machine build_entry() {
+    mutable backing: i64 = 17;
+    mutable holder: Holder = Holder { slot: @mutable backing };
+    let value: i64 = 41;
+    $holder.slot = value;
+}"#;
+    let judge = crate::tests::build_purpose::judge_build;
+    assert!(matches!(judge(source), Ok(RouteVerdict::Accepted(_))));
+    for scalar in ["41", "41i64", "value"] {
+        let assignment = format!("holder.slot = {scalar};");
+        let invalid = source.replace("$holder.slot = value;", &assignment);
+        let verdict = judge(&invalid);
+        let Ok(RouteVerdict::Rejected { violations, .. }) = verdict else {
+            panic!("a scalar cannot replace a reference: {verdict:?}");
+        };
+        let violation = violations
+            .iter()
+            .find(|row| row.statement.contains("requires a reference"))
+            .unwrap_or_else(|| panic!("missing reference type error for {scalar}: {violations:?}"));
+        let start = invalid.find(&assignment).unwrap() + "holder.slot = ".len();
+        assert_eq!(
+            violation.site,
+            Some(source_text::SourceSpan::new(
+                source_text::SourceId(1),
+                source_text::Span::new(start, start + scalar.len())
+            ))
+        );
+    }
+}
+
+#[test]
 fn a_bare_reference_parameter_cannot_replace_its_referent() {
     let source =
         borrowed_replacement_source().replace("$owner = replacement;", "owner = replacement;");
