@@ -144,3 +144,120 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
     function.memory_accesses.clear();
     assert!(declined(&function, 100) < alias_cost);
 }
+
+#[test]
+fn forwarding_into_address_uses_strictly_decreases_the_scheduler_measure() {
+    let env = baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+    let keys = env.selected_keys();
+    for (width, load, constraint) in [
+        (
+            8,
+            SelectedInstructionKind::Load64 { byte_offset: 8 },
+            keys.load64,
+        ),
+        (
+            4,
+            SelectedInstructionKind::Load32 { byte_offset: 8 },
+            keys.load32,
+        ),
+        (
+            2,
+            SelectedInstructionKind::Load16 { byte_offset: 8 },
+            keys.load16,
+        ),
+        (
+            1,
+            SelectedInstructionKind::Load8 { byte_offset: 8 },
+            keys.load8,
+        ),
+    ] {
+        let mut function = caller_and_callee(&env).caller;
+        let base = VirtualRegisterId(0);
+        let stored = VirtualRegisterId(1);
+        let loaded = VirtualRegisterId(2);
+        let mut register = function.virtual_register(stored).unwrap().clone();
+        register.id = loaded;
+        register.origin = VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(2),
+            source_value: ValueId::new(3).unwrap(),
+        };
+        function.virtual_registers.push(register);
+        function.virtual_registers[1].origin = VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(0),
+            source_value: ValueId::new(2).unwrap(),
+        };
+        let store = |id, address| {
+            instruction(
+                SelectedInstructionId(id),
+                SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: width,
+                },
+                env.constraint(keys.store.unwrap()).unwrap(),
+                &[address, stored],
+            )
+        };
+        function.blocks[0].instructions = vec![
+            instruction(
+                SelectedInstructionId(0),
+                SelectedInstructionKind::CopyI64,
+                env.constraint(keys.copy_i64).unwrap(),
+                &[base, stored],
+            ),
+            store(1, base),
+            instruction(
+                SelectedInstructionId(2),
+                load,
+                env.constraint(constraint.unwrap()).unwrap(),
+                &[base, loaded],
+            ),
+            store(3, loaded),
+            store(4, loaded),
+        ];
+        function.calls.clear();
+        function.memory_accesses = [1, 2, 3, 4]
+            .map(|id| SelectedMemoryAccess {
+                instruction: SelectedInstructionId(id),
+                role: if id == 2 {
+                    SelectedMemoryAccessRole::ReadPlace
+                } else {
+                    SelectedMemoryAccessRole::WritePlace
+                },
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(10).unwrap()),
+                place: PlaceId::new(1).unwrap(),
+                byte_offset: 8,
+                byte_count: width.into(),
+            })
+            .to_vec();
+        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+        plan.target = env.target();
+        plan.entry = function.machine;
+        let registers = function.virtual_registers.len();
+        plan.functions = vec![function].into();
+        let program = SelectedProgram {
+            work_schedule: plan.work_schedule,
+            plan: Arc::new(plan),
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([1; 32]),
+        };
+        let CandidateAttempt::Applied { transformation, .. } = stored_load_forwarding_candidate(
+            SelectedProgramRef::new(&program),
+            CandidateSite {
+                function_index: 0,
+                block_index: 0,
+                position: CandidatePosition::Body(2),
+            },
+            &PreAllocationAdmissionContext::new(
+                &env,
+                OptimizationWorkBudget::new(1, 1, 64_000_000, 1, 1).unwrap(),
+            ),
+        )
+        .unwrap() else {
+            panic!("expected a proved store-to-load rewrite")
+        };
+        let before = measure(program.selected_plan(), registers).unwrap();
+        let after = measure(transformation.transformed(), registers).unwrap();
+        // Only the removed read changes the ranking. Both stores still use the
+        // same definition. A narrow load keeps its extension after forwarding.
+        assert_eq!(after + 1, before, "load width {width}");
+    }
+}

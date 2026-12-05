@@ -404,16 +404,22 @@ pub(crate) fn is_copy_i64(kind: SelectedInstructionKind) -> bool {
     kind == SelectedInstructionKind::CopyI64
 }
 
-pub(crate) fn is_load_candidate(kind: SelectedInstructionKind) -> bool {
+fn is_narrow_load(kind: SelectedInstructionKind) -> bool {
     matches!(
         kind,
-        SelectedInstructionKind::Load64 { .. }
-            | selected_instructions::load_width_triple_pattern!(..)
+        selected_instructions::load_width_triple_pattern!(..)
             | SelectedInstructionKind::Load8Indexed
             | SelectedInstructionKind::Load16Indexed
             | SelectedInstructionKind::Load32Indexed
-            | SelectedInstructionKind::Load64Indexed
     )
+}
+
+pub(crate) fn is_load_candidate(kind: SelectedInstructionKind) -> bool {
+    is_narrow_load(kind)
+        || matches!(
+            kind,
+            SelectedInstructionKind::Load64 { .. } | SelectedInstructionKind::Load64Indexed
+        )
 }
 
 pub(crate) fn is_extension_candidate(kind: SelectedInstructionKind) -> bool {
@@ -484,73 +490,74 @@ fn published_flag_units(instruction: &SelectedInstruction) -> usize {
         .len()
 }
 
-fn operand_chain_length(
+// Folding an address or bypassing a copied call operand redirects the use to an
+// earlier definition. A live-in ranks below every definition in the block.
+// Rewriting a producer in place preserves the rank of its downstream uses.
+fn operand_definition_rank(
     instructions: &[SelectedInstruction],
     consumer_index: usize,
     operand_index: usize,
 ) -> usize {
-    let mut register = match instructions[consumer_index].operands.get(operand_index) {
-        Some(operand) if operand.access == RegisterOperandAccess::Use => operand.virtual_register,
-        _ => return 0,
+    let Some(operand) = instructions[consumer_index].operands.get(operand_index) else {
+        return 0;
     };
-    let mut position = consumer_index;
-    let mut links = 0usize;
-    while let Some(definition) = instructions[..position].iter().rposition(|instruction| {
-        instruction.operands.iter().any(|operand| {
-            operand.access != RegisterOperandAccess::Use && operand.virtual_register == register
-        })
-    }) {
-        links += 1;
-        match instructions[definition].operands.first() {
-            Some(next) if next.access == RegisterOperandAccess::Use => {
-                register = next.virtual_register;
-                position = definition;
-            }
-            _ => break,
-        }
+    if operand.access != RegisterOperandAccess::Use {
+        return 0;
     }
-    links
+    last_definition_before(instructions, consumer_index, operand.virtual_register)
+        .map_or(0, |position| position + 1)
 }
 
 pub(crate) fn is_call_consumer(kind: SelectedInstructionKind) -> bool {
     matches!(kind, selected_instructions::selected_call_pattern!(..))
 }
 
-fn measure(plan: &SelectedInstructionPlan, virtual_registers: usize) -> usize {
-    let mut total = virtual_registers
-        + plan
-            .functions
-            .iter()
-            .map(|function| function.memory_accesses.len())
-            .sum::<usize>();
+fn measure(
+    plan: &SelectedInstructionPlan,
+    virtual_registers: usize,
+) -> Result<usize, OptimizedPreAllocationCustodyError> {
+    let mut total = virtual_registers;
+    let mut add = |units| {
+        total = total
+            .checked_add(units)
+            .ok_or(OptimizedPreAllocationCustodyError::WorkOverflow)?;
+        Ok::<_, OptimizedPreAllocationCustodyError>(())
+    };
     for function in &plan.functions {
+        add(function.memory_accesses.len())?;
         for block in &function.blocks {
             for (index, instruction) in block.instructions.iter().enumerate() {
-                if is_extension_candidate(instruction.kind) {
-                    total += 1;
+                // A narrow load already extends its result. Forwarding makes that
+                // extension explicit while removing one memory access.
+                if is_narrow_load(instruction.kind) || is_extension_candidate(instruction.kind) {
+                    add(1)?;
                 }
                 if is_fold_consumer(instruction.kind) {
-                    total += operand_chain_length(&block.instructions, index, 0);
+                    add(operand_definition_rank(&block.instructions, index, 0))?;
                 }
                 if is_call_consumer(instruction.kind) {
                     for operand_index in 0..instruction.operands.len() {
-                        total += operand_chain_length(&block.instructions, index, operand_index);
+                        add(operand_definition_rank(
+                            &block.instructions,
+                            index,
+                            operand_index,
+                        ))?;
                     }
                 }
                 if is_boolean_reader(instruction.kind) {
-                    total += instruction.implicit_uses.len();
+                    add(instruction.implicit_uses.len())?;
                 }
                 if is_compare_publisher(instruction.kind) {
-                    total += 1;
+                    add(1)?;
                 }
             }
             let terminator = terminator_instruction(&block.terminator);
             if is_branch_reader(terminator.kind) {
-                total += terminator.implicit_uses.len();
+                add(terminator.implicit_uses.len())?;
             }
         }
     }
-    total
+    Ok(total)
 }
 
 fn candidate_context<'a>(
@@ -1115,7 +1122,7 @@ fn run_passes(
                 let current_measure = measure(
                     step.transformation.transformed(),
                     step.legality.receipt().virtual_register_count(),
-                );
+                )?;
                 if current_measure >= previous_measure {
                     return Err(
                         OptimizedPreAllocationCustodyError::PreAllocationMeasureMismatch {
@@ -1180,7 +1187,7 @@ pub(crate) fn execute_pre_allocation_optimizations(
     let iteration_bound = measure(
         source.selected().selected_plan(),
         source.legality().receipt().virtual_register_count(),
-    );
+    )?;
     let (steps, attempt, usage) = run_passes(&source, policy, iteration_bound)?;
     let custody = pre_allocation_custody_receipt(
         upstream,
@@ -1230,7 +1237,7 @@ pub(crate) fn validate_pre_allocation_optimization_custody(
     let iteration_bound = measure(
         run.source.selected().selected_plan(),
         run.source.legality().receipt().virtual_register_count(),
-    );
+    )?;
     let (replayed, terminal, usage) = run_passes(&run.source, policy, iteration_bound)?;
     if replayed != run.steps {
         return Err(OptimizedPreAllocationCustodyError::StepMismatch { step: 0 });
