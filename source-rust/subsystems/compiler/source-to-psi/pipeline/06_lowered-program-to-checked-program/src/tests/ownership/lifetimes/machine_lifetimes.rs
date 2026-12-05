@@ -352,15 +352,11 @@ machine same(view: @[u8]) -> @[u8] { view }
         ),
         "accepted"
     );
-    assert_eq!(
-        verdict(
-            r#"
+    assert_ambiguous_pick_result(
+        r#"
 machine build_entry(name: @[u8], second: @[u8]) { let kept: @[u8] = pick(name, second); }
 machine pick(view: @[u8], other: @[u8]) -> @[u8] { other }
-"#
-        ),
-        "the elided result lifetime is ambiguous because the inputs carry distinct lifetimes. Name the source lifetime in the input and the result while reading \
-         the signature of `pick`"
+"#,
     );
     // Two regions among the views passed matter to nothing else.
     assert_eq!(
@@ -801,16 +797,23 @@ fn an_ambiguous_elided_result_is_refused_without_a_caller() {
             "machine build_entry() {{ }}\n\
              machine pick(view: @[u8], other: @[u8]) -> @[u8] {{ {returned} }}\n"
         );
-        let refusal = match judge_build(&source) {
-            Err(crate::CompilationRefusal::Elaboration(refusal))
-            | Ok(RouteVerdict::FallBack(refusal)) => refusal,
-            other => panic!("expected an ambiguous signature for {returned}: {other:?}"),
-        };
-        assert_eq!(refusal.reason, RefusalReason::Violation);
-        assert_eq!(
-            refusal.detail,
-            "the elided result lifetime is ambiguous because the inputs carry distinct lifetimes. \
-             Name the source lifetime in the input and the result while reading the signature of `pick`"
-        );
+        assert_ambiguous_pick_result(&source);
     }
+}
+
+fn assert_ambiguous_pick_result(source: &str) {
+    let verdict = judge_build(source).unwrap();
+    let RouteVerdict::Rejected { violations, .. } = verdict else {
+        panic!("expected a lifetime violation: {verdict:?}");
+    };
+    let [violation] = violations.as_slice() else {
+        panic!("expected one lifetime violation: {violations:?}");
+    };
+    let span = violation.site.expect("the ambiguous declaration").span;
+    assert_eq!(&source[span.start..span.end], "pick");
+    assert_eq!(
+        violation.statement,
+        "the elided result lifetime is ambiguous because the inputs carry distinct lifetimes. \
+         Name the source lifetime in the input and the result while reading the signature of `pick`"
+    );
 }
