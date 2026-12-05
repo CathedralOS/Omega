@@ -944,10 +944,10 @@ fn check_prepared_machine(
         use places::WindowOrigin;
         let origin = if omission_transfers.starts(tables, operation) {
             WindowOrigin::MutableLiteral
-        } else if storage.zero_establishment(operation)?
-            || storage.deferred_recast_establishment(operation)?
-        {
+        } else if storage.zero_establishment(operation)? {
             WindowOrigin::RawStorage
+        } else if storage.deferred_recast_establishment(operation)? {
+            WindowOrigin::DeferredRecast
         } else {
             WindowOrigin::Mutation
         };
@@ -1065,17 +1065,23 @@ fn check_prepared_machine(
         let verdict = match proved {
             // Observing zeroed gated storage before its requires hold is an unestablished use.
             Err(unproved)
-                if window.origin == places::WindowOrigin::RawStorage
-                    && matches!(unproved.reason, RefusalReason::Unproved(_)) =>
+                if matches!(
+                    window.origin,
+                    places::WindowOrigin::RawStorage | places::WindowOrigin::DeferredRecast
+                ) && matches!(unproved.reason, RefusalReason::Unproved(_)) =>
             {
                 let unestablished = Refusal {
                     reason: RefusalReason::Unestablished,
                     site: terminal_check_tables::RefusalSite::Machine(id, consumption.at),
                     source_span: None,
-                    detail: format!(
-                        "zeroed storage of a gated type is used before its requires holds: {}",
-                        unproved.detail
-                    ),
+                    detail: if window.origin == places::WindowOrigin::DeferredRecast {
+                        format!("unestablished recast target: {}", unproved.detail)
+                    } else {
+                        format!(
+                            "zeroed storage of a gated type is used before its requires holds: {}",
+                            unproved.detail
+                        )
+                    },
                     obligation: None,
                 };
                 match uses.iter_mut().find(|used| used.at == consumption.at) {
