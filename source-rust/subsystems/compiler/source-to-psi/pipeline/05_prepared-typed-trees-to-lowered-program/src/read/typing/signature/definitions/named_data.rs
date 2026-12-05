@@ -1,4 +1,4 @@
-//! An application of a plain inductive type in a mathematical definition.
+//! Applications of record and inductive types in mathematical definitions.
 //! Open type arguments remain terms in the definition's own telescope.
 
 use super::named_definitions::{NamedBinder, NamedBinding};
@@ -8,6 +8,7 @@ use crate::source_state::expression::{
     BinaryOperator, CompletedValueCapture, ExpressionHandle, ExpressionNode, MatchFieldAction,
     MatchPattern, TableDestructurePattern, TableMatchExpression, TableStructLiteral,
 };
+use crate::source_state::types::TypeReferenceHandle;
 
 pub(super) struct AppliedSum {
     pub(super) shape: usize,
@@ -22,9 +23,9 @@ impl Converter<'_, '_> {
         &mut self,
         id: MachineId,
         scope: &[NamedBinder],
-        level_arity: u32,
+        levels: &[SymbolHandle],
         symbol: SymbolHandle,
-        arguments: &[TermHandle],
+        references: &[TypeReferenceHandle],
     ) -> Checked<TermHandle> {
         let typed = self.program.typed;
         let data = typed
@@ -35,8 +36,7 @@ impl Converter<'_, '_> {
                     "mathematical type application needs its data declaration",
                 )
             })?;
-        // A constrained case or an indexed family has additional obligations
-        // when constructed. Only the plain sum's introduction rule applies here.
+        // Constrained constructors and indexed families have additional obligations.
         let parameters = typed.data_type_parameters(data);
         if data.supply_mode != language_core::DataSupplyMode::CheckedShape
             || data.predicate_subject_type.is_valid()
@@ -48,10 +48,31 @@ impl Converter<'_, '_> {
             || !data.conformance_bounds.is_empty()
             || !data.lifetime_parameters.is_empty()
             || !data.package_parameters.is_empty()
-            || data.properties != DataProperties::default()
-            || parameters.len() != arguments.len()
+            || parameters.len() != references.len()
+            || parameters.len() != data.type_parameters.len()
+            || parameters
+                .iter()
+                .any(|param| param.kind != TypeParameterKind::Type)
+        {
+            return Err(unserved(
+                id,
+                "mathematical type application needs the full unconstrained sum or record",
+            ));
+        }
+        let mut arguments = Vec::with_capacity(references.len());
+        for (parameter, &reference) in parameters.iter().zip(references) {
+            self.named_argument_bounds(id, parameter, reference)?;
+            arguments.push(self.named_reference(id, scope, levels, reference)?);
+        }
+        let members = typed.data_members(data);
+        if !members.is_empty() && members.iter().all(|m| matches!(m, DataMember::Field(_))) {
+            let entry = self.named_record(id, data)?;
+            let former = self.constant(entry);
+            return Ok(self.signature.arena.apply_arguments(former, &arguments));
+        }
+        if data.properties != DataProperties::default()
             || !parameters.iter().all(|param|
-                matches!(param.kind, TypeParameterKind::Type) && param.bounds == DataProperties::default())
+                param.bounds == DataProperties::default())
             || !typed.data_members(data).iter().all(|member|
                 matches!(member, DataMember::Variant(case) if case.requires_facts.is_empty()))
         {
@@ -80,6 +101,7 @@ impl Converter<'_, '_> {
             .collect::<Checked<Vec<_>>>()?;
         let (first, _) = self.generic_block(id, symbol, parameters, cases)?;
         let domains = scope.iter().map(|binder| binder.ty).collect::<Vec<_>>();
+        let level_arity = index(id, levels.len())?;
         let levels = arguments
             .iter()
             .map(|&ty| self.domain_level(id, level_arity, &domains, ty))
@@ -88,7 +110,68 @@ impl Converter<'_, '_> {
             declaration: first,
             levels,
         });
-        Ok(self.signature.arena.apply_arguments(former, arguments))
+        Ok(self.signature.arena.apply_arguments(former, &arguments))
+    }
+
+    /// Keep the record's nominal head for field selection. Its definition
+    /// reduces to the same tuple as a concrete record at those arguments.
+    fn named_record(
+        &mut self,
+        id: MachineId,
+        data: &crate::source_state::data::DataDefinition,
+    ) -> Checked<u32> {
+        if let Some((_, entry)) = self
+            .named_records
+            .iter()
+            .find(|(symbol, _)| *symbol == data.symbol)
+        {
+            return entry.ok_or_else(|| {
+                unserved(id, "record depends on its own unfinished mathematical type")
+            });
+        }
+        let position = self.named_records.len();
+        self.named_records.push((data.symbol, None));
+        let typed = self.program.typed;
+        let (_, scope) = self.named_binders(id, typed.data_type_parameters(data).iter())?;
+        let domains: Vec<_> = scope.iter().map(|binder| binder.ty).collect();
+        let mut fields = Vec::new();
+        let mut level = Level::Constant(0);
+        for member in typed.data_members(data) {
+            let DataMember::Field(field) = member else {
+                return Err(unserved(id, "mathematical record needs its exact fields"));
+            };
+            if field.mathematical_type.is_some() || field.relevance.is_erased() {
+                return Err(unserved(
+                    id,
+                    "generic record needs its dependent mathematical field",
+                ));
+            }
+            let ty = self.named_reference(id, &scope, &[], field.type_reference)?;
+            level = level.maximum(self.domain_level(id, 0, &domains, ty)?);
+            fields.push(ty);
+        }
+        let mut body = self
+            .signature
+            .arena
+            .product_type(&fields)
+            .ok_or_else(|| unserved(id, "mathematical record needs at least one field"))?;
+        let mut ty = self.signature.arena.insert(Term::Sort(Sort::Type(level)));
+        for domain in domains.into_iter().rev() {
+            ty = self.signature.arena.insert(Term::Pi {
+                domain,
+                codomain: ty,
+            });
+            body = self.signature.arena.insert(Term::Lambda { domain, body });
+        }
+        let entry = self.push(
+            Declaration::definition(0, ty, body),
+            SignatureEntryKind::GenericData {
+                declaration: data.symbol,
+            },
+            self.name(data.symbol),
+        );
+        self.named_records[position].1 = Some(entry);
+        Ok(entry)
     }
 
     /// Recover the exact nominal family and its type arguments. A constructor

@@ -130,3 +130,38 @@ fn preorder_transitivity_uses_the_two_edges_at_their_exact_endpoints() {
             if laws.iter().any(|law| law.machine == owner && law.cause == terminal_check_tables::UnprovedCause::KernelRefused))), "{bad:?}");
     }
 }
+
+#[test]
+fn projecting_a_generic_stored_field_retains_its_declared_type_and_bounds() {
+    let source = include_str!(
+        "../../../tests/fixtures/named_mathematical_definitions/pass/stored_fields/main.omg"
+    );
+    let verdicts = judged(source, &[]);
+    assert!(
+        verdicts
+            .iter()
+            .all(|v| matches!(v, RouteVerdict::Accepted(_) | RouteVerdict::Laws(_))),
+        "{verdicts:?}"
+    );
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| matches!(v, RouteVerdict::Laws(laws) if laws.declarations >= 3)),
+        "{verdicts:?}"
+    );
+
+    let verdicts = judged(&source.replace("= a.key;", "= a.payload;"), &[]);
+    assert!(verdicts.iter().any(|v| matches!(v, RouteVerdict::UnprovedLaws(laws) if laws.iter().any(|law| law.machine == "key" && law.cause == terminal_check_tables::UnprovedCause::KernelRefused))), "{verdicts:?}");
+
+    for (bounded, unbounded, owner) in [
+        ("let key<K [copy]", "let key<K", "key"),
+        ("let forward<T [copy]", "let forward<T", "forward"),
+    ] {
+        let verdicts = judged(&source.replace(bounded, unbounded), &[]);
+        assert!(verdicts.iter().any(|v| matches!(v,
+            RouteVerdict::Rejected { violations, .. } if violations.iter().any(|violation|
+                violation.statement.contains("binder requires `[copy]`")
+                    && violation.statement.contains(&format!("mathematical definition of `{owner}`"))))),
+            "{verdicts:?}");
+    }
+}

@@ -231,6 +231,7 @@ impl Program<'_> {
             integers: None,
             families: Vec::new(),
             generic: Vec::new(),
+            named_records: Vec::new(),
             declaring: Vec::new(),
         };
         let mut refused = Vec::new();
@@ -752,6 +753,8 @@ struct Converter<'p, 't> {
     families: Vec<FamilyDeclared>,
     /// Generic data declarations: `(symbol, inductive_entry, fields)`.
     generic: Vec<(SymbolHandle, u32, GenericPlainData)>,
+    /// Record type formers read from a mathematical definition, with an empty entry during construction.
+    named_records: Vec<(SymbolHandle, Option<u32>)>,
     /// Data records currently being declared, outermost first.
     declaring: Vec<StructuralTypeId>,
 }
