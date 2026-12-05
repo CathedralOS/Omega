@@ -70,6 +70,21 @@ pub fn may_overlap(
         if let (DescriptorPathSegment::Field(a), DescriptorPathSegment::Field(b)) = (left, right) {
             return fields.intersects(*a, *b);
         }
+        match (*left, *right) {
+            (
+                DescriptorPathSegment::FixedRange { start: a, end: b },
+                DescriptorPathSegment::FixedRange { start: c, end: d },
+            ) => return a >= b || c >= d || a < d && c < b,
+            (
+                DescriptorPathSegment::FixedRange { start, end },
+                DescriptorPathSegment::FixedIndex(index),
+            )
+            | (
+                DescriptorPathSegment::FixedIndex(index),
+                DescriptorPathSegment::FixedRange { start, end },
+            ) => return start >= end || (start..end).contains(&index),
+            _ => {}
+        }
         // Two indices into the same array may select the same element, so keep
         // comparing deeper projections inside that shared element type.
         if matches!(
@@ -142,6 +157,24 @@ mod tests {
             &extent,
             &[DescriptorPathSegment::UnknownContents]
         ));
+    }
+
+    #[test]
+    fn fields_are_disjoint_only_when_their_windows_start_at_the_same_place() {
+        use DescriptorPathSegment::{Field, FixedIndex, FixedRange};
+        let first = Field(StructuralFieldId::new(1).unwrap());
+        let second = Field(StructuralFieldId::new(2).unwrap());
+        let selected = FixedRange { start: 1, end: 6 };
+        let fields = Default::default();
+        let overlaps =
+            |other: &[DescriptorPathSegment]| may_overlap(&fields, &[selected, first], other);
+        assert!(!overlaps(&[selected, second]));
+        assert!(overlaps(&[FixedRange { start: 0, end: 5 }, second]));
+        assert!(!overlaps(&[FixedRange { start: 6, end: 7 }, first]));
+        assert!(overlaps(&[FixedIndex(1)]));
+        assert!(overlaps(&[FixedIndex(5)]));
+        assert!(!overlaps(&[FixedIndex(0)]));
+        assert!(!overlaps(&[FixedIndex(6)]));
     }
 
     #[test]

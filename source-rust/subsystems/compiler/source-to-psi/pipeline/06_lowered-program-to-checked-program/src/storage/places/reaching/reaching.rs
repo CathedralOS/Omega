@@ -405,6 +405,12 @@ impl Reaching {
 
 /// What a place is, by the lowered form's own declarations.
 pub(super) enum Shape<'a> {
+    /// A range captures backing bytes. Only a representation view gives them a value type.
+    ArrayWindow {
+        element: StructuralTypeId,
+        start: u64,
+        end: u64,
+    },
     Scalar(ScalarType),
     Atomic(semantic_vocabulary::AtomicCellType),
     Typed(StructuralTypeId),

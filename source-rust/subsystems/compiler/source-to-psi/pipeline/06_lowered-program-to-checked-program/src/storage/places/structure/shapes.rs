@@ -208,7 +208,7 @@ impl<'a> Storage<'a> {
             let accepted = accepts(&at, segment)?;
             at = match (at, segment) {
                 (
-                    Shape::Typed(_) | Shape::Scalar(_),
+                    Shape::Typed(_) | Shape::Scalar(_) | Shape::ArrayWindow { .. },
                     Segment::RepresentationView {
                         structural_type,
                         stored_scalar,
@@ -261,6 +261,32 @@ impl<'a> Storage<'a> {
                 )),
                 (Shape::View, _) => {
                     return Err(self.foreign(concerns, "a place lies beneath a stored view"));
+                }
+                (Shape::Typed(owner), Segment::FixedRange { start, end }) => {
+                    let element = self
+                        .declaration(owner, concerns)?
+                        .shape
+                        .fixed_range_element(*start, *end)
+                        .ok_or_else(|| {
+                            self.foreign(concerns, "a range exceeds its fixed backing array")
+                        })?;
+                    Shape::ArrayWindow {
+                        element,
+                        start: *start,
+                        end: *end,
+                    }
+                }
+                (Shape::ArrayWindow { .. }, _) => {
+                    return Err(self.foreign(
+                        concerns,
+                        "an array window needs a presentation before a further projection",
+                    ));
+                }
+                (Shape::Payload(_), Segment::FixedRange { .. }) => {
+                    return Err(self.foreign(
+                        concerns,
+                        "a range has no matching fixed array and presentation",
+                    ));
                 }
                 (Shape::Typed(owner), Segment::Referent) => {
                     let StructuralTypeShape::Reference { referent, .. } =

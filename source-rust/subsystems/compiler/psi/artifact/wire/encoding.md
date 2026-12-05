@@ -2930,6 +2930,25 @@ fixed indices retain their exact integer. Receivers validate the input ordinal
 or result presence against the signature. Native checks compare the complete
 roster with the selected service method, including the phase and projection.
 
+### Resolved storage paths in callable invocation summaries
+
+Each step starts with a one-byte tag. A fixed array window retains its bounds
+so a reader can locate a field relative to the start of that window.
+
+| Tag | Step | Payload |
+| --- | --- | --- |
+| 0 | Field | field id |
+| 1 | Case | case id |
+| 2 | FixedIndex | u64 element index |
+| 3 | RuntimeIndex | selector value id |
+| 4 | Extent | empty |
+| 5 | RepresentationView | structural type id and optional stored scalar |
+| 6 | Referent | empty |
+| 7 | AnyElement | empty |
+| 9 | FixedRange | u64 start (inclusive) and u64 end (exclusive), in elements |
+
+Tag 8 is unassigned. Unknown generic contents have no executable path encoding.
+
 ### Runtime callable contracts and selections
 
 A stored machine value names an exact code selection under a complete callable

@@ -179,28 +179,6 @@ pub fn resolved_structural_path<'types>(
     path: &[StructuralPathSegment],
 ) -> Result<Vec<terminal_psi::ResolvedStructuralPathSegment>, &'static str> {
     use terminal_psi::ResolvedStructuralPathSegment as Segment;
-    // A literal window recast lends its whole fixed array: the captured place
-    // is the array, and the window only places the view inside it. Places
-    // reached through the window's presentation stay within that array.
-    let window = path
-        .iter()
-        .position(|segment| matches!(segment, StructuralPathSegment::FixedRange { .. }));
-    let path = match window.map(|at| (&path[at], &path[..at])) {
-        Some((StructuralPathSegment::FixedRange { start, end }, array))
-            if start <= end
-                && crate::runtime_structural_path_tip(types.clone(), root, array).is_some_and(
-                    |tip| {
-                        matches!(tip.shape, StructuralTypeShape::FixedArray {
-                            length: terminal_psi::ArrayExtent::Literal(length),
-                            ..
-                        } if *end <= length)
-                    },
-                ) =>
-        {
-            array
-        }
-        _ => path,
-    };
     let mut segments = Vec::with_capacity(path.len());
     for (position, segment) in path.iter().enumerate() {
         segments.push(match segment {
@@ -225,7 +203,26 @@ pub fn resolved_structural_path<'types>(
                     .ok_or("a storage path that is not a path of fields and cases")?
                     .id,
             ),
-            StructuralPathSegment::AllElements | StructuralPathSegment::FixedRange { .. } => {
+            StructuralPathSegment::FixedRange { start, end } => {
+                let backing =
+                    crate::runtime_structural_path_tip(types.clone(), root, &path[..position])
+                        .ok_or("a fixed range has no backing array")?;
+                if backing.shape.fixed_range_element(*start, *end).is_none()
+                    || !matches!(
+                        path.get(position + 1),
+                        None | Some(StructuralPathSegment::RepresentationView { .. })
+                    )
+                {
+                    return Err(
+                        "a fixed range is outside its backing array or has no presentation",
+                    );
+                }
+                Segment::FixedRange {
+                    start: *start,
+                    end: *end,
+                }
+            }
+            StructuralPathSegment::AllElements => {
                 return Err("storage projection outside plain records and fixed array elements");
             }
         });

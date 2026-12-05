@@ -1084,15 +1084,6 @@ impl<'a> Lowering<'a> {
                 };
                 let operation = self.operation_identity(expression.source);
                 let before = self.here()?;
-                self.obligation(
-                    ObligationKind::Loan {
-                        captured: lent.place,
-                        access: *access,
-                        lender: lent.lender,
-                    },
-                    before,
-                    expression.source,
-                );
                 let mut path = self.storage_path(
                     &lent.argument.1,
                     ExecutionSite::Operation(operation),
@@ -1100,9 +1091,21 @@ impl<'a> Lowering<'a> {
                 )?;
                 // The view covers only the window's elements of the captured
                 // array; Psi judges that region's geometry against the target.
-                if let Some((start, end)) = *window {
+                let captured = if let Some((start, end)) = *window {
                     path.push(StructuralPathSegment::FixedRange { start, end });
-                }
+                    self.project(lent.place, Segment::FixedRange { start, end })?
+                } else {
+                    lent.place
+                };
+                self.obligation(
+                    ObligationKind::Loan {
+                        captured,
+                        access: *access,
+                        lender: lent.lender,
+                    },
+                    before,
+                    expression.source,
+                );
                 let source = StructuralArgument {
                     place: lent.argument.0,
                     path,

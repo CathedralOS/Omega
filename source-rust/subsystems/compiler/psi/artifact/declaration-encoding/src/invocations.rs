@@ -134,6 +134,7 @@ wire_enum! {
         5 => RepresentationView { structural_type: Id, stored_scalar: Optional<Scalar> },
         6 => Referent,
         7 => AnyElement,
+        9 => FixedRange { start: U64, end: U64 },
         // Unknown contents are logical obligations, never executable addresses.
         ; refuse ResolvedStructuralPathSegment::UnknownContents =>
             CodecError::MalformedStructuralFoundation(
@@ -224,10 +225,13 @@ mod tests {
                     scalar_arguments: vec![ValueId::new(11).unwrap()],
                     structural_arguments: vec![DescriptorLocation {
                         root: PlaceId::new(12).unwrap(),
-                        path: vec![ResolvedStructuralPathSegment::RepresentationView {
-                            structural_type: StructuralTypeId::new(13).unwrap(),
-                            stored_scalar: Some(semantic_vocabulary::ScalarType::Boolean),
-                        }],
+                        path: vec![
+                            ResolvedStructuralPathSegment::FixedRange { start: 1, end: 6 },
+                            ResolvedStructuralPathSegment::RepresentationView {
+                                structural_type: StructuralTypeId::new(13).unwrap(),
+                                stored_scalar: Some(semantic_vocabulary::ScalarType::Boolean),
+                            },
+                        ],
                     }],
                     structural_actual_types: vec![(
                         StructuralTypeId::new(13).unwrap(),

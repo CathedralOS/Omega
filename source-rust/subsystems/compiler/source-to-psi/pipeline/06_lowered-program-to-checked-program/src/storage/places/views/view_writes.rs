@@ -680,7 +680,7 @@ impl<'a> Storage<'a> {
                     unknown_contents: Vec::new(),
                 });
             }
-            Shape::Scalar(_) | Shape::Atomic(_) | Shape::Payload(_) => {
+            Shape::Scalar(_) | Shape::Atomic(_) | Shape::ArrayWindow { .. } | Shape::Payload(_) => {
                 return Ok(PayloadInventory::default());
             }
         };

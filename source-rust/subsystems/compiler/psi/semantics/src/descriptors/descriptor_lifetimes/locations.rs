@@ -431,27 +431,25 @@ fn descriptor_location_with<'a, L: crate::StructuralDeclarations<'a>>(
                 tip = fixed_element(&declaration.shape, *index)?;
                 DescriptorPathSegment::FixedIndex(*index)
             }
-            // A literal window of a fixed array (a window recast), possibly
-            // presented as its target, names storage inside the array; its
-            // descriptor location is the array itself.
             StructuralPathSegment::FixedRange { start, end }
                 if case_fields.is_none()
-                    && final_field.is_none()
-                    && path[position + 1..].iter().all(|segment| {
-                        matches!(segment, StructuralPathSegment::RepresentationView { .. })
-                    }) =>
+                    && matches!(
+                        path.get(position + 1),
+                        None | Some(StructuralPathSegment::RepresentationView { .. })
+                    ) =>
             {
-                let StructuralTypeShape::FixedArray {
-                    length: terminal_psi::ArrayExtent::Literal(length),
-                    ..
-                } = declaration.shape
-                else {
-                    return None;
-                };
-                if start > end || *end > length {
+                if declaration
+                    .shape
+                    .fixed_range_element(*start, *end)
+                    .is_none()
+                {
                     return None;
                 }
-                return Some(result);
+                tip = None;
+                DescriptorPathSegment::FixedRange {
+                    start: *start,
+                    end: *end,
+                }
             }
             StructuralPathSegment::Case(id) if case_fields.is_none() => {
                 let cases = declaration.shape.sum_cases()?;
@@ -679,6 +677,16 @@ pub fn view_element_descriptor_prefix(
                     _ => return Err("a loan index has no array or view owner"),
                 }
             }
+            DescriptorPathSegment::FixedRange { start, end }
+                if case_fields.is_none()
+                    && owner.shape.fixed_range_element(*start, *end).is_some()
+                    && matches!(
+                        path.get(position + 1),
+                        None | Some(DescriptorPathSegment::RepresentationView { .. })
+                    ) =>
+            {
+                None
+            }
             // Extent observations name the descriptor's storage, not
             // its separately borrowed bytes.
             DescriptorPathSegment::Extent => return Ok(element),
@@ -728,7 +736,7 @@ fn resolved_path_with<'a, L: crate::StructuralDeclarations<'a>>(
     let mut result = Vec::with_capacity(path.len());
     let mut tip = Some(root_type);
     let mut case_fields = None;
-    for segment in path {
+    for (position, segment) in path.iter().enumerate() {
         if let DescriptorPathSegment::RepresentationView {
             structural_type,
             stored_scalar,
@@ -768,6 +776,23 @@ fn resolved_path_with<'a, L: crate::StructuralDeclarations<'a>>(
                 };
                 tip = Some(referent);
                 StructuralPathSegment::Referent
+            }
+            DescriptorPathSegment::FixedRange { start, end }
+                if case_fields.is_none()
+                    && declaration
+                        .shape
+                        .fixed_range_element(*start, *end)
+                        .is_some()
+                    && matches!(
+                        path.get(position + 1),
+                        None | Some(DescriptorPathSegment::RepresentationView { .. })
+                    ) =>
+            {
+                tip = None;
+                StructuralPathSegment::FixedRange {
+                    start: *start,
+                    end: *end,
+                }
             }
             DescriptorPathSegment::FixedIndex(index) if case_fields.is_none() => {
                 tip = match declaration.shape {
@@ -869,6 +894,19 @@ fn resolved_tip_with<'a, L: crate::StructuralDeclarations<'a>>(
                     return None;
                 };
                 tip = Some(referent);
+            }
+            DescriptorPathSegment::FixedRange { start, end }
+                if case_fields.is_none()
+                    && declaration
+                        .shape
+                        .fixed_range_element(*start, *end)
+                        .is_some()
+                    && matches!(
+                        path.get(index + 1),
+                        None | Some(DescriptorPathSegment::RepresentationView { .. })
+                    ) =>
+            {
+                tip = None;
             }
             DescriptorPathSegment::FixedIndex(ordinal) if case_fields.is_none() => {
                 tip = match declaration.shape {

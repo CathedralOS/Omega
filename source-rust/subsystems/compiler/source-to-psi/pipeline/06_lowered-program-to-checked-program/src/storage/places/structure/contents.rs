@@ -142,7 +142,7 @@ impl<'a> Storage<'a> {
                     self.declaration(formal.structural_type, concerns)?.shape
                         == StructuralTypeShape::AtomicCell(actual)
                 }
-                Shape::View | Shape::Payload(_) => false,
+                Shape::View | Shape::ArrayWindow { .. } | Shape::Payload(_) => false,
             };
             if !matches_type {
                 return Err(self.foreign(

@@ -60,7 +60,8 @@ pub(crate) fn canonical_path(
             }
             DescriptorPathSegment::Case(case) => Some(CanonicalStructuralPathSegment::Case(*case)),
             DescriptorPathSegment::Referent => Some(CanonicalStructuralPathSegment::Referent),
-            DescriptorPathSegment::RepresentationView { .. }
+            DescriptorPathSegment::FixedRange { .. }
+            | DescriptorPathSegment::RepresentationView { .. }
             | DescriptorPathSegment::RuntimeIndex { .. }
             | DescriptorPathSegment::AnyElement
             | DescriptorPathSegment::UnknownContents

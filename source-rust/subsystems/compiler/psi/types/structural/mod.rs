@@ -136,6 +136,16 @@ pub enum StructuralTypeShape {
 }
 
 impl StructuralTypeShape {
+    pub fn fixed_range_element(&self, start: u64, end: u64) -> Option<StructuralTypeId> {
+        match self {
+            Self::FixedArray {
+                element,
+                length: crate::ArrayExtent::Literal(length),
+            } if start <= end && end <= *length => Some(*element),
+            _ => None,
+        }
+    }
+
     pub fn cases(&self) -> &[StructuralCaseDeclaration] {
         match self {
             Self::Sum { cases } | Self::Mixed { cases, .. } | Self::TargetSum { cases, .. } => {

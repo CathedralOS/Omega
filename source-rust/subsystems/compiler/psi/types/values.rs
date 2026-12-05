@@ -22,6 +22,8 @@ pub(crate) mod places {
         /// ownership.md: "Fixed-array segments use canonical zero-based literal
         /// indexes".
         FixedIndex(u64),
+        /// Half-open element interval supplying the bytes of a representation view.
+        FixedRange { start: u64, end: u64 },
         /// An element selected at run time, named by the selector value captured
         /// when the place was formed. `wiki/spec/terminal-psi/loans.md`: "Loan
         /// formation captures a place, not a live selector expression." Because a
@@ -552,8 +554,7 @@ pub(crate) mod places {
                     push(argument_projection(source).into(), None);
                     push(StructuralStorageUse::Type(*element), None);
                 }
-                Self::PackedIntegerUnary { source, .. }
-                | Self::PackedFloatUnary { source, .. } => {
+                Self::PackedIntegerUnary { source, .. } | Self::PackedFloatUnary { source, .. } => {
                     push(argument_projection(source).into(), Some(Read))
                 }
                 Self::PackedIntegerBinary { left, right, .. }
