@@ -168,7 +168,7 @@ impl Program<'_> {
             );
         }
         if let Some((parameter, concrete, parameter_expected)) =
-            self.open_parameter_mismatch(expected, found)
+            self.open_parameter_mismatch(id, expected, found)
         {
             return reject(
                 id,
@@ -325,26 +325,50 @@ impl Program<'_> {
         refused
     }
 
-    /// The open type parameter and the concrete type when one side of a
-    /// difference is a rigid type parameter and the other a concrete type,
-    /// directly or as the referent of references with the same access, and
-    /// nothing here can make them equal: a generic check form with no
-    /// finite alternative, no static type truth and no declared type
-    /// equation on the machine being read. The flag is true when `expected`
-    /// holds the parameter.
+    /// Identify a concrete type that cannot satisfy a rigid parameter, including
+    /// through references with the same access. An unconstrained parameter must
+    /// accept every type. In a remaining alternative, an excluded scalar gives
+    /// a mismatch only for the binder whose alternatives excluded it.
+    /// The flag records whether the expected type contains the parameter.
     fn open_parameter_mismatch(
         &self,
+        id: MachineId,
         expected: ValueType,
         found: ValueType,
     ) -> Option<(String, String, bool)> {
-        if !self.rigid
-            || self.alternative.is_some()
-            || !self.static_truths.is_empty()
-            || self.open_equation_inputs.is_some()
-            || self.owner_declares_type_equations()
-        {
-            return None;
-        }
+        let unconstrained = self.rigid
+            && self.alternative.is_none()
+            && self.static_truths.is_empty()
+            && self.open_equation_inputs.is_none()
+            && !self.owner_declares_type_equations();
+        let mismatch = |parameter: terminal_check_tables::values::RigidType,
+                        concrete: ValueType,
+                        parameter_expected| {
+            if !unconstrained {
+                // The remaining types exclude each earlier closed alternative of this binder.
+                let (position, excluded) = self.alternative.as_ref()?.remainder.as_ref()?;
+                let ValueType::Scalar(scalar, Qualification::NONE) = concrete else {
+                    return None;
+                };
+                let reference = self.plain_scalar_reference(id, scalar).ok()?;
+                if *position != parameter.0 as usize
+                    || !excluded.iter().any(|&earlier| {
+                        self.closed_type_equation(
+                            crate::read::carriers::Scope::Own,
+                            reference,
+                            earlier,
+                        ) == Some(true)
+                    })
+                {
+                    return None;
+                }
+            }
+            Some((
+                self.rigid_named(parameter),
+                self.value_type_named(concrete)?,
+                parameter_expected,
+            ))
+        };
         enum Leaf {
             Parameter(terminal_check_tables::values::RigidType),
             Concrete(ValueType),
@@ -383,18 +407,10 @@ impl Program<'_> {
                     found = ValueType::Record(supplied, Qualification::NONE, Default::default());
                 }
                 (Leaf::Parameter(rigid), Leaf::Concrete(concrete)) => {
-                    return Some((
-                        self.rigid_named(rigid),
-                        self.value_type_named(concrete)?,
-                        true,
-                    ));
+                    return mismatch(rigid, concrete, true);
                 }
                 (Leaf::Concrete(concrete), Leaf::Parameter(rigid)) => {
-                    return Some((
-                        self.rigid_named(rigid),
-                        self.value_type_named(concrete)?,
-                        false,
-                    ));
+                    return mismatch(rigid, concrete, false);
                 }
                 _ => return None,
             }

@@ -623,7 +623,7 @@ machine main() -> i32 {
     assert_eq!(verdict(default_eq_pos), "accepted");
 
     let default_eq_neg = r#"
-data Value<T> [copy]
+public data Value<T> [copy]
     requires ((self in Value::Integer) && T == i32)
        || (self in Value::Boolean)
 {
@@ -675,6 +675,23 @@ machine main() -> i32 {
                     "this value has scalar carrier `bool` but the match's common result type requires `i32`",
                 ))),
             "the Boolean arm cannot supply an i32 for the open declaration: {checked:?}"
+        );
+    }
+
+    // Integer is checked separately. A fixed i32 cannot supply T in the
+    // remaining Boolean case even if no caller selects another type.
+    for source in [default_eq_neg, &unused] {
+        let literal = source.replace(
+            "Value::Boolean { value } -> value",
+            "Value::Boolean { .. } -> 3i32",
+        );
+        let checked = judge_build(&build(&literal));
+        assert!(
+            matches!(&checked, Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|violation| violation.site.is_some()
+                    && violation.statement.contains("this value has type `i32`")
+                    && violation.statement.contains("requires the type parameter `T`"))),
+            "{checked:?}"
         );
     }
 
