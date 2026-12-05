@@ -1082,7 +1082,9 @@ transparent `let` definition:
 `<=`, `<`, `==`, `>=`, `>` become `IntegerMathLessOrEqual`,
 `IntegerMathLessThan` and `IntegerMathEqual` (operands in the vocabulary's
 order, as the codec requires); `!=` is `a < b or b < a`, as for carrier
-integers. A clause's text for diagnostics keeps each embedded formal open, so
+integers. Selected operator calls keep their authored spelling when printed in
+a clause, including comparisons over domain-qualified operands. A clause's
+text for diagnostics keeps each embedded formal open, so
 a call's statement reads `embed(a) + embed(b) * 10 <= 99` over its own
 arguments.
 

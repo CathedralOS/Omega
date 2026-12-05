@@ -301,6 +301,11 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                 reject_ambiguous_outcome_specific_ensures(input)?;
             }
             let (binding, fact_input) = input.take_optional_label()?;
+            if kind == CapabilityContractKind::Requires && binding.is_some() {
+                return Err(input.error_here(
+                    "named requires evidence is retired; supply a theorem parameter or constrained data",
+                ));
+            }
             let (facts, rest) = crate::contracts::facts::parse_required_proof_facts_until(
                 syntax_trees,
                 fact_input,

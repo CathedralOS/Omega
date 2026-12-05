@@ -897,6 +897,7 @@ pub(crate) fn prepare_site(
         Default::default()
     };
     *program.expression_table.expression_mut(handle) = ExpressionNode::Call(TableCallExpression {
+        authored_operator: Some(form.spelling),
         runtime_call: None,
         authored_call_selection: Some(*occurrence),
         authored_call_binding: selected.receiver.map(|_| {

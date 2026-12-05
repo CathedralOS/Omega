@@ -4,7 +4,6 @@
 
 use crate::record::PackageReviewContractExpression;
 use crate::record::PackageReviewContractFact;
-use crate::record::PackageReviewContractKind;
 use crate::record::PackageReviewDataProperties;
 use crate::record::PackageReviewNominalIdentity;
 use crate::record::PackageReviewTypeIdentity;
@@ -43,13 +42,6 @@ pub(crate) enum PackageReviewPropositionBinderValue {
     Machine(PackageReviewNominalIdentity),
     GenericBinder(u32),
     Integer(String),
-    EvidenceProjection {
-        source_kind: PackageReviewContractKind,
-        source_lane_position: u32,
-        declaring_trait: PackageReviewNominalIdentity,
-        declaring_trait_arguments: Vec<PackageReviewTypeIdentity>,
-        requirement: PackageReviewNominalIdentity,
-    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -88,22 +80,8 @@ pub struct PackageReviewEvidenceInterface {
 impl PackageReviewEvidenceInterface {}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(
-    not(any(test, feature = "full-policy-recovery")),
-    expect(
-        dead_code,
-        reason = "only full policy recovery constructs these wire variants"
-    )
-)]
-pub(crate) enum PackageReviewPropositionEvidence {
-    FactOnly,
-    Witness(PackageReviewEvidenceInterface),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackageReviewPublicPropositionBody {
     Primitive,
-    Witness(PackageReviewEvidenceInterface),
     Transparent(PackageReviewContractFact),
 }
 
@@ -129,7 +107,6 @@ pub struct PackageReviewPropositionApplication {
     pub(crate) parameter_types: Vec<PackageReviewTypeIdentity>,
     pub(crate) binder_arguments: Vec<PackageReviewPropositionBinderArgument>,
     pub(crate) arguments: Vec<PackageReviewContractExpression>,
-    pub(crate) evidence: PackageReviewPropositionEvidence,
 }
 
 impl PackageReviewPropositionApplication {}

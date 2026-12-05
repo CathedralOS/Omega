@@ -51,6 +51,55 @@ pub(in super::super) fn retain_evaluation_entries(
     Ok(())
 }
 
+fn expr_uses_native_code_layout(
+    program: &TypedTrees,
+    root: typed_trees::expression::ExpressionHandle,
+) -> bool {
+    use typed_trees::expression::ExpressionNode;
+    if !program.expression_table.expression_is_valid(root) {
+        return false;
+    }
+    let mut stack = vec![root];
+    while let Some(expr) = stack.pop() {
+        if !program.expression_table.expression_is_valid(expr) {
+            continue;
+        }
+        match program.expression_table.expression(expr) {
+            ExpressionNode::Call(call) => {
+                if call.native_code_layout.is_some()
+                    || (program
+                        .symbols
+                        .builtin_function_for_symbol(call.target_symbol)
+                        == Some(symbols::BuiltinFunction::CodeLayout)
+                        && !call.receiver.is_valid())
+                {
+                    return true;
+                }
+                if call.receiver.is_valid() {
+                    stack.push(call.receiver);
+                }
+                stack
+                    .extend_from_slice(program.expression_table.expression_handles(call.arguments));
+            }
+            ExpressionNode::Binary(binary) => {
+                stack.push(binary.left);
+                stack.push(binary.right);
+            }
+            ExpressionNode::Unary(unary) => stack.push(unary.operand),
+            ExpressionNode::Cast(cast) => stack.push(cast.value),
+            ExpressionNode::Indexed(indexed) => {
+                stack.push(indexed.collection);
+                stack.push(indexed.index);
+            }
+            ExpressionNode::Block(block) if block.tail.is_valid() => {
+                stack.push(block.tail);
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// The deployments whose declaration closure reaches each constant, in
 /// target order. A constant computed through an authored storage layout
 /// runs once under each of them; others ignore this.
@@ -275,6 +324,12 @@ impl<'scope> Initializers<'scope> {
     ) -> Result<(), Vec<Diagnostic>> {
         let job = &self.jobs[value];
         let (handle, symbol, entry) = (job.handle, job.symbol[0], job.entry[0]);
+        let declaration = program.tables.const_declarations.get(handle);
+        if expr_uses_native_code_layout(program, declaration.authored_initializer) {
+            return Err(vec![Diagnostic::error(
+                "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation",
+            )]);
+        }
         let targets = job
             .deployments
             .iter()

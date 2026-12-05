@@ -463,6 +463,11 @@ impl std::ops::DerefMut for Storage<'_> {
 }
 
 impl<'a> Storage<'a> {
+    /// The control-flow graph these places are laid out over.
+    pub(crate) fn graph(&self) -> &'a Graph {
+        self.graph
+    }
+
     pub(crate) fn module(&self) -> &'a terminal_psi::TerminalModule {
         self.module
     }

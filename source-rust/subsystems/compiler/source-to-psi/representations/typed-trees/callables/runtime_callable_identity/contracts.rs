@@ -359,9 +359,8 @@ pub(super) fn nominal_proposition_endpoint(
     active: &[SymbolHandle],
 ) -> IdentityResult<crate::source_state::proposition::NormalizedPropositionApplicationIdentity> {
     use crate::source_state::proposition::{
-        NormalizedEvidenceInterfaceIdentity, NormalizedPropositionApplicationIdentity,
-        NormalizedPropositionBinderArgument, PropositionBinderArgumentKind, PropositionBinderKind,
-        PropositionEvidenceClassification,
+        NormalizedPropositionApplicationIdentity, NormalizedPropositionBinderArgument,
+        PropositionBinderArgumentKind, PropositionBinderKind,
     };
     if !application.proposition.is_valid() || active.contains(&application.proposition) {
         return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
@@ -399,56 +398,9 @@ pub(super) fn nominal_proposition_endpoint(
                 active.push(application.proposition);
                 return nominal_proposition_endpoint(program, expansion, scope, &active);
             }
-            let classification = match &declaration.body {
-                PropositionBody::Primitive => PropositionEvidenceClassification::FactOnly,
-                PropositionBody::Witness { evidence } => {
-                    let evidence_identity = type_text(program, *evidence, scope)?;
-                    let head = match program.type_reference_table.type_reference(*evidence) {
-                        crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => {
-                            Some((*symbol, &[][..]))
-                        }
-                        crate::source_state::types::TypeReferenceNode::Generic {
-                            base_symbol,
-                            arguments,
-                            ..
-                        } => Some((*base_symbol, program.type_reference_handles(*arguments))),
-                        _ => None,
-                    };
-                    let interface = if let Some((trait_symbol, arguments)) =
-                        head.filter(|(symbol, _)| {
-                            symbol.is_valid()
-                                && program.symbols.get(*symbol).kind == symbols::SymbolKind::Trait
-                        }) {
-                        let root_arguments = arguments
-                            .iter()
-                            .map(|argument| type_text(program, *argument, scope))
-                            .collect::<IdentityResult<Vec<_>>>()?;
-                        let requirements =
-                            crate::source_state::proposition::normalized_evidence_requirements(
-                                program,
-                                trait_symbol,
-                                &root_arguments,
-                            )?;
-                        Some(NormalizedEvidenceInterfaceIdentity {
-                            trait_symbol,
-                            arguments: root_arguments
-                                .iter()
-                                .map(|argument| program.type_identities.intern(argument))
-                                .collect(),
-                            requirements,
-                        })
-                    } else {
-                        None
-                    };
-                    PropositionEvidenceClassification::Witness {
-                        evidence: evidence_identity,
-                        interface,
-                    }
-                }
-                PropositionBody::Transparent { .. } => {
-                    return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
-                }
-            };
+            if !matches!(&declaration.body, PropositionBody::Primitive) {
+                return Err(RuntimeCallableIdentityError::UnresolvedContractFact);
+            }
             Ok(NormalizedPropositionApplicationIdentity {
                 declaration: declaration.symbol,
                 name: declaration.name.as_str().to_owned(),
@@ -483,7 +435,6 @@ pub(super) fn nominal_proposition_endpoint(
                         )
                     })
                     .collect(),
-                classification,
             })
         },
     )
@@ -567,10 +518,6 @@ fn proposition(
         context,
         |nested| match &declaration.body {
             PropositionBody::Primitive => Ok(record("primitive-proposition", parts)),
-            PropositionBody::Witness { evidence } => {
-                parts.push(typed("evidence", type_text(program, *evidence, nested)?));
-                Ok(record("witness-proposition", parts))
-            }
             PropositionBody::Transparent { proposition: body } => {
                 let mut active = active.to_vec();
                 active.push(application.proposition);

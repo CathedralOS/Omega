@@ -1,11 +1,10 @@
-// Expected rejection: caller omits suspends? but calls a suspends? helper.
 machine may_park(x: u32) -> u32 requires x < 100 suspends? { x + 1 }
 machine caller(x: u32) -> u32 requires x < 100 {
     let v: u32 = suspends? may_park(x);
     v
 }
-machine main() crashes? Trap {
-    let v: u32 = caller(41);
+machine main() crashes? Trap suspends? {
+    let v: u32 = suspends? caller(41);
     transition v == 42 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }

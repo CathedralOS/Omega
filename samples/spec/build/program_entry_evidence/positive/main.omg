@@ -1,0 +1,2 @@
+// Expected exit: 0
+public machine start() requires 1u32 == 1u32 {}

@@ -148,18 +148,26 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
     assert!(base_tsv.contains("\nW\tfloor\t"), "{base_tsv}");
     assert!(base_tsv.contains("\nS\tfloor\t"), "{base_tsv}");
 
-    // 3. `diff` classifies `MORE INPUT` vs `SLOWER RATE` regressions cleanly.
+    // 3. Compare stage time, input volume and throughput on matching units.
     let synthetic_base = concat!(
         "# omega-bench-results/1\n",
         "W\tsynth\thost\tcheck\t3\tPASS\t100000000\t90000000\t104857600\t10\t5\t0\t2\t1\t4\n",
         "S\tsynth\tProduct (source)\tPsi 05: PreparedTypedTrees -> LoweredProgram\t10000\t1\t1000\tprepared_bodies\t5000\tlowered_instructions\n",
         "S\tsynth\tProduct (source)\tPsi 06: LoweredProgram -> CheckedProgram\t20000\t1\t5000\tlowered_instructions\t5000\tchecked_instructions\n",
+        "S\tsynth\tProduct (source)\tless volume\t10000\t1\t1000\tnodes\t1\toutput\n",
+        "S\tsynth\tProduct (source)\thigher throughput\t10000\t1\t1000\tnodes\t1\toutput\n",
+        "S\tsynth\tProduct (source)\tboth gains\t10000\t1\t1000\tnodes\t1\toutput\n",
+        "S\tsynth\tProduct (source)\tchanged unit\t10000\t1\t1000\tnodes\t1\toutput\n",
     );
     let synthetic_cand = concat!(
         "# omega-bench-results/1\n",
         "W\tsynth\thost\tcheck\t3\tPASS\t150000000\t140000000\t125829120\t15\t8\t0\t2\t1\t4\n",
         "S\tsynth\tProduct (source)\tPsi 05: PreparedTypedTrees -> LoweredProgram\t15000\t1\t1500\tprepared_bodies\t7500\tlowered_instructions\n",
         "S\tsynth\tProduct (source)\tPsi 06: LoweredProgram -> CheckedProgram\t30000\t1\t5000\tlowered_instructions\t5000\tchecked_instructions\n",
+        "S\tsynth\tProduct (source)\tless volume\t6000\t1\t600\tnodes\t1\toutput\n",
+        "S\tsynth\tProduct (source)\thigher throughput\t6000\t1\t1000\tnodes\t1\toutput\n",
+        "S\tsynth\tProduct (source)\tboth gains\t4000\t1\t600\tnodes\t1\toutput\n",
+        "S\tsynth\tProduct (source)\tchanged unit\t6000\t1\t60000\tbytes\t1\toutput\n",
     );
     fs::write(out_dir.join("synth_base.tsv"), synthetic_base).unwrap();
     fs::write(out_dir.join("synth_cand.tsv"), synthetic_cand).unwrap();
@@ -188,6 +196,22 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
     assert!(diff_stdout.contains("[diff] synth"), "{}", show(&diff));
     assert!(diff_stdout.contains("MORE INPUT"), "{}", show(&diff));
     assert!(diff_stdout.contains("SLOWER RATE"), "{}", show(&diff));
+    for (stage, cause) in [
+        ("less volume", "LESS INPUT"),
+        ("higher throughput", "FASTER RATE"),
+        ("both gains", "LESS INPUT + FASTER RATE"),
+        ("changed unit", "faster"),
+    ] {
+        let row = diff_stdout
+            .lines()
+            .find(|line| line.contains(stage))
+            .unwrap();
+        assert_eq!(row.split('|').next_back().unwrap().trim(), cause, "{row}");
+        if stage == "changed unit" {
+            let columns = row.split('|').map(str::trim).collect::<Vec<_>>();
+            assert_eq!(&columns[5..7], &["-", "-"], "{row}");
+        }
+    }
 }
 
 #[test]

@@ -1,1 +1,10 @@
-machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: "invalid_survival_table_access" }; }
+use main.omg as control;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "invalid_survival_table_access" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |control|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |control|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |control|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |control|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |control|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |control|::main);
+}
