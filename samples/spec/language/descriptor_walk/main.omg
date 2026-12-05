@@ -5,7 +5,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // DESCRIPTOR WALK -- the Cathedral M2 memory-map pattern, in-tree: a byte
 // buffer holding firmware-style descriptors is walked at a RUNTIME stride
 // (`off + main.descriptor_size`, never sizeof), each entry re-viewed
-// through the §5b record recast (`@main.buf[off] as @Desc`) with member
+// through the §5b record recast (`@main.buf[off..off + 16] as @Desc`) with member
 // reads through the view. Every proof is compiler-side:
 //   - the walk bound: the back-edge guard `next <= 32` admits the
 //     forwarded offset into each nested machine's `requires off <= 32` contract;
@@ -44,7 +44,7 @@ machine walk_descriptors(main: @mutable Main) reaches |process_exit|::ProcessExi
     // The view is taken once per entry. Current arrival requirements and the
     // guarded back edge establish its footprint over the original buffer.
     machine walk(main: @mutable Main, off: u32) requires off <= 32 terminates by off -> |nat|::Nat::IncreasingTo(32) reaches |process_exit|::ProcessExit crashes? Trap {
-        let d: @Desc = @main.buf[off] as @Desc;
+        let d: @Desc = @main.buf[off..off + 16] as @Desc;
         let pages: u64 = d.pages;
         transition d.kind >= 4 {
             true -> tally(main, off, pages),
