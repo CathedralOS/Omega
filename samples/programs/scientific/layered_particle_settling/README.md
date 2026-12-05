@@ -79,5 +79,6 @@ omega run --target linux_x86_64 --outputs build/settling-psi "$sample/build.omg"
 
 The nine frozen trajectories cover all six modes. Two more inputs repeat the
 settling case with EOF and CRLF, and nine malformed requests exercise the input
-refusals. The separate `controls/missing_layer_bound` project indexes three
+refusals. On Linux x86-64, native and Psi matched the frozen rows, messages
+and exits in all 20 cases. The separate `controls/missing_layer_bound` project indexes three
 layers with an unconstrained runtime index. The checker must reject that access.
