@@ -414,6 +414,48 @@ pub(super) fn owned_local_name<'a>(
     }
 }
 
+fn change_while_borrowed(
+    elaboration: &Elaboration,
+    machine: MachineId,
+    conflict: &crate::ConflictingLoan,
+) -> Option<String> {
+    let body = elaboration.module.machine(machine)?;
+    let sources = elaboration.sources.get(machine)?;
+    let names = elaboration.names.get(machine)?;
+    let holder = owned_local_name(body, sources, names, conflict.borrow_holder?)?;
+    let Construct::Operation(id) = conflict.at else {
+        return None;
+    };
+    let op = body.operation(id)?;
+    if matches!(
+        op.kind,
+        terminal_psi::OperationKind::MoveStructuralField { .. }
+            | terminal_psi::OperationKind::MoveStructuralValue { .. }
+    ) {
+        return Some(format!(
+            "the destination of this move receives an owned value while local borrow `{holder}` is still active"
+        ));
+    }
+    // Multiple write operands cannot identify which destination conflicted.
+    let uses = op.kind.storage_uses();
+    let mut writes = uses
+        .iter()
+        .filter(|(_, access)| access.is_some_and(|access| access.reads_and_writes().1));
+    let (terminal_psi::StructuralStorageUse::Projection(projection), _) = writes.next()? else {
+        return None;
+    };
+    if writes.next().is_some() {
+        return None;
+    }
+    let local = owned_local_name(body, sources, names, projection.root)?;
+    let ty = body.structural_place_type(projection.root)?;
+    let target =
+        crate::reports::describe::named_projection(&elaboration.module, ty, local, *projection)?;
+    Some(format!(
+        "mutates `{target}` while local borrow `{holder}` is still active"
+    ))
+}
+
 /// Formats one borrow conflict (e.g. "state `two` receives `y` as mutable more
 /// than once"), omitting callee or binding names when unavailable.
 pub(super) fn conflict_statement(
@@ -455,17 +497,9 @@ pub(super) fn conflict_statement(
             return "storage is observed outside its live exclusive reference".into();
         }
         crate::LoanConflict::ChangeWhileBorrowed => {
-            if let Some(holder) = conflict.move_borrow_holder
-                && let Some(body) = elaboration.module.machine(machine)
-                && let Some(sources) = elaboration.sources.get(machine)
-                && let Some(names) = elaboration.names.get(machine)
-                && let Some(name) = owned_local_name(body, sources, names, holder)
-            {
-                return format!(
-                    "the destination of this move receives an owned value while local borrow `{name}` is still active"
-                );
-            }
-            return "storage is changed while a conflicting reference remains live".into();
+            return change_while_borrowed(elaboration, machine, conflict).unwrap_or_else(|| {
+                "storage is changed while a conflicting reference remains live".into()
+            });
         }
         crate::LoanConflict::ReleaseBeforeChildren => {
             return "reference release precedes its complete child-loan closure".into();

@@ -132,12 +132,17 @@ impl<'a> super::super::Storage<'a> {
                             at,
                             prove_distinct,
                         )? {
-                            let moved_while_held = if conflict == LoanConflict::ChangeWhileBorrowed
-                                && matches!(
-                                    block.operations[pos as usize].kind,
+                            let operation = &block.operations[pos as usize];
+                            // A store can also consume its source. Only name the
+                            // destination when that was the conflicting touch.
+                            let holder = if conflict == LoanConflict::ChangeWhileBorrowed
+                                && (matches!(
+                                    operation.kind,
                                     terminal_psi::OperationKind::MoveStructuralField { .. }
                                         | terminal_psi::OperationKind::MoveStructuralValue { .. }
-                                ) {
+                                ) || self.field_destination(operation).ok().flatten().as_ref()
+                                    == Some(place))
+                            {
                                 lifetime.surviving.get(&at).and_then(|holders| {
                                     let holder = holders.first()?;
                                     (holders.len() == 1 && holder.path.is_empty())
@@ -146,7 +151,7 @@ impl<'a> super::super::Storage<'a> {
                             } else {
                                 None
                             };
-                            return Ok(Some((concerns, conflict, moved_while_held)));
+                            return Ok(Some((concerns, conflict, holder)));
                         }
                     }
                 }
