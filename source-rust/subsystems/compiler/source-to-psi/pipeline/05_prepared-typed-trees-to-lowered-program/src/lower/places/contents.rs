@@ -280,16 +280,13 @@ impl Lowering<'_> {
     fn direct_shared_lender(&self, descriptor: PlaceId) -> Option<PlaceId> {
         let (kind, _) = self.roots.get(descriptor)?;
         let (producer, _) = kind.as_operation_result()?;
-        let (block, at) = self.operation_locations.get(producer)?.as_ref()?;
-        if Some(*block) != self.current {
+        let operations = &self.blocks.get(self.current?)?.operations;
+        // Structural producers are emitted directly into their draft block.
+        let mut after = operations.iter().rev();
+        let formation = after.find(|op| op.id == producer || !op.kind.storage_uses().is_empty())?;
+        if formation.id != producer {
             return None;
         }
-        let (formation, later) = self
-            .blocks
-            .get(*block)?
-            .operations
-            .get(*at..)?
-            .split_first()?;
         let OperationKind::EstablishReference {
             source,
             storage: None,
@@ -297,10 +294,8 @@ impl Lowering<'_> {
         else {
             return None;
         };
-        (source.access == StructuralAccess::SharedBorrow
-            && source.path.is_empty()
-            && later.iter().all(|op| op.kind.storage_uses().is_empty()))
-        .then_some(source.place)
+        (source.access == StructuralAccess::SharedBorrow && source.path.is_empty())
+            .then_some(source.place)
     }
 
     pub(in crate::lower) fn name_clause_contents(
