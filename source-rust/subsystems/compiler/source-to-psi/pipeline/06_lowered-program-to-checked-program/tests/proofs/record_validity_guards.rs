@@ -7,7 +7,7 @@
 //! - A closed implementation member that its requirement vouches for states,
 //!   at every call, when its Boolean result is true and when it is false.
 //!
-//! The spec rules: `wiki/spec/proofs/state_contracts.md` ("Local call
+//! The spec rules: `wiki/spec/language/state_contracts.md` ("Local call
 //! summaries") and `wiki/spec/proofs/contracts.md` (repeated admitted pure
 //! calls evaluate to the same Boolean).
 
