@@ -30,6 +30,65 @@ use crate::{Binder, MachineNames, SourceOrigin, Unserved};
 use source_text::SourceSpan;
 
 impl<'t> Program<'t> {
+    /// Give each computed length one formal after the const binders. The
+    /// generic body and a conformance witness must agree on their positions.
+    fn bind_open_extents(
+        &mut self,
+        id: MachineId,
+        owner: SymbolHandle,
+        extents: Vec<(String, TypeReferenceHandle)>,
+        prepared: &PreparedFormalValues,
+        binders: &mut Vec<ValueBinder>,
+        witness_inputs: Option<&[crate::read::ConstBinding]>,
+    ) -> Checked<Vec<semantic_vocabulary::Proposition>> {
+        let slots = &prepared.values[prepared.values.len() - extents.len()..];
+        let mut definitions = Vec::new();
+        for (index, ((identity, argument), slot)) in extents.into_iter().zip(slots).enumerate() {
+            let value = slot.ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Parameter("open array length without an input identity"),
+                )
+            })?;
+            if let Some(length) = self.open_extent_length(id, owner, argument, witness_inputs)? {
+                // A valid array type already requires its length to be defined.
+                // Callers owe each operand's formation before the enclosing
+                // operation, at the integer width written in the type.
+                let mut terms = vec![&length];
+                let mut next = 0;
+                while next < terms.len() {
+                    let term = terms[next];
+                    term.append_operands(&mut terms);
+                    next += 1;
+                }
+                let invalid = |_| {
+                    refuse_at(
+                        id,
+                        Unserved::Type("array length has invalid scalar arithmetic"),
+                    )
+                };
+                for term in terms.into_iter().rev() {
+                    if let Some(goal) =
+                        terminal_semantics::CanonicalScalarGoal::for_term(term).map_err(invalid)?
+                    {
+                        definitions.push(goal.kernel_proposition().map_err(invalid)?);
+                    }
+                }
+                definitions.push(semantic_vocabulary::Proposition::Equal(
+                    semantic_vocabulary::ScalarTerm::value(value, length.scalar_type()),
+                    length,
+                ));
+            }
+            binders.push(open_extent_binder(index));
+            self.open_extents.push(crate::read::OpenExtent {
+                identity,
+                owner: id,
+                value,
+            });
+        }
+        Ok(definitions)
+    }
+
     /// Machine `id`'s body, read with the machine as the owner of the
     /// lifetimes its types name (lifetimes.md: a named data application
     /// must "use binders declared in the lexical owner").
@@ -201,7 +260,7 @@ pub(in crate::read) struct MachineRow {
 }
 
 /// The formal of a generic check form that stands for its `index`th open
-/// computed length (`OpenExtent`). It is a plain `u64` with no definition.
+/// computed length (`OpenExtent`). Array lengths use `u64` in Psi.
 pub(in crate::read) fn open_extent_binder(index: usize) -> ValueBinder {
     ValueBinder {
         symbol: SymbolHandle::invalid(),

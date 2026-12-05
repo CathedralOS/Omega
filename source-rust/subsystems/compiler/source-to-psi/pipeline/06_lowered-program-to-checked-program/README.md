@@ -1392,6 +1392,13 @@ image of the operands' bounds the kernel itself computes; an exact left
 shift's goal uses the kernel's direct shift form, from the value's bound and
 the count's literal or upper bound.
 
+A generic array field can carry its length as a signature input equal to a
+product of const arguments. For a row-major index, the column bound gives
+`row * width + column < row * width + width`. The row bound gives
+`row + 1 <= rows`. With nonnegative width, multiplication preserves that
+order. The kernel checks the regrouping of the sum as `(row + 1) * width`
+and the comparison with `rows * width`.
+
 The same prover carries relations between values, with no literal endpoint.
 A comparison between two values searches order steps between values:
 hypotheses relating two values, and `a < a + d` or `a - d < a` from an exact

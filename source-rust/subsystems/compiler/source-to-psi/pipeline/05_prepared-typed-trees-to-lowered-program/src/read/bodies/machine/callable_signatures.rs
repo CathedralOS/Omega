@@ -574,6 +574,7 @@ impl<'t> Program<'t> {
         // length after its binders, at the positions the implementation's
         // check form reserves (`signature`), so the witness forwards it.
         let outer_extents = std::mem::take(&mut self.open_extents);
+        let mut extent_definitions = Vec::new();
         if matches!(arguments, RequirementValues::Rigid) {
             let formals = span(
                 |span| self.typed.state_parameters.span(span),
@@ -595,24 +596,14 @@ impl<'t> Program<'t> {
                     &[],
                     rigid.len() + open.len(),
                 )?;
-                let start = prepared.values.len() - open.len();
-                for (index, ((identity, argument), slot)) in
-                    open.into_iter().zip(&prepared.values[start..]).enumerate()
-                {
-                    let value = slot.ok_or_else(|| {
-                        refuse_at(
-                            id,
-                            Unserved::Parameter("open array length without an input identity"),
-                        )
-                    })?;
-                    self.open_extent_length(id, requirement.symbol, argument)?;
-                    rigid.push(crate::read::machine::open_extent_binder(index));
-                    self.open_extents.push(crate::read::OpenExtent {
-                        identity,
-                        owner: id,
-                        value,
-                    });
-                }
+                extent_definitions = self.bind_open_extents(
+                    id,
+                    requirement.symbol,
+                    open,
+                    &prepared,
+                    &mut rigid,
+                    Some(&inputs),
+                )?;
             }
         }
         let outer = std::mem::replace(&mut self.const_scope, inputs);
@@ -646,7 +637,11 @@ impl<'t> Program<'t> {
         }
         self.const_scope = outer;
         self.open_extents = outer_extents;
-        let (signature, mut names) = read?;
+        let (mut signature, mut names) = read?;
+        names.requires.extend(
+            std::iter::repeat_with(crate::ClauseText::default).take(extent_definitions.len()),
+        );
+        signature.requires.extend(extent_definitions);
         names.machine = requirement.name.as_str().to_owned();
         names.declared = self
             .typed

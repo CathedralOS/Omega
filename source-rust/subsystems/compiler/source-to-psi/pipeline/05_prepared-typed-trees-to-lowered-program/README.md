@@ -849,14 +849,15 @@ are all of these kinds is read in two forms.
   undefined scalar formal of the binder's carrier, after the authored ones
   (`Elaboration::value_parameters`): a name in the body or a clause
   resolves to it by the binder's symbol, and only its `requires` say
-  anything about it. Only an integer carrier is served. A computed length
-  the form leaves open, such as `[u8; Count + Bias]` under a rigid `Count`
-  in a formal or the result, is one more `u64` formal with no definition
-  (`OpenExtent`, `open_extent_identities`). Arrays with the same canonical
-  type share it, so the form is checked for every length, and each closed
-  use evaluates the expression at its actual arguments. The signature reader
-  forms the expression over its const binders first, which answers its
-  operators. A generic form is never sealed, encoded or run. The
+  anything about it. Only an integer carrier is served. A computed array length in a formal, result or applied record field
+  gets a `u64` input in the generic check form. Arrays with the same
+  canonical type share that input. The reader checks the length expression
+  at its declared integer width. If the signature supplies every const
+  operand, it records the arithmetic conditions that make the length fit
+  and relates the input to the resulting value. For example, the field
+  length in `Matrix<R, C>` equals `R * C`, and the product must fit its
+  declared integer width. Each closed use evaluates the expression at its
+  actual arguments. A generic form is never sealed, encoded or run. The
   implementation's conformance witness reads the requirement at the same
   supplied type with the same extra inputs (`read_callable_signature`), so
   it forwards them positionally. A default member copied into the

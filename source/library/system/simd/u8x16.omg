@@ -63,11 +63,11 @@ public machine movemask(source: @|simd|::Lanes<u8, 16>) -> u32 {
 }
 
 public machine deinterleave3_u8x16(source: @[u8; 48], destination: @mutable [u8; 48]) {
-    asm { vdeinterleave3_u8x16 destination, source }
+    asm { vdeinterleave3_u8x16 $destination, source }
 }
 
 public machine interleave3_u8x16(source: @[u8; 48], destination: @mutable [u8; 48]) {
-    asm { vinterleave3_u8x16 destination, source }
+    asm { vinterleave3_u8x16 $destination, source }
 }
 
 public machine concat_u8x8(left: @[u8; 8], right: @[u8; 8]) -> |simd|::Lanes<u8, 16> {
@@ -77,13 +77,13 @@ public machine concat_u8x8(left: @[u8; 8], right: @[u8; 8]) -> |simd|::Lanes<u8,
 }
 
 public machine deinterleave4_u8x16(source: @[u8; 64], destination: @mutable [u8; 64]) {
-    asm { vdeinterleave4_u8x16 destination, source }
+    asm { vdeinterleave4_u8x16 $destination, source }
 }
 
 public machine interleave4_u8x16(source: @[u8; 64], destination: @mutable [u8; 64]) {
-    asm { vinterleave4_u8x16 destination, source }
+    asm { vinterleave4_u8x16 $destination, source }
 }
 
 public machine interleave4_u8x8(source: @[u8; 32], destination: @mutable [u8; 32]) {
-    asm { vinterleave4_u8x8 destination, source }
+    asm { vinterleave4_u8x8 $destination, source }
 }

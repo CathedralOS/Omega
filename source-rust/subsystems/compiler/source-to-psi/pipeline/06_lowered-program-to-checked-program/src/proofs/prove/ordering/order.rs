@@ -53,7 +53,12 @@ impl<'a> Prover<'a> {
                 };
                 let upper_sum = IntegerMathTerm::Add(Box::new(high.clone()), addend.clone());
                 let strict = fact.proof(&self.facts);
-                let Ok(upper) = self.arithmetic(&upper_sum, limit) else {
+                let Some(upper) = self.arithmetic(&upper_sum, limit).ok().or_else(|| {
+                    self.bounded_product_order(&Proposition::IntegerMathLessOrEqual(
+                        upper_sum.clone(),
+                        limit.clone(),
+                    ))
+                }) else {
                     continue;
                 };
                 let successor = IntegerMathTerm::Add(
@@ -405,7 +410,6 @@ impl<'a> Prover<'a> {
             return None;
         };
         let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
-        let one = IntegerMathTerm::literal(IntegerValue::Unsigned(1));
         let prove_nonneg = |this: &mut Self, factor: &IntegerMathTerm| -> Option<ProofNode> {
             this.prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
                 zero.clone(),
@@ -475,52 +479,26 @@ impl<'a> Prover<'a> {
                     return chain_math(first, second);
                 }
             }
-            (x, IntegerMathTerm::Multiply(c, d)) => {
-                if x == c.as_ref()
-                    && let Some(nonneg) = prove_nonneg(self, c)
-                    && let Some(rel) = prove_le(self, &one, d)
-                {
-                    let mid = IntegerMathTerm::Multiply(c.clone(), Box::new(one.clone()));
-                    let open = self.closed(Proposition::IntegerMathLessOrEqual(
-                        left.clone(),
-                        mid.clone(),
-                    ))?;
-                    let step = mul_step(nonneg, rel, mid, right.clone());
-                    return chain_math(open, step);
-                }
-                if x == d.as_ref()
-                    && let Some(nonneg) = prove_nonneg(self, d)
-                    && let Some(rel) = prove_le(self, &one, c)
-                {
-                    let mid = IntegerMathTerm::Multiply(Box::new(one.clone()), d.clone());
-                    let open = self.closed(Proposition::IntegerMathLessOrEqual(
-                        left.clone(),
-                        mid.clone(),
-                    ))?;
-                    let step = mul_step(nonneg, rel, mid, right.clone());
-                    return chain_math(open, step);
-                }
-            }
-            (IntegerMathTerm::Multiply(a, b), y) => {
-                if y == a.as_ref()
-                    && let Some(nonneg) = prove_nonneg(self, a)
-                    && let Some(rel) = prove_le(self, b, &one)
-                {
-                    let mid = IntegerMathTerm::Multiply(a.clone(), Box::new(one.clone()));
-                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
-                    let close =
-                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
-                    return chain_math(step, close);
-                }
-                if y == b.as_ref()
-                    && let Some(nonneg) = prove_nonneg(self, b)
-                    && let Some(rel) = prove_le(self, a, &one)
-                {
-                    let mid = IntegerMathTerm::Multiply(Box::new(one.clone()), b.clone());
-                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
-                    let close =
-                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
-                    return chain_math(step, close);
+            (sum, IntegerMathTerm::Multiply(a, b)) | (IntegerMathTerm::Multiply(a, b), sum) => {
+                for factor in [a, b] {
+                    let Some(coefficient) = factor_coefficient(sum, factor) else {
+                        continue;
+                    };
+                    let factored = IntegerMathTerm::Multiply(Box::new(coefficient), factor.clone());
+                    let order = |a: &IntegerMathTerm, b: &IntegerMathTerm| {
+                        Proposition::IntegerMathLessOrEqual(a.clone(), b.clone())
+                    };
+                    if matches!(right, IntegerMathTerm::Multiply(..)) {
+                        if let Some(regroup) = self.closed(order(left, &factored))
+                            && let Some(step) = self.bounded_product_order(&order(&factored, right))
+                        {
+                            return chain_math(regroup, step);
+                        }
+                    } else if let Some(regroup) = self.closed(order(&factored, right))
+                        && let Some(step) = self.bounded_product_order(&order(left, &factored))
+                    {
+                        return chain_math(step, regroup);
+                    }
                 }
             }
             _ => {}
@@ -1105,6 +1083,21 @@ fn expand_exact(term: &IntegerMathTerm) -> IntegerMathTerm {
         _ => None,
     };
     expanded.unwrap_or_else(|| term.clone())
+}
+
+/// Recover the coefficient of a common factor in a sum such as `n + i * n`.
+/// The closed integer judgment checks the regrouped product before it is used.
+fn factor_coefficient(term: &IntegerMathTerm, factor: &IntegerMathTerm) -> Option<IntegerMathTerm> {
+    match term {
+        _ if term == factor => Some(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
+        IntegerMathTerm::Multiply(a, b) if a.as_ref() == factor => Some(b.as_ref().clone()),
+        IntegerMathTerm::Multiply(a, b) if b.as_ref() == factor => Some(a.as_ref().clone()),
+        IntegerMathTerm::Add(a, b) => Some(IntegerMathTerm::Add(
+            Box::new(factor_coefficient(a, factor)?),
+            Box::new(factor_coefficient(b, factor)?),
+        )),
+        _ => None,
+    }
 }
 
 /// The operands of the additions at the root of `term`, left to right.

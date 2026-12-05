@@ -180,9 +180,8 @@ impl Program<'_> {
     }
 
     /// The canonical identities of the arrays in `state`'s formals and result
-    /// whose computed length is open, each once, in reading order. Only these
-    /// direct positions are served; an open length nested in an applied
-    /// record still refuses where it is read.
+    /// whose computed length is open, including the fields of applied data.
+    /// Each distinct array type contributes one length input.
     pub(in crate::read) fn open_extent_identities(
         &self,
         state: &crate::source_state::state::State,
@@ -208,6 +207,7 @@ impl Program<'_> {
         let mut pending: Vec<TypeReferenceHandle> = types.collect();
         pending.reverse();
         let mut identities = Vec::new();
+        let mut applications = Vec::new();
         while let Some(reference) = pending.pop() {
             if !reference.is_valid() || !typed.contains_type_reference(reference) {
                 continue;
@@ -227,6 +227,20 @@ impl Program<'_> {
                     pending.push(*element_type);
                 }
                 TypeReferenceNode::FixedArray { element_type, .. } => pending.push(*element_type),
+                TypeReferenceNode::Generic { .. } => {
+                    if !applications.contains(&reference)
+                        && let Some(data) = typed.data_application_definition(reference)
+                    {
+                        applications.push(reference);
+                        let start = pending.len();
+                        pending.extend(
+                            typed
+                                .data_member_fields(typed.data_members(data))
+                                .map(|field| field.type_reference),
+                        );
+                        pending[start..].reverse();
+                    }
+                }
                 TypeReferenceNode::Named { symbol, .. } => {
                     if let Some(argument) = self.source_scope.argument_for_parameter(*symbol)
                         && let Ok(supplied) = argument
@@ -243,16 +257,16 @@ impl Program<'_> {
         identities
     }
 
-    /// Form an open computed length over the const binders it names, each
-    /// an opaque value of its declared carrier, as `template_array_extent`
-    /// forms a generic data declaration's length. `owner` answers the
-    /// length's operator selections.
+    /// Check the length expression at its declared integer width. When every
+    /// binder names an input of this signature, retain the expression over
+    /// those exact inputs. Otherwise the signature can use only the length.
     pub(in crate::read) fn open_extent_length(
         &mut self,
         machine: MachineId,
         owner: SymbolHandle,
         argument: TypeReferenceHandle,
-    ) -> Checked<()> {
+        witness_inputs: Option<&[ConstBinding]>,
+    ) -> Checked<Option<semantic_vocabulary::ScalarTerm>> {
         use crate::read::clause_terms::ClauseUse;
         use crate::read::contracts::{ClauseScope, ResultTerm};
         use crate::source_state::data::TypeParameterKind;
@@ -266,7 +280,7 @@ impl Program<'_> {
         };
         let referenced =
             crate::source_state::references::collect_expression_references(self.typed, expression);
-        let mut bound = Vec::new();
+        let mut operands = Vec::new();
         for symbol in referenced.symbols {
             let Some(TypeParameterKind::Const { type_reference }) = self
                 .typed
@@ -276,8 +290,28 @@ impl Program<'_> {
                 continue;
             };
             let scalar_type = self.scalar_type(machine, type_reference)?;
-            let value = ValueId::new(bound.len() as u64 + 1)
-                .ok_or_else(|| unavailable("too many scalar index parameters"))?;
+            let binding = witness_inputs
+                .unwrap_or(&self.const_scope)
+                .iter()
+                .find(|binding| {
+                    binding.owner == machine
+                        && binding.symbol == symbol
+                        && binding.scalar_type == scalar_type
+                });
+            operands.push((symbol, scalar_type, binding.map(|binding| binding.value)));
+        }
+        // A witness can name an enclosing binder it cannot forward. In that
+        // case check the expression with distinct temporary identities for all
+        // operands, so none can alias a supplied input of a different type.
+        let supplied = operands.iter().all(|(_, _, value)| value.is_some());
+        let mut bound = Vec::with_capacity(operands.len());
+        for (symbol, scalar_type, input) in operands {
+            let value = if supplied {
+                input
+            } else {
+                ValueId::new(bound.len() as u64 + 1)
+            }
+            .ok_or_else(|| unavailable("too many scalar index parameters"))?;
             bound.push((symbol, ScalarTerm::value(value, scalar_type)));
         }
         let scope = ClauseScope {
@@ -290,7 +324,7 @@ impl Program<'_> {
             formal_fields: false,
             logical: None,
         };
-        let (_, length) = self
+        let (term, length) = self
             .clause_term(machine, &scope, expression, ClauseUse::Scalar(None))?
             .scalar(machine)?;
         let Some(semantic_vocabulary::ScalarType::Integer(integer)) = length.scalar() else {
@@ -305,7 +339,17 @@ impl Program<'_> {
                 "array length needs an unsigned integer of at most 64 bits",
             ));
         }
-        Ok(())
+        if !supplied {
+            return Ok(None);
+        }
+        let extent = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 extent");
+        let term = if integer == extent {
+            term
+        } else {
+            ScalarTerm::integer_widen(integer, extent, term)
+                .map_err(|_| unavailable("array extent cannot be widened to u64"))?
+        };
+        Ok(Some(term))
     }
 
     /// Read a named extent where its static argument was supplied. A forwarded
