@@ -21,7 +21,7 @@ public data IntPair {
 }
 
 // Cross-sum equivalence relation on `IntPair`.
-proposition int_pair_equivalent(left: IntPair, right: IntPair) =
+let int_pair_equivalent(left: IntPair, right: IntPair): |proof|::Type<0> =
     |proof|::Identity::<|nat|::Nat>(|nat|::add(left.pos, right.neg), |nat|::add(right.pos, left.neg));
 
 // Componentwise addition: (p1 - n1) + (p2 - n2) = (p1 + p2) - (n1 + n2).

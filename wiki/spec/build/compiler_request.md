@@ -387,6 +387,7 @@ The scalar-resource table assigns one `Incomplete` code per named private provis
 | 35 | `proof_search_integer_certificate_work` | 65,536 | 3 internal row | identity of the obligation left unproved |
 | 36 | `coverage_proof_goal_forms` | 0 | 3 internal row | identity of the obligation whose form the prover has no rule for |
 | 37 | `proof_search_goal_steps` | 100,000 | 3 internal row | identity of the obligation left unproved |
+| 38 | `proof_index_expansion_terms` | 64 (policy) | 3 internal row | identity of the obligation left unproved |
 
 Code 36 is a coverage provision, not a search budget, with requested amount 1 for the unsupported obligation at its coordinate. Raising a search limit never supplies a missing rule. Never reuse a source-form or proof-search code here; see [unproved goal form publication](#unproved-goal-form-publication).
 
@@ -402,6 +403,8 @@ Codes 27–35 are optional proof-search provisions in lowering:
 A refusal sets its coordinate to the internal row identity of the unproved obligation and sets `requested` to the declined draw (one past the limit for a unit draw, or the refused amount for a bulk check). Declining is a search bound, never a disproof: the unproved obligation yields `Incomplete`, and no artifact carrying the request may publish `checked`.
 
 `proof_search_goal_steps` (code 37) bounds proof search for one required goal: one step per goal started and one per known fact prepared again in a case branch. Once a machine spends a full limit on goals that timed out, each remaining goal in that machine gets 8,192 steps, and refusals report that active limit, the unproved obligation as coordinate, and one past the active limit as requested.
+
+`proof_index_expansion_terms` (code 38) reports exhaustion of the Build-configured [`index_expansion_terms`](configuration.md#proof-work-policy) summand allowance during an automatic record-index compatibility proof (default 64, overridden by the root `build.omg`). A refusal yields `Incomplete` (halt tag 2) with the effective granted summand allowance as `limit`, the needed summand count as `requested` (clamped at publication like other scalar resources), and the unproved obligation's internal row identity as coordinate, without publishing a `checked` artifact.
 
 The request-extent provisions cap declared subject and invocation lengths in the fixed header and check at phase 1 after framing, before decoding either section. Parser capacities bound the fixed tables of the Epsilon implementation; source depth and length are bounded only by memory and time, reporting `Incomplete` rather than a host stack overflow. Tape capacities bound payload bytes and relocation records, with payload-relative byte offsets as coordinates.
 

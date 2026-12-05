@@ -416,6 +416,98 @@ fn a_qualified_collection_selects_its_exact_borrowed_operator() {
 }
 
 #[test]
+fn qualified_collection_range_and_generic_domain_operator_matching() {
+    let read = |declaration: &str, body: &str| {
+        let source = format!(
+            r#"
+domain [u16; 4]::Terminated requires self[3] == 0u16;
+{declaration}
+machine entry() -> bool {{
+    let words: [u16; 4] in Terminated = [11u16, 23u16, 37u16, 0u16] as +Terminated;
+    {body}
+}}
+"#
+        );
+        let typed = crate::tests::boundary_calls::typed(&source);
+        operator_program(&typed)
+    };
+    let reject_detail = |verdict: Result<RouteVerdict, String>| match verdict {
+        Err(detail) => detail,
+        Ok(RouteVerdict::Rejected { violations, .. }) => violations
+            .into_iter()
+            .map(|violation| violation.statement)
+            .collect::<Vec<_>>()
+            .join("; "),
+        Ok(other) => panic!("a qualified collection needs a declaration or cast: {other:?}"),
+    };
+
+    // Ranging over a qualified collection without a matching `[..]` declaration
+    // or explicit `-Domain` cast is refused cleanly, while an explicit cast works.
+    let missing_range = reject_detail(read(
+        "",
+        "let slice: @[u16] = @words[0..2]; slice[0] == 11u16",
+    ));
+    assert!(
+        missing_range.contains("no `[..]` declaration accepts collection")
+            && missing_range.contains("a qualified collection requires")
+            && missing_range.contains("Terminated"),
+        "{missing_range}"
+    );
+    assert_operator_value(
+        read(
+            "",
+            "let view: @[u16; 4] = (@words) as -Terminated; let slice: @[u16] = @view[0..2]; slice[0] == 11u16",
+        ),
+        true,
+    );
+
+    // An unqualified user-collection `[]` declaration cannot absorb a domain.
+    let unqualified_user_collection = crate::tests::boundary_calls::typed(
+        r#"
+data Word [copy] { value: u16; }
+domain [Word; 4]::Marked;
+machine [] at(words: @[Word; 4], index: u64) -> Word { Word { value: 99u16 } }
+machine entry() -> bool {
+    let words: [Word; 4] in Marked = [
+        Word { value: 1u16 },
+        Word { value: 2u16 },
+        Word { value: 3u16 },
+        Word { value: 0u16 }
+    ] as +Marked;
+    words[3].value == 0u16
+}
+"#,
+    );
+    let unqualified = reject_detail(operator_program(&unqualified_user_collection));
+    assert!(
+        unqualified.contains("no `[]` declaration accepts collection")
+            && unqualified.contains("Marked"),
+        "{unqualified}"
+    );
+
+    // Generic indexed domains must match their exact domain arguments.
+    let generic_domain = |actual_tag: u64| {
+        let typed = crate::tests::boundary_calls::typed(&format!(
+            r#"
+domain<const N: u64> [u16; 4]::Tag<N>;
+machine [] at(words: @[u16; 4] in Tag<1>, index: u64) -> u16 {{ 42u16 }}
+machine entry() -> bool {{
+    let words: [u16; 4] in Tag<{actual_tag}> = [11u16, 23u16, 37u16, 0u16] as +Tag<{actual_tag}>;
+    words[3] == 42u16
+}}
+"#
+        ));
+        operator_program(&typed)
+    };
+    assert_operator_value(generic_domain(1), true);
+    let mismatched = reject_detail(generic_domain(2));
+    assert!(
+        mismatched.contains("no `[]` declaration accepts collection") && mismatched.contains("Tag"),
+        "{mismatched}"
+    );
+}
+
+#[test]
 fn declared_index_lends_the_collection_and_returns_the_selected_value() {
     let declarations = "data Cell [copy] { value: u32; }\n\
         machine [] at(buffer: @[Cell; 4], index: u64) -> Cell { Cell { value: 99u32 } }";

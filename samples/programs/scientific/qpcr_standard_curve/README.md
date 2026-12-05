@@ -31,15 +31,24 @@ limit (nonfinite fitted coefficients or required natural exponent outside
 [-700,700], including efficiency above exponent 700). An exit-12 partial report
 is diagnostic output, not a successful quantification.
 
-From the repository root, with a compiler built from the qualification revision:
+From the repository root, the following commands exercise the bundled example
+on Linux x86-64. The Psi command writes the guest's output and termination
+record to a new directory.
 
-```
-omega packages update --project samples/cli/scientific/qpcr_standard_curve --target linux_x86_64
-omega run --keep samples/cli/scientific/qpcr_standard_curve/main.omg < samples/cli/scientific/qpcr_standard_curve/input.txt
+```sh
+sample=samples/programs/scientific/qpcr_standard_curve
+export OMEGA_LIBRARY_ROOT="$PWD/source/library"
+omega --target linux_x86_64 --build-dir build/standard-curve-native "$sample/build.omg"
+build/standard-curve-native/omega-program < "$sample/input.txt"
+omega run --target linux_x86_64 --outputs build/standard-curve-psi "$sample/build.omg" < "$sample/input.txt"
 ```
 
-Build binds the exact main entry for Linux x86-64, Windows x86-64,
-and macOS arm64. Qualification records the actual host; bindings alone establish
-no execution result on other hosts. The application-private log/exp series do not
+On Linux x86-64, all 11 numerical cases matched the frozen decimal reference
+and all 40 refusal cases produced the expected exit status. Native and Psi
+agreed on stdout, stderr and exit status for every case. The source control
+in `controls/standard_bound` separately checks that index 8 is out of bounds
+for an array of length 8.
+
+The application-private log/exp series do not
 claim a full math library; reduction bounds and finite numerical limits are
 explicit.

@@ -1737,3 +1737,30 @@ fn float_bits_are_the_unsigned_integer_as_wide_as_the_format() {
         )),
     );
 }
+
+#[test]
+fn quantified_record_inputs_are_scoped_to_their_body() {
+    let binder = crate::PlaceId::new(9).unwrap();
+    let field = crate::StructuralFieldId::new(1).unwrap();
+    let scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let read = ScalarTerm::structural_read(
+        binder,
+        vec![crate::ScalarReadProjection::Static(
+            crate::CanonicalStructuralPathSegment::Field(field),
+        )],
+        scalar,
+    )
+    .unwrap();
+    let body = Proposition::Equal(read.clone(), read);
+    let quantified = Proposition::Universal {
+        carrier: crate::StructuralTypeId::new(1).unwrap(),
+        binder,
+        body: Box::new(body.clone()),
+    };
+    let context = PropositionContext::default();
+    assert_eq!(context.validate(&quantified), Ok(()));
+    assert_eq!(
+        context.validate(&Proposition::Conjunction(vec![quantified, body])),
+        Err(PropositionError::UnknownStructuralPlace(binder))
+    );
+}

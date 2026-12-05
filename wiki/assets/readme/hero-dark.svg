@@ -181,6 +181,32 @@
     <clipPath id="hero-dark-win-rose"><circle cx="450.0" cy="156.0" r="85.80"/></clipPath>
     <clipPath id="hero-dark-win-r1"><path d="M 569.00 423.00 L 569.00 224.00 C 569.00 169.12 590.84 139.72 608.00 126.00 C 625.16 139.72 647.00 169.12 647.00 224.00 L 647.00 423.00 Z"/></clipPath>
     <clipPath id="hero-dark-win-r2"><path d="M 669.00 423.00 L 669.00 250.00 C 669.00 207.44 688.60 184.64 704.00 174.00 C 719.40 184.64 739.00 207.44 739.00 250.00 L 739.00 423.00 Z"/></clipPath>
+
+    <radialGradient id="omega-hero-dark-flower-inner" cx="38%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#ff708c" stop-opacity="0.98"/>
+      <stop offset="48%" stop-color="#e61942" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#870924" stop-opacity="0.96"/>
+    </radialGradient>
+    <radialGradient id="omega-hero-dark-flower-outer" cx="38%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="50%" stop-color="#cbe4ff" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#5c8ed6" stop-opacity="0.96"/>
+    </radialGradient>
+    <radialGradient id="omega-hero-dark-flower-core" cx="42%" cy="36%" r="65%">
+      <stop offset="0%" stop-color="#fffbe0" stop-opacity="1"/>
+      <stop offset="52%" stop-color="#ffd252" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#c97410" stop-opacity="0.98"/>
+    </radialGradient>
+    <radialGradient id="omega-hero-dark-rose-ruby" cx="42%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#ff708c" stop-opacity="0.80"/>
+      <stop offset="52%" stop-color="#e61942" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#870924" stop-opacity="0.76"/>
+    </radialGradient>
+    <radialGradient id="omega-hero-dark-rose-alt" cx="42%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#70c8ff" stop-opacity="0.78"/>
+      <stop offset="52%" stop-color="#2472eb" stop-opacity="0.68"/>
+      <stop offset="100%" stop-color="#10358a" stop-opacity="0.74"/>
+    </radialGradient>
 </defs>
 <style>
   .title { font-family: Georgia, 'Palatino Linotype', 'Times New Roman', serif; }
@@ -1126,19 +1152,19 @@
 <line x1="161.0" y1="213.4" x2="231.0" y2="213.4" stroke="#090c12" stroke-width="1.05"/>
 <line x1="161.0" y1="268.0" x2="231.0" y2="268.0" stroke="#090c12" stroke-width="1.05"/>
 <path d="M 196.0 185.0 C 179.3 197.8 176.3 209.4 196.0 213.4 C 215.7 209.4 212.7 197.8 196.0 185.0 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.0"/>
-<path d="M 196.0 191.0 C 186.6 200.9 190.3 210.4 196.0 211.4 C 201.7 210.4 205.4 200.9 196.0 191.0 Z" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.82" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 196.0 191.0 C 186.6 200.9 190.3 210.4 196.0 211.4 C 201.7 210.4 205.4 200.9 196.0 191.0 Z" fill="url(#omega-hero-dark-rose-alt)" fill-opacity="0.94" stroke="#090c12" stroke-width="0.85"/>
 <line x1="196.0" y1="213.4" x2="196.0" y2="268.0" stroke="#090c12" stroke-width="0.9"/>
 <line x1="161.0" y1="240.7" x2="231.0" y2="240.7" stroke="#090c12" stroke-width="0.9"/>
 <path d="M 196.0 213.4 Q 206.4 230.3 223.3 240.7 Q 206.4 251.1 196.0 268.0 Q 185.6 251.1 168.7 240.7 Q 185.6 230.3 196.0 213.4 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.05"/>
-<circle cx="201.4" cy="240.7" r="4.5" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<circle cx="196.0" cy="246.1" r="4.5" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<circle cx="190.6" cy="240.7" r="4.5" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<circle cx="196.0" cy="235.3" r="4.5" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<polygon points="196.0,236.5 200.2,240.7 196.0,244.9 191.8,240.7" fill="url(#omega-hero-dark-amber-glass)" stroke="#090c12" stroke-width="0.75"/>
+<circle cx="201.4" cy="240.7" r="4.5" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<circle cx="196.0" cy="246.1" r="4.5" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<circle cx="190.6" cy="240.7" r="4.5" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<circle cx="196.0" cy="235.3" r="4.5" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="196.0,236.5 200.2,240.7 196.0,244.9 191.8,240.7" fill="url(#omega-hero-dark-flower-core)" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 168.70 423.00 L 168.70 297.00 C 168.70 282.44 183.99 274.64 196.00 271.00 C 208.01 274.64 223.30 282.44 223.30 297.00 L 223.30 423.00 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.05"/>
 <path d="M 178.53 423.00 L 178.53 304.00 C 178.53 291.12 188.31 284.22 196.00 281.00 C 203.69 284.22 213.47 291.12 213.47 304.00 L 213.47 423.00 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="0.9"/>
 <line x1="196.0" y1="281.0" x2="196.0" y2="423.0" stroke="#090c12" stroke-width="0.85" opacity="0.85"/>
-<polygon points="196.0,286.0 201.5,292.5 196.0,299.0 190.5,292.5" fill="url(#omega-hero-dark-silver-glass)" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="196.0,286.0 201.5,292.5 196.0,299.0 190.5,292.5" fill="url(#omega-hero-dark-flower-core)" stroke="#090c12" stroke-width="0.8"/>
 <polygon points="161.0,174.0 203.7,174.0 187.6,423.0 161.0,423.0" fill="#ffffff" opacity="0.09"/>
 <g>
 <path d="M 168.70 423.00 L 168.70 252.00 C 168.70 213.92 183.99 193.52 196.00 184.00 C 208.01 193.52 223.30 213.92 223.30 252.00 L 223.30 423.00 Z" stroke="#090c12" stroke-width="1.05" fill="none"/>
@@ -1171,19 +1197,19 @@
 <line x1="253.0" y1="181.8" x2="331.0" y2="181.8" stroke="#090c12" stroke-width="1.05"/>
 <line x1="253.0" y1="242.6" x2="331.0" y2="242.6" stroke="#090c12" stroke-width="1.05"/>
 <path d="M 292.0 137.0 C 273.4 157.1 270.1 177.8 292.0 181.8 C 313.9 177.8 310.6 157.1 292.0 137.0 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.0"/>
-<path d="M 292.0 143.0 C 281.5 162.1 285.7 178.8 292.0 179.8 C 298.3 178.8 302.5 162.1 292.0 143.0 Z" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.82" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 292.0 143.0 C 281.5 162.1 285.7 178.8 292.0 179.8 C 298.3 178.8 302.5 162.1 292.0 143.0 Z" fill="url(#omega-hero-dark-rose-alt)" fill-opacity="0.94" stroke="#090c12" stroke-width="0.85"/>
 <line x1="292.0" y1="181.8" x2="292.0" y2="242.6" stroke="#090c12" stroke-width="0.9"/>
 <line x1="253.0" y1="212.2" x2="331.0" y2="212.2" stroke="#090c12" stroke-width="0.9"/>
 <path d="M 292.0 181.8 Q 303.6 200.6 322.4 212.2 Q 303.6 223.8 292.0 242.6 Q 280.4 223.8 261.6 212.2 Q 280.4 200.6 292.0 181.8 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.05"/>
-<circle cx="298.8" cy="212.2" r="5.6" fill="url(#omega-hero-dark-ruby-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<circle cx="292.0" cy="219.0" r="5.6" fill="url(#omega-hero-dark-ruby-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<circle cx="285.2" cy="212.2" r="5.6" fill="url(#omega-hero-dark-ruby-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<circle cx="292.0" cy="205.4" r="5.6" fill="url(#omega-hero-dark-ruby-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<polygon points="292.0,208.0 296.2,212.2 292.0,216.4 287.8,212.2" fill="url(#omega-hero-dark-amber-glass)" stroke="#090c12" stroke-width="0.75"/>
+<circle cx="298.8" cy="212.2" r="5.6" fill="url(#omega-hero-dark-flower-inner)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<circle cx="292.0" cy="219.0" r="5.6" fill="url(#omega-hero-dark-flower-inner)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<circle cx="285.2" cy="212.2" r="5.6" fill="url(#omega-hero-dark-flower-inner)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<circle cx="292.0" cy="205.4" r="5.6" fill="url(#omega-hero-dark-flower-inner)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="292.0,208.0 296.2,212.2 292.0,216.4 287.8,212.2" fill="url(#omega-hero-dark-flower-core)" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 261.58 423.00 L 261.58 274.56 C 261.58 258.32 278.62 249.62 292.00 245.56 C 305.38 249.62 322.42 258.32 322.42 274.56 L 322.42 423.00 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.05"/>
 <path d="M 272.53 423.00 L 272.53 282.56 C 272.53 268.00 283.43 260.20 292.00 256.56 C 300.57 260.20 311.47 268.00 311.47 282.56 L 311.47 423.00 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="0.9"/>
 <line x1="292.0" y1="256.6" x2="292.0" y2="423.0" stroke="#090c12" stroke-width="0.85" opacity="0.85"/>
-<polygon points="292.0,262.1 298.0,269.6 292.0,277.1 286.0,269.6" fill="url(#omega-hero-dark-silver-glass)" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="292.0,262.1 298.0,269.6 292.0,277.1 286.0,269.6" fill="url(#omega-hero-dark-flower-core)" stroke="#090c12" stroke-width="0.8"/>
 <polygon points="253.0,126.0 300.6,126.0 282.6,423.0 253.0,423.0" fill="#ffffff" opacity="0.09"/>
 <g>
 <path d="M 261.58 423.00 L 261.58 226.00 C 261.58 175.60 278.62 148.60 292.00 136.00 C 305.38 148.60 322.42 175.60 322.42 226.00 L 322.42 423.00 Z" stroke="#090c12" stroke-width="1.05" fill="none"/>
@@ -1216,19 +1242,19 @@
 <line x1="569.0" y1="181.8" x2="647.0" y2="181.8" stroke="#090c12" stroke-width="1.05"/>
 <line x1="569.0" y1="242.6" x2="647.0" y2="242.6" stroke="#090c12" stroke-width="1.05"/>
 <path d="M 608.0 137.0 C 589.4 157.1 586.1 177.8 608.0 181.8 C 629.9 177.8 626.6 157.1 608.0 137.0 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.0"/>
-<path d="M 608.0 143.0 C 597.5 162.1 601.7 178.8 608.0 179.8 C 614.3 178.8 618.5 162.1 608.0 143.0 Z" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.82" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 608.0 143.0 C 597.5 162.1 601.7 178.8 608.0 179.8 C 614.3 178.8 618.5 162.1 608.0 143.0 Z" fill="url(#omega-hero-dark-rose-alt)" fill-opacity="0.94" stroke="#090c12" stroke-width="0.85"/>
 <line x1="608.0" y1="181.8" x2="608.0" y2="242.6" stroke="#090c12" stroke-width="0.9"/>
 <line x1="569.0" y1="212.2" x2="647.0" y2="212.2" stroke="#090c12" stroke-width="0.9"/>
 <path d="M 608.0 181.8 Q 619.6 200.6 638.4 212.2 Q 619.6 223.8 608.0 242.6 Q 596.4 223.8 577.6 212.2 Q 596.4 200.6 608.0 181.8 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.05"/>
-<circle cx="614.8" cy="212.2" r="5.6" fill="url(#omega-hero-dark-ruby-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<circle cx="608.0" cy="219.0" r="5.6" fill="url(#omega-hero-dark-ruby-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<circle cx="601.2" cy="212.2" r="5.6" fill="url(#omega-hero-dark-ruby-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<circle cx="608.0" cy="205.4" r="5.6" fill="url(#omega-hero-dark-ruby-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<polygon points="608.0,208.0 612.2,212.2 608.0,216.4 603.8,212.2" fill="url(#omega-hero-dark-amber-glass)" stroke="#090c12" stroke-width="0.75"/>
+<circle cx="614.8" cy="212.2" r="5.6" fill="url(#omega-hero-dark-flower-inner)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<circle cx="608.0" cy="219.0" r="5.6" fill="url(#omega-hero-dark-flower-inner)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<circle cx="601.2" cy="212.2" r="5.6" fill="url(#omega-hero-dark-flower-inner)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<circle cx="608.0" cy="205.4" r="5.6" fill="url(#omega-hero-dark-flower-inner)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="608.0,208.0 612.2,212.2 608.0,216.4 603.8,212.2" fill="url(#omega-hero-dark-flower-core)" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 577.58 423.00 L 577.58 274.56 C 577.58 258.32 594.62 249.62 608.00 245.56 C 621.38 249.62 638.42 258.32 638.42 274.56 L 638.42 423.00 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.05"/>
 <path d="M 588.53 423.00 L 588.53 282.56 C 588.53 268.00 599.43 260.20 608.00 256.56 C 616.57 260.20 627.47 268.00 627.47 282.56 L 627.47 423.00 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="0.9"/>
 <line x1="608.0" y1="256.6" x2="608.0" y2="423.0" stroke="#090c12" stroke-width="0.85" opacity="0.85"/>
-<polygon points="608.0,262.1 614.0,269.6 608.0,277.1 602.0,269.6" fill="url(#omega-hero-dark-silver-glass)" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="608.0,262.1 614.0,269.6 608.0,277.1 602.0,269.6" fill="url(#omega-hero-dark-flower-core)" stroke="#090c12" stroke-width="0.8"/>
 <polygon points="569.0,126.0 616.6,126.0 598.6,423.0 569.0,423.0" fill="#ffffff" opacity="0.09"/>
 <g>
 <path d="M 577.58 423.00 L 577.58 226.00 C 577.58 175.60 594.62 148.60 608.00 136.00 C 621.38 148.60 638.42 175.60 638.42 226.00 L 638.42 423.00 Z" stroke="#090c12" stroke-width="1.05" fill="none"/>
@@ -1261,19 +1287,19 @@
 <line x1="669.0" y1="213.4" x2="739.0" y2="213.4" stroke="#090c12" stroke-width="1.05"/>
 <line x1="669.0" y1="268.0" x2="739.0" y2="268.0" stroke="#090c12" stroke-width="1.05"/>
 <path d="M 704.0 185.0 C 687.3 197.8 684.3 209.4 704.0 213.4 C 723.7 209.4 720.7 197.8 704.0 185.0 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.0"/>
-<path d="M 704.0 191.0 C 694.6 200.9 698.3 210.4 704.0 211.4 C 709.7 210.4 713.4 200.9 704.0 191.0 Z" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.82" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 704.0 191.0 C 694.6 200.9 698.3 210.4 704.0 211.4 C 709.7 210.4 713.4 200.9 704.0 191.0 Z" fill="url(#omega-hero-dark-rose-alt)" fill-opacity="0.94" stroke="#090c12" stroke-width="0.85"/>
 <line x1="704.0" y1="213.4" x2="704.0" y2="268.0" stroke="#090c12" stroke-width="0.9"/>
 <line x1="669.0" y1="240.7" x2="739.0" y2="240.7" stroke="#090c12" stroke-width="0.9"/>
 <path d="M 704.0 213.4 Q 714.4 230.3 731.3 240.7 Q 714.4 251.1 704.0 268.0 Q 693.6 251.1 676.7 240.7 Q 693.6 230.3 704.0 213.4 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.05"/>
-<circle cx="709.4" cy="240.7" r="4.5" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<circle cx="704.0" cy="246.1" r="4.5" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<circle cx="698.6" cy="240.7" r="4.5" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<circle cx="704.0" cy="235.3" r="4.5" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.9" stroke="#090c12" stroke-width="0.8"/>
-<polygon points="704.0,236.5 708.2,240.7 704.0,244.9 699.8,240.7" fill="url(#omega-hero-dark-amber-glass)" stroke="#090c12" stroke-width="0.75"/>
+<circle cx="709.4" cy="240.7" r="4.5" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<circle cx="704.0" cy="246.1" r="4.5" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<circle cx="698.6" cy="240.7" r="4.5" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<circle cx="704.0" cy="235.3" r="4.5" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="704.0,236.5 708.2,240.7 704.0,244.9 699.8,240.7" fill="url(#omega-hero-dark-flower-core)" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 676.70 423.00 L 676.70 297.00 C 676.70 282.44 691.99 274.64 704.00 271.00 C 716.01 274.64 731.30 282.44 731.30 297.00 L 731.30 423.00 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.05"/>
 <path d="M 686.53 423.00 L 686.53 304.00 C 686.53 291.12 696.31 284.22 704.00 281.00 C 711.69 284.22 721.47 291.12 721.47 304.00 L 721.47 423.00 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="0.9"/>
 <line x1="704.0" y1="281.0" x2="704.0" y2="423.0" stroke="#090c12" stroke-width="0.85" opacity="0.85"/>
-<polygon points="704.0,286.0 709.5,292.5 704.0,299.0 698.5,292.5" fill="url(#omega-hero-dark-silver-glass)" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="704.0,286.0 709.5,292.5 704.0,299.0 698.5,292.5" fill="url(#omega-hero-dark-flower-core)" stroke="#090c12" stroke-width="0.8"/>
 <polygon points="669.0,174.0 711.7,174.0 695.6,423.0 669.0,423.0" fill="#ffffff" opacity="0.09"/>
 <g>
 <path d="M 676.70 423.00 L 676.70 252.00 C 676.70 213.92 691.99 193.52 704.00 184.00 C 716.01 193.52 731.30 213.92 731.30 252.00 L 731.30 423.00 Z" stroke="#090c12" stroke-width="1.05" fill="none"/>
@@ -1305,98 +1331,98 @@
 <path d="M 450.00 94.22 L 433.92 71.72 A 85.80 85.80 0 0 1 466.08 71.72 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.0"/>
 <line x1="450.0" y1="94.2" x2="450.0" y2="70.2" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 450.00 94.22 L 433.92 71.72 A 85.80 85.80 0 0 1 450.00 70.20 Z" fill="#ffffff" opacity="0.10"/>
-<polygon points="450.00 72.84 455.67 78.77 450.00 84.28 444.33 78.77" fill="url(#omega-hero-dark-amber-glass)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="450.00 72.84 455.67 78.77 450.00 84.28 444.33 78.77" fill="url(#omega-hero-dark-flower-core)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
 <path d="M 480.89 102.50 L 478.22 74.97 A 85.80 85.80 0 0 1 506.06 91.05 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.0"/>
 <line x1="480.9" y1="102.5" x2="492.9" y2="81.7" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 480.89 102.50 L 478.22 74.97 A 85.80 85.80 0 0 1 492.90 81.70 Z" fill="#ffffff" opacity="0.10"/>
-<polygon points="491.58 83.98 493.53 91.95 485.86 93.89 483.70 86.28" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="491.58 83.98 493.53 91.95 485.86 93.89 483.70 86.28" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.95" stroke="#090c12" stroke-width="0.8"/>
 <path d="M 503.50 125.11 L 514.95 99.94 A 85.80 85.80 0 0 1 531.03 127.78 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.0"/>
 <line x1="503.5" y1="125.1" x2="524.3" y2="113.1" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 503.50 125.11 L 514.95 99.94 A 85.80 85.80 0 0 1 524.30 113.10 Z" fill="#ffffff" opacity="0.10"/>
-<polygon points="522.02 114.42 519.72 122.30 512.11 120.14 514.05 112.47" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="522.02 114.42 519.72 122.30 512.11 120.14 514.05 112.47" fill="url(#omega-hero-dark-flower-inner)" fill-opacity="0.96" stroke="#090c12" stroke-width="0.8"/>
 <path d="M 511.78 156.00 L 534.28 139.92 A 85.80 85.80 0 0 1 534.28 172.08 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.0"/>
 <line x1="511.8" y1="156.0" x2="535.8" y2="156.0" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 511.78 156.00 L 534.28 139.92 A 85.80 85.80 0 0 1 535.80 156.00 Z" fill="#ffffff" opacity="0.10"/>
-<polygon points="533.16 156.00 527.23 161.67 521.72 156.00 527.23 150.33" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="533.16 156.00 527.23 161.67 521.72 156.00 527.23 150.33" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.95" stroke="#090c12" stroke-width="0.8"/>
 <path d="M 503.50 186.89 L 531.03 184.22 A 85.80 85.80 0 0 1 514.95 212.06 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.0"/>
 <line x1="503.5" y1="186.9" x2="524.3" y2="198.9" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 503.50 186.89 L 531.03 184.22 A 85.80 85.80 0 0 1 524.30 198.90 Z" fill="#ffffff" opacity="0.10"/>
-<polygon points="522.02 197.58 514.05 199.53 512.11 191.86 519.72 189.70" fill="url(#omega-hero-dark-amber-glass)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="522.02 197.58 514.05 199.53 512.11 191.86 519.72 189.70" fill="url(#omega-hero-dark-flower-core)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
 <path d="M 480.89 209.50 L 506.06 220.95 A 85.80 85.80 0 0 1 478.22 237.03 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.0"/>
 <line x1="480.9" y1="209.5" x2="492.9" y2="230.3" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 480.89 209.50 L 506.06 220.95 A 85.80 85.80 0 0 1 492.90 230.30 Z" fill="#ffffff" opacity="0.10"/>
-<polygon points="491.58 228.02 483.70 225.72 485.86 218.11 493.53 220.05" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="491.58 228.02 483.70 225.72 485.86 218.11 493.53 220.05" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.95" stroke="#090c12" stroke-width="0.8"/>
 <path d="M 450.00 217.78 L 466.08 240.28 A 85.80 85.80 0 0 1 433.92 240.28 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.0"/>
 <line x1="450.0" y1="217.8" x2="450.0" y2="241.8" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 450.00 217.78 L 466.08 240.28 A 85.80 85.80 0 0 1 450.00 241.80 Z" fill="#ffffff" opacity="0.10"/>
-<polygon points="450.00 239.16 444.33 233.23 450.00 227.72 455.67 233.23" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="450.00 239.16 444.33 233.23 450.00 227.72 455.67 233.23" fill="url(#omega-hero-dark-flower-inner)" fill-opacity="0.96" stroke="#090c12" stroke-width="0.8"/>
 <path d="M 419.11 209.50 L 421.78 237.03 A 85.80 85.80 0 0 1 393.94 220.95 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.0"/>
 <line x1="419.1" y1="209.5" x2="407.1" y2="230.3" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 419.11 209.50 L 421.78 237.03 A 85.80 85.80 0 0 1 407.10 230.30 Z" fill="#ffffff" opacity="0.10"/>
-<polygon points="408.42 228.02 406.47 220.05 414.14 218.11 416.30 225.72" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="408.42 228.02 406.47 220.05 414.14 218.11 416.30 225.72" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.95" stroke="#090c12" stroke-width="0.8"/>
 <path d="M 396.50 186.89 L 385.05 212.06 A 85.80 85.80 0 0 1 368.97 184.22 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.0"/>
 <line x1="396.5" y1="186.9" x2="375.7" y2="198.9" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 396.50 186.89 L 385.05 212.06 A 85.80 85.80 0 0 1 375.70 198.90 Z" fill="#ffffff" opacity="0.10"/>
-<polygon points="377.98 197.58 380.28 189.70 387.89 191.86 385.95 199.53" fill="url(#omega-hero-dark-amber-glass)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="377.98 197.58 380.28 189.70 387.89 191.86 385.95 199.53" fill="url(#omega-hero-dark-flower-core)" fill-opacity="0.98" stroke="#090c12" stroke-width="0.8"/>
 <path d="M 388.22 156.00 L 365.72 172.08 A 85.80 85.80 0 0 1 365.72 139.92 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.0"/>
 <line x1="388.2" y1="156.0" x2="364.2" y2="156.0" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 388.22 156.00 L 365.72 172.08 A 85.80 85.80 0 0 1 364.20 156.00 Z" fill="#ffffff" opacity="0.10"/>
-<polygon points="366.84 156.00 372.77 150.33 378.28 156.00 372.77 161.67" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="366.84 156.00 372.77 150.33 378.28 156.00 372.77 161.67" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.95" stroke="#090c12" stroke-width="0.8"/>
 <path d="M 396.50 125.11 L 368.97 127.78 A 85.80 85.80 0 0 1 385.05 99.94 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.0"/>
 <line x1="396.5" y1="125.1" x2="375.7" y2="113.1" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 396.50 125.11 L 368.97 127.78 A 85.80 85.80 0 0 1 375.70 113.10 Z" fill="#ffffff" opacity="0.10"/>
-<polygon points="377.98 114.42 385.95 112.47 387.89 120.14 380.28 122.30" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="377.98 114.42 385.95 112.47 387.89 120.14 380.28 122.30" fill="url(#omega-hero-dark-flower-inner)" fill-opacity="0.96" stroke="#090c12" stroke-width="0.8"/>
 <path d="M 419.11 102.50 L 393.94 91.05 A 85.80 85.80 0 0 1 421.78 74.97 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.0"/>
 <line x1="419.1" y1="102.5" x2="407.1" y2="81.7" stroke="#090c12" stroke-width="0.75"/>
 <path d="M 419.11 102.50 L 393.94 91.05 A 85.80 85.80 0 0 1 407.10 81.70 Z" fill="#ffffff" opacity="0.10"/>
-<polygon points="408.42 83.98 416.30 86.28 414.14 93.89 406.47 91.95" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.8"/>
+<polygon points="408.42 83.98 416.30 86.28 414.14 93.89 406.47 91.95" fill="url(#omega-hero-dark-flower-outer)" fill-opacity="0.95" stroke="#090c12" stroke-width="0.8"/>
 <path d="M 450.00 113.76 L 450.00 87.36 Q 456.77 75.32 472.21 73.12 Q 484.47 82.75 484.32 96.56 L 471.12 119.42 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.1"/>
 <path d="M 450.00 113.76 L 450.00 87.36 Q 456.77 75.32 472.21 73.12 L 460.93 115.20 Z" fill="#ffffff" opacity="0.11"/>
-<path d="M 461.37 113.57 Q 457.28 98.38 469.82 82.05 Q 472.51 102.46 461.37 113.57 Z" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.82" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 461.37 113.57 Q 457.28 98.38 469.82 82.05 Q 472.51 102.46 461.37 113.57 Z" fill="url(#omega-hero-dark-rose-ruby)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.85"/>
 <path d="M 461.37 113.57 Q 457.28 98.38 469.82 82.05" fill="none" stroke="#62789b" stroke-width="0.45" opacity="0.6"/>
 <path d="M 471.12 119.42 L 484.32 96.56 Q 496.20 89.52 510.67 95.33 Q 516.48 109.80 509.44 121.68 L 486.58 134.88 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.1"/>
 <path d="M 471.12 119.42 L 484.32 96.56 Q 496.20 89.52 510.67 95.33 L 479.87 126.13 Z" fill="#ffffff" opacity="0.11"/>
-<path d="M 481.06 124.94 Q 485.12 109.74 504.14 101.86 Q 496.26 120.88 481.06 124.94 Z" fill="url(#omega-hero-dark-cobalt-glass)" fill-opacity="0.94" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 481.06 124.94 Q 485.12 109.74 504.14 101.86 Q 496.26 120.88 481.06 124.94 Z" fill="url(#omega-hero-dark-rose-alt)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.85"/>
 <path d="M 481.06 124.94 Q 485.12 109.74 504.14 101.86" fill="none" stroke="#62789b" stroke-width="0.45" opacity="0.6"/>
 <path d="M 486.58 134.88 L 509.44 121.68 Q 523.25 121.53 532.88 133.79 Q 530.68 149.23 518.64 156.00 L 492.24 156.00 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.1"/>
 <path d="M 486.58 134.88 L 509.44 121.68 Q 523.25 121.53 532.88 133.79 L 490.80 145.07 Z" fill="#ffffff" opacity="0.11"/>
-<path d="M 492.43 144.63 Q 503.54 133.49 523.95 136.18 Q 507.62 148.72 492.43 144.63 Z" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.82" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 492.43 144.63 Q 503.54 133.49 523.95 136.18 Q 507.62 148.72 492.43 144.63 Z" fill="url(#omega-hero-dark-rose-ruby)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.85"/>
 <path d="M 492.43 144.63 Q 503.54 133.49 523.95 136.18" fill="none" stroke="#62789b" stroke-width="0.45" opacity="0.6"/>
 <path d="M 492.24 156.00 L 518.64 156.00 Q 530.68 162.77 532.88 178.21 Q 523.25 190.47 509.44 190.32 L 486.58 177.12 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.1"/>
 <path d="M 492.24 156.00 L 518.64 156.00 Q 530.68 162.77 532.88 178.21 L 490.80 166.93 Z" fill="#ffffff" opacity="0.11"/>
-<path d="M 492.43 167.37 Q 507.62 163.28 523.95 175.82 Q 503.54 178.51 492.43 167.37 Z" fill="url(#omega-hero-dark-cobalt-glass)" fill-opacity="0.94" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 492.43 167.37 Q 507.62 163.28 523.95 175.82 Q 503.54 178.51 492.43 167.37 Z" fill="url(#omega-hero-dark-rose-alt)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.85"/>
 <path d="M 492.43 167.37 Q 507.62 163.28 523.95 175.82" fill="none" stroke="#62789b" stroke-width="0.45" opacity="0.6"/>
 <path d="M 486.58 177.12 L 509.44 190.32 Q 516.48 202.20 510.67 216.67 Q 496.20 222.48 484.32 215.44 L 471.12 192.58 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.1"/>
 <path d="M 486.58 177.12 L 509.44 190.32 Q 516.48 202.20 510.67 216.67 L 479.87 185.87 Z" fill="#ffffff" opacity="0.11"/>
-<path d="M 481.06 187.06 Q 496.26 191.12 504.14 210.14 Q 485.12 202.26 481.06 187.06 Z" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.82" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 481.06 187.06 Q 496.26 191.12 504.14 210.14 Q 485.12 202.26 481.06 187.06 Z" fill="url(#omega-hero-dark-rose-ruby)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.85"/>
 <path d="M 481.06 187.06 Q 496.26 191.12 504.14 210.14" fill="none" stroke="#62789b" stroke-width="0.45" opacity="0.6"/>
 <path d="M 471.12 192.58 L 484.32 215.44 Q 484.47 229.25 472.21 238.88 Q 456.77 236.68 450.00 224.64 L 450.00 198.24 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.1"/>
 <path d="M 471.12 192.58 L 484.32 215.44 Q 484.47 229.25 472.21 238.88 L 460.93 196.80 Z" fill="#ffffff" opacity="0.11"/>
-<path d="M 461.37 198.43 Q 472.51 209.54 469.82 229.95 Q 457.28 213.62 461.37 198.43 Z" fill="url(#omega-hero-dark-cobalt-glass)" fill-opacity="0.94" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 461.37 198.43 Q 472.51 209.54 469.82 229.95 Q 457.28 213.62 461.37 198.43 Z" fill="url(#omega-hero-dark-rose-alt)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.85"/>
 <path d="M 461.37 198.43 Q 472.51 209.54 469.82 229.95" fill="none" stroke="#62789b" stroke-width="0.45" opacity="0.6"/>
 <path d="M 450.00 198.24 L 450.00 224.64 Q 443.23 236.68 427.79 238.88 Q 415.53 229.25 415.68 215.44 L 428.88 192.58 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.1"/>
 <path d="M 450.00 198.24 L 450.00 224.64 Q 443.23 236.68 427.79 238.88 L 439.07 196.80 Z" fill="#ffffff" opacity="0.11"/>
-<path d="M 438.63 198.43 Q 442.72 213.62 430.18 229.95 Q 427.49 209.54 438.63 198.43 Z" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.82" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 438.63 198.43 Q 442.72 213.62 430.18 229.95 Q 427.49 209.54 438.63 198.43 Z" fill="url(#omega-hero-dark-rose-ruby)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.85"/>
 <path d="M 438.63 198.43 Q 442.72 213.62 430.18 229.95" fill="none" stroke="#62789b" stroke-width="0.45" opacity="0.6"/>
 <path d="M 428.88 192.58 L 415.68 215.44 Q 403.80 222.48 389.33 216.67 Q 383.52 202.20 390.56 190.32 L 413.42 177.12 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.1"/>
 <path d="M 428.88 192.58 L 415.68 215.44 Q 403.80 222.48 389.33 216.67 L 420.13 185.87 Z" fill="#ffffff" opacity="0.11"/>
-<path d="M 418.94 187.06 Q 414.88 202.26 395.86 210.14 Q 403.74 191.12 418.94 187.06 Z" fill="url(#omega-hero-dark-cobalt-glass)" fill-opacity="0.94" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 418.94 187.06 Q 414.88 202.26 395.86 210.14 Q 403.74 191.12 418.94 187.06 Z" fill="url(#omega-hero-dark-rose-alt)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.85"/>
 <path d="M 418.94 187.06 Q 414.88 202.26 395.86 210.14" fill="none" stroke="#62789b" stroke-width="0.45" opacity="0.6"/>
 <path d="M 413.42 177.12 L 390.56 190.32 Q 376.75 190.47 367.12 178.21 Q 369.32 162.77 381.36 156.00 L 407.76 156.00 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.1"/>
 <path d="M 413.42 177.12 L 390.56 190.32 Q 376.75 190.47 367.12 178.21 L 409.20 166.93 Z" fill="#ffffff" opacity="0.11"/>
-<path d="M 407.57 167.37 Q 396.46 178.51 376.05 175.82 Q 392.38 163.28 407.57 167.37 Z" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.82" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 407.57 167.37 Q 396.46 178.51 376.05 175.82 Q 392.38 163.28 407.57 167.37 Z" fill="url(#omega-hero-dark-rose-ruby)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.85"/>
 <path d="M 407.57 167.37 Q 396.46 178.51 376.05 175.82" fill="none" stroke="#62789b" stroke-width="0.45" opacity="0.6"/>
 <path d="M 407.76 156.00 L 381.36 156.00 Q 369.32 149.23 367.12 133.79 Q 376.75 121.53 390.56 121.68 L 413.42 134.88 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.1"/>
 <path d="M 407.76 156.00 L 381.36 156.00 Q 369.32 149.23 367.12 133.79 L 409.20 145.07 Z" fill="#ffffff" opacity="0.11"/>
-<path d="M 407.57 144.63 Q 392.38 148.72 376.05 136.18 Q 396.46 133.49 407.57 144.63 Z" fill="url(#omega-hero-dark-cobalt-glass)" fill-opacity="0.94" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 407.57 144.63 Q 392.38 148.72 376.05 136.18 Q 396.46 133.49 407.57 144.63 Z" fill="url(#omega-hero-dark-rose-alt)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.85"/>
 <path d="M 407.57 144.63 Q 392.38 148.72 376.05 136.18" fill="none" stroke="#62789b" stroke-width="0.45" opacity="0.6"/>
 <path d="M 413.42 134.88 L 390.56 121.68 Q 383.52 109.80 389.33 95.33 Q 403.80 89.52 415.68 96.56 L 428.88 119.42 Z" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.1"/>
 <path d="M 413.42 134.88 L 390.56 121.68 Q 383.52 109.80 389.33 95.33 L 420.13 126.13 Z" fill="#ffffff" opacity="0.11"/>
-<path d="M 418.94 124.94 Q 403.74 120.88 395.86 101.86 Q 414.88 109.74 418.94 124.94 Z" fill="url(#omega-hero-dark-silver-glass)" fill-opacity="0.82" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 418.94 124.94 Q 403.74 120.88 395.86 101.86 Q 414.88 109.74 418.94 124.94 Z" fill="url(#omega-hero-dark-rose-ruby)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.85"/>
 <path d="M 418.94 124.94 Q 403.74 120.88 395.86 101.86" fill="none" stroke="#62789b" stroke-width="0.45" opacity="0.6"/>
 <path d="M 428.88 119.42 L 415.68 96.56 Q 415.53 82.75 427.79 73.12 Q 443.23 75.32 450.00 87.36 L 450.00 113.76 Z" fill="url(#omega-hero-dark-slate-glass)" stroke="#090c12" stroke-width="1.1"/>
 <path d="M 428.88 119.42 L 415.68 96.56 Q 415.53 82.75 427.79 73.12 L 439.07 115.20 Z" fill="#ffffff" opacity="0.11"/>
-<path d="M 438.63 113.57 Q 427.49 102.46 430.18 82.05 Q 442.72 98.38 438.63 113.57 Z" fill="url(#omega-hero-dark-cobalt-glass)" fill-opacity="0.94" stroke="#090c12" stroke-width="0.85"/>
+<path d="M 438.63 113.57 Q 427.49 102.46 430.18 82.05 Q 442.72 98.38 438.63 113.57 Z" fill="url(#omega-hero-dark-rose-alt)" fill-opacity="0.92" stroke="#090c12" stroke-width="0.85"/>
 <path d="M 438.63 113.57 Q 427.49 102.46 430.18 82.05" fill="none" stroke="#62789b" stroke-width="0.45" opacity="0.6"/>
 <circle cx="450.0" cy="156.0" r="85.80" fill="none" stroke="#090c12" stroke-width="1.5"/>
 <circle cx="450.0" cy="156.0" r="84.80" fill="none" stroke="#e09f3e" stroke-width="0.55" opacity="0.7"/>

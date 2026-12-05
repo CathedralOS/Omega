@@ -1,0 +1,1080 @@
+use super::super::request_validation::byte_loop_registers;
+use super::*;
+
+const UNARY_16_16: MemEff = MemEff::PackedUnary16To16BytesV1 {
+    source_pointer_operand: 0,
+    destination_pointer_operand: 1,
+};
+
+const BINARY_MEM: MemEff = MemEff::PackedBinary16BytesV1 {
+    left_pointer_operand: 0,
+    right_pointer_operand: 1,
+    destination_pointer_operand: 2,
+};
+
+const DEINTERLEAVE3_SHUF_LO: u64 = 0x0401_0f0c_0906_0300;
+const DEINTERLEAVE3_SHUF_HI: u64 = 0x0e0b_0805_020d_0a07;
+const INTERLEAVE3_UNSHUF_LO: u64 = 0x0802_0c07_010b_0600;
+const INTERLEAVE3_UNSHUF_HI: u64 = 0x050f_0a04_0e09_030d;
+
+const XMM0_TO_5: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+const XMM0_TO_6: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6"];
+const RAX_XMM0_TO_5: &[&str] = &["rax", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+const RAX_XMM0_TO_7: &[&str] = &[
+    "rax", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+];
+
+fn load_xmm_const_via_rax(insns: &mut Vec<Insn>, dst: u8, lo: u64, hi: u64) {
+    insns.extend([
+        Insn::MovabsGprImm64 {
+            destination_gpr: 0,
+            immediate: lo,
+        },
+        Insn::VmovqFromGpr {
+            destination_xmm: dst,
+            source_gpr: 0,
+        },
+        Insn::MovabsGprImm64 {
+            destination_gpr: 0,
+            immediate: hi,
+        },
+        Insn::Vpinsrq {
+            destination_xmm: dst,
+            source_xmm: dst,
+            source_gpr: 0,
+            lane: 1,
+        },
+    ]);
+}
+
+fn deinterleave3_channels(
+    insns: &mut Vec<Insn>,
+    [p0, p1, p2]: [u8; 3],
+    [o0, o1, o2]: [u8; 3],
+    tmp: u8,
+) {
+    // Channel 0: p0[0..6], p1[11..16], p2[6..11]
+    insns.extend([
+        Insn::VpslldqImm {
+            destination_xmm: o0,
+            source_xmm: p0,
+            count: 10,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: o0,
+            source_xmm: o0,
+            count: 10,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: tmp,
+            source_xmm: p1,
+            count: 11,
+        },
+        Insn::VpslldqImm {
+            destination_xmm: tmp,
+            source_xmm: tmp,
+            count: 6,
+        },
+        Insn::Vpor {
+            destination_xmm: o0,
+            left_xmm: o0,
+            right_xmm: tmp,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: tmp,
+            source_xmm: p2,
+            count: 6,
+        },
+        Insn::VpslldqImm {
+            destination_xmm: tmp,
+            source_xmm: tmp,
+            count: 11,
+        },
+        Insn::Vpor {
+            destination_xmm: o0,
+            left_xmm: o0,
+            right_xmm: tmp,
+        },
+    ]);
+    // Channel 1: p0[6..11], p1[0..6], p2[11..16]
+    insns.extend([
+        Insn::VpslldqImm {
+            destination_xmm: o1,
+            source_xmm: p0,
+            count: 5,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: o1,
+            source_xmm: o1,
+            count: 11,
+        },
+        Insn::VpslldqImm {
+            destination_xmm: tmp,
+            source_xmm: p1,
+            count: 10,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: tmp,
+            source_xmm: tmp,
+            count: 5,
+        },
+        Insn::Vpor {
+            destination_xmm: o1,
+            left_xmm: o1,
+            right_xmm: tmp,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: tmp,
+            source_xmm: p2,
+            count: 11,
+        },
+        Insn::VpslldqImm {
+            destination_xmm: tmp,
+            source_xmm: tmp,
+            count: 11,
+        },
+        Insn::Vpor {
+            destination_xmm: o1,
+            left_xmm: o1,
+            right_xmm: tmp,
+        },
+    ]);
+    // Channel 2: p0[11..16], p1[6..11], p2[0..6]
+    insns.extend([
+        Insn::VpsrldqImm {
+            destination_xmm: o2,
+            source_xmm: p0,
+            count: 11,
+        },
+        Insn::VpslldqImm {
+            destination_xmm: tmp,
+            source_xmm: p1,
+            count: 5,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: tmp,
+            source_xmm: tmp,
+            count: 6,
+        },
+        Insn::Vpor {
+            destination_xmm: o2,
+            left_xmm: o2,
+            right_xmm: tmp,
+        },
+        Insn::VpslldqImm {
+            destination_xmm: tmp,
+            source_xmm: p2,
+            count: 10,
+        },
+        Insn::Vpor {
+            destination_xmm: o2,
+            left_xmm: o2,
+            right_xmm: tmp,
+        },
+    ]);
+}
+
+fn interleave3_chunk0(insns: &mut Vec<Insn>, [r, g, b]: [u8; 3], unshuf: u8, acc: u8, tmp: u8) {
+    insns.extend([
+        Insn::VpslldqImm {
+            destination_xmm: acc,
+            source_xmm: r,
+            count: 10,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: acc,
+            source_xmm: acc,
+            count: 10,
+        },
+        Insn::VpslldqImm {
+            destination_xmm: tmp,
+            source_xmm: g,
+            count: 11,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: tmp,
+            source_xmm: tmp,
+            count: 5,
+        },
+        Insn::Vpor {
+            destination_xmm: acc,
+            left_xmm: acc,
+            right_xmm: tmp,
+        },
+        Insn::VpslldqImm {
+            destination_xmm: tmp,
+            source_xmm: b,
+            count: 11,
+        },
+        Insn::Vpor {
+            destination_xmm: acc,
+            left_xmm: acc,
+            right_xmm: tmp,
+        },
+        Insn::Vpshufb {
+            destination_xmm: acc,
+            left_xmm: acc,
+            right_xmm: unshuf,
+        },
+    ]);
+}
+
+fn interleave3_chunk1(insns: &mut Vec<Insn>, [r, g, b]: [u8; 3], unshuf: u8, acc: u8, tmp: u8) {
+    insns.extend([
+        Insn::VpslldqImm {
+            destination_xmm: acc,
+            source_xmm: g,
+            count: 5,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: acc,
+            source_xmm: acc,
+            count: 10,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: tmp,
+            source_xmm: b,
+            count: 5,
+        },
+        Insn::VpslldqImm {
+            destination_xmm: tmp,
+            source_xmm: tmp,
+            count: 11,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: tmp,
+            source_xmm: tmp,
+            count: 5,
+        },
+        Insn::Vpor {
+            destination_xmm: acc,
+            left_xmm: acc,
+            right_xmm: tmp,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: tmp,
+            source_xmm: r,
+            count: 6,
+        },
+        Insn::VpslldqImm {
+            destination_xmm: tmp,
+            source_xmm: tmp,
+            count: 11,
+        },
+        Insn::Vpor {
+            destination_xmm: acc,
+            left_xmm: acc,
+            right_xmm: tmp,
+        },
+        Insn::Vpshufb {
+            destination_xmm: acc,
+            left_xmm: acc,
+            right_xmm: unshuf,
+        },
+    ]);
+}
+
+fn interleave3_chunk2(insns: &mut Vec<Insn>, [r, g, b]: [u8; 3], unshuf: u8, acc: u8, tmp: u8) {
+    insns.extend([
+        Insn::VpsrldqImm {
+            destination_xmm: acc,
+            source_xmm: b,
+            count: 10,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: tmp,
+            source_xmm: r,
+            count: 11,
+        },
+        Insn::VpslldqImm {
+            destination_xmm: tmp,
+            source_xmm: tmp,
+            count: 6,
+        },
+        Insn::Vpor {
+            destination_xmm: acc,
+            left_xmm: acc,
+            right_xmm: tmp,
+        },
+        Insn::VpsrldqImm {
+            destination_xmm: tmp,
+            source_xmm: g,
+            count: 11,
+        },
+        Insn::VpslldqImm {
+            destination_xmm: tmp,
+            source_xmm: tmp,
+            count: 11,
+        },
+        Insn::Vpor {
+            destination_xmm: acc,
+            left_xmm: acc,
+            right_xmm: tmp,
+        },
+        Insn::Vpshufb {
+            destination_xmm: acc,
+            left_xmm: acc,
+            right_xmm: unshuf,
+        },
+    ]);
+}
+
+pub(super) fn spec(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<PackedSpec, Error> {
+    match kind {
+        Kind::PackedConcatU8x8 => {
+            let [left, right, dst] = byte_loop_registers::<3>(
+                physical,
+                alternative,
+                Family::PackedConcatU8x8,
+                operands,
+                3,
+            )?;
+            Ok(mem_spec(
+                vec![
+                    Insn::VmovqLoad {
+                        destination_xmm: 0,
+                        base: left,
+                        disp: 0,
+                    },
+                    Insn::VmovqLoad {
+                        destination_xmm: 1,
+                        base: right,
+                        disp: 0,
+                    },
+                    Insn::Vpunpcklqdq {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    },
+                    Insn::VmovdquStore {
+                        base: dst,
+                        disp: 0,
+                        source_xmm: 0,
+                    },
+                ],
+                operands,
+                &["xmm0", "xmm1"],
+                BINARY_MEM,
+            ))
+        }
+        Kind::PackedDeinterleave3U8x16MemToRegs => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedDeinterleave3U8x16MemToRegs,
+            )?;
+            let &[base_id, o0_id, o1_id, o2_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let base = resolve_gpr(physical, base_id)?;
+            let outs = [
+                resolve_xmm(physical, o0_id)?,
+                resolve_xmm(physical, o1_id)?,
+                resolve_xmm(physical, o2_id)?,
+            ];
+            if outs[0] == outs[1] || outs[0] == outs[2] || outs[1] == outs[2] {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut scratches = (0_u8..8).filter(|r| !outs.contains(r));
+            let shuf = scratches.next().expect("eight minus three leaves five");
+            let p0 = scratches.next().expect("five scratches");
+            let p1 = scratches.next().expect("five scratches");
+            let p2 = scratches.next().expect("five scratches");
+            let tmp = scratches.next().expect("five scratches");
+            let mut insns = Vec::with_capacity(34);
+            load_xmm_const_via_rax(
+                &mut insns,
+                shuf,
+                DEINTERLEAVE3_SHUF_LO,
+                DEINTERLEAVE3_SHUF_HI,
+            );
+            for (chunk, p) in [p0, p1, p2].into_iter().enumerate() {
+                insns.push(Insn::VmovdquLoad {
+                    destination_xmm: p,
+                    base,
+                    disp: (chunk as i32) * 16,
+                });
+                insns.push(Insn::Vpshufb {
+                    destination_xmm: p,
+                    left_xmm: p,
+                    right_xmm: shuf,
+                });
+            }
+            deinterleave3_channels(&mut insns, [p0, p1, p2], outs, tmp);
+            Ok(PackedSpec {
+                instructions: insns,
+                reads: vec![base_id],
+                writes: vec![o0_id, o1_id, o2_id],
+                ext_reads: vec![0],
+                ext_writes: vec![1, 2, 3],
+                clobbers: RAX_XMM0_TO_7,
+                memory: MemEff::PackedVectorLoadBytesV1 {
+                    pointer_operand: 0,
+                    byte_count: 48,
+                },
+                trap: Trap::MayArchitecturalFaultV1,
+            })
+        }
+        Kind::PackedDeinterleave3U8x16 => {
+            let [src, dst] = byte_loop_registers::<2>(
+                physical,
+                alternative,
+                Family::PackedDeinterleave3U8x16,
+                operands,
+                2,
+            )?;
+            let mut insns = Vec::with_capacity(37);
+            load_xmm_const_via_rax(&mut insns, 3, DEINTERLEAVE3_SHUF_LO, DEINTERLEAVE3_SHUF_HI);
+            for (chunk, reg) in [0_u8, 1, 2].into_iter().enumerate() {
+                insns.push(Insn::VmovdquLoad {
+                    destination_xmm: reg,
+                    base: src,
+                    disp: (chunk as i32) * 16,
+                });
+                insns.push(Insn::Vpshufb {
+                    destination_xmm: reg,
+                    left_xmm: reg,
+                    right_xmm: 3,
+                });
+            }
+            deinterleave3_channels(&mut insns, [0, 1, 2], [4, 6, 7], 5);
+            for (chunk, reg) in [4_u8, 6, 7].into_iter().enumerate() {
+                insns.push(Insn::VmovdquStore {
+                    base: dst,
+                    disp: (chunk as i32) * 16,
+                    source_xmm: reg,
+                });
+            }
+            Ok(mem_spec(insns, operands, RAX_XMM0_TO_7, UNARY_16_16))
+        }
+        Kind::PackedInterleave3U8x16RegsToMem => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedInterleave3U8x16RegsToMem,
+            )?;
+            let &[base_id, r_id, g_id, b_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let base = resolve_gpr(physical, base_id)?;
+            let ins = [
+                resolve_xmm(physical, r_id)?,
+                resolve_xmm(physical, g_id)?,
+                resolve_xmm(physical, b_id)?,
+            ];
+            let mut scratches = (0_u8..6).filter(|r| !ins.contains(r));
+            let unshuf = scratches.next().expect("six minus three leaves three");
+            let acc = scratches.next().expect("three scratches");
+            let tmp = scratches.next().expect("three scratches");
+            let mut insns = Vec::with_capacity(36);
+            load_xmm_const_via_rax(
+                &mut insns,
+                unshuf,
+                INTERLEAVE3_UNSHUF_LO,
+                INTERLEAVE3_UNSHUF_HI,
+            );
+            interleave3_chunk0(&mut insns, ins, unshuf, acc, tmp);
+            insns.push(Insn::VmovdquStore {
+                base,
+                disp: 0,
+                source_xmm: acc,
+            });
+            interleave3_chunk1(&mut insns, ins, unshuf, acc, tmp);
+            insns.push(Insn::VmovdquStore {
+                base,
+                disp: 16,
+                source_xmm: acc,
+            });
+            interleave3_chunk2(&mut insns, ins, unshuf, acc, tmp);
+            insns.push(Insn::VmovdquStore {
+                base,
+                disp: 32,
+                source_xmm: acc,
+            });
+            Ok(PackedSpec {
+                instructions: insns,
+                reads: operands.to_vec(),
+                writes: Vec::new(),
+                ext_reads: vec![0, 1, 2, 3],
+                ext_writes: Vec::new(),
+                clobbers: RAX_XMM0_TO_5,
+                memory: MemEff::PackedVectorStoreBytesV1 {
+                    pointer_operand: 0,
+                    byte_count: 48,
+                },
+                trap: Trap::MayArchitecturalFaultV1,
+            })
+        }
+        Kind::PackedInterleave3U8x16 => {
+            let [src, dst] = byte_loop_registers::<2>(
+                physical,
+                alternative,
+                Family::PackedInterleave3U8x16,
+                operands,
+                2,
+            )?;
+            let mut insns = Vec::with_capacity(40);
+            for (chunk, reg) in [0_u8, 1, 2].into_iter().enumerate() {
+                insns.push(Insn::VmovdquLoad {
+                    destination_xmm: reg,
+                    base: src,
+                    disp: (chunk as i32) * 16,
+                });
+            }
+            load_xmm_const_via_rax(&mut insns, 3, INTERLEAVE3_UNSHUF_LO, INTERLEAVE3_UNSHUF_HI);
+            interleave3_chunk0(&mut insns, [0, 1, 2], 3, 6, 5);
+            interleave3_chunk1(&mut insns, [0, 1, 2], 3, 7, 5);
+            interleave3_chunk2(&mut insns, [0, 1, 2], 3, 4, 5);
+            for (chunk, reg) in [6_u8, 7, 4].into_iter().enumerate() {
+                insns.push(Insn::VmovdquStore {
+                    base: dst,
+                    disp: (chunk as i32) * 16,
+                    source_xmm: reg,
+                });
+            }
+            Ok(mem_spec(insns, operands, RAX_XMM0_TO_7, UNARY_16_16))
+        }
+        Kind::PackedDeinterleave4U8x16MemToRegs => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedDeinterleave4U8x16MemToRegs,
+            )?;
+            let &[base_id, o0_id, o1_id, o2_id, o3_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let base = resolve_gpr(physical, base_id)?;
+            let outs = [
+                resolve_xmm(physical, o0_id)?,
+                resolve_xmm(physical, o1_id)?,
+                resolve_xmm(physical, o2_id)?,
+                resolve_xmm(physical, o3_id)?,
+            ];
+            if (0..4).any(|i| outs[i + 1..].contains(&outs[i])) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let [o0, o1, o2, o3] = outs;
+            let mut scratches = (0_u8..6).filter(|r| !outs.contains(r));
+            let t0 = scratches.next().expect("six minus four leaves two");
+            let t1 = scratches.next().expect("two scratches");
+            let insns = vec![
+                Insn::VmovdquLoad {
+                    destination_xmm: o0,
+                    base,
+                    disp: 0,
+                },
+                Insn::VmovdquLoad {
+                    destination_xmm: o1,
+                    base,
+                    disp: 16,
+                },
+                Insn::VmovdquLoad {
+                    destination_xmm: o2,
+                    base,
+                    disp: 32,
+                },
+                Insn::VmovdquLoad {
+                    destination_xmm: o3,
+                    base,
+                    disp: 48,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: t0,
+                    left_xmm: o0,
+                    right_xmm: o1,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: t1,
+                    left_xmm: o0,
+                    right_xmm: o1,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: o0,
+                    left_xmm: o2,
+                    right_xmm: o3,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: o1,
+                    left_xmm: o2,
+                    right_xmm: o3,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: o2,
+                    left_xmm: t0,
+                    right_xmm: t1,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: o3,
+                    left_xmm: t0,
+                    right_xmm: t1,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: t0,
+                    left_xmm: o2,
+                    right_xmm: o3,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: t1,
+                    left_xmm: o2,
+                    right_xmm: o3,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: o2,
+                    left_xmm: o0,
+                    right_xmm: o1,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: o3,
+                    left_xmm: o0,
+                    right_xmm: o1,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: o0,
+                    left_xmm: o2,
+                    right_xmm: o3,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: o1,
+                    left_xmm: o2,
+                    right_xmm: o3,
+                },
+                Insn::Vpunpcklqdq {
+                    destination_xmm: o2,
+                    left_xmm: t0,
+                    right_xmm: o0,
+                },
+                Insn::Vpunpckhqdq {
+                    destination_xmm: t0,
+                    left_xmm: t0,
+                    right_xmm: o0,
+                },
+                Insn::VmovapsReg {
+                    destination_xmm: o0,
+                    source_xmm: o2,
+                },
+                Insn::Vpunpcklqdq {
+                    destination_xmm: o2,
+                    left_xmm: t1,
+                    right_xmm: o1,
+                },
+                Insn::Vpunpckhqdq {
+                    destination_xmm: o3,
+                    left_xmm: t1,
+                    right_xmm: o1,
+                },
+                Insn::VmovapsReg {
+                    destination_xmm: o1,
+                    source_xmm: t0,
+                },
+            ];
+            Ok(PackedSpec {
+                instructions: insns,
+                reads: vec![base_id],
+                writes: vec![o0_id, o1_id, o2_id, o3_id],
+                ext_reads: vec![0],
+                ext_writes: vec![1, 2, 3, 4],
+                clobbers: XMM0_TO_5,
+                memory: MemEff::PackedVectorLoadBytesV1 {
+                    pointer_operand: 0,
+                    byte_count: 64,
+                },
+                trap: Trap::MayArchitecturalFaultV1,
+            })
+        }
+        Kind::PackedDeinterleave4U8x16 => {
+            let [src, dst] = byte_loop_registers::<2>(
+                physical,
+                alternative,
+                Family::PackedDeinterleave4U8x16,
+                operands,
+                2,
+            )?;
+            let insns = vec![
+                Insn::VmovdquLoad {
+                    destination_xmm: 0,
+                    base: src,
+                    disp: 0,
+                },
+                Insn::VmovdquLoad {
+                    destination_xmm: 1,
+                    base: src,
+                    disp: 16,
+                },
+                Insn::VmovdquLoad {
+                    destination_xmm: 2,
+                    base: src,
+                    disp: 32,
+                },
+                Insn::VmovdquLoad {
+                    destination_xmm: 3,
+                    base: src,
+                    disp: 48,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: 4,
+                    left_xmm: 0,
+                    right_xmm: 1,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: 5,
+                    left_xmm: 0,
+                    right_xmm: 1,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: 0,
+                    left_xmm: 2,
+                    right_xmm: 3,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: 1,
+                    left_xmm: 2,
+                    right_xmm: 3,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: 2,
+                    left_xmm: 4,
+                    right_xmm: 5,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: 3,
+                    left_xmm: 4,
+                    right_xmm: 5,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: 4,
+                    left_xmm: 2,
+                    right_xmm: 3,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: 5,
+                    left_xmm: 2,
+                    right_xmm: 3,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: 2,
+                    left_xmm: 0,
+                    right_xmm: 1,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: 3,
+                    left_xmm: 0,
+                    right_xmm: 1,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: 0,
+                    left_xmm: 2,
+                    right_xmm: 3,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: 1,
+                    left_xmm: 2,
+                    right_xmm: 3,
+                },
+                Insn::Vpunpcklqdq {
+                    destination_xmm: 2,
+                    left_xmm: 4,
+                    right_xmm: 0,
+                },
+                Insn::VmovdquStore {
+                    base: dst,
+                    disp: 0,
+                    source_xmm: 2,
+                },
+                Insn::Vpunpckhqdq {
+                    destination_xmm: 2,
+                    left_xmm: 4,
+                    right_xmm: 0,
+                },
+                Insn::VmovdquStore {
+                    base: dst,
+                    disp: 16,
+                    source_xmm: 2,
+                },
+                Insn::Vpunpcklqdq {
+                    destination_xmm: 2,
+                    left_xmm: 5,
+                    right_xmm: 1,
+                },
+                Insn::VmovdquStore {
+                    base: dst,
+                    disp: 32,
+                    source_xmm: 2,
+                },
+                Insn::Vpunpckhqdq {
+                    destination_xmm: 2,
+                    left_xmm: 5,
+                    right_xmm: 1,
+                },
+                Insn::VmovdquStore {
+                    base: dst,
+                    disp: 48,
+                    source_xmm: 2,
+                },
+            ];
+            Ok(mem_spec(insns, operands, XMM0_TO_5, UNARY_16_16))
+        }
+        Kind::PackedInterleave4U8x16RegsToMem | Kind::PackedInterleave4U8x8RegsToMem => {
+            let is_u8x8 = matches!(kind, Kind::PackedInterleave4U8x8RegsToMem);
+            let family = if is_u8x8 {
+                Family::PackedInterleave4U8x8RegsToMem
+            } else {
+                Family::PackedInterleave4U8x16RegsToMem
+            };
+            check_alt(physical, alternative, family)?;
+            let &[base_id, r_id, g_id, b_id, a_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let base = resolve_gpr(physical, base_id)?;
+            let ins = [
+                resolve_xmm(physical, r_id)?,
+                resolve_xmm(physical, g_id)?,
+                resolve_xmm(physical, b_id)?,
+                resolve_xmm(physical, a_id)?,
+            ];
+            let [r, g, b, a] = ins;
+            let mut scratches = (0_u8..7).filter(|reg| !ins.contains(reg));
+            let t0 = scratches.next().expect("seven minus four leaves three");
+            let t1 = scratches.next().expect("three scratches");
+            let t2 = scratches.next().expect("three scratches");
+            let mut insns = vec![
+                Insn::Vpunpcklbw {
+                    destination_xmm: t0,
+                    left_xmm: r,
+                    right_xmm: b,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: t1,
+                    left_xmm: g,
+                    right_xmm: a,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: t2,
+                    left_xmm: t0,
+                    right_xmm: t1,
+                },
+                Insn::VmovdquStore {
+                    base,
+                    disp: 0,
+                    source_xmm: t2,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: t2,
+                    left_xmm: t0,
+                    right_xmm: t1,
+                },
+                Insn::VmovdquStore {
+                    base,
+                    disp: 16,
+                    source_xmm: t2,
+                },
+            ];
+            if !is_u8x8 {
+                insns.extend([
+                    Insn::Vpunpckhbw {
+                        destination_xmm: t0,
+                        left_xmm: r,
+                        right_xmm: b,
+                    },
+                    Insn::Vpunpckhbw {
+                        destination_xmm: t1,
+                        left_xmm: g,
+                        right_xmm: a,
+                    },
+                    Insn::Vpunpcklbw {
+                        destination_xmm: t2,
+                        left_xmm: t0,
+                        right_xmm: t1,
+                    },
+                    Insn::VmovdquStore {
+                        base,
+                        disp: 32,
+                        source_xmm: t2,
+                    },
+                    Insn::Vpunpckhbw {
+                        destination_xmm: t2,
+                        left_xmm: t0,
+                        right_xmm: t1,
+                    },
+                    Insn::VmovdquStore {
+                        base,
+                        disp: 48,
+                        source_xmm: t2,
+                    },
+                ]);
+            }
+            Ok(PackedSpec {
+                instructions: insns,
+                reads: operands.to_vec(),
+                writes: Vec::new(),
+                ext_reads: vec![0, 1, 2, 3, 4],
+                ext_writes: Vec::new(),
+                clobbers: XMM0_TO_6,
+                memory: MemEff::PackedVectorStoreBytesV1 {
+                    pointer_operand: 0,
+                    byte_count: if is_u8x8 { 32 } else { 64 },
+                },
+                trap: Trap::MayArchitecturalFaultV1,
+            })
+        }
+        Kind::PackedInterleave4U8x16 => {
+            let [src, dst] = byte_loop_registers::<2>(
+                physical,
+                alternative,
+                Family::PackedInterleave4U8x16,
+                operands,
+                2,
+            )?;
+            let insns = vec![
+                Insn::VmovdquLoad {
+                    destination_xmm: 0,
+                    base: src,
+                    disp: 0,
+                },
+                Insn::VmovdquLoad {
+                    destination_xmm: 1,
+                    base: src,
+                    disp: 16,
+                },
+                Insn::VmovdquLoad {
+                    destination_xmm: 2,
+                    base: src,
+                    disp: 32,
+                },
+                Insn::VmovdquLoad {
+                    destination_xmm: 3,
+                    base: src,
+                    disp: 48,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: 4,
+                    left_xmm: 0,
+                    right_xmm: 2,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: 5,
+                    left_xmm: 1,
+                    right_xmm: 3,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: 0,
+                    left_xmm: 0,
+                    right_xmm: 2,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: 1,
+                    left_xmm: 1,
+                    right_xmm: 3,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: 2,
+                    left_xmm: 4,
+                    right_xmm: 5,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: 3,
+                    left_xmm: 4,
+                    right_xmm: 5,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: 4,
+                    left_xmm: 0,
+                    right_xmm: 1,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: 5,
+                    left_xmm: 0,
+                    right_xmm: 1,
+                },
+                Insn::VmovdquStore {
+                    base: dst,
+                    disp: 0,
+                    source_xmm: 2,
+                },
+                Insn::VmovdquStore {
+                    base: dst,
+                    disp: 16,
+                    source_xmm: 3,
+                },
+                Insn::VmovdquStore {
+                    base: dst,
+                    disp: 32,
+                    source_xmm: 4,
+                },
+                Insn::VmovdquStore {
+                    base: dst,
+                    disp: 48,
+                    source_xmm: 5,
+                },
+            ];
+            Ok(mem_spec(insns, operands, XMM0_TO_5, UNARY_16_16))
+        }
+        Kind::PackedInterleave4U8x8 => {
+            let [src, dst] = byte_loop_registers::<2>(
+                physical,
+                alternative,
+                Family::PackedInterleave4U8x8,
+                operands,
+                2,
+            )?;
+            let insns = vec![
+                Insn::VmovqLoad {
+                    destination_xmm: 0,
+                    base: src,
+                    disp: 0,
+                },
+                Insn::VmovqLoad {
+                    destination_xmm: 1,
+                    base: src,
+                    disp: 8,
+                },
+                Insn::VmovqLoad {
+                    destination_xmm: 2,
+                    base: src,
+                    disp: 16,
+                },
+                Insn::VmovqLoad {
+                    destination_xmm: 3,
+                    base: src,
+                    disp: 24,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: 4,
+                    left_xmm: 0,
+                    right_xmm: 2,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: 5,
+                    left_xmm: 1,
+                    right_xmm: 3,
+                },
+                Insn::Vpunpcklbw {
+                    destination_xmm: 0,
+                    left_xmm: 4,
+                    right_xmm: 5,
+                },
+                Insn::Vpunpckhbw {
+                    destination_xmm: 1,
+                    left_xmm: 4,
+                    right_xmm: 5,
+                },
+                Insn::VmovdquStore {
+                    base: dst,
+                    disp: 0,
+                    source_xmm: 0,
+                },
+                Insn::VmovdquStore {
+                    base: dst,
+                    disp: 16,
+                    source_xmm: 1,
+                },
+            ];
+            Ok(mem_spec(insns, operands, XMM0_TO_5, UNARY_16_16))
+        }
+        _ => Err(Error::EncodedFormMismatch),
+    }
+}

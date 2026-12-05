@@ -133,13 +133,17 @@ of every definition the signature makes for it: its definition by cases,
 its definition over fuel and each dispatch on a computed value, so a call
 of itself may pass other machines. A body that is not generic calls or cites
 a generic machine at concrete machines through the same form, and a call
-owes the callee's premises at the machines and arguments it passes. A named proposition declared as
-one formula is read where a clause of such a machine applies it: the formula,
-with each parameter standing for the argument written for it, whether the
-formula compares plain numbers or mathematical data. Its declaration
-adds nothing to the signature. The parser rejects formula-less `proposition`
-declarations and declarations with `evidence` outputs. Predicate definitions
-use a `let` binding with a body.
+owes the callee's premises at the machines and arguments it passes. Named formulas use mathematical `let` definitions. The reader checks each
+body under its own formals before instantiating its arguments; caller premises
+cannot justify an ill-formed definition. Record formals are scoped quantified
+inputs. Definitions over mathematical data also enter the kernel signature as
+checked functions. Stage 04 specializes type applications through the common
+callable copier, retaining the template and exact type arguments. Quotient
+relations and trait relation arguments select those same definitions.
+
+The parser rejects transparent, formula-less and evidence-bearing authored
+`proposition` declarations. Only compiler-known assembly effects retain the
+primitive declaration form.
 See [mathematical bindings](../../../../../../wiki/spec/proofs/mathematical_bindings.md#scope).
 
 A quotient of mathematical data

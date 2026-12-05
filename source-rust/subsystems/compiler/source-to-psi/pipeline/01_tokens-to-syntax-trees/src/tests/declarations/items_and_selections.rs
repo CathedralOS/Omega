@@ -933,36 +933,22 @@ fn parses_relevance_on_ordinary_numbered_fields() {
 }
 
 #[test]
-fn parses_a_transparent_proposition_declaration() {
-    let source = r#"
-        public proposition reflexive(value: i32) = value == value;
-    "#;
-    let parsed = crate::tests::parse_source(source);
-    let propositions = crate::tests::root_propositions(&parsed);
-
-    assert_eq!(propositions.len(), 1);
-    assert!(propositions[0].is_public);
-    assert_eq!(
-        parsed
-            .items
-            .state_parameters(propositions[0].parameters)
-            .len(),
-        1
-    );
-    assert!(matches!(
-        propositions[0].body,
-        PropositionBody::Transparent { .. }
-    ));
-    let formula_span = propositions[0]
-        .transparent_formula_source_span
-        .expect("transparent proposition formula span");
-    assert_eq!(
-        &source[formula_span.span.start..formula_span.span.end],
-        "value == value"
-    );
+fn rejects_transparent_proposition_declarations_with_let_guidance() {
+    for source in [
+        "public proposition reflexive(value: i32) = value == value;",
+        "public proposition port_written(port: u16, byte: u8) = true;",
+    ] {
+        let error = crate::tests::parse_error(source);
+        crate::tests::expect_error(&error, "`proposition` declarations are retired");
+        assert!(
+            error
+                .message
+                .contains("`let name(...): |proof|::Strict<0> = formula;`")
+        );
+    }
 }
 
-/// mathematical_bindings.md#scope retires formula-less and
+/// mathematical_bindings.md#scope retires transparent, formula-less and
 /// `evidence`-carrying propositions. Only the core library's compiler-known
 /// assembly effects keep their formula-less declarations.
 #[test]
@@ -975,11 +961,11 @@ fn rejects_formula_less_and_evidence_propositions() {
     for (source, expected) in [
         (
             "public proposition related(left: i32, right: i32);",
-            "a formula-less `proposition` is retired",
+            "`proposition` declarations are retired",
         ),
         (
             "proposition converges_together<machine Left, machine Right>(left: Stream<Left>, right: Stream<Right>) evidence ConvergenceEvidence<Left, Right>;",
-            "`proposition ... evidence ...` is retired",
+            "`proposition` evidence is retired",
         ),
     ] {
         let error = crate::tests::parse_error(source);
@@ -1018,10 +1004,10 @@ fn array_literal_retains_its_complete_authored_source_span() {
 }
 
 #[test]
-fn parses_type_and_integer_const_proposition_arguments() {
+fn parses_type_and_integer_const_mathematical_arguments() {
     let source = r#"
-        proposition indexed<T, const N: i32>() = true;
-        proposition selected() = indexed::<i32, 7>();
+        let indexed<T, const N: i32>(): bool = true;
+        let selected(): bool = indexed::<i32, 7>();
     "#;
     let parsed = crate::tests::parse_source(source);
     let call = parsed
@@ -1031,7 +1017,7 @@ fn parses_type_and_integer_const_proposition_arguments() {
             ExpressionNode::Call(call) if call.target.as_str(&parsed) == "indexed" => Some(call),
             _ => None,
         })
-        .expect("transparent proposition should contain the indexed application");
+        .expect("mathematical definition should contain the indexed application");
 
     assert_eq!(call.machine_arguments.len(), 2);
     assert_eq!(call.machine_arguments[0].path[0].as_str(&parsed), "i32");
@@ -1060,12 +1046,12 @@ fn proposition_declarations_reject_runtime_or_ambiguous_body_shapes() {
 fn proposition_declarations_reject_retired_brace_evidence_with_migration_guidance() {
     let error = crate::tests::parse_error("proposition old(value: i32) { Evidence; }");
 
+    assert!(error.message.contains("`proposition` evidence is retired"));
     assert!(
         error
             .message
-            .contains("`{ Evidence; }` proposition evidence is retired")
+            .contains("ordinary constrained data or a theorem parameter")
     );
-    assert!(error.message.contains("`evidence Evidence;`"));
 }
 
 #[test]

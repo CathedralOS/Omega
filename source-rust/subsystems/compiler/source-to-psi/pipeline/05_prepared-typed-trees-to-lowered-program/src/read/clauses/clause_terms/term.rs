@@ -22,9 +22,11 @@ impl Program<'_> {
             && !path.static_application.is_valid()
             && !path.reserved_result_of.is_valid()
             && table.name_path_members(path.members).len() == 1
-            && let Some(actual) = self.proposition_argument(path.symbol)
+            && let Some((position, actual)) = self.proposition_argument(path.symbol)
         {
-            return self.clause_term(id, scope, actual, usage);
+            return self.in_argument_scope(scope, position, |program, scope| {
+                program.clause_term(id, scope, actual, usage)
+            });
         }
 
         // A constructed term forms every declared field under the callee's
@@ -1544,6 +1546,19 @@ impl Program<'_> {
             return self
                 .applied_definition(id, scope, call)
                 .map(ClauseTerm::from_type);
+        }
+        if matches!(usage, ClauseUse::ProofRelevantType | ClauseUse::Proposition)
+            && let ExpressionNode::Name(name) = table.expression(expression)
+            && name.static_application.is_valid()
+            && typed.symbols.fixed_core_declaration_for_symbol(name.symbol)
+                == Some(symbols::FixedCoreDeclaration::Box)
+        {
+            let member = table
+                .static_member(name.static_application)
+                .ok_or_else(|| unavailable("foundation type without its member"))?;
+            return self
+                .foundation_type_clause(id, scope, member)
+                .map(ClauseTerm::Proposition);
         }
         if matches!(usage, ClauseUse::ProofRelevantType) {
             if let ExpressionNode::Call(call) = table.expression(expression)

@@ -14,6 +14,7 @@ pub(crate) fn lower_mathematical_definition(
 ) -> Result<typed::mathematical::MathematicalDefinition, Diagnostic> {
     let mut typed_definition = typed::mathematical::MathematicalDefinition {
         symbol: definition.symbol,
+        application: None,
         name: lower_name(&definition.name),
         is_public: definition.is_public,
         binders: lower_type_parameters(lowerer, definition.binders)?,

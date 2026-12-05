@@ -222,6 +222,69 @@ impl<'t> Program<'t> {
             .find(|(_, definition)| definition.symbol == symbol)
     }
 
+    /// A prepared definition spends exactly its retained type arguments.
+    /// Calls keep their authored selection; relation-family uses may already
+    /// name the selected definition without a separate call application.
+    fn closed_mathematical_application(
+        &self,
+        id: MachineId,
+        definition: &MathematicalDefinition,
+        call: &TableCallExpression,
+    ) -> Checked<()> {
+        let unserved = || {
+            refuse_at(
+                id,
+                Unserved::Contract(
+                    "mathematical application differs from its retained type arguments",
+                ),
+            )
+        };
+        let applied = definition.application.as_ref().ok_or_else(unserved)?;
+        if !definition.binders.is_empty() {
+            return Err(unserved());
+        }
+        let table = &self.typed.expression_table;
+        if call.machine_arguments.is_empty() && !call.authored_machine_application.is_valid() {
+            return Ok(());
+        }
+        let matches = |arguments: &[crate::source_state::expression::StaticMachineArgument]| {
+            arguments.len() == applied.arguments.len() && arguments.iter().zip(applied.arguments.iter()).all(|(actual, expected)| {
+                let TypeReferenceNode::Named { symbol, .. } = self.typed.type_reference_table.type_reference(*expected) else { return false; };
+                actual.symbol == *symbol && actual.const_literal.is_none()
+                    && actual.application.is_none() && actual.evidence_projection.is_none()
+                    && self.typed.contains_type_reference(actual.type_reference)
+                    && matches!(self.typed.type_reference_table.type_reference(actual.type_reference),
+                        TypeReferenceNode::Named { symbol: selected, .. } if selected == symbol)
+            })
+        };
+        if !matches(&call.machine_arguments)
+            || !table.static_machine_application_is_valid(call.authored_machine_application)
+        {
+            return Err(unserved());
+        }
+        let written = table.static_machine_application(call.authored_machine_application);
+        if written.registration_operation != applied.template
+            || !matches(
+                table.static_machine_application_arguments(call.authored_machine_application),
+            )
+            || written.callable_contract_source.is_valid()
+            || written.source_record_receiver.is_some()
+            || written.lifetime_binding_declaration.is_valid()
+            || written.binding_declaration.is_valid()
+            || written.conformance_selection.is_some()
+            || !written.input_selections.is_empty()
+            || !written.selected_machine_arguments.is_empty()
+            || !written.bindings.is_empty()
+            || !written.lifetime_bindings.is_empty()
+        {
+            return Err(unserved());
+        }
+        for argument in &call.machine_arguments {
+            self.static_argument_selections(id, argument)?;
+        }
+        Ok(())
+    }
+
     pub(in crate::read) fn address_bound(&self, expression: ExpressionHandle) -> bool {
         let symbol = match self.typed.expression_table.expression(expression) {
             ExpressionNode::Name(name) => name.symbol,
@@ -294,7 +357,10 @@ impl<'t> Program<'t> {
             })
             .collect();
         let mut actual_inputs = MathematicalInputs::empty();
-        let mut bound = if binders.is_empty() {
+        let mut bound = if definition.application.is_some() {
+            self.closed_mathematical_application(id, definition, call)?;
+            Vec::new()
+        } else if binders.is_empty() {
             if !call.machine_arguments.is_empty() {
                 return Err(unserved("open mathematical premise application"));
             }
@@ -515,6 +581,7 @@ impl<'t> Program<'t> {
             return Err(unserved("mathematical premise argument correspondence"));
         }
         bound.reserve(parameters.len());
+        let mut record_arguments = Vec::new();
         for (parameter, argument) in parameters.iter().zip(arguments) {
             if !self.typed.mathematical_types.is_valid(parameter.ty) {
                 return Err(unserved("mathematical premise input has no formed type"));
@@ -566,6 +633,10 @@ impl<'t> Program<'t> {
                 && let Some(bound_carrier) = actual_inputs.carrier_argument(*symbol)
             {
                 bound_carrier
+            } else if let value_type @ crate::body::ValueType::Record(..) =
+                self.value_type(id, *reference)?
+            {
+                MathematicalCarrier::Record(value_type)
             } else {
                 MathematicalCarrier::Scalar(crate::read::logical::scalar_type(
                     self.typed,
@@ -575,6 +646,15 @@ impl<'t> Program<'t> {
                 )?)
             };
             match carrier {
+                MathematicalCarrier::Record(value_type) => {
+                    self.clause_term(
+                        id,
+                        scope,
+                        *argument,
+                        ClauseUse::Operand(value_type, &mut Vec::new()),
+                    )?;
+                    record_arguments.push((parameter.symbol, *argument));
+                }
                 MathematicalCarrier::Scalar(scalar) => {
                     let (term, actual) = self
                         .clause_term(id, scope, *argument, ClauseUse::Scalar(Some(scalar)))?
@@ -618,17 +698,27 @@ impl<'t> Program<'t> {
             self.mathematical_predicate_definition(id, definition_index, address, expanding)?;
         let mut expanding = expanding.to_vec();
         expanding.push(definition.symbol);
+        bound.extend_from_slice(scope.bound);
+        let argument_owner = scope.owner;
         let scope = ClauseScope {
-            slots: &[],
-            values: &[],
+            slots: scope.slots,
+            values: scope.values,
             bound: &bound,
             owner: definition.symbol,
-            result: ResultTerm::Absent("result in a mathematical predicate"),
-            subject: None,
+            result: scope.result,
+            subject: scope.subject,
             formal_fields: true,
             logical: Some(actual_inputs.scope(id, address, &expanding)),
         };
-        self.definition_body(id, &scope, definition, body)
+        self.applied_propositions
+            .push(crate::read::contracts::AppliedProposition {
+                declaration: Some(definition.symbol),
+                argument_owner: Some(argument_owner),
+                arguments: record_arguments,
+            });
+        let result = self.definition_body(id, &scope, definition, body);
+        self.applied_propositions.pop();
+        result
     }
 
     /// Read the codomain of an explicitly typed mathematical-evidence field
@@ -743,7 +833,7 @@ impl<'t> Program<'t> {
         }
     }
 
-    fn definition_body(
+    pub(in crate::read) fn definition_body(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
@@ -924,8 +1014,50 @@ impl<'t> Program<'t> {
         // This environment has only the declaration's binders and formals.
         // Actual argument terms enter later by exact symbol substitution,
         // without caller assumptions.
-        let formal_inputs =
-            MathematicalInputs::with_binders(self.typed, id, &binders, parameters, address)?;
+        let level_binders = binders
+            .iter()
+            .filter_map(|binder| match binder {
+                DefinitionBinder::Level(symbol) => Some(*symbol),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let mut records = Vec::new();
+        let mut record_symbols = Vec::new();
+        for parameter in parameters.iter() {
+            let MathematicalType::Ordinary(reference) = self.typed.mathematical_type(parameter.ty)
+            else {
+                continue;
+            };
+            if mathematical_sort_with_levels(self.typed, parameter.ty, &level_binders).is_some() {
+                continue;
+            }
+            if let TypeReferenceNode::Named { symbol, .. } =
+                self.typed.type_reference_table.type_reference(*reference)
+                && binders.iter().any(
+                    |binder| matches!(binder, DefinitionBinder::Type(bound) if bound == symbol),
+                )
+            {
+                continue;
+            }
+            if let value_type @ crate::body::ValueType::Record(carrier, ..) =
+                self.value_type(id, *reference)?
+            {
+                let depth = u64::try_from(records.len())
+                    .map_err(|_| unserved("mathematical formal depth"))?;
+                let place = semantic_vocabulary::PlaceId::new(UNIVERSAL_BINDER_PLACE - depth)
+                    .ok_or_else(|| unserved("mathematical formal place"))?;
+                record_symbols.push(parameter.symbol);
+                records.push((parameter.symbol, place, value_type, carrier));
+            }
+        }
+        let formal_inputs = MathematicalInputs::with_binders(
+            self.typed,
+            id,
+            &binders,
+            parameters,
+            &record_symbols,
+            address,
+        )?;
         let declaration_scope = ClauseScope {
             slots: &[],
             values: &[],
@@ -936,7 +1068,29 @@ impl<'t> Program<'t> {
             formal_fields: true,
             logical: Some(formal_inputs.scope(id, address, &expanding)),
         };
-        let formed = self.definition_body(id, &declaration_scope, definition, body.clone())?;
+        // Retained formals have the same identities at every use, including
+        // validation from inside another definition's quantified body.
+        let outer_binders = std::mem::take(&mut self.universal_binders);
+        self.universal_binders.extend(
+            records
+                .iter()
+                .map(|&(symbol, place, ty, _)| (symbol, place, ty)),
+        );
+        let outer_applications = std::mem::take(&mut self.applied_propositions);
+        let formed = self.definition_body(id, &declaration_scope, definition, body.clone());
+        self.applied_propositions = outer_applications;
+        self.universal_binders = outer_binders;
+        let mut formed = formed?;
+        if let MathematicalPredicateBody::Proposition(proposition) = formed {
+            formed = MathematicalPredicateBody::Proposition(records.iter().rev().fold(
+                proposition,
+                |body, &(_, binder, _, carrier)| Proposition::Universal {
+                    carrier,
+                    binder,
+                    body: Box::new(body),
+                },
+            ));
+        }
         let parameters = formal_inputs.validate_body(id, &formed)?;
         let type_parameters = formal_inputs.type_parameter_ordinals();
         let output = self
@@ -1065,6 +1219,7 @@ impl<'t> Program<'t> {
         self.applied_propositions
             .push(crate::read::contracts::AppliedProposition {
                 declaration: Some(definition.symbol),
+                argument_owner: Some(scope.owner),
                 arguments: parameters
                     .iter()
                     .zip(arguments)

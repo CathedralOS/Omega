@@ -137,6 +137,8 @@ fn compare_conditions(
 /// no declaration, and each `let` with its value.
 pub(in crate::read) struct AppliedProposition {
     pub(in crate::read) declaration: Option<SymbolHandle>,
+    /// Actual arguments are written in the caller, outside this definition.
+    pub(in crate::read) argument_owner: Option<SymbolHandle>,
     pub(in crate::read) arguments: Vec<(SymbolHandle, ExpressionHandle)>,
 }
 
@@ -209,7 +211,7 @@ pub(in crate::read) enum ResultTerm {
 
 /// Integer order has an ordered complement. Other propositions can express
 /// negation by implication to false, including unordered IEEE comparisons.
-fn negated(mut clause: Proposition) -> Proposition {
+pub(in crate::read) fn negated(mut clause: Proposition) -> Proposition {
     match &mut clause {
         Proposition::Truth => Proposition::Falsehood,
         Proposition::Falsehood => Proposition::Truth,
