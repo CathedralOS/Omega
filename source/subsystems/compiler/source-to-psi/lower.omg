@@ -1993,6 +1993,17 @@ machine lower_predicate_membership(src: @[u8], prog: @|arena|::ProgramArena, de:
 
 }
 
+machine bobs_bit_of(src: @[u8], ns: u64, nl: u64) -> u8 terminates? {
+    transition {
+        span_eq(src, ns, nl, "no_nul") -> 1,
+        span_eq(src, ns, nl, "valid_utf8") -> 2,
+        span_eq(src, ns, nl, "ascii_only") -> 4,
+        span_eq(src, ns, nl, "non_empty") -> 8,
+        _ -> 0
+    }
+}
+
+
 // A transparent predicate substitutes its scalar arguments into its expression.
 // It emits the same Boolean instructions for a machine clause and a domain.
 machine lower_predicate_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, base: u64, owner: u64, actuals: u64, result: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
@@ -2006,77 +2017,27 @@ machine lower_predicate_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex
         _ -> lower_contract_arith_cmp(src, prog, ts, i, base, owner, actuals, result, ir)
     }
 
-    machine bobs_bit_of(src: @[u8], ns: u64, nl: u64) -> u8 terminates? {
-        transition {
-            span_eq(src, ns, nl, "no_nul") -> 1,
-            span_eq(src, ns, nl, "valid_utf8") -> 2,
-            span_eq(src, ns, nl, "ascii_only") -> 4,
-            span_eq(src, ns, nl, "non_empty") -> 8,
-            _ -> 0
-        }
-    }
-
-    machine bobs_place_of(ir: @|fir|::FlatIR, vid: u64, depth: u64) -> u64 terminates? {
-        transition vid > 0 && vid < |fir|::MAX_VALS && depth < 4 {
-            true -> step_bp(ir, ir.vals[vid].def_inst, depth),
-            _ -> 0
-        }
-        machine step_bp(ir: @|fir|::FlatIR, di: u64, depth: u64) -> u64
-        requires depth < 4 terminates? {
-            transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
-                true -> check_bp(ir, ir.insts[di], depth),
-                _ -> 0
-            }
-        }
-        machine check_bp(ir: @|fir|::FlatIR, ins: |fir|::Inst, depth: u64) -> u64
-        requires depth < 4 terminates? {
-            transition {
-                (ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN) -> bobs_place_of(ir, ins.arg0, depth + 1),
-                (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE || ins.op == |fir|::OP_MAKE_SLICE) && ins.arg0 > 0 && ins.arg0 < 128 -> ins.arg0,
-                ins.op == |fir|::OP_MAKE_SUBSLICE && ins.arg1 > 0 && ins.arg1 < 128 -> ins.arg1,
-                _ -> 0
-            }
-        }
-    }
-
-    machine resolve_bobs_pred(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, arg_i: u64, base: u64, owner: u64, actuals: u64, obs_bit: u8, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    machine resolve_bobs_pred(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, arg_i: u64, base: u64, owner: u64, actuals: u64, result: u64, obs_bit: u8, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
     requires arg_i < 128 terminates? {
-        let rp: u64 = scan_rp(ts, arg_i, 0);
-        let is_ident: bool = rp == arg_i + 1 && ctok_kind(ts, arg_i) == |lex|::TOK_IDENT;
-        let a_pos: u64 = ctok_abs_start(ts, arg_i, base);
-        let a_len: u64 = ctok_len(ts, arg_i);
-        let proven: u64 = match owner == 0 {
-            true -> {
-                let pid: u64 = match is_ident { true -> lookup_place(src, ir, a_pos, a_len), _ -> 0 };
-                match pid > 0 && pid < |fir|::MAX_PLACES {
-                    true -> { ir.byte_obs_mask[pid] = ir.byte_obs_mask[pid] | obs_bit; },
-                    _ -> {}
-                };
-                1
-            },
-            _ -> {
-                let av: u64 = match is_ident { true -> lookup_callee_param_arg(src, prog, ir, owner, actuals, a_pos, a_len), _ -> 0 };
-                let pid: u64 = bobs_place_of(ir, av, 0);
-                let ok_p: bool = pid > 0 && pid < |fir|::MAX_PLACES && ((ir.byte_obs_mask[pid] & obs_bit) != 0 || (ir.last_bobs_pid == pid && (ir.last_bobs_bit & obs_bit) != 0));
-                match ok_p { true -> 1, _ -> 0 }
-            }
-        };
-        let vid: u64 = match rp >= arg_i && rp < 127 {
-            true -> emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_BOOL, 0, 0, proven, pos, ir),
-            _ -> 0
-        };
-        transition vid > 0 {
-            true -> ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: rp + 1 },
+        let full: bool = arg_i < 122 && ctok_kind(ts, arg_i) == |lex|::TOK_AT
+            && ctok_kind(ts, arg_i + 2) == |lex|::TOK_LBRACKET && ctok_kind(ts, arg_i + 3) == |lex|::TOK_DOT2
+            && ctok_kind(ts, arg_i + 4) == |lex|::TOK_RBRACKET;
+        let arg: u64 = match full { true -> arg_i + 1, _ -> arg_i };
+        let close: u64 = match full { true -> arg_i + 5, _ -> arg_i + 1 };
+        transition close < 127 && ctok_kind(ts, arg) == |lex|::TOK_IDENT && ctok_kind(ts, close) == |lex|::TOK_RPAREN {
+            true -> from_view(src, prog, ts, arg, close, base, owner, actuals, result, obs_bit, pos, ir),
             _ -> err_expr_d(ir, 115, pos)
         }
-        machine scan_rp(ts: @|lex|::SmallTokenStream, cur: u64, depth: u64) -> u64 terminates? {
-            let k: u16 = ctok_kind(ts, cur);
-            transition {
-                cur >= 127 || cur > ts.count || k == |lex|::TOK_EOF -> 0,
-                k == |lex|::TOK_RPAREN && depth == 0 -> cur,
-                (k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET) && depth < 16 -> scan_rp(ts, cur + 1, depth + 1),
-                (k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET) && depth > 0 -> scan_rp(ts, cur + 1, depth - 1),
-                _ -> scan_rp(ts, cur + 1, depth)
+        machine from_view(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, arg: u64, close: u64, base: u64, owner: u64, actuals: u64, result: u64, bit: u8, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+        requires close < 127 terminates? {
+            let view: ExprResult = lower_contract_leaf(src, prog, ts, arg, base, |fir|::TY_NONE, owner, actuals, result, ir);
+            let vid: u64 = match view.val_id > 0 && view.next_tok == arg + 1 && |fir|::strip_domains(prog, view.type_id) == |fir|::TY_SLICE {
+                true -> emit_val_inst_local(|fir|::OP_BYTE_OBS, |fir|::TY_BOOL, view.val_id, 0, bit as u64, pos, ir),
+                _ -> 0
+            };
+            transition vid > 0 {
+                true -> ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: close + 1 },
+                _ -> err_expr_d(ir, 115, pos)
             }
         }
     }
@@ -2092,12 +2053,12 @@ machine lower_predicate_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex
             true -> lookup_qualified_decl(src, prog, file, ctok_abs_start(ts, i + 1, base), ctok_len(ts, i + 1), pos, length, |arena|::DECL_MACHINE),
             _ -> lookup_machine_decl(src, prog, scope, pos, length)
         };
-        let obs_bit: u8 = match qualified && (did == 0 || (did < |arena|::MAX_DECLS && prog.decls[did].body_len == 0)) {
+        let obs_bit: u8 = match qualified && |arena|::is_byte_observation_alias(src, prog, file, ctok_abs_start(ts, i + 1, base), ctok_len(ts, i + 1)) {
             true -> bobs_bit_of(src, pos, length),
             _ -> 0
         };
         transition {
-            obs_bit > 0 && name < 126 -> resolve_bobs_pred(src, prog, ts, name + 2, base, owner, actuals, obs_bit, pos, ir),
+            obs_bit > 0 && name < 126 -> resolve_bobs_pred(src, prog, ts, name + 2, base, owner, actuals, result, obs_bit, pos, ir),
             did > 0 && did < |arena|::MAX_DECLS && name < 127 -> apply(src, prog, ts, name + 2, base, owner, actuals, result, did, pos, ir),
             // An arithmetic builtin such as embed has no source machine declaration.
             did == 0 && !qualified -> lower_contract_arith_cmp(src, prog, ts, i, base, owner, actuals, result, ir),
@@ -10196,13 +10157,7 @@ requires i < 4089 terminates? {
     machine do_q_call_user(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, arg_i: u64, pos: u64, cur_fid: u64, a_s: u64, a_l: u64, n_s: u64, n_l: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let is_bobs_mod: bool = |arena|::is_byte_observation_alias(src, prog, cur_fid, a_s, a_l);
         let bobs_bit: u8 = match is_bobs_mod {
-            true -> match {
-                span_eq(src, n_s, n_l, "no_nul") -> 1,
-                span_eq(src, n_s, n_l, "valid_utf8") -> 2,
-                span_eq(src, n_s, n_l, "ascii_only") -> 4,
-                span_eq(src, n_s, n_l, "non_empty") -> 8,
-                _ -> 0
-            },
+            true -> bobs_bit_of(src, n_s, n_l),
             _ -> 0
         };
         let callee_id: u64 = match is_bobs_mod {
@@ -10232,10 +10187,6 @@ requires i < 4089 terminates? {
         let elem_ok: bool = sl.type_id == |fir|::TY_SLICE && match sl_pid > 0 && sl_pid < 128 {
             true -> (ir.places[sl_pid].elem_type == |fir|::TY_U8 || ir.places[sl_pid].elem_type == |fir|::TY_NONE),
             _ -> true
-        };
-        match elem_ok && sl_pid > 0 && sl_pid < 128 {
-            true -> { ir.last_bobs_pid = sl_pid; ir.last_bobs_bit = obs_bit; },
-            _ -> {}
         };
         let vid: u64 = match ok_ty && elem_ok && sl.val_id > 0 && sl.next_tok < |lex|::TOK_LAST && tok_kind(ts, sl.next_tok) == |lex|::TOK_RPAREN {
             true -> emit_val_inst_local(|fir|::OP_BYTE_OBS, |fir|::TY_BOOL, sl.val_id, 0, obs_bit as u64, pos, ir),

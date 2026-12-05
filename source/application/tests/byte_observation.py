@@ -225,6 +225,34 @@ machine main() crashes? Trap {
 """
 
 
+def check_contracts(compilers):
+    prelude = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+machine consume(view: @[u8]) requires |bytes|::ascii_only(view) {}
+"""
+    cases = [
+        ("forwarded requirement", "requires |bytes|::ascii_only(view)", "consume(view);", True),
+        ("successful guard", "", "match |bytes|::ascii_only(view) { true -> { consume(view); }, _ -> {} };", True),
+        ("ignored observation", "", "let ignored: bool = |bytes|::ascii_only(view); consume(view);", False),
+        ("false arm", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> { consume(view); } };", False),
+        ("unchecked join", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> {} }; consume(view);", False),
+        ("different view", "requires |bytes|::ascii_only(other)", "consume(view);", False),
+        ("different predicate", "requires |bytes|::no_nul(view)", "consume(view);", False),
+    ]
+    with scratch_dir() as tmp:
+        directory = Path(tmp)
+        for label, clause, body, accepted in cases:
+            (directory / "main.omg").write_text(
+                prelude + f"machine caller(view: @[u8], other: @[u8]) {clause} {{ {body} }}\n"
+            )
+            for compiler in compilers:
+                run = subprocess.run(
+                    [str(compiler), "--check", "--target", "linux_x86_64", "main.omg"],
+                    cwd=directory, capture_output=True, text=True, timeout=120,
+                )
+                if (run.returncode == 0) != accepted:
+                    raise AssertionError(f"{label} ({compiler}): exit {run.returncode}\n{run.stdout}{run.stderr}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rust", type=Path)
@@ -234,6 +262,7 @@ def main():
     omega = args.omega.resolve(strict=True)
     compilers = [rust, omega]
     native_tgt = host_target()
+    check_contracts(compilers)
 
     # 1. Existing UTF-8 witness fixture must exit 0 under both CLIs (Psi + .psi replay).
     for compiler in compilers:
