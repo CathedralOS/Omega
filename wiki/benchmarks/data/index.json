@@ -1,10 +1,19 @@
 {
   "targets": [
-    { "id": "macos_arm64", "file": "macos_arm64.json" },
-    { "id": "linux_x86_64", "file": null },
-    { "id": "linux_arm64", "file": null },
-    { "id": "macos_x86_64", "file": null },
-    { "id": "windows_x86_64", "file": null },
-    { "id": "windows_arm64", "file": null }
+    {
+      "id": "macos_arm64",
+      "machines": [
+        {
+          "id": "apple-m4-pro-14c-48g",
+          "label": "Apple M4 Pro (14c · 48 GiB)",
+          "file": "macos_arm64--apple-m4-pro-14c-48g.json"
+        }
+      ]
+    },
+    { "id": "linux_x86_64", "machines": [] },
+    { "id": "linux_arm64", "machines": [] },
+    { "id": "macos_x86_64", "machines": [] },
+    { "id": "windows_x86_64", "machines": [] },
+    { "id": "windows_arm64", "machines": [] }
   ]
 }

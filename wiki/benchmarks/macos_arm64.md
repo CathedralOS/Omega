@@ -16,7 +16,9 @@ history keeps earlier revisions.
 
 ---
 
-## Rung `R` — Omega in Rust (`source-rust/`)
+## Profile: `Omega in Rust` (`source-rust/`)
+
+- **Compiler build wall time:** `3m 58s` (`238.0 s`, `mbx build --release -p omega`)
 
 ### Cost (`suite/v1 --mode build --runs 3`)
 
@@ -59,14 +61,14 @@ history keeps earlier revisions.
 
 ---
 
-## Self-hosted & bootstrap rungs (`O(R)`, `O(E)`, `O(O(R))`, `O(O(E))`)
+## Other profiles
 
-| Rung | Cost (`suite/v1`) | Payoff (`runtime/v1`) | Status |
+| Profile | Compile (`suite/v1`) | Runtime (`runtime/v1`) | Status |
 | --- | --- | --- | --- |
-| `O(R)` — Omega in `[Omega in Rust]` | Not yet measured | *(same emitter as `O`)* | Pending `O` coverage of `suite/v1` |
-| `O(E)` — Omega in `[Omega in Epsilon]` | Not yet measured | *(same emitter as `O`)* | Pending bootstrap Stage-1 run |
-| `O(O(R))` — Stage 2 via Rust | Not yet measured | *(converges to `O(O(E))`)* | Pending Stage-2 self-host |
-| `O(O(E))` — Stage 2 via Epsilon | Not yet measured | Not yet measured | Pending zero-Rust Stage-2 self-host |
+| `Omega in [Omega in Rust]` | Not yet measured | — | Pending |
+| `Omega in [Omega in Epsilon]` | Not yet measured | — | Pending |
+| `Omega in [Omega in [Omega in Rust]]` | Not yet measured | Not yet measured | Pending |
+| `Omega in [Omega in [Omega in Epsilon]]` | Not yet measured | Not yet measured | Pending |
 
 ---
 

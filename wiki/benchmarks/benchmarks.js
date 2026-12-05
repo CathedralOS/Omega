@@ -1,418 +1,483 @@
 (() => {
-  const RUNGS = [
-    { id: "R", name: "Omega in Rust", role: "Reference baseline (Cost + Payoff)", cls: "rung-R", color: "#4a6b43" },
-    { id: "O(R)", name: "Omega in [Omega in Rust]", role: "Stage-1 Cost proxy", cls: "rung-OR", color: "#2d558e" },
-    { id: "O(E)", name: "Omega in [Omega in Epsilon]", role: "Bootstrap Stage-1 Cost", cls: "rung-OE", color: "#6c4a8c" },
-    { id: "O(O(R))", name: "Stage 2 via Rust", role: "Stage-2 preview", cls: "rung-S2", color: "#8f6014" },
-    { id: "O(O(E))", name: "Stage 2 via Epsilon", role: "Shipping target (zero-Rust)", cls: "rung-S2", color: "#8f6014", target: true },
+  const PROFILES = [
+    { id: "omega-in-rust", name: "Omega in Rust", priority: "Baseline" },
+    { id: "omega-in-omega-rust", name: "Omega in [Omega in Rust]", priority: "Compile" },
+    { id: "omega-in-omega-epsilon", name: "Omega in [Omega in Epsilon]", priority: "Compile" },
+    { id: "omega-in-omega-omega-rust", name: "Omega in [Omega in [Omega in Rust]]", priority: "Secondary" },
+    { id: "omega-in-omega-omega-epsilon", name: "Omega in [Omega in [Omega in Epsilon]]", priority: "Target", target: true },
   ];
 
-  const CORE_WORKLOADS = ["floor", "compiler_snapshot", "generics_heavy", "numerical", "filesystem"];
-  const state = { targets: [], hosts: {}, selected: null };
+  const PHASES = [
+    { key: "build", label: "Build", color: "#64748b" },
+    { key: "lex_parse", label: "Lex/Parse", color: "#38c8d8" },
+    { key: "resolve", label: "Resolve", color: "#5294ff" },
+    { key: "type", label: "Type", color: "#818cf8" },
+    { key: "prepare", label: "Prepare", color: "#a78bfa" },
+    { key: "lower", label: "Lower", color: "#fb923c" },
+    { key: "check", label: "Check", color: "#f5b942" },
+    { key: "native", label: "Native", color: "#3dd68c" },
+    { key: "other", label: "Other", color: "#2d3a50" },
+  ];
+
+  const state = {
+    targets: [],
+    machines: {},
+    selectedTarget: null,
+    selectedMachine: null,
+    selectedProfile: "omega-in-rust",
+    phaseMode: "log",
+  };
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-  function fmtMs(ms) {
-    if (ms == null) return "—";
-    return ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${ms.toFixed(1)} ms`;
-  }
+  const fmtMs = (ms) => (ms == null ? "—" : ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${ms.toFixed(0)} ms`);
+  const fmtSec = (s) => {
+    if (s == null) return "—";
+    if (s >= 60) return `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
+    return `${s.toFixed(1)} s`;
+  };
+  const fmtRss = (mib) => (mib == null ? "—" : mib >= 1024 ? `${(mib / 1024).toFixed(2)} GiB` : `${mib.toFixed(0)} MiB`);
 
-  function fmtRss(mib) {
-    if (mib == null) return "—";
-    return mib >= 1024 ? `${(mib / 1024).toFixed(2)} GiB` : `${mib.toFixed(1)} MiB`;
-  }
-
-  function rungSpec(id) {
-    return RUNGS.find((r) => r.id === id) || { id, name: id, role: "", cls: "rung-R", color: "#4a6b43" };
+  function machineKey(targetId, machineId) {
+    return `${targetId}/${machineId}`;
   }
 
   async function init() {
     const idx = await fetch("data/index.json").then((r) => r.json());
     state.targets = idx.targets || [];
 
-    await Promise.all(
-      state.targets.map(async (t) => {
-        if (!t.file) return;
-        try {
-          const data = await fetch(`data/${t.file}`).then((r) => (r.ok ? r.json() : null));
-          if (data) state.hosts[t.id] = data;
-        } catch (_) {}
-      })
-    );
+    const fetches = [];
+    for (const t of state.targets) {
+      for (const m of t.machines || []) {
+        if (!m.file) continue;
+        fetches.push(
+          fetch(`data/${m.file}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => {
+              if (d) state.machines[machineKey(t.id, m.id)] = d;
+            })
+            .catch(() => {})
+        );
+      }
+    }
+    await Promise.all(fetches);
 
-    const hashTarget = window.location.hash.replace(/^#/, "");
-    const firstWithData = state.targets.find((t) => state.hosts[t.id]);
-    state.selected =
-      state.targets.some((t) => t.id === hashTarget)
-        ? hashTarget
-        : firstWithData
-        ? firstWithData.id
-        : state.targets[0]?.id;
+    const [hashTarget, hashMachine] = window.location.hash.replace(/^#/, "").split("/");
+    const firstLive = state.targets.find((t) => (t.machines || []).some((m) => state.machines[machineKey(t.id, m.id)]));
+    state.selectedTarget = state.targets.some((t) => t.id === hashTarget)
+      ? hashTarget
+      : firstLive?.id || state.targets[0]?.id;
 
-    wireCopyButton();
-    renderTabs();
-    renderSelected();
-  }
+    pickDefaultMachine(hashMachine);
 
-  function wireCopyButton() {
-    const btn = $("copyReproBtn");
-    const label = $("copyReproLabel");
-    if (!btn) return;
-    btn.addEventListener("click", () => {
-      const cmd = "target/release/omega run --psi-work-budget 100000000 --run-directories-readonly tools/bench/workloads::/workloads --run-directories-readwrite build/bench-out::/out --run-allow ProgramLaunch --run-program /tools/omega target/release/omega --run-program-read workloads --run-program-read out/generated --run-program-timeout 120000 tools/bench/build.omg -- run --mode build --runs 3 --out /out/suite_build.tsv < /dev/null";
-      navigator.clipboard?.writeText(cmd).then(() => {
-        label.textContent = "Copied";
-        setTimeout(() => (label.textContent = "Copy"), 1600);
-      });
+    $("machineSelect").addEventListener("change", (e) => {
+      state.selectedMachine = e.target.value;
+      updateHash();
+      renderDashboard();
     });
+    $("modeLog").addEventListener("click", () => setPhaseMode("log"));
+    $("modePct").addEventListener("click", () => setPhaseMode("pct"));
+
+    renderHostTabs();
+    renderMachineSelect();
+    renderDashboard();
   }
 
-  function renderTabs() {
+  function currentTargetObj() {
+    return state.targets.find((t) => t.id === state.selectedTarget);
+  }
+
+  function pickDefaultMachine(preferredId) {
+    const t = currentTargetObj();
+    const list = t?.machines || [];
+    if (preferredId && list.some((m) => m.id === preferredId)) {
+      state.selectedMachine = preferredId;
+    } else {
+      state.selectedMachine = list[0]?.id || null;
+    }
+  }
+
+  function updateHash() {
+    const hash = state.selectedMachine
+      ? `#${state.selectedTarget}/${state.selectedMachine}`
+      : `#${state.selectedTarget}`;
+    history.replaceState(null, "", hash);
+  }
+
+  function setPhaseMode(mode) {
+    state.phaseMode = mode;
+    $("modeLog").classList.toggle("active", mode === "log");
+    $("modePct").classList.toggle("active", mode === "pct");
+    renderDashboard();
+  }
+
+  function renderHostTabs() {
     const el = $("hostTabs");
     el.innerHTML = state.targets
       .map((t) => {
-        const has = Boolean(state.hosts[t.id]);
-        const sel = t.id === state.selected;
-        return `<button class="host-tab ${has ? "has-data" : ""}" role="tab" aria-selected="${sel}" data-target="${esc(t.id)}"><span class="dot"></span>${esc(t.id)}</button>`;
+        const live = (t.machines || []).some((m) => state.machines[machineKey(t.id, m.id)]);
+        const sel = t.id === state.selectedTarget;
+        return `<button class="host-tab ${live ? "live" : ""}" role="tab" aria-selected="${sel}" data-host="${esc(t.id)}"><span class="dot"></span>${esc(t.id)}</button>`;
       })
       .join("");
 
-    el.querySelectorAll(".host-tab").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.selected = btn.dataset.target;
-        history.replaceState(null, "", `#${state.selected}`);
-        renderTabs();
-        renderSelected();
+    el.querySelectorAll(".host-tab").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.selectedTarget = b.dataset.host;
+        pickDefaultMachine(null);
+        updateHash();
+        renderHostTabs();
+        renderMachineSelect();
+        renderDashboard();
       });
     });
   }
 
-  function renderSelected() {
-    const data = state.hosts[state.selected];
-    const main = $("mainContent");
+  function renderMachineSelect() {
+    const sel = $("machineSelect");
+    const list = currentTargetObj()?.machines || [];
+    if (!list.length) {
+      sel.disabled = true;
+      sel.innerHTML = `<option value="">No hardware profile</option>`;
+      return;
+    }
+    sel.disabled = false;
+    sel.innerHTML = list
+      .map(
+        (m) =>
+          `<option value="${esc(m.id)}" ${m.id === state.selectedMachine ? "selected" : ""}>${esc(m.label)}</option>`
+      )
+      .join("");
+  }
+
+  function renderDashboard() {
+    const host = state.selectedMachine
+      ? state.machines[machineKey(state.selectedTarget, state.selectedMachine)]
+      : null;
+    const body = $("dashBody");
     const empty = $("emptyState");
 
-    if (!data) {
-      $("metaLine").textContent = `${state.selected} · Not yet recorded`;
-      $("hostHint").textContent = `No data file recorded yet for ${state.selected}.`;
-      $("kpiStrip").innerHTML = "";
-      main.hidden = true;
+    if (!host) {
+      $("metaPill").textContent = `${state.selectedTarget} · pending`;
+      body.hidden = true;
       empty.hidden = false;
-      empty.innerHTML = `
-        <h2>No measurements recorded yet for <code>${esc(state.selected)}</code></h2>
-        <p>Run <code>tools/bench</code> on a <code>${esc(state.selected)}</code> host, add <code>wiki/benchmarks/data/${esc(state.selected)}.json</code>, and list it in <code>wiki/benchmarks/data/index.json</code>.</p>`;
+      empty.innerHTML = `No hardware profiles recorded yet for <b>${esc(state.selectedTarget)}</b>.<br/>Add <code>wiki/benchmarks/data/${esc(state.selectedTarget)}--&lt;hardware-id&gt;.json</code> and register it in <code>data/index.json</code>.`;
       return;
     }
 
-    main.hidden = false;
+    body.hidden = false;
     empty.hidden = true;
 
-    $("metaLine").textContent = `${data.target} · ${data.host} · ${data.revision} · ${data.date}`;
-    $("hostHint").innerHTML = data.omega_sha256
-      ? `Release <code>omega</code> SHA-256: <code>${esc(data.omega_sha256.slice(0, 12))}…</code> · ${esc(data.os)}`
-      : esc(data.os);
+    $("metaPill").textContent = `${host.revision.slice(0, 7)} · ${host.date}`;
 
-    const primary = data.rungs[0];
-    const lp = primary?.payoff?.lexer_parity;
-    const parityPct = lp && lp.rust_mibs > 0 ? ((lp.omega_mibs / lp.rust_mibs) * 100).toFixed(1) : null;
-    const recordedHosts = state.targets.filter((t) => state.hosts[t.id]).length;
-    const s2 = data.rungs.find((r) => r.id === "O(O(E))");
+    if (!host.profiles.some((p) => p.id === state.selectedProfile)) {
+      state.selectedProfile = host.profiles[0]?.id;
+    }
+    const active = host.profiles.find((p) => p.id === state.selectedProfile) || host.profiles[0];
 
-    $("kpiStrip").innerHTML = `
-      <div class="kpi">
-        <div class="kpi-label">Cost · suite/v1 (${esc(primary.id)})</div>
-        <div class="kpi-value">${primary.cost ? `${primary.cost.passed}/${primary.cost.total}` : "—"}</div>
-        <div class="kpi-sub">floor ${fmtMs(findWorkload(primary, "floor")?.wall_ms)} · filesystem ${fmtMs(findWorkload(primary, "filesystem")?.wall_ms)}</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-label">Payoff · runtime/v1 (${esc(primary.id)})</div>
-        <div class="kpi-value">${primary.payoff ? `${primary.payoff.passed}/${primary.payoff.total}` : "—"}</div>
-        <div class="kpi-sub">All Omega binaries native/Psi AGREE</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-label">Omega vs. Rust Psi 00 Lexer</div>
-        <div class="kpi-value">${parityPct ? `${parityPct}%` : "—"}</div>
-        <div class="kpi-sub">${lp ? `${lp.omega_mibs} vs ${lp.rust_mibs} MiB/s (${lp.omega_rss_mib} vs ${lp.rust_rss_mib} MiB RSS)` : "Not measured"}</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-label">Self-Host Stage 2 · O(O(E))</div>
-        <div class="kpi-value">${s2 ? "LIVE" : "Pending"}</div>
-        <div class="kpi-sub">${recordedHosts}/${state.targets.length} hosted targets recorded</div>
-      </div>`;
-
-    renderRungs(data);
-    renderCost(data);
-    renderPayoff(data);
-    renderHistory(data);
+    renderProfiles(host, active);
+    renderStats(host, active);
+    renderPipelinePhases(active);
+    renderRuntime(active);
+    renderHistory(host);
+    renderRawTables(host, active);
   }
 
-  function findWorkload(rung, name) {
-    return rung?.cost?.workloads?.find((w) => w.name === name);
-  }
-
-  function renderRungs(data) {
-    $("rungGrid").innerHTML = RUNGS.map((spec) => {
-      const found = data.rungs.find((r) => r.id === spec.id);
+  function renderProfiles(host, active) {
+    const grid = $("profileGrid");
+    grid.innerHTML = PROFILES.map((spec) => {
+      const found = host.profiles.find((p) => p.id === spec.id);
+      const isAct = found && active && found.id === active.id;
       if (found) {
-        const c = found.cost ? `Cost ${found.cost.passed}/${found.cost.total}` : "Cost —";
-        const pf = found.payoff ? `Payoff ${found.payoff.passed}/${found.payoff.total}` : "Payoff —";
-        const lp = found.payoff?.lexer_parity;
-        const pct = lp && lp.rust_mibs > 0 ? ` · ${((lp.omega_mibs / lp.rust_mibs) * 100).toFixed(1)}%` : "";
+        const lp = found.runtime?.lexer;
+        const pct = lp && lp.rust_mibs > 0 ? `${((lp.omega_mibs / lp.rust_mibs) * 100).toFixed(1)}%` : "—";
         return `
-          <div class="rung-card">
-            <div class="rung-card-top">
-              <span class="rung-id">${esc(spec.id)}</span>
-              <span class="pill pass">LIVE</span>
+          <button class="profile-card ${isAct ? "active" : ""}" data-prof="${esc(spec.id)}" type="button">
+            <div class="profile-top">
+              <span class="profile-name">${esc(spec.name)}</span>
+              <span class="badge live">LIVE</span>
             </div>
-            <div class="rung-name">${esc(spec.name)}</div>
-            <div class="rung-meta">${esc(c)}<br/>${esc(pf)}${esc(pct)}</div>
-            <div class="rung-role">${esc(spec.role)}</div>
-          </div>`;
+            <div class="profile-metrics">
+              <span>Build <b>${fmtSec(found.build_wall_s)}</b></span>
+              <span>Compile <b>${found.compile ? `${found.compile.passed}/${found.compile.total}` : "—"}</b></span>
+              <span>Lexer <b>${pct}</b></span>
+            </div>
+          </button>`;
       }
       return `
-        <div class="rung-card pending ${spec.target ? "target" : ""}">
-          <div class="rung-card-top">
-            <span class="rung-id">${esc(spec.id)}</span>
-            <span class="pill ${spec.target ? "target" : "pending"}">${spec.target ? "TARGET" : "PENDING"}</span>
+        <div class="profile-card pending ${spec.target ? "target" : ""}">
+          <div class="profile-top">
+            <span class="profile-name">${esc(spec.name)}</span>
+            <span class="badge ${spec.target ? "target" : "pending"}">${spec.target ? "TARGET" : "PENDING"}</span>
           </div>
-          <div class="rung-name">${esc(spec.name)}</div>
-          <div class="rung-role">${esc(spec.role)}</div>
+          <div class="profile-metrics"><span>${esc(spec.priority)}</span></div>
         </div>`;
     }).join("");
+
+    grid.querySelectorAll("button.profile-card").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.selectedProfile = btn.dataset.prof;
+        renderDashboard();
+      });
+    });
   }
 
-  function renderCost(data) {
-    const costRungs = data.rungs.filter((r) => r.cost);
-    $("costLegend").innerHTML = costRungs
-      .map((r) => {
-        const sp = rungSpec(r.id);
-        return `<span class="legend-item"><span class="swatch" style="background:${sp.color}"></span>${esc(r.id)} (${esc(sp.name)})</span>`;
+  function renderStats(host, prof) {
+    const wl = prof.compile?.workloads || [];
+    const floor = wl.find((w) => w.name === "floor");
+    const fs = wl.find((w) => w.name === "filesystem");
+    const lp = prof.runtime?.lexer;
+    const parity = lp && lp.rust_mibs > 0 ? `${((lp.omega_mibs / lp.rust_mibs) * 100).toFixed(1)}%` : "—";
+    const liveHosts = state.targets.filter((t) =>
+      (t.machines || []).some((m) => state.machines[machineKey(t.id, m.id)])
+    ).length;
+
+    $("statGrid").innerHTML = `
+      <div class="stat-card">
+        <div class="stat-label">Compiler Build Wall</div>
+        <div class="stat-val blue">${fmtSec(prof.build_wall_s)}</div>
+        <div class="stat-sub">${esc(prof.name)} (release)</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Compile Suite</div>
+        <div class="stat-val">${prof.compile ? `${prof.compile.passed} / ${prof.compile.total}` : "—"}</div>
+        <div class="stat-sub">floor ${fmtMs(floor?.wall_ms)} · filesystem ${fmtMs(fs?.wall_ms)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Runtime Suite</div>
+        <div class="stat-val green">${prof.runtime ? `${prof.runtime.passed} / ${prof.runtime.total}` : "—"}</div>
+        <div class="stat-sub">native/Psi AGREE · ${liveHosts}/${state.targets.length} hosts</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Omega vs Rust Lexer</div>
+        <div class="stat-val amber">${parity}</div>
+        <div class="stat-sub">${lp ? `${lp.omega_mibs} vs ${lp.rust_mibs} MiB/s` : "—"}</div>
+      </div>`;
+  }
+
+  function renderPipelinePhases(prof) {
+    $("activeProfileLabel").textContent = prof.name;
+    $("phaseLegend").innerHTML = PHASES.map(
+      (ph) => `<span class="legend-chip"><span class="swatch" style="background:${ph.color}"></span>${esc(ph.label)}</span>`
+    ).join("");
+
+    const workloads = prof.compile?.workloads || [];
+    const passing = workloads.filter((w) => w.status === "PASS" && w.wall_ms != null);
+    const failing = workloads.filter((w) => w.status !== "PASS");
+
+    const maxLog = Math.max(1, ...passing.map((w) => Math.log(w.wall_ms / 1000 + 1)));
+
+    $("phaseRows").innerHTML = passing
+      .map((w) => {
+        const phases = w.phases || {};
+        const knownSum = PHASES.filter((p) => p.key !== "other").reduce((a, p) => a + (phases[p.key] || 0), 0);
+        const otherMs = Math.max(0, w.wall_ms - knownSum);
+        const denom = Math.max(w.wall_ms, knownSum, 1);
+
+        const barWidthPct = state.phaseMode === "pct" ? 100 : Math.max(8, (Math.log(w.wall_ms / 1000 + 1) / maxLog) * 100);
+
+        const segs = PHASES.map((ph) => {
+          const val = ph.key === "other" ? otherMs : phases[ph.key] || 0;
+          if (val <= 0) return "";
+          const share = (val / denom) * 100;
+          return `<div class="seg" style="width:${share.toFixed(2)}%;background:${ph.color}" title="${esc(ph.label)}: ${fmtMs(val)} (${share.toFixed(1)}%)"></div>`;
+        }).join("");
+
+        return `
+          <div class="phase-row">
+            <div class="row-name">${esc(w.name)}</div>
+            <div class="stacked-track">
+              <div class="stacked-bar" style="width:${barWidthPct.toFixed(1)}%">${segs}</div>
+            </div>
+            <div class="row-val">${fmtMs(w.wall_ms)}<small>${fmtRss(w.rss_mib)}</small></div>
+          </div>`;
       })
       .join("");
 
-    const maxMs = Math.max(
-      1000,
-      ...costRungs.flatMap((r) =>
-        CORE_WORKLOADS.map((w) => findWorkload(r, w)?.wall_ms || 0)
-      )
-    );
-    const maxLog = Math.log(maxMs / 1000 + 1);
-
-    const rowsHtml = CORE_WORKLOADS.map((wname) => {
-      const bars = costRungs
-        .map((r) => {
-          const row = findWorkload(r, wname);
-          const pct = row?.wall_ms ? Math.max(4, (Math.log(row.wall_ms / 1000 + 1) / maxLog) * 100) : 0;
-          return `<div class="bar-track" title="${esc(r.id)}: ${fmtMs(row?.wall_ms)}"><div class="bar-fill ${rungSpec(r.id).cls}" style="width:${pct.toFixed(1)}%"></div></div>`;
-        })
-        .join("");
-      const firstRow = findWorkload(costRungs[0], wname);
-      return `
-        <div class="bar-row">
-          <div class="bar-label">${esc(wname)}</div>
-          <div class="bar-stack">${bars}</div>
-          <div class="bar-val">${fmtMs(firstRow?.wall_ms)}<small>${fmtRss(firstRow?.rss_mib)}</small></div>
-        </div>`;
-    }).join("");
-
-    $("costChart").innerHTML = `
-      <div class="panel-title">
-        <h3>Core Compile Workloads (log-scaled wall time)</h3>
-        <span class="subcopy">Includes Build + checking + Mach-O/ELF/PE emission</span>
-      </div>
-      <div class="bar-list">${rowsHtml}</div>`;
-
-    $("costBody").innerHTML = costRungs
-      .flatMap((r) =>
-        r.cost.workloads.map((w) => `
-          <tr>
-            <td class="mono">${esc(w.name)}</td>
-            <td class="mono">${esc(r.id)}</td>
-            <td><span class="pill ${w.status === "PASS" ? "pass" : "fail"}">${esc(w.status)}</span></td>
-            <td class="num">${fmtMs(w.wall_ms)}</td>
-            <td class="num">${fmtMs(w.cpu_ms)}</td>
-            <td class="num">${fmtRss(w.rss_mib)}</td>
-            <td>${esc(w.top_stage || "")}</td>
-          </tr>`)
-      )
-      .join("");
-
-    const flags = costRungs.flatMap((r) => r.cost.scaling_flags || []);
-    const flagBox = $("scalingFlags");
-    if (flags.length) {
-      flagBox.style.display = "block";
-      flagBox.innerHTML = `<strong>Superlinear scaling flags (&gt; 5.0× on a 4× input step):</strong><ul>${flags.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>`;
-    } else {
-      flagBox.style.display = "none";
+    const alerts = [];
+    for (const f of failing) {
+      alerts.push(`<span class="alert-pill fail" title="${esc(f.error || "")}">${esc(f.name)} FAIL</span>`);
     }
+    for (const fl of prof.compile?.scaling_flags || []) {
+      alerts.push(`<span class="alert-pill warn">${esc(fl)}</span>`);
+    }
+    $("alertStrip").innerHTML = alerts.join("");
+    $("alertStrip").hidden = alerts.length === 0;
   }
 
-  function renderPayoff(data) {
-    const payoffRungs = data.rungs.filter((r) => r.payoff);
-    const primary = payoffRungs[0];
-    const lp = primary?.payoff?.lexer_parity;
+  function renderRuntime(prof) {
+    const rt = prof.runtime;
+    if (!rt) {
+      $("parityBox").innerHTML = "";
+      $("kernelRows").innerHTML = "";
+      return;
+    }
 
+    const lp = rt.lexer;
     if (lp) {
       const maxMibs = Math.max(lp.omega_mibs, lp.rust_mibs, 1);
       const pct = ((lp.omega_mibs / lp.rust_mibs) * 100).toFixed(1);
-      $("parityCard").innerHTML = `
-        <div class="panel-title">
-          <h3>Omega-in-Omega Lexer vs. Rust Psi 00 (65.07 MB frozen compiler source)</h3>
-          <span class="parity-big">${pct}% parity</span>
+      $("parityBox").innerHTML = `
+        <div class="parity-head">
+          <span class="parity-label">OMEGA LEXER vs RUST PSI 00</span>
+          <span class="parity-pct">${pct}%</span>
         </div>
-        <div class="bar-list">
+        <div class="kernel-rows">
           <div class="bar-row">
-            <div class="bar-label">Omega (${esc(primary.id)})</div>
-            <div class="bar-track"><div class="bar-fill omega-gold" style="width:${((lp.omega_mibs / maxMibs) * 100).toFixed(1)}%"></div></div>
-            <div class="bar-val">${lp.omega_mibs.toFixed(1)} MiB/s<small>${lp.omega_rss_mib.toFixed(1)} MiB RSS · ${lp.omega_bin_kib} KiB</small></div>
+            <div class="row-name">Omega</div>
+            <div class="bar-track"><div class="bar-fill gold" style="width:${((lp.omega_mibs / maxMibs) * 100).toFixed(1)}%"></div></div>
+            <div class="row-val">${lp.omega_mibs.toFixed(1)} MiB/s<small>${lp.omega_rss_mib} MiB RSS</small></div>
           </div>
           <div class="bar-row">
-            <div class="bar-label">Rust Psi 00</div>
-            <div class="bar-track"><div class="bar-fill rust-ref" style="width:${((lp.rust_mibs / maxMibs) * 100).toFixed(1)}%"></div></div>
-            <div class="bar-val">${lp.rust_mibs.toFixed(1)} MiB/s<small>${lp.rust_rss_mib.toFixed(1)} MiB RSS</small></div>
+            <div class="row-name">Rust Psi 00</div>
+            <div class="bar-track"><div class="bar-fill blue" style="width:${((lp.rust_mibs / maxMibs) * 100).toFixed(1)}%"></div></div>
+            <div class="row-val">${lp.rust_mibs.toFixed(1)} MiB/s<small>${lp.rust_rss_mib} MiB RSS</small></div>
           </div>
         </div>`;
     }
 
-    const kernels = primary?.payoff?.kernels || [];
+    const kernels = rt.kernels || [];
     const maxRate = Math.max(1, ...kernels.map((k) => k.rate));
-    $("kernelChart").innerHTML = `
-      <div class="panel-title">
-        <h3>Native Runtime Kernels (${esc(primary.id)})</h3>
-        <span class="subcopy">Verified native/Psi agreement on small runtime-supplied inputs</span>
-      </div>
-      <div class="bar-list">
-        ${kernels
-          .map(
-            (k) => `
-          <div class="bar-row">
-            <div class="bar-label">${esc(k.name)}</div>
-            <div class="bar-track"><div class="bar-fill omega-gold" style="width:${((k.rate / maxRate) * 100).toFixed(1)}%"></div></div>
-            <div class="bar-val">${k.rate.toFixed(1)} ${esc(k.unit)}<small>${k.kernel_ms.toFixed(1)} ms</small></div>
-          </div>`
-          )
-          .join("")}
-      </div>`;
-
-    const allRows = [];
-    if (lp) {
-      allRows.push(`
-        <tr>
-          <td class="mono">omega_lexer</td>
-          <td class="mono">${esc(primary.id)}</td>
-          <td><span class="pill pass">${esc(lp.verify)}</span></td>
-          <td class="num">${lp.omega_mibs.toFixed(1)} MiB/s (${lp.omega_mtok_s} M tok/s)</td>
-          <td class="num">${lp.omega_kernel_ms.toFixed(1)}</td>
-          <td class="num">${lp.omega_bin_kib.toFixed(1)} KiB</td>
-        </tr>`);
-      allRows.push(`
-        <tr>
-          <td class="mono">rust_psi00_lexer</td>
-          <td class="mono">Rust ref</td>
-          <td><span class="pill pending">SKIP</span></td>
-          <td class="num">${lp.rust_mibs.toFixed(1)} MiB/s (${lp.rust_mtok_s} M tok/s)</td>
-          <td class="num">${lp.rust_kernel_ms.toFixed(1)}</td>
-          <td class="num">—</td>
-        </tr>`);
-    }
-    for (const k of kernels) {
-      allRows.push(`
-        <tr>
-          <td class="mono">${esc(k.name)}</td>
-          <td class="mono">${esc(primary.id)}</td>
-          <td><span class="pill pass">${esc(k.verify)}</span></td>
-          <td class="num">${k.rate.toFixed(1)} ${esc(k.unit)}</td>
-          <td class="num">${k.kernel_ms.toFixed(1)}</td>
-          <td class="num">${k.bin_kib.toFixed(1)} KiB</td>
-        </tr>`);
-    }
-    $("payoffBody").innerHTML = allRows.join("");
+    $("kernelRows").innerHTML = kernels
+      .map(
+        (k) => `
+        <div class="bar-row">
+          <div class="row-name">${esc(k.name)}</div>
+          <div class="bar-track"><div class="bar-fill gold" style="width:${((k.rate / maxRate) * 100).toFixed(1)}%"></div></div>
+          <div class="row-val">${k.rate.toFixed(1)} ${esc(k.unit)}<small>${k.ms.toFixed(0)} ms · ${k.bin_kib} KiB</small></div>
+        </div>`
+      )
+      .join("");
   }
 
-  function buildLineChart(title, subtitle, points, valueFn, unit, color) {
-    const w = 500;
-    const h = 180;
-    const padL = 52;
-    const padR = 20;
-    const padT = 18;
-    const padB = 34;
-    const plotW = w - padL - padR;
-    const plotH = h - padT - padB;
-    const vals = points.map(valueFn);
-    const maxV = Math.max(...vals, 1) * 1.15;
-    const minV = 0;
+  function makeSeriesPanel(title, sub, points, fn, unit, color) {
+    const w = 520;
+    const h = 155;
+    const pL = 48;
+    const pR = 18;
+    const pT = 18;
+    const pB = 28;
+    const pw = w - pL - pR;
+    const ph = h - pT - pB;
+    const vals = points.map(fn);
+    const maxV = Math.max(...vals, 1) * 1.2;
 
-    const coords = points.map((pt, i) => {
-      const x = points.length === 1 ? padL + plotW / 2 : padL + (i / (points.length - 1)) * plotW;
-      const y = padT + plotH - ((valueFn(pt) - minV) / (maxV - minV)) * plotH;
-      return { x, y, pt, v: valueFn(pt) };
+    const pts = points.map((pt, i) => {
+      const x = points.length === 1 ? pL + pw / 2 : pL + (i / (points.length - 1)) * pw;
+      const y = pT + ph - (fn(pt) / maxV) * ph;
+      return { x, y, pt, v: fn(pt) };
     });
+    const d = pts.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
 
-    const path = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
     const grid = [0, 0.5, 1]
-      .map((frac) => {
-        const y = padT + plotH - frac * plotH;
-        const label = (minV + frac * (maxV - minV)).toFixed(unit === "%" ? 0 : 1);
+      .map((f) => {
+        const y = pT + ph - f * ph;
+        const lbl = (f * maxV).toFixed(unit === "%" ? 0 : 1);
         return `
-          <line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="rgba(46,42,36,0.12)" stroke-dasharray="3 3"/>
-          <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" fill="#6b6154">${label}${esc(unit)}</text>`;
+          <line x1="${pL}" y1="${y.toFixed(1)}" x2="${w - pR}" y2="${y.toFixed(1)}" stroke="#232d40" stroke-dasharray="3 3"/>
+          <text x="${pL - 7}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" fill="#657694">${lbl}${esc(unit)}</text>`;
       })
       .join("");
 
-    const dots = coords
+    const marks = pts
       .map(
         (c) => `
-        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.5" fill="${color}" stroke="#f8f4ea" stroke-width="1.5">
-          <title>${esc(c.pt.date)} (${esc(c.pt.revision)}): ${c.v.toFixed(1)}${esc(unit)}</title>
+        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.5" fill="${color}" stroke="#111620" stroke-width="1.5">
+          <title>${esc(c.pt.date)} (${esc(c.pt.revision)}): ${c.v.toFixed(2)}${esc(unit)}</title>
         </circle>
-        <text x="${c.x.toFixed(1)}" y="${(c.y - 10).toFixed(1)}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="600" fill="#2e2a24">${c.v.toFixed(1)}${esc(unit)}</text>
-        <text x="${c.x.toFixed(1)}" y="${h - 10}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" fill="#6b6154">${esc(c.pt.revision.slice(0, 7))}</text>`
+        <text x="${c.x.toFixed(1)}" y="${(c.y - 9).toFixed(1)}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#e6edf7">${c.v.toFixed(1)}${esc(unit)}</text>
+        <text x="${c.x.toFixed(1)}" y="${h - 8}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" fill="#657694">${esc(c.pt.revision.slice(0, 7))}</text>`
       )
       .join("");
 
     return `
-      <div class="panel-card" style="margin-bottom:0">
-        <div class="panel-title">
-          <h3>${esc(title)}</h3>
-          <span class="subcopy">${esc(subtitle)}</span>
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">${esc(title)}</span>
+          <span class="panel-sub">${esc(sub)}</span>
         </div>
-        <svg class="history-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)}">
+        <svg class="ts-svg" viewBox="0 0 ${w} ${h}">
           ${grid}
-          ${points.length > 1 ? `<path d="${path}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
-          ${dots}
+          ${pts.length > 1 ? `<path d="${d}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
+          ${marks}
         </svg>
       </div>`;
   }
 
-  function renderHistory(data) {
-    const hist = data.history || [];
-    if (!hist.length) {
+  function renderHistory(host) {
+    const h = host.history || [];
+    if (!h.length) {
       $("historyCharts").innerHTML = "";
-      $("historyBody").innerHTML = `<tr><td colspan="8">No historical points recorded yet.</td></tr>`;
       return;
     }
-
     $("historyCharts").innerHTML =
-      buildLineChart("Cost Trend — compiler_snapshot", "seconds (lower is better)", hist, (p) => p.compiler_snapshot_ms / 1000, "s", "#4a6b43") +
-      buildLineChart("Payoff Trend — Omega vs. Rust Lexer", "parity % (higher is better)", hist, (p) => p.lexer_parity_pct, "%", "#8f6014");
+      makeSeriesPanel("Compile Time History", "compiler_snapshot (s)", h, (p) => p.compiler_snapshot_ms / 1000, "s", "#5294ff") +
+      makeSeriesPanel("Lexer Parity History", "Omega vs Rust (%)", h, (p) => p.lexer_parity_pct, "%", "#f5b942");
+  }
 
-    $("historyBody").innerHTML = [...hist]
+  function renderRawTables(host, prof) {
+    const wRows = (prof.compile?.workloads || [])
+      .map((w) => {
+        const ph = w.phases || {};
+        return `
+          <tr>
+            <td>${esc(w.name)}</td>
+            <td><span class="badge ${w.status === "PASS" ? "live" : "fail"}">${esc(w.status)}</span></td>
+            <td class="num">${fmtMs(w.wall_ms)}</td>
+            <td class="num">${fmtRss(w.rss_mib)}</td>
+            <td class="num">${fmtMs(ph.build)}</td>
+            <td class="num">${fmtMs(ph.resolve)}</td>
+            <td class="num">${fmtMs(ph.type)}</td>
+            <td class="num">${fmtMs(ph.prepare)}</td>
+            <td class="num">${fmtMs(ph.lower)}</td>
+            <td class="num">${fmtMs(ph.check)}</td>
+            <td class="num">${fmtMs(ph.native)}</td>
+          </tr>`;
+      })
+      .join("");
+
+    const hRows = [...(host.history || [])]
       .reverse()
       .map(
-        (h) => `
+        (r) => `
         <tr>
-          <td class="mono">${esc(h.date)}</td>
-          <td class="mono"><a href="https://github.com/CathedralOS/Omega/commit/${esc(h.revision)}" target="_blank" rel="noopener">${esc(h.revision.slice(0, 10))}</a></td>
-          <td class="mono">${esc(h.rung)}</td>
-          <td class="num">${fmtMs(h.floor_ms)}</td>
-          <td class="num">${fmtMs(h.compiler_snapshot_ms)}</td>
-          <td class="num">${fmtMs(h.filesystem_ms)}</td>
-          <td class="num">${h.lexer_mibs.toFixed(1)} MiB/s</td>
-          <td class="num">${h.lexer_parity_pct.toFixed(1)}%</td>
+          <td>${esc(r.date)}</td>
+          <td><a href="https://github.com/CathedralOS/Omega/commit/${esc(r.revision)}" target="_blank" rel="noopener">${esc(r.revision.slice(0, 10))}</a></td>
+          <td>${esc(r.profile)}</td>
+          <td class="num">${fmtSec(r.build_wall_s)}</td>
+          <td class="num">${fmtMs(r.floor_ms)}</td>
+          <td class="num">${fmtMs(r.compiler_snapshot_ms)}</td>
+          <td class="num">${fmtMs(r.filesystem_ms)}</td>
+          <td class="num">${r.lexer_parity_pct.toFixed(1)}%</td>
         </tr>`
       )
       .join("");
+
+    $("rawTables").innerHTML = `
+      <div class="table-wrap">
+        <table class="raw-table">
+          <thead>
+            <tr>
+              <th>Workload</th><th>Status</th><th class="num">Wall</th><th class="num">RSS</th>
+              <th class="num">Build</th><th class="num">Resolve</th><th class="num">Type</th>
+              <th class="num">Prepare</th><th class="num">Lower</th><th class="num">Check</th><th class="num">Native</th>
+            </tr>
+          </thead>
+          <tbody>${wRows}</tbody>
+        </table>
+      </div>
+      <div class="table-wrap">
+        <table class="raw-table">
+          <thead>
+            <tr>
+              <th>Date</th><th>Commit</th><th>Profile</th><th class="num">Build</th>
+              <th class="num">floor</th><th class="num">compiler_snapshot</th><th class="num">filesystem</th><th class="num">Lexer %</th>
+            </tr>
+          </thead>
+          <tbody>${hRows}</tbody>
+        </table>
+      </div>`;
   }
 
   init();
