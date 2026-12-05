@@ -370,6 +370,7 @@ fn without_the_recursive_call_the_successor_case_names_its_unproved_equality() {
 #[test]
 fn an_exhausted_proof_budget_is_reported_apart_from_a_missing_proof() {
     let law = |cause| UnprovedLaw {
+        statement_row: None,
         machine: "plus_assoc".to_owned(),
         site: None,
         cause,

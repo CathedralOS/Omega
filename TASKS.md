@@ -55,8 +55,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **LOWERED-CHECKER-SECTOR-UNREACHED-REFUSALS.** The reader, the checker and shared semantics hold 2,433 "not supported" refusal sites in non-test code: 2,008 in stage 05 (1,854 in `read/`, mostly `Unserved::<Family>("…")`), 300 in stage 06 (213 in `storage/`) and 120 in `psi/semantics`. No sample reaches 2,316 of them. For each module, either write a valid sample that reaches the construct and make the checker judge it, or delete the site because the construct can no longer arrive there. Start with stage 06 `storage/` (208 unreached) and stage 05 `read/typing/` and `read/invocations/`.
 
-- **LOWERED-CHECKER-SECTOR-UNPINNED-KINDS.** Qualify `incomplete_law_proof` through the public sample gate. Under [proof-work policy](wiki/spec/build/configuration.md#proof-work-policy) and [code 38](wiki/spec/build/compiler_request.md#outcomes), a grant of three summands for the four-term law in [proof expansion terms](samples/spec/build/proof_expansion_terms) must publish structured `Incomplete` (code 38 `proof_index_expansion_terms`, `limit = 3`, `requested = 4`, unproved law obligation row) and pass the public `expected-incomplete` gate.
-
 ## Sample failure sectors
 
 - **SAMPLE-SECTOR-MAP.** Each item below is one sector: a cause, or a few related causes, that fails many sample programs, so one repair can clear all of them. The counts come from the fast source check over all 8,817 sample projects at `0b040607` on 2026-12-03 (`mbx xtask sample-gate --source-only --out build/source.json`, target `linux_x86_64`), where 2,095 failed. Delete this item when no sector item remains.
