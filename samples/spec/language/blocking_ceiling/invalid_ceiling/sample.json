@@ -1,1 +1,8 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["block"]}
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "call may block but its caller's blocks ceiling is false",
+    "(blocking)"
+  ]
+}

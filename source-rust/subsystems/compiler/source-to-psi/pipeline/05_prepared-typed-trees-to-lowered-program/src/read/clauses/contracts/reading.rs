@@ -227,9 +227,6 @@ impl Program<'_> {
                     _ => return Err(unserved("named proposition declared without a formula")),
                 }
             }
-            PropositionBody::Witness { .. } => {
-                return Err(unserved("named proposition declared without a formula"));
-            }
         };
         let mut text = ClauseText {
             source: arguments

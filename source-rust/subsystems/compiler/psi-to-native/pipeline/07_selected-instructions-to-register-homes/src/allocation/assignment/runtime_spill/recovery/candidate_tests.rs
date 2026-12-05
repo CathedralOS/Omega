@@ -582,3 +582,364 @@ fn nested_loop_depth_and_deterministic_vreg_tie_breaking() {
         Some((0, VirtualRegisterId(1)))
     );
 }
+
+#[test]
+fn zero_relief_single_step_temp_loses_to_multi_step_loop_value() {
+    use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{
+        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualLiveRange,
+        VirtualOccurrence,
+    };
+    use semantic_vocabulary::BlockId;
+
+    let mut ranges = split_ranges(&[], &[], &[(1, 2), (1, 3)]);
+    ranges.block_domains = vec![BlockPointDomain {
+        block: SelectedBlockId(0),
+        source_block: BlockId::new(1).unwrap(),
+        start: LiveRangePoint(0),
+        end: LiveRangePoint(100),
+    }];
+    let occ = |point: u32, access: RegisterOperandAccess| VirtualOccurrence {
+        position: LivenessPosition(point),
+        point: LiveRangePoint(point),
+        instruction: SelectedInstructionId(point),
+        operand: 0,
+        access,
+    };
+    // Reg 1: failed domain with self back-edge so block 0 is depth 1.
+    ranges.virtual_registers.push(VirtualLiveRange {
+        virtual_register: VirtualRegisterId(1),
+        class: RegisterClassId(0),
+        occurrences: vec![
+            occ(2, RegisterOperandAccess::Def),
+            occ(90, RegisterOperandAccess::Use),
+        ],
+        fixed_constraints: Vec::new(),
+        fragments: vec![LiveRangeFragment {
+            block: SelectedBlockId(0),
+            start: LiveRangePoint(2),
+            end: LiveRangePoint(90),
+        }],
+        edge_connectors: vec![LiveRangeEdgeConnector {
+            source: SelectedBlockId(0),
+            terminator: SelectedInstructionId(99),
+            polarity_ordinal: 0,
+            psi_edge: None,
+            target: SelectedBlockId(0),
+        }],
+    });
+    // Reg 2: zero-relief single-step temporary (adjacent def -> use, points == 2).
+    ranges.virtual_registers.push(VirtualLiveRange {
+        virtual_register: VirtualRegisterId(2),
+        class: RegisterClassId(0),
+        occurrences: vec![
+            occ(10, RegisterOperandAccess::Def),
+            occ(11, RegisterOperandAccess::Use),
+        ],
+        fixed_constraints: Vec::new(),
+        fragments: vec![LiveRangeFragment {
+            block: SelectedBlockId(0),
+            start: LiveRangePoint(10),
+            end: LiveRangePoint(12),
+        }],
+        edge_connectors: Vec::new(),
+    });
+    // Reg 3: multi-step value with more loop uses than Reg 2.
+    ranges.virtual_registers.push(VirtualLiveRange {
+        virtual_register: VirtualRegisterId(3),
+        class: RegisterClassId(0),
+        occurrences: vec![
+            occ(5, RegisterOperandAccess::Def),
+            occ(30, RegisterOperandAccess::Use),
+            occ(60, RegisterOperandAccess::Use),
+            occ(80, RegisterOperandAccess::Use),
+        ],
+        fixed_constraints: Vec::new(),
+        fragments: vec![LiveRangeFragment {
+            block: SelectedBlockId(0),
+            start: LiveRangePoint(5),
+            end: LiveRangePoint(81),
+        }],
+        edge_connectors: Vec::new(),
+    });
+
+    let index = BatchFunctionIndex::new(&ranges);
+    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(1));
+    let roster = FunctionRoster::new(
+        0,
+        vec![(0, VirtualRegisterId(2)), (0, VirtualRegisterId(3))],
+    );
+    // Multi-step Reg 3 must be spilled before zero-relief single-step Reg 2.
+    assert_eq!(
+        select_roster_candidate(&pressure(0, 1), &roster, Some(&domain)),
+        Some((0, VirtualRegisterId(3)))
+    );
+}
+
+#[test]
+fn capped_span_protects_function_wide_hot_pointer_over_low_use_regional_value() {
+    use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::{
+        BlockPointDomain, LiveRangeEdgeConnector, LiveRangeFragment, VirtualLiveRange,
+        VirtualOccurrence,
+    };
+    use semantic_vocabulary::BlockId;
+
+    let mut ranges = split_ranges(&[], &[], &[(1, 2), (1, 3)]);
+    ranges.block_domains = vec![BlockPointDomain {
+        block: SelectedBlockId(0),
+        source_block: BlockId::new(1).unwrap(),
+        start: LiveRangePoint(0),
+        end: LiveRangePoint(6000),
+    }];
+    let occ = |point: u32| VirtualOccurrence {
+        position: LivenessPosition(point),
+        point: LiveRangePoint(point),
+        instruction: SelectedInstructionId(point),
+        operand: 0,
+        access: RegisterOperandAccess::Use,
+    };
+    ranges.virtual_registers.push(VirtualLiveRange {
+        virtual_register: VirtualRegisterId(1),
+        class: RegisterClassId(0),
+        occurrences: vec![occ(10), occ(20), occ(30), occ(40), occ(50), occ(60)],
+        fixed_constraints: Vec::new(),
+        fragments: vec![LiveRangeFragment {
+            block: SelectedBlockId(0),
+            start: LiveRangePoint(0),
+            end: LiveRangePoint(100),
+        }],
+        edge_connectors: vec![LiveRangeEdgeConnector {
+            source: SelectedBlockId(0),
+            terminator: SelectedInstructionId(5999),
+            polarity_ordinal: 0,
+            psi_edge: None,
+            target: SelectedBlockId(0),
+        }],
+    });
+    // Reg 2: hot function-wide pointer (15 uses across 5000 live points).
+    ranges.virtual_registers.push(VirtualLiveRange {
+        virtual_register: VirtualRegisterId(2),
+        class: RegisterClassId(0),
+        occurrences: (0..15).map(|i| occ(100 + i * 300)).collect(),
+        fixed_constraints: Vec::new(),
+        fragments: vec![LiveRangeFragment {
+            block: SelectedBlockId(0),
+            start: LiveRangePoint(0),
+            end: LiveRangePoint(5000),
+        }],
+        edge_connectors: Vec::new(),
+    });
+    // Reg 3: regional low-use value (3 uses across 200 live points).
+    ranges.virtual_registers.push(VirtualLiveRange {
+        virtual_register: VirtualRegisterId(3),
+        class: RegisterClassId(0),
+        occurrences: vec![occ(10), occ(100), occ(190)],
+        fixed_constraints: Vec::new(),
+        fragments: vec![LiveRangeFragment {
+            block: SelectedBlockId(0),
+            start: LiveRangePoint(0),
+            end: LiveRangePoint(200),
+        }],
+        edge_connectors: Vec::new(),
+    });
+
+    let index = BatchFunctionIndex::new(&ranges);
+    let domain = FailedDomain::in_function_indexed(0, &ranges, &index, VirtualRegisterId(1));
+    let roster = FunctionRoster::new(
+        0,
+        vec![(0, VirtualRegisterId(2)), (0, VirtualRegisterId(3))],
+    );
+    // Regional 3-use Reg 3 must spill before 15-use function-wide hot pointer Reg 2.
+    assert_eq!(
+        select_roster_candidate(&pressure(0, 1), &roster, Some(&domain)),
+        Some((0, VirtualRegisterId(3)))
+    );
+}
+
+#[test]
+fn natural_and_scc_loop_depth_avoids_state_machine_inflation() {
+    use super::candidates::compute_natural_and_scc_loop_depths;
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockOrigin, SelectedFunction, SelectedFunctionContracts,
+        SelectedInstruction, SelectedInstructionKind, SelectedSuccessor, SelectedSuccessorRole,
+        SelectedTerminator,
+    };
+    use semantic_vocabulary::BlockId;
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    // CFG:
+    //   0 (entry) -> 1 (dispatch)
+    //   1 (dispatch) -> 2 (state A), 3 (state B)
+    //   2 (state A) -> 3 (state B), 1 (dispatch)
+    //   3 (state B) -> 4 (inner loop), 2 (state A)
+    //   4 (inner loop) -> 4 (self-loop), 1 (dispatch)
+    //   5 (exit) unreachable from cycle? Let's make 1 -> 5 (exit) via 2->5? Keep 2-succ terminators:
+    //   0 -> 1
+    //   1 -> 2, 5 (exit)
+    //   2 -> 3, 1
+    //   3 -> 4, 2
+    //   4 -> 4, 1
+    //   5 -> return
+    // Expected depths:
+    //   0 (entry): 0
+    //   1, 2, 3 (outer state machine): 1 (NOT inflated by 3->2 / 2->1 / 4->1!)
+    //   4 (inner self-loop inside outer loop): 2
+    //   5 (exit): 0
+    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = env.selected_keys();
+    let jump_row = env.constraint(keys.jump).unwrap();
+    let br_row = env.constraint(keys.conditional_branch).unwrap();
+    let ret_row = env.constraint(keys.return_unit).unwrap();
+    let make_succ = |target: u32| SelectedSuccessor {
+        block: SelectedBlockId(target),
+        role: SelectedSuccessorRole::Semantic,
+        psi_edge: Some(EdgeId::new(u64::from(target) + 1).unwrap()),
+        source_target: BlockId::new(u64::from(target) + 1).unwrap(),
+        work: Default::default(),
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        structural_case: None,
+    };
+    let jump_inst = |id: u32| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind: SelectedInstructionKind::Jump,
+        constraint: jump_row.key,
+        operands: Vec::new(),
+        implicit_uses: jump_row.implicit_uses.clone(),
+        implicit_defs: jump_row.implicit_defs.clone(),
+        clobbers: jump_row.clobbers.clone(),
+        provenance: Default::default(),
+    };
+    let br_inst = |id: u32| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind: SelectedInstructionKind::Jump,
+        constraint: br_row.key,
+        operands: Vec::new(),
+        implicit_uses: br_row.implicit_uses.clone(),
+        implicit_defs: br_row.implicit_defs.clone(),
+        clobbers: br_row.clobbers.clone(),
+        provenance: Default::default(),
+    };
+    let ret_inst = |id: u32| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind: SelectedInstructionKind::ReturnUnit,
+        constraint: ret_row.key,
+        operands: Vec::new(),
+        implicit_uses: ret_row.implicit_uses.clone(),
+        implicit_defs: ret_row.implicit_defs.clone(),
+        clobbers: ret_row.clobbers.clone(),
+        provenance: Default::default(),
+    };
+    let blk = |id: u32, terminator: SelectedTerminator| SelectedBlock {
+        id: SelectedBlockId(id),
+        origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(id) + 1).unwrap()),
+        instructions: Vec::new(),
+        terminator,
+    };
+    let blocks = vec![
+        blk(
+            0,
+            SelectedTerminator::Jump {
+                instruction: jump_inst(0),
+                successor: make_succ(1),
+            },
+        ),
+        blk(
+            1,
+            SelectedTerminator::ConditionalBranch {
+                instruction: br_inst(1),
+                when_nonzero: make_succ(2),
+                when_zero: make_succ(5),
+            },
+        ),
+        blk(
+            2,
+            SelectedTerminator::ConditionalBranch {
+                instruction: br_inst(2),
+                when_nonzero: make_succ(3),
+                when_zero: make_succ(1),
+            },
+        ),
+        blk(
+            3,
+            SelectedTerminator::ConditionalBranch {
+                instruction: br_inst(3),
+                when_nonzero: make_succ(4),
+                when_zero: make_succ(2),
+            },
+        ),
+        blk(
+            4,
+            SelectedTerminator::ConditionalBranch {
+                instruction: br_inst(4),
+                when_nonzero: make_succ(4),
+                when_zero: make_succ(1),
+            },
+        ),
+        blk(
+            5,
+            SelectedTerminator::Return {
+                instruction: ret_inst(5),
+                psi_return_edge: EdgeId::new(100).unwrap(),
+            },
+        ),
+    ];
+    let function = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: Vec::new(),
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: blocks.into(),
+    };
+    let adj = vec![
+        vec![1],
+        vec![2, 5],
+        vec![3, 1],
+        vec![4, 2],
+        vec![4, 1],
+        vec![],
+    ];
+    let preds = vec![
+        vec![],
+        vec![0, 2, 4],
+        vec![1, 3],
+        vec![2],
+        vec![3, 4],
+        vec![1],
+    ];
+    let dom = crate::allocation::BlockDominance::of_function(0, &function).unwrap();
+    let depths = compute_natural_and_scc_loop_depths(6, &adj, &preds, Some(&dom));
+    // Block 0 (entry) and Block 5 (exit) are outside all loops.
+    // Block 1 (dispatch) dominates 2, 3, 4 -> natural loop {1, 2, 3, 4} (depth 1).
+    // Block 2 also dominates 3 -> back-edge 3->2 is a true nested natural loop {2, 3}.
+    // Block 4 self-loops -> natural loop {4} (depth 2).
+    assert_eq!(depths[0], 0);
+    assert_eq!(depths[1], 1);
+    assert_eq!(depths[2], 2);
+    assert_eq!(depths[3], 2);
+    assert_eq!(depths[4], 2);
+    assert_eq!(depths[5], 0);
+
+    // Irreducible multi-entry state machine: 0 -> {1, 2}, 1 <-> 2, neither dominates the other.
+    // Tarjan SCC floor must assign depth 1 (not 0 and not inflated to 2).
+    let irred_adj = vec![vec![1, 2], vec![2], vec![1]];
+    let irred_preds = vec![vec![], vec![0, 2], vec![0, 1]];
+    let irred_depths = compute_natural_and_scc_loop_depths(3, &irred_adj, &irred_preds, None);
+    assert_eq!(irred_depths, vec![0, 1, 1]);
+}

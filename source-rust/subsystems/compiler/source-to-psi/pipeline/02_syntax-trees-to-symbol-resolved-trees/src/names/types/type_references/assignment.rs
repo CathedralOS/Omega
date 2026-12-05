@@ -15,7 +15,6 @@ use crate::source_resolved::data::TypeParameterKind;
 use crate::source_resolved::expression::StaticMachineArgument;
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::proposition::PropositionBinderKind;
-use crate::source_resolved::proposition::PropositionBody;
 use crate::source_resolved::trait_definition::ConformanceRowSource;
 use crate::source_resolved::types::FixedArrayLength;
 use crate::source_resolved::types::TypeConstraint;
@@ -562,9 +561,6 @@ pub(in crate::names) fn assign_type_reference_symbols(
         }
         for parameter in state_parameters.span_mut_or_empty(proposition.parameters) {
             bind!(&mut parameter.type_reference);
-        }
-        if let PropositionBody::Witness { evidence } = &mut proposition.body {
-            bind!(evidence);
         }
     });
 

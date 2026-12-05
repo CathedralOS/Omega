@@ -37,6 +37,7 @@ pub(crate) struct ModuleWalks<'m> {
 }
 
 impl<'m> ModuleWalks<'m> {
+    #[cfg(test)]
     pub(crate) fn new(
         module: &'m TerminalModule,
         nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
@@ -210,7 +211,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<ApplyOutcome, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
     let count = module.machines.len();
-    let advance: Vec<Option<Plan>> =
+    let (advance, remaining_dirty): (Vec<Option<Plan>>, &[usize]) =
         if parallel && count >= 2 && worker_budget::current_workers() > 1 {
             use rayon::prelude::*;
             let (planned, next_carried): (Vec<(usize, Plan)>, Option<ReusableModuleAnalyses>) = {
@@ -233,15 +234,16 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
             for (index, item) in planned {
                 advance[index] = Some(item);
             }
-            advance
+            (advance, &[])
         } else {
-            (0..count).map(|_| None).collect()
+            ((0..count).map(|_| None).collect(), dirty)
         };
     plan_then_apply_from_advance_outcomes(
         module,
         nominal_calls,
         advance,
         carried,
+        remaining_dirty,
         plan,
         reads,
         |machine, _, planned| apply(machine, planned),
@@ -341,7 +343,16 @@ pub(crate) fn plan_then_apply_filtered_with_reusable_and_types<Plan: Send, Error
         );
     }
     let advance: Vec<Option<Plan>> = (0..count).map(|_| None).collect();
-    plan_then_apply_from_advance(module, nominal_calls, advance, carried, plan, reads, apply)
+    plan_then_apply_from_advance(
+        module,
+        nominal_calls,
+        advance,
+        carried,
+        dirty,
+        plan,
+        reads,
+        apply,
+    )
 }
 
 /// Plan and apply machines in static callee-first topological waves so each
@@ -664,11 +675,13 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
 }
 
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     advance: Vec<Option<Plan>>,
     carried: Option<ReusableModuleAnalyses>,
+    initial_dirty: &[usize],
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(
@@ -682,6 +695,7 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
         nominal_calls,
         advance,
         carried,
+        initial_dirty,
         plan,
         reads,
         |machine, types, planned| {
@@ -694,11 +708,13 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     mut advance: Vec<Option<Plan>>,
     mut carried: Option<ReusableModuleAnalyses>,
+    initial_dirty: &[usize],
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(
@@ -810,6 +826,7 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
     }
     // The machines an application changed so far, sorted.
     let mut changed: Vec<MachineId> = Vec::new();
+    let mut dirty_slots: Vec<usize> = initial_dirty.to_vec();
     let mut ordinal = 0;
     while ordinal < count {
         // While no re-plan has needed a `ModuleWalks` round in this
@@ -830,15 +847,18 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                 .take()
                 .expect("usable advance entry is present");
             let id = machine.id;
+            let slot = ordinal;
             ordinal += 1;
             if apply(
-                &mut module.machines[ordinal - 1],
+                &mut module.machines[slot],
                 &module.types.structural_types,
                 next,
             )? == ApplyOutcome::AffectsCallers
-                && let Err(position) = changed.binary_search(&id)
             {
-                changed.insert(position, id);
+                if let Err(position) = changed.binary_search(&id) {
+                    changed.insert(position, id);
+                }
+                dirty_slots.push(slot);
             }
         }
         if ordinal >= count {
@@ -846,13 +866,15 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         }
         // Until an application changes a machine in a way callers observe, the
         // module stays as it is here, so the walks planned again share one
-        // `ModuleWalks` round. Local-only edits are buffered and committed once
-        // the borrow on `module` ends.
+        // `ModuleWalks` round reusing unchanged descriptor rows and summaries
+        // from `carried`. Local-only edits are buffered and committed once the
+        // borrow on `module` ends.
         let mut local_edits: Vec<(usize, TerminalMachine)> = Vec::new();
-        let edit = {
+        let (edit, next_carried) = {
             let module = &*module;
-            let walks = ModuleWalks::new(module, nominal_calls);
-            loop {
+            let walks =
+                ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty_slots);
+            let edit = loop {
                 let Some(machine) = module.machines.get(ordinal) else {
                     break None;
                 };
@@ -877,22 +899,26 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                 match outcome {
                     ApplyOutcome::Unchanged => {}
                     ApplyOutcome::LocalOnly => local_edits.push((slot, applied)),
-                    ApplyOutcome::AffectsCallers => break Some(applied),
+                    ApplyOutcome::AffectsCallers => break Some((slot, applied)),
                 }
-            }
+            };
+            (edit, walks.into_reusable())
         };
+        carried = next_carried;
+        dirty_slots.clear();
         for (slot, edited) in local_edits {
             module.machines[slot] = edited;
         }
-        if let Some(applied) = edit {
+        if let Some((slot, applied)) = edit {
             let id = applied.id;
-            module.machines[ordinal - 1] = applied;
+            module.machines[slot] = applied;
             if let Err(position) = changed.binary_search(&id) {
                 changed.insert(position, id);
             }
+            dirty_slots.push(slot);
         }
     }
-    Ok((None, Vec::new()))
+    Ok((carried, dirty_slots))
 }
 
 /// How every caller reports an ownership walk that refused: the construct the

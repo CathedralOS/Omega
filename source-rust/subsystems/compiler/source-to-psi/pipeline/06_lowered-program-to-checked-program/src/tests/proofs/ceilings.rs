@@ -792,7 +792,10 @@ blocks?
     let source = typed(&denied);
     let mut form = crate::lowering::elaborate_generic(&source, entry(&source)).unwrap();
     let refused = discharge(&mut form, &mut crate::ProofSearchActivity::default()).unwrap_err();
-    assert_eq!(refused.reason, RefusalReason::Violation);
+    assert_eq!(
+        refused.reason,
+        RefusalReason::ExceededCeiling(crate::ceilings::Axis::Blocking)
+    );
     assert_eq!(
         refused.detail,
         "call may block but its caller's blocks ceiling is false"
