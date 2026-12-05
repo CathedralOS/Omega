@@ -224,11 +224,12 @@ pub(crate) fn establish(
     let compatible = match storage {
         Some(storage) if storage.stored_scalar.is_none() => {
             source_contract(function, live, source.place).is_some_and(|root| {
-                types.storage_region_source_compatible(
+                types.storage_reference_compatible(
                     root,
                     &source.path,
                     result.structural_type,
                     storage.stored_scalar,
+                    storage.window_end.is_some(),
                 )
             })
         }

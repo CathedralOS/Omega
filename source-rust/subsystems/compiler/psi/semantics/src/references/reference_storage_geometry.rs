@@ -44,6 +44,25 @@ impl ReferenceStorageRegion {
     }
 }
 
+/// Byte indices that can present one reference in a contiguous array field.
+/// The base allocation supplies the alignment; the field offset determines
+/// the required residue of a start measured from the field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReferenceByteWindow {
+    pub extent: u64,
+    pub target_size: u64,
+    pub target_alignment: u64,
+    pub start_residue: u64,
+}
+
+impl ReferenceByteWindow {
+    pub fn accepts(&self, start: u64, end: u64) -> bool {
+        end <= self.extent
+            && end.checked_sub(start) == Some(self.target_size)
+            && start % self.target_alignment == self.start_residue
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReferenceArrayWindow {
     pub declaration: StructuralTypeId,
@@ -877,6 +896,63 @@ where
         false
     }
 
+    /// Recover the extent and alignment requirements before the program
+    /// supplies its byte indices. An array with gaps has no contiguous byte
+    /// address for its element indices.
+    pub fn byte_window_recast(
+        &mut self,
+        source: StructuralTypeId,
+        backing: &[StructuralPathSegment],
+        reference: StructuralTypeId,
+    ) -> Option<ReferenceByteWindow> {
+        let array = crate::runtime_structural_path_tip(self.types.clone(), source, backing)?;
+        let StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(extent),
+        } = array.shape
+        else {
+            return None;
+        };
+        if !matches!(crate::structural_shape(self.types.clone(), element)?, StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer)) if !integer.is_address() && integer.bits() == Some(8) && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned)
+        {
+            return None;
+        }
+        let StructuralTypeShape::Reference { referent, .. } =
+            *crate::structural_shape(self.types.clone(), reference)?
+        else {
+            return None;
+        };
+        if !crate::references::reference_views::plain_storage(
+            self.types.clone(),
+            array.id,
+            &mut Vec::new(),
+        ) || !crate::references::reference_views::plain_storage(
+            self.types.clone(),
+            referent,
+            &mut Vec::new(),
+        ) {
+            return None;
+        }
+        let region = self.region(source, backing)?;
+        let (root_size, root_alignment) = self.layout(source).ok()?;
+        let (target_size, target_alignment) = self.layout(referent).ok()?;
+        if region.byte_length != extent
+            || region.byte_offset.checked_add(extent)? > root_size
+            || target_size > extent
+            || !target_alignment.is_power_of_two()
+            || !root_alignment.is_power_of_two()
+            || root_alignment < target_alignment
+        {
+            return None;
+        }
+        Some(ReferenceByteWindow {
+            extent,
+            target_size,
+            target_alignment,
+            start_residue: region.byte_offset.wrapping_neg() % target_alignment,
+        })
+    }
+
     pub(crate) fn region_source_compatible(
         &mut self,
         source: StructuralTypeId,
@@ -886,6 +962,11 @@ where
     ) -> bool {
         if stored.is_some() {
             return false;
+        }
+        if let Some((StructuralPathSegment::FixedRange { start, end }, backing)) = path.split_last()
+            && let Some(window) = self.byte_window_recast(source, backing, reference)
+        {
+            return window.accepts(*start, *end);
         }
         let Some(region) = self.region(source, path) else {
             return false;

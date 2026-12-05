@@ -372,6 +372,9 @@ impl LegalizedScalarInstruction {
                 indices.iter().for_each(|index| visit(index.operand.value));
                 if let Some(storage) = storage {
                     visit(storage.byte_offset);
+                    if let Some((end, _)) = storage.window_end {
+                        visit(end);
+                    }
                 }
             }
             LegalizedScalarInstructionKind::EstablishElementView {

@@ -24,9 +24,9 @@ mod statements;
 pub use content_contracts::{ContentEquation, ProjectedContent};
 pub(crate) use expressions::scalar_clause_value;
 pub use expressions::{
-    AppliedHead, AtomicAccess, AtomicOperation, CallTarget, CaseSelector, CollectionContract,
-    DescriptorControlOperation, DesignatedOperands, Expression, ExpressionKind, MatchOperand,
-    PackedIntegerOperation, PassedMachine, ProofSupply, ReadResidentReference,
+    AppliedHead, AtomicAccess, AtomicOperation, BorrowWindow, CallTarget, CaseSelector,
+    CollectionContract, DescriptorControlOperation, DesignatedOperands, Expression, ExpressionKind,
+    MatchOperand, PackedIntegerOperation, PassedMachine, ProofSupply, ReadResidentReference,
     ResidentEstablishment, Selector, ValueIndexExpectation,
 };
 pub use signatures::{

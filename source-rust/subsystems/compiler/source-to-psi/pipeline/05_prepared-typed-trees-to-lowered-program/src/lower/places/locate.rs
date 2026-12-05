@@ -1060,31 +1060,62 @@ impl<'a> Lowering<'a> {
                         false
                     };
                 let lent = self.captured_loan(place, declared, captured, None)?;
-                let storage = if reinterpret && !shared_descriptor {
-                    let byte_offset = self.zero(
-                        ScalarType::Integer(
-                            semantic_vocabulary::IntegerType::new(
-                                semantic_vocabulary::IntegerSign::Unsigned,
-                                64,
-                            )
-                            .expect("u64 is valid"),
-                        ),
-                        expression.source,
-                    )?;
-                    Some(terminal_psi::ReferenceStorageView {
-                        byte_offset,
-                        stored_scalar: match self.record_type(referent)?.shape {
-                            StorageShape::PrimitiveScalar { .. } if window.is_none() => {
-                                place.result.and_then(ValueType::scalar)
-                            }
-                            _ => None,
-                        },
-                    })
+                let runtime =
+                    if let Some(crate::body::BorrowWindow::Runtime { start, end }) = window {
+                        Some((
+                            continuing!(self.scalar(start)),
+                            continuing!(self.scalar(end)),
+                        ))
+                    } else {
+                        None
+                    };
+                let static_offset = if reinterpret && !shared_descriptor && runtime.is_none() {
+                    Some(
+                        self.zero(
+                            ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned,
+                                    64,
+                                )
+                                .expect("u64 is valid"),
+                            ),
+                            expression.source,
+                        )?,
+                    )
                 } else {
                     None
                 };
                 let operation = self.operation_identity(expression.source);
                 let before = self.here()?;
+                let storage = if let Some((start, end)) = runtime {
+                    let obligation = self.obligation(
+                        ObligationKind::OperationSafety {
+                            site: ExecutionSite::Operation(operation),
+                        },
+                        before,
+                        expression.source,
+                    );
+                    Some(terminal_psi::ReferenceStorageView {
+                        byte_offset: start,
+                        window_end: Some((end, obligation)),
+                        stored_scalar: None,
+                    })
+                } else {
+                    if let Some(byte_offset) = static_offset {
+                        Some(terminal_psi::ReferenceStorageView {
+                            byte_offset,
+                            window_end: None,
+                            stored_scalar: match self.record_type(referent)?.shape {
+                                StorageShape::PrimitiveScalar { .. } if window.is_none() => {
+                                    place.result.and_then(ValueType::scalar)
+                                }
+                                _ => None,
+                            },
+                        })
+                    } else {
+                        None
+                    }
+                };
                 let mut path = self.storage_path(
                     &lent.argument.1,
                     ExecutionSite::Operation(operation),
@@ -1092,12 +1123,13 @@ impl<'a> Lowering<'a> {
                 )?;
                 // The view covers only the window's elements of the captured
                 // array; Psi judges that region's geometry against the target.
-                let captured = if let Some((start, end)) = *window {
-                    path.push(StructuralPathSegment::FixedRange { start, end });
-                    self.project(lent.place, Segment::FixedRange { start, end })?
-                } else {
-                    lent.place
-                };
+                let captured =
+                    if let Some(crate::body::BorrowWindow::Fixed { start, end }) = *window {
+                        path.push(StructuralPathSegment::FixedRange { start, end });
+                        self.project(lent.place, Segment::FixedRange { start, end })?
+                    } else {
+                        lent.place
+                    };
                 self.obligation(
                     ObligationKind::Loan {
                         captured,

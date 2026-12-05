@@ -1,8 +1,6 @@
 use super::super::super::CodecError;
 use super::super::super::wire::{Reader, Writer};
-use super::super::super::wire_fields::{
-    Argument, Field, Id, Optional, OptionalField, Path, Scalar, wire_record,
-};
+use super::super::super::wire_fields::{Argument, Field, OptionalField, Path, Scalar};
 use crate::sections::semantic_module::structural_place_wire::{
     decode_structural_arguments, decode_structural_path, encode_structural_arguments,
     encode_structural_path,
@@ -13,10 +11,6 @@ use terminal_psi::{
     StructuralPathSegment, StructuralStoreDisposition,
 };
 
-wire_record! {
-    ReferenceStorage: ReferenceStorageView { byte_offset: Id, stored_scalar: Optional<Scalar> }
-}
-
 pub(crate) fn encode_establish_reference(
     writer: &mut Writer,
     source: StructuralArgument,
@@ -25,7 +19,22 @@ pub(crate) fn encode_establish_reference(
     writer.u8(if storage.is_some() { 111 } else { 69 });
     Argument::write(writer, &source)?;
     if let Some(storage) = storage {
-        ReferenceStorage::write(writer, &storage)?;
+        writer.id(storage.byte_offset);
+        match (storage.stored_scalar, storage.window_end) {
+            (None, None) => writer.u8(0),
+            (Some(scalar), None) => {
+                writer.u8(1);
+                Scalar::write(writer, &scalar)?;
+            }
+            (None, Some((end, obligation))) => {
+                writer.u8(2);
+                writer.id(end);
+                writer.id(obligation);
+            }
+            (Some(_), Some(_)) => {
+                return crate::codec_error::malformed("byte window carries a scalar storage codec");
+            }
+        }
     }
     Ok(())
 }
@@ -34,12 +43,27 @@ pub(crate) fn decode_establish_reference(
     reader: &mut Reader<'_>,
     has_storage_view: bool,
 ) -> Result<OperationKind, CodecError> {
-    Ok(OperationKind::EstablishReference {
-        source: Argument::read(reader)?,
-        storage: has_storage_view
-            .then(|| ReferenceStorage::read(reader))
-            .transpose()?,
-    })
+    let source = Argument::read(reader)?;
+    let storage = if has_storage_view {
+        let byte_offset = reader.id("ValueId")?;
+        let (stored_scalar, window_end) = match reader.u8()? {
+            0 => (None, None),
+            1 => (Some(Scalar::read(reader)?), None),
+            2 => (
+                None,
+                Some((reader.id("ValueId")?, reader.id("ObligationId")?)),
+            ),
+            _ => return crate::codec_error::malformed("invalid reference storage view"),
+        };
+        Some(ReferenceStorageView {
+            byte_offset,
+            window_end,
+            stored_scalar,
+        })
+    } else {
+        None
+    };
+    Ok(OperationKind::EstablishReference { source, storage })
 }
 
 pub(crate) fn encode_optional_path_op(

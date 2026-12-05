@@ -91,6 +91,10 @@ pub enum ElementViewRegion {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReferenceStorageView {
+    /// First byte measured from the selected storage.
     pub byte_offset: ValueId,
+    /// Exclusive end and the proof of extent, bounds and alignment for a
+    /// range in a fixed byte array. Whole-storage views retain offset zero.
+    pub window_end: Option<(ValueId, ObligationId)>,
     pub stored_scalar: Option<ScalarType>,
 }

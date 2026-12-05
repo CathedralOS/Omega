@@ -2490,6 +2490,9 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 remap_runtime_indices(indices, map);
                 if let Some(storage) = storage {
                     remap_val(&mut storage.byte_offset, map);
+                    if let Some((end, _)) = &mut storage.window_end {
+                        remap_val(end, map);
+                    }
                 }
             }
             Kind::EstablishElementView {

@@ -441,11 +441,12 @@ struct MachineEvidenceGoals<'module> {
 impl<'module> MachineEvidenceGoals<'module> {
     fn new(
         machine: &'module terminal_psi::TerminalMachine,
-        structural_types: &'module [terminal_psi::StructuralTypeDeclaration],
-        structural_domains: &'module [terminal_psi::StructuralDomainDeclaration],
-        scalar_applications: &'module terminal_psi::ScalarApplications,
+        module: &'module terminal_psi::TerminalModule,
         indexed_types: &std::sync::OnceLock<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
     ) -> Self {
+        let structural_types = &module.types.structural_types;
+        let structural_domains = &module.types.structural_domains;
+        let scalar_applications = &module.scalars.scalar_applications;
         let types = terminal_semantics::SortedValueTypes::new(
             crate::foundation_validation::values(machine)
                 .map(|value| (value.id, value.scalar_type))
@@ -465,6 +466,32 @@ impl<'module> MachineEvidenceGoals<'module> {
                     site,
                     obligation,
                     proposition: Some(proposition),
+                });
+            }
+            if let terminal_psi::OperationKind::EstablishReference {
+                source,
+                storage:
+                    Some(terminal_psi::ReferenceStorageView {
+                        window_end: Some((_, obligation)),
+                        ..
+                    }),
+            } = &operation.kind
+            {
+                use terminal_semantics::ValueTypes;
+                let proposition = (|| {
+                    let places = places.get_or_insert_with(|| machine_place_types(machine));
+                    let root = unique_by_id(places, source.place, |(place, _)| *place)?.1?;
+                    let types = types.as_ref()?;
+                    terminal_semantics::reference_byte_window_goal(module, root, operation, |id| {
+                        types.value_type(id)
+                    })
+                    .ok()
+                    .map(|(_, goal)| goal)
+                })();
+                goals.push(ExecutionEvidenceGoal {
+                    site,
+                    obligation: *obligation,
+                    proposition,
                 });
             }
             // A shared whole-representation view owns its converted-count
@@ -703,13 +730,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             .filter(|machine| selected.binary_search(&machine.id).is_ok())
             .collect::<Vec<_>>();
         let build = |machine: &'module terminal_psi::TerminalMachine| {
-            MachineEvidenceGoals::new(
-                machine,
-                &module.types.structural_types,
-                &module.types.structural_domains,
-                &module.scalars.scalar_applications,
-                &indexed_types,
-            )
+            MachineEvidenceGoals::new(machine, module, &indexed_types)
         };
         let mut machines: Vec<_> =
             if selected_machines.len() > 1 && worker_budget::current_workers() > 1 {

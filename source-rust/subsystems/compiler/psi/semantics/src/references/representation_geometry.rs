@@ -105,6 +105,104 @@ pub fn reference_view_compatible(
     reference: StructuralTypeId,
     stored: Option<ScalarType>,
 ) -> Result<bool, &'static str> {
+    check_view_layouts(module, source, path, reference, stored, None)
+}
+
+/// Return each distinct layout condition the same pair of byte endpoints must
+/// meet. The caller must prove them all at reference formation.
+pub fn reference_byte_window_layouts(
+    module: &TerminalModule,
+    source: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    reference: StructuralTypeId,
+) -> Result<Vec<crate::ReferenceByteWindow>, &'static str> {
+    let mut layouts = Vec::new();
+    if !check_view_layouts(module, source, path, reference, None, Some(&mut layouts))?
+        || layouts.is_empty()
+    {
+        return Err("byte window cannot establish the record's physical storage geometry");
+    }
+    Ok(layouts)
+}
+
+/// Reconstruct the exact proof attached to a runtime byte-range borrow.
+pub fn reference_byte_window_goal(
+    module: &TerminalModule,
+    root: StructuralTypeId,
+    operation: &terminal_psi::Operation,
+    value_type: impl Fn(semantic_vocabulary::ValueId) -> Option<ScalarType>,
+) -> Result<
+    (
+        semantic_vocabulary::ObligationId,
+        semantic_vocabulary::Proposition,
+    ),
+    &'static str,
+> {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm};
+    let terminal_psi::OperationKind::EstablishReference {
+        source,
+        storage:
+            Some(terminal_psi::ReferenceStorageView {
+                byte_offset: start,
+                window_end: Some((end, obligation)),
+                stored_scalar: None,
+            }),
+    } = &operation.kind
+    else {
+        return Err("reference formation has no byte window");
+    };
+    let count = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+    if [*start, *end]
+        .into_iter()
+        .any(|id| value_type(id) != Some(ScalarType::Integer(count)))
+    {
+        return Err("reference byte window endpoints must both be u64");
+    }
+    let reference = operation
+        .result
+        .as_structural()
+        .ok_or("byte window must produce a reference")?
+        .structural_type;
+    let layouts = reference_byte_window_layouts(module, root, &source.path, reference)?;
+    let start = ScalarTerm::value(*start, ScalarType::Integer(count));
+    let end = ScalarTerm::value(*end, ScalarType::Integer(count));
+    let literal =
+        |n: u64| ScalarTerm::integer(count, IntegerValue::Unsigned(u128::from(n))).expect("u64");
+    let size = ScalarTerm::exact_integer_subtract(count, end.clone(), start.clone())
+        .map_err(|_| "invalid byte window extent")?;
+    let mut clauses = vec![Proposition::LessOrEqual(start.clone(), end.clone())];
+    for layout in layouts {
+        let bounds = Proposition::LessOrEqual(end.clone(), literal(layout.extent));
+        let extent = Proposition::Equal(size.clone(), literal(layout.target_size));
+        for condition in [bounds, extent] {
+            if !clauses.contains(&condition) {
+                clauses.push(condition);
+            }
+        }
+        if layout.target_alignment > 1 {
+            let remainder = ScalarTerm::exact_integer_remainder(
+                count,
+                start.clone(),
+                literal(layout.target_alignment),
+            )
+            .map_err(|_| "invalid byte window alignment")?;
+            let alignment = Proposition::Equal(remainder, literal(layout.start_residue));
+            if !clauses.contains(&alignment) {
+                clauses.push(alignment);
+            }
+        }
+    }
+    Ok((*obligation, Proposition::Conjunction(clauses)))
+}
+
+fn check_view_layouts(
+    module: &TerminalModule,
+    source: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    reference: StructuralTypeId,
+    stored: Option<ScalarType>,
+    mut windows: Option<&mut Vec<crate::ReferenceByteWindow>>,
+) -> Result<bool, &'static str> {
     // A descriptor may present a wider scalar than its physical codec. Its
     // nominal referent cannot supply the backing extent for another view.
     if path.contains(&StructuralPathSegment::Referent) {
@@ -136,11 +234,18 @@ pub fn reference_view_compatible(
         applications,
     } = view_layouts(module, source, *referent)?;
     let Some(inputs) = inputs else {
-        return Ok(ReferenceStorageGeometry::new(
-            module.types.structural_types.iter(),
-            |application| Err(StorageGeometryError::UnresolvedExtent(application)),
-        )
-        .view_source_compatible(source, path, reference, stored));
+        let mut geometry =
+            ReferenceStorageGeometry::new(module.types.structural_types.iter(), |application| {
+                Err(StorageGeometryError::UnresolvedExtent(application))
+            });
+        if let Some(windows) = windows {
+            let Some(window) = geometry.byte_window_recast(source, path, reference) else {
+                return Ok(false);
+            };
+            windows.push(window);
+            return Ok(true);
+        }
+        return Ok(geometry.view_source_compatible(source, path, reference, stored));
     };
     for input in inputs {
         let records = RetainedLayout { module, input };
@@ -166,6 +271,15 @@ pub fn reference_view_compatible(
             })
             .with_target_carriers(Some(carriers))
             .with_record_storage(records);
+        if let Some(windows) = &mut windows {
+            let Some(window) = geometry.byte_window_recast(source, path, reference) else {
+                return Ok(false);
+            };
+            if !windows.contains(&window) {
+                windows.push(window);
+            }
+            continue;
+        }
         if !geometry.view_source_compatible(source, path, reference, stored) {
             if let Some(tip) = crate::runtime_structural_path_tip(
                 module.types.structural_types.iter(),

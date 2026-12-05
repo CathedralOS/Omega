@@ -76,6 +76,9 @@ impl OperationKind {
             Self::EstablishReference { storage, .. } => {
                 if let Some(storage) = storage {
                     storage.byte_offset = map(storage.byte_offset);
+                    if let Some((end, _)) = &mut storage.window_end {
+                        *end = map(*end);
+                    }
                 }
             }
             Self::UpgradeMutability { .. }

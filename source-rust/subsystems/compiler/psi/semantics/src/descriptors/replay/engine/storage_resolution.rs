@@ -450,7 +450,7 @@ impl<'a> Replay<'a> {
             .captured_array_window(self.types.iter(), root, |at| machine.flow.contains_key(&at))?;
         Some(crate::reference_source_projection_compatible(
             self.types.iter(),
-            window.array,
+            window.presentation,
             window.selection(),
             reference,
         ))

@@ -291,19 +291,37 @@ pub(crate) fn validate_establish_reference(
     if let Some(storage) = storage {
         terminal_semantics::validate_reference_view_source(module, machine, source.place)
             .map_err(CodecError::MalformedStructuralFoundation)?;
-        let producer = machine.operations().find(|candidate| {
-            candidate
-                .result
-                .as_scalar()
-                .is_some_and(|result| result.id == storage.byte_offset)
-        });
-        if !producer.is_some_and(|producer| {
-            terminal_semantics::reference_view_offset_is_zero(producer, storage.byte_offset)
-        }) {
-            return malformed("reference storage view requires its captured zero offset");
+        if storage.window_end.is_none() {
+            let producer = machine.operations().find(|candidate| {
+                candidate
+                    .result
+                    .as_scalar()
+                    .is_some_and(|result| result.id == storage.byte_offset)
+            });
+            if !producer.is_some_and(|producer| {
+                terminal_semantics::reference_view_offset_is_zero(producer, storage.byte_offset)
+            }) {
+                return malformed("reference storage view requires its captured zero offset");
+            }
         }
     }
     let compatible = match storage {
+        Some(storage) if storage.window_end.is_some() => {
+            let types = |id| {
+                crate::foundation_validation::values(machine)
+                    .find(|value| value.id == id)
+                    .map(|value| value.scalar_type)
+            };
+            terminal_semantics::reference_byte_window_goal(module, source_type, operation, types)
+                .map_err(CodecError::MalformedStructuralFoundation)?;
+            validate_storage_interpretation(
+                module,
+                validate_structural_path(module, source_type, source_path)?,
+                result.structural_type,
+                *access,
+            )?;
+            true
+        }
         Some(storage)
             if matches!(
                 source_path.last(),

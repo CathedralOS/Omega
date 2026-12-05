@@ -201,6 +201,15 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
         | ExpressionKind::MachineValue { .. }
         | ExpressionKind::NativeCodeLayout { .. }
         | ExpressionKind::MachineAddress { .. } => {}
+        ExpressionKind::Borrow {
+            place,
+            window: Some(crate::body::BorrowWindow::Runtime { start, end }),
+            ..
+        } => {
+            for operand in [place, start, end] {
+                expression(machine, operand)?;
+            }
+        }
         ExpressionKind::OwnedTemporary { value: operand, .. }
         | ExpressionKind::Not(operand)
         | ExpressionKind::BitwiseNot(operand)

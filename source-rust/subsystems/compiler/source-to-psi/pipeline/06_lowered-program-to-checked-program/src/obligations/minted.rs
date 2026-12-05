@@ -1300,6 +1300,14 @@ pub(crate) fn follow_the_lowered_form(
                 minted.collection_obligation(*obligation, op_site, before)?;
             }
             if let terminal_psi::OperationKind::ElementViewFixedArray { obligation, .. }
+            | terminal_psi::OperationKind::EstablishReference {
+                storage:
+                    Some(terminal_psi::ReferenceStorageView {
+                        window_end: Some((_, obligation)),
+                        ..
+                    }),
+                ..
+            }
             | terminal_psi::OperationKind::EstablishElementView {
                 region: terminal_psi::ElementViewRegion::WholeRepresentation { obligation, .. },
                 ..

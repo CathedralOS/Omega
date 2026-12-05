@@ -786,6 +786,27 @@ impl<'a> Storage<'a> {
                 .kernel_proposition()
                 .map_err(crate::semantics_refusal(self.machine, id));
         }
+        if let OperationKind::EstablishReference {
+            source,
+            storage:
+                Some(terminal_psi::ReferenceStorageView {
+                    window_end: Some((_, owned)),
+                    ..
+                }),
+        } = &operation.kind
+        {
+            if *owned != obligation {
+                return Err(self.foreign(concerns, "reference byte window owns another obligation"));
+            }
+            return terminal_semantics::reference_byte_window_goal(
+                self.module,
+                self.root_type(source.place, concerns)?,
+                operation,
+                |id| types.get(id).copied(),
+            )
+            .map(|(_, goal)| goal)
+            .map_err(|reason| self.unsupported(concerns, reason));
+        }
         if let OperationKind::ElementViewFixedArray {
             obligation: owned, ..
         } = &operation.kind

@@ -970,6 +970,25 @@ impl Touches<'_> {
             | ExpressionKind::IsCase {
                 subject: operand, ..
             } => self.expression(operand, changes, captures),
+            ExpressionKind::Borrow {
+                place,
+                access,
+                window: Some(crate::body::BorrowWindow::Runtime { start, end }),
+                ..
+            } => {
+                let conflicts = if !changes && *access == ReferenceAccess::Shared {
+                    self.place(place, false, true, captures)?
+                } else {
+                    self.expression(
+                        place,
+                        changes || *access != ReferenceAccess::Shared,
+                        captures,
+                    )?
+                };
+                Ok(conflicts
+                    || self.expression(start, false, captures)?
+                    || self.expression(end, false, captures)?)
+            }
             ExpressionKind::Borrow { place, access, .. }
             | ExpressionKind::EstablishAccessReference { place, access, .. }
                 if !changes && *access == ReferenceAccess::Shared =>

@@ -800,6 +800,15 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
                 spans(value, binder, out);
             }
         }
+        ExpressionKind::Borrow {
+            place,
+            window: Some(crate::body::BorrowWindow::Runtime { start, end }),
+            ..
+        } => {
+            for operand in [place, start, end] {
+                spans(operand, binder, out);
+            }
+        }
         ExpressionKind::Borrow { place, .. }
         | ExpressionKind::EstablishAccessReference { place, .. } => spans(place, binder, out),
         ExpressionKind::Match {
