@@ -50,22 +50,20 @@ or zero flags; 66 no feasible table; 67 observed table violates margins or zeros
 70 arithmetic invariant failure. Impossible support takes precedence over an
 invalid observation. Invalid observations never enter numerical calculations.
 
-From the repository root, using the compiler built from that checkout and
-`OMEGA_LIBRARY_ROOT` set to its `source/library`:
+From the repository root, set `OMEGA_LIBRARY_ROOT` to the checkout's
+`source/library` and run the following commands for Linux x86-64.
 
 ```sh
-omega packages update --project samples/cli/scientific/exact_contingency_inference
-# Inspect the generated review; accept only the required documented system decisions.
-omega packages update --resume --project samples/cli/scientific/exact_contingency_inference
-omega --check samples/cli/scientific/exact_contingency_inference/main.omg
-omega run --keep samples/cli/scientific/exact_contingency_inference/main.omg < samples/cli/scientific/exact_contingency_inference/data/sparse.stdin
-omega run --keep samples/cli/scientific/exact_contingency_inference/main.omg < samples/cli/scientific/exact_contingency_inference/data/sparse.stdin
+sample=samples/programs/scientific/exact_contingency_inference
+omega --check --target linux_x86_64 "$sample/build.omg"
+omega --target linux_x86_64 --build-dir build/contingency-native "$sample/build.omg"
+build/contingency-native/omega-program < "$sample/data/sparse.stdin"
+omega run --target linux_x86_64 --inputs "$sample/data" --outputs build/contingency-psi "$sample/build.omg"
 ```
 
-`controls/invalid_contract/main.omg` is a separate complete source whose returned
-record contradicts its `ensures result.value == 2` postcondition. Check it
-separately; rejection must name that postcondition and the ensures rule.
-Syntax, loading, trust, or provider rejection is a failed control.
+The separate `controls/invalid_contract/build.omg` project returns a record
+that contradicts its `ensures result.value == 2` postcondition. Checking it
+must refuse that guarantee and name the exact expression.
 
 Existing semantic overlap was reviewed before authoring: `arithmetic/dot_product`
 and `collections/array_sum` only reduce arrays; `text/parse_number` and
@@ -75,14 +73,12 @@ fiber, conditions on structural zeros, computes factorial masses or ranks exact
 tails. No contingency/Fisher/categorical/structural-zero sample was found.
 
 The only external package is the stable bundled system console provider. Build
-metadata binds the Linux x86-64 program-entry slot explicitly. Other targets
-have not been claimed as validated. Generated products are under ignored
-`build/`; evidence and final validation state are in `evidence/VALIDATION.md`.
+metadata binds the Linux x86-64 program-entry slot explicitly. On Linux x86-64, all 19 frozen inputs matched
+the recorded exit status and exact stdout on native and Psi. Both routes
+produced empty stderr. Seven inputs yielded numerical answers and twelve
+exercised input and model refusals.
 
-The reserved `!` plus LF input runs `controls/runtime_oracle.omg`: seven valid
-models exercise the actual analyzer and compare every numerical result against
-the frozen independent oracle. It exits 0 and prints
-`PASS frozen_numerical_control` only after every comparison succeeds. This
-provides numerical execution checks under Terminal, whose the native/Psi comparison CLI normally
-compares exit statuses alone. The stdin-driven inference remains the delivered
-application; this control is supplementary validation.
+The additional `runtime_oracle.stdin` input contains `!` and a line feed.
+It runs seven models through the analyzer and compares every numerical
+result with the frozen reference. Both routes exited 0 and printed
+`PASS frozen_numerical_control`. [Runtime comparison](controls/runtime_oracle/runtime_oracle.omg)
