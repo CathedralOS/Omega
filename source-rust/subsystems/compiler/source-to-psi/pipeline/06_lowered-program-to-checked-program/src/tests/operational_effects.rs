@@ -73,11 +73,18 @@ fn accepted(text: &str) -> Box<crate::AcceptedClosure> {
 
 fn violation(text: &str, expected: &str) {
     match judge(invocation(text)).unwrap() {
-        RouteVerdict::Rejected { violations, .. } => assert!(
+        RouteVerdict::Rejected {
+            violations,
+            exceeded,
+            ..
+        } => assert!(
             violations
                 .iter()
-                .any(|violation| violation.message().contains(expected)),
-            "{violations:?}"
+                .any(|violation| violation.message().contains(expected))
+                || exceeded
+                    .iter()
+                    .any(|excess| excess.message().contains(expected)),
+            "{violations:?} {exceeded:?}"
         ),
         other => panic!("expected {expected}: {other:?}"),
     }
@@ -915,15 +922,16 @@ fn an_implementation_keeps_its_own_bound_and_owes_the_requirement_bound() {
                     conflicts,
                     exceeded,
                 }) => {
-                    !violations.is_empty()
-                        && violations.iter().all(|violation| {
-                            violation.message().contains("blocks ceiling is false")
+                    !exceeded.is_empty()
+                        && exceeded.iter().all(|ceiling| {
+                            ceiling.axis == crate::ceilings::Axis::Blocking
+                                && ceiling.message().contains("blocks ceiling is false")
                         })
                         && formations.is_empty()
                         && unproved.is_empty()
                         && unestablished.is_empty()
                         && conflicts.is_empty()
-                        && exceeded.is_empty()
+                        && violations.is_empty()
                 }
                 _ => false,
             }),
@@ -1105,8 +1113,9 @@ fn a_selected_call_keeps_its_public_blocking_envelope() {
     ] {
         let verdicts = selected_verdicts(&source);
         assert!(
-            matches!(&verdicts[0], Ok(RouteVerdict::Rejected { violations, .. })
-            if violations.iter().any(|violation| violation.message().contains(expected))),
+            matches!(&verdicts[0], Ok(RouteVerdict::Rejected { violations, exceeded, .. })
+            if violations.iter().any(|violation| violation.message().contains(expected))
+                || exceeded.iter().any(|excess| excess.message().contains(expected))),
             "{verdicts:?}"
         );
     }

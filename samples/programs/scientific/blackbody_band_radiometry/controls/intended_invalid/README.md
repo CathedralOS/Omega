@@ -1,4 +1,6 @@
 # Intended invalid quadrature
 
-Check `../../model/intended_invalid.omg` with `omega --check`. It imports the application’s actual quadrature module from its sibling path. The integration call supplies 321 panels,
-violating the source contract `panels <= 320`. It must be rejected before runtime.
+From this directory, run `omega --check --target linux_x86_64 build.omg`.
+The control isolates the panel-count requirement from the sample’s quadrature
+machine. It supplies 321 panels where the contract permits 1 through 320.
+The checker must refuse that call and identify the requirement in `expected.txt`.

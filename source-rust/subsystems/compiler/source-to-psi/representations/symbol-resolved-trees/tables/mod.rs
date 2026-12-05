@@ -214,11 +214,6 @@ impl SymbolResolvedTreeTables {
             for parameter in state_parameters.span_or_empty(proposition.parameters) {
                 tables.insert_type_reference(&transplant, &parameter.type_reference);
             }
-            if let crate::source_resolved::proposition::PropositionBody::Witness { evidence } =
-                &proposition.body
-            {
-                tables.insert_type_reference(&transplant, evidence);
-            }
         }
 
         for trait_definition in roots.traits.iter().skip(frontier.traits) {

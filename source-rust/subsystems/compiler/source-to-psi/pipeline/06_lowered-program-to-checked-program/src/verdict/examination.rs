@@ -348,6 +348,7 @@ pub(super) fn conclude(
                 | RefusalReason::Conflict
                 | RefusalReason::ConflictingLoan(_)
                 | RefusalReason::Violation
+                | RefusalReason::ExceededCeiling(_)
                 | RefusalReason::ForeignIdentity => {
                     return fall_back_or_defect(Roster::of(&elaboration).locate(refused.clone()));
                 }

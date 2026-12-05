@@ -56,11 +56,11 @@ invokes |console|::Console terminates?
     |console|::Console::write_byte(10);
 }
 public machine rational(reader: @mutable |input|::Reader, name: @[u8], numerator: i64 in |numeric_policy|::Wrapping, denominator: i64 in |numeric_policy|::Wrapping)
-reaches |process_authority|::StandardOutput invokes |console|::Console crashes? Trap terminates? {
+reaches |process_authority|::StandardOutput invokes |console|::Console crashes? Trap denominator <= 0 terminates? {
     transition denominator > 0 { true -> emit(reader, name, numerator, denominator), _ -> invalid() }
     machine emit(reader: @mutable |input|::Reader, name: @[u8], numerator: i64 in |numeric_policy|::Wrapping, denominator: i64 in |numeric_policy|::Wrapping) requires denominator > 0 terminates? {
         let value: f64 = |float_operations|::F64::from_i64(numerator as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i64(denominator as - |numeric_policy|::Wrapping);
         field(reader, name, value * 1000.0);
     }
-    machine invalid() { crash Trap; }
+    machine invalid() crashes Trap { crash Trap; }
 }

@@ -1,3 +1,4 @@
+use {omega}/language/core/nat.omg;
 use domain/mathematics/mathematics.omg;
 use domain/model/model.omg;
 use {omega}/language/core/float_operations.omg;
@@ -18,13 +19,12 @@ data Token {
 machine next_byte(reader: @mutable InputReader) -> |console|::ByteRead reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
-crashes? Trap
 terminates? {
     let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition byte {
         |console|::ByteRead::Error -> |console|::ByteRead::Error,
         |console|::ByteRead::Eof -> |console|::ByteRead::Eof,
-        |console|::ByteRead::Byte { value } -> capacity(reader, value)
+        |console|::ByteRead::Byte { value } -> blocks? capacity(reader, value)
     }
     machine capacity(reader: @mutable InputReader, value: i32) -> |console|::ByteRead
     requires value >= 0 && value <= 255
@@ -48,41 +48,40 @@ terminates? {
 machine token(reader: @mutable InputReader) -> Token reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
-crashes? Trap
 terminates? {
-    transition { _ -> skip(reader) }
+    transition { _ -> blocks? skip(reader) }
     machine skip(reader: @mutable InputReader) -> Token blocks? terminates? {
         let byte: |console|::ByteRead = blocks? next_byte(reader);
         transition byte {
             |console|::ByteRead::Error -> Token::Invalid,
             |console|::ByteRead::Eof -> Token::End,
-            |console|::ByteRead::Byte { value } -> first(reader, value)
+            |console|::ByteRead::Byte { value } -> blocks? first(reader, value)
         }
     }
-    machine first(reader: @mutable InputReader, byte: i32) -> Token terminates? {
+    machine first(reader: @mutable InputReader, byte: i32) -> Token blocks? terminates? {
         transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
-            true -> skip(reader),
-            _ -> sign(reader, byte)
+            true -> blocks? skip(reader),
+            _ -> blocks? sign(reader, byte)
         }
     }
-    machine sign(reader: @mutable InputReader, byte: i32) -> Token terminates? {
+    machine sign(reader: @mutable InputReader, byte: i32) -> Token blocks? terminates? {
         transition byte == 45 {
-            true -> next(reader, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, true),
-            _ -> digit(reader, byte, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, false)
+            true -> blocks? next(reader, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, true),
+            _ -> blocks? digit(reader, byte, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, false)
         }
     }
     machine digit(reader: @mutable InputReader, byte: i32, magnitude: i32 in |numeric_policy|::Wrapping,
-                digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token terminates? {
+                digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? terminates? {
         transition byte >= 48 && byte <= 57 && digits < 7 {
-            true -> accumulate(reader, byte, magnitude, digits, negative),
+            true -> blocks? accumulate(reader, byte, magnitude, digits, negative),
             _ -> Token::Invalid
         }
     }
     machine accumulate(reader: @mutable InputReader, byte: i32, magnitude: i32 in |numeric_policy|::Wrapping,
-                     digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token terminates? {
+                     digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? terminates? {
         let updated: i32 in |numeric_policy|::Wrapping = magnitude * 10 + (byte as i32 + |numeric_policy|::Wrapping) - 48;
         transition updated <= 1000000 {
-            true -> next(reader, updated, digits + 1, negative),
+            true -> blocks? next(reader, updated, digits + 1, negative),
             _ -> Token::Invalid
         }
     }
@@ -92,14 +91,14 @@ terminates? {
         transition byte {
             |console|::ByteRead::Error -> Token::Invalid,
             |console|::ByteRead::Eof -> finish(magnitude, digits, negative),
-            |console|::ByteRead::Byte { value } -> delimiter(reader, value, magnitude, digits, negative)
+            |console|::ByteRead::Byte { value } -> blocks? delimiter(reader, value, magnitude, digits, negative)
         }
     }
     machine delimiter(reader: @mutable InputReader, byte: i32, magnitude: i32 in |numeric_policy|::Wrapping,
-                    digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token terminates? {
+                    digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token blocks? terminates? {
         transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
             true -> finish(magnitude, digits, negative),
-            _ -> digit(reader, byte, magnitude, digits, negative)
+            _ -> blocks? digit(reader, byte, magnitude, digits, negative)
         }
     }
     machine finish(magnitude: i32 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Token {
@@ -119,158 +118,167 @@ data Row { dose: i32; replicate: i32; role: i32; }
 public machine read_input(reader: @mutable InputReader, observations: @mutable |model|::Observations) -> bool reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
-crashes? Trap
 terminates? {
     let item: Token = blocks? token(reader);
     transition item {
-        Token::Number { value } -> direction(reader, observations, value),
+        Token::Number { value } -> blocks? direction(reader, observations, value),
         _ -> false
     }
-    machine direction(reader: @mutable InputReader, observations: @mutable |model|::Observations, value: i32) -> bool terminates? {
+    machine direction(reader: @mutable InputReader, observations: @mutable |model|::Observations, value: i32) -> bool blocks? terminates? {
         observations.direction = value;
         transition value == 1 || value == -1 {
-            true -> size(reader, observations),
+            true -> blocks? size(reader, observations),
             _ -> false
         }
     }
     machine size(reader: @mutable InputReader, observations: @mutable |model|::Observations) -> bool blocks? terminates? {
         let item: Token = blocks? token(reader);
         transition item {
-            Token::Number { value } -> count(reader, observations, value),
+            Token::Number { value } -> blocks? count(reader, observations, value),
             _ -> false
         }
     }
-    machine count(reader: @mutable InputReader, observations: @mutable |model|::Observations, value: i32) -> bool terminates? {
-        observations.count = value as + |numeric_policy|::Wrapping;
+    machine count(reader: @mutable InputReader, observations: @mutable |model|::Observations, value: i32) -> bool blocks? terminates? {
         transition value >= 8 && value <= 32 {
-            true -> noise(reader, observations),
+            true -> blocks? admit_count(reader, observations, value),
             _ -> false
         }
+    }
+    machine admit_count(reader: @mutable InputReader, observations: @mutable |model|::Observations, value: i32) -> bool
+    requires value >= 8 && value <= 32 blocks? terminates? {
+        observations.count = value as u64;
+        transition { _ -> blocks? noise(reader, observations) }
     }
     machine noise(reader: @mutable InputReader, observations: @mutable |model|::Observations) -> bool blocks? terminates? {
         let item: Token = blocks? token(reader);
         transition item {
-            Token::Number { value } -> sigma(reader, observations, value),
+            Token::Number { value } -> blocks? sigma(reader, observations, value),
             _ -> false
         }
     }
-    machine sigma(reader: @mutable InputReader, observations: @mutable |model|::Observations, value: i32) -> bool terminates? {
+    machine sigma(reader: @mutable InputReader, observations: @mutable |model|::Observations, value: i32) -> bool blocks? terminates? {
         observations.sigma = |float_operations|::F64::from_i32(value) / 1000.0;
         transition value >= 1 && value <= 10000 {
-            true -> begin(reader, observations),
+            true -> blocks? begin(reader, observations),
             _ -> false
         }
     }
-    machine begin(reader: @mutable InputReader, observations: @mutable |model|::Observations) -> bool terminates? {
+    machine begin(reader: @mutable InputReader, observations: @mutable |model|::Observations) -> bool blocks? terminates? {
         mutable row: Row;
-        transition { _ -> rows(reader, observations, @mutable row, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
+        transition { _ -> blocks? rows(reader, observations, @mutable row, 0, 0 as + |numeric_policy|::Wrapping) }
     }
     machine rows(reader: @mutable InputReader, observations: @mutable |model|::Observations, row: @mutable Row,
-               position: i32 in |numeric_policy|::Wrapping, field: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
+               position: u64, field: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
         let item: Token = blocks? token(reader);
         transition item {
             Token::End -> finish(reader, observations, position, field),
-            Token::Number { value } -> capacity(reader, observations, row, position, field, value),
+            Token::Number { value } -> blocks? capacity(reader, observations, row, position, field, value),
             _ -> false
         }
     }
     machine finish(reader: @InputReader, observations: @|model|::Observations,
-                 position: i32 in |numeric_policy|::Wrapping, field: i32 in |numeric_policy|::Wrapping) -> bool {
+                 position: u64, field: i32 in |numeric_policy|::Wrapping) -> bool {
         transition position == observations.count && field == 0 && !reader.exhausted {
             true -> validate_design(observations),
             _ -> false
         }
     }
     machine capacity(reader: @mutable InputReader, observations: @mutable |model|::Observations, row: @mutable Row,
-                   position: i32 in |numeric_policy|::Wrapping, field: i32 in |numeric_policy|::Wrapping, value: i32) -> bool terminates? {
-        transition position >= 0 && position < 32 && position < observations.count {
-            true -> select(reader, observations, row, position, field, value),
+                   position: u64, field: i32 in |numeric_policy|::Wrapping, value: i32) -> bool blocks? terminates? {
+        transition position < 32 && position < observations.count {
+            true -> blocks? select(reader, observations, row, position, field, value),
             _ -> false
         }
     }
     machine select(reader: @mutable InputReader, observations: @mutable |model|::Observations, row: @mutable Row,
-                 position: i32 in |numeric_policy|::Wrapping, field: i32 in |numeric_policy|::Wrapping, value: i32) -> bool terminates? {
+                 position: u64, field: i32 in |numeric_policy|::Wrapping, value: i32) -> bool requires position < 32 blocks? terminates? {
         transition field {
-            0 -> dose(reader, observations, row, position, value),
-            1 -> replicate(reader, observations, row, position, value),
-            2 -> role(reader, observations, row, position, value),
-            _ -> response(reader, observations, row, position, value)
+            0 -> blocks? dose(reader, observations, row, position, value),
+            1 -> blocks? replicate(reader, observations, row, position, value),
+            2 -> blocks? role(reader, observations, row, position, value),
+            _ -> blocks? response(reader, observations, row, position, value)
         }
     }
     machine dose(reader: @mutable InputReader, observations: @mutable |model|::Observations, row: @mutable Row,
-               position: i32 in |numeric_policy|::Wrapping, value: i32) -> bool terminates? {
+               position: u64, value: i32) -> bool requires position < 32 blocks? terminates? {
         row.dose = value;
         transition value >= 0 && value <= 10000 {
-            true -> rows(reader, observations, row, position, 1 as + |numeric_policy|::Wrapping),
+            true -> blocks? rows(reader, observations, row, position, 1 as + |numeric_policy|::Wrapping),
             _ -> false
         }
     }
     machine replicate(reader: @mutable InputReader, observations: @mutable |model|::Observations, row: @mutable Row,
-                    position: i32 in |numeric_policy|::Wrapping, value: i32) -> bool terminates? {
+                    position: u64, value: i32) -> bool requires position < 32 blocks? terminates? {
         row.replicate = value;
         transition value >= 1 && value <= 32 {
-            true -> rows(reader, observations, row, position, 2 as + |numeric_policy|::Wrapping),
+            true -> blocks? rows(reader, observations, row, position, 2 as + |numeric_policy|::Wrapping),
             _ -> false
         }
     }
     machine role(reader: @mutable InputReader, observations: @mutable |model|::Observations, row: @mutable Row,
-               position: i32 in |numeric_policy|::Wrapping, value: i32) -> bool terminates? {
+               position: u64, value: i32) -> bool requires position < 32 blocks? terminates? {
         row.role = value;
         transition value >= 0 && value <= 2 {
-            true -> rows(reader, observations, row, position, 3 as + |numeric_policy|::Wrapping),
+            true -> blocks? rows(reader, observations, row, position, 3 as + |numeric_policy|::Wrapping),
             _ -> false
         }
     }
     machine response(reader: @mutable InputReader, observations: @mutable |model|::Observations, row: @mutable Row,
-                   position: i32 in |numeric_policy|::Wrapping, value: i32) -> bool terminates? {
+                   position: u64, value: i32) -> bool requires position < 32 blocks? terminates? {
         transition value >= -20000 && value <= 120000
             && ((row.role == 0 && row.dose > 0) || (row.role != 0 && row.dose == 0)) {
-            true -> store(reader, observations, row, position, value),
+            true -> blocks? store(reader, observations, row, position, value),
             _ -> false
         }
     }
     machine store(reader: @mutable InputReader, observations: @mutable |model|::Observations, row: @mutable Row,
-                position: i32 in |numeric_policy|::Wrapping, value: i32) -> bool terminates? {
-        let row_index: i32 = position as - |numeric_policy|::Wrapping;
-        observations.dose[row_index] = row.dose;
-        observations.replicate[row_index] = row.replicate;
-        observations.role[row_index] = row.role;
-        observations.response[row_index] = |float_operations|::F64::from_i32(value) / 1000.0;
-        observations.logarithm[row_index] = |mathematics|::logarithm(|mathematics|::clamp(|float_operations|::F64::from_i32(row.dose), 1.0, 10000.0));
-        transition { _ -> rows(reader, observations, row, position + 1, 0 as + |numeric_policy|::Wrapping) }
+                position: u64, value: i32) -> bool requires position < 32 blocks? terminates? {
+        observations.dose[position] = row.dose;
+        observations.replicate[position] = row.replicate;
+        observations.role[position] = row.role;
+        observations.response[position] = |float_operations|::F64::from_i32(value) / 1000.0;
+        observations.logarithm[position] = |mathematics|::logarithm(|mathematics|::clamp(|float_operations|::F64::from_i32(row.dose), 1.0, 10000.0));
+        transition { _ -> blocks? rows(reader, observations, row, position + 1, 0 as + |numeric_policy|::Wrapping) }
     }
 }
 // Observation identity includes dose, role and replicate. Reusing an identity
 // would silently double its statistical weight, so it is an input refusal.
+// Each row checks up to 32 earlier rows before advancing to the next row.
 machine validate_design(observations: @|model|::Observations) -> bool {
-    transition { _ -> scan(observations, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
-    machine scan(observations: @|model|::Observations, position: i32 in |numeric_policy|::Wrapping, distinct: i32 in |numeric_policy|::Wrapping) -> bool {
-        transition position >= 0 && position < 32 && position < observations.count {
-            true -> compare(observations, position, 0 as + |numeric_policy|::Wrapping, distinct, false),
+    transition { _ -> scan(observations, 0, 0 as + |numeric_policy|::Wrapping) }
+    machine scan(observations: @|model|::Observations, position: u64, distinct: i32 in |numeric_policy|::Wrapping) -> bool
+    requires position <= 32
+    terminates by position * 33 -> |nat|::Nat::IncreasingTo(1056) {
+        transition position < 32 && position < observations.count {
+            true -> compare(observations, position, 0, distinct, false),
             _ -> (distinct >= 5)
         }
     }
-    machine compare(observations: @|model|::Observations, position: i32 in |numeric_policy|::Wrapping,
-                  prior: i32 in |numeric_policy|::Wrapping, distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool {
-        transition prior >= 0 && prior < 32 && prior < position {
+    machine compare(observations: @|model|::Observations, position: u64,
+                  prior: u64, distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool
+    requires position < 32 && prior <= 32
+    terminates by position * 33 + prior -> |nat|::Nat::IncreasingTo(1056) {
+        transition prior < 32 && prior < position {
             true -> pair(observations, position, prior, distinct, seen_dose),
             _ -> unique(observations, position, distinct, seen_dose)
         }
     }
-    machine pair(observations: @|model|::Observations, position: i32 in |numeric_policy|::Wrapping,
-               prior: i32 in |numeric_policy|::Wrapping, distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool {
-        let row_index: i32 = position as - |numeric_policy|::Wrapping;
-        let prior_index: i32 = prior as - |numeric_policy|::Wrapping;
-        let same: bool = observations.dose[row_index] == observations.dose[prior_index]
-            && observations.role[row_index] == observations.role[prior_index];
-        transition same && observations.replicate[row_index] == observations.replicate[prior_index] {
+    machine pair(observations: @|model|::Observations, position: u64,
+               prior: u64, distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool
+    requires position < 32 && prior < 32
+    terminates by position * 33 + prior -> |nat|::Nat::IncreasingTo(1056) {
+        let same: bool = observations.dose[position] == observations.dose[prior]
+            && observations.role[position] == observations.role[prior];
+        transition same && observations.replicate[position] == observations.replicate[prior] {
             true -> false,
             _ -> compare(observations, position, prior + 1, distinct, seen_dose || same)
         }
     }
-    machine unique(observations: @|model|::Observations, position: i32 in |numeric_policy|::Wrapping,
-                 distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool {
-        transition observations.role[position as - |numeric_policy|::Wrapping] == 0 && !seen_dose {
+    machine unique(observations: @|model|::Observations, position: u64,
+                 distinct: i32 in |numeric_policy|::Wrapping, seen_dose: bool) -> bool
+    requires position < 32
+    terminates by position * 33 + 32 -> |nat|::Nat::IncreasingTo(1056) {
+        transition observations.role[position] == 0 && !seen_dose {
             true -> scan(observations, position + 1, distinct + 1),
             _ -> scan(observations, position + 1, distinct)
         }
