@@ -41,6 +41,7 @@ pub(super) fn check_worker_protocols(
 ) -> Option<PrivateWaitFailure> {
     let mut signals: Vec<(LockResource, SpinCondition)> = Vec::new();
     let mut locks: Vec<(LockResource, SpinCondition)> = Vec::new();
+    let mut lock_sites: Vec<(MachineId, OperationId)> = Vec::new();
     for events in worker_protocols {
         for event in events {
             match event {
@@ -57,11 +58,51 @@ pub(super) fn check_worker_protocols(
                 ProtocolEvent::AcquireLock {
                     subject,
                     while_value,
-                    ..
+                    machine,
+                    operation,
                 } if !locks.iter().any(|(r, _)| r == subject) => {
                     locks.push((subject.clone(), *while_value));
+                    lock_sites.push((*machine, *operation));
                 }
                 _ => {}
+            }
+        }
+    }
+    // Reject any lock cell initialized to a blocking state or mutated by a raw
+    // blocking store / non-spin atomic RMW (which can wedge exclusive lock waits).
+    for (idx, (lock_res, cond)) in locks.iter().enumerate() {
+        let (machine, operation) = lock_sites[idx];
+        if initial_stores
+            .iter()
+            .any(|(r, val)| r == lock_res && cond.matches(*val) == Some(true))
+        {
+            return Some(PrivateWaitFailure {
+                machine,
+                operation,
+                cause: ProgressFailure::Deadlock,
+            });
+        }
+        for events in worker_protocols {
+            for event in events {
+                match event {
+                    ProtocolEvent::WriteSignal { subject, value, .. }
+                        if subject == lock_res && cond.matches(*value) == Some(true) =>
+                    {
+                        return Some(PrivateWaitFailure {
+                            machine,
+                            operation,
+                            cause: ProgressFailure::Unproved,
+                        });
+                    }
+                    ProtocolEvent::MayResetSignal { subject } if subject == lock_res => {
+                        return Some(PrivateWaitFailure {
+                            machine,
+                            operation,
+                            cause: ProgressFailure::Unproved,
+                        });
+                    }
+                    _ => {}
+                }
             }
         }
     }

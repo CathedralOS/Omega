@@ -210,7 +210,18 @@ pub fn admit_component_provider<'receiver>(
                 selected.candidate,
             )
             .map(std::sync::Arc::new);
-            ImportProgress::Effects(std::sync::Arc::new(effects), lock_order)
+            if lock_order.is_none()
+                && terminal_semantics::synchronization::lock_order_summary(
+                    provider.module(),
+                    selected.candidate,
+                    |_| None,
+                )
+                .is_none_or(|summary| summary.has_nontrivial_summary())
+            {
+                ImportProgress::Unresolved
+            } else {
+                ImportProgress::Effects(std::sync::Arc::new(effects), lock_order)
+            }
         } else if let Some(summary) = component_lock_order(
             receiver.module(),
             receiving,

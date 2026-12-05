@@ -759,6 +759,16 @@ fn check_installed_interrupts_with_analyzer<
                                 edge.before.parameter = swap_param(edge.before.parameter);
                                 edge.after.parameter = swap_param(edge.after.parameter);
                             }
+                            for ev in &mut remapped.protocol_events {
+                                match ev {
+                                    ProtocolEvent::AcquireLock { subject, .. }
+                                    | ProtocolEvent::WaitSignal { subject, .. }
+                                    | ProtocolEvent::WriteSignal { subject, .. }
+                                    | ProtocolEvent::MayResetSignal { subject } => {
+                                        subject.parameter = swap_param(subject.parameter);
+                                    }
+                                }
+                            }
                             if let Some(failure) = collect_interrupt_preemption_edges(
                                 &remapped,
                                 &handler_refs,
@@ -822,8 +832,8 @@ fn check_installed_interrupts_with_analyzer<
                 let mut formal_constraints = Vec::with_capacity(sub_edges.len());
                 for e in sub_edges {
                     if let (Some(before), Some(after)) = (e.before.as_formal(), e.after.as_formal())
+                        && before.parameter == after.parameter
                         && param_matches_context(before.parameter)
-                        && param_matches_context(after.parameter)
                     {
                         formal_constraints.push(LockOrderEdge {
                             before: before.clone(),
@@ -832,9 +842,9 @@ fn check_installed_interrupts_with_analyzer<
                             operation: e.operation,
                         });
                     } else if has_shared_edges || any_handler_acquires || any_unsummarized_handler {
-                        // A concurrent worker's lock-order edge on a caller-local
-                        // or wrapper-typed parameter may alias the interrupt scope's
-                        // `@Context` storage; fail closed rather than dropping it.
+                        // A concurrent worker's lock-order edge on a caller-local,
+                        // wrapper-typed, or cross-parameter target may alias the
+                        // interrupt scope's `@Context` storage; fail closed.
                         return Some(PrivateWaitFailure {
                             machine: e.machine,
                             operation: e.operation,
@@ -843,6 +853,67 @@ fn check_installed_interrupts_with_analyzer<
                     }
                 }
                 substituted.constraints = formal_constraints;
+                substituted.protocol_events.clear();
+                let mut sub_events = Vec::new();
+                for event in &work.summary.protocol_events {
+                    let _ = event.bind_targets(
+                        |subject| substitute_in_bindings(subject, args),
+                        &[],
+                        &mut sub_events,
+                    );
+                }
+                for ev in sub_events {
+                    match ev {
+                        ProtocolEvent::AcquireLock {
+                            subject,
+                            while_value,
+                            machine,
+                            operation,
+                        } => {
+                            if let Some(formal) = subject.as_formal()
+                                && param_matches_context(formal.parameter)
+                            {
+                                substituted
+                                    .protocol_events
+                                    .push(ProtocolEvent::AcquireLock {
+                                        subject: formal.clone(),
+                                        while_value,
+                                        machine,
+                                        operation,
+                                    });
+                            }
+                        }
+                        ProtocolEvent::WriteSignal {
+                            subject,
+                            value,
+                            guaranteed,
+                        } => {
+                            if let Some(formal) = subject.as_formal()
+                                && param_matches_context(formal.parameter)
+                            {
+                                substituted
+                                    .protocol_events
+                                    .push(ProtocolEvent::WriteSignal {
+                                        subject: formal.clone(),
+                                        value,
+                                        guaranteed,
+                                    });
+                            }
+                        }
+                        ProtocolEvent::MayResetSignal { subject } => {
+                            if let Some(formal) = subject.as_formal()
+                                && param_matches_context(formal.parameter)
+                            {
+                                substituted
+                                    .protocol_events
+                                    .push(ProtocolEvent::MayResetSignal {
+                                        subject: formal.clone(),
+                                    });
+                            }
+                        }
+                        ProtocolEvent::WaitSignal { .. } => {}
+                    }
+                }
                 if let Some(failure) = check_summary_in_machine_coords(coord_machine, &substituted)
                 {
                     return Some(failure);
@@ -994,6 +1065,52 @@ fn collect_interrupt_preemption_edges(
                         operation: *operation,
                     },
                 );
+            }
+        }
+        // A raw blocking store (e.g. `ctx.L.store(1)`) or non-spin atomic RMW
+        // on a lock cell acquired by the other context can wedge the lock
+        // without appearing in `held_while_unmasked`; fail closed.
+        let has_blocking_write = |events: &[ProtocolEvent<LockSubject>],
+                                  lock: &LockSubject,
+                                  while_value: SpinCondition| {
+            events.iter().any(|ev| match ev {
+                ProtocolEvent::WriteSignal { subject, value, .. } => {
+                    subject == lock && while_value.matches(*value) == Some(true)
+                }
+                ProtocolEvent::MayResetSignal { subject } => subject == lock,
+                _ => false,
+            })
+        };
+        for ev in &handler.protocol_events {
+            if let ProtocolEvent::AcquireLock {
+                subject,
+                while_value,
+                machine,
+                operation,
+            } = ev
+                && has_blocking_write(&work.protocol_events, subject, *while_value)
+            {
+                return Some(PrivateWaitFailure {
+                    machine: *machine,
+                    operation: *operation,
+                    cause: ProgressFailure::Unproved,
+                });
+            }
+        }
+        for ev in &work.protocol_events {
+            if let ProtocolEvent::AcquireLock {
+                subject,
+                while_value,
+                machine,
+                operation,
+            } = ev
+                && has_blocking_write(&handler.protocol_events, subject, *while_value)
+            {
+                return Some(PrivateWaitFailure {
+                    machine: *machine,
+                    operation: *operation,
+                    cause: ProgressFailure::Unproved,
+                });
             }
         }
     }
