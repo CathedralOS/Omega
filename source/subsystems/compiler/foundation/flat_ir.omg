@@ -935,6 +935,7 @@ public const OP_SIGNAL_WAIT: u8 = 173;       // arg0 = sig_id (1..=15), arg1 = 0
 public const OP_SYNC_CALLBACK: u8 = 174;     // arg0 = cb_id, arg1 = require_empty_held (1=runtime callback)
 public const OP_IRQ_LOCK_USE: u8 = 175;      // arg0 = lock_id (1..=15), arg1 = is_irq_handler (1=IRQ, 0=thread unmasked)
 public const OP_LOCK_TRY: u8 = 176;          // dst = bool ValId (or 0), arg0 = lock_id (1..=15), arg1 = irq_masked (0/1), imm = (rank_val << 8) | worker_id
+public const OP_BYTE_OBS: u8 = 177;          // dst = ValId (TY_BOOL), arg0 = slice ValId (ptr to 16B hdr), imm = 1(no_nul)|2(valid_utf8)|4(ascii_only)|8(non_empty)
 
 // M19 BoundarySignature shape kinds (`wiki/spec/build/boundary_shapes.md`):
 public const BSHAPE_SCALAR: u64          = 1;
@@ -2146,7 +2147,7 @@ public machine observed_place_unchanged(ir: @FlatIR, first: u64, end: u64) -> bo
         let erased_snap: bool = op == OP_STORE && (ir.inst_flags[i] & INST_ERASED) != 0
             && ir.insts[i].dst < 128 && (ir.place_flags[ir.insts[i].dst] & PLACE_ERASED) != 0;
         let reads: bool = erased_snap || op == OP_READ || op == OP_FIELD_READ || op == OP_DEREF_READ || op == OP_DEREF_FIELD_READ
-            || op == OP_INDEX_READ || op == OP_SLICE_READ || op == OP_SLICE_LEN || op == OP_MAKE_SLICE || op == OP_MAKE_SUBSLICE
+            || op == OP_INDEX_READ || op == OP_SLICE_READ || op == OP_SLICE_LEN || op == OP_MAKE_SLICE || op == OP_MAKE_SUBSLICE || op == OP_BYTE_OBS
             || op == OP_BORROW || op == OP_BORROW_FIELD || op == OP_REBORROW
             || op == OP_ADMIT_DOMAIN || op == OP_STRIP_DOMAIN || op == OP_ASSUME || op == OP_ASSERT_REQ || op == OP_ASSERT_ENS;
         let scalar: bool = op == OP_CONST_INT || op == OP_CMP_LT || op == OP_CMP_LE || op == OP_CMP_EQ || op == OP_CMP_NEQ

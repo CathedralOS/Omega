@@ -395,6 +395,7 @@ machine op_defines_val(op: u8) -> bool terminates? {
         116 -> true, // OP_MACHINE_ADDR
         117 -> true, // OP_CODE_LAYOUT
         120 -> true, // OP_FIXED_ARR_LEN
+        177 -> true, // OP_BYTE_OBS
         _ -> false
     }
 }
@@ -925,6 +926,7 @@ public machine plan_regalloc(
                 86 -> 6,   // BITS_INSERT
                 93 -> 2,   // FNEG
                 95 -> 2,   // FCMP
+                177 -> 6,  // BYTE_OBS: rcx, rdx (+ rax, r10, r11 scratch)
                 _ -> 0
             }
         };
@@ -1005,6 +1007,7 @@ public machine plan_regalloc(
             111 -> use_call_ind(ir, ins, idx, plan),                                      // OP_CALL_INDIRECT
             115 -> use_place_addr(ins.arg0, idx, plan),                                   // OP_STORAGE_ADDR
             120 -> use_place_addr(ins.arg0, idx, plan),                                   // OP_FIXED_ARR_LEN
+            177 -> use_v1(ins.arg0, idx, false, plan),                                    // OP_BYTE_OBS
             _ -> use_v2_gen(op, ins.arg0, ins.arg1, idx, reg_ok, plan)
         }
     }
