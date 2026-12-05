@@ -49,7 +49,41 @@ impl DeclarationSelection {
         dependencies: &ComputationDependencyRows,
         roots: impl IntoIterator<Item = SymbolHandle>,
     ) -> Result<Self, &'static str> {
+        Self::from_supplied_computation_roots(program, dependencies, roots, &[])
+    }
+
+    /// A call of a generic boundary method also executes its selected provider
+    /// at that call's static arguments. Follow that body only when the closed
+    /// public requirement is reached and this deployment supplies the method.
+    pub fn from_supplied_computation_roots(
+        program: &TypedTrees,
+        dependencies: &ComputationDependencyRows,
+        roots: impl IntoIterator<Item = SymbolHandle>,
+        supplied_methods: &[(SymbolHandle, SymbolHandle)],
+    ) -> Result<Self, &'static str> {
         let key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
+        let mut calls = Vec::new();
+        if !supplied_methods.is_empty() {
+            for receipt in program.machine_specializations.iter() {
+                if !supplied_methods
+                    .iter()
+                    .any(|(_, member)| *member == receipt.template)
+                {
+                    continue;
+                }
+                program.specialization_binding_declaration(receipt)?;
+                let application = program
+                    .expression_table
+                    .static_machine_application(receipt.binding_application);
+                if let Some(requirement) =
+                    program.closed_requirement_application(application.registration_operation)
+                    && supplied_methods.contains(&(requirement.template, receipt.template))
+                {
+                    calls.push((requirement.signature.symbol, receipt.instance));
+                }
+            }
+            calls.sort_unstable_by_key(|(requirement, _)| key(*requirement));
+        }
         let rows = dependencies.rows();
         let mut visited = vec![false; rows.len()];
         let mut pending = roots.into_iter().collect::<Vec<_>>();
@@ -77,6 +111,13 @@ impl DeclarationSelection {
             } else {
                 declarations.push(symbol);
             }
+            let start = calls.partition_point(|(requirement, _)| key(*requirement) < key(symbol));
+            pending.extend(
+                calls[start..]
+                    .iter()
+                    .take_while(|(requirement, _)| *requirement == symbol)
+                    .map(|(_, instance)| *instance),
+            );
         }
         Ok(Self::from_symbols(declarations))
     }
