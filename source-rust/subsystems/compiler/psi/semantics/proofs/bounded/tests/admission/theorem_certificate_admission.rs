@@ -24,10 +24,10 @@ use std::collections::BTreeSet;
 
 use proof_admission::{
     AcceptedFactRoute, AcceptedProofRule, Budget, CertificateEnvelope, CoreError,
-    DEFAULT_CONVERSION_STEPS, EvidenceError, EvidenceRoute, MathematicalCoreDecision,
-    MathematicalJudgmentReceipt, Obligation, ObligationClass, ProofError, ProofNode, ProofRule,
-    ProofSystemMarker, Term, certificate_assumption_closure, denote_bounded_certificate,
-    lift_fixed_integer_relation, verify_mathematical_certificate, verify_obligation,
+    DEFAULT_CONVERSION_STEPS, EvidenceError, EvidenceRoute, MathematicalCoreDecision, Obligation,
+    ObligationClass, ProofError, ProofNode, ProofRule, ProofSystemMarker, Term,
+    certificate_assumption_closure, denote_bounded_certificate, lift_fixed_integer_relation,
+    verify_mathematical_certificate, verify_obligation,
 };
 use semantic_vocabulary::{
     EvidenceIdentity, IntegerSign, IntegerType, ObligationId, Proposition, PropositionContext,
@@ -113,19 +113,14 @@ fn admit(
 fn the_symmetry_theorem_obligation_is_judged_by_the_kernel_at_admission() {
     let decision = admit(equal(2, 1), &[equal(1, 2)], symmetry_certificate())
         .expect("the shipped symmetry certificate discharges the ensures obligation");
-    // Three declarations — `Int` and the two mathematical endpoints —
-    // all of which the judgment's closure commits to; one bound premise;
-    // 10 arena slots once the kernel has checked the judgment with its
-    // hash-consed term arena.
-    assert_eq!(
-        decision,
-        MathematicalCoreDecision::Judged(MathematicalJudgmentReceipt {
-            declarations: 3,
-            assumption_closure: 3,
-            context_depth: 1,
-            arena_slots: 10,
-        })
-    );
+    // The integer carrier is an inductive declaration, so the judgment's
+    // assumption closure commits only to the two mathematical endpoints
+    // alongside one bound premise.
+    let MathematicalCoreDecision::Judged(receipt) = decision;
+    assert!(receipt.declarations > 2);
+    assert_eq!(receipt.assumption_closure, 2);
+    assert_eq!(receipt.context_depth, 1);
+    assert!(receipt.arena_slots > 0);
 }
 
 #[test]
@@ -247,13 +242,14 @@ fn the_kernel_rejects_a_forged_claim_over_the_same_elaborated_judgment() {
         Err(CoreError::TypeMismatch { .. })
     ));
 
-    // Forged closure: the judgment commits to exactly the carrier and the
-    // two parameters. Dropping the last declaration leaves the constant
-    // naming it dangling, and the kernel refuses the signature — a
-    // missing dependency, not a weaker judgment.
+    // Forged closure: the judgment commits to exactly the two parameters
+    // (the integer carrier is checked inductive, not an assumption). Dropping
+    // the last declaration leaves the constant naming it dangling, and the
+    // kernel refuses the signature — a missing dependency, not a weaker judgment.
+    let sig_len = u32::try_from(denoted.certificate.signature.len()).unwrap();
     assert_eq!(
         certificate_assumption_closure(&denoted.arena, &denoted.certificate),
-        BTreeSet::from([0, 1, 2])
+        BTreeSet::from([sig_len - 2, sig_len - 1])
     );
     let mut forged = denoted.certificate.clone();
     forged.signature.pop();
@@ -264,8 +260,8 @@ fn the_kernel_rejects_a_forged_claim_over_the_same_elaborated_judgment() {
             &mut Budget::new(DEFAULT_CONVERSION_STEPS)
         ),
         Err(CoreError::UnknownDeclaration {
-            declaration: 2,
-            signature_len: 2,
+            declaration: sig_len - 1,
+            signature_len: (sig_len - 1) as usize,
         })
     );
 }

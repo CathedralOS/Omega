@@ -1089,16 +1089,9 @@ impl<'a> Elaboration<'a> {
                 let (se, pe) = (ops.take(sum), ops.take(positive));
                 add_order::check(&sum.conclusion, &positive.conclusion, &proof.conclusion)
                     .map_err(BoundedDenotationError::Certificate)?;
-                let d = self
-                    .denotation
-                    .addition_order_evidence(&sum.conclusion, se, pe)?;
-                self.finish_or_instance(
-                    AcceptedProofRule::IntegerAddOrder,
-                    d,
-                    vec![sum.conclusion.clone(), positive.conclusion.clone()],
-                    vec![se, pe],
-                    &proof.conclusion,
-                )
+                self.rules.insert(AcceptedProofRule::IntegerAddOrder);
+                self.denotation
+                    .addition_order_evidence(&sum.conclusion, se, pe, &proof.conclusion)
             }
             ProofRule::IntegerSubtractAntitone {
                 smaller,
@@ -1119,6 +1112,7 @@ impl<'a> Elaboration<'a> {
                     &larger.conclusion,
                     le,
                     oe,
+                    &proof.conclusion,
                 )?;
                 self.finish_or_instance(
                     AcceptedProofRule::IntegerSubtractAntitone,
@@ -1136,25 +1130,18 @@ impl<'a> Elaboration<'a> {
                 let ev = ops.take(relation);
                 order_discreteness::check(&relation.conclusion, &proof.conclusion)
                     .map_err(BoundedDenotationError::Certificate)?;
+                self.rules
+                    .insert(AcceptedProofRule::IntegerOrderDiscreteness);
                 if !matches!(
                     (&relation.conclusion, &proof.conclusion),
                     (Proposition::LessOrEqual(..), Proposition::LessThan(..))
                 ) {
-                    let d = self.denotation.successor_evidence(
+                    return self.denotation.successor_evidence(
                         &relation.conclusion,
                         ev,
                         &proof.conclusion,
-                    )?;
-                    return self.finish_or_instance(
-                        AcceptedProofRule::IntegerOrderDiscreteness,
-                        d,
-                        vec![relation.conclusion.clone()],
-                        vec![ev],
-                        &proof.conclusion,
                     );
                 }
-                self.rules
-                    .insert(AcceptedProofRule::IntegerOrderDiscreteness);
                 self.denotation
                     .discreteness_evidence(&relation.conclusion, ev, &proof.conclusion)
             }
@@ -1258,10 +1245,12 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                 )
                 .map_err(BoundedDenotationError::Certificate)?;
-                self.rule_instance(
-                    AcceptedProofRule::IntegerMultiplyOrder,
-                    vec![nonnegative.conclusion.clone(), relation.conclusion.clone()],
-                    vec![nonnegative_ev, relation_ev],
+                self.rules.insert(AcceptedProofRule::IntegerMultiplyOrder);
+                self.denotation.multiply_order_evidence(
+                    &nonnegative.conclusion,
+                    nonnegative_ev,
+                    &relation.conclusion,
+                    relation_ev,
                     &proof.conclusion,
                 )
             }
@@ -1528,10 +1517,10 @@ impl<'a> Elaboration<'a> {
                 let ev = ops.take(order);
                 crate::proof::power_of_two_order::check(&order.conclusion, &proof.conclusion)
                     .map_err(BoundedDenotationError::Certificate)?;
-                self.rule_instance(
-                    AcceptedProofRule::IntegerPowerOfTwoOrder,
-                    vec![order.conclusion.clone()],
-                    vec![ev],
+                self.rules.insert(AcceptedProofRule::IntegerPowerOfTwoOrder);
+                self.denotation.power_of_two_order_evidence(
+                    &order.conclusion,
+                    ev,
                     &proof.conclusion,
                 )
             }

@@ -1,0 +1,624 @@
+//! Checked integer arithmetic and order theory inside the mathematical kernel.
+//!
+//! All types (`Nat`, `Int`), operations (`+`, `-`, `*`, `double`, `odd`,
+//! `negate`, `<=`, `<`, `pow2`), and theorems are built directly from native
+//! inductive declarations and checked definitions with zero assumptions.
+//!
+//! Layers are emitted lazily on demand so small certificates only include the
+//! declarations they cite:
+//! - [`IntegerCore`]: `Nat`, `Int`, arithmetic operations, numerals, and order relations.
+//! - [`IntegerOrderLaws`]: additive group, subtraction, order, discreteness, numeral order, and divisor case split.
+//! - [`IntegerMulLaws`]: ring laws, distributivity, commutativity, and multiplication monotonicity/antitonicity.
+//! - [`IntegerPow2Laws`]: `pow2` (`2^n` for `n >= 0`) and power-of-two monotonicity/binary evaluation.
+
+use std::cell::RefCell;
+
+use crate::PlainData;
+use crate::plain_data::PlainField;
+use crate::signature::Declaration;
+use crate::substitution::shift;
+use crate::term::{Level, Sort, Term, TermArena, TermHandle};
+
+mod core;
+mod mul;
+mod order;
+mod pow2;
+#[cfg(test)]
+mod tests;
+
+/// Declaration indices of the base `Nat` and `Int` inductive types, arithmetic
+/// operations, binary numeral constructors, and order relations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegerCore {
+    pub nat: u32,
+    pub nat_zero: u32,
+    pub nat_succ: u32,
+    pub nat_rec: u32,
+    pub int: u32,
+    pub int_nonneg: u32,
+    pub int_negsucc: u32,
+    pub int_rec: u32,
+    pub nat_add: u32,
+    pub nat_double: u32,
+    pub nat_mul: u32,
+    pub int_zero: u32,
+    pub int_one: u32,
+    pub int_neg_one: u32,
+    pub int_neg_two: u32,
+    pub int_succ: u32,
+    pub int_pred: u32,
+    pub int_neg: u32,
+    pub int_add_nat: u32,
+    pub int_sub_nat: u32,
+    pub int_add: u32,
+    pub int_sub: u32,
+    pub int_mul_nat: u32,
+    pub int_mul: u32,
+    pub int_double: u32,
+    pub int_odd: u32,
+    pub int_le: u32,
+    pub int_lt: u32,
+}
+
+/// Declaration indices of checked additive, subtraction, order, numeral,
+/// discreteness, and case-split theorems over [`IntegerCore`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegerOrderLaws {
+    pub int_succ_pred: u32,
+    pub int_pred_succ: u32,
+    pub int_step_ind: u32,
+    pub int_add_zero_right: u32,
+    pub int_add_succ_right: u32,
+    pub int_add_pred_right: u32,
+    pub int_add_zero_left: u32,
+    pub int_add_succ_left: u32,
+    pub int_add_pred_left: u32,
+    pub int_add_comm: u32,
+    pub int_add_assoc: u32,
+    pub int_neg_succ: u32,
+    pub int_neg_pred: u32,
+    pub int_neg_neg: u32,
+    pub int_add_neg_right: u32,
+    pub int_add_neg_left: u32,
+    pub int_neg_add: u32,
+    pub int_sub_zero: u32,
+    pub int_sub_self_zero: u32,
+    pub int_add_cancel_sub: u32,
+    pub int_add_right_inv: u32,
+    pub int_sub_right_inv: u32,
+    pub int_add_nonneg_add: u32,
+    pub int_nonneg_succ_ne_zero: u32,
+    pub int_add_nonneg_succ_ne_self: u32,
+    pub int_le_refl: u32,
+    pub int_eq_to_le: u32,
+    pub int_lt_to_le: u32,
+    pub int_le_trans: u32,
+    pub int_lt_trans: u32,
+    pub int_lt_le_trans: u32,
+    pub int_le_lt_trans: u32,
+    pub int_le_subst_left: u32,
+    pub int_le_subst_right: u32,
+    pub int_lt_subst_left: u32,
+    pub int_lt_subst_right: u32,
+    pub int_lt_irrefl: u32,
+    pub int_le_antisym: u32,
+    pub int_lt_to_add_one_le: u32,
+    pub int_add_one_le_to_lt: u32,
+    pub int_add_monotone: u32,
+    pub int_add_monotone_both: u32,
+    pub int_sub_le_antitone: u32,
+    pub int_sub_antitone: u32,
+    pub int_sub_monotone_antitone: u32,
+    pub int_sub_cancel_add_left: u32,
+    pub int_sub_cancel_add_right: u32,
+    pub int_double_zero: u32,
+    pub int_negate_zero: u32,
+    pub int_double_eq_add: u32,
+    pub int_odd_eq_add: u32,
+    pub int_even_before_odd: u32,
+    pub int_odd_before_next_even: u32,
+    pub int_negate_order: u32,
+    pub int_divisor_case_split: u32,
+}
+
+/// Declaration indices of checked multiplication ring and order theorems.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegerMulLaws {
+    pub int_mul_zero_right: u32,
+    pub int_mul_succ_right: u32,
+    pub int_mul_pred_right: u32,
+    pub int_mul_zero_left: u32,
+    pub int_mul_one_right: u32,
+    pub int_mul_one_left: u32,
+    pub int_mul_distrib_add: u32,
+    pub int_mul_neg_right: u32,
+    pub int_mul_succ_left: u32,
+    pub int_mul_pred_left: u32,
+    pub int_mul_comm: u32,
+    pub int_mul_distrib_add_right: u32,
+    pub int_double_mul: u32,
+    pub int_mul_nonneg_nat: u32,
+    pub int_mul_le_mono_right: u32,
+    pub int_mul_le_mono_left: u32,
+    pub int_mul_monotone_pos: u32,
+    pub int_mul_antitone_neg: u32,
+}
+
+/// Declaration indices of checked `pow2` definitions and theorems.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegerPow2Laws {
+    pub nat_pow2: u32,
+    pub int_pow2: u32,
+    pub nat_pow2_nonneg: u32,
+    pub nat_pow2_le_double: u32,
+    pub nat_pow2_mono: u32,
+    pub nat_pow2_add: u32,
+    pub int_pow2_zero: u32,
+    pub int_pow2_succ: u32,
+    pub int_pow2_add: u32,
+    pub int_pow2_double: u32,
+    pub int_pow2_odd: u32,
+    pub int_pow2_mono: u32,
+}
+
+/// Lazily-emitted checked integer theory in a caller's `(TermArena, Vec<Declaration>)`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct IntegerTheory {
+    core: Option<IntegerCore>,
+    order: Option<IntegerOrderLaws>,
+    mul: Option<IntegerMulLaws>,
+    pow2: Option<IntegerPow2Laws>,
+}
+
+impl IntegerTheory {
+    pub fn core(&self) -> Option<IntegerCore> {
+        self.core
+    }
+
+    pub fn pow2_laws(&self) -> Option<IntegerPow2Laws> {
+        self.pow2
+    }
+
+    pub fn ensure_core(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<IntegerCore> {
+        if let Some(c) = self.core {
+            return Some(c);
+        }
+        let c = core::emit_core(arena, declarations)?;
+        self.core = Some(c);
+        Some(c)
+    }
+
+    pub fn ensure_order_laws(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(IntegerCore, IntegerOrderLaws)> {
+        let c = self.ensure_core(arena, declarations)?;
+        if let Some(o) = self.order {
+            return Some((c, o));
+        }
+        let o = order::emit_order_laws(arena, declarations, c)?;
+        self.order = Some(o);
+        Some((c, o))
+    }
+
+    pub fn ensure_mul_laws(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(IntegerCore, IntegerOrderLaws, IntegerMulLaws)> {
+        let (c, o) = self.ensure_order_laws(arena, declarations)?;
+        if let Some(m) = self.mul {
+            return Some((c, o, m));
+        }
+        let m = mul::emit_mul_laws(arena, declarations, c, o)?;
+        self.mul = Some(m);
+        Some((c, o, m))
+    }
+
+    pub fn ensure_pow2_laws(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(
+        IntegerCore,
+        IntegerOrderLaws,
+        IntegerMulLaws,
+        IntegerPow2Laws,
+    )> {
+        let (c, o, m) = self.ensure_mul_laws(arena, declarations)?;
+        if let Some(p) = self.pow2 {
+            return Some((c, o, m, p));
+        }
+        let p = pow2::emit_pow2_laws(arena, declarations, c, o, m)?;
+        self.pow2 = Some(p);
+        Some((c, o, m, p))
+    }
+}
+
+/// Named-binder term builder over `TermArena` for readable, de-Bruijn-safe proof construction.
+/// Uses interior mutability so nested proof expressions like `b.sym(..., b.app2(...))` compose naturally.
+pub(super) struct Builder<'a> {
+    arena: RefCell<&'a mut TermArena>,
+    scope: RefCell<Vec<&'static str>>,
+}
+
+impl<'a> Builder<'a> {
+    pub(super) fn new(arena: &'a mut TermArena) -> Self {
+        Self {
+            arena: RefCell::new(arena),
+            scope: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn insert(&self, term: Term) -> TermHandle {
+        self.arena.borrow_mut().insert(term)
+    }
+
+    fn shift(&self, term: TermHandle, cutoff: u32, amount: u32) -> TermHandle {
+        shift(*self.arena.borrow_mut(), term, cutoff, amount)
+    }
+
+    pub(super) fn var(&self, name: &str) -> TermHandle {
+        let idx = {
+            let scope = self.scope.borrow();
+            let pos = scope
+                .iter()
+                .rposition(|&s| s == name)
+                .unwrap_or_else(|| panic!("unbound variable `{name}` in scope {:?}", *scope));
+            (scope.len() - 1 - pos) as u32
+        };
+        self.insert(Term::Variable(idx))
+    }
+
+    pub(super) fn c0(&self, declaration: u32) -> TermHandle {
+        self.insert(Term::Constant {
+            declaration,
+            levels: Vec::new(),
+        })
+    }
+
+    pub(super) fn c_level(&self, declaration: u32, level: u32) -> TermHandle {
+        self.insert(Term::Constant {
+            declaration,
+            levels: vec![Level::Constant(level)],
+        })
+    }
+
+    pub(super) fn type_n(&self, n: u32) -> TermHandle {
+        self.insert(Term::Sort(Sort::Type(Level::Constant(n))))
+    }
+
+    pub(super) fn empty(&self) -> TermHandle {
+        self.insert(Term::Empty)
+    }
+
+    pub(super) fn empty_elim(&self, ty: TermHandle, scrutinee: TermHandle) -> TermHandle {
+        self.insert(Term::EmptyElim { ty, scrutinee })
+    }
+
+    pub(super) fn boxed(&self, ty: TermHandle) -> TermHandle {
+        self.insert(Term::Box { ty })
+    }
+
+    pub(super) fn box_elim(
+        &self,
+        motive: TermHandle,
+        body: TermHandle,
+        scrutinee: TermHandle,
+    ) -> TermHandle {
+        self.insert(Term::BoxElim {
+            motive,
+            body,
+            scrutinee,
+        })
+    }
+
+    pub(super) fn two(&self) -> TermHandle {
+        self.insert(Term::Two)
+    }
+
+    pub(super) fn two_zero(&self) -> TermHandle {
+        self.insert(Term::TwoZero)
+    }
+
+    pub(super) fn two_one(&self) -> TermHandle {
+        self.insert(Term::TwoOne)
+    }
+
+    pub(super) fn case_two(
+        &self,
+        motive: TermHandle,
+        zero_branch: TermHandle,
+        one_branch: TermHandle,
+        scrutinee: TermHandle,
+    ) -> TermHandle {
+        self.insert(Term::CaseTwo {
+            motive,
+            zero_branch,
+            one_branch,
+            scrutinee,
+        })
+    }
+
+    pub(super) fn pi(
+        &self,
+        name: &'static str,
+        domain: TermHandle,
+        f: impl FnOnce(&Self) -> TermHandle,
+    ) -> TermHandle {
+        self.scope.borrow_mut().push(name);
+        let codomain = f(self);
+        self.scope.borrow_mut().pop();
+        self.insert(Term::Pi { domain, codomain })
+    }
+
+    pub(super) fn arrow(&self, domain: TermHandle, codomain: TermHandle) -> TermHandle {
+        let shifted = self.shift(codomain, 0, 1);
+        self.insert(Term::Pi {
+            domain,
+            codomain: shifted,
+        })
+    }
+
+    pub(super) fn lam(
+        &self,
+        name: &'static str,
+        domain: TermHandle,
+        f: impl FnOnce(&Self) -> TermHandle,
+    ) -> TermHandle {
+        self.scope.borrow_mut().push(name);
+        let body = f(self);
+        self.scope.borrow_mut().pop();
+        self.insert(Term::Lambda { domain, body })
+    }
+
+    pub(super) fn sigma(
+        &self,
+        name: &'static str,
+        domain: TermHandle,
+        f: impl FnOnce(&Self) -> TermHandle,
+    ) -> TermHandle {
+        self.scope.borrow_mut().push(name);
+        let codomain = f(self);
+        self.scope.borrow_mut().pop();
+        self.insert(Term::Sigma { domain, codomain })
+    }
+
+    pub(super) fn pair(&self, first: TermHandle, second: TermHandle) -> TermHandle {
+        self.insert(Term::Pair { first, second })
+    }
+
+    /// `(λ (x : ty). x) term`: checks `term` against `ty` and infers `ty`.
+    pub(super) fn ascribe(&self, ty: TermHandle, term: TermHandle) -> TermHandle {
+        let id_fn = self.lam("_asc", ty, |s| s.var("_asc"));
+        self.apps(id_fn, &[term])
+    }
+
+    pub(super) fn fst(&self, pair: TermHandle) -> TermHandle {
+        self.insert(Term::Fst { pair })
+    }
+
+    pub(super) fn snd(&self, pair: TermHandle) -> TermHandle {
+        self.insert(Term::Snd { pair })
+    }
+
+    pub(super) fn apps(&self, head: TermHandle, args: &[TermHandle]) -> TermHandle {
+        self.arena.borrow_mut().apply_arguments(head, args)
+    }
+
+    pub(super) fn app1(&self, decl: u32, a: TermHandle) -> TermHandle {
+        let h = self.c0(decl);
+        self.insert(Term::Apply {
+            function: h,
+            argument: a,
+        })
+    }
+
+    pub(super) fn app2(&self, decl: u32, a: TermHandle, b: TermHandle) -> TermHandle {
+        let h = self.c0(decl);
+        self.arena.borrow_mut().apply_binary(h, a, b)
+    }
+
+    pub(super) fn id(&self, ty: TermHandle, left: TermHandle, right: TermHandle) -> TermHandle {
+        self.insert(Term::Id { ty, left, right })
+    }
+
+    pub(super) fn refl(&self, ty: TermHandle, value: TermHandle) -> TermHandle {
+        self.insert(Term::Refl { ty, value })
+    }
+
+    pub(super) fn id_elim(
+        &self,
+        motive: TermHandle,
+        base: TermHandle,
+        endpoint: TermHandle,
+        proof: TermHandle,
+    ) -> TermHandle {
+        self.insert(Term::IdElim {
+            motive,
+            base,
+            endpoint,
+            proof,
+        })
+    }
+
+    /// `sym : Id ty a b -> Id ty b a`.
+    pub(super) fn sym(
+        &self,
+        ty: TermHandle,
+        a: TermHandle,
+        b: TermHandle,
+        eq: TermHandle,
+    ) -> TermHandle {
+        let motive = self.lam("_sym_x", ty, |s| {
+            let ty1 = s.shift(ty, 0, 1);
+            let a1 = s.shift(a, 0, 1);
+            let x = s.var("_sym_x");
+            let dom = s.id(ty1, a1, x);
+            s.lam("_sym_p", dom, |s| {
+                let ty2 = s.shift(ty, 0, 2);
+                let a2 = s.shift(a, 0, 2);
+                let x = s.var("_sym_x");
+                s.id(ty2, x, a2)
+            })
+        });
+        let base = self.refl(ty, a);
+        self.id_elim(motive, base, b, eq)
+    }
+
+    /// `trans : Id ty a b -> Id ty b c -> Id ty a c`.
+    pub(super) fn trans(
+        &self,
+        ty: TermHandle,
+        a: TermHandle,
+        b: TermHandle,
+        c: TermHandle,
+        eq_ab: TermHandle,
+        eq_bc: TermHandle,
+    ) -> TermHandle {
+        let motive = self.lam("_tr_x", ty, |s| {
+            let ty1 = s.shift(ty, 0, 1);
+            let b1 = s.shift(b, 0, 1);
+            let x = s.var("_tr_x");
+            let dom = s.id(ty1, b1, x);
+            s.lam("_tr_p", dom, |s| {
+                let ty2 = s.shift(ty, 0, 2);
+                let a2 = s.shift(a, 0, 2);
+                let x = s.var("_tr_x");
+                s.id(ty2, a2, x)
+            })
+        });
+        self.id_elim(motive, eq_ab, c, eq_bc)
+    }
+
+    /// Chain of identity transitivity steps: `[(next_endpoint, eq_step), ...]`.
+    pub(super) fn trans_chain(
+        &self,
+        ty: TermHandle,
+        start: TermHandle,
+        steps: &[(TermHandle, TermHandle)],
+    ) -> TermHandle {
+        let mut iter = steps.iter();
+        let &(mut cur, mut acc) = iter.next().expect("nonempty transitivity chain");
+        for &(next, step) in iter {
+            acc = self.trans(ty, start, cur, next, acc, step);
+            cur = next;
+        }
+        acc
+    }
+
+    /// `cong f : Id arg_ty from to -> Id res_ty (f from) (f to)`.
+    pub(super) fn cong(
+        &self,
+        arg_ty: TermHandle,
+        res_ty: TermHandle,
+        f_fn: TermHandle,
+        from: TermHandle,
+        to: TermHandle,
+        eq: TermHandle,
+    ) -> TermHandle {
+        let f_from = self.apps(f_fn, &[from]);
+        let motive = self.lam("_cg_x", arg_ty, |s| {
+            let arg_ty1 = s.shift(arg_ty, 0, 1);
+            let from1 = s.shift(from, 0, 1);
+            let x = s.var("_cg_x");
+            let dom = s.id(arg_ty1, from1, x);
+            s.lam("_cg_p", dom, |s| {
+                let res_ty2 = s.shift(res_ty, 0, 2);
+                let f_from2 = s.shift(f_from, 0, 2);
+                let f_fn2 = s.shift(f_fn, 0, 2);
+                let x = s.var("_cg_x");
+                let fx = s.apps(f_fn2, &[x]);
+                s.id(res_ty2, f_from2, fx)
+            })
+        });
+        let base = self.refl(res_ty, f_from);
+        self.id_elim(motive, base, to, eq)
+    }
+
+    /// Transport `val : P from` along `eq : Id ty from to` to `P to`.
+    pub(super) fn transport(
+        &self,
+        ty: TermHandle,
+        pred: TermHandle,
+        from: TermHandle,
+        to: TermHandle,
+        eq: TermHandle,
+        val: TermHandle,
+    ) -> TermHandle {
+        let motive = self.lam("_tp_x", ty, |s| {
+            let ty1 = s.shift(ty, 0, 1);
+            let from1 = s.shift(from, 0, 1);
+            let x = s.var("_tp_x");
+            let dom = s.id(ty1, from1, x);
+            s.lam("_tp_p", dom, |s| {
+                let pred2 = s.shift(pred, 0, 2);
+                let x = s.var("_tp_x");
+                s.apps(pred2, &[x])
+            })
+        });
+        self.id_elim(motive, val, to, eq)
+    }
+
+    /// Tagged sum `Σ(b : Two). caseTwo (λ_. Type 0) zero one b`, matching `bounded_denotation`.
+    pub(super) fn tagged_sum(&self, zero: TermHandle, one: TermHandle) -> TermHandle {
+        let two = self.two();
+        let t0 = self.type_n(0);
+        let motive = self.lam("_ts_b", two, |_| t0);
+        self.sigma("_ts_tag", two, |s| {
+            let tag = s.var("_ts_tag");
+            let z1 = s.shift(zero, 0, 1);
+            let o1 = s.shift(one, 0, 1);
+            let m1 = s.shift(motive, 0, 1);
+            s.case_two(m1, z1, o1, tag)
+        })
+    }
+}
+
+pub(super) fn push_def(
+    arena: &mut TermArena,
+    declarations: &mut Vec<Declaration>,
+    build_ty: impl FnOnce(&Builder<'_>) -> TermHandle,
+    build_body: impl FnOnce(&Builder<'_>) -> TermHandle,
+) -> Option<u32> {
+    let ty = {
+        let b = Builder::new(arena);
+        build_ty(&b)
+    };
+    let body = {
+        let b = Builder::new(arena);
+        build_body(&b)
+    };
+    let pos = u32::try_from(declarations.len()).ok()?;
+    declarations.push(Declaration::definition(0, ty, body));
+    Some(pos)
+}
+
+pub(super) fn push_inductive(
+    arena: &mut TermArena,
+    declarations: &mut Vec<Declaration>,
+    shape: PlainData,
+) -> Option<u32> {
+    let first = u32::try_from(declarations.len()).ok()?;
+    let decls = shape.declarations(arena, first);
+    u32::try_from(declarations.len() + decls.len()).ok()?;
+    declarations.extend(decls);
+    Some(first)
+}
+
+pub(super) fn plain_nat_shape() -> PlainData {
+    PlainData::recursive(vec![0, 1]).expect("Nat has Zero and Succ")
+}
+
+pub(super) fn plain_int_shape(nat_term: TermHandle) -> PlainData {
+    PlainData::new(vec![
+        vec![PlainField::Payload(nat_term)],
+        vec![PlainField::Payload(nat_term)],
+    ])
+    .expect("Int has NonNeg and NegSucc")
+}
