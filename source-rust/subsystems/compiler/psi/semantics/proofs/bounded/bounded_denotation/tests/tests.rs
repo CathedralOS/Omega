@@ -230,17 +230,24 @@ fn order_substitution_uses_only_identity_elimination_on_the_selected_endpoint() 
         IntegerType::unbounded(IntegerSign::Signed),
         IntegerType::address(64).unwrap(),
     ] {
-        let context = ctx_int(&[0, 1], carrier);
-        let (x, y) = (val(0, carrier), val(1, carrier));
-        for comparison in [lt, le] {
-            // Both endpoints start identical. Transport must keep the unselected one fixed.
-            let relation = comparison(x.clone(), x.clone());
-            let equality = eq(y.clone(), x.clone());
-            let assumptions = [relation.clone(), equality.clone()];
-            for (endpoint, goal) in [
-                (0, comparison(y.clone(), x.clone())),
-                (1, comparison(x.clone(), y.clone())),
+        let context = ctx_int(&[0, 1, 2], carrier);
+        let (x, y, z) = (val(0, carrier), val(1, carrier), val(2, carrier));
+        // x <= x also checks that a repeated endpoint changes only on the selected side.
+        for (comparison, fixed) in [(lt as fn(_, _) -> _, &z), (le, &z), (le, &x)] {
+            for (endpoint, relation, goal) in [
+                (
+                    0,
+                    comparison(x.clone(), fixed.clone()),
+                    comparison(y.clone(), fixed.clone()),
+                ),
+                (
+                    1,
+                    comparison(fixed.clone(), x.clone()),
+                    comparison(fixed.clone(), y.clone()),
+                ),
             ] {
+                let equality = eq(y.clone(), x.clone());
+                let assumptions = [relation.clone(), equality.clone()];
                 let proof = node(
                     goal.clone(),
                     ProofRule::IntegerOrderSubstitution {
@@ -366,7 +373,7 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
         BTreeSet::from([0, 1, 2, 4])
     );
 
-    // Closed order uses only the fixed numeral law closure: signature.len() == 14, closure == {0,1,2,4,6,8,10,12,13}
+    // Substitution contributes no assumption to the closed numeral proof.
     let lt_1_2 = lt(u(u8, 1), u(u8, 2));
     let mut d_ord = verify_and_forge(
         &PropositionContext::default(),
@@ -375,10 +382,10 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
         &[],
         &prim(PrimitiveJudgment::ClosedIntegerRelation, lt_1_2.clone()),
     );
-    assert_eq!(d_ord.certificate.signature.len(), 14);
+    assert_eq!(d_ord.certificate.signature.len(), 12);
     assert_eq!(
         certificate_assumption_closure(&d_ord.arena, &d_ord.certificate),
-        BTreeSet::from([0, 1, 2, 4, 6, 8, 10, 12, 13])
+        BTreeSet::from([0, 1, 2, 4, 6, 8, 10])
     );
     let mut missing_def = d_ord.certificate.clone();
     missing_def.signature[3].body = None;
