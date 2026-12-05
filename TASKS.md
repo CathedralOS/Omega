@@ -139,6 +139,3 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 2 samples: "not supported yet: machine reference descriptor has no current origin account". Families: `reference_arrival_handoff` 2.
   - 2 samples: "not supported yet: machine service is outside the retained canonical closure". Families: `guarded_call_entry` 2.
   - 3 smaller-group samples from families above: `foreign_retained_shared_borrow` 1, `fixed_layout_bit_observation` 1, `selected_crash_formal` 1.
-
-- **SAMPLE-SECTOR-UNJUDGED-SITES.** The remaining failure is re-verifying a lock for multiple targets. An empty program bound to both Linux targets reproduces it on `0595803` and on the provider-review candidate. After `omega packages update` for both targets, `omega --check --verify --target linux_x86_64 build.omg` reports no accepted runtime policy for `linux_arm64`. The same verification passes with the selected provider bound only on Linux x86-64.
-  - The two archived `borrowed_result_field_domains` source cases now reach their intended outcomes with the current writable-local spelling. The valid case publishes a lock for all five bound targets and runs on native Linux x86-64 and Psi. Its invalid twin rejects the write that leaves the field invariant unproved.

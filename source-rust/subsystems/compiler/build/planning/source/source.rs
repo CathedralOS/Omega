@@ -74,6 +74,9 @@ pub(crate) struct PlanningSource {
     profile: TargetProfile,
 }
 
+pub type RuntimePolicyDecision =
+    Result<TerminalPermissionAcceptance, (TargetProfile, Vec<Diagnostic>)>;
+
 /// The opened Product and the exact Build and package graph that admitted it.
 pub struct PlannedProduct {
     file_imports: source_compiler::FileImportAdvisories,
@@ -81,7 +84,7 @@ pub struct PlannedProduct {
     pub(crate) supplied_build_libraries: Arc<[SuppliedBuildLibrary]>,
     pub(crate) evaluated: EvaluatedBuild,
     pub(crate) build_profile: TargetProfile,
-    pub(crate) runtime_consents: Option<Vec<TerminalPermissionAcceptance>>,
+    pub(crate) runtime_consents: Option<Arc<[RuntimePolicyDecision]>>,
     pub(crate) source: AssembledSyntax,
     pub(crate) package_inputs: Option<PackageCompilationInputs>,
     pub(crate) suppliers:
@@ -94,7 +97,7 @@ pub struct PlannedProduct {
 
 impl PlannedProduct {
     /// Restrict native and runtime requests to the reviewed Product occurrences of this lock.
-    pub fn with_runtime_consents(mut self, accepted: Vec<TerminalPermissionAcceptance>) -> Self {
+    pub fn with_runtime_consents(mut self, accepted: Arc<[RuntimePolicyDecision]>) -> Self {
         self.runtime_consents = Some(accepted);
         self
     }

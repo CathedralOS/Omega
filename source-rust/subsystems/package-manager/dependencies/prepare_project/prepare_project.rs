@@ -55,6 +55,7 @@ mod tests;
 pub const LOCAL_PROJECT_CONTEXT: &[u8] = b"omega-local-project-v1";
 
 pub struct PreparedLocalProject {
+    accepted: Option<PackageLock>,
     entry_path: PathBuf,
     source_closure: Arc<ResolvedPackageSourceClosure>,
     targets: Vec<PreparedProjectTarget>,
@@ -102,7 +103,19 @@ pub struct LocalProjectPreparation {
 
 pub(super) struct PreparedProjectTarget {
     pub(super) profile: TargetProfile,
-    pub(super) accepted: Result<Option<PackageLockTarget>, PrepareLocalProjectError>, // `Ok(None)` when unlocked; `Err` when this target's accepted section is missing or unreadable
+    pub(super) accepted: Result<(), PrepareLocalProjectError>,
+}
+
+fn require_section(
+    lock: &PackageLock,
+    profile: TargetProfile,
+) -> Result<&PackageLockTarget, String> {
+    lock.target(profile).ok_or_else(|| {
+        format!(
+            "no accepted section for exact target {}",
+            profile.target_name()
+        )
+    })
 }
 
 impl PreparedLocalProject {
@@ -114,11 +127,27 @@ impl PreparedLocalProject {
         self.source_closure.graph().root().identity()
     }
 
+    /// After Build, verification can also consult sections for unrequested bound entries.
+    pub(crate) fn policy_targets(&self) -> impl Iterator<Item = TargetProfile> + '_ {
+        let reviewed = self.accepted.iter().flat_map(|lock| lock.targets());
+        self.targets.iter().map(|row| row.profile).chain(
+            reviewed
+                .map(PackageLockTarget::target)
+                .filter(|target| !self.targets.iter().any(|row| row.profile == *target)),
+        )
+    }
+
     /// Validate the reviewed section against this invocation's source closure and compiler.
     pub fn accepted_deployment(
         &self,
         profile: TargetProfile,
     ) -> Result<Option<AcceptedDeployment<'_>>, String> {
+        if !self.targets.iter().any(|row| row.profile == profile) {
+            return Err(format!(
+                "project was not prepared for {}",
+                profile.target_name()
+            ));
+        }
         self.deployment_validator()(profile)
     }
 
@@ -129,14 +158,14 @@ impl PreparedLocalProject {
     ) -> impl FnMut(TargetProfile) -> Result<Option<AcceptedDeployment<'project>>, String> {
         let mut compiler = None;
         move |profile| {
-            let row = self
-                .targets
-                .iter()
-                .find(|row| row.profile == profile)
-                .ok_or_else(|| format!("project was not prepared for {}", profile.target_name()))?;
-            let Some(section) = row.accepted.as_ref().map_err(ToString::to_string)? else {
+            let requested = self.targets.iter().find(|row| row.profile == profile);
+            if let Some(row) = requested {
+                row.accepted.as_ref().map_err(ToString::to_string)?;
+            }
+            let Some(lock) = &self.accepted else {
                 return Ok(None);
             };
+            let section = require_section(lock, profile)?;
             super::accepted_compilation_identity::require_current_acceptance(
                 &self.source_closure.for_exact_target(profile),
                 section,
@@ -359,23 +388,15 @@ fn begin_local_project_preparation_inner(
         .iter()
         .map(|profile| {
             let section = match accepted.as_ref() {
-                Some(lock) => lock
-                    .target(*profile)
-                    .ok_or_else(|| {
-                        PrepareLocalProjectError::Locked(format!(
-                            "no accepted section for exact target {}",
-                            profile.target_name(),
-                        ))
-                    })
+                Some(lock) => require_section(lock, *profile)
                     .and_then(|section| {
                         super::accepted_compilation_identity::require_current_compiler(
                             section,
                             compiler.expect("a recovered lock has a compiler identity"),
                         )
-                        .map_err(PrepareLocalProjectError::Locked)?;
-                        Ok(Some(section.clone()))
-                    }),
-                None => Ok(None),
+                    })
+                    .map_err(PrepareLocalProjectError::Locked),
+                None => Ok(()),
             };
             PreparedProjectTarget {
                 profile: *profile,
@@ -387,7 +408,7 @@ fn begin_local_project_preparation_inner(
     if let [single] = prepared_targets.as_mut_slice()
         && single.accepted.is_err()
     {
-        return Err(std::mem::replace(&mut single.accepted, Ok(None)).unwrap_err());
+        return Err(std::mem::replace(&mut single.accepted, Ok(())).unwrap_err());
     }
     let entry_relative = if entry_path.is_relative() && project_root == Path::new(".") {
         entry_path.to_path_buf()
@@ -485,7 +506,7 @@ impl LocalProjectPreparation {
                 .iter()
                 .map(|&profile| PreparedProjectTarget {
                     profile,
-                    accepted: Ok(None),
+                    accepted: Ok(()),
                 })
                 .collect(),
             canonical_root,
@@ -604,13 +625,15 @@ impl LocalProjectPreparation {
                     source_context: ExternalSourceContext::derive(LOCAL_PROJECT_CONTEXT),
                 },
             );
-        if let Some(source) = source {
+        if let (Some(lock), Some(source)) = (&self.accepted, source) {
             acquisitions.require_locked_activations(source);
             acquisitions.root_policies = self
                 .targets
                 .iter()
-                .filter_map(|row| row.accepted.as_ref().ok()?.as_ref())
-                .collect();
+                .filter(|row| row.accepted.is_ok())
+                .map(|row| require_section(lock, row.profile))
+                .collect::<Result<_, _>>()
+                .map_err(PrepareLocalProjectError::Locked)?;
         }
         Ok(acquisitions)
     }
@@ -645,6 +668,7 @@ impl LocalProjectPreparation {
             entry_path: prepared_entry,
             source_closure: closure,
             targets: self.targets,
+            accepted: self.accepted,
         })
     }
 }
