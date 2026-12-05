@@ -193,7 +193,7 @@ pub(super) struct Frame<'m> {
     pub(super) cleanup_cursor: usize,
     pub(super) selected_arm: Option<usize>,
     pub(super) arrival: Option<Arrival<'m>>,
-    visited: BranchFacts<BlockId, ()>,
+    visited: BranchFacts<BlockId, usize>,
     pub(super) bindings: Bindings<'m>,
     scalar_types: Rc<OnceCell<crate::MachineScalarIndex<'m>>>,
     pub(super) return_to: Destination,
@@ -206,6 +206,8 @@ impl<'m> Frame<'m> {
         return_to: Destination,
     ) -> Option<Self> {
         bindings.machine = machine;
+        let mut visited = BranchFacts::default();
+        visited.insert(machine.entry, 1);
         Some(Self {
             machine,
             block: machine.block(&machine.entry)?,
@@ -213,7 +215,7 @@ impl<'m> Frame<'m> {
             cleanup_cursor: 0,
             selected_arm: None,
             arrival: None,
-            visited: BranchFacts::default(),
+            visited,
             bindings,
             return_to,
             scalar_types: Rc::default(),
@@ -545,8 +547,21 @@ impl<'m> Frame<'m> {
             bindings: binding,
             ..
         } = self.arrival.take()?;
-        if block.id == self.machine.entry || self.visited.insert(block.id, ()).is_some() {
+        let visits = self.visited.get(&block.id).copied().unwrap_or(0);
+        const MAX_FRAME_BLOCK_VISITS: usize = 4;
+        if visits >= MAX_FRAME_BLOCK_VISITS {
             return None;
+        }
+        self.visited.insert(block.id, visits + 1);
+        if visits > 0 {
+            for op in &block.operations {
+                if let Some(res) = op.result.scalar() {
+                    self.bindings.values.remove(&res.id);
+                }
+                if let Some(res) = op.result.as_structural() {
+                    self.bindings.places.remove(&res.place);
+                }
+            }
         }
         for formal in &block.parameters {
             self.bindings.values.remove(&formal.id);
