@@ -55,8 +55,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **LOWERED-CHECKER-SECTOR-UNREACHED-REFUSALS.** The reader, the checker and shared semantics hold 2,433 "not supported" refusal sites in non-test code: 2,008 in stage 05 (1,854 in `read/`, mostly `Unserved::<Family>("…")`), 300 in stage 06 (213 in `storage/`) and 120 in `psi/semantics`. No sample reaches 2,316 of them. For each module, either write a valid sample that reaches the construct and make the checker judge it, or delete the site because the construct can no longer arrive there. Start with stage 06 `storage/` (208 unreached) and stage 05 `read/typing/` and `read/invocations/`.
 
-- **LOWERED-CHECKER-SECTOR-UNPINNED-KINDS.** 4 remaining checker refusal kinds need a verified program and intended-invalid twin: `unproved_domain_membership`, `incomplete_law_proof`, `incomplete_proof` and `unsupported_optimization_pass`. For each kind the specification can produce, exercise it in the relevant maintained sample family and pin its refusal. Remove a kind from this list when its sample passes the full gate or the language can no longer reach it.
-  - A grant of three summands for the four-term law in `samples/spec/build/proof_expansion_terms` yields `IncompleteLawProof` in the checker. The public `expected-incomplete` gate still needs a published provision and obligation coordinate for this standalone law.
+- **LOWERED-CHECKER-SECTOR-UNPINNED-KINDS.** Qualify `incomplete_law_proof` through the public sample gate. A grant of three summands for the four-term law in [proof expansion terms](samples/spec/build/proof_expansion_terms) yields `IncompleteLawProof` in the checker. The public `expected-incomplete` gate needs the [decision on the root expansion limit for standalone laws](OWNER_QUESTIONS.md#standalone-law-expansion-limit) and a structured outcome for the unproved law.
 
 ## Sample failure sectors
 

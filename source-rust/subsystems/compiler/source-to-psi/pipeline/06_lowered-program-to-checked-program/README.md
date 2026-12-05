@@ -46,6 +46,8 @@ Start at [`judge_compilation`](src/verdict/verdict.rs) to follow the checks in o
 - [Proofs](src/proofs/) derives and reuses evidence and judges laws. The kernel decides the certificates submitted to it.
 - [Reports](src/reports/) explains refusals and unreachable branches.
 
+The law checker reports the summands needed when expansion exceeds the root Build’s allowance. Publishing a structured incomplete result for a standalone law depends on the [scope of the root expansion limit](../../../../../../OWNER_QUESTIONS.md#standalone-law-expansion-limit).
+
 An abstract algebra can cite a law of its supplied record to prove identity of
 two operation results. The checker instantiates the law's signature and records
 the kernel-checked proof of the requested identity. When a caller passes a

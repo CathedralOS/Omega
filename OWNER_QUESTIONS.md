@@ -65,4 +65,12 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-None currently recorded.
+<a id="standalone-law-expansion-limit"></a>
+
+### 1. Should the root Build’s expansion limit also govern standalone mathematical laws?
+
+A Build author needs to know when raising the expansion limit can finish a proof. The [proof-work policy](wiki/spec/build/configuration.md#proof-work-policy) governs automatic record-index compatibility proofs. The [compiler request contract](wiki/spec/build/compiler_request.md#outcomes) assigns code 38 to exhaustion “during an automatic record-index compatibility proof” and requires the internal row of the unproved obligation. Neither defines how to report the same expansion when proving a machine’s mathematical postcondition independently of any record index.
+
+The [four-term law](samples/spec/build/proof_expansion_terms/local/main.omg) proves distributivity over two sums. With a grant of four summands the Rust compiler accepts it. Changing only the grant to three produces an ordinary error (exit 1) naming the four required summands. A compiler client cannot read a structured incomplete result for this case.
+
+I recommend adding this rule to the proof-work policy and the code 38 contract. “The root expansion allowance also applies when automatic discovery expands a product to prove a standalone mathematical law. Exhaustion reports code 38 with the effective allowance, the required summand count, and the internal row of the law obligation left unproved.” This lets a client identify the exhausted allowance and retry either proof. If the allowance should apply only to record-index compatibility, standalone law discovery needs its own exhaustion policy.
