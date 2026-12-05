@@ -929,6 +929,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     structural_arguments,
                     ..
                 } => {
+                    callee_may_diverge = true;
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, cleanup_op));
                     }
