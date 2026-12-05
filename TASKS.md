@@ -72,8 +72,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** 31 historical domain failures still need verification.
   - 31 samples: "this value's type carries no domain and the parameter it is passed for declares …: a type gains or loses a domain only through a cast that names the d". Families: `w100` 3, `foreign_nested_record_backing` 2, `foreign_retained_shared_borrow` 2, `gene_set_enrichment_audit` 2, `foreign_retained_mutable_borrow` 1, `address_model_package` 1, and 20 more.
 
-- **SAMPLE-SECTOR-REACH-AND-RESULT-DOMAIN.** Recheck the remaining historical dependency reach and result-domain failures.
-  - 2 samples: "dependency … exceeds its reach ceiling with service …". Families: `principal_component_row` 1, `range_only_localization` 1.
+- **SAMPLE-SECTOR-REACH-AND-RESULT-DOMAIN.** Recheck the remaining historical result-domain failures.
   - 39 samples: "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set: declar". Families: `foreign_retained_shared_borrow` 9, `foreign_nested_record_backing` 8, `foreign_retained_mutable_borrow` 8, `selected_provider_issuance` 8, `case_store_shapes` 1, `const_extent_node_ordinal` 1, and 4 more.
 
 - **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 6 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
