@@ -661,3 +661,88 @@ public machine pick<'a>(first: @'a Ticket, second: @'a Ticket) -> @'a Ticket {
     let review = reviewed_policy(&root.join("build.omg"), TargetProfile::LinuxX64);
     assert!(review.policy.canonical_bytes().is_ok());
 }
+
+/// A result reference carries its own access, and the reviewed referent
+/// declaration carries the domain of its storage field.
+#[test]
+fn public_boundary_reference_results_keep_their_access_and_projected_field_domain() {
+    use review_evidence::record::PackageReviewDataMember;
+
+    let project = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "returned-cell-domain-review",
+        false,
+    )
+    .unwrap();
+    let root = project.path();
+    let build = root.join("build.omg");
+    std::fs::write(
+        &build,
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+        builder.product = BuildProduct::Application { name: "cells" };
+        Build::select_provider::<|app|::Probe, |app|::Selected>(builder, linux_x86_64);
+        Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    }"#,
+    )
+    .unwrap();
+    let source = r#"
+use {omega}/language/core/byte_observation/byte_observation.omg;
+public domain [u8; 4]::Clean requires |byte_observation|::ascii_only(@self[..]);
+public data Cell [copy] { storage: [u8; 4] in Clean; }
+public boundary trait Probe {
+    machine get(cell: @mutable Cell) -> @mutable Cell reaches none;
+    machine read(cell: @Cell) -> @Cell reaches none;
+}
+public Selected satisfies Probe {
+    machine get(cell: @mutable Cell) -> @mutable Cell reaches none { cell }
+    machine read(cell: @Cell) -> @Cell reaches none { cell }
+}
+machine main() {
+    mutable cell: Cell = Cell { storage: [0u8, 0u8, 0u8, 0u8] as +Clean };
+    let chosen: @mutable Cell = Probe::get(@mutable cell);
+    let observed: @Cell = Probe::read(chosen);
+}
+"#;
+    let read = |source: &str| {
+        std::fs::write(root.join("main.omg"), source).unwrap();
+        let current = reviewed_policy(&build, TargetProfile::LinuxX64);
+        PackagePolicyBaseline::recover_canonical(
+            &current.policy.canonical_bytes().unwrap(),
+            Default::default(),
+        )
+        .unwrap()
+    };
+    let qualified = read(source);
+    let method = |name: &str| {
+        qualified
+            .public_api
+            .traits
+            .iter()
+            .flat_map(|row| &row.requirements)
+            .find(|row| row.identity.path == format!("main.omg::Probe::{name}"))
+            .unwrap()
+            .return_type
+            .as_ref()
+            .unwrap()
+    };
+    assert_ne!(method("get"), method("read"));
+    let field_type = |policy: &PackagePolicyBaseline| {
+        let cell = policy
+            .public_api
+            .data
+            .iter()
+            .find(|row| row.identity.path == "main.omg::Cell")
+            .unwrap();
+        let [PackageReviewDataMember::Field(field)] = cell.members.as_slice() else {
+            panic!("expected Cell.storage")
+        };
+        assert_eq!(field.name, "storage");
+        field.type_identity.clone()
+    };
+    let unqualified = read(
+        &source
+            .replace("[u8; 4] in Clean", "[u8; 4]")
+            .replace(" as +Clean", ""),
+    );
+    assert_ne!(field_type(&qualified), field_type(&unqualified));
+}
