@@ -190,6 +190,20 @@ obligations are checked at
 [consumption points](dependent_values.md#invariant-windows), never assumed to
 survive a write.
 
+Establishment routes (`Issuance::Only` / `IssuedBy`) and writer rules
+(`allow_writers`) are strictly decoupled: establishment governs who may
+introduce a qualification, not later field writes on an already-qualified
+place. Writing a field beneath a qualified place—or lending a mutable subplace
+for change—retains the existing issued membership as long as the domain's
+[writer access rules](../resources/access.md#plans-and-admitted-supply),
+declared `requires` predicates, `Content` conservation, and borrow obligations
+hold. A domain that wants immutable or writer-restricted fields after issuance
+declares `allow_writers` in its `AccessPolicy` (passing `[]` to seal fields or
+naming the issuer/writer machines explicitly). Replacing a qualified place with
+a freshly constructed unqualified value, or stripping `-D` on a mutable
+reference (which acts as an unwritten `+D` at loan end), still requires an
+authorized establishment route.
+
 ### Visibility and foreign declarations
 
 A carrier-qualified domain owns its visibility independently of its carrier. It

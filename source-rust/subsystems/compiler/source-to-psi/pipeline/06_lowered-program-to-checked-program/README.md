@@ -34,7 +34,7 @@ reachable private wait. Source compilation and publication happen before the tim
 
 Formation builds the control-flow graph and value-type context once for each machine. Return inference, entry inference and final checking share that structure. Each phase judges its obligations against the contracts available in that phase.
 
-The checker refuses a field write under an issuer-restricted domain when the writer is outside its issuance routes. Whether a driver can keep that membership when reusing a released buffer depends on [which fields the issuer endorses](../../../../../../OWNER_QUESTIONS.md#issued-membership-after-field-write).
+Establishment routes (`Issuance::Only` / `IssuedBy`) and writer rules (`allow_writers`) are decoupled under [domains.md](../../../../../../wiki/spec/language/domains.md) and [access.md](../../../../../../wiki/spec/resources/access.md#plans-and-admitted-supply): field writes beneath an issued value are governed by `allow_writers`, predicates, `Content`, and borrows rather than `Issuance::Only`. Removing the legacy issuer-only write check (`unauthorized_routed_write`) is tracked under `SAMPLE-SECTOR-UNCLAIMED-HEAD` in `TASKS.md`.
 
 ## Find the code
 

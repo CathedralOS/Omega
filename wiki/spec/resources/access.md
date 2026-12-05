@@ -87,7 +87,13 @@ domain Handle::Open
 `IssuedBy<const R: |reflect|::CallableInfo>` and
 `IssuedByAny<const N: u64, const Routes: [|reflect|::CallableInfo; N]>` are
 ordinary named `AccessPolicy` implementations that place their descriptors in
-`Issuance::Only` and add no reader or writer rules. Each descriptor is
+`Issuance::Only` and add no reader or writer rules. Because establishment and
+writing are decoupled, `IssuedBy` and `IssuedByAny` restrict only who may mint
+the qualification (`as +D`)—they never block later field writes on an
+already-qualified value. A domain that also wants to seal or gate field writes
+uses an `AccessPolicy` with `allow_writers` (for example, `[]` for immutable
+fields, or the same machine as the issuer when one machine owns both minting
+and updates). Each descriptor is
 [descriptive data](../language/reflection.md#typed-declaration-selectors): the
 policy neither calls the machine nor re-reflects on the descriptor, and normal
 route validation applies unchanged.
