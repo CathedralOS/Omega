@@ -18,6 +18,12 @@ Run the borrowed-record fixtures from source and from emitted Psi artifacts. The
 python3 source/application/tests/borrowed_record_store.py /path/to/omega-written-cli
 ```
 
+Run the runtime byte-observation checks with both CLIs. This verifies the UTF-8 witness fixture (`source/application/tests/byte_observation`), all four core primitives (`valid_utf8`, `no_nul`, `ascii_only`, `non_empty`) across Psi, `.psi` replay and native host execution, non-core module isolation, and compile-time rejection of unknown names or wrong arguments.
+
+```sh
+python3 source/application/tests/byte_observation.py /path/to/rust-cli /path/to/omega-written-cli
+```
+
 Run the Linux x86-64 publication checks from the repository root with a Rust CLI built from the same checkout.
 
 ```sh

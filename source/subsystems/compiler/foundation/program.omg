@@ -1094,6 +1094,7 @@ public data ProgramArena {
     unsafe_import_id: u64;     // Import index of `{omega}/language/core/unsafe.omg as <alias>` (0 if none).
     access_import_id: u64;     // Import index of `{omega}/language/core/access/access.omg as <alias>` (0 if none).
     atomic_import_id: u64;     // Import index of `{omega}/language/core/atomic.omg as <alias>` (0 if none).
+    byte_obs_saved_alias_hash: u64; // Saved alias hash of `{omega}/language/core/byte_observation/byte_observation.omg` for streaming batches.
     extent_granted_bit: u8;    // Cached domain_bit for `Extent::Granted` (0 if not declared).
     finite_domain_bit: u8;     // Built-in float `Finite` domain bit (DOM_BIT_FINITE = 63, M15).
     decl_proof_flags: [u8; 512]; // Parallel FLAG_IS_THEOREM / FLAG_IS_AXIOM per DeclId.
@@ -2922,6 +2923,66 @@ public machine lookup_qualified_decl_in_file(src: @[u8], prog: @ProgramArena, cu
     }
 }
 
+public machine byte_observation_file_hash() -> u32 terminates? {
+    let path: [u8; 51] = "language/core/byte_observation/byte_observation.omg";
+    fnv1a_span32(@path[..], 0, 51)
+}
+
+// Return true only when `alias` in `cur_fid` imports `{omega}/language/core/byte_observation/byte_observation.omg`.
+public machine is_byte_observation_alias(src: @[u8], prog: @ProgramArena, cur_fid: u64, alias_s: u64, alias_l: u64) -> bool terminates? {
+    let hit_imp: bool = walk(src, prog, cur_fid, alias_s, alias_l, 1);
+    transition hit_imp {
+        true -> true,
+        _ -> (prog.byte_obs_saved_alias_hash != 0 && alias_l > 0 && fnv1a_span(src, alias_s, alias_l) == prog.byte_obs_saved_alias_hash)
+    }
+    machine walk(src: @[u8], prog: @ProgramArena, cur_fid: u64, as_s: u64, as_l: u64, i: u64) -> bool terminates? {
+        transition i <= prog.import_count && i < 128 {
+            true -> step(src, prog, cur_fid, as_s, as_l, i),
+            _ -> false
+        }
+    }
+    machine step(src: @[u8], prog: @ProgramArena, cur_fid: u64, as_s: u64, as_l: u64, i: u64) -> bool
+    requires i < 128 terminates? {
+        let imp: Import = prog.imports[i];
+        let eff_s: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_start[i], _ -> imp.alias_start };
+        let eff_l: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_len[i], _ -> imp.alias_len };
+        let fid_ok: bool = imp.file_id == cur_fid;
+        transition fid_ok && eff_l > 0 && spans_equal_arena(src, eff_s, eff_l, as_s, as_l) {
+            true -> check_target(src, prog, i),
+            _ -> walk(src, prog, cur_fid, as_s, as_l, i + 1)
+        }
+    }
+    machine check_target(src: @[u8], prog: @ProgramArena, i: u64) -> bool
+    requires i < 128 terminates? {
+        let rs: u64 = prog.mods.imp_root_start[i];
+        let rl: u64 = prog.mods.imp_root_len[i];
+        let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_start[i], _ -> prog.imports[i].path_start };
+        let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_len[i], _ -> prog.imports[i].path_len };
+        let want: [u8; 51] = "language/core/byte_observation/byte_observation.omg";
+        span_is_omega(src, rs, rl) && span_eq_lit(src, rel_s, rel_l, @want[..])
+    }
+    machine span_eq_lit(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
+        transition l == lit.length && s <= src.length && l <= src.length - s {
+            true -> walk_l(src, s, lit, 0),
+            _ -> false
+        }
+        machine walk_l(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+        requires s <= src.length, lit.length <= src.length - s terminates? {
+            transition i < lit.length {
+                true -> step_l(src, s, lit, i),
+                _ -> true
+            }
+        }
+        machine step_l(src: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+        requires s <= src.length, lit.length <= src.length - s, i < lit.length terminates? {
+            transition src[s + i] == lit[i] {
+                true -> walk_l(src, s, lit, i + 1),
+                _ -> false
+            }
+        }
+    }
+}
+
 // Public declaration address keyed by (pkg_id, logical_file_path, decl_name).
 // Returns 0 for non-public declarations. Moving a public declaration to another logical file changes its address.
 public machine public_decl_address(src: @[u8], prog: @ProgramArena, did: u64) -> u64 terminates? {
@@ -3125,6 +3186,7 @@ machine reset_program_ex(prog: @mutable ProgramArena, keep_deps: bool) terminate
     prog.unsafe_import_id = 0;
     prog.access_import_id = 0;
     prog.atomic_import_id = 0;
+    prog.byte_obs_saved_alias_hash = 0;
     prog.extent_granted_bit = 0;
     prog.finite_domain_bit = DOM_BIT_FINITE;
     prog.dirty_bucket_count = 0;

@@ -5766,6 +5766,194 @@ machine emit_fclass(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @muta
     }
 }
 
+// OP_BYTE_OBS (177): evaluate no_nul(1), valid_utf8(2), ascii_only(4), non_empty(8) on slice ValId arg0.
+// Uses scratch/clobbered registers: rcx (hdr/cur), r10 (base), rdx (len), r11 (byte/tmp), rax (result).
+machine emit_byte_obs(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+    transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS {
+        true -> dispatch(out, vb, ins.dst, ins.arg0, ins.imm),
+        _ -> false
+    }
+    machine dispatch(out: @mutable OutputBuffer, vb: u64, dst_v: u64, sl_v: u64, pred: u64) -> bool
+    requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, sl_v <= |fir|::MAX_VALS terminates? {
+        let ok_hdr: bool = emit_rbp_reg_byte(out, 139, 141, val_off(vb, sl_v)) // mov rcx, [sl_v]
+            && push_u8(out, 76) && push_u8(out, 139) && push_u8(out, 17)       // mov r10, [rcx]
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 81) && push_u8(out, 8); // mov rdx, [rcx + 8]
+        transition ok_hdr {
+            true -> match pred {
+                8 -> emit_non_empty(out, vb, dst_v),
+                1 -> emit_simple_scan(out, vb, dst_v, false),
+                4 -> emit_simple_scan(out, vb, dst_v, true),
+                2 -> emit_utf8_scan(out, vb, dst_v),
+                _ -> false
+            },
+            _ -> false
+        }
+    }
+    machine emit_jcc(out: @mutable OutputBuffer, cc: u8) -> u64 terminates? {
+        let ok: bool = push_u8(out, 15) && push_u8(out, cc);
+        let p: u64 = out.len;
+        let ok2: bool = ok && push_u32_le(out, 0);
+        match ok2 && p <= 65532 { true -> p, _ -> 0 }
+    }
+    machine emit_jmp(out: @mutable OutputBuffer) -> u64 terminates? {
+        let ok: bool = push_u8(out, 233);
+        let p: u64 = out.len;
+        let ok2: bool = ok && push_u32_le(out, 0);
+        match ok2 && p <= 65532 { true -> p, _ -> 0 }
+    }
+    machine patch_at(out: @mutable OutputBuffer, p: u64, tgt: u64) -> bool terminates? {
+        transition p > 0 && p <= 65532 && tgt <= OUT_BUF_CAP {
+            true -> write_rel32_at(out, p, tgt),
+            _ -> false
+        }
+    }
+    machine emit_non_empty(out: @mutable OutputBuffer, vb: u64, dst_v: u64) -> bool
+    requires vb <= 16777216, dst_v <= |fir|::MAX_VALS terminates? {
+        push_u8(out, 49) && push_u8(out, 192)                   // xor eax, eax
+            && push_u8(out, 72) && push_u8(out, 133) && push_u8(out, 210) // test rdx, rdx
+            && push_u8(out, 15) && push_u8(out, 149) && push_u8(out, 192) // setne al
+            && emit_rbp_byte(out, 137, val_off(vb, dst_v))
+    }
+    machine emit_simple_scan(out: @mutable OutputBuffer, vb: u64, dst_v: u64, is_ascii: bool) -> bool
+    requires vb <= 16777216, dst_v <= |fir|::MAX_VALS terminates? {
+        let ok0: bool = push_u8(out, 49) && push_u8(out, 201)                       // xor ecx, ecx
+            && push_u8(out, 184) && push_u32_le(out, 1)                             // mov eax, 1
+            && push_u8(out, 72) && push_u8(out, 133) && push_u8(out, 210);          // test rdx, rdx
+        let p_done0: u64 = emit_jcc(out, 132);                                      // jz done
+        let loop_pos: u64 = out.len;
+        let ok1: bool = ok0 && p_done0 > 0
+            && push_u8(out, 69) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 28) && push_u8(out, 10) // movzx r11d, [r10+rcx]
+            && match is_ascii {
+                true -> (push_u8(out, 65) && push_u8(out, 246) && push_u8(out, 195) && push_u8(out, 128)), // test r11b, 0x80
+                _ -> (push_u8(out, 69) && push_u8(out, 132) && push_u8(out, 219))                          // test r11b, r11b
+            };
+        let p_fail: u64 = emit_jcc(out, match is_ascii { true -> 133, _ -> 132 });  // jnz/jz fail
+        let ok2: bool = ok1 && p_fail > 0
+            && push_u8(out, 72) && push_u8(out, 255) && push_u8(out, 193)           // inc rcx
+            && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 209);           // cmp rcx, rdx
+        let p_loop: u64 = emit_jcc(out, 130);                                       // jb loop
+        let p_done1: u64 = emit_jmp(out);                                           // jmp done
+        let fail_pos: u64 = out.len;
+        let ok3: bool = ok2 && p_loop > 0 && p_done1 > 0
+            && push_u8(out, 49) && push_u8(out, 192);                               // xor eax, eax
+        let done_pos: u64 = out.len;
+        ok3 && patch_at(out, p_loop, loop_pos)
+            && patch_at(out, p_fail, fail_pos)
+            && patch_at(out, p_done0, done_pos)
+            && patch_at(out, p_done1, done_pos)
+            && emit_rbp_byte(out, 137, val_off(vb, dst_v))
+    }
+    machine emit_utf8_scan(out: @mutable OutputBuffer, vb: u64, dst_v: u64) -> bool
+    requires vb <= 16777216, dst_v <= |fir|::MAX_VALS terminates? {
+        mutable fails: [u64; 64];
+        mutable fc: u64 = 0;
+        let ok0: bool = push_u8(out, 49) && push_u8(out, 201)                       // xor ecx, ecx
+            && push_u8(out, 184) && push_u32_le(out, 1);                            // mov eax, 1
+        let loop_pos: u64 = out.len;
+        let ok1: bool = ok0 && push_u8(out, 72) && push_u8(out, 57) && push_u8(out, 209); // cmp rcx, rdx
+        let p_done: u64 = emit_jcc(out, 131);                                       // jae done
+        let ok2: bool = ok1 && p_done > 0
+            && push_u8(out, 69) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 28) && push_u8(out, 10) // movzx r11d, [r10+rcx]
+            && cmp_r11b(out, 128);
+        let p_adv1: u64 = emit_jcc(out, 130);                                       // jb adv1 (< 0x80)
+        let ok3: bool = ok2 && p_adv1 > 0 && cmp_r11b(out, 194) && push_fail(out, 130, @mutable fails, @mutable fc) // jb fail (< 0xC2)
+            && cmp_r11b(out, 224);
+        let p_c1: u64 = emit_jcc(out, 130);                                         // jb cont1 (< 0xE0)
+        let ok4: bool = ok3 && p_c1 > 0 && cmp_r11b(out, 240);
+        let p_l3: u64 = emit_jcc(out, 131);                                         // jae lead3 (>= 0xF0)
+        let ok5: bool = ok4 && p_l3 > 0 && cmp_r11b(out, 224);
+        let p_e0: u64 = emit_jcc(out, 132);                                         // je e0 (== 0xE0)
+        let ok6: bool = ok5 && p_e0 > 0 && cmp_r11b(out, 237);
+        let p_ed: u64 = emit_jcc(out, 132);                                         // je ed (== 0xED)
+        let p_c2: u64 = emit_jmp(out);                                              // jmp cont2
+        let l3_pos: u64 = out.len;
+        let ok7: bool = ok6 && p_ed > 0 && p_c2 > 0
+            && cmp_r11b(out, 245) && push_fail(out, 131, @mutable fails, @mutable fc) // jae fail (>= 0xF5)
+            && cmp_r11b(out, 240);
+        let p_f0: u64 = emit_jcc(out, 132);                                         // je f0 (== 0xF0)
+        let ok8: bool = ok7 && p_f0 > 0 && cmp_r11b(out, 244);
+        let p_f4: u64 = emit_jcc(out, 132);                                         // je f4 (== 0xF4)
+        // cont3_any (0xF1..0xF3): 3 conts, first [0x80..0xBF]
+        let ok9: bool = ok8 && p_f4 > 0 && emit_seq(out, 3, 128, 191, loop_pos, @mutable fails, @mutable fc);
+        let f0_pos: u64 = out.len;
+        let ok10: bool = ok9 && emit_seq(out, 3, 144, 191, loop_pos, @mutable fails, @mutable fc);
+        let f4_pos: u64 = out.len;
+        let ok11: bool = ok10 && emit_seq(out, 3, 128, 143, loop_pos, @mutable fails, @mutable fc);
+        let c2_pos: u64 = out.len;
+        let ok12: bool = ok11 && emit_seq(out, 2, 128, 191, loop_pos, @mutable fails, @mutable fc);
+        let e0_pos: u64 = out.len;
+        let ok13: bool = ok12 && emit_seq(out, 2, 160, 191, loop_pos, @mutable fails, @mutable fc);
+        let ed_pos: u64 = out.len;
+        let ok14: bool = ok13 && emit_seq(out, 2, 128, 159, loop_pos, @mutable fails, @mutable fc);
+        let c1_pos: u64 = out.len;
+        let ok15: bool = ok14 && emit_seq(out, 1, 128, 191, loop_pos, @mutable fails, @mutable fc);
+        let adv1_pos: u64 = out.len;
+        let ok16: bool = ok15 && push_u8(out, 72) && push_u8(out, 255) && push_u8(out, 193); // inc rcx
+        let p_back: u64 = emit_jmp(out);
+        let fail_pos: u64 = out.len;
+        let ok17: bool = ok16 && p_back > 0 && push_u8(out, 49) && push_u8(out, 192); // xor eax, eax
+        let done_pos: u64 = out.len;
+        ok17
+            && patch_at(out, p_done, done_pos)
+            && patch_at(out, p_adv1, adv1_pos)
+            && patch_at(out, p_c1, c1_pos)
+            && patch_at(out, p_l3, l3_pos)
+            && patch_at(out, p_e0, e0_pos)
+            && patch_at(out, p_ed, ed_pos)
+            && patch_at(out, p_c2, c2_pos)
+            && patch_at(out, p_f0, f0_pos)
+            && patch_at(out, p_f4, f4_pos)
+            && patch_at(out, p_back, loop_pos)
+            && patch_fails(out, @fails, fc, fail_pos, 0)
+            && emit_rbp_byte(out, 137, val_off(vb, dst_v))
+    }
+    machine cmp_r11b(out: @mutable OutputBuffer, imm: u8) -> bool terminates? {
+        push_u8(out, 65) && push_u8(out, 128) && push_u8(out, 251) && push_u8(out, imm)
+    }
+    machine push_fail(out: @mutable OutputBuffer, cc: u8, fails: @mutable [u64; 64], fc: @mutable u64) -> bool terminates? {
+        let p: u64 = emit_jcc(out, cc);
+        let cur: u64 = $fc;
+        transition p > 0 && cur < 64 {
+            true -> {
+                fails[cur] = p;
+                $fc = cur + 1;
+                true
+            },
+            _ -> false
+        }
+    }
+    machine chk_cont_byte(out: @mutable OutputBuffer, off: u8, lo: u8, hi: u8, fails: @mutable [u64; 64], fc: @mutable u64) -> bool terminates? {
+        push_u8(out, 69) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 92) && push_u8(out, 10) && push_u8(out, off) // movzx r11d, [r10+rcx+off]
+            && cmp_r11b(out, lo) && push_fail(out, 130, fails, fc) // jb fail
+            && cmp_r11b(out, hi) && push_fail(out, 135, fails, fc) // ja fail
+    }
+    machine emit_seq(out: @mutable OutputBuffer, conts: u8, lo1: u8, hi1: u8, loop_pos: u64, fails: @mutable [u64; 64], fc: @mutable u64) -> bool
+    requires conts >= 1, conts <= 3 terminates? {
+        let ok0: bool = push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 89) && push_u8(out, conts) // lea r11, [rcx+conts]
+            && push_u8(out, 73) && push_u8(out, 57) && push_u8(out, 211)                                 // cmp r11, rdx
+            && push_fail(out, 131, fails, fc)                                                            // jae fail
+            && chk_cont_byte(out, 1, lo1, hi1, fails, fc)
+            && match conts >= 2 { true -> chk_cont_byte(out, 2, 128, 191, fails, fc), _ -> true }
+            && match conts >= 3 { true -> chk_cont_byte(out, 3, 128, 191, fails, fc), _ -> true }
+            && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 193) && push_u8(out, conts + 1);    // add rcx, conts+1
+        let p_j: u64 = emit_jmp(out);
+        ok0 && patch_at(out, p_j, loop_pos)
+    }
+    machine patch_fails(out: @mutable OutputBuffer, fails: @[u64; 64], fc: u64, fail_pos: u64, i: u64) -> bool terminates? {
+        transition i < fc && i < 64 {
+            true -> step_pf(out, fails, fc, fail_pos, i),
+            _ -> true
+        }
+    }
+    machine step_pf(out: @mutable OutputBuffer, fails: @[u64; 64], fc: u64, fail_pos: u64, i: u64) -> bool
+    requires i < 64 terminates? {
+        transition patch_at(out, fails[i], fail_pos) {
+            true -> patch_fails(out, fails, fc, fail_pos, i + 1),
+            _ -> false
+        }
+    }
+}
+
 // OP_SIMD_SPLAT (98), OP_SIMD_LOAD (99), OP_SIMD_STORE (100), OP_SIMD_BINOP (101), OP_SIMD_UNOP (102), OP_SIMD_SHUFFLE (103), OP_SIMD_LANE (104)
 machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     transition ins.op {
@@ -6420,6 +6608,7 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb:
             155 -> emit_m18_op(out, vb, ins),                     // OP_STATE_PLAN_CHK
             156 -> emit_m18_op(out, vb, ins),                     // OP_ASM_HALT
             157 -> emit_m18_op(out, vb, ins),                     // OP_PTR_MARSHAL
+            177 -> emit_byte_obs(out, vb, ins),                   // OP_BYTE_OBS
             _  -> false
         }
         }

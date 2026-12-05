@@ -1,0 +1,301 @@
+"""Exercise runtime byte-observation primitives in both the Rust and Omega-written CLIs."""
+import argparse
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+
+FIXTURE = Path(__file__).resolve().parent / "byte_observation"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def scratch_dir():
+    base = REPO_ROOT / "target"
+    base.mkdir(exist_ok=True)
+    return tempfile.TemporaryDirectory(prefix="byte-obs-", dir=base)
+
+
+def host_target():
+    if os.name == "nt":
+        return "windows_x86_64"
+    return "linux_x86_64"
+
+
+def run_psi(compiler, directory, entry, expect_ok=True):
+    result = subprocess.run(
+        [str(compiler), "run", "--target", "linux_x86_64", entry],
+        cwd=directory,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if expect_ok and result.returncode != 0:
+        raise AssertionError(
+            f"Psi {entry} ({compiler}): expected exit 0, got {result.returncode}\n"
+            f"{result.stdout}{result.stderr}"
+        )
+    if not expect_ok and result.returncode == 0:
+        raise AssertionError(
+            f"Psi {entry} ({compiler}): expected trap/non-zero exit, got 0\n"
+            f"{result.stdout}{result.stderr}"
+        )
+
+
+def run_psi_roundtrip(omega, directory):
+    artifact = directory / "program.psi"
+    build = subprocess.run(
+        [str(omega), "build", "--target", "linux_x86_64", "--emit-psi", str(artifact), "build.omg"],
+        cwd=directory,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if build.returncode != 0 or not artifact.is_file():
+        raise AssertionError(
+            f"emit-psi ({omega}): exit {build.returncode}\n{build.stdout}{build.stderr}"
+        )
+    run_psi(omega, directory, artifact.name, expect_ok=True)
+
+
+def run_native(compiler, directory, target, expected_exit=0):
+    build_dir = directory / f"native-{compiler.stem}"
+    build_dir.mkdir(exist_ok=True)
+    build = subprocess.run(
+        [str(compiler), "build", "--target", target, "--build-dir", str(build_dir), "build.omg"],
+        cwd=directory,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if build.returncode != 0:
+        raise AssertionError(
+            f"native build ({compiler}): exit {build.returncode}\n{build.stdout}{build.stderr}"
+        )
+    if os.name == "nt":
+        exes = [p for p in build_dir.iterdir() if p.is_file() and p.suffix.lower() == ".exe"]
+    else:
+        exes = [
+            p for p in build_dir.iterdir()
+            if p.is_file() and os.access(p, os.X_OK) and not p.name.startswith(".") and not p.name.endswith(".tsv")
+        ]
+    if not exes:
+        raise AssertionError(f"native build ({compiler}): no executable produced in {build_dir}")
+    run = subprocess.run(
+        [str(exes[0])],
+        cwd=directory,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if expected_exit == 0 and run.returncode != 0:
+        raise AssertionError(
+            f"native run ({compiler}): expected exit 0, got {run.returncode}\n{run.stdout}{run.stderr}"
+        )
+    if expected_exit != 0 and run.returncode == 0:
+        raise AssertionError(
+            f"native run ({compiler}): expected non-zero trap exit, got 0"
+        )
+
+
+def check_rejected(compilers, directory, entry, label):
+    for compiler in compilers:
+        result = subprocess.run(
+            [str(compiler), "--check", "--target", "linux_x86_64", entry],
+            cwd=directory,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if result.returncode == 0:
+            raise AssertionError(f"{label} ({compiler}): unexpectedly accepted")
+
+
+def write_build(directory, target_entry_target):
+    (directory / "build.omg").write_text(
+        "use main.omg as app;\n\n"
+        "machine build(builder: @mutable BuildPlan) {\n"
+        '    builder.product = BuildProduct::Application { name: "byte_obs_test" };\n'
+        f"    Build::bind(builder, {target_entry_target}::ProgramEntry, |app|::main);\n"
+        "}\n"
+    )
+
+
+def comprehensive_program():
+    return """use {omega}/language/core/byte_observation/byte_observation.omg as obs;
+use {omega}/language/core/byte_observation/byte_observation.omg;
+use shadow.omg as fake;
+
+machine check_utf8_cases() -> bool {
+    let empty: [u8; 1] = [65];
+    let ok_ascii: [u8; 1] = [65];
+    let ok_nul: [u8; 1] = [0];
+    let ok_2: [u8; 2] = [195, 169];
+    let ok_3_min: [u8; 3] = [224, 160, 128];
+    let ok_3_euro: [u8; 3] = [226, 130, 172];
+    let ok_3_d7ff: [u8; 3] = [237, 159, 191];
+    let ok_4_min: [u8; 4] = [240, 144, 128, 128];
+    let ok_4_emoji: [u8; 4] = [240, 159, 152, 128];
+    let ok_4_max: [u8; 4] = [244, 143, 191, 191];
+
+    let bad_ff: [u8; 1] = [255];
+    let bad_cont: [u8; 1] = [128];
+    let bad_over2: [u8; 2] = [192, 175];
+    let bad_over2b: [u8; 2] = [193, 191];
+    let bad_trunc2: [u8; 1] = [195];
+    let bad_over3: [u8; 3] = [224, 159, 191];
+    let bad_surr_lo: [u8; 3] = [237, 160, 128];
+    let bad_surr_hi: [u8; 3] = [237, 191, 191];
+    let bad_trunc3: [u8; 2] = [226, 130];
+    let bad_over4: [u8; 4] = [240, 143, 191, 191];
+    let bad_hi4: [u8; 4] = [244, 144, 128, 128];
+    let bad_f5: [u8; 4] = [245, 128, 128, 128];
+    let bad_trunc4: [u8; 3] = [240, 159, 152];
+
+    |obs|::valid_utf8(@empty[0..0])
+        && |obs|::valid_utf8(@ok_ascii[..])
+        && |byte_observation|::valid_utf8(@ok_nul[..])
+        && |obs|::valid_utf8(@ok_2[..])
+        && |obs|::valid_utf8(@ok_3_min[..])
+        && |obs|::valid_utf8(@ok_3_euro[..])
+        && |obs|::valid_utf8(@ok_3_d7ff[..])
+        && |obs|::valid_utf8(@ok_4_min[..])
+        && |obs|::valid_utf8(@ok_4_emoji[..])
+        && |obs|::valid_utf8(@ok_4_max[..])
+        && !|obs|::valid_utf8(@bad_ff[..])
+        && !|obs|::valid_utf8(@bad_cont[..])
+        && !|obs|::valid_utf8(@bad_over2[..])
+        && !|obs|::valid_utf8(@bad_over2b[..])
+        && !|obs|::valid_utf8(@bad_trunc2[..])
+        && !|obs|::valid_utf8(@bad_over3[..])
+        && !|obs|::valid_utf8(@bad_surr_lo[..])
+        && !|obs|::valid_utf8(@bad_surr_hi[..])
+        && !|obs|::valid_utf8(@bad_trunc3[..])
+        && !|obs|::valid_utf8(@bad_over4[..])
+        && !|obs|::valid_utf8(@bad_hi4[..])
+        && !|obs|::valid_utf8(@bad_f5[..])
+        && !|obs|::valid_utf8(@bad_trunc4[..])
+}
+
+machine check_other_preds() -> bool {
+    let buf: [u8; 4] = [65, 0, 127, 255];
+    let ascii_ok: [u8; 3] = [0, 65, 127];
+    let ascii_bad: [u8; 2] = [65, 128];
+    let nonul_ok: [u8; 2] = [1, 255];
+    let nul_only: [u8; 1] = [0];
+    let s_empty: @[u8] = @buf[0..0];
+    let s_ascii: @[u8] = @ascii_ok[..];
+    let s_nonascii: @[u8] = @ascii_bad[..];
+    let s_nonul: @[u8] = @nonul_ok[..];
+    let s_hasnul: @[u8] = @buf[0..2];
+    let s_one: @[u8] = @buf[0..1];
+
+    |obs|::no_nul(s_empty)
+        && |obs|::no_nul(s_nonul)
+        && !|obs|::no_nul(@nul_only[..])
+        && !|obs|::no_nul(s_hasnul)
+        && |obs|::ascii_only(s_empty)
+        && |obs|::ascii_only(s_ascii)
+        && !|obs|::ascii_only(s_nonascii)
+        && !|obs|::ascii_only(@buf[2..4])
+        && !|obs|::non_empty(s_empty)
+        && |obs|::non_empty(s_one)
+        && |obs|::non_empty(@nul_only[..])
+        && |obs|::valid_utf8("hello")
+        && |obs|::ascii_only("hello")
+        && |obs|::no_nul("hello")
+        && |obs|::non_empty("hello")
+        && !|fake|::valid_utf8(s_one)
+}
+
+machine main() crashes? Trap {
+    transition check_utf8_cases() && check_other_preds() {
+        true -> ok(),
+        _ -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("rust", type=Path)
+    parser.add_argument("omega", type=Path)
+    args = parser.parse_args()
+    rust = args.rust.resolve(strict=True)
+    omega = args.omega.resolve(strict=True)
+    compilers = [rust, omega]
+    native_tgt = host_target()
+
+    # 1. Existing UTF-8 witness fixture must exit 0 under both CLIs (Psi + .psi replay).
+    for compiler in compilers:
+        run_psi(compiler, FIXTURE, "build.omg", expect_ok=True)
+    with scratch_dir() as tmp:
+        copy = shutil.copytree(FIXTURE, Path(tmp) / "witness")
+        run_psi_roundtrip(omega, copy)
+        # Deliberately flip the negative assertion: must trap in Psi under both CLIs.
+        main_p = copy / "main.omg"
+        main_p.write_text(main_p.read_text().replace("!|bytes|::valid_utf8(b)", "|bytes|::valid_utf8(b)"))
+        for compiler in compilers:
+            run_psi(compiler, copy, "build.omg", expect_ok=False)
+
+    # 2. Comprehensive positive/negative runtime checks for all 4 primitives in Psi and native.
+    with scratch_dir() as tmp:
+        root = Path(tmp)
+        (root / "shadow.omg").write_text("public machine valid_utf8(bytes: @[u8]) -> bool { false }\n")
+        (root / "main.omg").write_text(comprehensive_program())
+
+        write_build(root, "linux_x86_64")
+        for compiler in compilers:
+            run_psi(compiler, root, "build.omg", expect_ok=True)
+        run_psi_roundtrip(omega, root)
+
+        write_build(root, native_tgt)
+        for compiler in compilers:
+            run_native(compiler, root, native_tgt, expected_exit=0)
+
+    # 3. Compile-time rejections: unknown member, unknown alias, unrelated module, wrong arg type.
+    with scratch_dir() as tmp:
+        root = Path(tmp)
+        (root / "other.omg").write_text("public machine unrelated() -> bool { true }\n")
+        negatives = [
+            (
+                "unknown core byte_observation name",
+                "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
+                "machine main() { let a: [u8; 1] = [65]; let _x: bool = |bytes|::bogus(@a[..]); }\n",
+            ),
+            (
+                "unknown module alias for valid_utf8",
+                "machine main() { let a: [u8; 1] = [65]; let _x: bool = |missing|::valid_utf8(@a[..]); }\n",
+            ),
+            (
+                "unrelated module alias for valid_utf8",
+                "use other.omg as bytes;\n"
+                "machine main() { let a: [u8; 1] = [65]; let _x: bool = |bytes|::valid_utf8(@a[..]); }\n",
+            ),
+            (
+                "unrelated module alias for no_nul",
+                "use other.omg as bytes;\n"
+                "machine main() { let a: [u8; 1] = [65]; let _x: bool = |bytes|::no_nul(@a[..]); }\n",
+            ),
+            (
+                "non-slice argument to valid_utf8",
+                "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
+                "machine main() { let x: u64 = 65; let _b: bool = |bytes|::valid_utf8(x); }\n",
+            ),
+        ]
+        for label, src in negatives:
+            (root / "main.omg").write_text(src)
+            check_rejected(compilers, root, "main.omg", label)
+
+
+if __name__ == "__main__":
+    main()

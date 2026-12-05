@@ -1058,6 +1058,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         142 -> true,                                      // OP_ASM_TRANSITION (0 bytes!)
         150 -> emit_m18_foreign_a64(inst.arg1, out),      // OP_FOREIGN_CALL (FPCR envelope on DLL, omitted on svc #0)
         156 -> emit_word(out, 3573751935u32),             // OP_ASM_HALT: WFI (0xD503207F)
+        177 -> emit_byte_obs_a64(ir, plan, pc, inst, out),// OP_BYTE_OBS
         _  -> true
     }
     machine emit_borrow_address(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
@@ -2065,6 +2066,220 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             50 -> (emit_word(out, (205529088u32 | (REG_X10 << 5)))
                 && emit_word(out, (201326592u32 | (REG_X9 << 5)))),
             _ -> false
+        }
+    }
+    // OP_BYTE_OBS (177): evaluate no_nul(1), valid_utf8(2), ascii_only(4), non_empty(8) on slice ValId arg0.
+    // Scratch registers only: x9 (base), x10 (len), x11 (cur), x12 (byte/tmp), x16 (result).
+    machine emit_byte_obs_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let ok_hdr: bool = a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X9, out)
+            && emit_word(out, enc_ldr_uimm(REG_X10, REG_X9, 8)) // x10 = len
+            && emit_word(out, enc_ldr_uimm(REG_X9, REG_X9, 0)); // x9 = base
+        transition ok_hdr {
+            true -> match inst.imm {
+                8 -> emit_non_empty_a64(plan, pc, inst.dst, out),
+                1 -> emit_simple_a64(plan, pc, inst.dst, false, out),
+                4 -> emit_simple_a64(plan, pc, inst.dst, true, out),
+                2 -> emit_utf8_a64(plan, pc, inst.dst, out),
+                _ -> false
+            },
+            _ -> false
+        }
+        machine emit_ldrb_idx(out: @mutable |emit|::OutputBuffer, rt: u32, rn: u32, rm: u32) -> bool terminates? {
+            emit_word(out, 945842176u32 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31)) // ldrb wt, [xn, xm]
+        }
+        machine emit_bcond_ph(out: @mutable |emit|::OutputBuffer, cond: u32) -> u64 terminates? {
+            let p: u64 = out.len;
+            let ok: bool = emit_word(out, enc_b_cond(cond, 0));
+            match ok && p <= 65532 { true -> p, _ -> 0 }
+        }
+        machine emit_cbz_ph(out: @mutable |emit|::OutputBuffer, rt: u32) -> u64 terminates? {
+            let p: u64 = out.len;
+            let ok: bool = emit_word(out, enc_cbz(rt, 0));
+            match ok && p <= 65532 { true -> p, _ -> 0 }
+        }
+        machine emit_b_ph(out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
+            let p: u64 = out.len;
+            let ok: bool = emit_word(out, enc_b(0));
+            match ok && p <= 65532 { true -> p, _ -> 0 }
+        }
+        machine patch_a64_19(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool terminates? {
+            transition p > 0 && p <= 65532 && (p & 3) == 0 && (tgt & 3) == 0 {
+                true -> do_p19(out, p, tgt),
+                _ -> false
+            }
+            machine do_p19(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+            requires p <= 65532 terminates? {
+                let old_w: u32 = (out.bytes[p] as u32)
+                    | ((out.bytes[p + 1] as u32) << 8)
+                    | ((out.bytes[p + 2] as u32) << 16)
+                    | ((out.bytes[p + 3] as u32) << 24);
+                let tw: u64 in |numeric_policy|::Wrapping = tgt as + |numeric_policy|::Wrapping;
+                let pw: u64 in |numeric_policy|::Wrapping = p as + |numeric_policy|::Wrapping;
+                let diff_w: u64 in |numeric_policy|::Wrapping = tw - pw;
+                let simm19: u32 = (((diff_w as - |numeric_policy|::Wrapping) >> 2) & 524287) as u32;
+                let new_w: u32 = (old_w & 4278190111) | (simm19 << 5);
+                out.bytes[p]     = (new_w & 255) as u8;
+                out.bytes[p + 1] = ((new_w >> 8) & 255) as u8;
+                out.bytes[p + 2] = ((new_w >> 16) & 255) as u8;
+                out.bytes[p + 3] = ((new_w >> 24) & 255) as u8;
+                true
+            }
+        }
+        machine patch_a64_26(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool terminates? {
+            transition p > 0 && p <= 65532 && (p & 3) == 0 && (tgt & 3) == 0 {
+                true -> do_p26(out, p, tgt),
+                _ -> false
+            }
+            machine do_p26(out: @mutable |emit|::OutputBuffer, p: u64, tgt: u64) -> bool
+            requires p <= 65532 terminates? {
+                let old_w: u32 = (out.bytes[p] as u32)
+                    | ((out.bytes[p + 1] as u32) << 8)
+                    | ((out.bytes[p + 2] as u32) << 16)
+                    | ((out.bytes[p + 3] as u32) << 24);
+                let tw: u64 in |numeric_policy|::Wrapping = tgt as + |numeric_policy|::Wrapping;
+                let pw: u64 in |numeric_policy|::Wrapping = p as + |numeric_policy|::Wrapping;
+                let diff_w: u64 in |numeric_policy|::Wrapping = tw - pw;
+                let simm26: u32 = (((diff_w as - |numeric_policy|::Wrapping) >> 2) & 67108863) as u32;
+                let new_w: u32 = (old_w & 4227858432) | simm26;
+                out.bytes[p]     = (new_w & 255) as u8;
+                out.bytes[p + 1] = ((new_w >> 8) & 255) as u8;
+                out.bytes[p + 2] = ((new_w >> 16) & 255) as u8;
+                out.bytes[p + 3] = ((new_w >> 24) & 255) as u8;
+                true
+            }
+        }
+        machine emit_non_empty_a64(plan: @|ra|::RegAllocPlan, pc: u64, dst: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            emit_word(out, enc_cmp_imm(REG_X10, 0))
+                && emit_word(out, enc_cset(REG_X16, COND_NE))
+                && a64_store_gpr_val(plan, pc, REG_X16, dst, out)
+        }
+        machine emit_simple_a64(plan: @|ra|::RegAllocPlan, pc: u64, dst: u64, is_ascii: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let ok0: bool = emit_mov_imm64(out, REG_X11, 0) && emit_mov_imm64(out, REG_X16, 1);
+            let p_done0: u64 = emit_cbz_ph(out, REG_X10);
+            let loop_pos: u64 = out.len;
+            let ok1: bool = ok0 && p_done0 > 0 && emit_ldrb_idx(out, REG_X12, REG_X9, REG_X11)
+                && match is_ascii { true -> emit_word(out, enc_cmp_imm(REG_X12, 128)), _ -> true };
+            let p_fail: u64 = match is_ascii {
+                true -> emit_bcond_ph(out, 2), // b.hs fail (>= 128)
+                _ -> emit_cbz_ph(out, REG_X12) // cbz x12, fail (== 0)
+            };
+            let ok2: bool = ok1 && p_fail > 0
+                && emit_word(out, enc_add_imm(REG_X11, REG_X11, 1))
+                && emit_word(out, enc_cmp(REG_X11, REG_X10));
+            let p_loop: u64 = emit_bcond_ph(out, COND_LO);
+            let p_done1: u64 = emit_b_ph(out);
+            let fail_pos: u64 = out.len;
+            let ok3: bool = ok2 && p_loop > 0 && p_done1 > 0 && emit_mov_imm64(out, REG_X16, 0);
+            let done_pos: u64 = out.len;
+            ok3 && patch_a64_19(out, p_done0, done_pos)
+                && patch_a64_19(out, p_fail, fail_pos)
+                && patch_a64_19(out, p_loop, loop_pos)
+                && patch_a64_26(out, p_done1, done_pos)
+                && a64_store_gpr_val(plan, pc, REG_X16, dst, out)
+        }
+        machine emit_utf8_a64(plan: @|ra|::RegAllocPlan, pc: u64, dst: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            mutable fails: [u64; 64];
+            mutable fc: u64 = 0;
+            let ok0: bool = emit_mov_imm64(out, REG_X11, 0) && emit_mov_imm64(out, REG_X16, 1);
+            let loop_pos: u64 = out.len;
+            let ok1: bool = ok0 && emit_word(out, enc_cmp(REG_X11, REG_X10));
+            let p_done: u64 = emit_bcond_ph(out, 2); // b.hs done
+            let ok2: bool = ok1 && p_done > 0 && emit_ldrb_idx(out, REG_X12, REG_X9, REG_X11)
+                && emit_word(out, enc_cmp_imm(REG_X12, 128));
+            let p_adv1: u64 = emit_bcond_ph(out, COND_LO);
+            let ok3: bool = ok2 && p_adv1 > 0
+                && emit_word(out, enc_cmp_imm(REG_X12, 194)) && push_fail_a64(out, COND_LO, @mutable fails, @mutable fc)
+                && emit_word(out, enc_cmp_imm(REG_X12, 224));
+            let p_c1: u64 = emit_bcond_ph(out, COND_LO);
+            let ok4: bool = ok3 && p_c1 > 0 && emit_word(out, enc_cmp_imm(REG_X12, 240));
+            let p_l3: u64 = emit_bcond_ph(out, 2); // b.hs lead3
+            let ok5: bool = ok4 && p_l3 > 0 && emit_word(out, enc_cmp_imm(REG_X12, 224));
+            let p_e0: u64 = emit_bcond_ph(out, COND_EQ);
+            let ok6: bool = ok5 && p_e0 > 0 && emit_word(out, enc_cmp_imm(REG_X12, 237));
+            let p_ed: u64 = emit_bcond_ph(out, COND_EQ);
+            let p_c2: u64 = emit_b_ph(out);
+            let l3_pos: u64 = out.len;
+            let ok7: bool = ok6 && p_ed > 0 && p_c2 > 0
+                && emit_word(out, enc_cmp_imm(REG_X12, 245)) && push_fail_a64(out, 2, @mutable fails, @mutable fc)
+                && emit_word(out, enc_cmp_imm(REG_X12, 240));
+            let p_f0: u64 = emit_bcond_ph(out, COND_EQ);
+            let ok8: bool = ok7 && p_f0 > 0 && emit_word(out, enc_cmp_imm(REG_X12, 244));
+            let p_f4: u64 = emit_bcond_ph(out, COND_EQ);
+            let ok9: bool = ok8 && p_f4 > 0 && emit_seq_a64(out, 3, 128, 191, loop_pos, @mutable fails, @mutable fc);
+            let f0_pos: u64 = out.len;
+            let ok10: bool = ok9 && emit_seq_a64(out, 3, 144, 191, loop_pos, @mutable fails, @mutable fc);
+            let f4_pos: u64 = out.len;
+            let ok11: bool = ok10 && emit_seq_a64(out, 3, 128, 143, loop_pos, @mutable fails, @mutable fc);
+            let c2_pos: u64 = out.len;
+            let ok12: bool = ok11 && emit_seq_a64(out, 2, 128, 191, loop_pos, @mutable fails, @mutable fc);
+            let e0_pos: u64 = out.len;
+            let ok13: bool = ok12 && emit_seq_a64(out, 2, 160, 191, loop_pos, @mutable fails, @mutable fc);
+            let ed_pos: u64 = out.len;
+            let ok14: bool = ok13 && emit_seq_a64(out, 2, 128, 159, loop_pos, @mutable fails, @mutable fc);
+            let c1_pos: u64 = out.len;
+            let ok15: bool = ok14 && emit_seq_a64(out, 1, 128, 191, loop_pos, @mutable fails, @mutable fc);
+            let adv1_pos: u64 = out.len;
+            let ok16: bool = ok15 && emit_word(out, enc_add_imm(REG_X11, REG_X11, 1));
+            let p_back: u64 = emit_b_ph(out);
+            let fail_pos: u64 = out.len;
+            let ok17: bool = ok16 && p_back > 0 && emit_mov_imm64(out, REG_X16, 0);
+            let done_pos: u64 = out.len;
+            ok17
+                && patch_a64_19(out, p_done, done_pos)
+                && patch_a64_19(out, p_adv1, adv1_pos)
+                && patch_a64_19(out, p_c1, c1_pos)
+                && patch_a64_19(out, p_l3, l3_pos)
+                && patch_a64_19(out, p_e0, e0_pos)
+                && patch_a64_19(out, p_ed, ed_pos)
+                && patch_a64_26(out, p_c2, c2_pos)
+                && patch_a64_19(out, p_f0, f0_pos)
+                && patch_a64_19(out, p_f4, f4_pos)
+                && patch_a64_26(out, p_back, loop_pos)
+                && patch_fails_a64(out, @fails, fc, fail_pos, 0)
+                && a64_store_gpr_val(plan, pc, REG_X16, dst, out)
+        }
+        machine push_fail_a64(out: @mutable |emit|::OutputBuffer, cond: u32, fails: @mutable [u64; 64], fc: @mutable u64) -> bool terminates? {
+            let p: u64 = emit_bcond_ph(out, cond);
+            let cur: u64 = $fc;
+            transition p > 0 && cur < 64 {
+                true -> {
+                    fails[cur] = p;
+                    $fc = cur + 1;
+                    true
+                },
+                _ -> false
+            }
+        }
+        machine chk_cont_a64(out: @mutable |emit|::OutputBuffer, off: u32, lo: u32, hi: u32, fails: @mutable [u64; 64], fc: @mutable u64) -> bool terminates? {
+            emit_word(out, enc_add_imm(REG_X12, REG_X11, off))
+                && emit_ldrb_idx(out, REG_X12, REG_X9, REG_X12)
+                && emit_word(out, enc_cmp_imm(REG_X12, lo)) && push_fail_a64(out, COND_LO, fails, fc)
+                && emit_word(out, enc_cmp_imm(REG_X12, hi)) && push_fail_a64(out, 8, fails, fc) // COND_HI = 8
+        }
+        machine emit_seq_a64(out: @mutable |emit|::OutputBuffer, conts: u32, lo1: u32, hi1: u32, loop_pos: u64, fails: @mutable [u64; 64], fc: @mutable u64) -> bool
+        requires conts >= 1, conts <= 3 terminates? {
+            let ok0: bool = emit_word(out, enc_add_imm(REG_X12, REG_X11, conts))
+                && emit_word(out, enc_cmp(REG_X12, REG_X10))
+                && push_fail_a64(out, 2, fails, fc) // b.hs fail
+                && chk_cont_a64(out, 1, lo1, hi1, fails, fc)
+                && match conts >= 2 { true -> chk_cont_a64(out, 2, 128, 191, fails, fc), _ -> true }
+                && match conts >= 3 { true -> chk_cont_a64(out, 3, 128, 191, fails, fc), _ -> true }
+                && emit_word(out, enc_add_imm(REG_X11, REG_X11, conts + 1));
+            let p_j: u64 = emit_b_ph(out);
+            ok0 && patch_a64_26(out, p_j, loop_pos)
+        }
+        machine patch_fails_a64(out: @mutable |emit|::OutputBuffer, fails: @[u64; 64], fc: u64, fail_pos: u64, i: u64) -> bool terminates? {
+            transition i < fc && i < 64 {
+                true -> step_pf_a64(out, fails, fc, fail_pos, i),
+                _ -> true
+            }
+        }
+        machine step_pf_a64(out: @mutable |emit|::OutputBuffer, fails: @[u64; 64], fc: u64, fail_pos: u64, i: u64) -> bool
+        requires i < 64 terminates? {
+            transition patch_a64_19(out, fails[i], fail_pos) {
+                true -> patch_fails_a64(out, fails, fc, fail_pos, i + 1),
+                _ -> false
+            }
         }
     }
 }

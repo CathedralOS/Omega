@@ -4729,6 +4729,10 @@ public machine materialize_stream_stubs_for_file(
             aidx: u64
         ) requires aidx < 64 terminates? {
             let ae: |arena|::StreamAliasEntry = sidx.cur_aliases[aidx];
+            match ae.target_pkg_id == |arena|::PKG_OMEGA && ae.target_file_hash == |arena|::byte_observation_file_hash() {
+                true -> { prog.byte_obs_saved_alias_hash = ae.alias_hash; },
+                _ -> {}
+            };
             let nh: u64 = |arena|::fnv1a_span(src, ns, nl);
             let slot: u64 = |arena|::stream_decl_lookup(sidx, ae.target_pkg_id, ae.target_file_hash, nh, 0, ae.target_pkg_id != cur_pkg);
             match slot > 0 && slot < 8192 {

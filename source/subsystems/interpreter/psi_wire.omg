@@ -169,6 +169,8 @@ public const P_OP_DEREF_WRITE: u8       = 167;
 public const P_OP_DEREF_FIELD_READ: u8  = 168;
 public const P_OP_DEREF_FIELD_WRITE: u8 = 169;
 public const P_OP_MAKE_RECORD: u8       = 170;
+public const P_OP_MAKE_SUBSLICE: u8     = 171;
+public const P_OP_BYTE_SEQ_PRED: u8     = 104;
 
 // Disjoint high-bit interpreter address namespaces (counts_and_addresses.md):
 public const PSI_ADDR_CODE_NS: u64    = 4611686018427387904u64;  // 0x4000_0000_0000_0000
@@ -320,6 +322,7 @@ public machine is_valid_psi_op_tag(tag: u8) -> bool terminates? {
         66  -> true,  // GetTag
         69  -> true,  // EstablishReference
         115 -> true,  // SliceLen
+        104 -> true,  // ByteSequencePredicate
         44  -> true,  // FloatConstant (M15)
         45  -> true,  // FloatFma (M15)
         65  -> true,  // FloatCmp (M15)
@@ -374,6 +377,7 @@ public machine is_valid_psi_op_tag(tag: u8) -> bool terminates? {
         168 -> true,  // DerefFieldRead
         169 -> true,  // DerefFieldWrite
         170 -> true,  // MakeRecord
+        171 -> true,  // MakeSubslice
         // Explicitly rejects retired tags 51, 55, 57, 61, 67, 71..74, 76, 80, 82, 87 and all unknown tags:
         _   -> false
     }
@@ -714,6 +718,7 @@ machine map_fir_op_to_psi(op: u8, dst: u64) -> u8 terminates? {
         40 -> P_OP_BIT_NOT,      // OP_BIT_NOT
         41 -> P_OP_BIT_XOR,      // OP_BIT_XOR
         42 -> P_OP_SLICE_WRITE,  // OP_SLICE_WRITE
+        43 -> P_OP_MAKE_SUBSLICE,// OP_MAKE_SUBSLICE
         44 -> P_OP_MAKE_CASE,    // OP_MAKE_CASE
         45 -> P_OP_GET_TAG,      // OP_GET_TAG
         46 -> P_OP_CASE_PAYLOAD, // OP_CASE_PAYLOAD
@@ -765,6 +770,7 @@ machine map_fir_op_to_psi(op: u8, dst: u64) -> u8 terminates? {
         146 -> P_OP_GDT,            // OP_HW_INSTALL (M18)
         150 -> P_OP_FOREIGN_CALL,   // OP_FOREIGN_CALL (M18)
         156 -> P_OP_ASM_HALT,       // OP_ASM_HALT (M18 -> PSI_OUTCOME_HALTED = 5)
+        177 -> P_OP_BYTE_SEQ_PRED,  // OP_BYTE_OBS
         _  -> 0
     }
 }
@@ -960,11 +966,24 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
     requires bslot < PSI_MAX_BLKS, m.op_count < 2047 terminates? {
         let oslot: u64 = m.op_count + 1;
         let a0_ty: u16 = match inst.arg0 > 0 && inst.arg0 < 512 { true -> ir.vals[inst.arg0].type_id, _ -> 0 };
+        let sub_kind: u64 = match inst.op == 43 && inst.arg0 > 0 && inst.arg0 < |fir|::MAX_PLACES {
+            true -> match {
+                ir.places[inst.arg0].type_id == |fir|::TY_SLICE -> 1,
+                |fir|::is_borrow_type(ir.places[inst.arg0].type_id) -> 2,
+                _ -> 0
+            },
+            _ -> 0
+        };
+        let sub_stride: u64 = match inst.op == 43 && inst.arg0 > 0 && inst.arg0 < |fir|::MAX_PLACES {
+            true -> |fir|::scalar_byte_size(ir.places[inst.arg0].elem_type),
+            _ -> 1
+        };
         let eff_imm: u64 = match inst.op {
             2  -> match inst.type_id >= 100 && inst.type_id < |fir|::TY_QUAL_BASE { true -> 64, _ -> inst.imm },
             51 -> match inst.type_id >= 100 && inst.type_id < |fir|::TY_QUAL_BASE { true -> 64, _ -> inst.imm },
             7  -> match |fir|::is_signed_type(a0_ty) { true -> ((|fir|::int_bit_width(a0_ty) & 127) << 1) | 1, _ -> 0 },
             8  -> match |fir|::is_signed_type(a0_ty) { true -> ((|fir|::int_bit_width(a0_ty) & 127) << 1) | 1, _ -> 0 },
+            43 -> (inst.imm & 4294967295u64) | (sub_kind << 32) | ((sub_stride & 65535u64) << 34),
             71 -> (1u64 << 8) | inst.imm,
             72 -> (2u64 << 8) | inst.imm,
             73 -> (4u64 << 8) | inst.imm,
@@ -977,6 +996,7 @@ public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|
             96 -> ((a0_ty as u64) << 16) | (inst.imm & 255),
             97 -> ((a0_ty as u64) << 16) | 256u64 | (inst.imm & 255),
             104 -> ((a0_ty as u64) << 16) | (inst.imm & 65535),
+            177 -> match inst.imm { 1 -> 2, 2 -> 1, 4 -> 4, 8 -> 8, _ -> 0 },
             _ -> inst.imm
         };
         let eff_a1: u64 = match inst.op == 46 && inst.arg0 > 0 && inst.arg0 < |fir|::MAX_PLACES {
@@ -1488,9 +1508,10 @@ machine decode_op_row(buf: @mutable PsiBuffer, m: @mutable PsiModule) -> bool te
         let imm: ReadU64 = r_u64(buf);
         let susp: ReadU8 = r_u8(buf);
         let bad_act_tag: bool = tag == P_OP_OWNED_ACT && (((imm.val >> 8) & 255) == 1 || ((imm.val >> 8) & 255) > 5);
+        let bad_bobs: bool = tag == P_OP_BYTE_SEQ_PRED && imm.val != 1 && imm.val != 2 && imm.val != 4 && imm.val != 8;
         transition {
             !(a0.ok && a1.ok && imm.ok && susp.ok) -> false,
-            bad_act_tag -> fail_tag(buf),
+            bad_act_tag || bad_bobs -> fail_tag(buf),
             _ -> store_op(buf, m, dst, rty, tag, a0.val, a1.val, imm.val, 2, susp.val)
         }
     }
@@ -2754,6 +2775,8 @@ requires f < PSI_MAX_FRAMES, oidx < 2048 terminates? {
         168 -> do_deref_field_read(st, f, dst, rty, pv, imm),
         169 -> do_deref_field_write(st, f, dst, rty, a0, v0, imm, a1 >> 32),
         170 -> do_make_record(m, st, f, dst, a0, a1),
+        171 -> do_make_subslice(st, f, dst, a0, a1, imm),
+        104 -> do_byte_seq_pred(st, f, dst, v0, imm),
         99 -> do_fpol(st, f, dst, rty, v0, v1, imm),
         101 -> do_fcvt_or_class(st, f, dst, rty, v0, imm),
         142 -> do_simd_bin(st, f, dst, rty, a0, a1, v0, v1, imm),
@@ -2934,6 +2957,154 @@ requires f < PSI_MAX_FRAMES, oidx < 2048 terminates? {
         mem_write_le(st, hdr_addr, 8, arr_addr);
         mem_write_le(st, add_addr(hdr_addr, 8), 8, len);
         do_set(st, f, dst, hdr_addr)
+    }
+    machine do_make_subslice(st: @mutable PsiExecState, f: u64, dst: u64, arr_p: u64, hdr_p: u64, imm: u64) -> bool
+    requires f < PSI_MAX_FRAMES terminates? {
+        let lo: u64 = get_val(st, f, (imm >> 16) & 65535);
+        let hi: u64 = get_val(st, f, imm & 65535);
+        let src_kind: u64 = (imm >> 32) & 3;
+        let raw_stride: u64 = (imm >> 34) & 65535;
+        let stride: u64 = match raw_stride > 0 { true -> raw_stride, _ -> 1 };
+        let base: u64 = match src_kind {
+            1 -> mem_read_le(st, get_place(st, f, arr_p), 8),
+            2 -> get_place(st, f, arr_p),
+            _ -> place_addr(st, f, arr_p)
+        };
+        transition lo <= hi && lo <= 4096 && stride <= 64 {
+            true -> {
+                let hdr_addr: u64 = place_addr(st, f, hdr_p);
+                mem_write_le(st, hdr_addr, 8, add_addr(base, lo * stride));
+                mem_write_le(st, add_addr(hdr_addr, 8), 8, hi - lo);
+                do_set(st, f, dst, hdr_addr)
+            },
+            _ -> false
+        }
+    }
+    machine do_byte_seq_pred(st: @mutable PsiExecState, f: u64, dst: u64, hdr_addr: u64, pred: u64) -> bool
+    requires f < PSI_MAX_FRAMES terminates? {
+        transition hdr_addr <= PSI_MAX_MEM && 16 <= PSI_MAX_MEM - hdr_addr {
+            true -> read_hdr(st, f, dst, hdr_addr, pred),
+            _ -> false
+        }
+        machine read_hdr(st: @mutable PsiExecState, f: u64, dst: u64, hdr_addr: u64, pred: u64) -> bool
+        requires f < PSI_MAX_FRAMES, hdr_addr <= PSI_MAX_MEM, 16 <= PSI_MAX_MEM - hdr_addr terminates? {
+            let data_ptr: u64 = mem_read_le(st, hdr_addr, 8);
+            let len: u64 = mem_read_le(st, add_addr(hdr_addr, 8), 8);
+            transition data_ptr <= PSI_MAX_MEM && len <= PSI_MAX_MEM - data_ptr {
+                true -> eval_pred(st, f, dst, data_ptr, len, pred),
+                _ -> false
+            }
+        }
+        machine eval_pred(st: @mutable PsiExecState, f: u64, dst: u64, base: u64, len: u64, pred: u64) -> bool
+        requires f < PSI_MAX_FRAMES, base <= PSI_MAX_MEM, len <= PSI_MAX_MEM - base terminates? {
+            transition pred {
+                1 -> { let ok: bool = scan_utf8(st, base, len, 0); do_set(st, f, dst, match ok { true -> 1, _ -> 0 }) },
+                2 -> { let ok: bool = scan_no_nul(st, base, len, 0); do_set(st, f, dst, match ok { true -> 1, _ -> 0 }) },
+                4 -> { let ok: bool = scan_ascii(st, base, len, 0); do_set(st, f, dst, match ok { true -> 1, _ -> 0 }) },
+                8 -> do_set(st, f, dst, match len > 0 { true -> 1, _ -> 0 }),
+                _ -> false
+            }
+        }
+        machine scan_no_nul(st: @PsiExecState, base: u64, len: u64, i: u64) -> bool
+        requires base <= PSI_MAX_MEM, len <= PSI_MAX_MEM - base terminates? {
+            transition i < len {
+                true -> step_nn(st, base, len, i),
+                _ -> true
+            }
+        }
+        machine step_nn(st: @PsiExecState, base: u64, len: u64, i: u64) -> bool
+        requires base <= PSI_MAX_MEM, len <= PSI_MAX_MEM - base, i < len terminates? {
+            transition mem_read_le(st, base + i, 1) == 0 {
+                true -> false,
+                _ -> scan_no_nul(st, base, len, i + 1)
+            }
+        }
+        machine scan_ascii(st: @PsiExecState, base: u64, len: u64, i: u64) -> bool
+        requires base <= PSI_MAX_MEM, len <= PSI_MAX_MEM - base terminates? {
+            transition i < len {
+                true -> step_asc(st, base, len, i),
+                _ -> true
+            }
+        }
+        machine step_asc(st: @PsiExecState, base: u64, len: u64, i: u64) -> bool
+        requires base <= PSI_MAX_MEM, len <= PSI_MAX_MEM - base, i < len terminates? {
+            transition mem_read_le(st, base + i, 1) >= 128 {
+                true -> false,
+                _ -> scan_ascii(st, base, len, i + 1)
+            }
+        }
+        machine scan_utf8(st: @PsiExecState, base: u64, len: u64, i: u64) -> bool
+        requires base <= PSI_MAX_MEM, len <= PSI_MAX_MEM - base terminates? {
+            transition i < len && i <= PSI_MAX_MEM {
+                true -> step_u8(st, base, len, i),
+                _ -> true
+            }
+        }
+        machine step_u8(st: @PsiExecState, base: u64, len: u64, i: u64) -> bool
+        requires base <= PSI_MAX_MEM, len <= PSI_MAX_MEM - base, i < len, i <= PSI_MAX_MEM terminates? {
+            let b0: u64 = mem_read_le(st, base + i, 1);
+            let rem: u64 = len - i;
+            transition {
+                b0 < 128 -> scan_utf8(st, base, len, i + 1),
+                b0 < 194 -> false,
+                b0 < 224 -> check_2(st, base, len, i, rem),
+                b0 < 240 -> check_3(st, base, len, i, rem, b0),
+                b0 <= 244 -> check_4(st, base, len, i, rem, b0),
+                _ -> false
+            }
+        }
+        machine check_2(st: @PsiExecState, base: u64, len: u64, i: u64, rem: u64) -> bool
+        requires base <= PSI_MAX_MEM, len <= PSI_MAX_MEM - base, i < len, i <= PSI_MAX_MEM, rem == len - i terminates? {
+            transition rem >= 2 {
+                true -> step_2(st, base, len, i),
+                _ -> false
+            }
+        }
+        machine step_2(st: @PsiExecState, base: u64, len: u64, i: u64) -> bool
+        requires base <= PSI_MAX_MEM, len <= PSI_MAX_MEM - base, i <= PSI_MAX_MEM terminates? {
+            let b1: u64 = mem_read_le(st, base + i + 1, 1);
+            transition b1 >= 128 && b1 <= 191 {
+                true -> scan_utf8(st, base, len, i + 2),
+                _ -> false
+            }
+        }
+        machine check_3(st: @PsiExecState, base: u64, len: u64, i: u64, rem: u64, b0: u64) -> bool
+        requires base <= PSI_MAX_MEM, len <= PSI_MAX_MEM - base, i < len, i <= PSI_MAX_MEM, rem == len - i terminates? {
+            transition rem >= 3 {
+                true -> step_3(st, base, len, i, b0),
+                _ -> false
+            }
+        }
+        machine step_3(st: @PsiExecState, base: u64, len: u64, i: u64, b0: u64) -> bool
+        requires base <= PSI_MAX_MEM, len <= PSI_MAX_MEM - base, i <= PSI_MAX_MEM terminates? {
+            let b1: u64 = mem_read_le(st, base + i + 1, 1);
+            let b2: u64 = mem_read_le(st, base + i + 2, 1);
+            let lo1: u64 = match b0 == 224 { true -> 160, _ -> 128 };
+            let hi1: u64 = match b0 == 237 { true -> 159, _ -> 191 };
+            transition b1 >= lo1 && b1 <= hi1 && b2 >= 128 && b2 <= 191 {
+                true -> scan_utf8(st, base, len, i + 3),
+                _ -> false
+            }
+        }
+        machine check_4(st: @PsiExecState, base: u64, len: u64, i: u64, rem: u64, b0: u64) -> bool
+        requires base <= PSI_MAX_MEM, len <= PSI_MAX_MEM - base, i < len, i <= PSI_MAX_MEM, rem == len - i terminates? {
+            transition rem >= 4 {
+                true -> step_4(st, base, len, i, b0),
+                _ -> false
+            }
+        }
+        machine step_4(st: @PsiExecState, base: u64, len: u64, i: u64, b0: u64) -> bool
+        requires base <= PSI_MAX_MEM, len <= PSI_MAX_MEM - base, i <= PSI_MAX_MEM terminates? {
+            let b1: u64 = mem_read_le(st, base + i + 1, 1);
+            let b2: u64 = mem_read_le(st, base + i + 2, 1);
+            let b3: u64 = mem_read_le(st, base + i + 3, 1);
+            let lo1: u64 = match b0 == 240 { true -> 144, _ -> 128 };
+            let hi1: u64 = match b0 == 244 { true -> 143, _ -> 191 };
+            transition b1 >= lo1 && b1 <= hi1 && b2 >= 128 && b2 <= 191 && b3 >= 128 && b3 <= 191 {
+                true -> scan_utf8(st, base, len, i + 4),
+                _ -> false
+            }
+        }
     }
     machine do_slice_len(st: @mutable PsiExecState, f: u64, dst: u64, slice_p: u64, imm: u64) -> bool
     requires f < PSI_MAX_FRAMES terminates? {

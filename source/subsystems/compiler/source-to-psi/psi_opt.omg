@@ -217,7 +217,8 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], start
             || op == |fir|::OP_INDEX_WRITE || op == |fir|::OP_SLICE_WRITE || op == |fir|::OP_DEREF_FIELD_WRITE
             || op == |fir|::OP_DEREF_WRITE || op == |fir|::OP_IO_CALL || op == |fir|::OP_PROCESS_EXIT
             || op == |fir|::OP_ADMIT_DOMAIN || op == |fir|::OP_STRIP_DOMAIN || op == |fir|::OP_DOMAIN_ASSERT
-            || op == |fir|::OP_ASSUME || op == |fir|::OP_ASSERT_REQ || op == |fir|::OP_ASSERT_ENS;
+            || op == |fir|::OP_ASSUME || op == |fir|::OP_ASSERT_REQ || op == |fir|::OP_ASSERT_ENS
+            || op == |fir|::OP_BYTE_OBS;
         let a1_is_val: bool = op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP
             || op == |fir|::OP_CMP_LT || op == |fir|::OP_CMP_LE || op == |fir|::OP_CMP_EQ
             || op == |fir|::OP_CMP_NEQ || op == |fir|::OP_MUL_TRAP || op == |fir|::OP_DIV_TRAP
