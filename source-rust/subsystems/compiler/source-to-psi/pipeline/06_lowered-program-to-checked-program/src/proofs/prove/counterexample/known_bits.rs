@@ -4,7 +4,7 @@
 //!
 //! Only fixed-width integers up to 128 bits are tracked. If premises themselves
 //! imply conflicting known bits on any value, the path is contradictory and
-//! refutation declines (`false`) so unreachable branches are never misclassified.
+//! refutation declines so unreachable branches are never misclassified.
 
 use super::*;
 use crate::known;
@@ -18,6 +18,24 @@ struct KnownBits {
     value: u128,
     /// Carrier bit width (`1..=128`).
     width: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BitConflict {
+    index: u32,
+    left: bool,
+}
+
+impl std::fmt::Display for BitConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "bit {} differs across the required equality (left {}, right {})",
+            self.index,
+            u8::from(self.left),
+            u8::from(!self.left)
+        )
+    }
 }
 
 fn all_bits(width: u32) -> u128 {
@@ -62,9 +80,16 @@ impl KnownBits {
         self.mask & self.value
     }
 
-    fn conflicts_with(self, other: Self) -> bool {
-        let overlap = self.mask & other.mask;
-        (self.value & overlap) != (other.value & overlap)
+    fn conflict(self, other: Self) -> Option<BitConflict> {
+        let differing = self.mask & other.mask & (self.value ^ other.value);
+        if differing == 0 || self.width != other.width {
+            return None;
+        }
+        let index = differing.trailing_zeros();
+        Some(BitConflict {
+            index,
+            left: self.value & (1u128 << index) != 0,
+        })
     }
 
     fn merge(&mut self, incoming: Self) -> Result<bool, ()> {
@@ -230,6 +255,11 @@ impl<'a> KnownBitTable<'a> {
     }
 
     fn full_constant(&self, id: ValueId) -> Option<ScalarTerm> {
+        self.literal(id, None)
+    }
+
+    // Filling unknown bits proposes a candidate only for replaying a match arm.
+    fn literal(&self, id: ValueId, fill: Option<bool>) -> Option<ScalarTerm> {
         match self.types.scalar_type(id)? {
             ScalarType::Boolean => self
                 .bools
@@ -239,14 +269,18 @@ impl<'a> KnownBitTable<'a> {
             ScalarType::Integer(integer) => {
                 let bits = self.get_value(id)?;
                 let all = all_bits(bits.width);
-                if bits.mask & all != all {
-                    return None;
-                }
+                let raw = if bits.mask == all {
+                    bits.value
+                } else if fill? {
+                    bits.value | (all ^ bits.mask)
+                } else {
+                    bits.value
+                };
                 let value = match integer.sign() {
-                    IntegerSign::Unsigned => IntegerValue::Unsigned(bits.value & all),
+                    IntegerSign::Unsigned => IntegerValue::Unsigned(raw),
                     IntegerSign::Signed => {
                         let shift = 128 - bits.width;
-                        IntegerValue::Signed(((bits.value & all) << shift) as i128 >> shift)
+                        IntegerValue::Signed((raw << shift) as i128 >> shift)
                     }
                 };
                 ScalarTerm::integer(integer, value).ok()
@@ -422,7 +456,7 @@ fn constrain_term_bits(
     }
     if let Some((integer, value)) = term.integer_value() {
         if let Some(lit) = literal_bits(integer, value)
-            && lit.conflicts_with(target)
+            && lit.conflict(target).is_some()
         {
             return Err(());
         }
@@ -528,17 +562,15 @@ fn constrain_term_bits(
     }
 }
 
-fn refutes_goal(goal: &Proposition, table: &KnownBitTable<'_>) -> bool {
+fn conflicting_bit(goal: &Proposition, table: &KnownBitTable<'_>) -> Option<BitConflict> {
     match goal {
         Proposition::Equal(left, right) => {
-            let (Some(lb), Some(rb)) = (eval_term_bits(left, table), eval_term_bits(right, table))
-            else {
-                return false;
-            };
-            lb.width == rb.width && lb.conflicts_with(rb)
+            eval_term_bits(left, table)?.conflict(eval_term_bits(right, table)?)
         }
-        Proposition::Conjunction(parts) => parts.iter().any(|part| refutes_goal(part, table)),
-        _ => false,
+        Proposition::Conjunction(parts) => {
+            parts.iter().find_map(|part| conflicting_bit(part, table))
+        }
+        _ => None,
     }
 }
 
@@ -577,9 +609,8 @@ fn propagate_equalities(
 }
 
 impl Prover<'_> {
-    /// Whether bit-level facts established by the current premises and bitwise
-    /// axioms prove that `goal` requires a bit value opposite to a proved bit.
-    pub(crate) fn refutes_by_known_bits(&self, goal: &Proposition) -> bool {
+    /// Identify a bit that differs between the two sides of a required equality.
+    pub(crate) fn known_bit_conflict(&self, goal: &Proposition) -> Option<BitConflict> {
         let mut equalities = Vec::new();
         let mut disjunctions = Vec::new();
         let mut pending: Vec<&Proposition> = self.facts.iter().map(|f| f.proposition()).collect();
@@ -592,18 +623,16 @@ impl Prover<'_> {
             }
         }
         if equalities.is_empty() && disjunctions.is_empty() {
-            return false;
+            return None;
         }
         let mut table = KnownBitTable::new(
             self.definitions.like(None),
             self.definitions.like(None),
             self.values,
         );
-        if propagate_equalities(&equalities, &mut table).is_err() {
-            return false;
-        }
-        if refutes_goal(goal, &table) {
-            return true;
+        propagate_equalities(&equalities, &mut table).ok()?;
+        if let Some(conflict) = conflicting_bit(goal, &table) {
+            return Some(conflict);
         }
         // Check match-join disjunctions guarded by an otherwise unconstrained
         // Boolean scalar input: if one arm is reachable for that input and its
@@ -653,13 +682,38 @@ impl Prover<'_> {
                 }
                 let mut arm_table = table.clone();
                 if propagate_equalities(&arm_equalities, &mut arm_table).is_ok()
-                    && refutes_goal(goal, &arm_table)
+                    && let Some(conflict) = conflicting_bit(goal, &arm_table)
+                    && self.has_bitwise_arm_witness(arm, goal, &arm_table)
                 {
-                    return true;
+                    return Some(conflict);
                 }
             }
         }
-        false
+        None
+    }
+
+    fn has_bitwise_arm_witness(
+        &self,
+        arm: &Proposition,
+        goal: &Proposition,
+        table: &KnownBitTable<'_>,
+    ) -> bool {
+        // A range or another branch can rule out this arm even when all of
+        // its bit equalities agree. Replay the proposed bits against the
+        // original premises and axioms before attributing a failure to it.
+        [false, true].into_iter().any(|upper| {
+            let forced: Vec<_> = table
+                .values
+                .members()
+                .filter_map(|(id, _)| Some((id, table.literal(id, Some(upper))?)))
+                .collect();
+            self.observe_scalar_assignment(upper, &[], &forced, |assigned| {
+                (known_predicate_with_literals(arm, assigned) == Some(true)
+                    && known_predicate_with_literals(goal, assigned) == Some(false))
+                .then_some(())
+            })
+            .is_some()
+        })
     }
 }
 
@@ -729,28 +783,42 @@ mod tests {
         let prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
         assert!(
             prover
-                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(local), lit(2261)), lit(85),))
+                .known_bit_conflict(&Proposition::Equal(bit_and(v(local), lit(2261)), lit(85),))
+                .is_some()
         );
         assert!(
-            !prover
-                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(local), lit(2261)), lit(84),))
+            prover
+                .known_bit_conflict(&Proposition::Equal(bit_and(v(local), lit(2261)), lit(84),))
+                .is_none()
         );
-        assert!(!prover.refutes_by_known_bits(&Proposition::Equal(
-            bit_and(bit_xor(v(snapshot), lit(2)), lit(2261)),
-            lit(85),
-        )));
+        assert!(
+            prover
+                .known_bit_conflict(&Proposition::Equal(
+                    bit_and(bit_xor(v(snapshot), lit(2)), lit(2261)),
+                    lit(85),
+                ))
+                .is_none()
+        );
 
         // Direct compound expression `((snapshot ^ 64) & 64) == 64` under `(snapshot & 64) == 64`.
         let flag_assumptions = [Proposition::Equal(bit_and(v(snapshot), lit(64)), lit(64))];
         let flag_prover = Prover::new(&context, &flag_assumptions, &[], &values, &mut activity);
-        assert!(flag_prover.refutes_by_known_bits(&Proposition::Equal(
-            bit_and(bit_xor(v(snapshot), lit(64)), lit(64)),
-            lit(64),
-        )));
-        assert!(!flag_prover.refutes_by_known_bits(&Proposition::Equal(
-            bit_and(bit_xor(v(snapshot), lit(64)), lit(64)),
-            lit(0),
-        )));
+        assert!(
+            flag_prover
+                .known_bit_conflict(&Proposition::Equal(
+                    bit_and(bit_xor(v(snapshot), lit(64)), lit(64)),
+                    lit(64),
+                ))
+                .is_some()
+        );
+        assert!(
+            flag_prover
+                .known_bit_conflict(&Proposition::Equal(
+                    bit_and(bit_xor(v(snapshot), lit(64)), lit(64)),
+                    lit(0),
+                ))
+                .is_none()
+        );
 
         // Contradictory premises decline refutation so unreachable paths are never misclassified.
         let contradictory = [
@@ -759,8 +827,9 @@ mod tests {
         ];
         let contra_prover = Prover::new(&context, &contradictory, &[], &values, &mut activity);
         assert!(
-            !contra_prover
-                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(snapshot), lit(1)), lit(1),))
+            contra_prover
+                .known_bit_conflict(&Proposition::Equal(bit_and(v(snapshot), lit(1)), lit(1),))
+                .is_none()
         );
 
         // Constant-folded arithmetic feeding into `(env & !2261) | flags` fixes
@@ -804,11 +873,13 @@ mod tests {
         let env_prover = Prover::new(&env_context, &[], &flag_axioms, &values, &mut activity);
         assert!(
             env_prover
-                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(image), lit(2261)), lit(149)))
+                .known_bit_conflict(&Proposition::Equal(bit_and(v(image), lit(2261)), lit(149)))
+                .is_some()
         );
         assert!(
-            !env_prover
-                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(image), lit(2261)), lit(85)))
+            env_prover
+                .known_bit_conflict(&Proposition::Equal(bit_and(v(image), lit(2261)), lit(85)))
+                .is_none()
         );
 
         // Guarded match-join disjunction: when `branch` is an unconstrained
@@ -852,7 +923,20 @@ mod tests {
         );
         assert!(
             join_prover
-                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(joined), lit(64)), lit(64)))
+                .known_bit_conflict(&Proposition::Equal(bit_and(v(joined), lit(64)), lit(64)))
+                .is_some()
+        );
+        // joined < 64 excludes the arm that sets bit 6, even with a free guard.
+        let bounded_join = [
+            Proposition::Equal(bit_and(v(snapshot), lit(64)), lit(0)),
+            Proposition::LessThan(v(joined), lit(64)),
+            join_disj.clone(),
+        ];
+        let bounded = Prover::new(&join_context, &bounded_join, &[], &values, &mut activity);
+        assert!(
+            bounded
+                .known_bit_conflict(&Proposition::Equal(bit_and(v(joined), lit(64)), lit(0),))
+                .is_none()
         );
         let guarded_assumptions = [
             Proposition::Equal(bit_and(v(snapshot), lit(64)), lit(64)),
@@ -867,8 +951,9 @@ mod tests {
             &mut activity,
         );
         assert!(
-            !guarded_prover
-                .refutes_by_known_bits(&Proposition::Equal(bit_and(v(joined), lit(64)), lit(64)))
+            guarded_prover
+                .known_bit_conflict(&Proposition::Equal(bit_and(v(joined), lit(64)), lit(64)))
+                .is_none()
         );
     }
 }
