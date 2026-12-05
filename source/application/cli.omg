@@ -597,7 +597,7 @@ public machine cli_run_loaded_prog_psi(
         let next_main: u64 = match is_m && |driver|::decl_matches_entry(src, d, efid, ens, enl) { true -> did, _ -> main_id };
         let ok: bool = match is_m {
             true -> |driver|::check_body(src, prog, mt, did, ts, ir, cs)
-                && |psi|::append_checked_ir_to_psi(ir, cs, psi_mod),
+                && |psi|::append_checked_ir_to_psi(prog, ir, cs, psi_mod),
             _ -> true
         };
         transition ok {
@@ -701,7 +701,7 @@ public machine cli_emit_loaded_prog_psi_mask(
         psi_mod: @mutable |psi|::PsiModule
     ) -> bool
     requires did < 512 terminates? {
-        optimize_body_with_mask(src, prog, mt, did, ts, ir, cs, disable_opt_mask) && |psi|::append_checked_ir_to_psi(ir, cs, psi_mod)
+        optimize_body_with_mask(src, prog, mt, did, ts, ir, cs, disable_opt_mask) && |psi|::append_checked_ir_to_psi(prog, ir, cs, psi_mod)
     }
     machine finish_encode(
         prog: @|arena|::ProgramArena, main_id: u64,
@@ -755,7 +755,7 @@ public machine cli_inspect_loaded_machine_psi(
     ) -> bool
     requires did < 512 terminates? {
         let ok: bool = |driver|::check_body(src, prog, mt, did, ts, ir, cs)
-            && |psi|::append_checked_ir_to_psi(ir, cs, psi_mod);
+            && |psi|::append_checked_ir_to_psi(prog, ir, cs, psi_mod);
         match ok { true -> { psi_mod.entry_machine_id = did; }, _ -> {} };
         ok
     }
@@ -906,7 +906,7 @@ public machine cli_run_source_psi(
         let next_main: u64 = match is_m && |driver|::is_main_decl_name(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
         let ok: bool = match is_m {
             true -> |driver|::check_body(src, prog, mt, did, ts, ir, cs)
-                && |psi|::append_checked_ir_to_psi(ir, cs, psi_mod),
+                && |psi|::append_checked_ir_to_psi(prog, ir, cs, psi_mod),
             _ -> true
         };
         transition ok {
@@ -1936,7 +1936,7 @@ public machine cli_eval_build_source(
         let ok: bool = match is_m && !is_stub {
             true -> |lower|::lower_machine(src, prog, did, ts, ir)
                 && |chk|::check_machine(prog, ir, cs)
-                && |psi|::append_checked_ir_to_psi(ir, cs, psi_mod),
+                && |psi|::append_checked_ir_to_psi(prog, ir, cs, psi_mod),
             _ -> true
         };
         transition ok {

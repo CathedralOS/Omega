@@ -309,7 +309,7 @@ machine g5_dispatch_and_native(
     let ok_m1: bool = ok_s
         && |lower|::lower_machine_mono(@src[..], prog, mono, 1, @sub, 0, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
 
     // Build checked machine 2 (`caller`: OP_SELECT_MACHINE(1) + OP_CALL_INDIRECT -> returns 42)
     |fir|::reset_flat_ir(ir);
@@ -324,7 +324,7 @@ machine g5_dispatch_and_native(
     ir.ok = true;
     let ok_m2: bool = ok_m1 && b1 > 0 && |fir|::close_block(ir, i3, 0)
         && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
 
     // Positive: encode -> decode -> execute in Psi => returns 42
@@ -532,15 +532,15 @@ machine g10_addresses_align_layout(
     let ok_a1: bool = ok_s
         && |lower|::lower_machine_mono(@src_addr[..], prog, mono, 1, @sub, 0, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     let ok_a2: bool = ok_a1
         && |lower|::lower_machine_mono(@src_addr[..], prog, mono, 2, @sub, 0, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     let ok_a3: bool = ok_a2
         && |lower|::lower_machine_mono(@src_addr[..], prog, mono, 3, @sub, 0, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
     let res_s: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
     pm.entry_machine_id = 3;
@@ -555,7 +555,7 @@ machine g10_addresses_align_layout(
     let ok_cl_chk: bool = compile_and_check(@src_cl[..], ts, prog, mono, ir, cs, 2);
     let ok_cl_x64: bool = ok_cl_chk && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
     |psi|::reset_psi_module(@mutable pm);
-    let ok_cl_psi_app: bool = ok_cl_chk && |psi|::append_checked_ir_to_psi(ir, cs, @mutable pm);
+    let ok_cl_psi_app: bool = ok_cl_chk && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
     let res_cl: |psi|::PsiExecResult = |psi|::run_psi_module(@pm, 1000, @mutable st);
     let ok_cl_fault: bool = ok_cl_psi_app && res_cl.outcome == |psi|::PSI_OUTCOME_FAULTED;
