@@ -260,6 +260,7 @@ impl<'a> DefaultRequirements<'a> {
                         WindowWrite::Store(path),
                         before,
                         references,
+                        visit,
                     )? {
                         selected.extend_from_slice(path);
                         if path.is_empty() {
@@ -299,6 +300,7 @@ impl<'a> DefaultRequirements<'a> {
                 WindowWrite::Store(&[]),
                 before,
                 references,
+                visit,
             )? {
                 let stripped_view = matches!(
                     selected.last(),
@@ -351,6 +353,7 @@ impl<'a> DefaultRequirements<'a> {
                 WindowWrite::ExclusiveCall(self.carrier(argument.place, &argument.path)?),
                 before,
                 references,
+                visit,
             )? {
                 let stripped_view = matches!(
                     path.last(),
@@ -526,6 +529,7 @@ impl<'a> DefaultRequirements<'a> {
         write: WindowWrite<'_>,
         before: crate::descriptor_lifetimes::DescriptorPosition,
         references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+        visit: &mut dyn FnMut(Changed<'_>) -> Judged<()>,
     ) -> Judged<Vec<(PlaceId, Vec<StructuralPathSegment>)>> {
         use crate::descriptor_results::DescriptorCallOrigin;
         let ty = self
@@ -649,6 +653,46 @@ impl<'a> DefaultRequirements<'a> {
             } else {
                 if self.has_no_window_defaults(source, &projection, suffix, write)? {
                     continue;
+                }
+                if let Some((_, root_type, _)) = self.declared.row(source)
+                    && let Some(window) = projection.captured_array_window(
+                        self.types.iter(),
+                        *root_type,
+                        |(block, index)| {
+                            self.machine
+                                .block(&block)
+                                .is_some_and(|block| (index as usize) < block.operations.len())
+                        },
+                    )
+                    && matches!(
+                        crate::structural_shape(self.types.iter(), window.presentation),
+                        Some(StructuralTypeShape::Record { .. })
+                    )
+                {
+                    // A record field occupies bytes inside the captured array.
+                    // The write changes part of the array even when its index
+                    // cannot be recovered as one structural field path.
+                    let mut fields = window.selection().to_vec();
+                    fields.extend_from_slice(suffix);
+                    if let WindowWrite::Store(path) = write {
+                        fields.extend_from_slice(path);
+                    }
+                    if crate::projection_stays_in_inline_storage(
+                        self.types.iter(),
+                        window.presentation,
+                        &fields,
+                    ) {
+                        let array = window.backing();
+                        if !self.declared.at(source, array).projected.is_empty() {
+                            return Err(self.error("a write through a byte window must restore its backing element's declared domain"));
+                        }
+                        visit(Changed::Containing {
+                            root: source,
+                            path: array.to_vec(),
+                            changes_member: true,
+                        })?;
+                        continue;
+                    }
                 }
                 if let Some((window_path, window_depth)) = projection.captured_window_carrier_path()
                     && window_depth == window_path.len()
