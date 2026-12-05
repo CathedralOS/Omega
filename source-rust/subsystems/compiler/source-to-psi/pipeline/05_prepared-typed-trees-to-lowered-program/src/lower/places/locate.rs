@@ -318,6 +318,7 @@ impl<'a> Lowering<'a> {
                         | Bound::UninitializedRegister
                         | Bound::Home(_)
                         | Bound::Erased(_)
+                        | Bound::ErasedFormal(_)
                         | Bound::ErasedRecord(_),
                     ) => Err(self.internal("a scalar slot is used as a record")),
                     None => Err(self.internal("a slot is read before it is bound")),

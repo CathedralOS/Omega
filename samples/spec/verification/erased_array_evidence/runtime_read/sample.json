@@ -1,0 +1,4 @@
+{
+  "role": "intended-invalid",
+  "rejection_contains": ["runtime use of an erased binding"]
+}

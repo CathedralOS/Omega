@@ -350,6 +350,12 @@ pub(in crate::read) fn formal_place(
             Unserved::Contract("erased reference has no storage address"),
         ));
     }
+    if slots.get(slot).is_some_and(|formal| formal.erased) {
+        return Err(refuse_at(
+            id,
+            Unserved::Contract("erased value has no storage address"),
+        ));
+    }
     let earlier = slots
         .get(..slot)
         .ok_or_else(|| refuse_at(id, Unserved::Contract("formal place identity")))?

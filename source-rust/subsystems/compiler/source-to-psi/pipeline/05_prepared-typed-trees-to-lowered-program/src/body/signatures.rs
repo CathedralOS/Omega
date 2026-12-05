@@ -406,25 +406,31 @@ impl Signature {
 
 /// A shared erased reference denotes proof scalars instead of a place.
 pub(crate) fn formal_is_place(ty: ValueType, borrowed: bool, erased: bool) -> bool {
-    if borrowed {
-        !erased
-    } else {
-        matches!(ty, ValueType::Record(..))
-    }
+    !erased && (borrowed || matches!(ty, ValueType::Record(..)))
 }
 
 /// The checker numbers every scalar observation of an erased reference as a
-/// separate formal. Structural and ordinary value inputs keep one position.
+/// separate formal. A by-value aggregate proof has its own proof position
+/// and occupies no position among the checker's scalar and place inputs.
 pub(crate) fn formal_positions(
-    count: usize,
+    parameters: &[ValueType],
+    erased: &[usize],
     borrowed: &[Borrowed],
 ) -> impl Iterator<Item = std::ops::Range<usize>> {
     let mut references = borrowed.iter().peekable();
     let mut next = 0;
-    (0..count).map(move |position| {
+    parameters.iter().enumerate().map(move |(position, ty)| {
         let width = references
             .next_if(|reference| reference.position == position)
-            .map_or(1, |reference| reference.proof_fields.len().max(1));
+            .map_or_else(
+                || {
+                    usize::from(
+                        !matches!(ty, ValueType::Record(..))
+                            || erased.binary_search(&position).is_err(),
+                    )
+                },
+                |reference| reference.proof_fields.len().max(1),
+            );
         let first = next;
         next += width;
         first..next

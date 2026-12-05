@@ -357,6 +357,7 @@ pub(super) struct Arguments {
     /// `actuals`: an invocation row's actual is a value or a place, and the
     /// checker reads these terms from the call itself.
     pub(super) erased: Vec<ScalarTerm>,
+    pub(super) proofs: Vec<semantic_vocabulary::ProofTerm>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -520,6 +521,113 @@ impl Lowering<'_> {
         Ok(outcome)
     }
 
+    fn aggregate_proof(
+        &mut self,
+        expression: &Expression,
+        expected: ValueType,
+    ) -> Checked<semantic_vocabulary::ProofTerm> {
+        use semantic_vocabulary::{ProofTerm, ProofTermField};
+        let owner = self.id;
+        let unsupported = || {
+            refuse(
+                owner,
+                Construct::Machine,
+                Unserved::Expression(
+                    "erased aggregate requires a pure constructor of its exact type",
+                ),
+            )
+        };
+        if expression.result != Some(expected)
+            || expected.qualification() != crate::body::Qualification::NONE
+        {
+            return Err(unsupported());
+        }
+        if expected.scalar().is_some() {
+            return match expression.kind {
+                ExpressionKind::Integer(_) | ExpressionKind::Boolean(_) => Ok(ProofTerm::Scalar(
+                    self.witness(expression)?.term(&self.erased_applications),
+                )),
+                _ => Err(unsupported()),
+            };
+        }
+        let ValueType::Record(record, _, _) = expected else {
+            return Err(unsupported());
+        };
+        let declaration = self.record_type(record)?;
+        if let ExpressionKind::Slot(position) = expression.kind {
+            return match self.slots.get(position) {
+                Some(Some(super::places::Bound::ErasedFormal(position))) => {
+                    Ok(ProofTerm::InvocationFormal {
+                        position: *position,
+                    })
+                }
+                _ => Err(unsupported()),
+            };
+        }
+        if !declaration.requires.is_empty()
+            || !declaration.erased.is_empty()
+            || declaration.cleanup.is_some()
+        {
+            return Err(unsupported());
+        }
+        let type_identity = declaration.identity.clone();
+        match (&expression.kind, &declaration.shape) {
+            (
+                ExpressionKind::Array { elements },
+                crate::StorageShape::FixedArray {
+                    element,
+                    length: terminal_psi::ArrayExtent::Literal(length),
+                    qualification: crate::body::Qualification::NONE,
+                },
+            ) if *length as usize == elements.len() => {
+                let ty = self
+                    .records
+                    .primitive_value_type(*element)
+                    .unwrap_or_else(|| ValueType::record(*element));
+                let elements = elements
+                    .iter()
+                    .map(|item| self.aggregate_proof(item, ty))
+                    .collect::<Checked<_>>()?;
+                Ok(ProofTerm::Array {
+                    type_identity,
+                    elements,
+                })
+            }
+            (
+                ExpressionKind::Record {
+                    fields,
+                    erased,
+                    mutable_omission: None,
+                    package_witnesses,
+                },
+                crate::StorageShape::Record(declared),
+            ) if declared.len() == fields.len()
+                && erased.is_empty()
+                && package_witnesses.is_empty() =>
+            {
+                let mut supplied = Vec::with_capacity(fields.len());
+                let mut ordered: Vec<_> = fields.iter().collect();
+                ordered.sort_unstable_by_key(|(position, _)| *position);
+                for (index, (position, operand)) in ordered.into_iter().enumerate() {
+                    if *position != index {
+                        return Err(unsupported());
+                    }
+                    let field = declared.get(*position).ok_or_else(unsupported)?;
+                    supplied.push(ProofTermField {
+                        field_identity: field.identity.clone(),
+                        term: self.aggregate_proof(operand, field.value_type)?,
+                    });
+                }
+                Ok(ProofTerm::Construction {
+                    type_identity,
+                    case_identity: None,
+                    fields: supplied,
+                })
+            }
+            _ => Err(unsupported()),
+        }
+    }
+
     /// Evaluates a call's arguments left to right.
     fn arguments(
         &mut self,
@@ -534,6 +642,7 @@ impl Lowering<'_> {
             homes: Vec::new(),
             loans: Vec::new(),
             erased: Vec::new(),
+            proofs: Vec::new(),
         };
         let observes_storage =
             signature.observing_clauses().next().is_some() || !extra_clauses.is_empty();
@@ -551,6 +660,10 @@ impl Lowering<'_> {
                             .erased
                             .push(self.erased_referent(argument, field, scalar)?);
                     }
+                } else if let ValueType::Record(..) = signature.parameters[position] {
+                    evaluated
+                        .proofs
+                        .push(self.aggregate_proof(argument, signature.parameters[position])?);
                 } else {
                     evaluated
                         .erased
@@ -854,7 +967,9 @@ impl Lowering<'_> {
             if signature.is_erased(position) {
                 let width = signature
                     .borrowed(position)
-                    .map_or(1, |formal| formal.proof_fields.len());
+                    .map_or(usize::from(ty.scalar().is_some()), |formal| {
+                        formal.proof_fields.len()
+                    });
                 for offset in 0..width {
                     let supplied = erased
                         .next()
@@ -1044,7 +1159,7 @@ impl Lowering<'_> {
             structural_arguments,
             arguments: arguments.scalars,
             erased_arguments: arguments.erased,
-            erased_proof_arguments: Vec::new(),
+            erased_proof_arguments: arguments.proofs,
             claim_transfers: Vec::new(),
             requirement_obligations: requirements,
             crash_continuations,
@@ -1335,6 +1450,7 @@ impl Lowering<'_> {
             &structural_arguments,
         )?;
         let erased_arguments = std::mem::take(&mut arguments.erased);
+        let erased_proof_arguments = std::mem::take(&mut arguments.proofs);
         let scalars = std::mem::take(&mut arguments.scalars);
         if let EvaluatedCallTarget::Selected { callable, .. } = target {
             self.package_invocation_site(callable, operation);
@@ -1345,14 +1461,14 @@ impl Lowering<'_> {
                 contract,
                 arguments: scalars,
                 erased_arguments,
-                erased_proof_arguments: Vec::new(),
+                erased_proof_arguments,
                 structural_arguments,
                 claim_transfers: Vec::new(),
                 requirement_obligations: requirements,
                 crash_continuations,
             },
             EvaluatedCallTarget::Boundary { boundary } => {
-                if !erased_arguments.is_empty() {
+                if !erased_arguments.is_empty() || !erased_proof_arguments.is_empty() {
                     return Err(self.internal("boundary call cannot discard erased actuals"));
                 }
                 OperationKind::BoundaryCall {
@@ -1371,7 +1487,7 @@ impl Lowering<'_> {
                         callee,
                         arguments: scalars,
                         erased_arguments,
-                        erased_proof_arguments: Vec::new(),
+                        erased_proof_arguments,
                         requirement_obligations: requirements,
                         crash_continuations,
                     }
@@ -1381,7 +1497,7 @@ impl Lowering<'_> {
                         callee,
                         arguments: scalars,
                         erased_arguments,
-                        erased_proof_arguments: Vec::new(),
+                        erased_proof_arguments,
                         structural_arguments,
                         claim_transfers: Vec::new(),
                         requirement_obligations: requirements,
@@ -1392,7 +1508,7 @@ impl Lowering<'_> {
                     callee,
                     arguments: scalars,
                     erased_arguments,
-                    erased_proof_arguments: Vec::new(),
+                    erased_proof_arguments,
                     structural_arguments,
                     claim_transfers: Vec::new(),
                     requirement_obligations: requirements,
@@ -1402,7 +1518,7 @@ impl Lowering<'_> {
                     callee,
                     arguments: scalars,
                     erased_arguments,
-                    erased_proof_arguments: Vec::new(),
+                    erased_proof_arguments,
                     structural_arguments,
                     claim_transfers: Vec::new(),
                     requirement_obligations: requirements,

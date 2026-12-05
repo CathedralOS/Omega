@@ -606,11 +606,14 @@ impl<'t> Program<'t> {
             self.template_bodies.push((id, body));
         }
         let names = MachineNames {
-            formal_sources: if borrowed
+            formal_sources: if erased
                 .iter()
-                .any(|reference| reference.proof_fields.len() > 1)
+                .any(|&index| matches!(parameters[index], ValueType::Record(..)))
+                || borrowed
+                    .iter()
+                    .any(|reference| reference.proof_fields.len() > 1)
             {
-                crate::body::formal_positions(parameters.len(), &borrowed)
+                crate::body::formal_positions(&parameters, &erased, &borrowed)
                     .enumerate()
                     .flat_map(|(source, range)| range.map(move |_| source))
                     .collect()
@@ -902,7 +905,11 @@ impl<'t> Program<'t> {
                         .get(id)
                         .and_then(|symbol| self.typed.machine_by_symbol(*symbol))
                         .is_some_and(|machine| self.in_named_law(machine)));
-            if erased && value_type.scalar().is_none() && !evidence {
+            if erased
+                && value_type.scalar().is_none()
+                && !evidence
+                && !matches!(value_type, ValueType::Record(_, Qualification::NONE, _))
+            {
                 return Err(refuse_at(
                     id,
                     Unserved::Parameter("erased parameter of a data type"),

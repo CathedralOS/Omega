@@ -1161,7 +1161,7 @@ static authorization; it cannot determine runtime data or control."). This is
 the first slice of the
 [proofs, evidence and quotients lane](../../../../../../wiki/drafts/designs/proofs_evidence_lane.md).
 
-- **An erased formal** has a value identity, so `requires` and `ensures`
+- **An erased scalar formal** has a value identity, so `requires` and `ensures`
   clauses name it like any formal, and no runtime lane: Terminal Psi declares
   it in `MachineContract::erased_scalar_formals`, not in `parameters` or
   `parameter_order`
@@ -1169,7 +1169,12 @@ the first slice of the
   formals occupy no tag."). Its identity comes after the result
   pseudo-value; `Signature::formal_values` is the one numbering the reader
   and lowering share.
-- **The argument for an erased formal** is a term, not an operand
+- **An erased record or fixed-array parameter** carries its declared type in
+  `erased_proof_formals`. A call supplies the field or element terms in
+  `erased_proof_arguments`. Forwarding an erased parameter names its proof
+  position. Lowering currently supports plain constructors with Boolean or
+  integer literals and rejects constructors with outstanding data requirements.
+- **The argument for an erased scalar formal** is a term, not an operand
   (contracts.md: "Construction supplies the erased term"). It goes into the
   call's `erased_arguments` as a `ScalarTerm` and no operation computes it.
 - **An erased local**, `let w [erased]: T = term;`, names its term
@@ -1182,7 +1187,7 @@ and no operation of the lowered form would own it, so it is refused.
 
 | Construct | Refusal detail |
 | --- | --- |
-| an erased formal or local of a data type (Terminal Psi's proof-term lane, `erased_proof_formals`) | `parameter erased parameter of a data type`, `statement erased local of a data type`, `expression erased term of a data type` |
+| an erased local of a data type | `statement erased local of a data type`, `expression erased term of a data type` |
 | a term that computes, or reads a local declared without an initializer | `expression erased term other than a literal or a binding`, `expression erased term that reads storage` |
 | an erased local with no initializer | `statement erased local without an initializer` |
 | a runtime expression that reads an erased binding | `expression runtime use of an erased binding` (finding 34) |

@@ -106,6 +106,7 @@ pub(crate) mod exactly_one {
         matching.next().is_none().then_some(row)
     }
 }
+pub use calls::erased_aggregates::aggregate_proof_matches;
 pub use calls::invocation_inputs::validate_empty_erased_invocation_inputs;
 pub use descriptors::membership_presentations::present_structural_memberships;
 pub use domain_preservation::{

@@ -861,7 +861,13 @@ impl Minted<'_> {
                 return Err(self.foreign(concerns, "a call has no reconstructed claim frontier"));
             }
         }
-        crate::erased_actuals(&call.contract, inputs, self.machine, invocation)?;
+        crate::erased_actuals(
+            self.module,
+            &call.contract,
+            inputs,
+            self.machine,
+            invocation,
+        )?;
         if inputs.arguments.len() != call.contract.scalar_parameters.len()
             || inputs.structural_arguments.len() != call.contract.structural_parameters.len()
             || row.actuals.len() != call.contract.parameter_order.len()
