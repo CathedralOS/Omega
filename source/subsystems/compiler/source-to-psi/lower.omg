@@ -227,8 +227,12 @@ machine lookup_place(src: @[u8], ir: @|fir|::FlatIR, name_s: u64, name_l: u64) -
 // An assignment names the binding. Only a projection or an explicit dereference writes through it.
 machine lookup_assignment_place(src: @[u8], ir: @mutable |fir|::FlatIR, name_s: u64, name_l: u64) -> u64 terminates? {
     let pid: u64 = lookup_place(src, ir, name_s, name_l);
-    transition pid > 0 && pid < 128 && |fir|::can_reassign_binding(ir, pid) {
-        true -> pid,
+    transition {
+        pid > 0 && pid < 128 && |fir|::can_reassign_binding(ir, pid) -> pid,
+        pid > 0 && pid < 128 -> {
+            _ = |fir|::fail_ir_kind(ir, |arena|::CHK_IMMUTABLE_WRITE, name_s);
+            fail_zero_d(ir, 196, name_s)
+        },
         _ -> fail_zero_d(ir, 196, name_s)
     }
 }

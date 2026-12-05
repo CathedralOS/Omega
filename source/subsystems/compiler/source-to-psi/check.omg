@@ -47,7 +47,7 @@ use private_progress.omg as progress;
 
 public const CHK_OK: u8 = 0;
 public const CHK_UNINIT_READ: u8 = 1;
-public const CHK_IMMUTABLE_WRITE: u8 = 2;
+public const CHK_IMMUTABLE_WRITE: u8 = |arena|::CHK_IMMUTABLE_WRITE;
 public const CHK_CONST_RANGE: u8 = 3;
 public const CHK_ADD_OVERFLOW: u8 = 4;
 public const CHK_SUB_UNDERFLOW: u8 = 5;

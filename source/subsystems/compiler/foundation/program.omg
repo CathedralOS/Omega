@@ -105,6 +105,7 @@ public const BOUND_LINEAR: u8 = 2;
 
 // --- Shared Pass 1 / Mono diagnostic codes (continuing after M5's 24) ---
 
+public const CHK_IMMUTABLE_WRITE: u8 = 2;
 public const CHK_GENERIC_ARITY: u8 = 25;
 public const CHK_BOUND_FAILED: u8 = 26;
 public const CHK_ALIAS_CYCLE: u8 = 27;

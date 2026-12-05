@@ -66,19 +66,21 @@ machine test_lower_borrowed_assignment(ts: @mutable |lex|::TokenStream, prog: @m
     let bare: [u8; 93] = "data Item { value: u32; } machine replace(owner: @mutable Item, item: Item) { owner = item; }";
     let frozen: [u8; 79] = "machine f(a: @mutable u32, b: @mutable u32) { let r: @mutable u32 = a; r = b; }";
     let rebind: [u8; 83] = "machine f(a: @mutable u32, b: @mutable u32) { mutable r: @mutable u32 = a; r = b; }";
-    let write: [u8; 63] = "machine f(a: @mutable u32) { let r: @mutable u32 = a; $r = 7; }";
+    let through_frozen: [u8; 63] = "machine f(a: @mutable u32) { let r: @mutable u32 = a; $r = 7; }";
     let explicit_ok: bool = |index|::scan_file(@explicit[..], ts, prog)
         && lower_plain(@explicit[..], prog, mono, 2, ts, ir) && ir.ok
         && last_write(ir, |fir|::OP_DEREF_WRITE, 1);
     let bare_ok: bool = |index|::scan_file(@bare[..], ts, prog)
-        && !lower_plain(@bare[..], prog, mono, 2, ts, ir) && !ir.ok && ir.err_pos == 78;
+        && !lower_plain(@bare[..], prog, mono, 2, ts, ir) && !ir.ok
+        && ir.err_kind == |arena|::CHK_IMMUTABLE_WRITE && ir.err_pos == 78;
     let frozen_ok: bool = |index|::scan_file(@frozen[..], ts, prog)
-        && !lower_plain(@frozen[..], prog, mono, 1, ts, ir) && !ir.ok && ir.err_pos == 71;
+        && !lower_plain(@frozen[..], prog, mono, 1, ts, ir) && !ir.ok
+        && ir.err_kind == |arena|::CHK_IMMUTABLE_WRITE && ir.err_pos == 71;
     let rebind_ok: bool = |index|::scan_file(@rebind[..], ts, prog)
         && lower_plain(@rebind[..], prog, mono, 1, ts, ir) && ir.ok
         && last_write(ir, |fir|::OP_STORE, 3);
-    let write_ok: bool = |index|::scan_file(@write[..], ts, prog)
-        && lower_plain(@write[..], prog, mono, 1, ts, ir) && ir.ok
+    let write_ok: bool = |index|::scan_file(@through_frozen[..], ts, prog)
+        && lower_plain(@through_frozen[..], prog, mono, 1, ts, ir) && ir.ok
         && last_write(ir, |fir|::OP_DEREF_WRITE, 2);
     explicit_ok && bare_ok && frozen_ok && rebind_ok && write_ok
 
