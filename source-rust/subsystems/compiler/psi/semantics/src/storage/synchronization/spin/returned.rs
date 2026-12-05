@@ -68,9 +68,9 @@ pub(super) fn may_any_machine_spin(
     if !any_atomic {
         return false;
     }
-    // A loop that calls a runtime callback in a module with atomic observers
-    // may spin through that callback.
-    if (0..count).any(|slot| has_backedge[slot] && has_callback[slot]) {
+    // Any runtime callback or non-local structural boundary call in a module
+    // with atomic observers may recurse or spin without a local CFG backedge.
+    if has_callback.iter().any(|&callback| callback) {
         return true;
     }
     let mut by_id = Facts::default();
