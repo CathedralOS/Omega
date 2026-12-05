@@ -80,7 +80,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 6 samples across five families: "cannot prove requires contract for call ...".
 
 - **SAMPLE-SECTOR-TERMINATION.** Prove termination for the remaining recursive calls.
-  - 13 samples: "recursive machine-call cycle has no ordinary termination proof: machine … guarantees termination and reaches the cycle through …; give each machine on". Families: `framed_payload` 1, `fused_count_residual` 1, `generic_element_amplitude` 1, and 10 more.
+  - Identify the ten remaining programs from the recursive-call failures at `0b040607` and verify their expected output and termination.
 
 - **SAMPLE-SECTOR-UNCLAIMED-HEAD.** 261 failing samples. A session claimed this sector (unclaimed part 1: the larger half of the unclaimed groups, re-measured at `a6ad2d70`) on 2026-12-04. The split and gate report are in the project files under `samples-unclaimed/`. Groups whose family another sector already works (`named_const_callable_family`, `reference_recast_backing_footprint`, the `checked_asm_*` families) stay with that sector.
   - 8 samples: "not supported yet: machine a named default has no complete storage predicate theory". Families: `foreign_retained_shared_borrow` 8.
