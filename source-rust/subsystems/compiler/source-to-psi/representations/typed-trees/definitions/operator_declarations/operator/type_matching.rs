@@ -90,7 +90,7 @@ pub(super) fn type_reference_matches_with_policy(
 // A domain index is an argument to its declaration. Infer an operator's
 // binders from those arguments under the same rules used for the carrier.
 // The complete qualification comparison still checks all surviving domains.
-fn domain_arguments_match(
+pub(super) fn domain_arguments_match(
     program: &TypedTrees,
     actual: TypeReferenceHandle,
     expected: TypeReferenceHandle,

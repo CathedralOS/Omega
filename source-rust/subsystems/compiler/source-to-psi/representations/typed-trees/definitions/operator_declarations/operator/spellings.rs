@@ -888,7 +888,21 @@ pub(super) fn operand_bindings_for_signature(
                         .is_some_and(|(actual, expected)| matches(actual, expected)));
             matched
                 && (direct_match && !collection && left == actual && right == expected
-                    || qualifications_match(program, actual, expected, &bindings, &const_bindings))
+                    || (qualifications_match(
+                        program,
+                        actual,
+                        expected,
+                        &bindings,
+                        &const_bindings,
+                    ) && super::type_matching::domain_arguments_match(
+                        program,
+                        actual,
+                        expected,
+                        type_parameters,
+                        &mut bindings,
+                        &mut const_bindings,
+                        type_scope,
+                    )))
         });
     // Anonymous shift operands take the typed partner's bare type
     // (`numeric_values.md`). Bind an unbound shift type parameter to that
