@@ -468,6 +468,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 }
                                 if callee.summary.unknown_call.is_some() {
                                     unknown_call.get_or_insert((machine.id, op.id));
+                                    if !held.is_empty() || !arm_held.is_empty() {
+                                        unknown_while_holding.get_or_insert((machine.id, op.id));
+                                    }
                                 }
                                 if callee.summary.unknown_while_holding.is_some() {
                                     unknown_while_holding.get_or_insert((machine.id, op.id));
@@ -926,6 +929,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         } else {
                             def_stores.clone()
                         };
+                        let held_before_call = !held.is_empty();
                         let prev_len = events.len();
                         if let Err(failure) = apply_callee_summary(
                             &callee_body.summary,
@@ -953,6 +957,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }
                         if callee_body.summary.unknown_call.is_some() {
                             unknown_call.get_or_insert((machine.id, cleanup_op));
+                            if held_before_call || !held.is_empty() {
+                                unknown_while_holding.get_or_insert((machine.id, cleanup_op));
+                            }
                         }
                         if callee_body.summary.unknown_while_holding.is_some() {
                             unknown_while_holding.get_or_insert((machine.id, cleanup_op));
@@ -1357,6 +1364,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     } else {
                         def_stores.clone()
                     };
+                    let held_before_call = !held.is_empty();
                     if let Err(failure) = apply_callee_summary(
                         &callee.summary,
                         call.structural_arguments,
@@ -1376,6 +1384,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     }
                     if callee.summary.unknown_call.is_some() {
                         unknown_call.get_or_insert((machine.id, op.id));
+                        if held_before_call || !held.is_empty() {
+                            unknown_while_holding.get_or_insert((machine.id, op.id));
+                        }
                     }
                     if callee.summary.unknown_while_holding.is_some() {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
@@ -1534,6 +1545,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             }
             Some(SelectedCall::ImportedLockOrder(summary))
             | Some(SelectedCall::ImportedEffects(_, Some(summary))) => {
+                let held_before_call = !held.is_empty();
                 *callee_prepares_workers |= summary.prepares_workers;
                 if let Err(failure) = apply_callee_summary(
                     &summary,
@@ -1554,6 +1566,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 }
                 if summary.unknown_call.is_some() {
                     unknown_call.get_or_insert((machine.id, op.id));
+                    if held_before_call || !held.is_empty() {
+                        unknown_while_holding.get_or_insert((machine.id, op.id));
+                    }
                 }
                 if summary.unknown_while_holding.is_some() {
                     unknown_while_holding.get_or_insert((machine.id, op.id));
@@ -1686,6 +1701,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     }
                     if destructor.summary.unknown_call.is_some() {
                         unknown_call.get_or_insert((caller_machine, caller_operation));
+                        if !held.is_empty() {
+                            unknown_while_holding.get_or_insert((caller_machine, caller_operation));
+                        }
                     }
                     if destructor.summary.unknown_while_holding.is_some() {
                         unknown_while_holding.get_or_insert((caller_machine, caller_operation));
@@ -1729,6 +1747,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             } else if let Some(destructor) =
                 self.summarize_machine(invocation.cleanup_machine, *mask)
             {
+                let held_before_call = !held.is_empty();
                 this_may_fail |= destructor.summary.may_diverge;
                 let subject_arg = [StructuralArgument {
                     place: invocation.subject.place,
@@ -1762,6 +1781,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 }
                 if destructor.summary.unknown_call.is_some() {
                     unknown_call.get_or_insert((caller_machine, caller_operation));
+                    if held_before_call || !held.is_empty() {
+                        unknown_while_holding.get_or_insert((caller_machine, caller_operation));
+                    }
                 }
                 if destructor.summary.unknown_while_holding.is_some() {
                     unknown_while_holding.get_or_insert((caller_machine, caller_operation));

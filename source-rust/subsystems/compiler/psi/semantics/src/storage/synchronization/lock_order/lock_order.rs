@@ -775,6 +775,13 @@ fn check_installed_interrupts_with_analyzer<
                 // root caller's coordinates (catching sub-fields such as
                 // `&ctx.lock` passed to a worker), then normalize `@Context`
                 // parameter `p != 0` to `0` if needed.
+                let param_matches_context = |param: usize| -> bool {
+                    context_types.is_empty()
+                        || module
+                            .machine(coord_machine)
+                            .and_then(|m| m.structural_parameters.get(param))
+                            .is_some_and(|p| context_types.contains(&p.structural_type))
+                };
                 let mut substituted = work.summary.clone();
                 substituted.held_while_unmasked.clear();
                 for (subj, m, op) in &work.summary.held_while_unmasked {
@@ -786,14 +793,16 @@ fn check_installed_interrupts_with_analyzer<
                         });
                     };
                     for res in targets.resources() {
-                        if let Some(formal) = res.as_formal() {
+                        if let Some(formal) = res.as_formal()
+                            && param_matches_context(formal.parameter)
+                        {
                             substituted
                                 .held_while_unmasked
                                 .push((formal.clone(), *m, *op));
                         } else if any_handler_acquires || any_unsummarized_handler {
                             // A concurrent worker holding an unmasked lock on a
-                            // caller-local allocation may alias the interrupt
-                            // scope's `@Context` storage; fail closed.
+                            // caller-local or wrapper-typed parameter may alias the
+                            // interrupt scope's `@Context` storage; fail closed.
                             return Some(PrivateWaitFailure {
                                 machine: *m,
                                 operation: *op,
@@ -813,6 +822,8 @@ fn check_installed_interrupts_with_analyzer<
                 let mut formal_constraints = Vec::with_capacity(sub_edges.len());
                 for e in sub_edges {
                     if let (Some(before), Some(after)) = (e.before.as_formal(), e.after.as_formal())
+                        && param_matches_context(before.parameter)
+                        && param_matches_context(after.parameter)
                     {
                         formal_constraints.push(LockOrderEdge {
                             before: before.clone(),
@@ -822,8 +833,8 @@ fn check_installed_interrupts_with_analyzer<
                         });
                     } else if has_shared_edges || any_handler_acquires || any_unsummarized_handler {
                         // A concurrent worker's lock-order edge on a caller-local
-                        // allocation may alias the interrupt scope's `@Context`
-                        // storage; fail closed rather than dropping it.
+                        // or wrapper-typed parameter may alias the interrupt scope's
+                        // `@Context` storage; fail closed rather than dropping it.
                         return Some(PrivateWaitFailure {
                             machine: e.machine,
                             operation: e.operation,
