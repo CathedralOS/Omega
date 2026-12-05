@@ -285,23 +285,6 @@ pub fn prepare_replay<'source>(
                 QualificationViolation::FreshContent(denied) => {
                     fresh_content_cast(elaboration, denied)
                 }
-                QualificationViolation::RoutedWrite { machine, operation, domain } => {
-                    let label = elaboration.module.structural_domain(domain)
-                        .and_then(|row| elaboration.domain_sources.get(row.semantic_domain))
-                        .map(|source| source.label.clone())
-                        .unwrap_or_else(|| format!("structural domain {}", domain.get()));
-                    crate::refusal(
-                        RefusalReason::Violation,
-                        machine,
-                        Construct::Operation(operation),
-                        &format!(
-                            "this statement changes, or lends for change, part of a value that carries \
-                             {label} in a machine that is not one of the domain's establishment routes: only \
-                             a machine the domain's declaration names may change such a value and keep \
-                             the domain on it",
-                        ),
-                    )
-                }
                 QualificationViolation::Conservation {
                     machine,
                     obligation,

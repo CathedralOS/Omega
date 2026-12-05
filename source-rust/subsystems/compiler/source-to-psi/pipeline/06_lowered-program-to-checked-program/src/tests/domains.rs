@@ -10,5 +10,4 @@ pub(super) mod floats;
 pub(super) mod qualified_terms;
 pub(super) mod quotient;
 pub(super) mod ranges;
-pub(super) mod routed_domain_writes;
 pub(super) mod structural_domains;

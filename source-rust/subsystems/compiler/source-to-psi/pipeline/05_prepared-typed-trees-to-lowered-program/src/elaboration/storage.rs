@@ -127,10 +127,7 @@ pub(super) fn finish_storage(
         {
             use terminal_semantics::structural_qualifications::QualificationViolation;
             let (machine, concerns, source_span) = match violation {
-                QualificationViolation::Operation { machine, operation }
-                | QualificationViolation::RoutedWrite {
-                    machine, operation, ..
-                } => (
+                QualificationViolation::Operation { machine, operation } => (
                     machine,
                     Construct::Operation(operation),
                     sources

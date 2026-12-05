@@ -1,21 +1,5 @@
 use super::*;
 
-pub(super) fn push_routed(
-    result: &mut Vec<RoutedOwner>,
-    root: PlaceId,
-    path: &[StructuralPathSegment],
-    domain: StructuralDomainId,
-) {
-    let owner = RoutedOwner {
-        root,
-        path: path.to_vec(),
-        domain,
-    };
-    if !result.contains(&owner) {
-        result.push(owner);
-    }
-}
-
 /// Routed domains that `operation`'s callee contract proves restored on its
 /// `argument_index`-th structural parameter at normal handback.
 pub(super) fn call_restored_domains(
@@ -103,9 +87,6 @@ impl<'a> DefaultRequirements<'a> {
             domains,
             machine,
             declared: Declared::new(machine)?,
-            routed: domains
-                .iter()
-                .any(|domain| domain.establishment_routes.is_some()),
             type_defaults: computed
                 .into_iter()
                 .map(|value| value.expect("prepared type"))
