@@ -446,10 +446,8 @@ fn tools_bench_runtime_lists_verifies_runs_and_diffs() {
         .unwrap();
         let extra = compare("/out/rt_extra.tsv");
         assert_eq!(extra.status.code(), Some(1), "{}", show(&extra));
-        assert!(
-            String::from_utf8_lossy(&extra.stdout).contains(diagnostic),
-            "{}",
-            show(&extra)
-        );
+        let output = String::from_utf8_lossy(&extra.stdout);
+        assert!(!output.contains("dKernel"), "{}", show(&extra));
+        assert!(output.contains(diagnostic), "{}", show(&extra));
     }
 }

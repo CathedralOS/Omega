@@ -1515,6 +1515,12 @@ machine find_runtime_row(tsv: @[u8], wanted: @[u8], out: @mutable RuntimeRow) ->
     }
 }
 
+data RuntimeDiffPass [copy] {
+    case CandidateRoster;
+    case BaselineRoster;
+    case Compare;
+}
+
 public machine run_runtime_diff(base: @[u8], cand: @[u8], buf: @mutable |text|::TextBuf) -> bool
 reaches |proc_auth|::StandardOutput
 terminates? {
@@ -1529,24 +1535,30 @@ terminates? {
     machine diff_all(base: @[u8], cand: @[u8], buf: @mutable |text|::TextBuf) -> bool
     reaches |proc_auth|::StandardOutput
     terminates? {
-        |console|::Console::write_line("[runtime-diff] Kernel             | Base ms | Cand ms |  dKernel |    dRate |     dBin | Status");
-        |console|::Console::write_line("               -------------------+---------+---------+----------+----------+----------+------------------");
-        let candidate_ok: bool = walk(cand, base, true, 0, true, false, buf);
-        walk(base, cand, false, 0, candidate_ok, false, buf)
+        let candidate_ok: bool = walk(cand, base, RuntimeDiffPass::CandidateRoster, 0, true, false, buf);
+        let baseline_ok: bool = walk(base, cand, RuntimeDiffPass::BaselineRoster, 0, true, false, buf);
+        transition candidate_ok && baseline_ok {
+            true -> {
+                |console|::Console::write_line("[runtime-diff] Kernel             | Base ms | Cand ms |  dKernel |    dRate |     dBin | Status");
+                |console|::Console::write_line("               -------------------+---------+---------+----------+----------+----------+------------------");
+                walk(base, cand, RuntimeDiffPass::Compare, 0, true, false, buf)
+            },
+            false -> false
+        }
     }
 
-    machine walk(rows: @[u8], peer: @[u8], candidate: bool, pos: u64, all_ok: bool, saw_row: bool, buf: @mutable |text|::TextBuf) -> bool
+    machine walk(rows: @[u8], peer: @[u8], pass: RuntimeDiffPass, pos: u64, all_ok: bool, saw_row: bool, buf: @mutable |text|::TextBuf) -> bool
     requires pos <= rows.length
     reaches |proc_auth|::StandardOutput
     terminates? {
         let success: bool = all_ok && saw_row;
         transition pos < rows.length {
-            true -> step(rows, peer, candidate, pos, all_ok, saw_row, buf),
+            true -> step(rows, peer, pass, pos, all_ok, saw_row, buf),
             false -> success
         }
     }
 
-    machine step(rows: @[u8], peer: @[u8], candidate: bool, pos: u64, all_ok: bool, saw_row: bool, buf: @mutable |text|::TextBuf) -> bool
+    machine step(rows: @[u8], peer: @[u8], pass: RuntimeDiffPass, pos: u64, all_ok: bool, saw_row: bool, buf: @mutable |text|::TextBuf) -> bool
     requires pos < rows.length
     reaches |proc_auth|::StandardOutput
     terminates? {
@@ -1557,32 +1569,36 @@ terminates? {
         let mutable row: RuntimeRow;
         let parsed: bool = parse_runtime_tsv_line(line, @mutable row);
         let valid: bool = match parsed {
-            true -> check_row(@row, @rows[0..pos], peer, candidate, buf),
+            true -> check_row(@row, @rows[0..pos], peer, pass, buf),
             false -> match |text|::bytes_starts_with(line, "R\t") {
                 true -> {
-                    match candidate {
-                        true -> |console|::Console::write_line("runtime-diff error: invalid candidate kernel row"),
-                        false -> |console|::Console::write_line("runtime-diff error: invalid baseline kernel row")
+                    match pass {
+                        RuntimeDiffPass::CandidateRoster -> |console|::Console::write_line("runtime-diff error: invalid candidate kernel row"),
+                        _ -> |console|::Console::write_line("runtime-diff error: invalid baseline kernel row")
                     };
                     false
                 },
                 false -> true
             }
         };
-        transition { _ -> walk(rows, peer, candidate, next, all_ok && valid, saw_row || parsed, buf) }
+        transition { _ -> walk(rows, peer, pass, next, all_ok && valid, saw_row || parsed, buf) }
     }
 
-    machine check_row(row: @RuntimeRow, earlier: @[u8], peer: @[u8], candidate: bool, buf: @mutable |text|::TextBuf) -> bool
+    machine check_row(row: @RuntimeRow, earlier: @[u8], peer: @[u8], pass: RuntimeDiffPass, buf: @mutable |text|::TextBuf) -> bool
     reaches |proc_auth|::StandardOutput
     terminates? {
         let n: u64 = row.name_len;
         transition n <= 40 {
-            true -> check_name(row, @row.name[0..n], earlier, peer, candidate, buf),
+            true -> match pass {
+                RuntimeDiffPass::Compare -> compare_one(row, @row.name[0..n], peer, buf),
+                RuntimeDiffPass::BaselineRoster -> check_name(row, @row.name[0..n], earlier, peer, false),
+                RuntimeDiffPass::CandidateRoster -> check_name(row, @row.name[0..n], earlier, peer, true)
+            },
             false -> false
         }
     }
 
-    machine check_name(row: @RuntimeRow, name: @[u8], earlier: @[u8], peer: @[u8], candidate: bool, buf: @mutable |text|::TextBuf) -> bool
+    machine check_name(row: @RuntimeRow, name: @[u8], earlier: @[u8], peer: @[u8], candidate: bool) -> bool
     reaches |proc_auth|::StandardOutput
     terminates? {
         let mutable other: RuntimeRow;
@@ -1595,8 +1611,13 @@ terminates? {
                 |console|::Console::write_line(name);
                 false
             },
-            !candidate -> compare_one(row, name, peer, buf),
             find_runtime_row(peer, name, @mutable other) -> true,
+            !candidate -> {
+                |console|::Console::write("runtime-diff error: ");
+                |console|::Console::write(name);
+                |console|::Console::write_line(" MISSING from candidate");
+                false
+            },
             _ -> {
                 |console|::Console::write("runtime-diff error: candidate-only kernel ");
                 |console|::Console::write(name);
