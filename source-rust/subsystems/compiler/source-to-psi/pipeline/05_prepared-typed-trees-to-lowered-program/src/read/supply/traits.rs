@@ -487,7 +487,18 @@ impl<'program> Program<'program> {
                     .any(|reference| {
                         self.schema_has_rigid_carrier(reference, &scope.source.rigid_parameters)
                     });
+            let has_own_const_parameters = typed
+                .state_signature_type_parameters(signature)
+                .iter()
+                .any(|parameter| {
+                    matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Const { .. }
+                            | crate::source_state::data::TypeParameterKind::Value { .. }
+                    )
+                });
             let template = if self.checked_as_template(signature)
+                || (has_own_const_parameters && has_clauses)
                 || (!declaration.lifetime_parameters.is_empty() && !has_const_parameters)
             {
                 Some(signature.symbol)
@@ -1833,6 +1844,22 @@ fn validate_references(
     })
 }
 
+/// A trait binder that holds a named record (`const Model:
+/// RepresentationModel<Value, Frame>` or an implementation binder).
+fn record_binder(
+    typed: &crate::source_state::TypedTrees,
+    trait_symbol: SymbolHandle,
+    parameter: &crate::source_state::data::TypeParameter,
+) -> bool {
+    match parameter.kind {
+        crate::source_state::data::TypeParameterKind::Implementation => true,
+        crate::source_state::data::TypeParameterKind::Const { type_reference } => typed
+            .static_record_schema(type_reference, trait_symbol)
+            .is_some(),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod parent_contract_tests {
     use super::*;
@@ -1953,21 +1980,5 @@ mod parent_contract_tests {
         program
             .require_complete_boundary_parent_contracts(context, &policies)
             .unwrap();
-    }
-}
-
-/// A trait binder that holds a named record (`const Model:
-/// RepresentationModel<Value, Frame>` or an implementation binder).
-fn record_binder(
-    typed: &crate::source_state::TypedTrees,
-    trait_symbol: SymbolHandle,
-    parameter: &crate::source_state::data::TypeParameter,
-) -> bool {
-    match parameter.kind {
-        crate::source_state::data::TypeParameterKind::Implementation => true,
-        crate::source_state::data::TypeParameterKind::Const { type_reference } => typed
-            .static_record_schema(type_reference, trait_symbol)
-            .is_some(),
-        _ => false,
     }
 }

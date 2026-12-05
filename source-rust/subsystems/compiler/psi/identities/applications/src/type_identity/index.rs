@@ -1,3 +1,4 @@
+use super::encoding::CoordinateTag;
 use super::grammar::{self, compound};
 use super::vocabulary::{
     ArrayLengthForm, FieldActionForm, IndexForm, Label, PatternForm, RegionForm, TypeForm,
@@ -360,6 +361,16 @@ pub(super) fn static_argument(
     reader: &mut Reader<'_>,
     visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
 ) -> Result {
+    if reader
+        .expect_tag(CoordinateTag::RuntimeValueCarrier)
+        .is_ok()
+    {
+        let carrier = reader.leaf_atom(visitor)?;
+        let mut inner = Reader::new(&carrier);
+        inner.callable_regions = reader.callable_regions;
+        static_argument(&mut inner, visitor)?;
+        return inner.finish();
+    }
     if reader.peek::<RegionForm>().is_some() {
         return if !reader.callable_regions
             && reader.peek::<RegionForm>() == Some(RegionForm::Region)
