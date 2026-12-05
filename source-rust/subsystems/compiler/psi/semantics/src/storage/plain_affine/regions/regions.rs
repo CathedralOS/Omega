@@ -61,6 +61,17 @@ impl Region {
         let Some((head, tail)) = path.split_first() else {
             return at(self);
         };
+        if let AffineSegment::Window { start, end } = *head {
+            // The window is only an observation. No path that extracts or
+            // initializes storage may use it as an individual element.
+            return tail.is_empty()
+                && start <= end
+                && self.base
+                && self
+                    .children
+                    .iter()
+                    .all(|(segment, child)| !segment.may_select_window(start, end) || at(child));
+        }
         let Some(query) = head.index_selector() else {
             return match self
                 .children
@@ -294,6 +305,11 @@ impl Region {
                 .children
                 .iter()
                 .any(|(_, child)| child.initializing_with(&[], rel)),
+            Some((AffineSegment::Window { start, end }, [])) => {
+                self.children.iter().any(|(segment, child)| {
+                    segment.may_select_window(*start, *end) && child.initializing_with(&[], rel)
+                })
+            }
             Some((head, tail)) => self.children.iter().any(|(segment, child)| {
                 (segment == head
                     || segment
@@ -708,7 +724,7 @@ pub(super) fn affine_path_tip<'a>(
     for segment in path {
         let declaration = lookup_structural_type(types, root)?;
         match segment {
-            AffineSegment::Static(Segment::Referent) => return None,
+            AffineSegment::Static(Segment::Referent) | AffineSegment::Window { .. } => return None,
             AffineSegment::Static(Segment::Case(case_id)) => {
                 if case_fields.is_some() {
                     return None;
