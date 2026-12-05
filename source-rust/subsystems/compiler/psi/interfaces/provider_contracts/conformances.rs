@@ -53,9 +53,9 @@ pub struct ClosedConformanceStaticApplication {
 /// once for every result field. An empty input set is caller-chosen and
 /// supplies no backing or retention authority by itself.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DeclaredResultLifetime {
-    pub inputs: Vec<crate::BoundaryLifetimeDependency>,
-    pub results: Vec<Vec<crate::StructuralPathSegment>>,
+pub struct DeclaredResultLifetime<P = crate::StructuralPathSegment> {
+    pub inputs: Vec<crate::BoundaryLifetimeDependency<P>>,
+    pub results: Vec<Vec<P>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

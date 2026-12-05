@@ -148,8 +148,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 2 samples: "not supported yet: machine service is outside the retained canonical closure". Families: `guarded_call_entry` 2.
   - 4 smaller-group samples from families above: `foreign_retained_shared_borrow` 1, `fixed_layout_bit_observation` 1, `fixed_layout_storage` 1, `selected_crash_formal` 1.
 
-- **SAMPLE-SECTOR-UNJUDGED-SITES.** 3 failing samples. A session claimed this sector (top unclaimed "not supported yet" checker sites) on 2026-12-04.
-  - 1 sample: `descriptor_replacement_order/target_body` checks, but full-gate package review refuses it with "public requirement review needs projected result lifetime paths" ([review_requirements.rs](source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read/supply/review_requirements.rs)): `SelectedTransport::transport` returns its owned `Bundle` input, whose result lifetime group names the projected family path `entries[*].first`. Its invalid twin now reaches the use-after-transfer verdict.
+- **SAMPLE-SECTOR-UNJUDGED-SITES.** 2 failing samples. A session claimed this sector (top unclaimed "not supported yet" checker sites) on 2026-12-04.
   - 2 samples: `borrowed_result_field_domains/target_body` and its invalid twin stop at "not supported yet: call a writable provider borrow needs its exact payload region" when the selected `Probe::get` provider returns `@mutable Cell` borrowed from its `table` input.
 
 - **SAMPLE-SECTOR-UNCLAIMED.** Remaining groups from the 35 unclaimed sample failures measured on main `05edb0d8fa0` on 2026-12-04 with `mbx xtask sample-gate --source-only --out /tmp/source.json` over all 1,908 samples (38 minutes on omega-linux; 130 fail, and every failure not listed here belongs to a claimed sector item). Recount with `mbx xtask sample-gate --summarize`. When you take a bullet, move it into its own sector item.

@@ -1519,7 +1519,56 @@ machine build() {}
         .requirement_review(declaration)
         .expect("read its checked requirement");
     assert_eq!(review.structural_parameter_positions, [1, 3]);
-    assert_eq!(review.returned_parameters, [1]);
+    assert_eq!(
+        review.result_lifetimes,
+        [terminal_psi::DeclaredResultLifetime {
+            inputs: vec![terminal_psi::BoundaryLifetimeDependency::Referent {
+                argument_index: 1,
+                access: terminal_psi::StructuralAccess::SharedBorrow,
+            }],
+            results: vec![vec![]],
+        }]
+    );
+}
+
+#[test]
+fn a_requirement_keeps_each_projected_result_tied_to_its_own_input_lifetime() {
+    use terminal_psi::{
+        BoundaryLifetimeDependency, DeclaredResultLifetime, LifetimeMember, StructuralAccess,
+    };
+    let source = typed(
+        r#"
+data Pair<'a, 'b> { first: @'a u64; second: @'b u64; }
+data Bundle<'a, 'b> { entries: [Pair<'a, 'b>; 2]; }
+public trait Transport {
+    machine exchange<'a, 'b>(count: u64, bundle: Bundle<'a, 'b>) -> Pair<'b, 'a>;
+}
+machine build() {}
+"#,
+    );
+    let owner = source
+        .traits()
+        .iter()
+        .find(|row| row.name.as_str() == "Transport")
+        .unwrap();
+    let declaration = source.trait_machine_signatures(owner)[0].symbol;
+    let accepted =
+        accepted_frontier(source, terminal_codec::TerminalPublication::Portable).unwrap();
+    let review = accepted.requirement_review(declaration).unwrap();
+    assert_eq!(review.structural_parameter_positions, [1]);
+    let field = |name: &str| LifetimeMember::Field(name.to_owned());
+    let group = |input: &str, result: &str| DeclaredResultLifetime {
+        inputs: vec![BoundaryLifetimeDependency::Stored {
+            argument_index: 0,
+            access: StructuralAccess::SharedBorrow,
+            path: vec![field("entries"), LifetimeMember::AllElements, field(input)],
+        }],
+        results: vec![vec![field(result)]],
+    };
+    assert_eq!(
+        review.result_lifetimes,
+        [group("first", "second"), group("second", "first")]
+    );
 }
 
 #[test]
