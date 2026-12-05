@@ -522,6 +522,42 @@ impl<'a> Declarations<'a> {
         }
     }
 
+    /// A sum's constructors take its declared payload carriers. A construction
+    /// whose operands have other carriers (a generic payload read at its
+    /// binder's carrier) stays an uninterpreted constructor, as before payload
+    /// sums had kernel constructors, so the term it forms is well typed.
+    fn payloads_fit(
+        &mut self,
+        record: StructuralTypeId,
+        case: semantic_vocabulary::StructuralCaseId,
+        arguments: &[ClauseCarrier],
+    ) -> Result<bool, &'static str> {
+        let Some(fields) = self
+            .module
+            .structural_type(record)
+            .and_then(|declaration| declaration.shape.sum_members())
+            .and_then(|(_, cases)| cases.iter().find(|known| known.id == case))
+            .map(|known| {
+                known
+                    .fields
+                    .iter()
+                    .map(|field| Self::field(record, field).carrier)
+                    .collect::<Vec<_>>()
+            })
+        else {
+            return Ok(false);
+        };
+        if fields.len() != arguments.len() {
+            return Ok(false);
+        }
+        for (field, &argument) in fields.into_iter().zip(arguments) {
+            if self.field_carrier(field)? != self.carrier(argument)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn carrier(&mut self, carrier: ClauseCarrier) -> Result<TermHandle, &'static str> {
         self.field_carrier(FieldCarrier::Clause(carrier))
     }
@@ -1146,7 +1182,18 @@ impl<'a> Declarations<'a> {
                     let ClauseCarrier::Structural(record) = value.carrier else {
                         return Err("a case construction of data that is not a sum");
                     };
-                    if let Some(sum) = self.sums.iter().find(|known| known.record == record) {
+                    let carriers = arguments
+                        .iter()
+                        .map(|&argument| clause.values[argument as usize].carrier)
+                        .collect::<Vec<_>>();
+                    if self.sums.iter().any(|known| known.record == record)
+                        && self.payloads_fit(record, *case, &carriers)?
+                    {
+                        let sum = self
+                            .sums
+                            .iter()
+                            .find(|known| known.record == record)
+                            .expect("the sum was found above");
                         let position = sum
                             .cases
                             .iter()

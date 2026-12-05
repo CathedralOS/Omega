@@ -358,8 +358,14 @@ pub(crate) fn abstract_requirement_may_have_operator_bound(
         return parent.is_valid() && program.symbols.get(parent).kind == symbols::SymbolKind::Trait;
     };
     let signatures = program.trait_machine_signatures(declaration);
+    // A refinement's own clause (`trait Same = Base { machine same ensures
+    // ... }`) is a member of the refining trait as surely as a declared one.
+    let refined_member = declaration
+        .refinement_clauses
+        .iter()
+        .any(|clause| clause.signature.symbol == owner);
     if signatures.len() != declaration.machines.len()
-        || !signatures.iter().any(|signature| signature.symbol == owner)
+        || !(refined_member || signatures.iter().any(|signature| signature.symbol == owner))
     {
         return true;
     }

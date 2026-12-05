@@ -2619,9 +2619,10 @@ impl Program<'_> {
                             self.through_shared_referent(id, &mut path, record, regions)?;
                         ty = ValueType::Record(referent.record(), Qualification::NONE, inner);
                     }
-                    let path = crate::read::contracts::static_read_path(&path).ok_or_else(|| {
-                        unavailable("dynamic selection used as a static structural subject")
-                    })?;
+                    let path =
+                        crate::read::contracts::static_read_path(&path).ok_or_else(|| {
+                            unavailable("dynamic selection used as a static structural subject")
+                        })?;
                     if ty != expected {
                         return Err(unavailable(
                             "Identity operand differs from the written carrier",
@@ -3121,11 +3122,15 @@ impl Program<'_> {
         if places.is_empty() {
             return Ok(proposition.clone());
         }
-        terminal_semantics::substitution::substitute_proposition_structural_places_with(
-            proposition,
-            &|place| places.get(place.get() as usize - 1),
-        )
-        .map_err(|what| refuse_at(id, Unserved::Contract(what)))
+        // Renaming formals to actual places can reverse an equality's
+        // canonical operand order, so restore it as call substitution does.
+        let rebound =
+            terminal_semantics::substitution::substitute_proposition_structural_places_with(
+                proposition,
+                &|place| places.get(place.get() as usize - 1),
+            )
+            .map_err(|what| refuse_at(id, Unserved::Contract(what)))?;
+        crate::canonical::canonical_clause(rebound, id)
     }
 
     pub(in crate::read) fn predicate_body(

@@ -423,6 +423,11 @@ path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/refinement_r
 required-features = ["test-support"]
 
 [[test]]
+name = "checking_predicate_call_places"
+path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/predicate_call_places.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "checking_generic_shared_requests"
 path = "pipeline/06_lowered-program-to-checked-program/tests/proofs/generic_shared_requests.rs"
 required-features = ["test-support"]

@@ -97,6 +97,12 @@ impl TypedReferences for Capture<'_> {
             // also exposes the template, whose clauses are a separate read.
             // So are a template requirement's, which its own check form reads.
             None => {
+                // A refinement's own clause is read as part of its base
+                // requirement's admitted view (stage 04 appends it there), so
+                // that view answers its questions in the supplier's scope.
+                if self.refinement_read_in_view(signature) {
+                    return false;
+                }
                 // Walking a trait also visits signatures formed for its other
                 // applications. Only an admitted view reads those substituted
                 // parameters. The declaration reads its original signature.
@@ -633,5 +639,43 @@ impl Capture<'_> {
             call.authored_call_selection?,
         );
         (!selected.is_empty()).then_some(selected)
+    }
+}
+
+impl Capture<'_> {
+    /// True when an admitted signature view carries every postcondition of
+    /// this refinement clause, keyed by each clause's authored keyword span.
+    fn refinement_read_in_view(
+        &self,
+        signature: &crate::source_state::signature::StateSignature,
+    ) -> bool {
+        let refines = self.typed.traits().into_iter().any(|declaration| {
+            declaration
+                .refinement_clauses
+                .iter()
+                .any(|clause| clause.signature.symbol == signature.symbol)
+        });
+        if !refines {
+            return false;
+        }
+        let spans = self
+            .typed
+            .state_signature_contracts(signature)
+            .iter()
+            .map(|contract| (contract.kind.clone(), contract.keyword_source_span))
+            .collect::<Vec<_>>();
+        if spans.is_empty() || spans.iter().any(|(_, span)| span.is_none()) {
+            return false;
+        }
+        self.signature_views.iter().any(|view| {
+            view.symbol != signature.symbol && {
+                let carried = self.typed.state_signature_contracts(view);
+                spans.iter().all(|(kind, span)| {
+                    carried.iter().any(|contract| {
+                        &contract.kind == kind && contract.keyword_source_span == *span
+                    })
+                })
+            }
+        })
     }
 }
