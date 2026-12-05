@@ -67,17 +67,14 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Start a bullet with `mbx xtask sample-gate --source-only --filter samples/cli/facts/<core-or-extended>/<family>` on its largest family, and confirm the cause at your revision before repairing it. A shared diagnostic shows where the programs stop, not that they share one root cause.
   - A sector that says a session claimed it was being worked on 2026-12-04. Delete a bullet when its samples pass the full gate, and recount with `mbx xtask sample-gate --summarize build/source.json`.
 
-- **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** 27 historical domain failures still need verification.
-  - 27 samples: "this value's type carries no domain and the parameter it is passed for declares …: a type gains or loses a domain only through a cast that names the d". Families: `w100` 3, `foreign_nested_record_backing` 2, `foreign_retained_mutable_borrow` 1, `address_model_package` 1, and 20 more.
+- **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** 25 historical domain failures still need verification.
+  - 25 samples: "this value's type carries no domain and the parameter it is passed for declares …: a type gains or loses a domain only through a cast that names the d". Families: `w100` 3, `foreign_retained_mutable_borrow` 1, `address_model_package` 1, and 20 more.
 
 - **SAMPLE-SECTOR-REACH-AND-RESULT-DOMAIN.** Recheck the remaining historical result-domain failures.
-  - 30 samples: "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set: declar". Families: `foreign_nested_record_backing` 8, `foreign_retained_mutable_borrow` 8, `selected_provider_issuance` 8, `case_store_shapes` 1, `const_extent_node_ordinal` 1, and 4 more.
+  - 14 samples: "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set: declar". Families: `foreign_retained_mutable_borrow` 8, `case_store_shapes` 1, `const_extent_node_ordinal` 1, and 4 more.
 
 - **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 6 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
   - 6 samples across five families: "cannot prove requires contract for call ...".
 
 - **SAMPLE-SECTOR-TERMINATION.** Prove termination for the remaining recursive calls.
   - Identify the ten remaining programs from the recursive-call failures at `0b040607` and verify their expected output and termination.
-
-- **SAMPLE-SECTOR-UNCLAIMED-HEAD.** 261 failing samples. A session claimed this sector (unclaimed part 1: the larger half of the unclaimed groups, re-measured at `a6ad2d70`) on 2026-12-04. The split and gate report are in the project files under `samples-unclaimed/`. Groups whose family another sector already works (`named_const_callable_family`, `reference_recast_backing_footprint`, the `checked_asm_*` families) stay with that sector.
-  - 5 samples: "this value's type carries no domain and the local it initializes declares …: a type gains or loses a domain only through a cast that names the domain…". Families: `opaque_closed_carrier_exchange` 2, `probes/borrowed_ascii_array_param` 1, `probes/derived_content_partition` 1, `probes/derived_content_partition/repeated` 1.
