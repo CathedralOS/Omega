@@ -1,1 +1,4 @@
-{"role":"program"}
+{
+  "role": "program",
+  "host_fixture": "retained_shared_borrow"
+}

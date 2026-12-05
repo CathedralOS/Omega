@@ -10,20 +10,20 @@ fn cohort(valid: bool) -> crate::lowering::Elaboration {
             vec![returns(call(2, vec![slot(0, u32_type())]))],
         )
     };
-    let helper = machine(
-        vec![u32_type()],
-        vec![returns(strict(
-            Strict::Subtract,
-            slot(0, u32_type()),
-            unsigned(1),
-        ))],
-    );
+    let helper = Machine {
+        requires: vec![at_least(1, 1)],
+        ..machine(
+            vec![u32_type()],
+            vec![returns(strict(
+                Strict::Subtract,
+                slot(0, u32_type()),
+                unsigned(1),
+            ))],
+        )
+    };
     let mut machines = vec![entry, helper];
     machines.extend((0..30).map(|_| add_of_formals(vec![at_most(1, 100), at_most(2, 100)])));
-    let mut elaboration = lower(machines).unwrap();
-    elaboration.private_inputs = vec![id(2)];
-    elaboration.local_results = vec![id(2)];
-    elaboration
+    lower(machines).unwrap()
 }
 
 #[test]

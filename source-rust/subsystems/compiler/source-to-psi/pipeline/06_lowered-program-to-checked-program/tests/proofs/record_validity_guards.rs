@@ -20,7 +20,7 @@ const CONVERSION: &str = include_str!("../../../../../../../../source/library/co
 
 const HELPER: &str = r#"
 data Frame [copy] { tag: u8; first: u8; }
-machine valid(frame: Frame) -> bool reaches none { frame.tag == 165u8 }
+machine valid(frame: Frame) -> bool reaches none ensures result == (frame.tag == 165u8) { frame.tag == 165u8 }
 machine good(frame: Frame) -> u8 reaches none requires valid(frame) { frame.first }
 machine bad(frame: Frame) -> u8 reaches none requires !valid(frame) { 0u8 }
 machine decode(frame: Frame) -> u8 reaches none {
@@ -45,7 +45,7 @@ data Failure [copy] { case InvalidTag; }
 
 machine view_valid<'view>(frame: @'view Frame) -> bool reaches none { frame.tag == 165u8 }
 trait Validity { machine valid(frame: Frame) -> bool reaches none; }
-TagValidity satisfies Validity { machine valid(frame: Frame) -> bool reaches none { frame.tag == 165u8 } }
+TagValidity satisfies Validity { machine valid(frame: Frame) -> bool reaches none ensures result == (frame.tag == 165u8) { frame.tag == 165u8 } }
 machine good(frame: Frame) -> |conversion|::Result<u8, Failure>
 reaches none
 requires TagValidity::valid(frame)
@@ -94,22 +94,15 @@ fn swapped(source: &str) -> String {
     changed
 }
 
-/// Every machine of a test program is an entry, so the test names the
-/// helpers whose results are summarized, as a compilation names its private
-/// machines.
-fn summarized(elaboration: &mut source_compiler::test_support::lowering::Elaboration) {
-    elaboration.local_results = elaboration.module.machines.iter().map(|m| m.id).collect();
-}
-
 #[test]
 fn a_helper_test_of_a_record_decides_each_arm() {
-    program(HELPER).judged(summarized).accepted();
+    program(HELPER).judged(|_| ()).accepted();
 }
 
 /// With the arms swapped, neither call's requirement holds.
 #[test]
 fn a_helper_test_of_a_record_refuses_the_other_arm() {
-    let rejection = program(&swapped(HELPER)).judged(summarized).rejected();
+    let rejection = program(&swapped(HELPER)).judged(|_| ()).rejected();
     assert_eq!(rejection.unproved.len(), 2, "{rejection:?}");
 }
 

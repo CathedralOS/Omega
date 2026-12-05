@@ -34,7 +34,7 @@ reachable private wait. Source compilation and publication happen before the tim
 
 Formation builds the control-flow graph and value-type context once for each machine. Return inference, entry inference and final checking share that structure. Each phase judges its obligations against the contracts available in that phase.
 
-Establishment routes (`Issuance::Only` / `IssuedBy`) and writer rules (`allow_writers`) are decoupled under [domains.md](../../../../../../wiki/spec/language/domains.md) and [access.md](../../../../../../wiki/spec/resources/access.md#plans-and-admitted-supply): field writes beneath an issued value are governed by `allow_writers`, predicates, `Content`, and borrows rather than `Issuance::Only`. Removing the legacy issuer-only write check (`unauthorized_routed_write`) is tracked under `SAMPLE-SECTOR-UNCLAIMED-HEAD` in `TASKS.md`.
+Establishment routes (`Issuance::Only` / `IssuedBy`) and writer rules (`allow_writers`) are decoupled under [domains.md](../../../../../../wiki/spec/language/domains.md) and [access.md](../../../../../../wiki/spec/resources/access.md#plans-and-admitted-supply): field writes beneath an issued value are governed by `allow_writers`, predicates, `Content`, and borrows rather than `Issuance::Only`.
 
 ## Find the code
 
@@ -504,93 +504,14 @@ formal's position from its row, requires those positions to increase in
 contract order, and gives the runtime formals the remaining positions in
 their own order. A row that breaks either is `ForeignIdentity`.
 
-## Result summaries
+## Written contracts only
 
-A caller in the same package may rely on what a private helper's body
-returns, not only on the `ensures` its author wrote. A helper that widens its
-input under `requires narrow >= 300 && narrow <= 500` and writes no guarantee
-still returns a value in that range, and its caller may pass the result to a
-machine that requires it.
-[Local call summaries](../../../../../../wiki/spec/language/state_contracts.md#local-call-summaries):
-"An exact checked call inside the same fingerprinted verification unit may
-use the callee's written contract plus checked body-derived result and state
-facts", and "Derive and check a reusable summary against the body; each call
-substitutes its evaluated actual arguments".
-
-[result_summaries.rs](src/calls/result_summaries.rs) runs before anything is
-decided. For each machine elaboration lists in `Elaboration::local_results`
-(a private machine of the subject package or of a dependency whose body the
-compilation reads: only its own package can call it, so no other verification
-unit can), callees first, it describes every normal return in the machine's
-formals and `result`: each comparison known on that return that names
-`result` (what the returned value equals when that is a formal or a literal,
-what a callee's guarantee or a guard says of it), and the literal bounds the
-prover finds for the returned value. The summary is what every return
-establishes: the comparisons all the descriptions hold and the widest of the
-returns' bounds. It becomes one more `ensures` clause of the machine only
-when the prover and the kernel decide it on every return, and then owes a
-`NormalGuarantee` per return and a `PublishedGuarantee` like an authored
-clause. Callers read it as `CalleeGuarantee` knowledge with no rule of their
-own, and a private helper's inferred input condition (`entry_inputs.rs`,
-which runs next) is described from facts that include it.
-
-The same machines can also get a content conservation law from their bodies.
-[content_summaries.rs](src/calls/content_summaries.rs) runs at the start of
-`prepare_replay`, before structural qualifications are validated, because a
-summarized body that rebuilds its pieces casts them under that law. For each
-content projection the machine states no law over, it proposes one equation:
-its owned inputs that carry the projection against the places of its result
-that carry it. The semantic checker proves the proposal against the body as it
-proves an authored law (`checked_returns`), and only a proved proposal is
-published, through the same `publish` as a result summary. A nested state that
-hands its inputs on or rebuilds them therefore conserves content for the
-machine that enters it.
-
-Summaries run once more after input inference. A helper that omits
-`requires` is first summarized under no input, which is already what its
-caller's later arrivals need when the body returns it whatever it is given;
-what it returns only because of the input its callers establish is a further
-clause, added when it is not already in the contract.
-
-A private helper can establish a fact about its immutable scalar arguments
-when it returns. For example, if a guard returns only when its Boolean input
-is true, its caller learns that the argument was true on the continuation.
-The checker proves the fact at every normal exit and ties that evidence to
-the exit and its returned value, including a Unit return.
-
-Input inference states, beside the facts a caller holds about an actual, the
-interval the caller derives for it (`entry_inputs.rs`, `derived`): `step(total)`
-after `total = v1 + v2` carries the sum's bounds, which no fact names. A
-bound that holds only by cases is found too, for an actual and for a returned
-value: under a guard `20 <= v && v <= 60` the limits lie inside the join's
-disjunctive fact, so `Prover::literal_bounds` tries each literal such a fact
-compares the value with as a goal, on a side that has no bound of its own.
-
-A summary that some return does not establish is not added, and the machine
-keeps its written contract; so does a public machine, a dependency, a
-requirement, a selected implementation, a Build selection and a machine stage
-04 generated. Nothing is assumed around a call cycle, because a summary is in
-no contract before it is proved.
-
-Input inference also states the case a sum input holds. A nested state
-that reads a payload of its `Slot` input needs `chosen in Slot::Present` the
-way it needs a scalar's bound, and no scalar name carries a case. Each
-arrival states a case of a formal when the caller's storage decides it and
-the callee's entry names it (`held_cases` in `entry_inputs.rs`); an arrival
-that passes another case then fails the joined requirement.
-
-Not served: a result that is not a scalar; what a helper stores through a
-borrowed formal; a fact that names `result` inside a term
-(`result + 1 <= n`), which a return's guarantee does not substitute; and one
-alternative per return. A helper that returns its input inside `[20, 60]` and
-40 otherwise is known to return a value in `[20, 60]`, not `value` or 40: a
-caller's proof splits at most once over a disjunction, and with alternatives
-kept, the deleted corpus program
-`pass/calls/private_arrival_guarded_helper_range_exit` was rejected where its
-caller passes the result to a private helper. Only the module's fingerprint
-records which body a caller's proof depended on: the per-fact dependency the
-specification asks for ("Using a body-derived fact records a dependency on
-that exact checked body") waits for dependency slices.
+Every machine—public, private, or nested—is checked strictly against its
+written contract (`requires`, `ensures`, and `crashes`). Stage 06 does not
+infer preconditions from callers, synthesize body-derived result or content
+summaries, or narrow crash routes across calls. A caller sees only what a
+callee's written contract publishes, and a callee body sees only its own
+written `requires` at entry.
 
 A witness can use a helper with a narrower field-write guarantee by allowing
 the call to invalidate the whole mutable argument. The checker still judges
@@ -599,36 +520,6 @@ the witness requirement to the checked root body, including its source
 declaration, fixed entry premises and promised results. A witness that needs
 to preserve a fact about a sibling field can be retried with the concrete
 helper body and its checked field writes.
-
-## Crash-route summaries
-
-A nested state or private helper may write `crashes? Trap` while its body
-crashes only under a condition its caller can rule out. A nested `step(value)
-crashes? Trap` whose body calls `maybe_zero(value)` (route `value == 0`) crashes
-only when `value == 0`, so a caller holding `value != 0` owes no crash route.
-[Guarded crashes](../../../../../../wiki/spec/language/effects.md#guarded-crashes):
-"Only a body in the same fingerprinted verification unit may supply a local
-summary; otherwise use the published ceiling."
-
-`crashes::infer` ([crashes.rs](src/effects/crashes.rs)) runs after result and
-input inference, callees first. For each cause a machine publishes as `Truth`,
-it builds the narrower route from the machine's crash sites: a site the prover
-disproves adds nothing, a call adds its callee's guarded route, and a `crash`
-adds the path decisions before it when they are stated over the entry. The
-proposal is kept only when every crash site of the body is proved within it.
-How the result reaches callers depends on the clause (`Narrowing`):
-
-- A machine that omitted `crashes` (`Narrowing::Contract`) had each reached
-  cause published as `Truth` by stage 05. The proved routes replace them in its
-  contract, and each caller's crash continuations are substituted again.
-- A machine that wrote a ceiling and is in `Elaboration::local_results`
-  (`Narrowing::Summary`) keeps the ceiling as its published contract, because
-  Psi admission requires authored and published routes to agree. The proved
-  routes go to `MachineTables::crash_summaries` of the machine and of each
-  caller. A call site reads its callee's summary in place of the ceiling, and
-  a summary without the cause disproves the call's route. The machine's own
-  crash sites are checked against its summary at discharge, which re-proves
-  it. A bare `crashes Cause` promises the crash and is never summarized.
 
 ## The rows are checked against the lowered form
 
@@ -1489,9 +1380,16 @@ to the quotient. This too rests on a provisional kernel rule
 
 An exact remainder by a nonzero literal divisor (excluding signed `-1`) is
 zero when its dividend expands over exact add, subtract, multiply, widen and
-exact cast into a polynomial whose every coefficient is divisible by that
-divisor (`multiple_remainder_bound`), resting on the provisional kernel rule
-`IntegerMultipleRemainder`.
+exact cast into a polynomial where every term either has a coefficient
+divisible by that divisor or carries an independently checked zero-remainder
+premise for that same carrier and divisor (`multiple_remainder_bound`), resting
+on the provisional kernel rule `IntegerMultipleRemainder`
+([integer certificates](../../../../../../wiki/spec/terminal-psi/integer_certificates.md#integeraffinebound)).
+Under the [arithmetic rule freeze and retirement policy](../../../../../../wiki/spec/proofs/foundation.md#admitting-an-arithmetic-rule),
+no new provisional integer certificate rules may be added; wiring checked
+zero-remainder premises into `IntegerMultipleRemainder` and retiring all
+provisional and unmarked `rule_instance` fallbacks into checked core derivations
+are tracked under `RETIRE-PROVISIONAL-ARITHMETIC-RULES` in `TASKS.md`.
 
 A bitwise and or or with a nonnegative literal takes a bound from both bounds
 of its operand together (`bitwise_within_prefix`): values between two
@@ -1518,10 +1416,8 @@ route's verdict is `Incomplete`: the second and third items below, and any
 goal on an exclusive or, a bitwise and, or or not, a wrapping or saturating
 operation, or a quotient or remainder whose divisor bounds do not establish
 a usable range. The dependence is read from the result
-equations of the values the goal names, never from how a search ended, and
-it follows an inferred input or result across a call (`Unreached`): a formal
-whose inferred condition describes such an actual, and the result of a
-private helper whose body returns one. A written contract does not carry it:
+equations of the values the goal names, never from how a search ended. A
+written contract does not carry it:
 an arrival or return that cannot establish a written clause is judged where
 the operation is, and a caller that needs more than a written contract
 states is rejected. A goal that fails on add, subtract, multiply, a cast, a
@@ -1728,8 +1624,9 @@ decision from. It discharges an elaborated closure and returns:
   formed ([Loans](#loans)), with the call's site.
 - `Rejected`, for a use of storage: one `UnestablishedUse` per operation or
   edge that some path reaches with nothing stored into what it reads, or
-  that observes the zeroed storage of a gated type, with its source site
-  and, for the latter, the declaration's. `reject_diagnostic()` gives `unestablished storage:
+  that observes gated storage before its invariant holds. The error identifies
+  the use. When a declaration or exclusive recast opened an establishment
+  window, a note identifies its source location. `reject_diagnostic()` gives `unestablished storage:
   <detail>`. One such use rejects the program even when every unproved
   obligation would only be `Incomplete`.
 - `Rejected`: one `UnprovedObligation` per obligation that was not, each with

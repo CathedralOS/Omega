@@ -932,11 +932,9 @@ where
         else {
             return None;
         };
-        // This formation produces a record reference. A scalar reference
-        // also needs its physical load/store codec.
         if !matches!(
             crate::structural_shape(self.types.clone(), referent)?,
-            StructuralTypeShape::Record { .. }
+            StructuralTypeShape::Record { .. } | StructuralTypeShape::PrimitiveScalar(_)
         ) {
             return None;
         }
@@ -992,6 +990,19 @@ where
         else {
             return false;
         };
+        if matches!(
+            crate::structural_shape(self.types.clone(), *referent),
+            Some(StructuralTypeShape::PrimitiveScalar(_))
+        ) {
+            let Some((StructuralPathSegment::FixedRange { start, end }, backing)) =
+                path.split_last()
+            else {
+                return false;
+            };
+            return self
+                .byte_window_recast(source, backing, reference)
+                .is_some_and(|window| window.accepts(*start, *end));
+        }
         if !crate::references::reference_views::plain_storage(
             self.types.clone(),
             array.declaration,

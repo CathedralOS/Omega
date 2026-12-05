@@ -580,8 +580,21 @@ machine build_entry() -> i64 { masked_join(-5i64, true) }
             ),
         ),
     ] {
+        let explicit = positive_sample
+            .replace(
+                "machine step(m: u64) -> u64 {",
+                "machine step(m: u64) -> u64 requires m >= 40u64 && m <= 63u64 {",
+            )
+            .replace(
+                "machine step(m: u64, flag: bool) -> u64 {",
+                "machine step(m: u64, flag: bool) -> u64 requires m >= 40u64 && m <= 63u64 {",
+            )
+            .replace(
+                "machine pass(m: u64) -> u64 { m }",
+                "machine pass(m: u64) -> u64 requires m >= 40u64 && m <= 63u64 ensures result == m { m }",
+            );
         let positive = judge_build(&format!(
-            "{positive_sample}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
+            "{explicit}\nmachine build_entry() crashes? Trap {{ main(); }}\n"
         ))
         .unwrap();
         assert!(
@@ -677,14 +690,10 @@ machine < Wrap::lt(left: i32 in Wrap, right: i32) -> bool
 ensures result == ((left as -Wrap) < right)
 { (left as -Wrap) < right }
 public machine store(grid: @mutable [i32; 200], a: i32 in Wrap, b: i32 in Wrap) {
-    transition a + b >= 0 && a + b < 200 {
-        true -> put(grid, a, b),
-        false -> done(),
+    match a + b >= 0 && a + b < 200 {
+        true -> { grid[(a + b) as -Wrap] = 7; },
+        false -> {},
     }
-    machine put(grid: @mutable [i32; 200], a: i32 in Wrap, b: i32 in Wrap) {
-        grid[(a + b) as -Wrap] = 7;
-    }
-    machine done() {}
 }
 "#;
     let positive = crate::tests::entryless::judged(source, false);

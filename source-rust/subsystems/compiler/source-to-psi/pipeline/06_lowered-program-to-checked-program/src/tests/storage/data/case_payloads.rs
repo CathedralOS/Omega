@@ -645,8 +645,9 @@ machine route(source: Source, flag: bool) -> u32 {{ {tested} }}
         )),
         NO_CASE
     );
-    // When every arrival passes Path, the excluding arm never runs.
-    assert_eq!(entry("", tested), "accepted");
+    // Without a written precondition on `route`, the excluding arm stays open.
+    assert_eq!(entry("", tested), NO_CASE);
+    assert_eq!(entry("requires source in Source::Path", tested), "accepted");
     let replaced = "mutable held: Source = source; \
                     held = Source::Git { repository: 1, revision: 2 }; held.location";
     assert_eq!(entry("requires source in Source::Path", replaced), NO_CASE);
@@ -737,8 +738,8 @@ fn arm_read(arm: &str) -> String {
     format!(
         r#"
 data Slot {{ case Full(n: u32); case Empty; }}
-machine peek(held: @mutable Slot) -> u32 {{ 0 }}
-machine refill(held: @mutable Slot) -> u32 {{
+machine peek(held: @mutable Slot) -> u32 ensures result == 0 {{ 0 }}
+machine refill(held: @mutable Slot) -> u32 ensures result == 0 {{
     $held = Slot::Full {{ n: 9 }};
     0
 }}
@@ -1002,12 +1003,10 @@ data Interval [copy]
     case Point(lo: u64, hi: u64);
 }
 machine build_entry(interval: Interval) -> u64 {
-    transition interval {
-        Interval::Point { lo, hi } -> width(lo, hi),
-        Interval::Empty -> zero(),
+    match interval {
+        Interval::Point { lo, hi } -> hi - lo,
+        Interval::Empty -> 0,
     }
-    machine width(lo: u64, hi: u64) -> u64 { hi - lo }
-    machine zero() -> u64 { 0 }
 }
 "#;
     let positive = judge_build(source).unwrap();
@@ -1021,9 +1020,9 @@ machine build_entry(interval: Interval) -> u64 {
         panic!("{negative:?}");
     };
     assert!(
-        unproved.iter().any(|row| row.statement.contains(
-            "exact arithmetic in machine `width` state `entry` return value may overflow `u64`"
-        )),
+        unproved.iter().any(|row| row
+            .statement
+            .contains("exact arithmetic in machine `build_entry`")),
         "{negative:?}"
     );
 }

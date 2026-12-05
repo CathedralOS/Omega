@@ -64,18 +64,22 @@ fn compile(source: &str, core: &[(&str, &str, &str)]) -> Vec<RouteVerdict> {
     compile_with_policy(source, core, crate::ProofWorkPolicy::default())
 }
 
-fn compile_with_policy(
-    source: &str,
-    core: &[(&str, &str, &str)],
-    policy: crate::ProofWorkPolicy,
-) -> Vec<RouteVerdict> {
+fn prepared_laws(source: &str, core: &[(&str, &str, &str)]) -> prepared_source::PreparedTypedTrees {
     let typed = crate::tests::build_purpose::frontier_with_core(
         source,
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
         core,
     );
-    let prepared = crate::prepare_fixture(typed);
+    crate::prepare_fixture(typed)
+}
+
+fn compile_with_policy(
+    source: &str,
+    core: &[(&str, &str, &str)],
+    policy: crate::ProofWorkPolicy,
+) -> Vec<RouteVerdict> {
+    let prepared = prepared_laws(source, core);
     let scope = source_provenance::DependencyScope::Product;
     let compilation = crate::lowering::prepare_compilation(
         &prepared,
@@ -175,15 +179,45 @@ fn a_three_summand_grant_leaves_the_four_term_sample_law_incomplete() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../../../../../samples/spec/build/proof_expansion_terms/local/main.omg"
     ));
-    let verdicts = compile_with_policy(
-        source,
-        NAT_CORE,
-        crate::ProofWorkPolicy::with_index_expansion_terms(3),
+    let subjects = [Some(crate::tests::build_purpose::package())];
+    let lower = crate::lowering::lower(crate::lowering::CompilationLowering {
+        owner: prepared_laws(source, NAT_CORE),
+        compilation: crate::tests::build_purpose::roster(
+            &[],
+            &subjects,
+            source_provenance::DependencyScope::Product,
+        ),
+        publication: terminal_codec::TerminalPublication::Invocation,
+    })
+    .unwrap();
+    let terminal_check_tables::compilation::TerminalCompilation::Prepared(program) =
+        lower.program()
+    else {
+        panic!("expected a prepared mathematical signature");
+    };
+    let law = program
+        .mathematics
+        .laws
+        .iter()
+        .find(|law| law.machine_name == "four_term_expansion")
+        .unwrap();
+    let row = u64::from(law.statement);
+    let policy = crate::ProofWorkPolicy::with_index_expansion_terms(3);
+    let Err(findings) = crate::judge_publication(lower, Default::default(), policy) else {
+        panic!("three summands cannot publish the four-term law");
+    };
+    let [diagnostic] = findings.as_slice() else {
+        panic!("{findings:?}")
+    };
+    assert_eq!(
+        diagnostic.exceeded_provision,
+        Some(diagnostics::ExceededProvision {
+            resource: "proof_index_expansion_terms",
+            limit: 3,
+            requested: 4,
+            coordinate: row,
+        })
     );
-    let law = unproved(&verdicts);
-    assert_eq!(law.machine, "four_term_expansion");
-    assert_eq!(law.cause, UnprovedCause::BudgetExhausted);
-    let diagnostic = law.reject_diagnostic();
     assert_eq!(
         diagnostic.refusal_kind,
         Some(diagnostics::CheckingRefusalKind::IncompleteLawProof.into())
@@ -313,7 +347,13 @@ ensures |proof|::Identity::<Peano>(plus(times(a, {nested}), times(a, {nested})),
     let verdicts = compile(&peano_with(&law), &[]);
     let law_failure = unproved(&verdicts);
     assert_eq!(law_failure.machine, "too_wide");
-    assert_eq!(law_failure.cause, UnprovedCause::BudgetExhausted);
+    assert_eq!(
+        law_failure.cause,
+        UnprovedCause::IndexExpansionTermsExhausted {
+            limit: 64,
+            requested: 128
+        }
+    );
     let message = law_failure.reject_diagnostic().message;
     assert!(
         message.contains("ran out of proof budget")
@@ -335,7 +375,13 @@ ensures |proof|::Identity::<Peano>(plus(plus(times(a, {nested}), times(a, {neste
     let verdicts = compile(&peano_with(&sixty_five), &[]);
     let law_failure = unproved(&verdicts);
     assert_eq!(law_failure.machine, "just_over_default");
-    assert_eq!(law_failure.cause, UnprovedCause::BudgetExhausted);
+    assert_eq!(
+        law_failure.cause,
+        UnprovedCause::IndexExpansionTermsExhausted {
+            limit: 64,
+            requested: 65
+        }
+    );
     let message = law_failure.reject_diagnostic().message;
     assert!(
         message.contains("index_expansion_terms")

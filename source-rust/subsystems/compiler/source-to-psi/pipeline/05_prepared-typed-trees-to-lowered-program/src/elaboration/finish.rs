@@ -284,7 +284,8 @@ pub(super) fn finish_reading_into<'source>(
             )
         })?,
     );
-    publication::reach::publish(entry, &services, &mut elaboration)?;
+    let install_work = static_interrupt_install_work(&program);
+    publication::reach::publish(entry, &services, &install_work, &mut elaboration)?;
     calling_abis.publish(&mut elaboration.module)?;
     program.publish_record_layouts(diagnostic, &mut elaboration.module)?;
     program.publish_access_view_storage(diagnostic, &mut elaboration.module)?;
@@ -477,4 +478,55 @@ pub(super) fn finish_reading_into<'source>(
         installed_interrupt_sites,
         pending_publication,
     })
+}
+
+/// Maps each concrete `X86StaticInterruptScope::run` boundary to its selected
+/// `StaticInterruptWork` machine (`static_machine_ordinal == 2`) before
+/// `declare::declare` populates boundary declarations, so `publication::reach`
+/// propagates `Work`'s checked reach (such as `InterruptControl`) onto the
+/// installer boundary and its callers.
+fn static_interrupt_install_work(
+    program: &read::Program<'_>,
+) -> Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)> {
+    use crate::source_state::static_applications::StaticMachineBindingValue;
+    use language_core::sealed_intrinsics::SealedIntrinsic;
+    use language_core::static_interrupts::StaticInterruptOperation;
+
+    let typed = program.typed;
+    let mut pairs = Vec::new();
+    for (boundary_id, row) in program.boundaries.rows.iter() {
+        if typed.sealed_callable(row.source)
+            != Some(SealedIntrinsic::StaticInterrupt(
+                StaticInterruptOperation::Install,
+            ))
+        {
+            continue;
+        }
+        let Ok(Some(instantiation)) = typed.machine_instantiation(row.source) else {
+            continue;
+        };
+        let bindings = typed
+            .expression_table
+            .static_machine_application_bindings(instantiation.binding_application());
+        let mut ordinal = 0u32;
+        for binding in bindings {
+            let StaticMachineBindingValue::Machine(selected) = &binding.value else {
+                continue;
+            };
+            if ordinal == 2 {
+                if let Some(selected_machine) =
+                    typed.machine_by_own_or_state_symbol(selected.symbol)
+                    && let Some((work_id, _)) = program
+                        .symbols
+                        .iter()
+                        .find(|(_, sym)| **sym == selected_machine.symbol)
+                {
+                    pairs.push((boundary_id, work_id));
+                }
+                break;
+            }
+            ordinal += 1;
+        }
+    }
+    pairs
 }

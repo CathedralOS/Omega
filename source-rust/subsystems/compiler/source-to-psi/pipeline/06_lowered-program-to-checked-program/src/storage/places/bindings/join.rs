@@ -171,10 +171,6 @@ impl<'a> AtJoin<'_, 'a> {
         }
         Ok(true)
     }
-
-    pub(crate) fn observations(&mut self) -> CallObservations<'_, 'a> {
-        self.inputs.observations()
-    }
 }
 
 impl crate::Bindings for AtJoin<'_, '_> {

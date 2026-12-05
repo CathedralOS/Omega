@@ -4,7 +4,6 @@
 use super::*;
 
 mod call;
-mod call_observations;
 mod entry;
 mod held;
 mod join;
@@ -12,14 +11,23 @@ mod returned;
 
 pub(crate) use call::AtCall;
 pub(super) use call::TheoremSubjects;
-pub(crate) use call_observations::CallObservations;
-#[cfg(test)]
-pub(super) use call_observations::formal_observation_path;
 pub(crate) use entry::AtEntry;
 pub(crate) use held::clause_input;
 pub(super) use held::{Held, Named, Observed, extended, position_of};
 pub(crate) use join::AtJoin;
 pub(crate) use returned::{InputPlaces, Returned};
+
+pub(in crate::storage::places) fn canonical_segment(
+    segment: &Segment,
+) -> Option<CanonicalStructuralPathSegment> {
+    match segment {
+        Segment::Field(field) => Some(CanonicalStructuralPathSegment::Field(*field)),
+        Segment::Case(case) => Some(CanonicalStructuralPathSegment::Case(*case)),
+        Segment::FixedIndex(index) => Some(CanonicalStructuralPathSegment::FixedIndex(*index)),
+        Segment::Referent => Some(CanonicalStructuralPathSegment::Referent),
+        _ => None,
+    }
+}
 
 impl<'a> Storage<'a> {
     /// A readable reborrow observes the same cells through the descriptor's

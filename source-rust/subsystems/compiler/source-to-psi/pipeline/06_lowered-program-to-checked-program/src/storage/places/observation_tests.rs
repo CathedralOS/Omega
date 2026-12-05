@@ -1,47 +1,4 @@
-use super::bindings::formal_observation_path;
 use super::*;
-use semantic_vocabulary::StructuralFieldId;
-
-#[test]
-fn call_observation_keeps_the_first_readable_formal_across_exact_prefixes() {
-    let root = PlaceId::new(1).unwrap();
-    let field = StructuralFieldId::new(2).unwrap();
-    let sibling = StructuralFieldId::new(3).unwrap();
-    let at = |root, segments| Lineage { root, segments };
-    let whole = at(root, vec![]);
-    let narrowed = at(root, vec![Segment::Field(field)]);
-    let disjoint = at(root, vec![Segment::Field(sibling)]);
-    let foreign = at(PlaceId::new(2).unwrap(), vec![]);
-    let recorded = at(root, vec![Segment::Field(field), Segment::FixedIndex(4)]);
-
-    let mut readable = [
-        (&disjoint, 0),
-        (&foreign, 1),
-        (&whole, 4),
-        (&narrowed, 3),
-        (&narrowed, 2),
-    ];
-    readable.sort_unstable();
-    assert_eq!(
-        formal_observation_path(&readable, &recorded),
-        Some((2, vec![CanonicalStructuralPathSegment::FixedIndex(4)]))
-    );
-    let readable = [(&whole, 1), (&narrowed, 2)];
-    assert_eq!(
-        formal_observation_path(&readable, &recorded),
-        Some((
-            1,
-            vec![
-                CanonicalStructuralPathSegment::Field(field),
-                CanonicalStructuralPathSegment::FixedIndex(4)
-            ]
-        ))
-    );
-    assert_eq!(
-        formal_observation_path(&[(&disjoint, 0), (&foreign, 1)], &recorded),
-        None
-    );
-}
 
 fn storage_fixture(source: &str) -> crate::lowering::Elaboration {
     let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
@@ -628,28 +585,6 @@ fn a_recaptured_index_cannot_identify_a_previous_iterations_cell() {
     assert!(
         compared,
         "the saved and fresh reads must reach the recurring capture"
-    );
-}
-
-#[test]
-fn a_runtime_index_can_name_an_actual_but_cannot_enter_a_formal_path() {
-    let root = PlaceId::new(1).unwrap();
-    let selector = ValueId::new(1).unwrap();
-    let whole = Lineage {
-        root,
-        segments: Vec::new(),
-    };
-    let actual = Lineage {
-        root,
-        segments: vec![Segment::RuntimeIndex { selector }],
-    };
-    let mut recorded = actual.clone();
-    recorded.segments.push(Segment::FixedIndex(4));
-
-    assert_eq!(formal_observation_path(&[(&whole, 0)], &recorded), None);
-    assert_eq!(
-        formal_observation_path(&[(&whole, 0), (&actual, 1)], &recorded),
-        Some((1, vec![CanonicalStructuralPathSegment::FixedIndex(4)]))
     );
 }
 

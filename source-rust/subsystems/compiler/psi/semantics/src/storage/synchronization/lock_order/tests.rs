@@ -962,3 +962,30 @@ fn unheld_unlock_store_cannot_forge_lock_permit_in_adversarial_check() {
         .expect("deadlocking wait-while-holding-lock must be rejected");
     assert_eq!(failure.cause, ProgressFailure::CapacityExhausted);
 }
+
+#[test]
+fn runtime_index_wildcard_normalizes_to_all_elements_and_overlaps_fixed_index() {
+    let field = |n| StructuralPathSegment::Field(terminal_psi::TerminalIdentityIndex(n));
+    let runtime_slot = vec![
+        field(1),
+        StructuralPathSegment::RuntimeIndex {
+            index: semantic_vocabulary::ValueId::new(1).unwrap(),
+            obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+        },
+        field(2),
+    ];
+    let fixed_slot_0 = vec![field(1), StructuralPathSegment::FixedIndex(0), field(2)];
+    let other_field = vec![field(3), StructuralPathSegment::FixedIndex(0), field(2)];
+
+    let wild_res = LockResource::local(7, Vec::new())
+        .extended(&runtime_slot)
+        .expect("runtime index extends target as wildcard");
+    assert!(wild_res.has_wildcard());
+    assert_eq!(LockTargets::One(wild_res.clone()).exact(), None);
+
+    let fixed_res = LockResource::local(7, fixed_slot_0);
+    let disjoint_res = LockResource::local(7, other_field);
+    assert!(wild_res.conflicts_with(&fixed_res));
+    assert!(fixed_res.conflicts_with(&wild_res));
+    assert!(!wild_res.conflicts_with(&disjoint_res));
+}

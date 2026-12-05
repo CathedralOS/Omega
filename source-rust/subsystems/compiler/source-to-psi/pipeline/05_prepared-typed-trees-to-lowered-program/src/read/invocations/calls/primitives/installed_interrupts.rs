@@ -96,6 +96,9 @@ impl Program<'_> {
             .receiving_scope
             .scope(self.typed)
             .ok_or_else(|| unserved("installed interrupt registration lost its receiving scope"))?;
+        if receiving_scope.declaration.is_boundary {
+            self.require_boundary_parent_contract(caller, &receiving_scope)?;
+        }
         let registrar_owner = receiving_scope.declaration.symbol;
         let registrar_application = receiving_scope
             .portable_application_identity(self.typed)
@@ -237,6 +240,8 @@ impl Program<'_> {
                 ));
             };
             let MachineParameterContract::Nominal {
+                receiving_trait,
+                receiving_arguments,
                 trait_definition,
                 requirement,
                 trait_arguments,
@@ -247,13 +252,19 @@ impl Program<'_> {
                     "installed interrupt callback must name a boundary trait requirement",
                 ));
             };
+            let (owner_symbol, owner_arguments) = nominal_callback_owner(
+                *receiving_trait,
+                receiving_arguments,
+                *trait_definition,
+                trait_arguments,
+            );
             let owner_trait = self
                 .typed
-                .trait_definition_by_symbol(*trait_definition)
+                .trait_definition_by_symbol(owner_symbol)
                 .ok_or_else(|| {
                     unserved("installed interrupt callback lost its declaring boundary trait")
                 })?;
-            let callback_scope = if trait_arguments.is_empty() {
+            let callback_scope = if owner_arguments.is_empty() {
                 AppliedTraitScope::abstract_scope(owner_trait)
             } else {
                 AppliedTraitScope::new(
@@ -262,7 +273,7 @@ impl Program<'_> {
                     TraitApplicationArguments {
                         lexical_owner,
                         enclosing_data_applications: &[],
-                        arguments: trait_arguments,
+                        arguments: owner_arguments,
                         lifetimes: &[],
                     },
                 )
@@ -270,6 +281,9 @@ impl Program<'_> {
                     unserved("installed interrupt callback lost its applied trait scope")
                 })?
             };
+            if owner_trait.is_boundary {
+                self.require_boundary_parent_contract(caller, &callback_scope)?;
+            }
             let calling_owner_application = callback_scope
                 .portable_application_identity(self.typed)
                 .and_then(|identity| self.typed.type_identity_text(identity))
@@ -296,5 +310,41 @@ impl Program<'_> {
             });
         }
         Ok(callbacks)
+    }
+}
+
+fn nominal_callback_owner<'a>(
+    receiving_trait: SymbolHandle,
+    receiving_arguments: &'a [crate::source_state::types::TypeReferenceHandle],
+    trait_definition: SymbolHandle,
+    trait_arguments: &'a [crate::source_state::types::TypeReferenceHandle],
+) -> (
+    SymbolHandle,
+    &'a [crate::source_state::types::TypeReferenceHandle],
+) {
+    if receiving_trait.is_valid() {
+        (receiving_trait, receiving_arguments)
+    } else {
+        (trait_definition, trait_arguments)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nominal_callback_owner;
+    use symbols::SymbolHandle;
+
+    #[test]
+    fn nominal_callback_owner_prefers_valid_receiving_trait_over_declaring_supertrait() {
+        let receiving = SymbolHandle::from_parts(7, 1);
+        let declaring = SymbolHandle::from_parts(3, 1);
+        assert_eq!(
+            nominal_callback_owner(receiving, &[], declaring, &[]).0,
+            receiving
+        );
+        assert_eq!(
+            nominal_callback_owner(SymbolHandle::invalid(), &[], declaring, &[]).0,
+            declaring
+        );
     }
 }

@@ -125,7 +125,8 @@ pub(super) fn check_worker_protocols(
             for event in events {
                 match event {
                     ProtocolEvent::WriteSignal { subject, value, .. }
-                        if subject == lock_res && cond.matches(*value) == Some(true) =>
+                        if subject.conflicts_with(lock_res)
+                            && cond.matches(*value) == Some(true) =>
                     {
                         return Some(PrivateWaitFailure {
                             machine,
@@ -133,7 +134,9 @@ pub(super) fn check_worker_protocols(
                             cause: ProgressFailure::Unproved,
                         });
                     }
-                    ProtocolEvent::MayResetSignal { subject } if subject == lock_res => {
+                    ProtocolEvent::MayResetSignal { subject }
+                        if subject.conflicts_with(lock_res) =>
+                    {
                         return Some(PrivateWaitFailure {
                             machine,
                             operation,
@@ -161,7 +164,7 @@ pub(super) fn check_worker_protocols(
             match event {
                 ProtocolEvent::WriteSignal { subject, value, .. } => {
                     for (idx, (res, cond)) in signals.iter().enumerate() {
-                        if res == subject && cond.matches(*value) == Some(true) {
+                        if res.conflicts_with(subject) && cond.matches(*value) == Some(true) {
                             signal_resettable[idx] = true;
                         }
                     }
@@ -169,7 +172,7 @@ pub(super) fn check_worker_protocols(
                 ProtocolEvent::AcquireLock { subject, .. }
                 | ProtocolEvent::MayResetSignal { subject } => {
                     for (idx, (res, _)) in signals.iter().enumerate() {
-                        if res == subject {
+                        if res.conflicts_with(subject) {
                             signal_resettable[idx] = true;
                         }
                     }

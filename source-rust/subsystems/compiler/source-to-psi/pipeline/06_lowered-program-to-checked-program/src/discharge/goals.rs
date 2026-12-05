@@ -1,11 +1,10 @@
 //! Builds proof goals, dispatches identity and case checks, and caches verified arrivals.
 
 use super::knowledge_index::{
-    KnowledgeIndex, NarrowedKnowledge, connected, search_certificate,
-    search_certificate_with_witnesses,
+    KnowledgeIndex, NarrowedKnowledge, search_certificate, search_certificate_with_witnesses,
 };
 use super::substitution::{CollectionContractBindings, at_call_actuals, substitute_goal};
-use super::verification::{Hypotheses, hypotheses, verify, verify_compacted};
+use super::verification::{Hypotheses, verify, verify_compacted};
 use super::{Evidence, refusal};
 use crate::ProofSearchActivity;
 use crate::calls::call_contracts;
@@ -317,57 +316,6 @@ pub(crate) fn stated_goal<'a>(
             "internal compiler error: unexpected proof requirement kind for this route",
         )),
     }
-}
-
-/// Proves `goal` from facts available at `point` and verifies the proof in the
-/// kernel.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn decide(
-    context: &PropositionContext,
-    graph: &Graph,
-    tables: &MachineTables,
-    id: MachineId,
-    obligation: ObligationId,
-    point: ProgramPoint,
-    goal: Proposition,
-    unreached: &[ValueId],
-    activity: &mut ProofSearchActivity,
-) -> Checked<Evidence> {
-    let hypotheses = hypotheses(graph, tables, id, obligation, point)?;
-    // Try only facts connected to `goal` first (`connected`), falling back to
-    // the full hypothesis set on failure so narrowing never hides a proof.
-    let narrowed = connected(&goal, &hypotheses);
-    if let Some(narrowed) = narrowed
-        && let Ok(certificate) = search_certificate(
-            context,
-            &tables.values,
-            id,
-            obligation,
-            &goal,
-            &narrowed.assumptions,
-            &narrowed.axioms_for(&goal),
-            unreached,
-            activity,
-            None,
-            false,
-        )
-    {
-        return verify(context, id, obligation, goal, narrowed, certificate);
-    }
-    let certificate = search_certificate(
-        context,
-        &tables.values,
-        id,
-        obligation,
-        &goal,
-        &hypotheses.assumptions,
-        &hypotheses.axioms_for(&goal),
-        unreached,
-        activity,
-        None,
-        true,
-    )?;
-    verify(context, id, obligation, goal, hypotheses, certificate)
 }
 
 /// Checks a declaration identity: tries `certify` first for integer subjects,

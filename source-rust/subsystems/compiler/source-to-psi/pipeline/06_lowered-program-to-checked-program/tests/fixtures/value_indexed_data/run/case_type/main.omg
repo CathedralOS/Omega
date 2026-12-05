@@ -16,7 +16,7 @@ machine main() crashes? Trap {
         Value::Integer { value, .. } -> check(value),
         Value::Boolean { .. } -> wrong()
     }
-    machine check(value: i32) {
+    machine check(value: i32) crashes? Trap {
         transition value == 17 { true -> done(), false -> wrong() }
     }
     machine done() {}

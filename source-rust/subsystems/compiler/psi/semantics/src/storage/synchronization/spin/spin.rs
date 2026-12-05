@@ -1018,20 +1018,59 @@ fn callee_return_uses_scalar_param(
     result
 }
 
-/// Returns true when `machine` is not proved `Termination::Terminates` and has
-/// a control cycle containing a branch whose decision depends transitively on
-/// an atomic observation (directly or through a helper / boundary / callback).
-pub(super) fn has_atomic_dependent_same_arg_cycle(
-    module: &TerminalModule,
-    machine: &TerminalMachine,
-    boundary: &impl Fn(semantic_vocabulary::BoundaryMachineId) -> Option<super::selected::SelectedCall>,
-) -> bool {
-    if machine.contract.termination == semantic_vocabulary::Termination::Terminates {
-        return false;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::storage::synchronization) enum AtomicCycleStatus {
+    None,
+    /// Every atomic-dependent cycle in this machine observes only the named
+    /// entry `SharedBorrow` structural parameter indices (and no private atomic).
+    SharedParameters(Vec<usize>),
+    /// At least one atomic-dependent cycle observes private or unresolvable state.
+    PrivateOrUnresolved,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct AtomicOrigin {
+    private: bool,
+    params: Vec<usize>,
+    roots: Vec<PlaceId>,
+}
+
+impl AtomicOrigin {
+    fn private_only() -> Self {
+        Self {
+            private: true,
+            params: Vec::new(),
+            roots: Vec::new(),
+        }
     }
-    // 1. Build reverse alias map for any operation or edge that derives,
-    //    moves, wraps, or borrows a structural place so tainting a derived
-    //    place back-propagates to its source root.
+
+    fn merge(&mut self, other: &Self) -> bool {
+        let mut changed = false;
+        if !self.private && other.private {
+            self.private = true;
+            changed = true;
+        }
+        for &p in &other.params {
+            if !self.params.contains(&p) {
+                self.params.push(p);
+                changed = true;
+            }
+        }
+        for &r in &other.roots {
+            if !self.roots.contains(&r) {
+                self.roots.push(r);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn shares_root_with(&self, other: &Self) -> bool {
+        self.roots.iter().any(|r| other.roots.contains(r))
+    }
+}
+
+fn build_place_parents(machine: &TerminalMachine) -> Facts<PlaceId, Vec<PlaceId>> {
     let mut parent_places = Facts::<PlaceId, Vec<PlaceId>>::default();
     let mut add_parent = |child: PlaceId, parent: PlaceId| {
         if child != parent {
@@ -1087,22 +1126,196 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
             _ => {}
         }
     }
-    let taint_place = |root: PlaceId, tainted: &mut Facts<PlaceId, ()>| -> bool {
+    parent_places
+}
+
+fn build_place_children(
+    parent_places: &Facts<PlaceId, Vec<PlaceId>>,
+) -> Facts<PlaceId, Vec<PlaceId>> {
+    let mut children = Facts::<PlaceId, Vec<PlaceId>>::default();
+    for (child, parents) in parent_places.entries() {
+        for &parent in parents {
+            let entry = children.get_or_insert_with(parent, Vec::new);
+            if !entry.contains(child) {
+                entry.push(*child);
+            }
+        }
+    }
+    children
+}
+
+fn seed_place_roots(
+    machine: &TerminalMachine,
+    children: &Facts<PlaceId, Vec<PlaceId>>,
+) -> Facts<PlaceId, AtomicOrigin> {
+    let mut roots = Facts::<PlaceId, AtomicOrigin>::default();
+    let mut queue = Vec::new();
+    for (idx, formal) in machine.structural_parameters.iter().enumerate() {
+        let origin = if formal.access == terminal_psi::StructuralAccess::SharedBorrow {
+            AtomicOrigin {
+                private: false,
+                params: vec![idx],
+                roots: vec![formal.place],
+            }
+        } else {
+            AtomicOrigin {
+                private: true,
+                params: Vec::new(),
+                roots: vec![formal.place],
+            }
+        };
+        roots.insert(formal.place, origin);
+        queue.push(formal.place);
+    }
+    for block in &machine.blocks {
+        for op in &block.operations {
+            if let Some(res) = op.result.as_structural() {
+                let mut has_parent = false;
+                op.kind.clone().map_structural_uses(&mut |p| {
+                    if p != res.place {
+                        has_parent = true;
+                    }
+                    p
+                });
+                if !has_parent {
+                    roots.insert(
+                        res.place,
+                        AtomicOrigin {
+                            private: true,
+                            params: Vec::new(),
+                            roots: vec![res.place],
+                        },
+                    );
+                    queue.push(res.place);
+                }
+            }
+        }
+    }
+    while let Some(place) = queue.pop() {
+        let Some(origin) = roots.get(&place).cloned() else {
+            continue;
+        };
+        if let Some(child_list) = children.get(&place) {
+            for &child in child_list {
+                let entry = roots.get_or_insert_with(child, AtomicOrigin::default);
+                if entry.merge(&origin) {
+                    queue.push(child);
+                }
+            }
+        }
+    }
+    roots
+}
+
+/// Every path from `start` back to `goal` passes through a `PendingProvider`
+/// boundary operation with external service reach receiving an argument sharing
+/// a root with `branch_origin` (deferred until Stage 01 provider selection).
+fn cycle_deferred_to_pending_provider(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    start: BlockId,
+    goal: BlockId,
+    branch_origin: &AtomicOrigin,
+    place_roots: &Facts<PlaceId, AtomicOrigin>,
+    boundary: &impl Fn(semantic_vocabulary::BoundaryMachineId) -> Option<super::selected::SelectedCall>,
+) -> bool {
+    if branch_origin.roots.is_empty() {
+        return false;
+    }
+    let block_defers = |block: &terminal_psi::Block| -> bool {
+        block.operations.iter().any(|op| {
+            let Some(call) = op.declared_invocation() else {
+                return false;
+            };
+            let TargetMachineCallable::Boundary(slot) = call.callee else {
+                return false;
+            };
+            let has_service_reach = module.boundary_machine(slot).is_some_and(|row| {
+                !row.fixed_service_reach.is_empty() || !row.published_service_ceiling.is_empty()
+            });
+            has_service_reach
+                && matches!(
+                    super::selected::SelectedCall::resolve(call.callee, boundary),
+                    Some(super::selected::SelectedCall::PendingProvider)
+                )
+                && call.structural_arguments.iter().any(|arg| {
+                    place_roots
+                        .get(&arg.place)
+                        .is_some_and(|origin| origin.shares_root_with(branch_origin))
+                })
+        })
+    };
+    let mut visited = Facts::<BlockId, ()>::default();
+    let mut stack = vec![start];
+    let mut reached_goal_without_provider = false;
+    while let Some(current) = stack.pop() {
+        if current == goal {
+            reached_goal_without_provider = true;
+            break;
+        }
+        if visited.insert(current, ()).is_some() {
+            continue;
+        }
+        let Some(block) = machine.block(&current) else {
+            continue;
+        };
+        if block_defers(block) {
+            continue;
+        }
+        for (_, target) in block.terminator.successor_edges() {
+            if visited.get(&target).is_none() {
+                stack.push(target);
+            }
+        }
+    }
+    !reached_goal_without_provider
+}
+
+/// Classifies any atomic-dependent cycle in a non-`Terminates` machine.
+pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    boundary: &impl Fn(semantic_vocabulary::BoundaryMachineId) -> Option<super::selected::SelectedCall>,
+) -> AtomicCycleStatus {
+    if machine.contract.termination == semantic_vocabulary::Termination::Terminates {
+        return AtomicCycleStatus::None;
+    }
+    // 1. Build reverse alias map for any operation or edge that derives,
+    //    moves, wraps, or borrows a structural place so tainting a derived
+    //    place back-propagates to its source root, plus forward root origins.
+    let parent_places = build_place_parents(machine);
+    let children_places = build_place_children(&parent_places);
+    let place_roots = seed_place_roots(machine, &children_places);
+    let taint_place = |root: PlaceId,
+                       origin: &AtomicOrigin,
+                       tainted: &mut Facts<PlaceId, AtomicOrigin>|
+     -> bool {
         let mut added = false;
         let mut stack = vec![root];
+        let mut seen = Facts::<PlaceId, ()>::default();
         while let Some(place) = stack.pop() {
-            if tainted.insert(place, ()).is_none() {
+            if seen.insert(place, ()).is_some() {
+                continue;
+            }
+            let entry = tainted.get_or_insert_with(place, AtomicOrigin::default);
+            if entry.merge(origin) {
                 added = true;
-                if let Some(parents) = parent_places.get(&place) {
-                    stack.extend(parents.iter().copied());
-                }
+            }
+            if let Some(parents) = parent_places.get(&place) {
+                stack.extend(parents.iter().copied());
             }
         }
         added
     };
+    let taint_value =
+        |id: ValueId, origin: &AtomicOrigin, tainted: &mut Facts<ValueId, AtomicOrigin>| -> bool {
+            let entry = tainted.get_or_insert_with(id, AtomicOrigin::default);
+            entry.merge(origin)
+        };
 
     // 2. Collect scalar values and structural places tainted by an atomic
-    //    observation (directly or through a helper / boundary / callback).
+    //    observation (directly or through a helper / boundary / callback),
+    //    tracking which root storage origins supplied each observation.
     let mut observed_callees = Facts::<semantic_vocabulary::MachineId, bool>::default();
     let mut callee_may_observe = |callee: TargetMachineCallable| -> bool {
         if let TargetMachineCallable::Boundary(b_slot) = callee
@@ -1122,31 +1335,54 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
             _ => true,
         }
     };
-    let mut tainted_values = Facts::<ValueId, ()>::default();
-    let mut tainted_places = Facts::<PlaceId, ()>::default();
+    let mut tainted_values = Facts::<ValueId, AtomicOrigin>::default();
+    let mut tainted_places = Facts::<PlaceId, AtomicOrigin>::default();
     let mut changed = true;
     while changed {
         changed = false;
         for block in &machine.blocks {
             for op in &block.operations {
-                let is_source = match &op.kind {
-                    OperationKind::AtomicAccess { event, .. } => {
-                        !matches!(event, AtomicAccessEvent::Store { .. })
+                let mut origin = AtomicOrigin::default();
+                let mut is_source = false;
+                match &op.kind {
+                    OperationKind::AtomicAccess { place, event, .. }
+                        if !matches!(event, AtomicAccessEvent::Store { .. }) =>
+                    {
+                        is_source = true;
+                        if let Some(root) = place_roots.get(place) {
+                            origin.merge(root);
+                        } else {
+                            origin.private = true;
+                        }
+                        if !origin.roots.contains(place) {
+                            origin.roots.push(*place);
+                        }
                     }
                     _ => {
-                        op.kind.callable_invocation().is_some()
-                            || op.declared_invocation().is_some_and(|call| {
-                                !call.structural_arguments.is_empty()
-                                    && callee_may_observe(call.callee)
-                            })
+                        if op.kind.callable_invocation().is_some() {
+                            is_source = true;
+                            origin.private = true;
+                        } else if let Some(call) = op.declared_invocation()
+                            && !call.structural_arguments.is_empty()
+                            && callee_may_observe(call.callee)
+                        {
+                            is_source = true;
+                            for arg in call.structural_arguments {
+                                if let Some(root) = place_roots.get(&arg.place) {
+                                    origin.merge(root);
+                                } else {
+                                    origin.private = true;
+                                }
+                            }
+                        }
                     }
-                };
+                }
                 let mut uses_tainted_scalar = false;
                 if let Some(call) = op.declared_invocation()
                     && call.structural_arguments.is_empty()
                 {
-                    uses_tainted_scalar = call.arguments.iter().enumerate().any(|(idx, arg)| {
-                        tainted_values.get(arg).is_some()
+                    for (idx, arg) in call.arguments.iter().enumerate() {
+                        if let Some(arg_origin) = tainted_values.get(arg)
                             && callee_return_uses_scalar_param(
                                 module,
                                 call.callee,
@@ -1154,31 +1390,37 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                                 boundary,
                                 &mut Vec::new(),
                             )
-                    });
+                        {
+                            uses_tainted_scalar = true;
+                            origin.merge(arg_origin);
+                        }
+                    }
                 } else {
                     op.kind.clone().map_scalar_uses(&mut |v| {
-                        if tainted_values.get(&v).is_some() {
+                        if let Some(val_origin) = tainted_values.get(&v) {
                             uses_tainted_scalar = true;
+                            origin.merge(val_origin);
                         }
                         v
                     });
                 }
                 let mut uses_tainted_place = false;
                 op.kind.clone().map_structural_uses(&mut |p| {
-                    if tainted_places.get(&p).is_some() {
+                    if let Some(place_origin) = tainted_places.get(&p) {
                         uses_tainted_place = true;
+                        origin.merge(place_origin);
                     }
                     p
                 });
                 let propagates = is_source || uses_tainted_scalar || uses_tainted_place;
                 if propagates {
                     if let Some(res) = op.result.scalar()
-                        && tainted_values.insert(res.id, ()).is_none()
+                        && taint_value(res.id, &origin, &mut tainted_values)
                     {
                         changed = true;
                     }
                     if let Some(res) = op.result.as_structural()
-                        && taint_place(res.place, &mut tainted_places)
+                        && taint_place(res.place, &origin, &mut tainted_places)
                     {
                         changed = true;
                     }
@@ -1195,7 +1437,7 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                                 _ => None,
                             };
                             if let Some(dest) = dest
-                                && taint_place(dest, &mut tainted_places)
+                                && taint_place(dest, &origin, &mut tainted_places)
                             {
                                 changed = true;
                             }
@@ -1203,14 +1445,14 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                     }
                     if let Some(call) = op.declared_invocation() {
                         for arg in call.structural_arguments {
-                            if taint_place(arg.place, &mut tainted_places) {
+                            if taint_place(arg.place, &origin, &mut tainted_places) {
                                 changed = true;
                             }
                         }
                     }
                     if let Some(call) = op.kind.callable_invocation() {
                         for arg in call.structural_arguments {
-                            if taint_place(arg.place, &mut tainted_places) {
+                            if taint_place(arg.place, &origin, &mut tainted_places) {
                                 changed = true;
                             }
                         }
@@ -1224,8 +1466,8 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                  structural_arguments: &[StructuralArgument]| {
                     if let Some(dest) = machine.block(target) {
                         for (formal, arg) in dest.parameters.iter().zip(arguments) {
-                            if tainted_values.get(arg).is_some()
-                                && tainted_values.insert(formal.id, ()).is_none()
+                            if let Some(arg_origin) = tainted_values.get(arg).cloned()
+                                && taint_value(formal.id, &arg_origin, &mut tainted_values)
                             {
                                 changed = true;
                             }
@@ -1233,8 +1475,8 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                         for (formal, arg) in
                             dest.structural_parameters.iter().zip(structural_arguments)
                         {
-                            if tainted_places.get(&arg.place).is_some()
-                                && taint_place(formal.place, &mut tainted_places)
+                            if let Some(arg_origin) = tainted_places.get(&arg.place).cloned()
+                                && taint_place(formal.place, &arg_origin, &mut tainted_places)
                             {
                                 changed = true;
                             }
@@ -1270,16 +1512,20 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                     for edge in cases {
                         propagate_edge_args(&edge.target, &[], &edge.structural_arguments);
                     }
-                    if tainted_places.get(source).is_some() {
+                    if let Some(source_origin) = tainted_places.get(source).cloned() {
                         for edge in cases {
                             if let Some(dest) = machine.block(&edge.target) {
                                 for formal in &dest.parameters {
-                                    if tainted_values.insert(formal.id, ()).is_none() {
+                                    if taint_value(formal.id, &source_origin, &mut tainted_values) {
                                         changed = true;
                                     }
                                 }
                                 for formal in &dest.structural_parameters {
-                                    if tainted_places.insert(formal.place, ()).is_none() {
+                                    if taint_place(
+                                        formal.place,
+                                        &source_origin,
+                                        &mut tainted_places,
+                                    ) {
                                         changed = true;
                                     }
                                 }
@@ -1296,30 +1542,70 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                         && callee_may_observe(TargetMachineCallable::Machine(
                             invocation.cleanup_machine,
                         ))
-                        && taint_place(invocation.subject.place, &mut tainted_places)
                     {
-                        changed = true;
+                        let mut origin = place_roots
+                            .get(&invocation.subject.place)
+                            .cloned()
+                            .unwrap_or_else(AtomicOrigin::private_only);
+                        if !origin.roots.contains(&invocation.subject.place) {
+                            origin.roots.push(invocation.subject.place);
+                        }
+                        if taint_place(invocation.subject.place, &origin, &mut tainted_places) {
+                            changed = true;
+                        }
                     }
                 }
             }
         }
     }
 
-    // 3. Any control cycle containing an atomic-dependent branch in a
-    //    non-Terminates machine not modeled as a `SpinWait` may spin indefinitely.
-    machine.blocks.iter().any(|block| {
+    // 3. Inspect every cyclic branch tainted by an atomic observation.
+    let mut shared_params = Vec::new();
+    for block in &machine.blocks {
         let tainted_branch = match &block.terminator {
-            Terminator::Conditional { condition, .. } => tainted_values.get(condition).is_some(),
-            Terminator::StructuralCase { source, .. } => tainted_places.get(source).is_some(),
-            _ => false,
+            Terminator::Conditional { condition, .. } => tainted_values.get(condition),
+            Terminator::StructuralCase { source, .. } => tainted_places.get(source),
+            _ => None,
         };
-        tainted_branch
-            && block
-                .terminator
-                .successor_edges()
-                .into_iter()
-                .any(|(_, target)| block_reaches(machine, target, block.id))
-    })
+        let Some(branch_origin) = tainted_branch else {
+            continue;
+        };
+        let cyclic_targets: Vec<BlockId> = block
+            .terminator
+            .successor_edges()
+            .into_iter()
+            .filter_map(|(_, target)| block_reaches(machine, target, block.id).then_some(target))
+            .collect();
+        if cyclic_targets.is_empty() {
+            continue;
+        }
+        if cyclic_targets.iter().all(|&target| {
+            cycle_deferred_to_pending_provider(
+                module,
+                machine,
+                target,
+                block.id,
+                branch_origin,
+                &place_roots,
+                boundary,
+            )
+        }) {
+            continue;
+        }
+        if branch_origin.private || branch_origin.params.is_empty() {
+            return AtomicCycleStatus::PrivateOrUnresolved;
+        }
+        for &p in &branch_origin.params {
+            if !shared_params.contains(&p) {
+                shared_params.push(p);
+            }
+        }
+    }
+    if shared_params.is_empty() {
+        AtomicCycleStatus::None
+    } else {
+        AtomicCycleStatus::SharedParameters(shared_params)
+    }
 }
 
 /// The operation belongs to this defining body; only the resource predicate

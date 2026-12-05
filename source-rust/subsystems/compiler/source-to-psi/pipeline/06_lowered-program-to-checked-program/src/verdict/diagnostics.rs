@@ -180,7 +180,7 @@ pub struct UnestablishedUse {
     pub site: Option<SourceOrigin>,
     /// Failure explanation. Diagnostic text only.
     pub detail: String,
-    /// Declaration site of zeroed gated storage when observing it unestablished.
+    /// The declaration or exclusive recast that opened the establishment window.
     pub declared: Option<SourceOrigin>,
 }
 
@@ -196,6 +196,15 @@ impl UnestablishedUse {
             CheckingRefusalKind::UnestablishedStorage,
             self.message(),
             self.site.and_then(SourceOrigin::span),
+        )
+    }
+
+    /// Point back to the declaration or recast that left validity to be proved.
+    pub fn opening_note(&self) -> Option<Diagnostic> {
+        let span = self.declared?.span()?;
+        Some(
+            Diagnostic::note("the storage first requires proof of its invariant here")
+                .with_source_span(span),
         )
     }
 }

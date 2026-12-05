@@ -105,6 +105,9 @@ impl Execution<'_> {
             }
             let frame = Rc::make_mut(frame);
             frame.bindings.join(&incoming.bindings, &mut arrivals);
+            frame
+                .async_shared_places
+                .retain(|p| incoming.async_shared_places.contains(p));
             if let (Some(captured), Some(other)) = (&mut frame.arrival, &incoming.arrival) {
                 captured.bindings.join(&other.bindings, &mut arrivals);
             }

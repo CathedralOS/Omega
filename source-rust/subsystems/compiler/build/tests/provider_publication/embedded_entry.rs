@@ -13,24 +13,6 @@ use terminal_interpreter::{
 };
 use terminal_psi::{StructuralPathSegment, StructuralTypeShape, TargetMachineCallable};
 
-fn decode_hex(text: &str) -> Vec<u8> {
-    let trimmed = text.trim();
-    assert!(
-        trimmed.len().is_multiple_of(2),
-        "hex input must have even length"
-    );
-    trimmed
-        .as_bytes()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| {
-            let s = std::str::from_utf8(pair).unwrap();
-            u8::from_str_radix(s, 16).unwrap()
-        })
-        .collect()
-}
-
 fn placed_entry_source(entry_body: &str) -> String {
     format!(
         r#"use {{omega}}/language/core/access/access.omg;
@@ -131,12 +113,8 @@ fn layout_facts(profile: &str) -> LayoutTargetFacts {
 
 #[test]
 fn embedded_entry_lends_protected_record_and_rejects_missing_or_forged_backing() {
-    let probe_dir = fixture_repository::root().join("samples/spec/build/installed_entry_storage");
-    let initial_bytes =
-        decode_hex(&std::fs::read_to_string(probe_dir.join("entry_ram.hex")).unwrap());
-    let expected_backing = decode_hex(
-        &std::fs::read_to_string(probe_dir.join("expected_original_backing.hex")).unwrap(),
-    );
+    let initial_bytes = [41, 0, 0, 0, 3, 0, 0, 0];
+    let expected_backing = [41, 0, 0, 0, 9, 0, 0, 0];
 
     let authorized = compile_embedded_package(
         "embedded_placed_entry",
@@ -206,7 +184,7 @@ fn embedded_entry_lends_protected_record_and_rejects_missing_or_forged_backing()
         })
         .expect("transmit field");
 
-    // Verify admitted layout offsets match the frozen entry_ram.hex layout (status@0, transmit@4, size 8).
+    // Verify admitted layout offsets match the supplied backing (status@0, transmit@4, size 8).
     let (byte_count, _) =
         terminal_semantics::reference_storage_layout(declarations.iter(), param.structural_type)
             .expect("RegisterStorage layout");
@@ -246,7 +224,7 @@ fn embedded_entry_lends_protected_record_and_rejects_missing_or_forged_backing()
         })
         .expect("embedded entry installation must admit");
 
-    // 1. Positive path: lend the qualified protected record decoded from entry_ram.hex,
+    // 1. Positive path: lend the qualified protected record decoded from the supplied bytes,
     //    check the returned status and the original backing after handback.
     let (root_id, _) = psi_entry_memory::private_entry_ram_identity_pair(module, 0).unwrap();
     let qualified_arg = [TerminalStructuralValue::minted(
@@ -301,7 +279,7 @@ fn embedded_entry_lends_protected_record_and_rejects_missing_or_forged_backing()
     assert_eq!(returned_status, u128::from(initial_status));
 
     // Handback: observe the mutated borrowed record and write back to the original backing bytes.
-    let mut observed_backing = initial_bytes.clone();
+    let mut observed_backing = initial_bytes;
     let TerminalStorageObservationValue::Storage(TerminalStorageContents::Scalar {
         value:
             TerminalScalarValue::Integer {

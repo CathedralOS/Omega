@@ -400,6 +400,145 @@ fn post_publication_enablement_requires_interrupt_control_authority_while_masked
 }
 
 #[test]
+fn post_publication_enablement_accepts_canonical_hermetic_interrupt_control_identity() {
+    use super::require_authorized_post_publication_enablement;
+    use language_core::inline_assembly::AsmInterruptControlKind;
+    use terminal_psi::{
+        BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+        RegisterAccessEvent, ServiceDeclaration,
+    };
+
+    let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+    let machine_control_name = identities.intern(
+        r"trait-application(declaration(nominal\(toolchain-owner\,path\(MachineControl\)\)),arguments(),lifetimes())",
+    );
+    let interrupt_control_name = identities.intern(
+        r"trait-application(declaration(nominal\(toolchain-owner\,path\(InterruptControl\)\)),arguments(),lifetimes())",
+    );
+    let installer_name = identities.intern("X86StaticInterruptScope::run");
+    let machine_control = ServiceId::new(1).unwrap();
+    let interrupt_control = ServiceId::new(2).unwrap();
+    let installer_boundary_id = BoundaryMachineId::new(1).unwrap();
+
+    let mut work = machine(1, installer_boundary_id);
+    work.blocks[0].operations.clear();
+    work.blocks[0].operations.push(Operation::unsuspended(
+        OperationId::new(1).unwrap(),
+        OperationResult::Unit,
+        OperationKind::RegisterAccess {
+            event: RegisterAccessEvent::InterruptControl {
+                kind: AsmInterruptControlKind::Enable,
+            },
+            service: Some(interrupt_control),
+        },
+    ));
+    // Intentionally unsorted to verify lookup does not rely on binary_search order.
+    work.published_service_ceiling = vec![interrupt_control, machine_control];
+    let work_id = work.id;
+
+    let mut module = TerminalModule::declarations();
+    module.identities = identities.build();
+    module.interfaces.services.push(ServiceDeclaration {
+        id: machine_control,
+        identity: machine_control_name,
+        parents: Vec::new(),
+    });
+    module.interfaces.services.push(ServiceDeclaration {
+        id: interrupt_control,
+        identity: interrupt_control_name,
+        parents: Vec::new(),
+    });
+    module.machines.push(work);
+
+    let installer = BoundaryMachineDeclaration {
+        id: installer_boundary_id,
+        identity: installer_name,
+        owner: NominalDeclarationIdentity::new(installer_name),
+        declaration: None,
+        numeric_intrinsic: None,
+        role: BoundaryDeclarationRole::Callable,
+        kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
+        completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+        unconditional_termination: false,
+        attachment: None,
+        parameter_order: Vec::new(),
+        scalar_parameters: Vec::new(),
+        crash_routes: Vec::new(),
+        structural_parameters: Vec::new(),
+        result: BoundaryMachineResult::Unit,
+        result_reference_regions: Vec::new(),
+        result_lifetimes: None,
+        requires: Vec::new(),
+        normal_qualifications: Vec::new(),
+        scalar_domain_requirements: Vec::new(),
+        membership_requires: Vec::new(),
+        membership_ensures: Vec::new(),
+        scalar_requires: Vec::new(),
+        scalar_ensures: Vec::new(),
+        reference_outputs: Vec::new(),
+        program_local_root_introductions: Vec::new(),
+        content_guarantees: Vec::new(),
+        service_reach_is_installation_bound: false,
+        fixed_service_reach: Vec::new(),
+        owning_service: None,
+        published_service_ceiling: vec![interrupt_control, machine_control],
+        published_synchronous_entries: Vec::new(),
+    };
+    let closure = SynchronousCallClosure {
+        machines: vec![module.machine(work_id).unwrap()],
+        boundaries: Default::default(),
+    };
+
+    // Positive: canonical hermetic InterruptControl identity passes.
+    assert!(
+        require_authorized_post_publication_enablement(
+            &module,
+            work_id,
+            &installer,
+            machine_control,
+            &closure,
+        )
+        .is_ok()
+    );
+
+    // Negative twin 1: MachineControl alone without InterruptControl rejects.
+    let mut module_without_ic = module.clone();
+    module_without_ic
+        .interfaces
+        .services
+        .retain(|svc| svc.id != interrupt_control);
+    let closure_without_ic = SynchronousCallClosure {
+        machines: vec![module_without_ic.machine(work_id).unwrap()],
+        boundaries: Default::default(),
+    };
+    let err = require_authorized_post_publication_enablement(
+        &module_without_ic,
+        work_id,
+        &installer,
+        machine_control,
+        &closure_without_ic,
+    )
+    .expect_err("MachineControl alone must not satisfy InterruptControl");
+    assert!(err.contains("lacks InterruptControl authority"), "{err}");
+
+    // Negative twin 2: installer missing InterruptControl rejects.
+    let mut installer_without_ic = installer.clone();
+    installer_without_ic.published_service_ceiling = vec![machine_control];
+    let err = require_authorized_post_publication_enablement(
+        &module,
+        work_id,
+        &installer_without_ic,
+        machine_control,
+        &closure,
+    )
+    .expect_err("installer without InterruptControl must reject");
+    assert!(
+        err.contains("lacks propagated InterruptControl authority"),
+        "{err}"
+    );
+}
+
+#[test]
 fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
     use super::{ConfigurationLease, require_masked_before_install};
     use language_core::inline_assembly::AsmInterruptControlKind;

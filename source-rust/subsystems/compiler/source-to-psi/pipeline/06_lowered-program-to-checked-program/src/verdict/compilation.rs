@@ -180,7 +180,6 @@ fn check_root_callees(root: &Elaboration, witness: &Elaboration) -> Checked<()> 
                     && witness.requirements.contains(&requirement)
                     && !concrete.blocks.is_empty()
                     && !root.requirements.contains(&body)
-                    && !root.private_inputs.contains(&body)
                     && witness
                         .machines
                         .get(requirement)

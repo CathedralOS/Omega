@@ -127,12 +127,12 @@ A machine's `requires` holds at every invocation, including terminal and
 recursive calls: each arrival proves the target's requirements and declared
 domains under actual-argument substitution. Nesting never re-assumes the
 parent's entry requirements, imports its return guarantees, or restores facts
-invalidated by mutation. Live caller facts can discharge a nested helper's
-requirements; inferred requirements are allowed only under
-[private entry inference](#private-entry-inference) and must hold at every
-arrival rather than coming from lexical ancestry. Every invocation checks both
-sides of its contract. A recursive contract never proves itself; induction
-requires the well-founded obligations in [termination](termination.md).
+invalidated by mutation. Live caller facts discharge a nested helper's written
+`requires`; omitted `requires` means no extra entry assumption beyond declared
+parameter types and domains ([explicit call contracts](#explicit-call-contracts)).
+Every invocation checks both sides of its contract. A recursive contract never
+proves itself; induction requires the well-founded obligations in
+[termination](termination.md).
 
 Arrival substitution is simultaneous and identity-based. Scalar arguments keep
 their evaluation snapshots, and facts about referenced storage must survive
@@ -181,92 +181,56 @@ checking. A terminal call's result must satisfy the enclosing invocation's
 postcondition against the enclosing original inputs; the callee's new inputs
 never replace them.
 
-## Local call summaries
+## Explicit call contracts
 
-An exact checked call within the same fingerprinted verification unit may use
-both the callee's written contract and checked body-derived result and state
-facts. A written `ensures` sets a minimum guarantee without discarding stronger
-local facts: if both normal-return branches of a local machine yield `false`,
-its local summary establishes `result == false` even without an authored
-postcondition.
+Every checked call — public or private, inside one file or across packages —
+relies strictly on the callee's written contract (`requires`, `ensures`, and
+`crashes` / `crashes?`). The checker never infers extra preconditions from
+callers (`entry_inputs`) and never exports body-derived result, content, or
+crash-route summaries from a private callee's body.
+
+- **Preconditions (`requires`):** Every machine's written `requires` is complete,
+  whether public or private. Omitting `requires` demands every input admitted by
+  the declared parameter types and domains.
+- **Postconditions (`ensures`):** Every machine's written `ensures` is its
+  complete semantic guarantee to callers. A body that happens to return a
+  narrower range than its `ensures` (or omits `ensures`) never leaks that
+  implementation detail into caller proofs; post-check optimization may still
+  use body facts for code generation without changing which programs check.
+- **Crash routes (`crashes` / `crashes?`):** Callers use only the callee's
+  declared crash causes and route guards, never narrower routes inferred from a
+  private body ([guarded crashes](effects.md#guarded-crashes)).
+- **Published operational facts:** Published contracts still include inferred
+  reach, write frames, ownership, borrow origins, validity, and callback
+  dependencies — this rule removes only semantic precondition/postcondition,
+  content-conservation, and crash-route inference across calls.
 
 Contracts cannot form cycles. If a machine's `requires` or `ensures` calls a
 machine whose contract — directly or indirectly — calls back into the first,
 the compiler rejects the program even when every body is non-recursive. State
 the fact directly instead, such as `ensures result == value`.
 
-Across a verification-unit boundary, calls rely strictly on the published
-contract; extra semantic result or state guarantees needed by outside callers
-must be written explicitly rather than exported from the body. Published
-contracts still include inferred reach, write frames, ownership, borrow
-origins, validity, and callback dependencies — this rule does not reduce them
-to authored header text. Absence of normal return is not exported implicitly; it
-crosses the boundary only through the result type or postcondition under
-[published no-return](#published-no-return). Compile-time evaluation and
-mathematical definitions keep their existing admission and computation rules.
+Absence of normal return crosses calls only through the result type or
+postcondition under [published no-return](#published-no-return). Compile-time
+evaluation and mathematical definitions keep their existing admission and
+computation rules.
 
 An abstract requirement, unknown callable, or replaceable boundary uses only
 its interface contract even when a candidate implementation lives in the same
-unit; generic bodies must check for every admitted selection. Stronger facts
-about a retained exact callable selection require checked evidence inside the
-same unit — predicted targets, specialization against current implementations,
-and optimizer inlining grant no source proof premises. Authored
+unit; generic bodies must check for every admitted selection. Predicted
+targets, specialization against current implementations, and optimizer inlining
+grant no source proof premises. Authored
 [callback-result forwarding](effects.md#callback-result-relations) exposes
 relationships across the interface without opening the implementation body.
 
-### Verification-unit boundary
-
-Unit membership is a deterministic checking input, fixed before proof checking
-and recorded with its fingerprint in the checked artifact. The checker reports
-the grouping it used and which call edges cross it. Importing available source,
-sharing a compiler process, changing optimization, or inlining must never
-silently widen a unit. Moving a helper across a boundary may require an
-authored contract; optimization can never make an unprovable source program
-valid.
-
-Relying on a body-derived fact records a dependency on that exact checked body
-and the summaries it uses, invalidating dependent local proofs when those
-change. A client relying only on a published postcondition acquires no
-dependency on an unrelated local result constant. Separately published
-operational summaries keep their own dependency rules.
-
-Summaries describe formal parameters, entry-state storage, outcomes, and
-results with exact place paths, versions, and alias/custody conditions. The
-checker derives and verifies a reusable summary against the body, and each call
-substitutes its actual arguments and proves the entry conditions; call-specific
-facts never become unconditional callee guarantees. Every relevant path and
-normal return contributes, and recursive groups need checked invariants or
-induction rather than assuming a proposed summary around a cycle.
-
-## Private entry inference
-
-A private checked helper that omits `requires` may infer routine safety
-preconditions — for example, a helper computing `n - 1` on `u32` can infer
-`n > 0` in its local summary. Every ordinary, terminal, and recursive arrival
-must prove that inferred condition under actual-argument substitution. Passing
-the helper as a callable checks its effective requirement against the receiving
-contract; no conversion can hide a narrower accepted domain.
-
-Any authored `requires` clause is complete, even on a private helper: inference
-never conjoins extra entry conditions to make the body pass. Under
-`requires n <= 7`, subtracting 1 must handle zero or reject until the author
-adds the positive bound. `requires true` demands every otherwise valid input.
-Declared parameter types, domains, and other entry obligations still apply.
-
-Public machines and implementations checked against a declared requirement must
-accept every input their published or originating contract admits; omitting a
-clause never allows inferred narrowing there, even when local output facts are
-stronger. Every authored `ensures` remains an independent proof obligation on
-the body regardless of what inference observes.
-
 ### Required local inference
 
-Routine local inference tracks constants, copied-value relations, simple
-arithmetic relations and bounds, branch and case facts, and facts preserved
-across provably disjoint writes. Exact local helper calls carry these facts
-through checked summaries so extracting a helper does not lose them. This
-bounded baseline is not general discovery of arbitrary contracts, recursive
-invariants, or termination measures.
+Within a single machine body, routine local inference tracks constants,
+copied-value relations, simple arithmetic relations and bounds, branch and case
+facts, and facts preserved across provably disjoint writes. This bounded
+baseline stays strictly inside one machine body: it does not infer `requires`,
+`ensures`, content laws, or crash routes across calls, nor does it discover
+recursive invariants or termination measures.
 
 Where local inference cannot supply a fact, write a contract or proof. Existing
 proof-work and `Incomplete` rules handle bounded or unsupported cases. The
@@ -358,16 +322,14 @@ only from its published contract, in one of two ways:
 | `-> Never`, or another result type proved uninhabited | No normal return can occur. The call is also accepted where a value of any type is expected. |
 | A normal-return postcondition that is impossible after substituting the actual arguments, such as `ensures false`, or `ensures !fatal` called with `fatal == true` | No normal return can occur for that call. Its declared type is unchanged: value uses that already type-check remain valid, and it gains no uninhabited-type compatibility. |
 
-Both trigger the no-normal-successor rule above. Inside one verification unit,
-a checked body-derived outcome can also prove non-return under
-[local call summaries](#local-call-summaries). Across a boundary — or through
-an abstract requirement, unknown callable, or replaceable boundary — only the
-visible contract counts: stronger implementations never strengthen it, and
-private bodies are never inspected. An implementation inherits its
-requirement's no-return guarantee and cannot drop it. A checked body with an
-uninhabited return type or impossible postcondition rejects any reachable
-normal return at its declaration rather than at callers. Opaque or foreign
-implementations must justify the promise through admission.
+Both trigger the no-normal-successor rule above. Every call — public or
+private, within one file or across packages — uses only the callee's visible
+contract ([explicit call contracts](#explicit-call-contracts)): stronger
+implementations never strengthen it, and private bodies are never inspected. An
+implementation inherits its requirement's no-return guarantee and cannot drop
+it. A checked body with an uninhabited return type or impossible postcondition
+rejects any reachable normal return at its declaration rather than at callers.
+Opaque or foreign implementations must justify the promise through admission.
 
 Non-return grants no termination, crash permission, process-exit authority, or
 resource disposition; those stay with `terminates?`, `crashes` / `crashes?`,

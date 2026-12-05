@@ -1895,6 +1895,7 @@ ensures result.length == 2
     transition { _ -> carry(selected) }
     machine carry(selected: @'samples mutable [f64]) -> @'samples mutable [f64]
     requires selected.length == 2
+    ensures result.length == selected.length
     { selected }
 }
 "#;

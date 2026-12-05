@@ -268,7 +268,9 @@ public machine inspect(table: @|tables|::EfiSystemTable) -> u8 {{
     let report = String::from_utf8_lossy(&invalid.stdout);
     assert!(!invalid.status.success());
     assert!(
-        report.contains("reference formation changes its captured referent type"),
+        report.contains(
+            "source and target types are not representation-compatible in machine `inspect`"
+        ),
         "{report}"
     );
 }
@@ -638,7 +640,6 @@ machine main() {
     _ = bad_use(@mutable raw);
 }
 "#,
-            "is used before its requires holds",
         ),
         (
             "write_negative_value_leaves_window_open",
@@ -657,10 +658,9 @@ machine main() {
     _ = bad_write(@mutable raw);
 }
 "#,
-            "cannot prove requires clause 1 of a data type",
         ),
     ];
-    for (name, source, expected_fragment) in negative_cases {
+    for (name, source) in negative_cases {
         std::fs::write(scratch.path().join("main.omg"), source).unwrap();
         let checked = run(&["--check", "build.omg"]);
         let report = format!(
@@ -672,16 +672,35 @@ machine main() {
             !checked.status.success(),
             "case `{name}` unexpectedly passed:\n{report}"
         );
+        let (error, note) = report.split_once("note:").unwrap_or_else(|| {
+            panic!("case `{name}` must identify both the use and the cast:\n{report}")
+        });
+        let line_of = |statement| {
+            source
+                .lines()
+                .position(|line| line.contains(statement))
+                .unwrap()
+                + 1
+        };
+        assert!(error.contains("unestablished recast target"), "{report}");
         assert!(
-            report.contains(expected_fragment),
-            "case `{name}` missing `{expected_fragment}` in:\n{report}"
+            error.contains(&format!("main.omg:{}:", line_of("read_nonneg(view)"))),
+            "{report}"
+        );
+        assert!(
+            note.contains(&format!(
+                "main.omg:{}:",
+                line_of("storage as @mutable NonNeg")
+            )),
+            "{report}"
         );
     }
 }
 
-#[test]
-fn runtime_record_borrows_require_the_selected_bytes_and_their_alignment() {
-    let source = include_str!("../../fixtures/layouts/run/runtime_record_window/main.omg");
+fn stage_record_window(
+    name: &str,
+    source: &str,
+) -> platform_custody::temporary_directory::TemporaryDirectory {
     let build = format!(
         r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {{
@@ -690,10 +709,16 @@ machine build(builder: @mutable BuildPlan) {{
 }}"#,
         TargetProfile::host().target_name()
     );
-    let stage = |name, text: &str| {
-        project::stage(name, &[("build.omg", build.as_str()), ("main.omg", text)])
-    };
-    observations::assert_silent_return(|| stage("runtime-record-window", source), &["build.omg"]);
+    project::stage(name, &[("build.omg", build.as_str()), ("main.omg", source)])
+}
+
+#[test]
+fn runtime_record_borrows_require_the_selected_bytes_and_their_alignment() {
+    let source = include_str!("../../fixtures/layouts/run/runtime_record_window/main.omg");
+    observations::assert_silent_return(
+        || stage_record_window("runtime-record-window", source),
+        &["build.omg"],
+    );
     for (name, program, expected) in [
         (
             "unproved-start",
@@ -728,9 +753,96 @@ machine build(builder: @mutable BuildPlan) {{
             "conflicting reference remains live",
         ),
     ] {
-        let scratch = stage(name, &program);
+        let scratch = stage_record_window(name, &program);
         let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
         assert!(!output.status.success(), "{name}: {report}");
         assert!(report.contains(expected), "{name}: {report}");
+    }
+}
+
+#[test]
+fn scalar_references_read_and_write_the_selected_bytes() {
+    let source = include_str!("../../fixtures/layouts/run/runtime_record_window/scalar.omg");
+    observations::assert_silent_return(
+        || stage_record_window("scalar-byte-windows", source),
+        &["build.omg"],
+    );
+    for (label, program, refusal) in [
+        (
+            "short",
+            source.replacen("off + 8]", "off + 7]", 1),
+            "cannot prove operation safety",
+        ),
+        (
+            "alignment",
+            source.replacen(" && off % 8 == 0", "", 1),
+            "cannot prove operation safety",
+        ),
+        (
+            "bounds",
+            source.replacen("off <= 40", "off <= 48", 1),
+            "cannot prove operation safety",
+        ),
+        (
+            "write-through-lender",
+            source.replace("    $word = value;", "    map.buf[off] = 9;\n    $word = value;"),
+            "conflicting reference remains live",
+        ),
+        (
+            "invalid-boolean",
+            source.replace("let word: @u64 = @map.buf[16..24] as @u64;\n    $word",
+                "let word: @bool = @map.buf[16..17] as @bool;\n    transition $word { true -> yes(), false -> no() }\n    machine yes() -> u64 { 1 }\n    machine no() -> u64 { 0 }"),
+            "validity",
+        ),
+    ] {
+        let scratch = stage_record_window(label, &program);
+        let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+        assert!(
+            !output.status.success() && report.contains(refusal),
+            "{label}: {report}"
+        );
+    }
+}
+
+#[test]
+fn byte_window_writes_restore_the_enclosing_maps_invariants() {
+    let direct = include_str!("../../fixtures/layouts/run/runtime_record_window/mutable.omg");
+    let delegated = direct
+        .replace("    entry.kind = 7;", "    set_kind(entry);")
+        .replace(
+            "machine update(",
+            "machine set_kind(entry: @mutable Entry) { entry.kind = 7; }\n\nmachine update(",
+        );
+    let scalar = direct
+        .replace("@mutable Entry", "@mutable u64")
+        .replace("off + 16]", "off + 8]")
+        .replace("entry.kind = 7;", "$entry = 7u64;");
+    let scalar_call = scalar
+        .replace("    $entry = 7u64;", "    set_word(entry);")
+        .replace(
+            "machine update(",
+            "machine set_word(word: @mutable u64) { $word = 7u64; }\n\nmachine update(",
+        );
+    for (label, source) in [
+        ("store", direct),
+        ("call", delegated.as_str()),
+        ("scalar", scalar.as_str()),
+        ("scalar-call", scalar_call.as_str()),
+    ] {
+        observations::assert_silent_return(
+            || stage_record_window(&format!("record-owner-{label}"), source),
+            &["build.omg"],
+        );
+        let protected = source.replace(
+            "requires self.stride <= 16",
+            "requires self.stride <= 16\nrequires self.buf[0] == 0",
+        );
+        let scratch = stage_record_window(&format!("record-owner-{label}-overlap"), &protected);
+        let (output, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
+        assert!(!output.status.success(), "{report}");
+        assert!(
+            report.contains("cannot prove requires clause 2 of a data type in machine `update`"),
+            "{report}"
+        );
     }
 }
