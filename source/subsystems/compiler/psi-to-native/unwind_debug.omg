@@ -749,7 +749,8 @@ public machine write_pe64_x64_pdata_xdata(
         let p9: u64 = match p8 > 0 { true -> s_put_u8(dst, p8, cap, 80), _ -> 0 }; // (5 << 4) | 0 = 0x50
         match p9 > 0 { true -> s_pad_align(dst, p9, cap, 4), _ -> 0 }
     }
-    machine emit_alloc_small(dst: @mutable [u8], pos: u64, cap: u64, prol: u8, alloc: u32) -> u64 terminates? {
+    machine emit_alloc_small(dst: @mutable [u8], pos: u64, cap: u64, prol: u8, alloc: u32) -> u64
+    requires alloc >= 8 terminates? {
         let info: u8 = (((alloc - 8) >> 3) & 15) as u8;
         let p1: u64 = s_put_u8(dst, pos, cap, prol);
         match p1 > 0 { true -> s_put_u8(dst, p1, cap, (info << 4) | 2), _ -> 0 }

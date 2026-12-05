@@ -58,7 +58,8 @@ blocks? terminates?
     machine progressed(file: |filesystem|::File, bytes: @[u8], position: u64, end: u64, rem: u64, count: i64) -> |filesystem|::UnitResult
     requires position < end && end <= bytes.length && rem == bytes.length - position && count > 0 blocks? terminates? {
         let written: u64 = |numeric|::narrow_i64_to_u64_exact(count);
-        transition written <= end - position && written > 0 && written <= rem {
+        transition written <= end - position && written > 0 && written <= rem
+            && position + written <= bytes.length && rem - written == bytes.length - (position + written) {
             true -> blocks? remaining(file, bytes, position + written, rem - written),
             false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other })
         }

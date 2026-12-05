@@ -637,13 +637,13 @@ public machine check_inductive_block(
     machine run(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, budget: @mutable |lvl|::Budget, saved_sig: u32) -> IndCheckRes
     requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64 terminates? {
         let block_len: u32 = (2 * nm) + nc;
-        transition ((pos + block_len) as u64) <= decls.length && (pos as u64) < decls.length {
+        transition ((pos + block_len) as u64) <= decls.length && (pos as u64) < decls.length && block_len <= 16 {
             true -> start_check(la, ta, sa, rs, ws, ts, inf, decls, pos, nm, np, nc, block_len, budget, saved_sig),
             _ -> IndCheckRes { consumed: 0, failed_decl: pos, err: |lvl|::ERR_INVALID_INDUCTIVE }
         }
     }
     machine start_check(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, block_len: u32, budget: @mutable |lvl|::Budget, saved_sig: u32) -> IndCheckRes
-    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, (pos as u64) < decls.length, ((pos + block_len) as u64) <= decls.length, block_len == (2 * nm) + nc terminates? {
+    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, (pos as u64) < decls.length, block_len <= 16 terminates? {
         let larity: u32 = decls[pos as u64].level_arity as u32;
         mutable ibs: IndBlockScratch;
         ibs.nm = nm;
@@ -661,7 +661,7 @@ public machine check_inductive_block(
         res
     }
     machine step2_add_inds(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, ibs: @mutable IndBlockScratch, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, block_len: u32, larity: u32, budget: @mutable |lvl|::Budget, saved_sig: u32) -> IndCheckRes
-    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, ((pos + block_len) as u64) <= decls.length, block_len == (2 * nm) + nc terminates? {
+    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, block_len <= 16 terminates? {
         let pe: u8 = push_inds(sa, decls, pos, 0, nm);
         transition pe == |lvl|::ERR_OK {
             true -> step3_ctors(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, block_len, larity, budget, saved_sig),
@@ -684,7 +684,7 @@ public machine check_inductive_block(
         }
     }
     machine step3_ctors(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, ibs: @mutable IndBlockScratch, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, block_len: u32, larity: u32, budget: @mutable |lvl|::Budget, saved_sig: u32) -> IndCheckRes
-    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, ((pos + block_len) as u64) <= decls.length, block_len == (2 * nm) + nc terminates? {
+    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, block_len <= 16 terminates? {
         let r3: IndCheckRes = check_ctors(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, 0, budget);
         transition r3.err == |lvl|::ERR_OK {
             true -> step4_recs(la, ta, sa, rs, ibs, decls, pos, nm, np, nc, block_len, larity, saved_sig),
@@ -692,7 +692,7 @@ public machine check_inductive_block(
         }
     }
     machine step4_recs(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ibs: @IndBlockScratch, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, block_len: u32, larity: u32, saved_sig: u32) -> IndCheckRes
-    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, ((pos + block_len) as u64) <= decls.length, block_len == (2 * nm) + nc terminates? {
+    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, block_len <= 16 terminates? {
         let r4: IndCheckRes = check_recs(la, ta, rs, ibs, decls, pos, nm, nc, larity, 0);
         transition r4.err == |lvl|::ERR_OK {
             true -> step5_register(sa, ibs, decls, pos, nm, np, nc, block_len, larity, saved_sig),
@@ -700,7 +700,7 @@ public machine check_inductive_block(
         }
     }
     machine step5_register(sa: @mutable |tm|::SignatureArena, ibs: @IndBlockScratch, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, block_len: u32, larity: u32, saved_sig: u32) -> IndCheckRes
-    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, ((pos + block_len) as u64) <= decls.length, block_len == (2 * nm) + nc terminates? {
+    requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, block_len <= 16 terminates? {
         let rule_start: u16 = sa.rules_len;
         let e1: u8 = reg_ctors(sa, ibs, decls, pos, nm, np, nc, 0);
         let e2: u8 = match e1 == |lvl|::ERR_OK {

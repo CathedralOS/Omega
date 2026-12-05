@@ -875,21 +875,23 @@ machine dispatch_host_svc_call(
                 true -> {
                     let rc: u8 = host_env_get(env, @kbuf[0..kl], @mutable vbuf[..], @mutable vlen);
                     match rc {
-                        0 -> {
-                            match vlen <= dl && vlen <= 256 {
-                                true -> {
-                                    let w: u64 = |psi|::psi_write_exec_mem(st, da, @vbuf[0..vlen], vlen);
-                                    $out_rval = w;
-                                    match w == vlen { true -> CHK_HOST_OK, _ -> CHK_HOST_LIMIT }
-                                },
-                                _ -> CHK_HOST_LIMIT
-                            }
-                        },
+                        0 -> finish_get(st, da, dl, @vbuf[..], vlen, out_rval),
                         219 -> { $out_rval = 0; CHK_HOST_OK },
                         _ -> rc
                     }
                 },
                 _ -> CHK_HOST_LIMIT
+            }
+            machine finish_get(st: @mutable |psi|::PsiExecState, da: u64, dl: u64, vbuf: @[u8], vlen: u64, out_rval: @mutable u64) -> u8
+            requires dl <= 256, vbuf.length == 256 terminates? {
+                transition vlen <= dl && vlen <= 256 {
+                    true -> {
+                        let w: u64 = |psi|::psi_write_exec_mem(st, da, @vbuf[0..vlen], vlen);
+                        $out_rval = w;
+                        match w == vlen { true -> CHK_HOST_OK, _ -> CHK_HOST_LIMIT }
+                    },
+                    _ -> CHK_HOST_LIMIT
+                }
             }
         }
     }

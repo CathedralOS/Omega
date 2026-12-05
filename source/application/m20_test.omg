@@ -388,7 +388,7 @@ machine m20_str_eq_at(b: @[u8], off: u64, want: @[u8]) -> bool terminates? {
 machine g5_multi_mib_pe64_streaming() -> bool terminates? {
     mutable spec: |pe64|::PeLinkSpec;
     |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, false, @mutable spec);
-    mutable imp_map: [u8; 32];
+    mutable imp_map: [u8; 36];
     let pop_ok: bool = |pe64|::pe_link_populate_runtime_imports(@mutable spec, |pe64|::PE_IMP_THREAD_SYNCH_MASK, @mutable imp_map);
 
     // 1. 2.5 MiB (2,621,440 B) .text streaming headers:
@@ -449,7 +449,7 @@ machine g5_multi_mib_pe64_streaming() -> bool terminates? {
 machine g5_multi_dll_thread_synch_idata() -> bool terminates? {
     mutable spec: |pe64|::PeLinkSpec;
     |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, false, @mutable spec);
-    mutable imp_map: [u8; 32];
+    mutable imp_map: [u8; 36];
     let pop_ok: bool = |pe64|::pe_link_populate_runtime_imports(@mutable spec, |pe64|::PE_IMP_THREAD_SYNCH_MASK, @mutable imp_map);
 
     // 1. Streaming `.idata` section at 20 MiB RVA (>2 MiB):

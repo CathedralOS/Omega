@@ -200,7 +200,8 @@ public machine lookup_grant(table: @LaunchTable, logical_path: @[u8]) -> u64 ter
     }
     machine step(table: @LaunchTable, logical_path: @[u8], i: u64) -> u64
     requires i < LAUNCH_MAX_GRANTS terminates? {
-        transition table.grants[i].active && grant_path_equals(@table.grants[i].logical_path, logical_path) {
+        let g: ProgramGrant = table.grants[i];
+        transition g.active && grant_path_equals(@g.logical_path, logical_path) {
             true -> i,
             _ -> walk(table, logical_path, i + 1)
         }
@@ -224,12 +225,18 @@ public machine register_grant(
     }
     machine insert(table: @mutable LaunchTable, logical_path: @[u8], executable_path: @[u8], timeout_ms: u64, slot: u64) -> bool
     requires slot < LAUNCH_MAX_GRANTS terminates? {
-        let mut_lp_ok: bool = copy_to_grant_path(logical_path, @mutable table.grants[slot].logical_path);
-        let mut_ex_ok: bool = copy_to_grant_path(executable_path, @mutable table.grants[slot].executable_path);
-        table.grants[slot].read_count = 0;
-        table.grants[slot].write_count = 0;
-        table.grants[slot].timeout_ms = timeout_ms;
-        table.grants[slot].active = mut_lp_ok && mut_ex_ok;
+        mutable lp: GrantPath;
+        mutable ex: GrantPath;
+        let mut_lp_ok: bool = copy_to_grant_path(logical_path, @mutable lp);
+        let mut_ex_ok: bool = copy_to_grant_path(executable_path, @mutable ex);
+        mutable g: ProgramGrant;
+        g.logical_path = lp;
+        g.executable_path = ex;
+        g.read_count = 0;
+        g.write_count = 0;
+        g.timeout_ms = timeout_ms;
+        g.active = mut_lp_ok && mut_ex_ok;
+        table.grants[slot] = g;
         table.count = slot + 1;
         mut_lp_ok && mut_ex_ok
     }
@@ -251,8 +258,12 @@ public machine add_read_grant(table: @mutable LaunchTable, logical_path: @[u8], 
     }
     machine write_slot(table: @mutable LaunchTable, idx: u64, rc: u64, read_path: @[u8]) -> bool
     requires idx < LAUNCH_MAX_GRANTS, rc < LAUNCH_MAX_PATHS_PER_GRANT terminates? {
-        let ok: bool = copy_to_grant_path(read_path, @mutable table.grants[idx].read_paths[rc]);
-        table.grants[idx].read_count = rc + 1;
+        mutable g: ProgramGrant = table.grants[idx];
+        mutable rp: GrantPath;
+        let ok: bool = copy_to_grant_path(read_path, @mutable rp);
+        g.read_paths[rc] = rp;
+        g.read_count = rc + 1;
+        table.grants[idx] = g;
         ok
     }
 }
@@ -273,8 +284,12 @@ public machine add_write_grant(table: @mutable LaunchTable, logical_path: @[u8],
     }
     machine write_slot(table: @mutable LaunchTable, idx: u64, wc: u64, write_path: @[u8]) -> bool
     requires idx < LAUNCH_MAX_GRANTS, wc < LAUNCH_MAX_PATHS_PER_GRANT terminates? {
-        let ok: bool = copy_to_grant_path(write_path, @mutable table.grants[idx].write_paths[wc]);
-        table.grants[idx].write_count = wc + 1;
+        mutable g: ProgramGrant = table.grants[idx];
+        mutable wp: GrantPath;
+        let ok: bool = copy_to_grant_path(write_path, @mutable wp);
+        g.write_paths[wc] = wp;
+        g.write_count = wc + 1;
+        table.grants[idx] = g;
         ok
     }
 }

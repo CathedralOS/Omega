@@ -258,14 +258,15 @@ machine test_g5_floor_cex_defaults(cs: @mutable |chk|::CheckState) -> bool termi
         def_kind: [|bp|::DEF_KIND_NONE, |bp|::DEF_KIND_PARAM, |bp|::DEF_KIND_CONST, 0, 0, 0, 0, 0],
         def_val:  [0, 0, 42, 0, 0, 0, 0, 0]
     };
-    let b_ok: |bp|::TraitBoundArgs = |bp|::bind_default_trait_args(spec, 1, [99, 0, 0, 0, 0, 0, 0, 0]);
+    let trait_in: [u32; 8] = [99, 0, 0, 0, 0, 0, 0, 0];
+    let b_ok: |bp|::TraitBoundArgs = |bp|::bind_default_trait_args(spec, 1, trait_in);
     // Negative twin: cyclic/self-referencing default (param 1 references param 1) -> CHK_DEFAULT_ARG_MISMATCH
     let bad_spec: |bp|::TraitDefaultSpec = |bp|::TraitDefaultSpec {
         param_count: 2,
         def_kind: [|bp|::DEF_KIND_NONE, |bp|::DEF_KIND_PARAM, 0, 0, 0, 0, 0, 0],
         def_val:  [0, 1, 0, 0, 0, 0, 0, 0]
     };
-    let b_bad: |bp|::TraitBoundArgs = |bp|::bind_default_trait_args(bad_spec, 1, [99, 0, 0, 0, 0, 0, 0, 0]);
+    let b_bad: |bp|::TraitBoundArgs = |bp|::bind_default_trait_args(bad_spec, 1, trait_in);
     let ok_def: bool = b_ok.ok && b_ok.bound_count == 3
         && b_ok.args[0] == 99 && b_ok.args[1] == 99 && b_ok.args[2] == 42
         && !b_bad.ok && b_bad.err_code == |chk|::CHK_DEFAULT_ARG_MISMATCH;

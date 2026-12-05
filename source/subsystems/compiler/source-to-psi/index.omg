@@ -2914,10 +2914,10 @@ requires idx < 4089 terminates? {
                 true -> push_c(val_i + 2, flags, n_s, n_l, t_s, t_l, 0, 0, parsed.val, prog),
                 _ -> fail_zero(prog, n_s)
             },
-            _ -> scan_const_expr(ts, val_i, val_i, 0, flags, n_s, n_l, t_s, t_l, prog)
+            _ -> scan_const_expr(src, ts, val_i, val_i, 0, flags, n_s, n_l, t_s, t_l, prog)
         }
     }
-    machine scan_const_expr(ts: @|lex|::TokenStream, start_i: u64, cur: u64, depth: u64, flags: u8, n_s: u64, n_l: u64, t_s: u64, t_l: u64, prog: @mutable |arena|::ProgramArena) -> u64 terminates? {
+    machine scan_const_expr(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, cur: u64, depth: u64, flags: u8, n_s: u64, n_l: u64, t_s: u64, t_l: u64, prog: @mutable |arena|::ProgramArena) -> u64 terminates? {
         let k: u16 = tok_kind(ts, cur);
         let is_open: bool = k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LBRACE || k == |lex|::TOK_LT;
         let is_close: bool = k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RBRACE || k == |lex|::TOK_GT;
@@ -2926,18 +2926,181 @@ requires idx < 4089 terminates? {
             _ -> match is_close && depth > 0 { true -> depth - 1, _ -> depth }
         };
         transition {
-            depth == 0 && k == |lex|::TOK_SEMI && cur > start_i && cur < 4095 -> finish_cexpr(ts, start_i, cur, flags, n_s, n_l, t_s, t_l, prog),
+            depth == 0 && k == |lex|::TOK_SEMI && cur > start_i && cur < 4095 -> finish_cexpr(src, ts, start_i, cur, flags, n_s, n_l, t_s, t_l, prog),
             k == |lex|::TOK_EOF || cur > ts.count || cur >= 4095 -> fail_zero(prog, n_s),
-            _ -> scan_const_expr(ts, start_i, cur + 1, nd, flags, n_s, n_l, t_s, t_l, prog)
+            _ -> scan_const_expr(src, ts, start_i, cur + 1, nd, flags, n_s, n_l, t_s, t_l, prog)
         }
     }
-    machine finish_cexpr(ts: @|lex|::TokenStream, start_i: u64, semi_i: u64, flags: u8, n_s: u64, n_l: u64, t_s: u64, t_l: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    machine finish_cexpr(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, semi_i: u64, flags: u8, n_s: u64, n_l: u64, t_s: u64, t_l: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires semi_i > start_i, semi_i < 4095 terminates? {
         let es: u64 = tok_start(ts, start_i);
         let ee: u64 = tok_end(ts, semi_i - 1);
+        let ev: ConstTokRes = eval_const_tokens(src, ts, prog, start_i, semi_i);
+        let cv: u64 = match ev.ok { true -> ev.val, _ -> 0 };
         transition ee >= es {
-            true -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, es, ee - es, 0, prog),
+            true -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, es, ee - es, cv, prog),
             _ -> fail_zero(prog, n_s)
+        }
+    }
+    // Purely tail-recursive shunting-yard evaluator for integer `const` expressions
+    // (`|`, `^`, `&`, `<<`, `>>`, `+`, `-`, `*`, `/`, `( ... )`, int literals, and prior `const`s).
+    machine eval_const_tokens(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, start_i: u64, end_i: u64) -> ConstTokRes terminates? {
+        mutable vs: [u64; 32];
+        mutable os: [u8; 32];
+        walk(src, ts, prog, start_i, end_i, true, @mutable vs, 0, @mutable os, 0)
+        // Op codes on `os`: 1='(', 2='|', 3='^', 4='&', 5='<<', 6='>>', 7='+', 8='-', 9='*', 10='/'
+        machine op_code(k: u16) -> u8 terminates? {
+            match k {
+                51 -> 2,   // TOK_PIPE
+                63 -> 3,   // TOK_CARET
+                61 -> 4,   // TOK_AMP
+                80 -> 5,   // TOK_SHL
+                81 -> 6,   // TOK_SHR
+                52 -> 7,   // TOK_PLUS
+                53 -> 8,   // TOK_MINUS
+                54 -> 9,   // TOK_STAR
+                55 -> 10,  // TOK_SLASH
+                _  -> 0
+            }
+        }
+        machine op_prec(op: u8) -> u8 terminates? {
+            match op {
+                2 -> 1,
+                3 -> 2,
+                4 -> 3,
+                5 -> 4,
+                6 -> 4,
+                7 -> 5,
+                8 -> 5,
+                9 -> 6,
+                10 -> 6,
+                _ -> 0
+            }
+        }
+        machine apply_top(vs: @mutable [u64; 32], vn: u64, op: u8) -> bool
+        requires vn >= 2, vn <= 32 terminates? {
+            let a: u64 = vs[vn - 2];
+            let b: u64 = vs[vn - 1];
+            transition {
+                op == 2 -> { vs[vn - 2] = a | b; true },
+                op == 3 -> { vs[vn - 2] = a ^ b; true },
+                op == 4 -> { vs[vn - 2] = a & b; true },
+                op == 5 && b < 64 -> { vs[vn - 2] = a <<% b; true },
+                op == 6 && b < 64 -> { vs[vn - 2] = a >> b; true },
+                op == 7 -> { vs[vn - 2] = a +% b; true },
+                op == 8 -> { vs[vn - 2] = a -% b; true },
+                op == 9 -> { vs[vn - 2] = a *% b; true },
+                op == 10 && b > 0 -> { vs[vn - 2] = a / b; true },
+                _ -> false
+            }
+        }
+        machine read_cv(prog: @|arena|::ProgramArena, cid: u64) -> u64
+        requires cid < 512 terminates? {
+            prog.decls[cid].const_val
+        }
+        machine walk(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, i: u64, end_i: u64, want_val: bool, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+        requires vn <= 32, on <= 32 terminates? {
+            transition i < end_i && i < 4095 {
+                true -> step(src, ts, prog, i, end_i, want_val, vs, vn, os, on),
+                _ -> drain(want_val, vs, vn, os, on)
+            }
+        }
+        machine step(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, i: u64, end_i: u64, want_val: bool, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+        requires i < 4095, vn <= 32, on <= 32 terminates? {
+            let k: u16 = tok_kind(ts, i);
+            let oc: u8 = op_code(k);
+            transition {
+                want_val && k == |lex|::TOK_LPAREN && on < 32 -> {
+                    os[on] = 1;
+                    walk(src, ts, prog, i + 1, end_i, true, vs, vn, os, on + 1)
+                },
+                want_val && k == |lex|::TOK_INT && vn < 32 -> step_int(src, ts, prog, i, end_i, vs, vn, os, on),
+                want_val && k == |lex|::TOK_IDENT && vn < 32 -> step_ident(src, ts, prog, i, end_i, vs, vn, os, on),
+                !want_val && k == |lex|::TOK_RPAREN -> pop_rparen(src, ts, prog, i, end_i, vs, vn, os, on),
+                !want_val && oc > 0 -> push_op(src, ts, prog, i, end_i, oc, vs, vn, os, on),
+                _ -> ConstTokRes { ok: false, val: 0, next_i: i }
+            }
+        }
+        machine step_int(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, i: u64, end_i: u64, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+        requires i < 4095, vn < 32, on <= 32 terminates? {
+            let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, tok_start(ts, i), ts.tokens[i].len);
+            transition pi.ok {
+                true -> { vs[vn] = pi.val; walk(src, ts, prog, i + 1, end_i, false, vs, vn + 1, os, on) },
+                _ -> ConstTokRes { ok: false, val: 0, next_i: i }
+            }
+        }
+        machine find_prior_const(src: @[u8], prog: @|arena|::ProgramArena, ns: u64, nl: u64, k: u64) -> u64 terminates? {
+            transition k > 0 && k < 512 {
+                true -> chk_pc(src, prog, ns, nl, k),
+                _ -> 0
+            }
+            machine chk_pc(src: @[u8], prog: @|arena|::ProgramArena, ns: u64, nl: u64, k: u64) -> u64
+            requires k > 0, k < 512 terminates? {
+                let d: |arena|::Decl = prog.decls[k];
+                transition d.kind == |arena|::DECL_CONST && eq_sp(src, d.name_start, d.name_len, ns, nl, 0) {
+                    true -> k,
+                    _ -> find_prior_const(src, prog, ns, nl, k - 1)
+                }
+            }
+            machine eq_sp(src: @[u8], s1: u64, l1: u64, s2: u64, l2: u64, j: u64) -> bool terminates? {
+                transition {
+                    l1 != l2 -> false,
+                    j >= l1 -> true,
+                    s1 <= src.length && l1 <= src.length - s1 && s2 <= src.length && l2 <= src.length - s2 && j < l1 -> eq_step(src, s1, l1, s2, l2, j),
+                    _ -> false
+                }
+            }
+            machine eq_step(src: @[u8], s1: u64, l1: u64, s2: u64, l2: u64, j: u64) -> bool
+            requires s1 <= src.length, l1 <= src.length - s1, s2 <= src.length, l2 <= src.length - s2, j < l1, l1 == l2 terminates? {
+                transition src[s1 + j] == src[s2 + j] {
+                    true -> eq_sp(src, s1, l1, s2, l2, j + 1),
+                    _ -> false
+                }
+            }
+        }
+        machine step_ident(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, i: u64, end_i: u64, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+        requires i < 4095, vn < 32, on <= 32 terminates? {
+            let ns: u64 = tok_start(ts, i);
+            let nl: u64 = ts.tokens[i].len;
+            let cid: u64 = find_prior_const(src, prog, ns, nl, prog.decl_count);
+            transition cid > 0 && cid < 512 {
+                true -> { vs[vn] = read_cv(prog, cid); walk(src, ts, prog, i + 1, end_i, false, vs, vn + 1, os, on) },
+                _ -> ConstTokRes { ok: false, val: 0, next_i: i }
+            }
+        }
+        machine pop_rparen(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, i: u64, end_i: u64, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+        requires i < 4095, vn <= 32, on <= 32 terminates? {
+            transition on > 0 {
+                true -> pop_rp_top(src, ts, prog, i, end_i, vs, vn, os, on),
+                _ -> ConstTokRes { ok: false, val: 0, next_i: i }
+            }
+        }
+        machine pop_rp_top(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, i: u64, end_i: u64, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+        requires i < 4095, vn <= 32, on > 0, on <= 32 terminates? {
+            let top: u8 = os[on - 1];
+            transition {
+                top == 1 -> walk(src, ts, prog, i + 1, end_i, false, vs, vn, os, on - 1),
+                vn >= 2 && apply_top(vs, vn, top) -> pop_rparen(src, ts, prog, i, end_i, vs, vn - 1, os, on - 1),
+                _ -> ConstTokRes { ok: false, val: 0, next_i: i }
+            }
+        }
+        machine push_op(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, i: u64, end_i: u64, oc: u8, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+        requires i < 4095, vn <= 32, on <= 32 terminates? {
+            let can_pop: bool = on > 0 && os[on - 1] != 1 && op_prec(os[on - 1]) >= op_prec(oc);
+            transition {
+                can_pop && vn >= 2 && on > 0 && apply_top(vs, vn, os[on - 1]) -> push_op(src, ts, prog, i, end_i, oc, vs, vn - 1, os, on - 1),
+                !can_pop && on < 32 -> { os[on] = oc; walk(src, ts, prog, i + 1, end_i, true, vs, vn, os, on + 1) },
+                _ -> ConstTokRes { ok: false, val: 0, next_i: i }
+            }
+        }
+        machine drain(want_val: bool, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+        requires vn <= 32, on <= 32 terminates? {
+            transition {
+                want_val -> ConstTokRes { ok: false, val: 0, next_i: 0 },
+                on == 0 && vn == 1 -> ConstTokRes { ok: true, val: vs[0], next_i: 0 },
+                on > 0 && os[on - 1] != 1 && vn >= 2 && apply_top(vs, vn, os[on - 1]) -> drain(false, vs, vn - 1, os, on - 1),
+                _ -> ConstTokRes { ok: false, val: 0, next_i: 0 }
+            }
         }
     }
     machine push_c(next_i: u64, flags: u8, n_s: u64, n_l: u64, t_s: u64, t_l: u64, as_s: u64, as_l: u64, cv: u64, prog: @mutable |arena|::ProgramArena) -> u64 terminates? {
@@ -3793,12 +3956,28 @@ requires start <= end, end <= src.length terminates? {
             c == 47 && i + 1 < end && src[i + 1] == 47 -> skip_c(src, i + 2, end, depth, bdepth),
             c == 47 && i + 1 < end && src[i + 1] == 42 -> skip_blk(src, i + 2, end, 1, depth, bdepth),
             c == 123 && depth < 1000000 -> scan(src, i + 1, end, depth + 1, bdepth, false),
-            c == 125 && depth == 1 -> (i + 1),
+            c == 125 && depth == 1 -> after_rbrace(src, i + 1, end),
             c == 125 && depth > 1 -> scan(src, i + 1, end, depth - 1, bdepth, false),
             c == 91 && bdepth < 1000000 -> scan(src, i + 1, end, depth, bdepth + 1, false),
             c == 93 && bdepth > 0 -> scan(src, i + 1, end, depth, bdepth - 1, false),
             c == 59 && depth == 0 && bdepth == 0 -> (i + 1),
             _ -> scan(src, i + 1, end, depth, bdepth, false)
+        }
+    }
+    machine after_rbrace(src: @[u8], i: u64, end: u64) -> u64
+    requires end <= src.length terminates? {
+        transition i < end {
+            true -> chk_semi(src, i, end),
+            _ -> i
+        }
+        machine chk_semi(src: @[u8], i: u64, end: u64) -> u64
+        requires i < end, end <= src.length terminates? {
+            let c: u8 = src[i];
+            transition {
+                c == 59 -> (i + 1),
+                c == 32 || c == 9 -> after_rbrace(src, i + 1, end),
+                _ -> i
+            }
         }
     }
     machine skip_c(src: @[u8], i: u64, end: u64, depth: u64, bdepth: u64) -> u64
@@ -4399,6 +4578,12 @@ machine find_semi_at_depth0(src: @[u8], start: u64, end: u64) -> u64 terminates?
     }
 }
 
+data ConstTokRes [copy] {
+    ok: bool;
+    val: u64;
+    next_i: u64;
+}
+
 data ConstExtentRes [copy] {
     ok: bool;
     val: u64;
@@ -4456,12 +4641,27 @@ machine resolve_field_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, star
     machine dispatch(src: @[u8], prog: @mutable |arena|::ProgramArena, start: u64, len: u64, max_did: u64, st: @mutable FieldWrapStack) -> u16
     requires start < src.length, len > 0, len <= src.length - start, start <= 1000000000, len <= 1000000000 terminates? {
         let b0: u8 = src[start];
+        transition {
+            b0 == 91 -> try_arr(src, prog, start, len, max_did, st),
+            b0 == 64 -> try_at(src, prog, start, len, max_did, st),
+            _ -> finish_base(src, prog, start, len, max_did, st)
+        }
+    }
+    machine try_arr(src: @[u8], prog: @mutable |arena|::ProgramArena, start: u64, len: u64, max_did: u64, st: @mutable FieldWrapStack) -> u16
+    requires start < src.length, len > 0, len <= src.length - start, start <= 1000000000, len <= 1000000000 terminates? {
         let last: u64 = start + (len - 1);
         let s1: u64 = start + 1;
+        transition st.depth < 8 && len > 3 && last < src.length && s1 <= last && src[last] == 93 {
+            true -> peel_arr(src, prog, s1, last, max_did, st),
+            _ -> finish_base(src, prog, start, len, max_did, st)
+        }
+    }
+    machine try_at(src: @[u8], prog: @mutable |arena|::ProgramArena, start: u64, len: u64, max_did: u64, st: @mutable FieldWrapStack) -> u16
+    requires start < src.length, len > 0, len <= src.length - start, start <= 1000000000, len <= 1000000000 terminates? {
+        let s1: u64 = start + 1;
         let l1: u64 = len - 1;
-        transition {
-            st.depth < 8 && b0 == 91 && len > 3 && last < src.length && s1 <= last && src[last] == 93 -> peel_arr(src, prog, s1, last, max_did, st),
-            st.depth < 8 && b0 == 64 && len > 1 && s1 <= src.length && l1 <= src.length - s1 -> peel_at(src, prog, s1, l1, max_did, st),
+        transition st.depth < 8 && len > 1 && s1 <= 1000000001 && s1 <= src.length && l1 <= 1000000000 && l1 <= src.length - s1 {
+            true -> peel_at(src, prog, s1, l1, max_did, st),
             _ -> finish_base(src, prog, start, len, max_did, st)
         }
     }
@@ -4499,7 +4699,7 @@ machine resolve_field_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, star
         let end: u64 = s0 + l0;
         let s_raw: u64 = skip_lt_prefix(src, s0, end);
         let s: u64 = match s_raw <= end { true -> s_raw, _ -> end };
-        let l: u64 = end - s;
+        let l: u64 = match s <= end { true -> end - s, _ -> 0 };
         let mut_kw: [u8; 8] = "mutable ";
         let wr_kw: [u8; 6] = "write ";
         let is_mut: bool = l > 8 && s <= 2000000001 && span_eq_lit(src, s, 8, @mut_kw[..]);
@@ -4887,7 +5087,7 @@ requires did < 512 terminates? {
 
 // Match an explicit `'ident` at the start of a `@'a ...` span against Decl's lifetime binders (1..=8, or 0 if none/elided).
 machine match_span_lifetime_id(src: @[u8], prog: @|arena|::ProgramArena, first_lt: u64, lt_cnt: u64, ty_s: u64, ty_l: u64) -> u8 terminates? {
-    transition ty_l > 2 && ty_s <= 1000000000 && ty_l <= 1000000000 && ty_s < src.length && ty_l <= src.length - ty_s && ty_s + 1 < src.length && ty_s + 1 < ty_s + ty_l && src[ty_s] == 64 && src[ty_s + 1] == 39 && first_lt < 128 && lt_cnt <= 8 {
+    transition ty_l > 2 && ty_s <= 1000000000 && ty_l <= 1000000000 && ty_s < src.length && ty_l <= src.length - ty_s && ty_s + ty_l <= src.length && ty_s + 1 < src.length && ty_s + 1 < ty_s + ty_l && src[ty_s] == 64 && src[ty_s + 1] == 39 && first_lt < 128 && lt_cnt <= 8 {
         true -> find_end(src, prog, first_lt, lt_cnt, ty_s + 1, ty_s + ty_l),
         _ -> 0
     }
@@ -5377,10 +5577,7 @@ machine resolve_layouts_ex(src: @[u8], prog: @mutable |arena|::ProgramArena, con
                 true -> layout_one_data(src, prog, did),
                 _ -> match d.kind == |arena|::DECL_CALLABLE_ALIAS {
                     true -> resolve_callable_sig(src, prog, did, d.ret_type_start, d.ret_type_len),
-                    _ -> match d.kind == |arena|::DECL_MACHINE && (d.param_count > 0 || (d.ret_type_len > 0 && d.ret_type_start < src.length && src[d.ret_type_start] == 64)) {
-                        true -> resolve_machine_lifetimes(src, prog, did),
-                        _ -> true
-                    }
+                    _ -> resolve_mach_decl_layout(src, prog, did, d)
                 }
             }
         };
@@ -5393,6 +5590,34 @@ machine resolve_layouts_ex(src: @[u8], prog: @mutable |arena|::ProgramArena, con
                 walk(src, prog, did + 1, continue_on_err)
             },
             _ -> fail_rl(prog)
+        }
+    }
+    machine resolve_mach_decl_layout(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, d: |arena|::Decl) -> bool
+    requires did < 512 terminates? {
+        let is_arr_ret: bool = d.kind == |arena|::DECL_MACHINE && d.ret_type_len >= 2 && d.ret_type_start < src.length && src[d.ret_type_start] == 91;
+        match is_arr_ret {
+            true -> record_arr_ret_sz(src, prog, did, d.ret_type_start, d.ret_type_len),
+            _ -> {}
+        };
+        transition d.kind == |arena|::DECL_MACHINE && (d.param_count > 0 || (d.ret_type_len > 0 && d.ret_type_start < src.length && src[d.ret_type_start] == 64)) {
+            true -> resolve_machine_lifetimes(src, prog, did),
+            _ -> true
+        }
+    }
+    machine record_arr_ret_sz(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, rs: u64, rl: u64)
+    requires did < 512 terminates? {
+        let rtid: u16 = resolve_field_tid(src, prog, rs, rl, 511);
+        transition rtid > 0 && (rtid as u64) < 256 {
+            true -> write_sz(prog, did, rtid as u64),
+            _ -> {}
+        }
+        machine write_sz(prog: @mutable |arena|::ProgramArena, did: u64, tid: u64)
+        requires did < 512, tid < 256 terminates? {
+            let bsz: u64 = prog.types[tid].byte_size;
+            match bsz > 0 {
+                true -> { prog.decls[did].align = bsz; },
+                _ -> {}
+            };
         }
     }
     machine resolve_callable_sig(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, rs: u64, rl: u64) -> bool
@@ -10032,4 +10257,240 @@ public machine register_preopt_summary(prog: @mutable |arena|::ProgramArena, dec
 
 public machine register_struct_pred(prog: @mutable |arena|::ProgramArena, decl_id: u16, shape_kind: u8, field_count: u8, rel_count: u8, flags: u8) -> u64 terminates? {
     |arena|::push_struct_pred(prog, decl_id, shape_kind, field_count, rel_count, flags)
+}
+
+// Re-evaluate a just-scanned `DECL_CONST` expression whose `const_val` fell back to 0
+// because one or more referenced prior `const`s in the same file were already flushed to `sidx`.
+public machine resolve_stream_const_expr(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    sidx: @|arena|::StreamDeclIndex
+) terminates? {
+    let did: u64 = prog.decl_count;
+    transition did > 0 && did < 512 {
+        true -> check_d(src, ts, prog, sidx, did),
+        _ -> {}
+    }
+
+    machine check_d(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        sidx: @|arena|::StreamDeclIndex,
+        did: u64
+    )
+    requires did > 0, did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let es: u64 = d.alias_type_start;
+        let el: u64 = d.alias_type_len;
+        transition d.kind == |arena|::DECL_CONST && d.const_val == 0 && el > 0 && es <= src.length && el <= src.length - es {
+            true -> eval_it(src, ts, prog, sidx, did, es, es + el),
+            _ -> {}
+        }
+    }
+
+    machine eval_it(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        sidx: @|arena|::StreamDeclIndex,
+        did: u64,
+        es: u64,
+        ee: u64
+    )
+    requires did > 0, did < 512, es < ee, ee <= src.length terminates? {
+        let lex_ok: bool = |lex|::lex_slice(@src[es .. ee], ts);
+        match lex_ok && ts.count > 0 && ts.count < 4095 {
+            true -> {
+                shift_tokens(ts, es);
+                mutable vs: [u64; 32];
+                mutable os: [u8; 32];
+                let res: ConstTokRes = walk(src, ts, prog, sidx, did, 1, ts.count + 1, true, @mutable vs, 0, @mutable os, 0);
+                match res.ok {
+                    true -> { prog.decls[did].const_val = res.val; },
+                    _ -> {}
+                };
+                |lex|::reset_tokens(ts);
+            },
+            _ -> { |lex|::reset_tokens(ts); }
+        };
+    }
+
+    machine op_code(k: u16) -> u8 terminates? {
+        match k {
+            51 -> 2,
+            63 -> 3,
+            61 -> 4,
+            80 -> 5,
+            81 -> 6,
+            52 -> 7,
+            53 -> 8,
+            54 -> 9,
+            55 -> 10,
+            _  -> 0
+        }
+    }
+
+    machine op_prec(op: u8) -> u8 terminates? {
+        match op {
+            2 -> 1,
+            3 -> 2,
+            4 -> 3,
+            5 -> 4,
+            6 -> 4,
+            7 -> 5,
+            8 -> 5,
+            9 -> 6,
+            10 -> 6,
+            _ -> 0
+        }
+    }
+
+    machine apply_top(vs: @mutable [u64; 32], vn: u64, op: u8) -> bool
+    requires vn >= 2, vn <= 32 terminates? {
+        let a: u64 = vs[vn - 2];
+        let b: u64 = vs[vn - 1];
+        transition {
+            op == 2 -> { vs[vn - 2] = a | b; true },
+            op == 3 -> { vs[vn - 2] = a ^ b; true },
+            op == 4 -> { vs[vn - 2] = a & b; true },
+            op == 5 && b < 64 -> { vs[vn - 2] = a <<% b; true },
+            op == 6 && b < 64 -> { vs[vn - 2] = a >> b; true },
+            op == 7 -> { vs[vn - 2] = a +% b; true },
+            op == 8 -> { vs[vn - 2] = a -% b; true },
+            op == 9 -> { vs[vn - 2] = a *% b; true },
+            op == 10 && b > 0 -> { vs[vn - 2] = a / b; true },
+            _ -> false
+        }
+    }
+
+    machine read_prog_cv(prog: @|arena|::ProgramArena, cid: u64) -> u64
+    requires cid < 512 terminates? {
+        prog.decls[cid].const_val
+    }
+
+    machine read_sidx_cv(sidx: @|arena|::StreamDeclIndex, eid: u64) -> u64
+    requires eid < 8192 terminates? {
+        sidx.entries[eid].const_val
+    }
+
+    machine find_prior_const(src: @[u8], prog: @|arena|::ProgramArena, ns: u64, nl: u64, k: u64) -> u64 terminates? {
+        transition k > 0 && k < 512 {
+            true -> chk_pc(src, prog, ns, nl, k),
+            _ -> 0
+        }
+        machine chk_pc(src: @[u8], prog: @|arena|::ProgramArena, ns: u64, nl: u64, k: u64) -> u64
+        requires k > 0, k < 512 terminates? {
+            let d: |arena|::Decl = prog.decls[k];
+            transition d.kind == |arena|::DECL_CONST && eq_sp(src, d.name_start, d.name_len, ns, nl, 0) {
+                true -> k,
+                _ -> find_prior_const(src, prog, ns, nl, k - 1)
+            }
+        }
+        machine eq_sp(src: @[u8], s1: u64, l1: u64, s2: u64, l2: u64, j: u64) -> bool terminates? {
+            transition {
+                l1 != l2 -> false,
+                j >= l1 -> true,
+                s1 <= src.length && l1 <= src.length - s1 && s2 <= src.length && l2 <= src.length - s2 && j < l1 -> eq_step(src, s1, l1, s2, l2, j),
+                _ -> false
+            }
+        }
+        machine eq_step(src: @[u8], s1: u64, l1: u64, s2: u64, l2: u64, j: u64) -> bool
+        requires s1 <= src.length, l1 <= src.length - s1, s2 <= src.length, l2 <= src.length - s2, j < l1, l1 == l2 terminates? {
+            transition src[s1 + j] == src[s2 + j] {
+                true -> eq_sp(src, s1, l1, s2, l2, j + 1),
+                _ -> false
+            }
+        }
+    }
+
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, did: u64, i: u64, end_i: u64, want_val: bool, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+    requires did > 0, did < 512, vn <= 32, on <= 32 terminates? {
+        transition i < end_i && i < 4095 {
+            true -> step(src, ts, prog, sidx, did, i, end_i, want_val, vs, vn, os, on),
+            _ -> drain(want_val, vs, vn, os, on)
+        }
+    }
+
+    machine step(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, did: u64, i: u64, end_i: u64, want_val: bool, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+    requires did > 0, did < 512, i < 4095, vn <= 32, on <= 32 terminates? {
+        let k: u16 = tok_kind(ts, i);
+        let oc: u8 = op_code(k);
+        transition {
+            want_val && k == |lex|::TOK_LPAREN && on < 32 -> {
+                os[on] = 1;
+                walk(src, ts, prog, sidx, did, i + 1, end_i, true, vs, vn, os, on + 1)
+            },
+            want_val && k == |lex|::TOK_INT && vn < 32 -> step_int(src, ts, prog, sidx, did, i, end_i, vs, vn, os, on),
+            want_val && k == |lex|::TOK_IDENT && vn < 32 -> step_ident(src, ts, prog, sidx, did, i, end_i, vs, vn, os, on),
+            !want_val && k == |lex|::TOK_RPAREN -> pop_rparen(src, ts, prog, sidx, did, i, end_i, vs, vn, os, on),
+            !want_val && oc > 0 -> push_op(src, ts, prog, sidx, did, i, end_i, oc, vs, vn, os, on),
+            _ -> ConstTokRes { ok: false, val: 0, next_i: i }
+        }
+    }
+
+    machine step_int(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, did: u64, i: u64, end_i: u64, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+    requires did > 0, did < 512, i < 4095, vn < 32, on <= 32 terminates? {
+        let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, tok_start(ts, i), ts.tokens[i].len);
+        transition pi.ok {
+            true -> { vs[vn] = pi.val; walk(src, ts, prog, sidx, did, i + 1, end_i, false, vs, vn + 1, os, on) },
+            _ -> ConstTokRes { ok: false, val: 0, next_i: i }
+        }
+    }
+
+    machine step_ident(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, did: u64, i: u64, end_i: u64, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+    requires did > 0, did < 512, i < 4095, vn < 32, on <= 32 terminates? {
+        let ns: u64 = tok_start(ts, i);
+        let nl: u64 = ts.tokens[i].len;
+        let cid: u64 = find_prior_const(src, prog, ns, nl, did - 1);
+        let nh: u64 = |arena|::fnv1a_span(src, ns, nl);
+        let eid: u64 = match cid == 0 {
+            true -> |arena|::stream_decl_lookup(sidx, sidx.cur_pkg_id, sidx.cur_file_hash, nh, |arena|::DECL_CONST, false),
+            _ -> 0
+        };
+        transition {
+            cid > 0 && cid < 512 -> { vs[vn] = read_prog_cv(prog, cid); walk(src, ts, prog, sidx, did, i + 1, end_i, false, vs, vn + 1, os, on) },
+            eid > 0 && eid < 8192 -> { vs[vn] = read_sidx_cv(sidx, eid); walk(src, ts, prog, sidx, did, i + 1, end_i, false, vs, vn + 1, os, on) },
+            _ -> ConstTokRes { ok: false, val: 0, next_i: i }
+        }
+    }
+
+    machine pop_rparen(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, did: u64, i: u64, end_i: u64, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+    requires did > 0, did < 512, i < 4095, vn <= 32, on <= 32 terminates? {
+        transition on > 0 {
+            true -> pop_rp_top(src, ts, prog, sidx, did, i, end_i, vs, vn, os, on),
+            _ -> ConstTokRes { ok: false, val: 0, next_i: i }
+        }
+    }
+
+    machine pop_rp_top(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, did: u64, i: u64, end_i: u64, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+    requires did > 0, did < 512, i < 4095, vn <= 32, on > 0, on <= 32 terminates? {
+        let top: u8 = os[on - 1];
+        transition {
+            top == 1 -> walk(src, ts, prog, sidx, did, i + 1, end_i, false, vs, vn, os, on - 1),
+            vn >= 2 && apply_top(vs, vn, top) -> pop_rparen(src, ts, prog, sidx, did, i, end_i, vs, vn - 1, os, on - 1),
+            _ -> ConstTokRes { ok: false, val: 0, next_i: i }
+        }
+    }
+
+    machine push_op(src: @[u8], ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, did: u64, i: u64, end_i: u64, oc: u8, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+    requires did > 0, did < 512, i < 4095, vn <= 32, on <= 32 terminates? {
+        let can_pop: bool = on > 0 && os[on - 1] != 1 && op_prec(os[on - 1]) >= op_prec(oc);
+        transition {
+            can_pop && vn >= 2 && on > 0 && apply_top(vs, vn, os[on - 1]) -> push_op(src, ts, prog, sidx, did, i, end_i, oc, vs, vn - 1, os, on - 1),
+            !can_pop && on < 32 -> { os[on] = oc; walk(src, ts, prog, sidx, did, i + 1, end_i, true, vs, vn, os, on + 1) },
+            _ -> ConstTokRes { ok: false, val: 0, next_i: i }
+        }
+    }
+
+    machine drain(want_val: bool, vs: @mutable [u64; 32], vn: u64, os: @mutable [u8; 32], on: u64) -> ConstTokRes
+    requires vn <= 32, on <= 32 terminates? {
+        transition {
+            want_val -> ConstTokRes { ok: false, val: 0, next_i: 0 },
+            on == 0 && vn == 1 -> ConstTokRes { ok: true, val: vs[0], next_i: 0 },
+            on > 0 && os[on - 1] != 1 && vn >= 2 && apply_top(vs, vn, os[on - 1]) -> drain(false, vs, vn - 1, os, on - 1),
+            _ -> ConstTokRes { ok: false, val: 0, next_i: 0 }
+        }
+    }
 }

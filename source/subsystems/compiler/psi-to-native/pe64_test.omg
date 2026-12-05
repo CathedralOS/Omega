@@ -1441,7 +1441,7 @@ machine test_pe64_stage3_streaming_and_selfhost_imports() -> bool terminates? {
     // 1. 10 MiB .text layout + 22-import 4-DLL self-host IAT:
     mutable spec10: |pe64|::PeLinkSpec;
     |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, false, @mutable spec10);
-    mutable imap10: [u8; 32];
+    mutable imap10: [u8; 36];
     let pop10: bool = |pe64|::pe_link_populate_runtime_imports(@mutable spec10, |pe64|::PE_IMP_SELFHOST_MASK, @mutable imap10);
     let lay10: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@spec10, 10485760);
     mutable hdr10: [u8; 1024];
@@ -1533,7 +1533,7 @@ machine test_macos_x86_64_and_6target_streaming(
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     // 1. Stage-3 `WIN32_IMP_COUNT == 31` (matching `pe64.omg` slots 0..30):
-    let imp_ok: bool = |emit|::WIN32_IMP_COUNT == 31
+    let imp_ok: bool = |emit|::WIN32_IMP_COUNT == 33
         && |emit|::WIN32_IMP_RTL_NTSTATUS_TO_DOS_ERR == |pe64|::PE_IMP_RTL_NTSTATUS_TO_DOS_ERR;
 
     // 2. Standalone `macos_x86_64` Mach-O 64-bit emission + determinism + negative twin:
@@ -1571,7 +1571,7 @@ machine test_macos_x86_64_and_6target_streaming(
 
     mutable pe_a64_spec: |pe64|::PeLinkSpec;
     |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, true, @mutable pe_a64_spec);
-    mutable pe_a64_map: [u8; 32];
+    mutable pe_a64_map: [u8; 36];
     let pe_a64_pop: bool = |pe64|::pe_link_populate_runtime_imports(@mutable pe_a64_spec, 0, @mutable pe_a64_map);
     let pe_a64_lay: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@pe_a64_spec, 10485760);
     mutable pe_pref: [u8; 512];

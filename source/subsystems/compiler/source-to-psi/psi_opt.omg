@@ -617,9 +617,11 @@ public machine opt_pass_copy_prop(ir: @mutable |fir|::FlatIR, stats: @mutable Ps
         transition { _ -> walk_i(ir, alias, pv, any_a, idx + 1, end_i) }
     }
     machine handle_cp(ir: @|fir|::FlatIR, alias: @mutable [u16; 1024], pv: @mutable [u16; 128], any_a: @mutable bool, ins: |fir|::Inst) terminates? {
+        let is_agg_store: bool = |fir|::is_data_type(ins.type_id) || ins.type_id == |fir|::TY_ARRAY || ins.type_id == |fir|::TY_SLICE || |fir|::is_simd_type(ins.type_id);
         transition {
+            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < 128 && is_agg_store -> { pv[ins.dst] = 0; },
             ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < 128 && ins.arg0 > 0 && ins.arg0 < 512 -> set_pv(alias, pv, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_READ && ins.dst > 0 && ins.dst < 1024 && ins.arg0 > 0 && ins.arg0 < 128 -> try_fwd(alias, pv, any_a, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_READ && ins.dst > 0 && ins.dst < 1024 && ins.arg0 > 0 && ins.arg0 < 128 && !is_agg_store -> try_fwd(alias, pv, any_a, ins.dst, ins.arg0),
             ins.op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < 1024 && ins.arg1 > 0 && ins.arg1 < 512 && ins.arg1 == ins.imm -> set_alias(alias, any_a, ins.dst, ins.arg1),
             ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_BORROW_FIELD || ins.op == |fir|::OP_DEREF_WRITE || ins.op == |fir|::OP_FIELD_WRITE || ins.op == |fir|::OP_INDEX_WRITE -> clear_pv(pv, 0),
             _ -> {}
