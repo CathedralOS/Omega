@@ -438,13 +438,7 @@ fn descriptor_location_with<'a, L: crate::StructuralDeclarations<'a>>(
                         None | Some(StructuralPathSegment::RepresentationView { .. })
                     ) =>
             {
-                if declaration
-                    .shape
-                    .fixed_range_element(*start, *end)
-                    .is_none()
-                {
-                    return None;
-                }
+                declaration.shape.fixed_range_element(*start, *end)?;
                 tip = None;
                 DescriptorPathSegment::FixedRange {
                     start: *start,
