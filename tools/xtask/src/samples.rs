@@ -88,7 +88,7 @@ pub struct SampleProject {
     pub entry: Option<PathBuf>,
     pub role: String,
     package_workflow: PackageWorkflow,
-    host_fixture: Option<foreign_fixture::HostFixture>,
+    host_fixtures: Vec<foreign_fixture::HostFixture>,
     psi_work_budget: Option<std::num::NonZeroU64>,
     pub source_inputs: Vec<String>, // The same explicit caller inventory for preparation and execution.
     pub cli_args: Vec<String>,
@@ -250,11 +250,12 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         ));
     }
 
-    let host_fixture = meta
-        .get("host_fixture")
-        .map(|value| serde_json::from_value(value.clone()))
-        .transpose()
-        .map_err(|e| format!("{}: host_fixture: {e}", meta_path.display()))?;
+    let host_fixtures = match meta.get("host_fixture") {
+        None => Ok(Vec::new()),
+        Some(value) if value.is_array() => serde_json::from_value(value.clone()),
+        Some(value) => serde_json::from_value(value.clone()).map(|fixture| vec![fixture]),
+    }
+    .map_err(|e| format!("{}: host_fixture: {e}", meta_path.display()))?;
     let package_workflow = meta
         .get("package_workflow")
         .map(|value| serde_json::from_value(value.clone()))
@@ -334,7 +335,7 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         entry,
         role,
         package_workflow,
-        host_fixture,
+        host_fixtures,
         psi_work_budget,
         source_inputs,
         cli_args,
@@ -1282,7 +1283,7 @@ pub fn verify_sample(
     target: &str,
     evidence: &Path,
 ) -> Result<String, String> {
-    let fixtures = if project.host_fixture.is_some() {
+    let fixtures = if !project.host_fixtures.is_empty() {
         foreign_fixture::prepare(
             &repo_root().map_err(|_| "missing repository")?,
             &evidence.join("fixture"),
@@ -1295,7 +1296,7 @@ pub fn verify_sample(
     };
     verify_sample_in_mode(
         SampleCompiler {
-            fixture: project.host_fixture.and_then(|kind| fixtures.get(&kind)),
+            fixture: fixtures.get(&project.host_fixtures),
             path: cli,
             library,
             workers: None,
@@ -1702,7 +1703,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 while let Some((index, _claim)) = schedule.claim() {
                     let proj = &projects[index];
                     let cli = SampleCompiler {
-                        fixture: proj.host_fixture.and_then(|kind| fixtures.get(&kind)),
+                        fixture: fixtures.get(&proj.host_fixtures),
                         ..cli
                     };
                     let cache_key = cache.and_then(|c| c.key_for(proj, cli.fixture));
@@ -1843,7 +1844,9 @@ impl SampleGateCache {
         hasher.update(b"\0");
         if let Some(fixture) = fixture {
             hasher.update(fixture.host_digest.as_bytes());
-            hasher.update(fixture.library_digest.as_bytes());
+            for library in &fixture.libraries {
+                hasher.update(library.digest.as_bytes());
+            }
         }
         if proj.role == "intended-invalid" {
             // Earlier gates credited some compiler defects as source rejections.
@@ -2169,12 +2172,24 @@ mod tests {
         let directory = execution::reserve_directory(&std::env::temp_dir()).unwrap();
         let project = || project_at(&directory, &directory);
         let metadata = directory.join("sample.json");
-        assert!(project().unwrap().host_fixture.is_none());
+        assert!(project().unwrap().host_fixtures.is_empty());
         fs::write(&metadata, r#"{"host_fixture":"nested_record_backing"}"#).unwrap();
-        assert!(matches!(
-            project().unwrap().host_fixture,
-            Some(foreign_fixture::HostFixture::NestedRecordBacking)
-        ));
+        assert_eq!(
+            project().unwrap().host_fixtures,
+            [foreign_fixture::HostFixture::NestedRecordBacking]
+        );
+        fs::write(
+            &metadata,
+            r#"{"host_fixture":["retained_shared_borrow","retained_mutable_borrow"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            project().unwrap().host_fixtures,
+            [
+                foreign_fixture::HostFixture::RetainedSharedBorrow,
+                foreign_fixture::HostFixture::RetainedMutableBorrow,
+            ]
+        );
         fs::write(&metadata, r#"{"host_fixture":"./other/prepare.py"}"#).unwrap();
         assert!(project().unwrap_err().contains("host_fixture"));
         fs::remove_dir_all(directory).unwrap();
@@ -3495,7 +3510,7 @@ mod result_file_tests {
             entry: None,
             role: "program".to_owned(),
             package_workflow: PackageWorkflow::Locked,
-            host_fixture: None,
+            host_fixtures: Vec::new(),
             psi_work_budget: None,
             source_inputs: Vec::new(),
             cli_args: Vec::new(),

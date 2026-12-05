@@ -66,11 +66,11 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Start a bullet with `mbx xtask sample-gate --source-only --filter samples/cli/facts/<core-or-extended>/<family>` on its largest family, and confirm the cause at your revision before repairing it. A shared diagnostic shows where the programs stop, not that they share one root cause.
   - A sector that says a session claimed it was being worked on 2026-12-04. Delete a bullet when its samples pass the full gate, and recount with `mbx xtask sample-gate --summarize build/source.json`.
 
-- **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** 25 historical domain failures still need verification.
-  - 25 samples: "this value's type carries no domain and the parameter it is passed for declares …: a type gains or loses a domain only through a cast that names the d". Families: `w100` 3, `foreign_retained_mutable_borrow` 1, `address_model_package` 1, and 20 more.
+- **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** 24 historical domain failures still need verification.
+  - 24 samples: "this value's type carries no domain and the parameter it is passed for declares …: a type gains or loses a domain only through a cast that names the d". Families: `w100` 3, `address_model_package` 1, and 20 more.
 
 - **SAMPLE-SECTOR-REACH-AND-RESULT-DOMAIN.** Recheck the remaining historical result-domain failures.
-  - 14 samples: "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set: declar". Families: `foreign_retained_mutable_borrow` 8, `case_store_shapes` 1, `const_extent_node_ordinal` 1, and 4 more.
+  - 6 samples: "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set: declar". Families: `case_store_shapes` 1, `const_extent_node_ordinal` 1, and 4 more.
 
 - **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 6 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
   - 6 samples across five families: "cannot prove requires contract for call ...".
