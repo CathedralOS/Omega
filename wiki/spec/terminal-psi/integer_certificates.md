@@ -93,6 +93,10 @@ Each non-chain literal is either embedded with its exact type or pinned by a str
 
 The checker replays exact add, subtract, multiply, divide, remainder, and left/right shifts in definition order, checking continuity, carrier and operand identity, count bounds, and endpoint arithmetic. Zero divisors, signed exceptional division, mixed carriers, unlanded runtime counts, negative or out-of-width counts, stale or reordered definitions, and target drift reject. Endpoint arithmetic failure rejects rather than wrapping.
 
+Wrapping and saturating division by a fixed-carrier literal other than zero
+and signed `-1` replay as exact division. Only signed `MIN / -1` leaves the
+carrier, so neither policy changes any other quotient.
+
 Direct exact addition and subtraction compute their endpoint in mathematical
 integers. A mathematical endpoint may exceed the operation's carrier. When
 a proof carries the bound onto the operation's stored result, the checker

@@ -195,6 +195,43 @@ fn policy_remainder_is_below_its_own_positive_unsigned_divisor() {
     }
 }
 
+/// A guard `divisor >= 10` makes a policy quotient `divisor / 10` positive:
+/// a literal divisor other than zero and `-1` cannot overflow, so the
+/// Wrapping and Saturating quotients are the exact quotient. From
+/// `divisor >= 9` the quotient may be zero, and the call stays refused.
+#[test]
+fn a_policy_quotient_by_a_literal_keeps_its_dividends_lower_bound() {
+    for policy in ["Wrapping", "Saturating"] {
+        let source = format!(
+            "use {{omega}}/language/core/numeric_policy/numeric_policy.omg;
+             public machine next(divisor: i32 in |numeric_policy|::{policy}) {{
+                 transition divisor >= 10 {{ true -> step(divisor / 10), false -> done() }}
+                 machine step(divisor: i32 in |numeric_policy|::{policy}) requires divisor > 0 {{ }}
+                 machine done() {{ }}
+             }}"
+        );
+        let accepted = crate::tests::entryless::judged(&source, false);
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "{policy}: {accepted:?}"
+        );
+
+        let zero_quotient = source.replace("divisor >= 10", "divisor >= 9");
+        let unproved = match crate::tests::entryless::judged(&zero_quotient, false) {
+            RouteVerdict::Rejected { unproved, .. } | RouteVerdict::Incomplete(unproved) => {
+                unproved
+            }
+            verdict => panic!("{policy}: 9 / 10 is zero, not positive: {verdict:?}"),
+        };
+        assert!(
+            unproved
+                .iter()
+                .any(|row| row.statement.contains("requires contract for call step")),
+            "{policy}: {unproved:?}"
+        );
+    }
+}
+
 /// `local = a % b; return local <second> literal` over two i32 formals with
 /// `-7 <= a <= 7` and `divisor`, a clause about `b`.
 fn signed_remainder(divisor: Proposition, second: Strict, operand: i128) -> Machine {
