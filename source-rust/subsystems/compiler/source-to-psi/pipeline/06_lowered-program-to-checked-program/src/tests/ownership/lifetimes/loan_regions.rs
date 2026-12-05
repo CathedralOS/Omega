@@ -344,7 +344,7 @@ machine build_entry(left: @Cell, right: @Cell) {{
 }}
 "#
         )),
-        "typing arm value type while reading the body of `pick`"
+        "this view may borrow from an input with a different lifetime than the one declared for the machine's result. Every possible source must outlive the declared lifetime while reading the body of `pick`"
     );
 }
 
@@ -381,11 +381,54 @@ machine build_entry(cell: @Cell) {{
     );
     assert_eq!(
         violation.statement,
-        "this view borrows storage owned by the current invocation, but the field it initializes \
-         requires one of the machine's declared lifetimes: local storage cannot establish that \
-         promise, even for an empty view while reading the body of `leak`"
+        "the field it initializes \
+         requires one of the machine's declared lifetimes. Storage for `local` does not outlive the call, so local storage cannot establish that \
+         promise while reading the body of `leak`"
     );
     assert_eq!(verdict(&source.replacen("@local", "cell", 1)), "accepted");
+}
+
+#[test]
+fn a_call_cannot_borrow_a_local_for_the_returned_lifetime() {
+    let source = format!(
+        r#"{CELLS}
+machine wrap<'v>(cell: @'v Cell) -> View<'v> {{
+    View {{ cell: cell }}
+}}
+machine leak<'a>(cell: @'a Cell) -> View<'a> {{
+    let local: Cell = Cell {{ before: 1, value: 2, after: 3 }};
+    wrap(@local)
+}}
+machine build_entry(cell: @Cell) {{
+    let view: View = leak(cell);
+}}
+"#,
+    );
+    let judged = judge_build(&source);
+    let Ok(RouteVerdict::Rejected { violations, .. }) = &judged else {
+        panic!("expected a lifetime rejection: {judged:?}");
+    };
+    let [violation] = violations.as_slice() else {
+        panic!("expected one lifetime violation: {violations:?}");
+    };
+    assert!(
+        violation
+            .statement
+            .contains("Storage for `local` does not outlive the call"),
+        "{violation:?}"
+    );
+    let borrow = source.find("@local").unwrap();
+    assert_eq!(
+        violation.site,
+        Some(source_text::SourceSpan::new(
+            source_text::SourceId(1),
+            source_text::Span::new(borrow, borrow + 1)
+        ))
+    );
+    assert_eq!(
+        verdict(&source.replace("wrap(@local)", "wrap(cell)")),
+        "accepted"
+    );
 }
 
 #[test]
@@ -406,7 +449,7 @@ machine build_entry() {
     assert!(violations.iter().any(|violation| {
         violation
             .statement
-            .contains("this view borrows storage owned by the current invocation")
+            .contains("Storage for `local` does not outlive the call")
     }));
     assert_eq!(
         verdict(&source.replace("@local[..]", "@input[..]")),

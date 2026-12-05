@@ -439,9 +439,10 @@ impl<'t> Program<'t> {
                 ));
             };
             let actual = self.loan_regions(id, slots, place)?;
-            self.unify_regions(id, &free, borrowed.regions, actual, &mut bound)?;
+            let site = Some(argument_source(&lent));
+            self.unify_regions(id, site, &free, borrowed.regions, actual, &mut bound)?;
             if let Some(actual) = lent.result {
-                self.unify(id, &free, declared, actual, &mut bound)?;
+                self.unify(id, site, &free, declared, actual, &mut bound)?;
             }
             let expected = self.substitute(declared, &bound);
             if !self.same_type(lent.result, expected) {
