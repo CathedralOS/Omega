@@ -11934,27 +11934,47 @@ machine check_byte_obs_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         let fixed_input: bool = place > 0 && place < |fir|::MAX_PLACES
             && ir.places[place].kind == |fir|::PLACE_PARAM && ir.places[place].mutable_flag == 0
             && ir.places[place].type_id == |fir|::TY_SLICE && ir.places[place].elem_type == |fir|::TY_U8;
+        let known: u64 = match fixed_input { true -> known_observation(ir, cs, place, ins.imm, idx), _ -> 2 };
         transition {
-            cs.val_known[a0] != 1 || bty != |fir|::TY_SLICE -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
-            fixed_input && known_observation(ir, cs, place, ins.imm, idx) -> set_val_bounds(dst, SmInt { neg: 0, mag: 1 }, SmInt { neg: 0, mag: 1 }, cs),
+            cs.val_known[a0] != 1 || bty != |fir|::TY_SLICE || view_element(ir, a0, idx) != |fir|::TY_U8 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            known <= 1 -> set_val_bounds(dst, SmInt { neg: 0, mag: known }, SmInt { neg: 0, mag: known }, cs),
             _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 1 }, cs)
         }
     }
 
-    // A preceding observation is evidence only where the CFG establishes its Boolean result.
-    machine known_observation(ir: @|fir|::FlatIR, cs: @CheckState, place: u64, bit: u64, before: u64) -> bool terminates? {
+    machine view_element(ir: @|fir|::FlatIR, view: u64, before: u64) -> u16 terminates? {
+        let di: u64 = match view > 0 && view < |fir|::MAX_VALS { true -> ir.vals[view].def_inst, _ -> 0 };
+        transition di > 0 && di < before && di < |fir|::MAX_INSTS {
+            true -> element_of_inst(ir, ir.insts[di], di),
+            _ -> |fir|::TY_NONE
+        }
+        machine element_of_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, di: u64) -> u16 terminates? {
+            let place: u64 = match {
+                ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE -> ins.arg0,
+                ins.op == |fir|::OP_MAKE_SLICE || ins.op == |fir|::OP_MAKE_SUBSLICE || ins.op == |fir|::OP_BYTE_VIEW_EST -> ins.arg1,
+                _ -> 0
+            };
+            transition {
+                place > 0 && place < |fir|::MAX_PLACES -> ir.places[place].elem_type,
+                ins.op == |fir|::OP_STRIP_DOMAIN || ins.op == |fir|::OP_ADMIT_DOMAIN -> view_element(ir, ins.arg0, di),
+                _ -> |fir|::TY_NONE
+            }
+        }
+    }
+    // A preceding observation is evidence only where the CFG establishes its Boolean result. Two denotes an unknown Boolean.
+    machine known_observation(ir: @|fir|::FlatIR, cs: @CheckState, place: u64, bit: u64, before: u64) -> u64 terminates? {
         transition before > 1 && before <= |fir|::MAX_INSTS {
             true -> inspect(ir, cs, place, bit, before - 1),
-            _ -> false
+            _ -> 2
         }
-        machine inspect(ir: @|fir|::FlatIR, cs: @CheckState, place: u64, bit: u64, i: u64) -> bool
+        machine inspect(ir: @|fir|::FlatIR, cs: @CheckState, place: u64, bit: u64, i: u64) -> u64
         requires i < |fir|::MAX_INSTS terminates? {
             let prior: |fir|::Inst = ir.insts[i];
             let v: u64 = prior.dst;
             let proven: bool = prior.op == |fir|::OP_BYTE_OBS && prior.imm == bit && v > 0 && v < |fir|::MAX_VALS
-                && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_lo[v] == 1
-                && cs.val_hi_neg[v] == 0 && cs.val_hi[v] == 1 && val_read_place(ir, prior.arg0) == place;
-            transition proven { true -> true, _ -> known_observation(ir, cs, place, bit, i) }
+                && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_lo[v] <= 1
+                && cs.val_hi_neg[v] == 0 && cs.val_hi[v] == cs.val_lo[v] && val_read_place(ir, prior.arg0) == place;
+            transition proven && v < |fir|::MAX_VALS { true -> cs.val_lo[v], _ -> known_observation(ir, cs, place, bit, i) }
         }
     }
 }

@@ -228,10 +228,12 @@ machine main() crashes? Trap {
 def check_contracts(compilers):
     prelude = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 machine consume(view: @[u8]) requires |bytes|::ascii_only(view) {}
+machine non_ascii(view: @[u8]) requires !|bytes|::ascii_only(view) {}
 """
     cases = [
         ("forwarded requirement", "requires |bytes|::ascii_only(view)", "consume(view);", True),
         ("successful guard", "", "match |bytes|::ascii_only(view) { true -> { consume(view); }, _ -> {} };", True),
+        ("guard proves its negation", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> { non_ascii(view); } };", True),
         ("ignored observation", "", "let ignored: bool = |bytes|::ascii_only(view); consume(view);", False),
         ("false arm", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> { consume(view); } };", False),
         ("unchecked join", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> {} }; consume(view);", False),
@@ -249,8 +251,10 @@ machine consume(view: @[u8]) requires |bytes|::ascii_only(view) {}
                     [str(compiler), "--check", "--target", "linux_x86_64", "main.omg"],
                     cwd=directory, capture_output=True, text=True, timeout=120,
                 )
-                if (run.returncode == 0) != accepted:
-                    raise AssertionError(f"{label} ({compiler}): exit {run.returncode}\n{run.stdout}{run.stderr}")
+                output = run.stdout + run.stderr
+                precondition_error = "cannot prove requires" in output or "callee requires precondition not proved" in output
+                if (run.returncode == 0) != accepted or (not accepted and not precondition_error):
+                    raise AssertionError(f"{label} ({compiler}): exit {run.returncode}\n{output}")
 
 
 def main():
