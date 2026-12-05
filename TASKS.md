@@ -90,7 +90,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 18 samples: "not supported yet: parameter mutable binding of a shared reference". Families: `shared_byte_view_rebinding` 18.
   - 18 samples: "type argument … has the wrong arity (expected N lifetime and N ordinary arguments, found N and N)". Families: `fixed_layout_byte_roundtrip` 18.
   - 16 samples: "exact arithmetic". Families: `data_where_standing` 13, `checked_dependency_reuse` 1, `bounded_exact_bareiss_step` 1, `build_member_selection` 1.
-  - 17 samples: "the carrier does not satisfy admission requirement … of domain … at ([i32; N]): an ineligible carrier application is rejected, not an empty domain whi". Families: `compound_index_guard` 17.
   - 16 samples: "… does not satisfy the callback binder of reflect::visit_runtime_fields: it may crash, and the binder declares …". Families: `typed_reflection` 16.
   - 15 samples: "builtin operator … takes unqualified operands only, but … has type … and no operator … is declared for it; remove the domain with a cast first, such a". Families: `foreign_nested_record_backing` 10, `computed_owned_operands` 1, `corrected_mass_domain` 1, `operator_requires_effects` 1, `plan_bits_compact` 1, `mold_front_vent_analysis` 1.
 
