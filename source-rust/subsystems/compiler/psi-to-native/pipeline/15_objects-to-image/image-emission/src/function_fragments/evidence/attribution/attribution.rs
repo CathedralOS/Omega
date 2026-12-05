@@ -372,10 +372,27 @@ impl<'inputs> AttributionRows<'inputs> {
     }
 }
 
+#[derive(Clone, Copy)]
 struct PhysicalSpan<'inputs> {
     instruction: &'inputs machine_code::FunctionFragmentInstructionSpan,
     start: usize,
     end: usize,
+}
+
+impl<'inputs> PhysicalSpan<'inputs> {
+    fn new(
+        instruction: &'inputs machine_code::FunctionFragmentInstructionSpan,
+    ) -> Result<Self, Error> {
+        let start = host(instruction.offset)?;
+        let end = start
+            .checked_add(instruction.bytes.len())
+            .ok_or(Error::Overflow)?;
+        Ok(Self {
+            instruction,
+            start,
+            end,
+        })
+    }
 }
 
 struct PhysicalSpans<'inputs> {
@@ -384,19 +401,18 @@ struct PhysicalSpans<'inputs> {
 }
 
 // Canonical physical spans let interval checks visit only overlapping bytes.
-// Other input shapes retain the original full scan and its error order.
+// An unordered fragment falls back to scanning its instructions.
 impl<'inputs> PhysicalSpans<'inputs> {
     fn prepare(fragment: &'inputs FunctionFragment) -> Option<Self> {
         let mut spans = Vec::new();
         let mut zero_length_anchors = Vec::new();
         let mut previous_end = 0;
         for instruction in fragment.instructions() {
-            let start = host(instruction.offset).ok()?;
-            let end = start.checked_add(instruction.bytes.len())?;
-            if start < previous_end {
+            let span = PhysicalSpan::new(instruction).ok()?;
+            if span.start < previous_end {
                 return None;
             }
-            previous_end = end;
+            previous_end = span.end;
             // Only empty instructions and conditional fallthroughs can own a
             // zero-byte row. Check the semantic owner at lookup time.
             if instruction.bytes.is_empty() {
@@ -407,11 +423,7 @@ impl<'inputs> PhysicalSpans<'inputs> {
             {
                 zero_length_anchors.push((branch.when_fallthrough_offset, spans.len()));
             }
-            spans.push(PhysicalSpan {
-                instruction,
-                start,
-                end,
-            });
+            spans.push(span);
         }
         zero_length_anchors.sort_unstable();
         Some(Self {
@@ -445,27 +457,7 @@ impl<'inputs> PhysicalSpans<'inputs> {
         let range = overlap_range(&self.spans, row.code_offset, end, |span| {
             (span.start, span.end)
         });
-        let mut minimum = usize::MAX;
-        let mut maximum = 0;
-        let mut covered = 0usize;
-        let mut found = false;
-        for span in &self.spans[range] {
-            if !supports(
-                span.instruction,
-                row.site,
-                span.start,
-                span.instruction.bytes.len(),
-            ) {
-                return Ok(false);
-            }
-            found = true;
-            minimum = minimum.min(span.start);
-            maximum = maximum.max(span.end);
-            covered = covered
-                .checked_add(span.instruction.bytes.len())
-                .ok_or(Error::Overflow)?;
-        }
-        Ok(found && minimum == row.code_offset && maximum == end && covered == row.byte_count)
+        bytes_are_exact(row, end, self.spans[range].iter().copied().map(Ok))
     }
 }
 
@@ -532,49 +524,46 @@ fn supports(
         },
     }
 }
+
 fn interval_is_exact(
     fragment: &FunctionFragment,
     row: &SemanticCodeAttribution,
 ) -> Result<bool, Error> {
-    if row.byte_count == 0
-        && fragment
+    if row.byte_count == 0 {
+        return Ok(fragment
             .instructions()
-            .any(|instruction| supports(instruction, row.site, row.code_offset, 0))
-    {
-        return Ok(true);
+            .any(|instruction| supports(instruction, row.site, row.code_offset, 0)));
     }
     let end = row
         .code_offset
         .checked_add(row.byte_count)
         .ok_or(Error::Overflow)?;
+    bytes_are_exact(row, end, fragment.instructions().map(PhysicalSpan::new))
+}
+
+fn bytes_are_exact<'a>(
+    row: &SemanticCodeAttribution,
+    end: usize,
+    spans: impl Iterator<Item = Result<PhysicalSpan<'a>, Error>>,
+) -> Result<bool, Error> {
     let mut minimum = usize::MAX;
-    let mut maximum = 0usize;
+    let mut maximum = 0;
     let mut covered = 0usize;
-    let mut found = false;
-    for instruction in fragment.instructions() {
-        let start = host(instruction.offset)?;
-        let instruction_end = start
-            .checked_add(instruction.bytes.len())
-            .ok_or(Error::Overflow)?;
-        if supports(instruction, row.site, start, instruction.bytes.len()) {
-            if (instruction_end <= row.code_offset || start >= end)
-                && (!instruction.bytes.is_empty() || start != row.code_offset || end != start)
-            {
-                continue;
-            }
-            found = true;
-            minimum = minimum.min(start);
-            maximum = maximum.max(instruction_end);
-            covered = covered
-                .checked_add(instruction.bytes.len())
-                .ok_or(Error::Overflow)?;
-        } else if (start < end && instruction_end > row.code_offset)
-            || (instruction.bytes.is_empty() && start > row.code_offset && start < end)
-        {
+    for span in spans {
+        let span = span?;
+        // A marker may belong to another site without owning any of this row's bytes.
+        if span.start == span.end || span.end <= row.code_offset || span.start >= end {
+            continue;
+        }
+        let length = span.instruction.bytes.len();
+        if !supports(span.instruction, row.site, span.start, length) {
             return Ok(false);
         }
+        minimum = minimum.min(span.start);
+        maximum = maximum.max(span.end);
+        covered = covered.checked_add(length).ok_or(Error::Overflow)?;
     }
-    Ok(found && minimum == row.code_offset && maximum == end && covered == row.byte_count)
+    Ok(minimum == row.code_offset && maximum == end && covered == row.byte_count)
 }
 
 #[cfg(test)]
