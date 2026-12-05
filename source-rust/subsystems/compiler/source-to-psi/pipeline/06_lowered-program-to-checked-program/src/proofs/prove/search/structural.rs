@@ -269,11 +269,6 @@ impl<'a> Prover<'a> {
         {
             return Ok(proof);
         }
-        if !self.floor_only()
-            && let Some(proof) = self.translated_fact_order(goal)
-        {
-            return Ok(proof);
-        }
         match goal {
             Proposition::Truth => Ok(primitive(Proposition::Truth, PrimitiveJudgment::Truth)),
             Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {

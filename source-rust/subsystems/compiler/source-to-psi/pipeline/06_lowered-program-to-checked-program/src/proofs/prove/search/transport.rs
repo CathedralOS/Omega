@@ -225,7 +225,10 @@ impl<'a> Prover<'a> {
                     .or_else(|| self.equivalent_integer_equality(&target))
                     .or_else(|| {
                         (!self.floor_only())
-                            .then(|| self.unfolded_arithmetic_order(&target))
+                            .then(|| {
+                                self.translated_fact_order(&target)
+                                    .or_else(|| self.unfolded_arithmetic_order(&target))
+                            })
                             .flatten()
                     })
                     .or_else(|| {

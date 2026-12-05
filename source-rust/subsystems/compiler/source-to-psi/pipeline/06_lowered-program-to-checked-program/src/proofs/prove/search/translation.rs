@@ -8,22 +8,10 @@ impl<'a> Prover<'a> {
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        if !matches!(
-            goal,
-            Proposition::LessOrEqual(..) | Proposition::IntegerMathLessOrEqual(..)
-        ) {
-            return None;
-        }
         let arrivals = !self.arrival_equations.is_empty();
-        self.select_denotation_inputs(goal, arrivals);
-        let (denoted, goal_inputs) = self.selected_denotation(goal, arrivals)?;
-        let math_order = |p: &Proposition| match p {
-            Proposition::IntegerMathLessOrEqual(..) => Some(p.clone()),
-            Proposition::LessOrEqual(..) => proof_admission::lift_fixed_integer_relation(p),
-            _ => None,
-        };
-        let target = math_order(&denoted)?;
-        let Proposition::IntegerMathLessOrEqual(left, right) = &target else {
+        let lifted = lift_exact_integer_order(goal);
+        let Proposition::IntegerMathLessOrEqual(left, right) = lifted.as_ref().unwrap_or(goal)
+        else {
             return None;
         };
         let atomic = |t: &IntegerMathTerm| {
@@ -52,10 +40,9 @@ impl<'a> Prover<'a> {
             let Some((exposed, inputs)) = self.selected_denotation(&fact, arrivals) else {
                 continue;
             };
-            let Some(order) = math_order(&exposed) else {
-                continue;
-            };
-            let Proposition::IntegerMathLessOrEqual(start, end) = &order else {
+            let lifted = proof_admission::lift_fixed_integer_relation(&exposed);
+            let order = lifted.as_ref().unwrap_or(&exposed);
+            let Proposition::IntegerMathLessOrEqual(start, end) = order else {
                 continue;
             };
             if compare_integer_math_terms(&distance, &difference(end, start))
@@ -65,53 +52,34 @@ impl<'a> Prover<'a> {
             {
                 continue;
             }
-            let Some(translation) = self.prepare_mathematical_order_translation(
-                &order,
-                difference(left, start),
-                &target,
-            ) else {
+            let Some(translation) =
+                self.prepare_mathematical_order_translation(order, difference(left, start), goal)
+            else {
                 continue;
             };
-            let premise = self.transport_order(
-                exposed.clone(),
-                self.facts[index].proof(&self.facts),
-                &inputs,
-            );
-            let premise = if order == exposed {
-                premise
-            } else {
-                proof_admission::restate_integer_relation(order, premise, self.assumptions.len())
-            };
-            let proof = translation.apply(premise);
-            let proof = if denoted == target {
-                proof
-            } else {
-                proof_admission::restate_integer_relation(denoted, proof, self.assumptions.len())
-            };
-            return Some(self.transport_order(goal.clone(), proof, &goal_inputs));
+            let mut premise = self.facts[index].proof(&self.facts);
+            if premise.conclusion != exposed {
+                premise = node(
+                    exposed,
+                    ProofRule::ValueEqualityTransport {
+                        premise: Arc::new(premise),
+                        equalities: inputs
+                            .iter()
+                            .map(|&index| self.facts[index].proof_arc(&self.facts))
+                            .collect(),
+                    },
+                );
+            }
+            if let Some(lifted) = lifted {
+                premise = proof_admission::restate_integer_relation(
+                    lifted,
+                    premise,
+                    self.assumptions.len(),
+                );
+            }
+            return Some(translation.apply(premise));
         }
         None
-    }
-
-    fn transport_order(
-        &self,
-        goal: Proposition,
-        premise: ProofNode,
-        inputs: &[usize],
-    ) -> ProofNode {
-        if goal == premise.conclusion {
-            return premise;
-        }
-        node(
-            goal,
-            ProofRule::ValueEqualityTransport {
-                premise: Arc::new(premise),
-                equalities: inputs
-                    .iter()
-                    .map(|&i| self.facts[i].proof_arc(&self.facts))
-                    .collect(),
-            },
-        )
     }
 
     /// Translate a checked mathematical order, then independently check the
