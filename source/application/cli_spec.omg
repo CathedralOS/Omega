@@ -466,7 +466,7 @@ requires i < 32 terminates? {
     }
     machine do_bud(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
-        let mutable v: u64 = 0;
+        mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
         transition ok && v > 0 {
             true -> { p.has_psi_work_budget = true; p.psi_work_budget = v; 2 },
@@ -541,7 +541,7 @@ requires i < 32 terminates? {
     }
     machine do_mi(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
-        let mutable v: u64 = 0;
+        mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
         transition ok { true -> { p.has_max_psi_in = true; p.max_psi_input_bytes = v; 2 }, _ -> 255 }
     }
@@ -550,7 +550,7 @@ requires i < 32 terminates? {
     }
     machine do_mo(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
-        let mutable v: u64 = 0;
+        mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
         transition ok { true -> { p.has_max_psi_out = true; p.max_psi_output_bytes = v; 2 }, _ -> 255 }
     }
@@ -673,7 +673,7 @@ requires i < 32 terminates? {
     }
     machine do_dgm(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
-        let mutable v: u64 = 0;
+        mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
         transition ok && v > 0 { true -> { p.network_max_datagram = v; 2 }, _ -> 255 }
     }
@@ -703,7 +703,7 @@ requires i < 32 terminates? {
     }
     machine do_pt(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
-        let mutable v: u64 = 0;
+        mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
         transition ok && v > 0 { true -> { p.program_timeout_ms = v; 2 }, _ -> 255 }
     }
@@ -876,7 +876,7 @@ public machine parse_spec_cli(av: @CliArgv, p: @mutable SpecCliPlan) -> u8 termi
 // --- `omega psi inspect`: `TerminalTraceV1` BLAKE3 Observation Profile ---
 
 public machine psi_inspect_emit_profile(m: @|psi|::PsiModule, out_prof: @mutable TerminalTraceProfile) -> u8 terminates? {
-    let mutable ctx: |pkey|::Blake3Ctx;
+    mutable ctx: |pkey|::Blake3Ctx;
     |pkey|::blake3_init(@mutable ctx);
     let magic: [u8; 15] = "TerminalTraceV1";
     |pkey|::blake3_update_bytes(@mutable ctx, @magic[..]);
@@ -910,7 +910,7 @@ public machine psi_inspect_emit_profile(m: @|psi|::PsiModule, out_prof: @mutable
 }
 
 public machine psi_inspect_verify_profile(m: @|psi|::PsiModule, expected: @TerminalTraceProfile) -> u8 terminates? {
-    let mutable actual: TerminalTraceProfile;
+    mutable actual: TerminalTraceProfile;
     let rc: u8 = psi_inspect_emit_profile(m, @mutable actual);
     let same: bool = rc == EXIT_COMPLETE
         && actual.machine_rows == expected.machine_rows
@@ -994,7 +994,7 @@ public machine cli_verify_saved_psi(
     p: @SpecCliPlan,
     out_digest: @mutable |pkey|::Digest32
 ) -> u8 terminates? {
-    let mutable ctx: |pkey|::Blake3Ctx;
+    mutable ctx: |pkey|::Blake3Ctx;
     |pkey|::blake3_init(@mutable ctx);
     |pkey|::blake3_update_bytes(@mutable ctx, psi_bytes);
     let dig: |pkey|::Digest32 = |pkey|::blake3_final(@mutable ctx);
@@ -1020,7 +1020,7 @@ public machine cli_verify_saved_psi(
     }
     machine copy_hex64(av: @CliArgv, s: u64) -> [u8; 64]
     requires s <= 1984 terminates? {
-        let mutable out: [u8; 64];
+        mutable out: [u8; 64];
         walk(av, s, @mutable out, 0);
         out
         machine walk(av: @CliArgv, s: u64, out: @mutable [u8; 64], i: u64)

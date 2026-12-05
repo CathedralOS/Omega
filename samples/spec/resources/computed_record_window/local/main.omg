@@ -26,7 +26,7 @@ requires window.length >= 2 {
 }
 
 machine exercise(which: i64) crashes? Trap {
-    let mutable samples: [f64; 4] = [9.0, 9.0, 9.0, 9.0];
+    mutable samples: [f64; 4] = [9.0, 9.0, 9.0, 9.0];
     let view: @mutable [f64] = window(@mutable samples, which);
     let leading: Held = hold(view);
     write_pair(leading.values);

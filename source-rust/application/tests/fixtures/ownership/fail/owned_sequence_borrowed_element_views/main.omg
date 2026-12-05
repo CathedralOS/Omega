@@ -21,8 +21,8 @@ requires index < 2u64
 }
 
 machine main() crashes? Trap {
-    let mutable first: Cell = Cell { value: 10u32 };
-    let mutable second: Cell = Cell { value: 25u32 };
+    mutable first: Cell = Cell { value: 10u32 };
+    mutable second: Cell = Cell { value: 25u32 };
     let chosen: @Cell = select_from_owned(@first, @second, 1u64);
     second.value = 88u32;
     let seen: u32 = chosen.value;

@@ -10,8 +10,8 @@ CheckedProbe satisfies Probe {
 }
 machine main() reaches Probe crashes? Trap {
     let selected: u64 = Probe::selected();
-    let mutable backing: [u8; 2] = [41u8, 19u8];
-    let mutable window: @mutable [u8] = @mutable backing[..];
+    mutable backing: [u8; 2] = [41u8, 19u8];
+    mutable window: @mutable [u8] = @mutable backing[..];
     Probe::retained(@mutable window);
     transition selected == 7 && window.length == 2u64 { true -> done(), false -> wrong() }
     machine done() {}

@@ -52,8 +52,8 @@ machine clear(destination: @mutable Choice) { $destination = Choice::Empty; }
 machine capture<'storage>(choice: @'storage mutable Choice, other: @mutable Choice)
     -> @'storage mutable Choice { clear(other); choice }
 machine entry(full: bool) -> u32 {
-    let mutable choice: Choice = match full { true -> Choice::Full { amount: 7 }, false -> Choice::Empty };
-    let mutable other: Choice = Choice::Full { amount: 11 };
+    mutable choice: Choice = match full { true -> Choice::Full { amount: 7 }, false -> Choice::Empty };
+    mutable other: Choice = Choice::Full { amount: 11 };
     let saved: bool = capture(@mutable choice, @mutable other) in Choice::Full;
     clear(@mutable other);
     match saved { true -> choice.amount, false -> 0 }
@@ -69,8 +69,8 @@ machine choose<'storage>(left: @'storage mutable Choice, right: @'storage mutabl
     transition left_first { true -> left, false -> right }
 }
 machine entry(full: bool, left_first: bool) -> u32 {
-    let mutable choice: Choice = match full { true -> Choice::Full { amount: 7 }, false -> Choice::Empty };
-    let mutable other: Choice = Choice::Full { amount: 11 };
+    mutable choice: Choice = match full { true -> Choice::Full { amount: 7 }, false -> Choice::Empty };
+    mutable other: Choice = Choice::Full { amount: 11 };
     let saved: bool = choose(@mutable choice, @mutable other, left_first) in Choice::Full;
     match saved { true -> choice.amount, false -> 0 }
 }
@@ -109,7 +109,7 @@ machine first(boxes: @mutable Boxes, tag: Tag, branch: bool) -> @mutable Cell {
     requires items.length == 2 { @mutable items[0] }
 }
 machine entry() -> u64 {
-    let mutable boxes: Boxes;
+    mutable boxes: Boxes;
     let cell: @mutable Cell = first(@mutable boxes, Tag::A, true);
     cell.value = 7u64;
     boxes.cells[0].value
@@ -187,7 +187,7 @@ requires index < 2 {
     @mutable cells[index]
 }
 machine entry() -> u8 {
-    let mutable table: Table;
+    mutable table: Table;
     let cell: @mutable Cell = choose(@mutable table, 1u64);
     cell.bytes[1]
 }
@@ -212,7 +212,7 @@ data Cell [copy] { number: u64; }
 data Room [copy] { cells: [Cell; 2]; }
 machine count(view: @[Cell]) -> u64 { view.length }
 machine entry() -> u64 {
-    let mutable room: Room;
+    mutable room: Room;
     let whole: @[Cell] = @room.cells[..];
     let window: @[Cell] = @whole[1u64..2u64];
     window.length
@@ -348,7 +348,7 @@ boundary trait Fs {
 }
 machine read(value: @u8) -> u8 { $value }
 machine entry() -> u8 reaches Fs invokes Fs {
-    let mutable token: Token = Token { bytes: [47u8, 61u8] };
+    mutable token: Token = Token { bytes: [47u8, 61u8] };
     let view: @[u8] = Fs::path(@token);
     match view.length > 0u64 { true -> read(@view[0]), false -> 0u8 }
 }
@@ -383,8 +383,8 @@ data Token { id: u64; }
 boundary trait ErrorState { machine slot(token: @Token) -> @i32 reaches none; }
 machine read(other: @mutable Token, slot: @i32) -> i32 { other.id = 4; $slot }
 machine entry() -> i32 reaches ErrorState invokes ErrorState {
-    let mutable token: Token = Token { id: 1 };
-    let mutable other: Token = Token { id: 2 };
+    mutable token: Token = Token { id: 1 };
+    mutable other: Token = Token { id: 2 };
     let slot: @i32 = ErrorState::slot(@token);
     read(@mutable other, slot)
 }
@@ -475,8 +475,8 @@ machine helper(source: @Token) -> @[u8] reaches Fs invokes Fs { Fs::path(source)
 machine see(bytes: @[u8]) {}
 machine use_path(other: @mutable Token, bytes: @[u8]) { see(bytes); other.id = 4; }
 machine entry() reaches Fs invokes Fs {
-    let mutable source: Token = Token { id: 1 };
-    let mutable other: Token = Token { id: 2 };
+    mutable source: Token = Token { id: 1 };
+    mutable other: Token = Token { id: 2 };
     let bytes: @[u8] = helper(@source);
     use_path(@mutable other, bytes);
     source.id = 9;
@@ -637,7 +637,7 @@ boundary trait Fs {{ machine echo(bytes: @[u8]) -> @[u8] reaches none; }}
 machine pass(bytes: @[u8]) -> @[u8] reaches Fs invokes Fs {{ Fs::echo(bytes) }}
 machine see(bytes: @[u8]) {{ }}
 machine entry() reaches Fs invokes Fs {{
-    let mutable name: [u8; 4] = [1, 2, 3, 4];
+    mutable name: [u8; 4] = [1, 2, 3, 4];
     let rest: @[u8] = pass(@name[..]);
     {before}
     see(rest);
@@ -797,7 +797,7 @@ fn mutable_provider_record_store_requires_its_own_live_permission() {
     let retained_access = verdict(&borrowed);
     let exclusive_input = MUTABLE_PROVIDER_SETTING
         .replace("facet: @Facet", "facet: @mutable Facet")
-        .replace("let facet: Facet =", "let mutable facet: Facet =")
+        .replace("let facet: Facet =", "mutable facet: Facet =")
         .replace("issue(@facet)", "issue(@mutable facet)");
     let exclusive_input = verdict(&exclusive_input);
     assert!(shared_access.starts_with("rejected:"), "{shared_access}");
@@ -1429,7 +1429,7 @@ data View<'a> { bytes: @'a [u8]; }
 boundary trait Fs { machine path(view: View) -> @[u8] reaches none; }
 machine see(bytes: @[u8]) { }
 machine entry() reaches Fs invokes Fs {
-    let mutable name: [u8; 4] = [1, 2, 3, 4];
+    mutable name: [u8; 4] = [1, 2, 3, 4];
     let view: View = View { bytes: @name[..] };
     let path: @[u8] = Fs::path(view);
     see(path);
@@ -1459,7 +1459,7 @@ machine select(pair: @mutable Pair) -> @mutable Cell {
     }
 }
 machine entry() crashes? Trap {
-    let mutable pair: Pair;
+    mutable pair: Pair;
     pair.cells[0u64].value = 7u32;
     let cell: @mutable Cell = select(@mutable pair);
     cell.value = 42u32;
@@ -1498,9 +1498,9 @@ requires index < 2u64 {
     }
 }
 machine entry() crashes? Trap {
-    let mutable pair: Pair;
+    mutable pair: Pair;
     pair.cells[0u64].value = 7u32;
-    let mutable selector: u64 = 1u64;
+    mutable selector: u64 = 1u64;
     let cell: @mutable Cell = select(@mutable pair, selector);
     selector = 0u64;
     cell.value = 42u32;
@@ -1706,7 +1706,7 @@ reaches Provider invokes Provider {
 machine entry(start: u64, end: u64) -> u64
 requires start <= end, end <= 4u64
 reaches Provider invokes Provider {
-    let mutable bucket: Bucket;
+    mutable bucket: Bucket;
     bucket.items[0u64].value = 1u64;
     bucket.items[1u64].value = 2u64;
     bucket.items[2u64].value = 3u64;
@@ -1756,7 +1756,7 @@ requires index < 4u64 {
 }
 machine entry(index: u64) -> u64
 requires index < 4u64 {
-    let mutable bucket: Bucket;
+    mutable bucket: Bucket;
     bucket.items[0u64].value = 1u64;
     bucket.items[1u64].value = 2u64;
     bucket.items[2u64].value = 3u64;
@@ -1800,9 +1800,9 @@ boundary trait Reader {
 }
 machine entry() -> u64 reaches Reader {
     let capacity: Capacity = Reader::acquire();
-    let mutable buffer: Buffer = Buffer { value: 37u64 };
+    mutable buffer: Buffer = Buffer { value: 37u64 };
     let pending: Pending = Reader::register(capacity, @buffer);
-    let mutable observed: u64 = 0u64;
+    mutable observed: u64 = 0u64;
     let returned: Capacity = Reader::complete(pending, @mutable observed);
     Reader::release(returned);
     let value: u64 = buffer.value;
@@ -1812,8 +1812,8 @@ machine entry() -> u64 reaches Reader {
 "#;
     assert_eq!(verdict(shared), "accepted");
     let write_while_live = shared.replace(
-        "    let mutable observed: u64 = 0u64;",
-        "    buffer.value = 99u64;\n    let mutable observed: u64 = 0u64;",
+        "    mutable observed: u64 = 0u64;",
+        "    buffer.value = 99u64;\n    mutable observed: u64 = 0u64;",
     );
     assert!(
         verdict(&write_while_live).starts_with("rejected:"),
@@ -1828,8 +1828,8 @@ machine entry() -> u64 reaches Reader {
         );
     assert_eq!(verdict(&mutable), "accepted");
     let read_while_live = mutable.replace(
-        "    let mutable observed: u64 = 0u64;",
-        "    let _peek: u64 = buffer.value;\n    let mutable observed: u64 = 0u64;",
+        "    mutable observed: u64 = 0u64;",
+        "    let _peek: u64 = buffer.value;\n    mutable observed: u64 = 0u64;",
     );
     assert!(
         verdict(&read_while_live).starts_with("rejected:"),
@@ -1877,8 +1877,8 @@ boundary trait Writer {
     machine complete<'s>(pending: Pending<'s>) reaches none;
 }
 machine entry() -> u64 reaches Writer invokes Writer {
-    let mutable cells: [u64; 2] = [1, 2];
-    let mutable holder: Holder = Holder { marker: 9, view: @mutable cells };
+    mutable cells: [u64; 2] = [1, 2];
+    mutable holder: Holder = Holder { marker: 9, view: @mutable cells };
     let pending: Pending = Writer::register(@mutable holder);
     Writer::complete(pending);
     let read: u64 = holder.view[1];

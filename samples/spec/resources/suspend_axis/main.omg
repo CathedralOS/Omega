@@ -57,6 +57,6 @@ machine main(main: @mutable Main) suspends? reaches Scheduler {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() suspends? reaches Scheduler {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     suspends? main(@mutable entry_storage);
 }

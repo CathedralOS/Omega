@@ -370,7 +370,7 @@ public machine path_has_escape_hazard(path: @[u8]) -> bool terminates? {
 }
 
 machine fail_resolved(err: u8) -> ResolvedGitSource terminates? {
-    let mutable out: ResolvedGitSource;
+    mutable out: ResolvedGitSource;
     out.ok = false;
     out.err_code = err;
     out
@@ -386,7 +386,7 @@ public machine parse_and_validate_ls_tree(
     max_bytes: u64,
     bytes_per_blob: u64
 ) -> ResolvedGitSource terminates? {
-    let mutable res: ResolvedGitSource;
+    mutable res: ResolvedGitSource;
     walk(raw, member_prefix, max_entries, max_depth, max_bytes, bytes_per_blob, 0, res)
 
     machine walk(
@@ -494,7 +494,7 @@ public machine parse_and_validate_ls_tree(
         next_entries: u64,
         next_bytes: u64
     ) -> ResolvedGitSource terminates? {
-        let mutable next_acc: ResolvedGitSource = acc;
+        mutable next_acc: ResolvedGitSource = acc;
         next_acc.entry_count = next_entries;
         next_acc.total_bytes = next_bytes;
         next_acc.max_depth_seen = match depth > acc.max_depth_seen { true -> depth, _ -> acc.max_depth_seen };
@@ -517,7 +517,7 @@ public machine parse_and_validate_ls_tree(
     }
 
     machine mark_ok(acc: ResolvedGitSource) -> ResolvedGitSource terminates? {
-        let mutable out: ResolvedGitSource = acc;
+        mutable out: ResolvedGitSource = acc;
         out.ok = true;
         out.err_code = GIT_ACQ_OK;
         out

@@ -88,7 +88,7 @@ machine test_g1_frameless_leaf_and_place_promo(
 ) -> bool terminates? {
     let src: [u8; 75] = "machine add2(a: u64, b: u64) -> u64 requires a <= 1000, b <= 1000 { a + b }";
     let ok_w: bool = compile_decl_x64(@src[..], 1, |emit|::ABI_WIN64, ts, prog, mono, ir, cs, out);
-    let mutable plan_w: |ra|::RegAllocPlan;
+    mutable plan_w: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan_w);
     let pos_w: bool = ok_w
         && plan_w.is_leaf_frameless == 1
@@ -99,7 +99,7 @@ machine test_g1_frameless_leaf_and_place_promo(
         && out.bytes[out.len - 1] == 195;
 
     let ok_s: bool = compile_decl_x64(@src[..], 1, |emit|::ABI_SYSV64, ts, prog, mono, ir, cs, out);
-    let mutable plan_s: |ra|::RegAllocPlan;
+    mutable plan_s: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable plan_s);
     let pos_s: bool = ok_s
         && plan_s.is_leaf_frameless == 1
@@ -109,9 +109,9 @@ machine test_g1_frameless_leaf_and_place_promo(
         && out.bytes[out.len - 1] == 195;
 
     // Negative twin: stack-resident array local disables frameless leaf and forces stack frame (`push rbp`).
-    let neg_src: [u8; 84] = "machine get(i: u64) -> u8 requires i < 4 { let mutable a: [u8; 4]; a[i] = 42; a[i] }";
+    let neg_src: [u8; 80] = "machine get(i: u64) -> u8 requires i < 4 { mutable a: [u8; 4]; a[i] = 42; a[i] }";
     let ok_n: bool = compile_decl_x64(@neg_src[..], 1, |emit|::ABI_WIN64, ts, prog, mono, ir, cs, out);
-    let mutable plan_n: |ra|::RegAllocPlan;
+    mutable plan_n: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan_n);
     let neg_ok: bool = ok_n
         && plan_n.is_leaf_frameless == 0
@@ -133,7 +133,7 @@ machine test_g2_imm_folding_and_peepholes(
 ) -> bool terminates? {
     let src: [u8; 67] = "machine inc_sh(n: u64) -> u64 requires n <= 1000 { (n + 1) >> 2 }  ";
     let ok: bool = compile_decl_x64(@src[..], 1, |emit|::ABI_WIN64, ts, prog, mono, ir, cs, out);
-    let mutable plan: |ra|::RegAllocPlan;
+    mutable plan: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan);
     // Neither `1` nor `2` emits `movabs rax, imm64` (48 B8 = 72, 184)!
     let pos_ok: bool = ok
@@ -168,7 +168,7 @@ machine test_g3_fused_cmp_and_fallthrough(
     // Negative twin: comparison value used in a non-branch return cannot be fused away!
     let neg_src: [u8; 42] = "machine is_le(x: u64) -> bool { x <= 100 }";
     let ok_n: bool = compile_decl_x64(@neg_src[..], 1, |emit|::ABI_WIN64, ts, prog, mono, ir, cs, out);
-    let mutable plan_n: |ra|::RegAllocPlan;
+    mutable plan_n: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan_n);
     let neg_ok: bool = ok_n && !any_fused(ir, @plan_n, 1);
 
@@ -201,7 +201,7 @@ machine test_g4_self_tail_loop_and_rsl_copy(
     // `(n, a, b) -> (n - 1, b, a ^ b)` exercises RSL parallel copy (`a <- b` while `b <- a ^ b` reads both)!
     let src: [u8; 116] = "machine fib(n: u64, a: u64, b: u64) -> u64 terminates? { transition n > 0 { true -> fib(n - 1, b, a ^ b), _ -> a } }";
     let ok_x: bool = compile_decl_x64(@src[..], 1, |emit|::ABI_WIN64, ts, prog, mono, ir, cs, out);
-    let mutable plan: |ra|::RegAllocPlan;
+    mutable plan: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan);
     let pos_x: bool = ok_x
         && plan.has_self_tail == 1
@@ -217,7 +217,7 @@ machine test_g4_self_tail_loop_and_rsl_copy(
         && lower_decl(@neg_src[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
         && lower_decl(@neg_src[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
         && |emit|::patch_call_fixups(out);
-    let mutable plan_n: |ra|::RegAllocPlan;
+    mutable plan_n: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan_n);
     let neg_ok: bool = ok_n && plan_n.has_self_tail == 0 && out.fixup_count == 1 && out.fixups[0].kind == |emit|::FIXUP_CALL;
 
@@ -237,9 +237,9 @@ machine test_g5_callee_saved_abi_win64_sysv64(
     let ok_w: bool = |index|::scan_file(@src[..], ts, prog)
         && lower_decl(@src[..], prog, mono, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
-    let mutable plan_w: |ra|::RegAllocPlan;
+    mutable plan_w: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan_w);
-    let mutable plan_s: |ra|::RegAllocPlan;
+    mutable plan_s: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable plan_s);
     // Win64 callee-saved mask = rbx(3),rsi(6),rdi(7),r12..r15(12..15) = 0xF0C8 = 61640
     // SysV64 callee-saved mask = rbx(3),r12..r15(12..15) = 0xF008 = 61448 (NEVER rsi/rdi!)
@@ -271,7 +271,7 @@ machine test_g6_register_pressure_spill_and_pe64(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable img: |pe64|::Pe64Image;
+    mutable img: |pe64|::Pe64Image;
     let src: [u8; 206] = "machine main() -> u64 { let a: u64 = 1; let b: u64 = 2; let c: u64 = 3; let d: u64 = 4; let e: u64 = 5; let f: u64 = 6; let g: u64 = 7; let h: u64 = 8; let i: u64 = 9; let j: u64 = 10; a+b+c+d+e+f+g+h+i+j }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@src[..], ts, prog, mono, ir, cs, out, @mutable img)
         && img.ok && img.len == 66560 && out.ok && out.len > 0;
@@ -294,7 +294,7 @@ machine test_g7_fp_xmm_regalloc(
 ) -> bool terminates? {
     let src: [u8; 68] = "machine fdot(a: f64, b: f64, acc: f64) -> f64 { acc + (a * b) }     ";
     let ok: bool = compile_decl_x64(@src[..], 1, |emit|::ABI_WIN64, ts, prog, mono, ir, cs, out);
-    let mutable plan: |ra|::RegAllocPlan;
+    mutable plan: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan);
     let pos_ok: bool = ok
         && plan.is_leaf_frameless == 1
@@ -309,7 +309,7 @@ machine test_g7_fp_xmm_regalloc(
     let ok_n: bool = |index|::scan_file(@neg_src[..], ts, prog)
         && lower_decl(@neg_src[..], prog, mono, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs);
-    let mutable plan_n: |ra|::RegAllocPlan;
+    mutable plan_n: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_WIN, false, @mutable plan_n);
     let neg_ok: bool = ok_n && plan_n.has_call == 1 && plan_n.place_reg[1] == |ra|::REG_NONE;
 
@@ -338,7 +338,7 @@ machine test_g8_arm64_regalloc_and_x18_safety(
         && lower_decl(@fib_src[..], prog, mono, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
         && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out);
-    let mutable plan_f: |ra|::RegAllocPlan;
+    mutable plan_f: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan_f);
     let pos_fib: bool = ok_fib
         && plan_f.has_self_tail == 1

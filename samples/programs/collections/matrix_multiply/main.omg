@@ -24,7 +24,7 @@ data Matrices {
     c: [[i32 in |numeric_policy|::Wrapping; 3]; 3];
 }
 machine main(context: @mutable Main) terminates? reaches |process_exit|::ProcessExit {
-    let mutable matrices: Matrices;
+    mutable matrices: Matrices;
     matrices.a = [[1i32 as + |numeric_policy|::Wrapping, 2i32 as + |numeric_policy|::Wrapping, 3i32 as + |numeric_policy|::Wrapping], [4i32 as + |numeric_policy|::Wrapping, 5i32 as + |numeric_policy|::Wrapping, 6i32 as + |numeric_policy|::Wrapping], [7i32 as + |numeric_policy|::Wrapping, 8i32 as + |numeric_policy|::Wrapping, 9i32 as + |numeric_policy|::Wrapping]];
     matrices.b = [[9i32 as + |numeric_policy|::Wrapping, 8i32 as + |numeric_policy|::Wrapping, 7i32 as + |numeric_policy|::Wrapping], [6i32 as + |numeric_policy|::Wrapping, 5i32 as + |numeric_policy|::Wrapping, 4i32 as + |numeric_policy|::Wrapping], [3i32 as + |numeric_policy|::Wrapping, 2i32 as + |numeric_policy|::Wrapping, 1i32 as + |numeric_policy|::Wrapping]];
     transition { _ -> col(context, @mutable matrices, 0, 0) }
@@ -69,6 +69,6 @@ machine main(context: @mutable Main) terminates? reaches |process_exit|::Process
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? reaches |process_exit|::ProcessExit {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

@@ -28,7 +28,7 @@ public machine number(reporter: @mutable Reporter,value: f64) reaches |process_e
     }
     machine positive(reporter: @mutable Reporter,value: i32)
     requires value >= 0 && value <= 1000000000 {
-        let mutable digits: [i32; 10];
+        mutable digits: [i32; 10];
         transition { _ -> collect(reporter,@mutable digits,value,0) }
     }
     machine collect(reporter: @mutable Reporter,digits: @mutable [i32;10],value: i32,position: u64)

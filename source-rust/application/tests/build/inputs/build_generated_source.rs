@@ -99,7 +99,7 @@ machine build(plan: @mutable BuildPlan) blocks? {{
 }}
 
 machine copy<const N: u64>(source: @[u8], destination: @[u8]) blocks? {{
-    let mutable bytes: [u8; N];
+    mutable bytes: [u8; N];
     _ = blocks? |fs|::read_all(source, @mutable bytes[..], N);
     _ = blocks? |fs|::write_all(destination, @bytes[..]);
 }}"#,

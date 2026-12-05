@@ -11,10 +11,10 @@ requires $counter == 0
 }
 
 machine store(flag: bool) -> Outcome crashes? Trap {
-    let mutable chosen: [i64; 4] = [3, 17, 18, 19];
-    let mutable other: [i64; 6] = [7, 23, 24, 25, 26, 27];
-    let mutable visits: u64 = 0;
-    let mutable empty: [i64; 0] = [];
+    mutable chosen: [i64; 4] = [3, 17, 18, 19];
+    mutable other: [i64; 6] = [7, 23, 24, 25, 26, 27];
+    mutable visits: u64 = 0;
+    mutable empty: [i64; 0] = [];
     let selected: @mutable [i64] = match choose(@mutable visits, flag) {
         true -> @mutable empty[..],
         false -> @mutable other[..]

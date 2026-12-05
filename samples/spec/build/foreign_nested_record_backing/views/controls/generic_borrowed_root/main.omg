@@ -6,9 +6,9 @@ machine observed_gap(value: u64 in ResidentValue) -> u64 { 2147483647 - (value a
 machine touch(slot: @mutable Wrapper<Cell>) { slot.item.value = 73u64 as +ResidentValue; }
 machine relay(slot: @mutable Wrapper<Cell>) { touch(slot); }
 machine entry_start() crashes? Trap {
-    let mutable wrapper: Wrapper<Cell> = Wrapper { item: Cell { left: 91, value: 37u64 as +ResidentValue, right: 1515863100 } };
+    mutable wrapper: Wrapper<Cell> = Wrapper { item: Cell { left: 91, value: 37u64 as +ResidentValue, right: 1515863100 } };
     let original: u64 = wrapper.item.value as -ResidentValue;
-    let mutable view: @mutable Wrapper<Cell> = @mutable wrapper;
+    mutable view: @mutable Wrapper<Cell> = @mutable wrapper;
     relay(view);
     let gap: u64 = observed_gap(view.item.value);
     transition gap == 2147483574 && (wrapper.item.value as -ResidentValue) == 73 && wrapper.item.left == 91 && wrapper.item.right == 1515863100 && original == 37 { true -> done(), _ -> bad() }

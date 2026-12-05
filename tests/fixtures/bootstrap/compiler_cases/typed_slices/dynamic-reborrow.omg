@@ -5,6 +5,6 @@ machine head(part:@[u16])->u16 {
     machine cut(source:@[u16],lo:u64,hi:u64)->u16
         requires lo<=hi && hi<=source.length { head(@source[lo..hi]) }
     machine main()->u8 {
-        let mutable values:[u16;3]; values[0]=8; values[1]=513; values[2]=7;
+        mutable values:[u16;3]; values[0]=8; values[1]=513; values[2]=7;
         match cut(@values[..],1,2)==513u16 {true->42,_->7}
     }

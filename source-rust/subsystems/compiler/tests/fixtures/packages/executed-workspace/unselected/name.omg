@@ -10,7 +10,7 @@ requires address::Bound == 18446744073709551616 {
     }
     machine declare_member(builder: @mutable BuildPlan) {
         builder.product = BuildProduct::Package { name: "workspace_unselected" };
-        let mutable missing_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../never_acquired" });
+        mutable missing_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../never_acquired" });
         |dependency|::with_alias(@mutable missing_dependency, "missing");
         _ = |dependency|::add(builder, missing_dependency);
     }

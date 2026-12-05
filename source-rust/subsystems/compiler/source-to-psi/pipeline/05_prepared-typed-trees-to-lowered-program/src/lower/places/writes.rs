@@ -54,7 +54,7 @@ impl<'a> Lowering<'a> {
         Ok((root, exact))
     }
 
-    /// The home of `let mutable x: T;` for a linear `T`. Zero is not a
+    /// The home of `mutable x: T;` for a linear `T`. Zero is not a
     /// linear value: a linear value exists only once something establishes
     /// it, and uninitialized storage has no inferred zero or initialization
     /// (state_contracts.md). The home starts vacant, as a moved-from home

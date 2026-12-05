@@ -337,7 +337,7 @@ fn tagged_layouts_refuse_invalid_placements_and_unproved_payload_access() {
     }
 
     let write_during_byte_loan = TAGGED_READING
-        .replace("let temperature:", "let mutable temperature:")
+        .replace("let temperature:", "mutable temperature:")
         .replace(
             "let error_bytes:",
             "temperature = Reading::DeviceError { code: 255u8 };\n    let error_bytes:",
@@ -447,7 +447,7 @@ fn a_literal_cannot_stand_in_for_a_borrowed_locations_alignment() {
 fn a_layout_query_preserves_the_last_value_stored_in_a_field() {
     let source = r#"data Cell { field: u16; }
 machine main() crashes? Trap {
-    let mutable cell: Cell = Cell { field: 0u16 };
+    mutable cell: Cell = Cell { field: 0u16 };
     cell.field = 3u16;
     transition size_of::<Cell>() == 2u64 && cell.field == 3u16 {
         true -> done(), false -> bad()
@@ -997,8 +997,8 @@ fn zeroed_array_elements_share_bits_within_each_element() {
     let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
     let program = source
         .replace(
-            "let mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;",
-            "let mutable readings: [|layout|::LayoutStorage<Reading, ReadingLayout>; 2];",
+            "mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;",
+            "mutable readings: [|layout|::LayoutStorage<Reading, ReadingLayout>; 2];",
         )
         .replace("reading.", "readings[1].")
         .replace(
@@ -1032,7 +1032,7 @@ fn overlay_writes_invalidate_facts_only_on_intersecting_fields() {
     let program = [
         policy,
         r"public machine main() crashes? Trap {
-    let mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;
+    mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;
     reading.code = 1u8;
     reading.temperature = -1i8;
     let diff: u8 = 7u8 - reading.code;
@@ -1059,7 +1059,7 @@ machine set_both(code: @mutable u8, temperature: @mutable i8) {{
     $temperature = 3i8;
 }}
 public machine main() crashes? Trap {{
-    let mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;
+    mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;
     set_both(@mutable reading.code, @mutable reading.temperature);
     transition reading.code == 8u8 && reading.temperature == 3i8 {{
         true -> done(), false -> bad(),

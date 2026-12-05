@@ -245,7 +245,7 @@ fn replacing_a_reference_cannot_transfer_the_previous_alignment() {
         data Borrowed<'storage> { cell: @'storage Cell; }
         machine choose<'storage>(left: @'storage Cell, right: @'storage Cell) -> u64
         ensures result == align_of(right) {
-            let mutable selected: Borrowed = Borrowed { cell: left };
+            mutable selected: Borrowed = Borrowed { cell: left };
             let before: u64 = align_of(selected.cell);
             selected.cell = right;
             before

@@ -5,7 +5,7 @@ machine cut(stock: @mutable Stock, length: i32)
 requires length > 0 && stock.remaining >= length
 { stock.remaining = stock.remaining - length; }
 machine control() {
-    let mutable stock: Stock;
+    mutable stock: Stock;
     stock.remaining = 4;
     cut(@mutable stock, 5);
 }

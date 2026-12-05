@@ -210,7 +210,7 @@ machine check_recast_alias() -> bool reaches none {
     // Jointly transformed record recast: both BoxA and BoxB compact from 12 bytes
     // (8-byte tagged sum + 4-byte u32) to 8 bytes (4-byte zero-sentinel sum + 4-byte u32),
     // placing `tag` at byte offset 4 in both representations.
-    let mutable boxed: BoxA = BoxA {
+    mutable boxed: BoxA = BoxA {
         opt: OptNonZeroU32::Some { item: NonZeroU32 { value: 21u32 } },
         tag: 55u32,
     };
@@ -282,7 +282,7 @@ public machine main() crashes? Trap {
         && unwrap_non_neg(non_neg_zero) == 0i32;
 
     // 5. Legal temporary predicate violation followed by restoration.
-    let mutable repaired: OptNonZeroU32 = OptNonZeroU32::Some {
+    mutable repaired: OptNonZeroU32 = OptNonZeroU32::Some {
         item: NonZeroU32 { value: 5u32 },
     };
     let mut_ok: bool = repair_opt(@mutable repaired, 77u32);
@@ -391,7 +391,7 @@ machine corrupt(storage: @mutable OptAtLeastFive) {
     view.bits = 2u32;
 }
 public machine main() {
-    let mutable x: OptAtLeastFive = OptAtLeastFive::Some { item: AtLeastFive { value: 5u32 } };
+    mutable x: OptAtLeastFive = OptAtLeastFive::Some { item: AtLeastFive { value: 5u32 } };
     corrupt(@mutable x);
 }
 "#;

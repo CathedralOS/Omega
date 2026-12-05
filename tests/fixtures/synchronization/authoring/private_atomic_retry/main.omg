@@ -5,7 +5,7 @@ use {system}/console.omg;
 
 machine entry_start() reaches |process|::StandardInput + |process|::StandardOutput + |exit|::ProcessExit
 blocks? terminates? {
-    let mutable name: [u8; 96];
+    mutable name: [u8; 96];
     let read: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable name[..]);
     transition read {
         |console|::LineReadResult::EndOfInput { count } -> choose(@name, count),

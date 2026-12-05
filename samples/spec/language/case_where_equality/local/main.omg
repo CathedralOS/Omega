@@ -35,7 +35,7 @@ machine guarded_width(main: @mutable Main) crashes? Trap {
 
 // Observe the caller's original home and adjacent cells after return.
 machine entry_start() crashes? Trap {
-    let mutable entry_storage: Main = Main { interval: Interval::Empty {}, left_guard: 101, width: 99, right_guard: 107, flag: false };
+    mutable entry_storage: Main = Main { interval: Interval::Empty {}, left_guard: 101, width: 99, right_guard: 107, flag: false };
     run_main(@mutable entry_storage);
     transition entry_storage.width == 0 && entry_storage.left_guard == 101 && entry_storage.right_guard == 107 && entry_storage.flag == false {
         true -> observed(),

@@ -4,7 +4,7 @@ use {omega}/build/filesystem.omg as fs;
 machine helper_value() -> i32 { 7 }
 machine build(builder: @mutable BuildPlan) suspends? blocks? {
     builder.product = BuildProduct::Application { name: "promised" };
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
     let registration: DependencyRegistration = Build::dependency(builder, request);
     let obligation: RequiredOutput = Build::require_artifact(builder, "answer.dat");

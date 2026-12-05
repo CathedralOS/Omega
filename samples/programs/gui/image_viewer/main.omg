@@ -270,7 +270,7 @@ blocks? terminates? {
     main.info[3] = 2097153;
     main.current = 0;
     // Create the owned window before loading so every failure path can release it.
-    let mutable window: |macos_gui|::Window = Gui::window_create(main.cls, @main.title, 282001408, 160, 120, 528, 551);
+    mutable window: |macos_gui|::Window = Gui::window_create(main.cls, @main.title, 282001408, 160, 120, 528, 551);
     main.hwnd = window.window;
     transition main.hwnd > 0 { true -> blocks? dc(main, window), _ -> bad(main, window) }
 
@@ -415,9 +415,10 @@ blocks? terminates? {
         main.pumped = 0;
         transition { _ -> blocks? pump_loop(main, window) }
     }
-    machine pump_loop(main: @mutable Main, mutable window: |macos_gui|::Window) blocks? terminates? {
-        main.have = Gui::msg_peek(@mutable window, main.message);
-        transition main.have > 0 { true -> blocks? pump_check_close(main, window), _ -> blocks? liveness(main, window) }
+    machine pump_loop(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        mutable updated_window: |macos_gui|::Window = window;
+        main.have = Gui::msg_peek(@mutable updated_window, main.message);
+        transition main.have > 0 { true -> blocks? pump_check_close(main, updated_window), _ -> blocks? liveness(main, updated_window) }
     }
     machine pump_check_close(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.msg_code = main.message[1] % 65536;
@@ -562,6 +563,6 @@ machine entry_start() reaches
     |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::StandardInput +
     |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input
 blocks? terminates? {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? run_viewer(@mutable entry_storage);
 }

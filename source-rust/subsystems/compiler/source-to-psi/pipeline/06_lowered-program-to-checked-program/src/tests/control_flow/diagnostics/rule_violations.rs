@@ -174,7 +174,7 @@ fn a_shared_reference_cannot_supply_a_mutable_destination() {
                  match first {{ true -> keep(cell), false -> cell }}\n\
              }}\n\
              machine caller() -> u64 {{\n\
-                 let mutable cell: Cell = Cell {{ value: 1 }};\n\
+                 mutable cell: Cell = Cell {{ value: 1 }};\n\
                  {body}\n\
              }}\n"
         )
@@ -214,7 +214,7 @@ fn an_argument_that_lends_only_observation_is_rejected_for_a_parameter_that_writ
     let loan = |access: &str| {
         format!(
             "machine take(count: @{access}u32) {{ }}\n\
-             machine pass() {{ let mutable count: u32 = 1; take(@count); }}\n"
+             machine pass() {{ mutable count: u32 = 1; take(@count); }}\n"
         )
     };
     accepted(&loan(""));
@@ -416,7 +416,7 @@ fn a_machine_called_through_a_data_declaration_is_rejected() {
 machine encode(frame: @Frame, out: @mutable u32) {{              $out = frame.code; }}
 machine pick() {{
     let frame: Frame = Frame {{ code: 7 }};
-                 let mutable out: u32 = 0;
+                 mutable out: u32 = 0;
     {call}(@frame, @mutable out);
 }}
 "

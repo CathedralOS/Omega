@@ -4,4 +4,4 @@ data C { value: u8; }
             cell.value
             machine write(cell: @mutable C) -> u8 { cell.value = 42; 0 }
         }
-        machine main() -> u8 { let mutable cell: C; update(@mutable cell) }
+        machine main() -> u8 { mutable cell: C; update(@mutable cell) }

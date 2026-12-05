@@ -5,13 +5,13 @@ use {kernel}/whnf.omg;
 use {kernel}/typing.omg;
 use {kernel}/signature.omg;
 machine main() -> u8 terminates? {
-    let mutable levels: |levels|::LevelArena;
-    let mutable terms: |term|::TermArena;
-    let mutable signature: |term|::SignatureArena;
-    let mutable remap: |subst|::RemapScratch;
-    let mutable scratch: |whnf|::WhnfScratch;
-    let mutable context: |typing|::TypingScratch;
-    let mutable inferred: |typing|::InferredTypes;
+    mutable levels: |levels|::LevelArena;
+    mutable terms: |term|::TermArena;
+    mutable signature: |term|::SignatureArena;
+    mutable remap: |subst|::RemapScratch;
+    mutable scratch: |whnf|::WhnfScratch;
+    mutable context: |typing|::TypingScratch;
+    mutable inferred: |typing|::InferredTypes;
     |levels|::level_arena_reset(@mutable levels);
     |term|::term_arena_reset(@mutable terms);
     |term|::sig_arena_reset(@mutable signature);
@@ -20,10 +20,10 @@ machine main() -> u8 terminates? {
     let level: u16 = |levels|::level_const(@mutable levels, 0);
     let sort: u32 = |term|::term_sort(@levels, @mutable terms, level, false);
     let first: u32 = |term|::term_const0(@mutable terms, 0);
-    let mutable declarations: [|term|::Declaration; 2];
+    mutable declarations: [|term|::Declaration; 2];
     declarations[0] = |term|::decl_assumption(0, sort);
     declarations[1] = |term|::decl_assumption(0, first);
-    let mutable steps: |levels|::Budget = |levels|::budget_default();
+    mutable steps: |levels|::Budget = |levels|::budget_default();
     let valid: |signature|::SigCheckRes = |signature|::check_signature(
         @mutable levels, @mutable terms, @mutable signature, @mutable remap, @mutable scratch,
         @mutable context, @mutable inferred, @declarations[0..2], @mutable steps);

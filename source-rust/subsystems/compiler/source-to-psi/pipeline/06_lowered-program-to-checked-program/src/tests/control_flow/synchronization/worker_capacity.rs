@@ -36,7 +36,7 @@ fn a_pool_shared_with_the_caller_needs_evidence_of_a_runnable_worker() {
     let (dispatch, _) = POOL.split_once("machine build_entry(").unwrap();
     let source = format!(
         "{dispatch} machine build_entry(pool: @Pool) terminates? {{
-            let mutable child: Job;
+            mutable child: Job;
             child.queued.store(1, Publish);
             run_queued(pool, @child);
         }}"

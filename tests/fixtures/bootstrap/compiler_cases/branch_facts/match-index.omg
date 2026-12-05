@@ -1,2 +1,2 @@
-machine at(n:u64)->u8 {let mutable buf:[u8;2];buf[1]=42;
+machine at(n:u64)->u8 {mutable buf:[u8;2];buf[1]=42;
         match n<2 {true->buf[n],_->0}} machine main()->u8 {at(1)}

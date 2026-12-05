@@ -423,11 +423,11 @@ public machine sin(x: f64) -> f64 {
     // An argument the ladder cannot reduce in 256 steps, such as an infinity,
     // goes to the fold unreduced instead of looping forever.
     machine reduce(x: f64, k: f64, steps: u64) -> f64 terminates by steps {
-        let mutable hi: f64 = 3.14159265358979312;
+        mutable hi: f64 = 3.14159265358979312;
         hi = hi * k;
-        let mutable lo: f64 = 0.0;
+        mutable lo: f64 = 0.0;
         lo = lo - hi;
-        let mutable step: f64 = 6.28318530717958623;
+        mutable step: f64 = 6.28318530717958623;
         step = step * k;
         transition {
             k < 1.0 || steps == 0 -> fold(x),
@@ -453,8 +453,8 @@ public machine sin(x: f64) -> f64 {
         let xx: f64 = x * x;
         // The x^17 coefficient is exactly 1/17!, not ten times that value.
         // Endpoint error matters when repeated cos(0) butterfly factors accumulate.
-        let mutable p: f64 = 0.000000000000002811457254345520763198946;
-        let mutable term: f64 = xx * p;
+        mutable p: f64 = 0.000000000000002811457254345520763198946;
+        mutable term: f64 = xx * p;
         p = -0.00000000000076471637318198164759011320 + term;
         term = xx * p;
         p = 0.00000000016059043836821614599392377170 + term;
@@ -468,7 +468,7 @@ public machine sin(x: f64) -> f64 {
         p = 0.00833333333333333333333333333333333333 + term;
         term = xx * p;
         p = -0.16666666666666666666666666666666666667 + term;
-        let mutable tail: f64 = x * xx;
+        mutable tail: f64 = x * xx;
         tail = tail * p;
         transition { _ -> (x + tail) }
     }

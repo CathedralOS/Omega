@@ -39,7 +39,7 @@ machine write_room_info(
 )
 terminates?
 {
-    let mutable room: |rooms|::Room;
+    mutable room: |rooms|::Room;
     |room_lookup|::find_room(level, cell, @mutable room);
     |buffer|::text_buffer_set(out_line, |buffer|::room_description_live(@room.description));
 }
@@ -52,7 +52,7 @@ machine write_room_event(
 )
 terminates?
 {
-    let mutable room: |rooms|::Room;
+    mutable room: |rooms|::Room;
     |room_lookup|::find_room(level, cell, @mutable room);
 
     transition {

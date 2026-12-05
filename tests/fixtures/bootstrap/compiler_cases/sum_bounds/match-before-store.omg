@@ -7,7 +7,7 @@ data Cell { value:u32; }
             cell.value
         }
         machine main()->u8 {
-            let mutable cell:Cell;
+            mutable cell:Cell;
             let first:u32=set(@mutable cell,30,12);
             let second:u32=set(@mutable cell,30,12);
             match first==42 && second==1 {true->42,_->7}

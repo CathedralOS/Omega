@@ -6,15 +6,16 @@ data Progress [copy] {
 
 measure Progress::Steps lexicographic { outer, inner }
 
-machine count(mutable progress: Progress) crashes? Trap
+machine count(progress: Progress) crashes? Trap
 terminates by progress -> Progress::Steps
 {
-    progress.inner = 200;
-    transition progress.inner > 0 {
+    mutable next_progress: Progress = progress;
+    next_progress.inner = 200;
+    transition next_progress.inner > 0 {
         true -> count(Progress {
-            outer: progress.outer,
-            inner: progress.inner - 1,
-            other: progress.other
+            outer: next_progress.outer,
+            inner: next_progress.inner - 1,
+            other: next_progress.other
         }),
         false -> done()
     }

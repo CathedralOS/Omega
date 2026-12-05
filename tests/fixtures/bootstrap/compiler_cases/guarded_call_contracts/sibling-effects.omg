@@ -5,4 +5,4 @@ data Counter {value:u32;}
             let allowed:bool=n<=32;
             match allowed {true->safe(n,tick(c)),_->0}
         }
-        machine main()->u8 {let mutable c:Counter; compare(3,@mutable c)}
+        machine main()->u8 {mutable c:Counter; compare(3,@mutable c)}

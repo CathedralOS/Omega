@@ -53,7 +53,7 @@ blocks?
     }
 
     machine read() -> |console|::ByteRead blocks? {
-        let mutable cell: i32 = 0;
+        mutable cell: i32 = 0;
         let count: i32 = blocks? |windows_console_host|::WindowsConsoleHost::read(0, @mutable cell, 1);
         transition count {
             1 -> byte(cell),
@@ -76,7 +76,7 @@ blocks?
 machine windows_console_write_byte(byte: i32)
 reaches |process|::StandardOutput
 {
-    let mutable cell: i32 = byte;
+    mutable cell: i32 = byte;
     let mode: i32 = |windows_console_host|::WindowsConsoleHost::set_output_mode(1, 32768);
     let written: i32 = |windows_console_host|::WindowsConsoleHost::write(1, @mutable cell, 1);
 }

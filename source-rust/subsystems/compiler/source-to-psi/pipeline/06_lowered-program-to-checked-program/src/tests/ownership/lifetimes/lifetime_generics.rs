@@ -108,7 +108,7 @@ machine copied<'storage>(holder: @Holder<'storage>) -> Holder<'storage> {{
     Holder {{ ready: holder.ready, name: holder.name }}
 }}
 machine build_entry(source: @Holder) {{
-    let mutable made: Holder = copied(source);
+    mutable made: Holder = copied(source);
     named(@mutable made, \"made\");
 }}
 "

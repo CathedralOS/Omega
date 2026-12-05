@@ -44,8 +44,8 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 
 public machine lifecycle_example() -> bool terminates? {
-    let mutable ts: |lex|::TokenStream;
-    let mutable prog: |arena|::ProgramArena;
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |arena|::ProgramArena;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let ok: bool = scan_file(@src[..], @mutable ts, @mutable prog);
     ok && prog.decl_count == 1 && prog.decls[1].kind == |arena|::DECL_MACHINE && ts.count == 0
@@ -2686,7 +2686,6 @@ requires m_idx < 4093 terminates? {
         transition {
             k == |lex|::TOK_RPAREN -> after_params(src, ts, i + 1, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
             k == |lex|::TOK_COMMA  -> params(src, ts, i + 1, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_MUTABLE && i < 4094 && is_name_tok(tok_kind(ts, i + 1)) -> p_parse(src, ts, i + 1, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
             is_name_tok(k)         -> p_parse(src, ts, i, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
             _                      -> fail_zero(prog, ts.tokens[i].start)
         }
@@ -3035,8 +3034,7 @@ machine scan_param_list(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, prog:
     }
     machine step(src: @[u8], ts: @|lex|::TokenStream, cur: u64, k: u16, fp: u64, pc: u64, prog: @mutable |arena|::ProgramArena) -> ParamListRes
     requires cur < 4092, pc < 64 terminates? {
-        let p_cur: u64 = match k == |lex|::TOK_MUTABLE && cur < 4091 { true -> cur + 1, _ -> cur };
-        let next_i: u64 = match k == |lex|::TOK_COMMA { true -> cur + 1, _ -> scan_one_param(src, ts, p_cur, prog) };
+        let next_i: u64 = match k == |lex|::TOK_COMMA { true -> cur + 1, _ -> scan_one_param(src, ts, cur, prog) };
         let inc: u64 = match k == |lex|::TOK_COMMA { true -> 0, _ -> 1 };
         transition next_i > cur {
             true -> walk(src, ts, next_i, fp, pc + inc, prog),
@@ -3556,9 +3554,9 @@ requires name_idx < 4093 terminates? {
 // using an explicit 16-frame stack (pure tail recursion).
 // Rejects `public` inside nested scopes and executable statements after trailing nested declarations.
 machine scan_nested_machines(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, end_i: u64, parent_did: u64, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
-    let mutable stk_i: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    let mutable stk_end: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    let mutable stk_parent: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    mutable stk_i: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    mutable stk_end: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    mutable stk_parent: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     walk(src, ts, start_i, end_i, 0, false, parent_did, 0, @mutable stk_i, @mutable stk_end, @mutable stk_parent, prog)
     machine walk(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, depth: u64, seen_nested: bool, parent_did: u64, sp: u64, stk_i: @mutable [u64; 16], stk_end: @mutable [u64; 16], stk_parent: @mutable [u64; 16], prog: @mutable |arena|::ProgramArena) -> bool
     requires sp <= 16 terminates? {
@@ -4438,7 +4436,7 @@ data FieldWrapStack [copy] {
 }
 
 machine resolve_field_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start: u64, len: u64, max_did: u64) -> u16 terminates? {
-    let mutable st: FieldWrapStack;
+    mutable st: FieldWrapStack;
     st.depth = 0;
     peel(src, prog, start, len, max_did, @mutable st)
 
@@ -6421,7 +6419,7 @@ requires sat_did < 512 terminates? {
     }
 
     machine impl_trait_has_ancestor(prog: @|arena|::ProgramArena, start_trait: u64, s_as: u64, s_al: u64, want_trait: u64) -> bool terminates? {
-        let mutable anc: |arena|::TraitAncestorList;
+        mutable anc: |arena|::TraitAncestorList;
         |arena|::collect_trait_ancestors(prog, start_trait, s_as, s_al, @mutable anc);
         scan_anc(@anc, want_trait, 0)
         machine scan_anc(anc: @|arena|::TraitAncestorList, want_trait: u64, h: u64) -> bool terminates? {
@@ -6465,7 +6463,7 @@ public machine validate_one_conformance(src: @[u8], prog: @mutable |arena|::Prog
 
     machine check_ancestors(src: @[u8], prog: @mutable |arena|::ProgramArena, sat_did: u64, tdid: u64, a_s: u64, a_l: u64) -> bool
     requires sat_did < 512 terminates? {
-        let mutable anc: |arena|::TraitAncestorList;
+        mutable anc: |arena|::TraitAncestorList;
         |arena|::collect_trait_ancestors(prog, tdid, a_s, a_l, @mutable anc);
         walk_traits(src, prog, sat_did, @anc, 0)
     }
@@ -8144,7 +8142,7 @@ machine tarjan_advance_one(prog: @mutable |arena|::ProgramArena, sc: @mutable Ta
 
 // Iterative Tarjan's SCC (strictly 2-state loop, zero recursion, O(V+E), emits callees-first topo_order).
 machine compute_sccs(prog: @mutable |arena|::ProgramArena) terminates? {
-    let mutable sc: TarjanScratch;
+    mutable sc: TarjanScratch;
     sc.cur_root = 1;
     tarjan_walk(prog, @mutable sc, 0)
 
@@ -8190,7 +8188,7 @@ machine resolve_record_ranks(src: @[u8], prog: @mutable |arena|::ProgramArena, d
     }
     machine find_view(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, comp: |arena|::RankCompSpan, vs: u64, vl: u64) -> bool
     requires did < 512, vs <= src.length, vl <= src.length - vs terminates? {
-        let mutable sel: |lex|::SmallTokenStream;
+        mutable sel: |lex|::SmallTokenStream;
         let parsed: bool = |lex|::lex_slice_small(@src[vs .. vs + vl], @mutable sel);
         transition parsed && sel.count == 3 && sel.tokens[1].kind == |lex|::TOK_IDENT
             && sel.tokens[2].kind == |lex|::TOK_COLON2 && sel.tokens[3].kind == |lex|::TOK_IDENT
@@ -8233,7 +8231,7 @@ machine resolve_record_ranks(src: @[u8], prog: @mutable |arena|::ProgramArena, d
     machine lex_fields(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, comp: |arena|::RankCompSpan,
         bs: u64, bl: u64, owner: u16) -> bool
     requires did < 512, bs <= src.length, bl <= src.length - bs terminates? {
-        let mutable fs: |lex|::SmallTokenStream;
+        mutable fs: |lex|::SmallTokenStream;
         let valid: bool = |lex|::lex_slice_small(@src[bs .. bs + bl], @mutable fs);
         let first: u64 = (prog.term.rank_comp_count as u64) + 1;
         let n: u64 = match fs.count <= 8 { true -> (fs.count + 1) / 2, false -> 0 };
@@ -8321,7 +8319,7 @@ machine resolve_termination(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @
 
     machine run_scc(prog: @mutable |arena|::ProgramArena) -> bool terminates? {
         compute_sccs(prog);
-        let mutable meta: SccTermMeta;
+        mutable meta: SccTermMeta;
         walk_mark(prog, @mutable meta, 1);
         walk_check(prog, @meta, 1)
     }
@@ -9394,9 +9392,9 @@ machine index_large_machine_span(
     prog: @mutable |arena|::ProgramArena
 ) -> bool
 requires item_s < item_e, item_e <= src.length terminates? {
-    let mutable stk_cur: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
-    let mutable stk_end: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
-    let mutable stk_parent: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
+    mutable stk_cur: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
+    mutable stk_end: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
+    mutable stk_parent: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
     enter_large(src, item_s, item_e, parent_did, 0, @mutable stk_cur, @mutable stk_end, @mutable stk_parent, ts, prog)
 
     machine enter_large(

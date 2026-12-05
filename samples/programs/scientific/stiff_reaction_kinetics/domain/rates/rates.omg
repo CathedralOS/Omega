@@ -36,7 +36,7 @@ machine accumulate(reaction: @|model|::Reaction, value: @|model|::Vector, field:
     field.cc = field.cc + third * dc;
 }
 public machine evaluate(problem: @|model|::Problem, value: @|model|::Vector) -> Field {
-    let mutable field: Field;
+    mutable field: Field;
     accumulate(@problem.first, value, @mutable field);
     accumulate(@problem.second, value, @mutable field);
     accumulate(@problem.third, value, @mutable field);

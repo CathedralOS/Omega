@@ -97,8 +97,8 @@ impl<'t> Program<'t> {
             slots.push(Slot {
                 symbol: formal.symbol,
                 value_type,
-                // Keep mutability mode; contract scalar names always use immutable input `ValueId`s.
-                assignable: mutable_formal(formal, access),
+                // A scalar name in a contract refers to its immutable input value.
+                assignable: false,
                 homed: false,
                 erased: is_erased,
                 borrowed: access,
@@ -782,10 +782,7 @@ impl<'t> Program<'t> {
 
     /// Reads one parameter's type, erased flag, and borrow info.
     ///
-    /// References (`@T`, `@mutable T`) return referent `T` with `Borrowed`
-    /// metadata (`@write T` is unsupported). `mutable` value parameters only
-    /// allow local reassignment (`mutable_formal`); mutable erased or
-    /// type-parameter parameters are refused.
+    /// Reference inputs carry their referent type and access separately.
     pub(in crate::read) fn formal(
         &mut self,
         id: MachineId,
@@ -810,6 +807,12 @@ impl<'t> Program<'t> {
             }) => Some((*referee, *access)),
             _ => None,
         };
+        if formal.is_mutable && !reference.is_some_and(|(_, access)| access.is_exclusive()) {
+            return Err(refuse_at(
+                id,
+                Unserved::Parameter("writable parameter binding"),
+            ));
+        }
         let erased = match formal.relevance {
             language_core::BindingRelevance::Relevant => false,
             language_core::BindingRelevance::Erased => true,
@@ -824,15 +827,6 @@ impl<'t> Program<'t> {
                 return Ok((crate::read::families::evidence_witness(), true, None));
             }
             let value_type = self.value_type(id, formal.type_reference)?;
-            if formal.is_mutable {
-                let unserved = |what| Err(refuse_at(id, Unserved::Parameter(what)));
-                if erased {
-                    return unserved("mutable erased parameter");
-                }
-                if matches!(value_type, ValueType::Rigid(_)) {
-                    return unserved("mutable parameter of a type parameter");
-                }
-            }
             if erased && value_type.policy().is_some() {
                 return Err(refuse_at(
                     id,
@@ -876,13 +870,6 @@ impl<'t> Program<'t> {
                 &identity,
             )?)
         };
-        // Stage 01 sets `is_mutable` for exclusive refs; reject `mutable` on shared refs.
-        if access == language_core::ReferenceAccess::Shared
-            && formal.is_mutable
-            && referent != BorrowedReferent::Slice
-        {
-            return unserved("mutable binding of a shared reference");
-        }
         let value_type = self.formal_value_type(id, carrier, referent)?;
         // Borrowed inputs arrive initialized; stores through mutable borrows
         // still owe data invariants and restore them on normal return.

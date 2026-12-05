@@ -109,7 +109,7 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 public machine main() blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable c: Cells;
+    mutable c: Cells;
     // AtomicBool: store, swap, compare_exchange, compare_exchange_once
     c.b.store(false, Publish);
     let b0: bool = c.b.swap(true, ReceivePublish);
@@ -164,8 +164,8 @@ public machine main() blocks? crashes? Abort crashes? Trap terminates? {
     // Cross-activation fence-mediated publish/receive
     c.payload.store(0u64, NoOrdering);
     c.published.store(false, NoOrdering);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let pair: u8 = blocks? run_fence_pair(@c, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 
     let all_ok: bool = !b0 && b_cas_ok && b_once_ok
@@ -235,21 +235,21 @@ public machine main() blocks? crashes? Abort crashes? Trap terminates? {
     // 4. Negative checks: illegal orderings and AtomicBool arithmetic RMW reject
     let bad_bool_rmw = r#"
 public machine main() {
-    let mutable b: AtomicBool;
+    mutable b: AtomicBool;
     b.store(false, Publish);
     let _: bool = b.fetch_add(true, ReceivePublish);
 }
 "#;
     let bad_load_order = r#"
 public machine main() {
-    let mutable x: AtomicU8;
+    mutable x: AtomicU8;
     x.store(1u8, Publish);
     let _: u8 = x.load(Publish);
 }
 "#;
     let bad_store_order = r#"
 public machine main() {
-    let mutable x: AtomicI16;
+    mutable x: AtomicI16;
     x.store(1i16, Receive);
 }
 "#;

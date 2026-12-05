@@ -28,7 +28,7 @@ machine guarded_store(main: @mutable Main) crashes? Trap {
         _ -> done(main)
     }
     machine put(main: @mutable Main) {
-        let mutable route: u64 = 0;
+        mutable route: u64 = 0;
         let a: i32 in |numeric_policy|::Wrapping = match main.hits == 0 {
             true -> mark_coordinate(main.a, @mutable route, 17),
             false -> mark_coordinate(main.a, @mutable route, 23)
@@ -62,7 +62,7 @@ machine guarded_store(main: @mutable Main) crashes? Trap {
 
 // Caller-owned initialized storage makes original-address writeback observable.
 machine entry_start() crashes? Trap {
-    let mutable entry_storage: Main = Main {
+    mutable entry_storage: Main = Main {
         hits: 0i32 as + |numeric_policy|::Wrapping, a: 0i32 as + |numeric_policy|::Wrapping, b: 0i32 as + |numeric_policy|::Wrapping,
         grid: [
             0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping,

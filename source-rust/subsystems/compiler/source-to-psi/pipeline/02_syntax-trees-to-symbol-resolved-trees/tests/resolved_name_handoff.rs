@@ -197,13 +197,13 @@ fn a_constant_read_in_a_nested_machine_selects_the_package_constant() {
     );
 }
 
-/// `let mutable total` introduces one local. The assignment, the read on
+/// `mutable total` introduces one local. The assignment, the read on
 /// its right-hand side and the tail all select it, and `seed` selects the
 /// parameter.
 #[test]
 fn every_use_after_a_let_selects_the_local_it_introduces() {
     let program =
-        "machine step(seed: u8) -> u8 { let mutable total: u8 = seed; total = total + 1; total }";
+        "machine step(seed: u8) -> u8 { mutable total: u8 = seed; total = total + 1; total }";
     let trees = resolved(&[("main.omg", program)]);
     let local = declared("Local", "step\\entry\\total", 0, 43);
     assert_eq!(

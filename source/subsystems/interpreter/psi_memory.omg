@@ -630,7 +630,7 @@ machine validate_access(mem: @PsiMemArena, slot: u64, off: u64, width: u64, need
 }
 
 public machine psi_mem_store_u8(mem: @mutable PsiMemArena, slot: u64, off: u64, val: u8) -> u8 terminates? {
-    let mutable abs_addr: u64 = 0;
+    mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 1, EXT_PERM_WRITE, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr < 16384 {
         true -> wr(mem, abs_addr, val),
@@ -646,7 +646,7 @@ public machine psi_mem_store_u8(mem: @mutable PsiMemArena, slot: u64, off: u64, 
 }
 
 public machine psi_mem_store_u16(mem: @mutable PsiMemArena, slot: u64, off: u64, val: u16) -> u8 terminates? {
-    let mutable abs_addr: u64 = 0;
+    mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 2, EXT_PERM_WRITE, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16382 {
         true -> wr(mem, abs_addr, val),
@@ -664,7 +664,7 @@ public machine psi_mem_store_u16(mem: @mutable PsiMemArena, slot: u64, off: u64,
 }
 
 public machine psi_mem_store_u32(mem: @mutable PsiMemArena, slot: u64, off: u64, val: u32) -> u8 terminates? {
-    let mutable abs_addr: u64 = 0;
+    mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 4, EXT_PERM_WRITE, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16380 {
         true -> wr(mem, abs_addr, val),
@@ -686,7 +686,7 @@ public machine psi_mem_store_u32(mem: @mutable PsiMemArena, slot: u64, off: u64,
 }
 
 public machine psi_mem_store_u64(mem: @mutable PsiMemArena, slot: u64, off: u64, val: u64) -> u8 terminates? {
-    let mutable abs_addr: u64 = 0;
+    mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 8, EXT_PERM_WRITE, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16376 {
         true -> wr(mem, abs_addr, val),
@@ -717,7 +717,7 @@ public machine psi_mem_store_u64(mem: @mutable PsiMemArena, slot: u64, off: u64,
 
 public machine psi_mem_load_u8(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 terminates? {
     out_val = 0;
-    let mutable abs_addr: u64 = 0;
+    mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 1, EXT_PERM_READ, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr < 16384 {
         true -> rd(mem, abs_addr, out_val),
@@ -734,7 +734,7 @@ public machine psi_mem_load_u8(mem: @PsiMemArena, slot: u64, off: u64, out_val: 
 
 public machine psi_mem_load_u16(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 terminates? {
     out_val = 0;
-    let mutable abs_addr: u64 = 0;
+    mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 2, EXT_PERM_READ, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16382 {
         true -> rd(mem, abs_addr, out_val),
@@ -754,7 +754,7 @@ public machine psi_mem_load_u16(mem: @PsiMemArena, slot: u64, off: u64, out_val:
 
 public machine psi_mem_load_u32(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 terminates? {
     out_val = 0;
-    let mutable abs_addr: u64 = 0;
+    mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 4, EXT_PERM_READ, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16380 {
         true -> rd(mem, abs_addr, out_val),
@@ -779,7 +779,7 @@ public machine psi_mem_load_u32(mem: @PsiMemArena, slot: u64, off: u64, out_val:
 
 public machine psi_mem_load_u64(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 terminates? {
     out_val = 0;
-    let mutable abs_addr: u64 = 0;
+    mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 8, EXT_PERM_READ, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16376 {
         true -> rd(mem, abs_addr, out_val),
@@ -1008,7 +1008,7 @@ public machine psi_mem_case_load(
         mem: @PsiMemArena, slot: u64, base_off: u64, expected_tag: u64, out_payload: @mutable u64
     ) -> u8
     requires base_off <= 16376 terminates? {
-        let mutable got_tag: u64 = 0;
+        mutable got_tag: u64 = 0;
         let rc1: u8 = psi_mem_load_u64(mem, slot, base_off, @mutable got_tag);
         transition {
             rc1 != CHK_MEM_OK -> rc1,
@@ -1311,7 +1311,7 @@ public machine psi_mem_read_bytes(
         mem: @PsiMemArena, slot: u64, off: u64, len: u64, dst: @mutable [u8], i: u64, out_read: @mutable u64
     ) -> u8
     requires len <= dst.length, len <= 16384, off <= 16384, i < len terminates? {
-        let mutable bv: u64 = 0;
+        mutable bv: u64 = 0;
         let rc: u8 = psi_mem_load_u8(mem, slot, off + i, @mutable bv);
         transition rc == CHK_MEM_OK {
             true -> {

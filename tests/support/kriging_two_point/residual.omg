@@ -14,7 +14,7 @@ data Decimal {
 // Compare the decimal token directly with 1e-9. At order -9 only the
 // mantissa 1 followed entirely by zeros is on the inclusive boundary.
 public machine read(separator: i32) -> i32 reaches |process|::StandardInput blocks? terminates? {
-    let mutable value: Decimal;
+    mutable value: Decimal;
     transition |stream|::horizontal(separator) {
         true -> blocks? sign(@mutable value, blocks? |stream|::skip_space(separator)),
         false -> -3

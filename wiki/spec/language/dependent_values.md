@@ -120,13 +120,13 @@ field. With [explicit omission](data_and_literals.md#explicit-field-omission):
 
 - An immediately consumed or immutable literal must supply every field whose
   zero value breaks its obligations and prove the complete coupling.
-- A `let mutable` local or mutable place initialized with `..` zero-initializes
+- A `mutable` local or mutable place initialized with `..` zero-initializes
   fields that have a zero representation (opening an invariant window where zero
   violates `requires`) and leaves non-zeroable omitted fields as uninitialized
   ownership holes until later writes close them before observation.
 
 Zero-initializable storage never allows omitting fields without `..`.
-Establishment is monotone as observed: `let mutable` omission or mutation may
+Establishment is monotone as observed: `mutable` omission or mutation may
 temporarily open an invariant window, but no consumer ever sees a value outside
 its required domain.
 
@@ -258,7 +258,7 @@ decomposition rule.
 An invariant window is compiler-tracked proof debt—not a `relax` keyword,
 runtime poison flag, or mutable validity bit.
 [Exclusive storage recasts](../layouts/recasts.md#deferred-establishment-on-exclusive-storage-casts),
-uninitialized locals, and `let mutable` bindings with
+uninitialized locals, and `mutable` bindings with
 [`..` omission](data_and_literals.md#explicit-field-omission) may open initial
 establishment debt before a valid value exists. Geometry, authority, and custody
 must hold immediately; casting storage to a target type does not make its bytes

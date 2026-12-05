@@ -14,7 +14,7 @@ machine lookup(context: @Context, index: u32) -> u32 {
 }
 
 machine main() -> u8 {
-    let mutable context: Context;
+    mutable context: Context;
     context.size = 5;
     context.entries[4] = 17;
     context.entries[0] = 25;

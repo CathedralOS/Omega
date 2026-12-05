@@ -6,7 +6,7 @@ boundary trait Countdown {
 
 X86Countdown satisfies Countdown {
     machine run(seed: u32) -> u32 requires seed == 2 ensures result == 0 {
-        let mutable output: u32 = 99;
+        mutable output: u32 = 99;
         asm clobbers rax, rflags {
             mov eax, seed;
             jmp loop;
@@ -25,7 +25,7 @@ X86Countdown satisfies Countdown {
 
 ArmCountdown satisfies Countdown {
     machine run(seed: u32) -> u32 requires seed == 2 ensures result == 0 {
-        let mutable output: u32 = 99;
+        mutable output: u32 = 99;
         asm clobbers x0, x1, nzcv {
             mov w0, seed;
             b loop;

@@ -838,7 +838,7 @@ fn a_mutable_reference_that_keeps_its_domain_checks_each_store() {
             $view = {value}u32 as +Small;
         }}
         machine entry() {{
-            let mutable cell: Cell = Cell {{ value: 0u32 as +Small }};
+            mutable cell: Cell = Cell {{ value: 0u32 as +Small }};
             write(@mutable cell);
         }}"
         )
@@ -883,7 +883,7 @@ fn mutable_scalar_domain_removal_keeps_its_reference_type() {
 machine clear(value: @mutable i64) {{ $value = 0; }}
 machine borrow_remove(value: @mutable i64 in Classified) {{ clear(value as -Classified); }}
 machine entry() {{
-    let mutable handle: i64 in Classified = issue(7);
+    mutable handle: i64 in Classified = issue(7);
     borrow_remove(@mutable handle);
 }}
 "#

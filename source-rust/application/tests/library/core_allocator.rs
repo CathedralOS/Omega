@@ -178,7 +178,7 @@ machine hold_slot<'p>(pool: @'p mutable PoolCounter) {
 }
 
 machine main() crashes? Trap {
-    let mutable pool: PoolCounter = PoolCounter { released: 0u64 };
+    mutable pool: PoolCounter = PoolCounter { released: 0u64 };
     hold_slot(@mutable pool);
     transition pool.released == 64u64 {
         true -> done(),

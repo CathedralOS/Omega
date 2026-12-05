@@ -227,10 +227,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,916,613 bytes with SHA-256
-`a4e7f12ad286131edc00ea61955d5378726bc23aea9e57eb7661adc3db07defe`.
+The manifest materializes 1,914,013 bytes with SHA-256
+`6947d5aa102c40717f2494159fbe83beece2b535f29ccb8a622fdb77b429af10`.
 The manifest itself is 12,486 bytes, SHA-256
-`d08d3e8a5c366f72c05eb833bccd21e203713958955dfb38f0c0590035d271e0`;
+`231d7f9d38b7c9747afcedde7cb0fba584e964cfee47021fc70bd157e87791c7`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1417,7 +1417,7 @@ subject and exact `by` span. An explicit `-> View::Path` adds the view's
 members and arrow span. Tuple and non-path subjects, argumented views, rank ranges,
 generic satisfies arguments, aliases, other external binding cases, and empty or
 installation-bound reach rows remain incomplete. The parameter list
-retains optional `const`, leading `mutable`, and shared/mutable/write-only
+retains optional `const` and shared/mutable/write-only
 binding-reference forms. Omega writes these as `@T`, `@mutable T` and
 `@write T`. Borrow expressions use the same `@` marker. Binary `&`
 computes bitwise AND.
@@ -1524,8 +1524,8 @@ target arguments,
 terminal/value/self targets, continuations, and `match` remain implementation-
 incomplete. Richer expressions and statements likewise stop the root as
 incomplete, and no body is skipped as opaque text.
-Local-data statements retain canonical `let [mutable] name: Type [= expression];`
-syntax in a dedicated row. `mutable` is contextual, so `let mutable: T;` still binds an
+Local-data statements retain `let name: Type` and `mutable name: Type` in a
+dedicated row, along with any initializer. `mutable` is contextual, so `let mutable: T;` still binds an
 immutable local named `mutable`. Locals share the borrow-capable type engine and the
 same bounded expression reducer as assignments, including repeatable postfix
 indexing with path or decimal indexes and the same canonical range shapes;

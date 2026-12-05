@@ -78,7 +78,7 @@ fn a_successor_can_describe_a_supplied_boundary_with_a_calling_policy() {
                 r#"use {omega}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Package { name: "device" };
-    let mutable standard: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    mutable standard: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     |dependency|::with_alias(@mutable standard, "std");
     _ = |dependency|::add(plan, standard);
 }"#,
@@ -249,7 +249,7 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 machine build(plan: @mutable BuildPlan) crashes? Trap {
     plan.product = BuildProduct::Package { name: "first" };
-    let mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
+    mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
     |dependency|::with_alias(@mutable description, "api");
     let registration: DependencyRegistration = Build::dependency(plan, description);
     let info: |reflect|::FieldInfo = |reflect|::field(api::Table::invoke);
@@ -320,7 +320,7 @@ use {api}/main.omg as outcomes;
 use {api}/types.omg as model;
 machine build(plan: @mutable BuildPlan) crashes? Trap {
     plan.product = BuildProduct::Package { name: "client" };
-    let mutable dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
+    mutable dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
     |dependency|::with_alias(@mutable dependency, "api");
     let registration: DependencyRegistration = Build::dependency(plan, dependency);
     let ready: |reflect|::CaseInfo = |reflect|::case_of(|outcomes|::Outcome::<u64>::Ready);
@@ -380,7 +380,7 @@ use {omega}/language/core/reflect/reflect.omg as reflect;
 use {api}/main.omg as outcomes;
 machine build(plan: @mutable BuildPlan) crashes? Trap {
     plan.product = BuildProduct::Package { name: "client" };
-    let mutable dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
+    mutable dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "library" });
     |dependency|::with_alias(@mutable dependency, "api");
     let registration: DependencyRegistration = Build::dependency(plan, dependency);
     let witness: u64 = 7u64;
@@ -759,7 +759,7 @@ use {bundled_system}/uefi_x86_64_entry.omg as firmware;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "firmware" };
     builder.subsystem = Subsystem::EfiApplication;
-    let mutable bundled: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    mutable bundled: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     |dependency|::with_alias(@mutable bundled, "bundled_system");
     _ = |dependency|::add(builder, bundled);
     let same_named: DependencyDescription = |dependency|::from_source(Source::Path { location: "../fake_system" });

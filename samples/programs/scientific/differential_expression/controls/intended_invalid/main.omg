@@ -3,7 +3,7 @@
 // be mistaken for missing package acceptance or entry-slot admission.
 data Control { counts: [i32; 2]; observed: i32; }
 machine main() {
-    let mutable control: Control;
+    mutable control: Control;
     control.counts[0] = 26;
     control.counts[1] = 52;
     control.observed = control.counts[2];

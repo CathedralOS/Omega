@@ -89,7 +89,7 @@ Cast off domains on a mutable borrow to call a plain helper:
 ```omega
 machine reset(n: @mutable i32) ensures $n == 1 { $n = 1; }
 
-let mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
+mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
 reset(@mutable trip as -Km -Positive);
 // trip is i32 in Km & Positive again.
 ```
@@ -167,7 +167,7 @@ public domain Cell::Controlled access CellAccess;
 
 CellAccess satisfies AccessPolicy {
     machine plan(subject: |reflect|::TypeSchema) -> AccessPlan {
-        let mutable plan: AccessPlan = |access|::new_plan(
+        mutable plan: AccessPlan = |access|::new_plan(
             @subject,
             Issuance::Only { routes: [|reflect|::callable(create)] }
         );
@@ -183,7 +183,7 @@ public machine write(c: @write Cell in Controlled, v: u32) { c.value = v; }
 ```
 
 ```omega
-let mutable cell: Cell in Controlled = create(0);
+mutable cell: Cell in Controlled = create(0);
 write(@write cell, 7);
 let seen: u32 = read(@cell);
 

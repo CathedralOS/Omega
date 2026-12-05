@@ -1,7 +1,7 @@
 // Expected rejection: mutating borrowed storage while a shared borrow is still live across a suspends? call conflicts.
 machine park_noop() suspends? {}
 machine main() crashes? Trap suspends? {
-    let mutable value: u32 = 41;
+    mutable value: u32 = 41;
     let view: @u32 = @value;
     suspends? park_noop();
     value = 99;

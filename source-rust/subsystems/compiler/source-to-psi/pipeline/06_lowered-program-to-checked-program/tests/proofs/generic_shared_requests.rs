@@ -72,7 +72,7 @@ machine first<'frame>(frame: @'frame mutable Pair) -> bool {
     observe::<Pair, Write<'frame>>(frame)
 }
 machine main() crashes? Trap {
-    let mutable p: Pair = Pair { first: 1u8, last: 2u8 };
+    mutable p: Pair = Pair { first: 1u8, last: 2u8 };
     let ok: bool = first(@mutable p);
     transition ok { true -> done(), false -> bad() }
     machine done() { }

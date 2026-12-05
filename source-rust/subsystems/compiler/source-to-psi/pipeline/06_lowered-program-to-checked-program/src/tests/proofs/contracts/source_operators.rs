@@ -98,7 +98,7 @@ requires count > 0u64, count <= 4u64
     prefix[0u64]
 }
 machine entry() -> bool {
-    let mutable packet: Packet = Packet { bytes: [11u8, 22u8, 33u8, 44u8] };
+    mutable packet: Packet = Packet { bytes: [11u8, 22u8, 33u8, 44u8] };
     first(@mutable packet, 2u64) == 11u8
 }
 "#;
@@ -115,7 +115,7 @@ machine store(bytes: @mutable [u8], peer: @[u8]) requires bytes.length > 0u64 {
     bytes[0u64] = 7u8;
 }
 machine entry() -> bool {
-    let mutable bytes: [u8; 2] = [19u8, 23u8];
+    mutable bytes: [u8; 2] = [19u8, 23u8];
     let peer: [u8; 1] = [42u8];
     store(@mutable bytes[..], @peer[..]);
     bytes[0u64] == 7u8 && bytes[1u64] == 23u8
@@ -320,7 +320,7 @@ fn declared_value_comparisons_under_disjunctive_guards_keep_their_selected_meani
 #[test]
 fn mutable_boolean_locals_do_not_reuse_their_initial_static_truth() {
     assert_enum_operator_value(
-        "machine entry() -> bool { let mutable flag: bool = u32 == u32; flag = false; flag || u32 == u64 }",
+        "machine entry() -> bool { mutable flag: bool = u32 == u32; flag = false; flag || u32 == u64 }",
         false,
     );
     assert_enum_operator_value(
@@ -349,7 +349,7 @@ requires info.position < 4u64
     }
 }
 machine entry() -> bool {
-    let mutable capture: Capture;
+    mutable capture: Capture;
     let info: Info = Info { position: 1u64 };
     describe::<bool>(@mutable capture, @info);
     capture.schema.fields[1u64].value == 7u32
@@ -523,7 +523,7 @@ fn declared_index_lends_the_collection_and_returns_the_selected_value() {
         true,
     );
     let refused = read(
-        "let mutable buffer: [Cell; 4]; let replacement: Cell = Cell { value: 7u32 }; \
+        "mutable buffer: [Cell; 4]; let replacement: Cell = Cell { value: 7u32 }; \
          buffer[0u64] = replacement; true",
     )
     .expect_err("a value returned by the index operator is not an assignable place");
@@ -557,7 +557,7 @@ machine [] slot<'buffer>(buffer: @'buffer mutable Buffer, index: u64) -> @'buffe
     @mutable buffer.value
 }
 machine entry() -> bool {
-    let mutable buffer: Buffer = Buffer { value: 4u64 };
+    mutable buffer: Buffer = Buffer { value: 4u64 };
     let element: @mutable u64 = buffer[0u64];
     $element = 8u64;
     buffer.value == 8u64
@@ -594,8 +594,8 @@ machine next(calls: @mutable u64) -> u64 {
     $calls
 }
 machine entry() -> bool {
-    let mutable buffer: Buffer = Buffer { value: 99u64 };
-    let mutable calls: u64 = 0u64;
+    mutable buffer: Buffer = Buffer { value: 99u64 };
+    mutable calls: u64 = 0u64;
     let result: u64 = buffer[next(@mutable calls)];
     result == 1u64 && calls == 1u64 && buffer.value == 1u64
 }
@@ -616,7 +616,7 @@ machine supplied(items: @mutable [u32; 4], index: u64)
 {requirement} reaches none
 {{ items[index] = 7u32; }}
 machine entry() -> bool {{
-    let mutable items: [u32; 4];
+    mutable items: [u32; 4];
     supplied(@mutable items, 1u64);
     items[1u64] == 7u32
 }}
@@ -1335,7 +1335,7 @@ fn nominal_cleanup_contract_diagnostics_keep_the_operator() {
     let source = r#"
         use {omega}/language/core/numeric_policy/numeric_policy.omg;
         data Room dropped by drop_room { count: u32 in |numeric_policy|::Wrapping; }
-        machine drop_room(mutable room: Room) requires room.count == 10u32 {
+        machine drop_room(room: Room) requires room.count == 10u32 {
             let Room { count } = move room;
         }
         machine entry() -> bool {

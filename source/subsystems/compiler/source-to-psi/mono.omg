@@ -2010,7 +2010,7 @@ public machine resolve_type_mono(
     }
 
     machine run_slow(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, start: u64, len: u64, subst: @TypeSubst, depth: u64) -> ResolvedType terminates? {
-        let mutable stk: TypeWorkStack;
+        mutable stk: TypeWorkStack;
         stk.sp = 0;
         stk.alias_depth = 0;
         stk.mode = 0;
@@ -2168,7 +2168,7 @@ machine trait_matches_or_inherits(
     exp_subst: @TypeSubst,
     depth: u64
 ) -> bool terminates? {
-    let mutable anc: |arena|::TraitAncestorList;
+    mutable anc: |arena|::TraitAncestorList;
     |arena|::collect_trait_ancestors(prog, start_trait, start_as, start_al, @mutable anc);
     walk(src, prog, mono, want_trait, exp_s, exp_l, exp_subst, depth, @anc, 0)
 
@@ -3015,7 +3015,7 @@ public machine infer_call_generic_args(
     out_subst.arg_kinds = [0, 0, 0, 0];
     out_subst.arg_types = [0, 0, 0, 0];
     out_subst.arg_consts = [0, 0, 0, 0];
-    let mutable ust: UnifyState = UnifyState { bound_mask: 0, ok: true };
+    mutable ust: UnifyState = UnifyState { bound_mask: 0, ok: true };
     transition callee_did > 0 && callee_did <= prog.decl_count && callee_did < 512 && want_cnt > 0 && want_cnt <= 4 {
         true -> start_inf(src, prog, mono, callee_did, arg_tys, argc, expected_ret_ty, want_cnt, pos, out_subst, @mutable ust),
         _ -> fail_mono(mono, |arena|::CHK_GENERIC_INFER_FAIL, pos)
@@ -3087,7 +3087,7 @@ public machine instantiate_default_op(
             _ -> {}
         };
         let sd: |arena|::Decl = prog.decls[sat_did];
-        let mutable sub: TypeSubst = empty_subst();
+        mutable sub: TypeSubst = empty_subst();
         let empty_s: TypeSubst = empty_subst();
         let want_t: u64 = count_non_lt_gparams(prog, tdid);
         let a_s: u64 = sd.alias_type_start;

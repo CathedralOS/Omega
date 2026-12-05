@@ -28,7 +28,7 @@ machine selected(enabled: bool, count: @mutable u64) -> bool {
 }
 
 machine main() crashes? Trap {
-    let mutable count: u64 = 0;
+    mutable count: u64 = 0;
     let skipped: bool = selected(false, @mutable count);
     let completed: bool = selected(true, @mutable count);
     transition skipped == false && completed && count == 2 {

@@ -48,7 +48,7 @@ public data RegisterStorage = |layout|::LayoutStorage<Registers, RegisterLayout>
 public RegisterLayout satisfies |layout|::FixedLayout<Registers> {{
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {{
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {{ key: schema.fields[0].key, representation: |layout|::FieldPlan::At {{ offset: 0 }} }};
         entries[1] = |layout|::FieldEntry {{ key: schema.fields[1].key, representation: |layout|::FieldPlan::At {{ offset: 4 }} }};
         |layout|::LayoutPlan {{ entries: entries, entry_count: 2, size_fixed: 8, size_is_dynamic: false, align: 4 }}
@@ -58,7 +58,7 @@ public RegisterLayout satisfies |layout|::FixedLayout<Registers> {{
 public RegisterAccess satisfies |layout|::AccessPolicy {{
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {{
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only {{ routes: [|reflect|::callable(run_registers)] }});
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only {{ routes: [|reflect|::callable(run_registers)] }});
         |access|::allow_writers(@mutable plan, |reflect|::field(Registers::status), []);
         |access|::allow_readers(@mutable plan, |reflect|::field(Registers::transmit), []);
         plan
@@ -399,7 +399,7 @@ fn embedded_entry_lends_protected_record_and_rejects_missing_or_forged_backing()
     let forged_source = compile_embedded_package(
         "forged_placed_record",
         &placed_entry_source(
-            "let mutable fake: RegisterStorage;\n    fake.status = 41u32;\n    fake.transmit = 3u8;\n    let mutable forged: RegisterStorage in Registers::Placed = fake as +Placed;\n    run_registers(@mutable forged)",
+            "mutable fake: RegisterStorage;\n    fake.status = 41u32;\n    fake.transmit = 3u8;\n    mutable forged: RegisterStorage in Registers::Placed = fake as +Placed;\n    run_registers(@mutable forged)",
         ),
     )
     .expect_err("forging Registers::Placed from local storage must be rejected");

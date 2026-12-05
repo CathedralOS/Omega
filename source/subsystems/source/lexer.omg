@@ -181,7 +181,7 @@ public data SmallTokenStream {
 //   3. Read ts.tokens[1 ..= ts.count]; never trust tokens when ok == false.
 //   4. Reuse the same TokenStream for the next file/body via lex_slice (auto-resets).
 public machine lifecycle_example() -> bool terminates? {
-    let mutable ts: TokenStream;
+    mutable ts: TokenStream;
     let src: [u8; 10] = "let x = 1;";
     let ok: bool = lex_slice(@src[..], @mutable ts);
     // Misuse note: reading ts.tokens[1] without checking `ok` would observe
@@ -1337,14 +1337,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
         let vbs: [u8; 16] = SPLAT_BSLASH;
         let vnl: [u8; 16] = SPLAT_NL;
         let vnul: [u8; 16] = SPLAT_ZERO;
-        let mutable eq_q: [u8; 16];
-        let mutable eq_bs: [u8; 16];
-        let mutable eq_nl: [u8; 16];
-        let mutable eq_nul: [u8; 16];
-        let mutable m1: [u32; 1];
-        let mutable m2: [u32; 1];
-        let mutable m3: [u32; 1];
-        let mutable m4: [u32; 1];
+        mutable eq_q: [u8; 16];
+        mutable eq_bs: [u8; 16];
+        mutable eq_nl: [u8; 16];
+        mutable eq_nul: [u8; 16];
+        mutable m1: [u32; 1];
+        mutable m2: [u32; 1];
+        mutable m3: [u32; 1];
+        mutable m4: [u32; 1];
         asm { vpcmpeqb eq_q, vc, vq }
         asm { vpcmpeqb eq_bs, vc, vbs }
         asm { vpcmpeqb eq_nl, vc, vnl }
@@ -1465,8 +1465,8 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
             s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15]
         ];
         let nl: [u8; 16] = SPLAT_NL;
-        let mutable eq: [u8; 16];
-        let mutable m: [u32; 1];
+        mutable eq: [u8; 16];
+        mutable m: [u32; 1];
         asm { vpcmpeqb eq, vc, nl }
         asm { vpmovmskb m, eq }
         let mask: u32 = m[0];

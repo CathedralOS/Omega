@@ -3,7 +3,7 @@ data Bounds requires self.upper > self.lower {
     upper: u32;
 }
 machine main() crashes? Trap {
-    let mutable limits: Bounds = Bounds { lower: 5, .. };
+    mutable limits: Bounds = Bounds { lower: 5, .. };
     limits.upper = 7u32;
     transition limits.lower == 5u32 && limits.upper == 7u32 { true -> done(), false -> wrong() }
     machine done() {}

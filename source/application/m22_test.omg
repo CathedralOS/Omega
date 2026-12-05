@@ -90,8 +90,8 @@ machine slice_contains(hay: @[u8], hay_len: u64, needle: @[u8]) -> bool terminat
 // --- G1: Target-Neutral UnwindTable, LineMapTable & LineCursor (LF & CRLF) ---
 
 machine test_g1_target_neutral_tables() -> bool terminates? {
-    let mutable ut: |ud|::UnwindTable;
-    let mutable lm: |ud|::LineMapTable;
+    mutable ut: |ud|::UnwindTable;
+    mutable lm: |ud|::LineMapTable;
     // O(1) clean skip when dirty == 0:
     |ud|::reset_unwind_table(@mutable ut);
     |ud|::reset_line_map(@mutable lm);
@@ -136,9 +136,9 @@ machine test_g2_pe64_x64_debug(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable ut: |ud|::UnwindTable;
-    let mutable lm: |ud|::LineMapTable;
-    let mutable img: |pe64|::Pe64Image;
+    mutable ut: |ud|::UnwindTable;
+    mutable lm: |ud|::LineMapTable;
+    mutable img: |pe64|::Pe64Image;
     |ud|::reset_unwind_table(@mutable ut);
     |ud|::reset_line_map(@mutable lm);
     |emit|::reset_output(out);
@@ -185,9 +185,9 @@ machine test_g3_pe64_arm64_debug(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable ut: |ud|::UnwindTable;
-    let mutable lm: |ud|::LineMapTable;
-    let mutable img: |pe64a|::Pe64Arm64Image;
+    mutable ut: |ud|::UnwindTable;
+    mutable lm: |ud|::LineMapTable;
+    mutable img: |pe64a|::Pe64Arm64Image;
     |ud|::reset_unwind_table(@mutable ut);
     |ud|::reset_line_map(@mutable lm);
     |emit|::reset_output(out);
@@ -225,9 +225,9 @@ machine test_g4_elf64_x64_part(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable ut: |ud|::UnwindTable;
-    let mutable lm: |ud|::LineMapTable;
-    let mutable img: |elf64|::Elf64Image;
+    mutable ut: |ud|::UnwindTable;
+    mutable lm: |ud|::LineMapTable;
+    mutable img: |elf64|::Elf64Image;
     |ud|::reset_unwind_table(@mutable ut);
     |ud|::reset_line_map(@mutable lm);
     |emit|::reset_output(out);
@@ -261,9 +261,9 @@ machine test_g4_elf64_arm64_part(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable ut: |ud|::UnwindTable;
-    let mutable lm: |ud|::LineMapTable;
-    let mutable img: |elf64a|::Elf64Arm64Image;
+    mutable ut: |ud|::UnwindTable;
+    mutable lm: |ud|::LineMapTable;
+    mutable img: |elf64a|::Elf64Arm64Image;
     |ud|::reset_unwind_table(@mutable ut);
     |ud|::reset_line_map(@mutable lm);
     |emit|::reset_output(out);
@@ -309,9 +309,9 @@ machine test_g5_macho64_debug(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable ut: |ud|::UnwindTable;
-    let mutable lm: |ud|::LineMapTable;
-    let mutable img: |macho|::MachO64Arm64Image;
+    mutable ut: |ud|::UnwindTable;
+    mutable lm: |ud|::LineMapTable;
+    mutable img: |macho|::MachO64Arm64Image;
     |ud|::reset_unwind_table(@mutable ut);
     |ud|::reset_line_map(@mutable lm);
     |emit|::reset_output(out);
@@ -356,7 +356,7 @@ machine test_g6_diagnostics_renderer(
     let src_crlf: [u8; 18] = "line1\r\n    err_tok";
     let sp_crlf: |diag|::LineSpan = |diag|::resolve_line_col(@src_crlf[..], 11); // 'e' -> line 2, col 5
 
-    let mutable buf: |diag|::DiagBuffer;
+    mutable buf: |diag|::DiagBuffer;
     let ok_fmt: bool = |diag|::format_diagnostic("app.omg", @src_lf[..], 27, 3, 4, @mutable buf);
     let want_hdr: [u8; 22] = "app.omg:2:5: error[E4]";
     let want_msg: [u8; 29] = "integer addition may overflow";
@@ -366,7 +366,7 @@ machine test_g6_diagnostics_renderer(
     let has_car: bool = slice_contains(@buf.bytes[..], buf.len, @want_car[..]);
 
     // Wire test through cli_check_source_diag (negative twin: overflow rejected & formatted):
-    let mutable cli_buf: |diag|::DiagBuffer;
+    mutable cli_buf: |diag|::DiagBuffer;
     let bad_ok: bool = |cli|::cli_check_source_diag("bad.omg", @src_lf[..], ts, prog, ir, cs, @mutable cli_buf);
     let bad_diag_ok: bool = cli_buf.ok && cli_buf.len > 0;
     let want_bad: [u8; 10] = "bad.omg:2:";
@@ -391,7 +391,7 @@ machine test_g6_diagnostics_renderer(
 // --- G7: Parallel Package Wave Scheduler (4-Package Diamond & Cycle Refusal) ---
 
 machine test_g7_package_wave_scheduler() -> bool terminates? {
-    let mutable q: |cli|::PackageJobQueue;
+    mutable q: |cli|::PackageJobQueue;
     |cli|::reset_job_queue(@mutable q);
     // 4-package diamond: 0 (root); 1 & 2 depend on 0; 3 depends on 1 & 2:
     let e0: bool = |cli|::enqueue_pkg_job(@mutable q, 100, 0);
@@ -439,9 +439,9 @@ machine test_g8_e2e_multi_fn_unwind_line(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable ut: |ud|::UnwindTable;
-    let mutable lm: |ud|::LineMapTable;
-    let mutable img: |pe64|::Pe64Image;
+    mutable ut: |ud|::UnwindTable;
+    mutable lm: |ud|::LineMapTable;
+    mutable img: |pe64|::Pe64Image;
     |ud|::reset_unwind_table(@mutable ut);
     |ud|::reset_line_map(@mutable lm);
     |emit|::reset_output(out);

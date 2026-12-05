@@ -6,7 +6,7 @@ data Counter [copy] requires used <= 81u64 {
 }
 
 machine main() crashes? Trap {
-    let mutable c: Counter = Counter { used: 0u64, limit: 80u64 };
+    mutable c: Counter = Counter { used: 0u64, limit: 80u64 };
     let r: @mutable Counter = @mutable c;
     r.used = 81u64;
     let used: u64 = c.used;

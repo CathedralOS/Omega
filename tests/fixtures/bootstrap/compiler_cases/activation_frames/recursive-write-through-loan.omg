@@ -4,4 +4,4 @@ data Cell {value:u8;}
             cell.value
         }
         machine set(cell:@mutable Cell)->u8 {cell.value=42; cell.value}
-        machine main()->u8 {let mutable cell:Cell; cell.value=7; run(@mutable cell,true)}
+        machine main()->u8 {mutable cell:Cell; cell.value=7; run(@mutable cell,true)}

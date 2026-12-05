@@ -1314,8 +1314,8 @@ boundary trait Write {
     reaches none;
 }
 machine entry() {
-    let mutable left: i64 = 17;
-    let mutable right: i64 = 23;
+    mutable left: i64 = 17;
+    mutable right: i64 = 23;
     Write::write(@mutable left, @mutable right);
 }
 "#;
@@ -1333,8 +1333,8 @@ boundary trait Write {
     reaches none;
 }
 machine entry() {
-    let mutable left: i64 = 17;
-    let mutable right: i64 = 23;
+    mutable left: i64 = 17;
+    mutable right: i64 = 23;
     Write::write(@mutable left, @mutable right);
 }
 "#;

@@ -4,7 +4,7 @@ use {omega}/language/core/access/access.omg;
 
 ReadOnly satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::allow_writers(@mutable plan, |layout|::AccessRegion::Subject { schema: schema }, []);
         plan
     }
@@ -24,9 +24,9 @@ machine relay<'slot, T, const Op: Observer<T>>(input: Inputs<'slot, T>) reaches 
 }
 public machine main() reaches none {
     let key: u32 = 5u32;
-    let mutable cell: Cell;
+    mutable cell: Cell;
     cell.count.store(0u32, Publish);
-    let mutable other: Cell;
+    mutable other: Cell;
     other.count.store(0u32, Publish);
     let shield: Shield = Shield { state: move other };
     let protected: Shield in Locked = move shield as +Locked;

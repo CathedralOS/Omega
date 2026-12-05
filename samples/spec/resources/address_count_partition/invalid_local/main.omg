@@ -38,7 +38,7 @@ ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
         Owned::content(@result.right), Owned::content(@result.left))
 )
 {
-    let mutable unrelated: u64 = 1;
+    mutable unrelated: u64 = 1;
     unrelated = 2;
     let requested: u64 = length;
     let left: Region in Owned = Region { base: whole.base, length: requested } as +Owned;

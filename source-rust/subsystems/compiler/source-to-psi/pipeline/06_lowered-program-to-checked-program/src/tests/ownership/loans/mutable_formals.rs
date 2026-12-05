@@ -1,18 +1,13 @@
-// A `mutable` formal that holds its own value: the callee's own storage,
-// initialised from the argument, which the body assigns and stores into as
-// it does a `mutable` local.
+// Low-level receiver tests also judge independently produced or previously
+// saved bodies. Some hand-built bodies here overwrite an incoming slot. A
+// source program expresses the same calculation by updating a separate local.
 //
-//     machine step(mutable x: u32) -> u32 requires x <= 10 { x = x + 1; x + 1 }
-//     machine set(mutable p: Pair) requires p.a <= 10 { p.a = 5; }
+//     machine step(input: u32) -> u32 requires input <= 10 {
+//         mutable x: u32 = input; x = x + 1; x + 1
+//     }
 //
-// A scalar is rebound to the assigned value, so the entry value keeps its
-// identity and an entry `requires` stays a fact about that value only. A
-// record is stored into by field in the formal's own parameter place, and
-// the store replaces what that field held at entry. Either way a fact from
-// `requires` must not prove anything about the formal after a write to it,
-// and the caller's argument is untouched. The reader decides which formals
-// may be written (`prepared-typed-trees-to-lowered-program/src/read/machine.rs`); these bodies
-// are what it produces for them.
+// An entry fact describes the original scalar or field. After a write,
+// later reads and proofs must use the value that the slot now holds.
 
 use crate::tests::references::{
     Lending, accepted, field, invoke, lend, lower_lending, named, pair, pair_of, store, unit,
@@ -58,7 +53,7 @@ pub(in crate::tests) fn unsafe_operations(verdict: RouteVerdict) -> usize {
 
 #[test]
 fn an_assigned_scalar_formal_is_judged_by_the_value_it_was_assigned() {
-    // `step(mutable x: u32) requires x <= 10 { x = x + 1; x + (MAX - 11) }`:
+    // For an incoming slot bounded by 10, the body computes `x = x + 1`:
     // the second add reads the assigned value, which is at most 11.
     let step = |addend: Expression| Machine {
         requires: vec![at_most(1, 10)],
@@ -89,7 +84,7 @@ fn an_assigned_scalar_formal_is_judged_by_the_value_it_was_assigned() {
 
 #[test]
 fn an_entry_fact_does_not_follow_a_scalar_formal_through_an_assignment() {
-    // `f(mutable x: u32, y: u32) requires x <= 10 { x = y; x + (MAX - 10) }`:
+    // After the slot initially bounded by 10 receives `y`,
     // `x <= 10` was true of the argument, and `x` now holds `y`. Without
     // the assignment the same add is safe.
     let body = |assigned: bool| {
@@ -119,7 +114,7 @@ fn an_entry_fact_does_not_follow_a_scalar_formal_through_an_assignment() {
 
 #[test]
 fn an_assigned_local_fixed_by_a_closed_term_meets_a_callee_bound() {
-    // `main() { let mutable total = 20; total = total + 11;
+    // `main() { mutable total = 20; total = total + 11;
     //            let product = scaled(total); check(product) }`
     // with `scaled(value: u32) requires value <= 1000 { value * 3 }` and
     // `check(value: u32) requires value <= <limit>`. The caller knows the
@@ -209,7 +204,8 @@ fn field_at_most_ten(field: u64) -> Proposition {
     )
 }
 
-/// `f(mutable p: Pair) requires p.<bounded> <= 10 { [p.a = <stored>;] p.<read> + (MAX - 10); }`
+/// The incoming pair has one field bounded by 10. Optionally store to `p.a`,
+/// then read the selected field and add MAX − 10.
 fn stored_then_read(bounded: u64, stored: Option<u128>, read: usize) -> Lending {
     let mut statements = Vec::new();
     if let Some(stored) = stored {
@@ -246,7 +242,7 @@ fn a_store_into_a_record_formal_replaces_what_its_field_held_at_entry() {
 #[test]
 fn a_store_into_a_record_formal_leaves_the_callers_argument_alone() {
     // `main() { let q = Pair { a: 1, b: 2 }; set(q); q.a + (MAX - 1); }`
-    // with `set(mutable p: Pair) { p.a = MAX; }`: the call passes a copy, so
+    // with a callee that overwrites its own incoming Pair: the call passes a copy, so
     // the caller's field still holds 1.
     let main = Lending {
         locals: vec![pair()],
@@ -271,7 +267,7 @@ fn a_store_into_a_record_formal_leaves_the_callers_argument_alone() {
 
 #[test]
 fn a_formal_lent_exclusively_holds_what_the_callee_left() {
-    // `f(mutable p: Pair) requires p.<bounded> <= 10 { clear(@mutable p.a); p.<read> + (MAX - 10); }`:
+    // The incoming pair has one field bounded by 10. Call `clear` on `p.a`,
     // the formal's storage is the machine's own to lend, the lent field
     // holds whatever `clear` stored, and its sibling is untouched.
     let lending = |bounded: u64, read: usize| Lending {
@@ -408,13 +404,13 @@ machine build_entry(owner: @mutable Item, replacement: Item) {
 
 #[test]
 fn an_uninitialized_linear_local_is_filled_not_replaced() {
-    // `let mutable receipt: Item;` holds no linear value until the first
+    // `mutable receipt: Item;` holds no linear value until the first
     // assignment establishes one, so that assignment discards nothing and the
     // value it stores is passed on by the return.
     let source = r#"
 data Item [linear] { value: u32; }
 machine build_entry() -> Item {
-    let mutable receipt: Item;
+    mutable receipt: Item;
     receipt = Item { value: 7 };
     receipt
 }
@@ -475,15 +471,16 @@ fn a_whole_borrowed_record_replacement_conflicts_with_a_live_child_loan() {
     );
 }
 
-/// A `mutable` parameter that holds a shared view is a working binding
+/// A writable local that holds a shared view is a working binding
 /// (state_contracts.md, "Contract inputs and working values"): the body may
 /// point it at another view of the same lifetime, and the binding still
 /// grants only shared access to whichever bytes it names.
 #[test]
-fn a_mutable_shared_view_parameter_rebinds_without_write_access() {
+fn a_writable_local_rebinds_its_shared_view_without_write_access() {
     let source = r#"
-machine build_entry<'storage>(mutable selected: @'storage [u8], replacement: @'storage [u8]) -> u8
-requires selected.length == 1 && replacement.length == 1 {
+machine build_entry<'storage>(original: @'storage [u8], replacement: @'storage [u8]) -> u8
+requires original.length == 1 && replacement.length == 1 {
+    mutable selected: @'storage [u8] = original;
     selected = replacement;
     selected[0]
 }
@@ -541,7 +538,7 @@ fn an_indexed_reborrow_through_a_held_reference_keeps_that_reference() {
 data Cell [copy] { padding: i64; value: i64; }
 machine replace(cell: @mutable Cell, value: i64) { cell.value = value; }
 machine build_entry(index: u64) -> i64 requires index < 2 {
-    let mutable cells: [Cell; 2] = [Cell { padding: 11, value: 85 }, Cell { padding: 23, value: 29 }];
+    mutable cells: [Cell; 2] = [Cell { padding: 11, value: 85 }, Cell { padding: 23, value: 29 }];
     let parent: @mutable [Cell; 2] = @mutable cells;
     replace(@mutable parent[index], 7);
     replace(@mutable parent[index], 8);
@@ -589,7 +586,7 @@ requires to < events.length && from < events.length
     events[to] = events[from];
 }
 machine build_entry() -> u32 {
-    let mutable events: [Event; 2] = [Event { identifier: 1, stamp: 2 }, Event { identifier: 3, stamp: 4 }];
+    mutable events: [Event; 2] = [Event { identifier: 1, stamp: 2 }, Event { identifier: 3, stamp: 4 }];
     shift(@mutable events[..], 0, 1);
     shift(@mutable events[..], 1, 1);
     events[0].identifier

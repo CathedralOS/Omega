@@ -28,7 +28,7 @@ fn the_initial_build_reads_and_creates_only_with_the_appropriate_directory_grant
 use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? {
-    let mutable data: [u8; 1] = [0u8];
+    mutable data: [u8; 1] = [0u8];
     let read: |files|::IoResult = blocks? |files|::Filesystem::read_all(
         "/grammar/sql.txt" as + |paths|::Path, @mutable data[..], 1u64);
     transition read {
@@ -113,8 +113,8 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
         _ -> failed()
     }
     machine consume(plan: @mutable BuildPlan, file: |files|::File) blocks? crashes? Trap {
-        let mutable first: [u8; 1];
-        let mutable second: [u8; 1];
+        mutable first: [u8; 1];
+        mutable second: [u8; 1];
         let a: |files|::IoResult = blocks? |files|::Filesystem::read(file, @mutable first[..], 1u64);
         let b: |files|::IoResult = blocks? |files|::Filesystem::read(file, @mutable second[..], 1u64);
         let end: |files|::IoResult = blocks? |files|::Filesystem::read(file, @mutable second[..], 1u64);
@@ -294,7 +294,7 @@ use {{system}}/filesystem.omg as files;
 use {{system}}/filesystem_host.omg as paths;
 
 machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {{
-    let mutable byte: [u8; 1] = [0u8];
+    mutable byte: [u8; 1] = [0u8];
     let ro_read: |files|::IoResult = blocks? |files|::Filesystem::read_all(
         "/ro/input" as + |paths|::Path, @mutable byte[..], 1u64);
     transition ro_read {{
@@ -330,7 +330,7 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {{
         }}
     }}
     machine check_product_hidden(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {{
-        let mutable hidden: [u8; 1] = [0u8];
+        mutable hidden: [u8; 1] = [0u8];
         let prod: |files|::IoResult = blocks? |files|::Filesystem::read_all(
             "/prod_ro/input" as + |paths|::Path, @mutable hidden[..], 1u64);
         transition prod {{

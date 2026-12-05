@@ -158,7 +158,7 @@ public machine format_review_audit_details(
     out_buf: @mutable [u8; 1024],
     out_len: @mutable u64
 ) -> u8 terminates? {
-    let mutable p: u64 = 0;
+    mutable p: u64 = 0;
     rev_append(out_buf, @mutable p, "review_state: ");
     match txn.state {
         1 -> rev_append(out_buf, @mutable p, "pending\n"),

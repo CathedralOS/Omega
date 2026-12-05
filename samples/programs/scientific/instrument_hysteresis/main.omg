@@ -121,6 +121,6 @@ machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput terminates? blocks? {
-    let mutable entry_storage: Instrument;
+    mutable entry_storage: Instrument;
     blocks? run(@mutable entry_storage);
 }

@@ -19,7 +19,7 @@ machine receive(line: @mutable [u8; 64], end: bool) -> ReadOutcome {
 machine exercise(application: @Application, end: bool) -> bool {
     transition { _ -> read(application, end) }
     machine read(application: @Application, end: bool) -> bool {
-        let mutable line: [u8; 64];
+        mutable line: [u8; 64];
         let result: ReadOutcome = receive(@mutable line, end);
         transition result {
             ReadOutcome::Complete { count } -> observe(application, @line, count),
@@ -34,7 +34,7 @@ machine exercise(application: @Application, end: bool) -> bool {
     }
 }
 machine main() crashes? Trap {
-    let mutable application: Application;
+    mutable application: Application;
     application.ledger.count = 99u64 as + |numeric_policy|::Wrapping;
     let complete: bool = exercise(@application, false);
     let completed_count: u64 in |numeric_policy|::Wrapping = application.ledger.count;

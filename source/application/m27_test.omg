@@ -93,24 +93,24 @@ machine test_g1_linear_mem_and_extents(mem: @mutable |pmem|::PsiMemArena) -> boo
     let s32: u8 = |pmem|::psi_mem_store_u32(mem, root, 4, 305419896);  // 0x12345678
     let s64: u8 = |pmem|::psi_mem_store_u64(mem, root, 8, 81985529216486895u64); // 0x0123456789ABCDEF
 
-    let mutable v8: u64 = 0;
-    let mutable v16: u64 = 0;
-    let mutable v32: u64 = 0;
-    let mutable v64: u64 = 0;
+    mutable v8: u64 = 0;
+    mutable v16: u64 = 0;
+    mutable v32: u64 = 0;
+    mutable v64: u64 = 0;
     let l8: u8  = |pmem|::psi_mem_load_u8(mem, root, 0, @mutable v8);
     let l16: u8 = |pmem|::psi_mem_load_u16(mem, root, 2, @mutable v16);
     let l32: u8 = |pmem|::psi_mem_load_u32(mem, root, 4, @mutable v32);
     let l64: u8 = |pmem|::psi_mem_load_u64(mem, root, 8, @mutable v64);
 
     // Negative twins: uninit read, misaligned u32 load, OOB u64 store
-    let mutable v_bad: u64 = 0;
+    mutable v_bad: u64 = 0;
     let neg_uninit: u8 = |pmem|::psi_mem_load_u8(mem, root, 20, @mutable v_bad);
     let neg_align: u8  = |pmem|::psi_mem_load_u32(mem, root, 1, @mutable v_bad);
     let neg_oob: u8    = |pmem|::psi_mem_store_u64(mem, root, 60, 1);
 
     // Split root at 32 into left/right siblings, attenuate left monotonically, merge siblings
-    let mutable left: u64 = 0;
-    let mutable right: u64 = 0;
+    mutable left: u64 = 0;
+    mutable right: u64 = 0;
     let sp_rc: u8 = |pmem|::psi_mem_split_at(mem, root, 32, @mutable left, @mutable right);
     // Negative twin: parent extent is now SPLIT -> UAF on parent
     let neg_parent_uaf: u8 = |pmem|::psi_mem_load_u8(mem, root, 0, @mutable v_bad);
@@ -123,11 +123,11 @@ machine test_g1_linear_mem_and_extents(mem: @mutable |pmem|::PsiMemArena) -> boo
 
     // Negative twin: non-sibling merge with a separate allocation -> CHK_MEM_SPLIT_MERGE
     let other: u64 = |pmem|::psi_mem_issue_root(mem, 16, |pmem|::EXT_PERM_RWF);
-    let mutable bad_m: u64 = 0;
+    mutable bad_m: u64 = 0;
     let neg_merge: u8 = |pmem|::psi_mem_merge(mem, left, other, @mutable bad_m);
 
     // Positive sibling merge (left + right)
-    let mutable merged: u64 = 0;
+    mutable merged: u64 = 0;
     let ok_merge: u8 = |pmem|::psi_mem_merge(mem, left, right, @mutable merged);
 
     // Free & double-free check on `other`
@@ -156,17 +156,17 @@ machine test_g2_refs_records_slices_cases(mem: @mutable |pmem|::PsiMemArena) -> 
     let ext: u64 = |pmem|::psi_mem_issue_root(mem, 128, |pmem|::EXT_PERM_RWF);
 
     // Shared borrows on overlapping region succeed
-    let mutable r1: u64 = 0;
-    let mutable r2: u64 = 0;
+    mutable r1: u64 = 0;
+    mutable r2: u64 = 0;
     let b1: u8 = |pmem|::psi_ref_borrow(mem, ext, 0, 16, 1, false, @mutable r1);
     let b2: u8 = |pmem|::psi_ref_borrow(mem, ext, 8, 16, 2, false, @mutable r2);
 
     // Negative twin: mutable borrow overlapping active shared borrow -> CHK_MEM_ALIAS
-    let mutable r_bad: u64 = 0;
+    mutable r_bad: u64 = 0;
     let neg_alias: u8 = |pmem|::psi_ref_borrow(mem, ext, 4, 8, 2, true, @mutable r_bad);
 
     // Positive: disjoint mutable borrow succeeds
-    let mutable r_mut: u64 = 0;
+    mutable r_mut: u64 = 0;
     let b_mut: u8 = |pmem|::psi_ref_borrow(mem, ext, 32, 16, 2, true, @mutable r_mut);
 
     // Dangling-return escape check: r1 (frame 1) can return from frame 2; r2 (frame 2) cannot!
@@ -180,18 +180,18 @@ machine test_g2_refs_records_slices_cases(mem: @mutable |pmem|::PsiMemArena) -> 
 
     // Record field ops, slice u32 ops, tagged case ops
     let rec_s: u8 = |pmem|::psi_mem_record_store_field(mem, ext, 0, 999888777u64);
-    let mutable rec_v: u64 = 0;
+    mutable rec_v: u64 = 0;
     let rec_l: u8 = |pmem|::psi_mem_record_load_field(mem, ext, 0, @mutable rec_v);
 
     let sl_s: u8 = |pmem|::psi_mem_slice_store_u32(mem, ext, 16, 4, 2, 123456);
-    let mutable sl_v: u64 = 0;
-    let mutable sl_v_bad: u64 = 0;
+    mutable sl_v: u64 = 0;
+    mutable sl_v_bad: u64 = 0;
     let sl_l: u8 = |pmem|::psi_mem_slice_load_u32(mem, ext, 16, 4, 2, @mutable sl_v);
     let neg_sl_oob: u8 = |pmem|::psi_mem_slice_load_u32(mem, ext, 16, 4, 4, @mutable sl_v_bad);
 
     let cs_s: u8 = |pmem|::psi_mem_case_store(mem, ext, 48, 3, 555666);
-    let mutable cs_v: u64 = 0;
-    let mutable cs_v_bad: u64 = 0;
+    mutable cs_v: u64 = 0;
+    mutable cs_v_bad: u64 = 0;
     let cs_l: u8 = |pmem|::psi_mem_case_load(mem, ext, 48, 3, @mutable cs_v);
     let neg_cs_tag: u8 = |pmem|::psi_mem_case_load(mem, ext, 48, 2, @mutable cs_v_bad);
 
@@ -210,10 +210,10 @@ machine test_g3_component_loans(mem: @mutable |pmem|::PsiMemArena) -> bool termi
     let ext: u64 = |pmem|::psi_mem_issue_root(mem, 64, |pmem|::EXT_PERM_RWF);
 
     // Byte loan with in-place home mutation
-    let mutable bl: u64 = 0;
+    mutable bl: u64 = 0;
     let b_ok: u8 = |pmem|::psi_loan_begin_bytes(mem, ext, 4, 4, @mutable bl);
     let bw_ok: u8 = |pmem|::psi_loan_write_byte(mem, bl, 2, 202);
-    let mutable home_b: u64 = 0;
+    mutable home_b: u64 = 0;
     let hr_ok: u8 = |pmem|::psi_mem_load_u8(mem, ext, 6, @mutable home_b);
 
     // End byte loan -> subsequent write must fail with CHK_MEM_LOAN_ENDED
@@ -221,10 +221,10 @@ machine test_g3_component_loans(mem: @mutable |pmem|::PsiMemArena) -> bool termi
     let neg_ended_b: u8 = |pmem|::psi_loan_write_byte(mem, bl, 0, 1);
 
     // Bounded atomic scalar loan [10, 100]
-    let mutable sl: u64 = 0;
+    mutable sl: u64 = 0;
     let s_ok: u8 = |pmem|::psi_loan_begin_scalar(mem, ext, 16, 10, 100, @mutable sl);
     let su_ok: u8 = |pmem|::psi_loan_atomic_update_scalar(mem, sl, 75);
-    let mutable home_s: u64 = 0;
+    mutable home_s: u64 = 0;
     let hs_ok: u8 = |pmem|::psi_mem_load_u64(mem, ext, 16, @mutable home_s);
 
     // Negative twins: out-of-range scalar updates (9 and 101) -> CHK_MEM_LOAN_RANGE
@@ -269,7 +269,7 @@ machine test_g4_storage_access_auth(mem: @mutable |pmem|::PsiMemArena) -> bool t
     // Negative twins: write on read-only extent, region OOB, mutating while shared-borrowed
     let neg_ro: u8  = |pmem|::psi_authorize_field_access(mem, ro_ext, 0, 8, |pmem|::ACC_WRITE, |pmem|::ORD_NONE);
     let neg_oob: u8 = |pmem|::psi_authorize_field_access(mem, rw_ext, 60, 8, |pmem|::ACC_READ, |pmem|::ORD_NONE);
-    let mutable r_sh: u64 = 0;
+    mutable r_sh: u64 = 0;
     let _b: u8 = |pmem|::psi_ref_borrow(mem, rw_ext, 16, 8, 1, false, @mutable r_sh);
     let neg_mut_alias: u8 = |pmem|::psi_authorize_field_access(mem, rw_ext, 16, 8, |pmem|::ACC_ATOMIC_ADD, |pmem|::ORD_RELAXED);
 
@@ -291,8 +291,8 @@ machine test_g5_park_and_resume(mem: @mutable |pmem|::PsiMemArena) -> bool termi
     let occ_bad_ns: |pmem|::ParkOccurrence = |pmem|::ParkOccurrence { namespace: 78, visit: 3 };
     let occ_bad_v: |pmem|::ParkOccurrence  = |pmem|::ParkOccurrence { namespace: 77, visit: 4 };
 
-    let mutable blk: u64 = 0;
-    let mutable pc: u64 = 0;
+    mutable blk: u64 = 0;
+    mutable pc: u64 = 0;
 
     // Negative twin: resume before park -> CHK_MEM_PARK_STATE
     let neg_unparked: u8 = |pmem|::psi_exec_resume_parked(mem, occ1, 10, @mutable blk, @mutable pc);
@@ -308,8 +308,8 @@ machine test_g5_park_and_resume(mem: @mutable |pmem|::PsiMemArena) -> bool termi
     // Positive resume with exact ParkOccurrence
     let r_ok: u8 = |pmem|::psi_exec_resume_parked(mem, occ1, 4242, @mutable blk, @mutable pc);
     // Negative twin: second resume after already resumed -> CHK_MEM_PARK_STATE
-    let mutable blk_bad: u64 = 0;
-    let mutable pc_bad: u64 = 0;
+    mutable blk_bad: u64 = 0;
+    mutable pc_bad: u64 = 0;
     let neg_dres: u8 = |pmem|::psi_exec_resume_parked(mem, occ1, 4242, @mutable blk_bad, @mutable pc_bad);
 
     neg_unparked == |pmem|::CHK_MEM_PARK_STATE
@@ -330,15 +330,15 @@ machine test_g6_host_services(mem: @mutable |pmem|::PsiMemArena, host: @mutable 
     // Console stdin/stdout + ceiling
     let inp: [u8; 5] = "hello";
     let _si: u8 = |phost|::host_console_seed_stdin(host, @inp[..]);
-    let mutable rbuf: [u8; 8];
-    let mutable rlen: u64 = 0;
+    mutable rbuf: [u8; 8];
+    mutable rlen: u64 = 0;
     let rd_ok: u8 = |phost|::host_console_read_stdin(host, @mutable rbuf[..], 8, @mutable rlen);
     let wr_ok: u8 = |phost|::host_console_write_stdout(host, @inp[..]);
     let neg_out_lim: u8 = |phost|::host_console_write_stdout(host, @inp[..]); // 5+5 > 8 -> CHK_HOST_LIMIT
 
     // Monotonic clock & wait budget
-    let mutable t0: u64 = 0;
-    let mutable t1: u64 = 0;
+    mutable t0: u64 = 0;
+    mutable t1: u64 = 0;
     let c0: u8 = |phost|::host_clock_now(host, @mutable t0);
     let w1: u8 = |phost|::host_clock_wait(host, 300);
     let c1: u8 = |phost|::host_clock_now(host, @mutable t1);
@@ -356,37 +356,37 @@ machine test_g6_host_services(mem: @mutable |pmem|::PsiMemArena, host: @mutable 
     let _sd: u8 = |phost|::host_vfs_seed_file(host, @f_in[..], @inp[..]);
 
     let vfs_wr_ok: u8 = |phost|::host_vfs_write(host, @f_out[..], @inp[..]);
-    let mutable vbuf: [u8; 16];
-    let mutable vlen: u64 = 0;
-    let mutable vlen_bad: u64 = 0;
+    mutable vbuf: [u8; 16];
+    mutable vlen: u64 = 0;
+    mutable vlen_bad: u64 = 0;
     let vfs_rd_ok: u8 = |phost|::host_vfs_read(host, @f_in[..], @mutable vbuf[..], @mutable vlen);
     let neg_ro_wr: u8 = |phost|::host_vfs_write(host, @f_in[..], @inp[..]);
     let neg_esc: u8   = |phost|::host_vfs_write(host, @f_esc[..], @inp[..]);
     let neg_unm: u8   = |phost|::host_vfs_read(host, @f_unm[..], @mutable vbuf[..], @mutable vlen_bad);
 
     // Dynamic extent alloc/free
-    let mutable dslot: u64 = 0;
+    mutable dslot: u64 = 0;
     let al_ok: u8 = |phost|::host_alloc_extent(host, mem, 32, |pmem|::EXT_PERM_RWF, @mutable dslot);
     let fr_ok: u8 = |phost|::host_free_extent(host, mem, dslot);
 
     // IEEE-754 f32/f64 5-case Classify + FMA: 2.0 * 3.0 + 1.5 = 7.5
     // f32 bits: 2.0=0x40000000(1073741824), 3.0=0x40400000(1077936128), 1.5=0x3FC00000(1069547520), 7.5=0x40F00000(1089470464)
-    let mutable c_z: u8 = 0; let mutable c_sub: u8 = 0; let mutable c_n: u8 = 0; let mutable c_inf: u8 = 0; let mutable c_nan: u8 = 0;
+    mutable c_z: u8 = 0; mutable c_sub: u8 = 0; mutable c_n: u8 = 0; mutable c_inf: u8 = 0; mutable c_nan: u8 = 0;
     let _k1: u8 = |phost|::host_f32_classify(host, 0, @mutable c_z);
     let _k2: u8 = |phost|::host_f32_classify(host, 1, @mutable c_sub);
     let _k3: u8 = |phost|::host_f32_classify(host, 1073741824, @mutable c_n);
     let _k4: u8 = |phost|::host_f32_classify(host, 2139095040, @mutable c_inf);
     let _k5: u8 = |phost|::host_f32_classify(host, 2143289344, @mutable c_nan);
-    let mutable f32_res: u32 = 0;
+    mutable f32_res: u32 = 0;
     let fma32_ok: u8 = |phost|::host_f32_fma(host, 1073741824, 1077936128, 1069547520, @mutable f32_res);
     // f64 bits: 2.0=0x4000_0000_0000_0000, 3.0=0x4008_0000_0000_0000, 1.5=0x3FF8_0000_0000_0000, 7.5=0x401E_0000_0000_0000
-    let mutable f64_res: u64 = 0;
+    mutable f64_res: u64 = 0;
     let fma64_ok: u8 = |phost|::host_f64_fma(host, 4611686018427387904u64, 4613937818241073152u64, 4609434218613702656u64, @mutable f64_res);
 
     // Negative twin: capability revoked -> CHK_HOST_DENIED
     host.cap_mask = 0;
-    let mutable t_bad: u64 = 0;
-    let mutable c_bad: u8 = 0;
+    mutable t_bad: u64 = 0;
+    mutable c_bad: u8 = 0;
     let neg_cap_clk: u8 = |phost|::host_clock_now(host, @mutable t_bad);
     let neg_cap_num: u8 = |phost|::host_f32_classify(host, 0, @mutable c_bad);
 
@@ -405,7 +405,7 @@ machine test_g6_host_services(mem: @mutable |pmem|::PsiMemArena, host: @mutable 
 // --- G7: `omega psi inspect` + `TerminalTraceV1` SHA-256 Observation Profile ---
 
 machine test_g7_psi_inspect_and_profile(av: @mutable |cspec|::CliArgv) -> bool terminates? {
-    let mutable pm: |psi|::PsiModule;
+    mutable pm: |psi|::PsiModule;
     build_tiny_psi_mod(@mutable pm, 42);
 
     // Parse `omega psi inspect --machine app::main --emit-observation-profile main.omg`
@@ -422,11 +422,11 @@ machine test_g7_psi_inspect_and_profile(av: @mutable |cspec|::CliArgv) -> bool t
     _ = |cspec|::argv_push(av, @a3[..]);
     _ = |cspec|::argv_push(av, @a4[..]);
     _ = |cspec|::argv_push(av, @a5[..]);
-    let mutable plan: |cspec|::SpecCliPlan;
+    mutable plan: |cspec|::SpecCliPlan;
     let rc_p: u8 = |cspec|::parse_spec_cli(av, @mutable plan);
 
     // Emit and verify TerminalTraceV1 observation profile
-    let mutable prof: |cspec|::TerminalTraceProfile;
+    mutable prof: |cspec|::TerminalTraceProfile;
     let e_rc: u8 = |cspec|::psi_inspect_emit_profile(@pm, @mutable prof);
     let v_ok: u8 = |cspec|::psi_inspect_verify_profile(@pm, @prof);
 
@@ -438,7 +438,7 @@ machine test_g7_psi_inspect_and_profile(av: @mutable |cspec|::CliArgv) -> bool t
     |cspec|::argv_reset(av);
     let r_old: [u8; 16] = "inspect-terminal";
     _ = |cspec|::argv_push(av, @r_old[..]);
-    let mutable plan_old: |cspec|::SpecCliPlan;
+    mutable plan_old: |cspec|::SpecCliPlan;
     let rc_old: u8 = |cspec|::parse_spec_cli(av, @mutable plan_old);
 
     rc_p == |cspec|::EXIT_COMPLETE && plan.cmd == |cspec|::SCMD_PSI_INSPECT
@@ -452,8 +452,8 @@ machine test_g7_psi_inspect_and_profile(av: @mutable |cspec|::CliArgv) -> bool t
 // --- G8: `omega source parse/rewrite` & `omega packages` ---
 
 machine test_g8_source_and_packages(av: @mutable |cspec|::CliArgv) -> bool terminates? {
-    let mutable ts: |lex|::TokenStream;
-    let mutable prog: |arena|::ProgramArena;
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |arena|::ProgramArena;
 
     // `omega source parse` exit 0 (valid), 1 (syntax error), 2 (missing/incomplete)
     let good_src: [u8; 25] = "machine main() -> u64 {0}";
@@ -468,7 +468,7 @@ machine test_g8_source_and_packages(av: @mutable |cspec|::CliArgv) -> bool termi
     let s1: [u8; 7] = "rewrite";
     _ = |cspec|::argv_push(av, @s0[..]);
     _ = |cspec|::argv_push(av, @s1[..]);
-    let mutable rw_plan: |cspec|::SpecCliPlan;
+    mutable rw_plan: |cspec|::SpecCliPlan;
     let rw_rc: u8 = |cspec|::parse_spec_cli(av, @mutable rw_plan);
     let rw_exec: u8 = |cspec|::cli_source_rewrite();
 
@@ -484,17 +484,17 @@ machine test_g8_source_and_packages(av: @mutable |cspec|::CliArgv) -> bool termi
     _ = |cspec|::argv_push(av, @p2[..]);
     _ = |cspec|::argv_push(av, @p3[..]);
     _ = |cspec|::argv_push(av, @p4[..]);
-    let mutable pkg_plan: |cspec|::SpecCliPlan;
+    mutable pkg_plan: |cspec|::SpecCliPlan;
     let pkg_parse_rc: u8 = |cspec|::parse_spec_cli(av, @mutable pkg_plan);
 
-    let mutable txn: |rev|::ReviewTxn;
+    mutable txn: |rev|::ReviewTxn;
     |rev|::begin_review_txn(@mutable txn, 0);
     |rev|::project_audit_findings(@mutable txn, |rev|::CRIT_FS_CONTENT_READ, 1);
     let good_loc: [u8; 30] = "https://github.com/example/pkg";
     let bad_loc: [u8; 29]  = "http://github.com/example/pkg";
 
     // Negative twin: unaccepted review without --resume/--dangerously-accept-all fails gate
-    let mutable pending_plan: |cspec|::SpecCliPlan = pkg_plan;
+    mutable pending_plan: |cspec|::SpecCliPlan = pkg_plan;
     pending_plan.pkg_resume = false;
     let neg_unacc: u8 = |cspec|::cli_packages_dispatch(@pending_plan, @mutable txn, @good_loc[..], 1);
     // Negative twin: insecure http:// locator rejected
@@ -505,7 +505,7 @@ machine test_g8_source_and_packages(av: @mutable |cspec|::CliArgv) -> bool termi
     // Negative twins: retired flat `install`, conflicting `audit --kind git --project .` -> exit 64
     |cspec|::argv_reset(av);
     _ = |cspec|::argv_push(av, @p1[..]);
-    let mutable flat_plan: |cspec|::SpecCliPlan;
+    mutable flat_plan: |cspec|::SpecCliPlan;
     let neg_flat: u8 = |cspec|::parse_spec_cli(av, @mutable flat_plan);
 
     |cspec|::argv_reset(av);
@@ -520,7 +520,7 @@ machine test_g8_source_and_packages(av: @mutable |cspec|::CliArgv) -> bool termi
     _ = |cspec|::argv_push(av, @kg[..]);
     _ = |cspec|::argv_push(av, @fp[..]);
     _ = |cspec|::argv_push(av, @dot[..]);
-    let mutable conf_plan: |cspec|::SpecCliPlan;
+    mutable conf_plan: |cspec|::SpecCliPlan;
     let neg_conf: u8 = |cspec|::parse_spec_cli(av, @mutable conf_plan);
 
     sp_ok == |cspec|::EXIT_COMPLETE && sp_bad == |cspec|::EXIT_REJECT && sp_inc == |cspec|::EXIT_INCOMPLETE
@@ -533,18 +533,18 @@ machine test_g8_source_and_packages(av: @mutable |cspec|::CliArgv) -> bool termi
 // --- G9: Saved `.psi` Trust/Containment & `omega run` Batch Case Runner ---
 
 machine test_g9_saved_psi_trust_and_batch_run(av: @mutable |cspec|::CliArgv) -> bool terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable exec_st: |psi|::PsiExecState;
-    let mutable tsv: |cspec|::BatchTsvOut;
+    mutable pm: |psi|::PsiModule;
+    mutable exec_st: |psi|::PsiExecState;
+    mutable tsv: |cspec|::BatchTsvOut;
     build_tiny_psi_mod(@mutable pm, 7);
 
     // Compute exact SHA-256 hex64 of a saved `.psi` byte payload
     let psi_payload: [u8; 16] = "PSITERM\0V1_TEST!";
-    let mutable ctx: |pkey|::Blake3Ctx;
+    mutable ctx: |pkey|::Blake3Ctx;
     |pkey|::blake3_init(@mutable ctx);
     |pkey|::blake3_update_bytes(@mutable ctx, @psi_payload[..]);
     let expected_dig: |pkey|::Digest32 = |pkey|::blake3_final(@mutable ctx);
-    let mutable hex64: [u8; 64];
+    mutable hex64: [u8; 64];
     digest_to_hex64(expected_dig, @mutable hex64);
 
     // Parse `omega run --trusted-artifact <hex64> --max-psi-input-bytes 32 --psi-work-budget 500 --keep prog.psi`
@@ -567,11 +567,11 @@ machine test_g9_saved_psi_trust_and_batch_run(av: @mutable |cspec|::CliArgv) -> 
     _ = |cspec|::argv_push(av, @f_keep[..]);
     _ = |cspec|::argv_push(av, @inp_f[..]);
 
-    let mutable plan: |cspec|::SpecCliPlan;
+    mutable plan: |cspec|::SpecCliPlan;
     let p_rc: u8 = |cspec|::parse_spec_cli(av, @mutable plan);
 
     // Positive: verify saved `.psi` matches trusted digest and input byte ceiling
-    let mutable got_dig: |pkey|::Digest32;
+    mutable got_dig: |pkey|::Digest32;
     let tr_ok: u8 = |cspec|::cli_verify_saved_psi(@psi_payload[..], av, @plan, @mutable got_dig);
 
     // Negative twin 1: tampered `.psi` payload rejected with EXIT_REJECT (1)
@@ -579,7 +579,7 @@ machine test_g9_saved_psi_trust_and_batch_run(av: @mutable |cspec|::CliArgv) -> 
     let tr_neg: u8 = |cspec|::cli_verify_saved_psi(@bad_payload[..], av, @plan, @mutable got_dig);
 
     // Negative twin 2: oversized `.psi` fails `--max-psi-input-bytes`
-    let mutable tight_plan: |cspec|::SpecCliPlan = plan;
+    mutable tight_plan: |cspec|::SpecCliPlan = plan;
     tight_plan.max_psi_input_bytes = 8;
     let sz_neg: u8 = |cspec|::cli_verify_saved_psi(@psi_payload[..], av, @tight_plan, @mutable got_dig);
 
@@ -592,7 +592,7 @@ machine test_g9_saved_psi_trust_and_batch_run(av: @mutable |cspec|::CliArgv) -> 
     _ = |cspec|::argv_push(av, @c_run[..]);
     _ = |cspec|::argv_push(av, @f_bud[..]);
     _ = |cspec|::argv_push(av, @v_0[..]);
-    let mutable z_plan: |cspec|::SpecCliPlan;
+    mutable z_plan: |cspec|::SpecCliPlan;
     let neg_zbud: u8 = |cspec|::parse_spec_cli(av, @mutable z_plan);
 
     // A standalone run has no caller-supplied entry storage.
@@ -670,7 +670,7 @@ machine test_g10_compile_control_and_grants(av: @mutable |cspec|::CliArgv) -> bo
     _ = |cspec|::argv_push(av, @a23[..]);
     _ = |cspec|::argv_push(av, @a24[..]);
 
-    let mutable plan: |cspec|::SpecCliPlan;
+    mutable plan: |cspec|::SpecCliPlan;
     let ok_rc: u8 = |cspec|::parse_spec_cli(av, @mutable plan);
 
     // Negative twin 1: `--network-peer` without `--allow Network` -> EXIT_USAGE_ERROR (64)
@@ -678,7 +678,7 @@ machine test_g10_compile_control_and_grants(av: @mutable |cspec|::CliArgv) -> bo
     _ = |cspec|::argv_push(av, @a0[..]);
     _ = |cspec|::argv_push(av, @a10[..]);
     _ = |cspec|::argv_push(av, @a11[..]);
-    let mutable p_net: |cspec|::SpecCliPlan;
+    mutable p_net: |cspec|::SpecCliPlan;
     let neg_net: u8 = |cspec|::parse_spec_cli(av, @mutable p_net);
 
     // Negative twin 2: `--program` without `--allow ProgramLaunch` -> EXIT_USAGE_ERROR (64)
@@ -687,7 +687,7 @@ machine test_g10_compile_control_and_grants(av: @mutable |cspec|::CliArgv) -> bo
     _ = |cspec|::argv_push(av, @a15[..]);
     _ = |cspec|::argv_push(av, @a16[..]);
     _ = |cspec|::argv_push(av, @a17[..]);
-    let mutable p_prg: |cspec|::SpecCliPlan;
+    mutable p_prg: |cspec|::SpecCliPlan;
     let neg_prg: u8 = |cspec|::parse_spec_cli(av, @mutable p_prg);
 
     // Negative twin 3: unknown flag -> EXIT_USAGE_ERROR (64)
@@ -695,7 +695,7 @@ machine test_g10_compile_control_and_grants(av: @mutable |cspec|::CliArgv) -> bo
     let unk: [u8; 10] = "--bogus-op";
     _ = |cspec|::argv_push(av, @a0[..]);
     _ = |cspec|::argv_push(av, @unk[..]);
-    let mutable p_unk: |cspec|::SpecCliPlan;
+    mutable p_unk: |cspec|::SpecCliPlan;
     let neg_unk: u8 = |cspec|::parse_spec_cli(av, @mutable p_unk);
 
     // Exact spec exit code constants verification (0/1/2/3/64)
@@ -717,9 +717,9 @@ machine test_g10_compile_control_and_grants(av: @mutable |cspec|::CliArgv) -> bo
 // Allocates `PsiMemArena` (~20 KiB), `PsiHostEnv` (~11.5 KiB), and `CliArgv` (~2.2 KiB) strictly in this leaf frame.
 
 public machine run_all_diag() -> u64 terminates? {
-    let mutable mem: |pmem|::PsiMemArena;
-    let mutable host: |phost|::PsiHostEnv;
-    let mutable av: |cspec|::CliArgv;
+    mutable mem: |pmem|::PsiMemArena;
+    mutable host: |phost|::PsiHostEnv;
+    mutable av: |cspec|::CliArgv;
     transition test_g1_linear_mem_and_extents(@mutable mem) { true -> g2(@mutable mem, @mutable host, @mutable av), _ -> 1 }
     machine g2(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv, av: @mutable |cspec|::CliArgv) -> u64 terminates? {
         transition test_g2_refs_records_slices_cases(mem) { true -> g3(mem, host, av), _ -> 2 }

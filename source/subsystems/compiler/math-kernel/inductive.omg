@@ -56,7 +56,7 @@ public data IndCheckRes [copy] {
 // Iterative check whether `root` mentions any constant in `base .. base + num_mutual`.
 public machine contains_any_inductive(ta: @|tm|::TermArena, root: u32, base: u32, num_mutual: u32) -> bool terminates? {
     let end: u32 = match base <= 4294967295 - num_mutual { true -> base + num_mutual, _ -> 4294967295 };
-    let mutable st: [u32; 128];
+    mutable st: [u32; 128];
     st[0] = root;
     walk(ta, @mutable st, 1, base, end)
 
@@ -183,7 +183,7 @@ machine check_inductive_head(
     wrong_head_err: u8,
     out_indices: @mutable [u32; 8]
 ) -> IndHeadRes terminates? {
-    let mutable args: [u32; 32];
+    mutable args: [u32; 32];
     let uw: |whnf|::UnwindRes = |whnf|::unwind_app(ta, term, @mutable args);
     let head: u32 = uw.head;
     transition head < |tm|::MAX_TERMS {
@@ -288,17 +288,17 @@ public machine build_recursor_type(
     }
     machine run(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, rs: @mutable |sub|::RemapScratch, ibs: @IndBlockScratch, base: u32, target_m: u32, larity: u32, nm: u32, np: u32, nc: u32) -> u32
     requires nm > 0, nm <= 4, np <= 8, nc <= 8, target_m < nm, larity <= 7, base < 64 terminates? {
-        let mutable id_lvls: [u16; 8];
+        mutable id_lvls: [u16; 8];
         make_id_levels(la, larity, @mutable id_lvls);
         let mlvl: u16 = |lvl|::level_param(la, larity);
         let motive_sort: u32 = |tm|::term_sort(la, ta, mlvl, false);
 
         // 1. Build M motive types P_0 .. P_{M-1}
-        let mutable motive_tys: [u32; 4];
+        mutable motive_tys: [u32; 4];
         build_motives(la, ta, rs, ibs, base, larity, @id_lvls, motive_sort, nm, np, 0, @mutable motive_tys);
 
         // 2. Build K minor types Minor_0 .. Minor_{K-1}
-        let mutable minor_tys: [u32; 8];
+        mutable minor_tys: [u32; 8];
         build_minors(la, ta, rs, ibs, base, larity, @id_lvls, nm, np, nc, 0, @mutable minor_tys);
 
         // 3. Build tail for I_{target_m}
@@ -645,7 +645,7 @@ public machine check_inductive_block(
     machine start_check(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, block_len: u32, budget: @mutable |lvl|::Budget, saved_sig: u32) -> IndCheckRes
     requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, (pos as u64) < decls.length, ((pos + block_len) as u64) <= decls.length, block_len == (2 * nm) + nc terminates? {
         let larity: u32 = decls[pos as u64].level_arity as u32;
-        let mutable ibs: IndBlockScratch;
+        mutable ibs: IndBlockScratch;
         ibs.nm = nm;
         ibs.np = np;
         ibs.nc = nc;
@@ -1138,7 +1138,7 @@ machine copy_rf_idxs(ibs: @mutable IndBlockScratch, src: @[u32; 8], i: u32, n: u
 
 machine check_and_store_rf(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ibs: @mutable IndBlockScratch, pos: u32, larity: u32, c: u32, budget: @mutable |lvl|::Budget, tlvl: u16, fidx: u32, rfi: u32, fh: u32, rlen: u32) -> u8
 requires pos < 64, c < 8, rfi < 16, fidx <= 32, rlen <= 32 terminates? {
-    let mutable iargs: [u32; 8];
+    mutable iargs: [u32; 8];
     let hr: IndHeadRes = check_inductive_head(la, ta, sa, rs, ws, ibs, fh, pos, 255, larity, fidx + rlen, budget, |lvl|::ERR_NON_STRICTLY_POSITIVE, @mutable iargs);
     let hre: u8 = hr.err;
     let hrm: u32 = hr.matched_m;
@@ -1190,7 +1190,7 @@ machine cp_o(ibs: @mutable IndBlockScratch, src: @[u32; 8], i: u32, n: u32) term
 
 machine check_and_save_ret(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ibs: @mutable IndBlockScratch, pos: u32, larity: u32, c: u32, target_m: u32, head: u32, budget: @mutable |lvl|::Budget) -> u8
 requires pos < 64, c < 8, target_m < 4 terminates? {
-    let mutable oidxs: [u32; 8];
+    mutable oidxs: [u32; 8];
     let hr: IndHeadRes = check_inductive_head(la, ta, sa, rs, ws, ibs, head, pos, target_m, larity, ibs.ctor_f_len[c], budget, |lvl|::ERR_INVALID_CTOR_RETURN, @mutable oidxs);
     transition hr.err == |lvl|::ERR_OK {
         true -> save_outs(ibs, c, @oidxs, hr.num_indices),
@@ -1438,7 +1438,7 @@ public machine declare_mutual_inductive_family(
     }
     machine do_all(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, rs: @mutable |sub|::RemapScratch, base: u32, larity: u32, np: u32, ind_tys: @[u32], ctor_targets: @[u32], ctor_tys: @[u32], out: @mutable [|tm|::Declaration; 64], out_start: u32, nm: u32, nc: u32, blen: u32) -> u32
     requires nm > 0, nm <= 4, nc <= 8, np <= 8, larity <= 7, base < 64, out_start < 64, out_start + blen <= 64, out_start + nm < 64, out_start + nm + nc < 64, blen == (2 * nm) + nc terminates? {
-        let mutable ibs: IndBlockScratch;
+        mutable ibs: IndBlockScratch;
         ibs.nm = nm;
         ibs.np = np;
         ibs.nc = nc;
@@ -1579,7 +1579,7 @@ requires nm <= 4, np <= 8, nc <= 8, base < 64 terminates? {
             ibs.rf_bind_start[rfi] = ibs.rf_bind_tot;
             ibs.rf_bind_len[rfi] = 0;
             let head_t: u32 = peel_rf_b(ta, ibs, dom, rfi);
-            let mutable args: [u32; 32];
+            mutable args: [u32; 32];
             let uw: |whnf|::UnwindRes = |whnf|::unwind_app(ta, head_t, @mutable args);
             let rec_m: u32 = match uw.head < 16384 { true -> get_recm(ta, uw.head, base, nm), _ -> 0 };
             ibs.rf_target_m[rfi] = rec_m;
@@ -1681,7 +1681,7 @@ requires nm <= 4, np <= 8, nc <= 8, base < 64 terminates? {
     }
     machine pcf_ret(ta: @|tm|::TermArena, ibs: @mutable IndBlockScratch, np: u32, c: u32, cur: u32)
     requires np <= 8, c < 8 terminates? {
-        let mutable args: [u32; 32];
+        mutable args: [u32; 32];
         let uw: |whnf|::UnwindRes = |whnf|::unwind_app(ta, cur, @mutable args);
         ibs.ctor_out_start[c] = ibs.ctor_out_tot;
         let ni: u32 = match uw.argc >= np { true -> sub_u2(uw.argc, np), _ -> 0 };

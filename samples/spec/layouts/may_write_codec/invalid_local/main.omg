@@ -11,10 +11,10 @@ data Counter<'a> { slot: @'a mutable u64; }
 
 
 machine main() crashes? Trap {
-    let mutable chosen: u64 = 0;
-    let mutable other: u64 = 1;
+    mutable chosen: u64 = 0;
+    mutable other: u64 = 1;
     let items: [u8; 4] = [4, 7, 8, 9];
-    let mutable buffer: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    mutable buffer: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let sample: Value = Value { value: 200 };
     let counter: Counter = Counter { slot: @mutable other };
     encode_packet(@sample, @mutable buffer, counter.slot);
@@ -31,8 +31,8 @@ machine packet_fields(value: @Value, context: @mutable |wire|::EncodeContext) {
     |reflect|::visit_runtime_fields::<Value, |compact_binary|::scalar_field>(value, context);
 }
 machine encode_packet<const N: u64>(value: @Value, out: @mutable [u8; N], written: @mutable u64) {
-    let mutable scratch: [u8; N];
-    let mutable fields: [|wire|::EncodedField; 1];
+    mutable scratch: [u8; N];
+    mutable fields: [|wire|::EncodedField; 1];
     transition |compact_binary|::encode::<Value, packet_fields>(value, @mutable out[..], @mutable scratch[..], @mutable fields[..], 10000u64) {
         |wire|::EncodeResult::Encoded { next } -> finish(written, next),
         _ -> finish(written, 0u64)

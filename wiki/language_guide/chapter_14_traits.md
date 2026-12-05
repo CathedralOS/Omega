@@ -187,7 +187,7 @@ requires output.length > 0
     (reader.read)(reader.state, output)
 }
 
-let mutable readers: [Reader; 2] = [
+mutable readers: [Reader; 2] = [
     Reader { state: @mutable constant, read: read_constant },
     Reader { state: @mutable toggle, read: read_toggle },
 ];

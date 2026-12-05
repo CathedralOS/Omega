@@ -164,7 +164,7 @@ fn runtime_value_arguments_enforce_bounds_at_construction_writes_calls_and_retur
         verdict(&format!(
             "{header}\
              machine write_ok(limit: u32) -> u32 requires limit >= 9 && limit <= 10 {{\n\
-                 let mutable indexed: Index<limit> = Index {{ value: 8u32 }};\n\
+                 mutable indexed: Index<limit> = Index {{ value: 8u32 }};\n\
                  indexed.value = 7u32;\n\
                  indexed.value\n\
              }}\n\
@@ -176,7 +176,7 @@ fn runtime_value_arguments_enforce_bounds_at_construction_writes_calls_and_retur
         verdict(&format!(
             "{header}\
              machine write_bad(limit: u32) -> u32 requires limit >= 9 && limit <= 10 {{\n\
-                 let mutable indexed: Index<limit> = Index {{ value: 8u32 }};\n\
+                 mutable indexed: Index<limit> = Index {{ value: 8u32 }};\n\
                  indexed.value = 10u32;\n\
                  indexed.value\n\
              }}\n\
@@ -231,7 +231,7 @@ fn runtime_value_arguments_enforce_bounds_at_construction_writes_calls_and_retur
         format!(
             "{header}\
              machine check(a: u32, b: u32) -> u32 requires a >= 9 && b >= 9{extra_req} {{\n\
-                 let mutable x: Index<a> = Index {{ value: 8u32 }};\n\
+                 mutable x: Index<a> = Index {{ value: 8u32 }};\n\
                  let y: Index<b> = Index {{ value: 7u32 }};\n\
                  x = y;\n\
                  x.value\n\
@@ -249,8 +249,8 @@ fn runtime_value_arguments_enforce_bounds_at_construction_writes_calls_and_retur
     let mutated_limit = format!(
         "{header}\
          machine main() -> u32 {{\n\
-             let mutable limit: u32 = 10u32;\n\
-             let mutable idx: Index<limit> = Index {{ value: 8u32 }};\n\
+             mutable limit: u32 = 10u32;\n\
+             mutable idx: Index<limit> = Index {{ value: 8u32 }};\n\
              limit = 20u32;\n\
              idx.value = 15u32;\n\
              idx.value\n\
@@ -764,7 +764,7 @@ machine both(span: @mutable Interval<32>) -> u64 requires span in Interval::Rang
     a + b
 }
 machine main() -> u64 {
-    let mutable s: Interval<32> = Interval::Range { lo: 3, hi: 9 };
+    mutable s: Interval<32> = Interval::Range { lo: 3, hi: 9 };
     both(@mutable s)
 }
 "#;
@@ -791,7 +791,7 @@ machine both(span: @mutable Interval<32>) -> u64 requires span in Interval::Rang
     a + b
 }
 machine main() -> u64 {
-    let mutable s: Interval<32> = Interval::Range { lo: 3, hi: 9 };
+    mutable s: Interval<32> = Interval::Range { lo: 3, hi: 9 };
     both(@mutable s)
 }
 "#;

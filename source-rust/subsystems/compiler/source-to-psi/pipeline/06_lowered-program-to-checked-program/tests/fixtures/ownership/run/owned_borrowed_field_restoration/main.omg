@@ -2,7 +2,7 @@ data Item { value: u32; }
 data Owner { item: Item; tag: u32; }
 machine consume(first: Item, second: Owner) { }
 machine main() crashes? Trap {
-    let mutable owner: Owner = Owner { item: Item { value: 3u32 }, tag: 11u32 };
+    mutable owner: Owner = Owner { item: Item { value: 3u32 }, tag: 11u32 };
     let next: Item = Item { value: 7u32 };
     let local: @mutable Owner = @mutable owner;
     let old: Item = move local.item;
