@@ -1,0 +1,17 @@
+data Payload { first: u32; middle: u32; last: u32; }
+data Envelope { before: u32; payload: Payload; after: u32; }
+
+machine replace(payload: @mutable Payload) {
+    let next: Payload = Payload { first: 5, middle: 7, last: 9 };
+    $payload = next;
+}
+
+machine main() crashes? Trap {
+    mutable box: Envelope = Envelope { before: 11, payload: Payload { first: 1, middle: 2, last: 3 }, after: 13 };
+    replace(@mutable box.payload);
+    transition box.before == 11 && box.payload.first == 5 && box.payload.middle == 7 && box.payload.last == 9 && box.after == 13 {
+        true -> {},
+        false -> fail()
+    }
+    machine fail() crashes Trap { crash Trap; }
+}
