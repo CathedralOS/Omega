@@ -549,6 +549,12 @@ fn check_installed_interrupts_with_analyzer<
                 )
             })
         });
+        let any_handler_waits = handler_summaries.iter().any(|handler| {
+            handler
+                .protocol_events
+                .iter()
+                .any(|ev| matches!(ev, ProtocolEvent::WaitSignal { .. }))
+        });
         // Even non-re-enabling handlers execute sequentially across interrupts:
         // a raw blocking store or non-spin RMW in one handler wedges any lock
         // acquired by another handler on the shared `@Context`.
@@ -930,7 +936,10 @@ fn check_installed_interrupts_with_analyzer<
                             &mut sub_events,
                         )
                         .is_none()
-                        && (any_handler_acquires || any_handler_writes || any_unsummarized_handler)
+                        && (any_handler_acquires
+                            || any_handler_writes
+                            || any_handler_waits
+                            || any_unsummarized_handler)
                     {
                         let (machine, operation) = worker_fallback_site();
                         return Some(PrivateWaitFailure {
@@ -988,6 +997,7 @@ fn check_installed_interrupts_with_analyzer<
                                         matches!(
                                             hev,
                                             ProtocolEvent::AcquireLock { while_value, .. }
+                                                | ProtocolEvent::WaitSignal { while_value, .. }
                                                 if while_value.matches(value) == Some(true)
                                         )
                                     })
@@ -1010,7 +1020,10 @@ fn check_installed_interrupts_with_analyzer<
                                     .push(ProtocolEvent::MayResetSignal {
                                         subject: formal.clone(),
                                     });
-                            } else if any_handler_acquires || any_unsummarized_handler {
+                            } else if any_handler_acquires
+                                || any_handler_waits
+                                || any_unsummarized_handler
+                            {
                                 let (machine, operation) = worker_fallback_site();
                                 return Some(PrivateWaitFailure {
                                     machine,
@@ -1090,7 +1103,10 @@ fn check_installed_interrupts_with_analyzer<
                     cause: ProgressFailure::Unproved,
                 });
             }
-            if (any_handler_acquires || any_unsummarized_handler)
+            if (any_handler_acquires
+                || any_handler_writes
+                || any_handler_waits
+                || any_unsummarized_handler)
                 && let Some((machine, operation)) = work.summary.unknown_call
             {
                 return Some(PrivateWaitFailure {
@@ -1240,6 +1256,13 @@ fn collect_interrupt_preemption_edges(
                 while_value,
                 machine,
                 operation,
+            }
+            | ProtocolEvent::WaitSignal {
+                subject,
+                while_value,
+                machine,
+                operation,
+                ..
             } = ev
                 && has_blocking_write(&work.protocol_events, subject, *while_value)
             {
