@@ -300,23 +300,27 @@ impl Program<'_> {
         // Two lifetime parameters of one machine are unrelated wherever the
         // value goes: a result, a field of a record literal, a local or an
         // argument that names the other lifetime.
-        if expected.erased() == found.erased() && self.names_two_own_lifetimes(expected, found) {
-            return reject(
-                id,
-                at,
-                match destination {
-                    Destination::Result => String::from(
-                        "this view is of the region of another lifetime of the machine than its \
-                         result names: a result lifetime relates the returned view to the input \
-                         of that lifetime, and nothing relates two lifetimes of one machine",
-                    ),
-                    other => format!(
-                        "this view is of the region of another lifetime of the machine than {} \
-                         names: nothing relates two lifetimes of one machine",
-                        other.named()
-                    ),
-                },
-            );
+        if expected.erased() == found.erased()
+            && let Some(source) = self.unrelated_input_region(expected, found)
+        {
+            let message = match (source, destination) {
+                (Region::Variable(_), _) => format!(
+                    "this view may borrow from an input with a different lifetime than the one \
+                     declared for {}. Every possible source must outlive the declared lifetime",
+                    destination.named()
+                ),
+                (_, Destination::Result) => String::from(
+                    "this view is of the region of another lifetime of the machine than its \
+                     result names: a result lifetime relates the returned view to the input \
+                     of that lifetime, and nothing relates two lifetimes of one machine",
+                ),
+                (_, other) => format!(
+                    "this view is of the region of another lifetime of the machine than {} \
+                     names: nothing relates two lifetimes of one machine",
+                    other.named()
+                ),
+            };
+            return reject(id, at, message);
         }
         refused
     }
@@ -834,23 +838,32 @@ impl Program<'_> {
             })
     }
 
-    /// Whether the two types, equal but for their regions, have at some
-    /// position two different lifetime parameters of one machine. A
-    /// parameter a data declaration binds is not one: it is replaced by the
-    /// regions of the value it is read from (`regions`).
-    fn names_two_own_lifetimes(&self, expected: ValueType, found: ValueType) -> bool {
+    /// The source region when a view is bounded by an unrelated input of this
+    /// machine. A variable with several ceilings has no single input lifetime.
+    fn unrelated_input_region(&self, expected: ValueType, found: ValueType) -> Option<Region> {
         let declared = self.region_tuple(expected.regions());
-        let returned = self.region_tuple(found.regions());
-        declared.len() == returned.len()
-            && declared.iter().zip(returned).any(|(declared, returned)| {
-                match (self.resolved(*declared), self.named_ceiling(*returned)) {
-                    (Region::Parameter(declared), Region::Parameter(returned)) => {
-                        declared.declaration == returned.declaration
-                            && declared.ordinal != returned.ordinal
-                            && self.data_declaration(declared.declaration).is_none()
-                    }
-                    _ => false,
+        let supplied = self.region_tuple(found.regions());
+        if declared.len() != supplied.len() {
+            return None;
+        }
+        declared
+            .iter()
+            .zip(supplied)
+            .find_map(|(declared, supplied)| {
+                let Region::Parameter(declared) = self.resolved(*declared) else {
+                    return None;
+                };
+                if self.data_declaration(declared.declaration).is_some() {
+                    return None;
                 }
+                let unrelated = |bound| {
+                    let Region::Parameter(input) = bound else {
+                        return false;
+                    };
+                    input.declaration == declared.declaration && input.ordinal != declared.ordinal
+                };
+                self.has_region_ceiling(*supplied, unrelated)
+                    .then(|| self.named_ceiling(*supplied))
             })
     }
 
