@@ -16393,7 +16393,7 @@ requires at_i < 4088 terminates? {
             true -> push_named_place(src, ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: mflag, copy_kind: sck, lifetime_origin: 0, type_id: |fir|::TY_SLICE, elem_type: ety, name_start: n_pos, name_len: n_len, byte_offset: 0, check_slot: 0, field_count: 1 }, n_pos),
             _ -> 0
         };
-        |fir|::set_binding_mutability(ir, pid, mut_flag);
+        |fir|::record_descriptor_binding(ir, pid, mut_flag);
         let iid: u64 = match pid > 0 {
             true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_SLICE, dst: pid, arg0: res.val_id, arg1: 0, imm: 0, src_tok: n_pos }, n_pos),
             _ -> 0
@@ -16430,7 +16430,7 @@ requires at_i < 4088 terminates? {
             true -> push_named_place(src, ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: bmflag, copy_kind: bck, lifetime_origin: 0, type_id: bty, elem_type: elem_ty, name_start: n_pos, name_len: n_len, byte_offset: 0, check_slot: 0, field_count: 1 }, n_pos),
             _ -> 0
         };
-        |fir|::set_binding_mutability(ir, pid, mut_flag);
+        |fir|::record_descriptor_binding(ir, pid, mut_flag);
         let iid: u64 = match pid > 0 {
             true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: bty, dst: pid, arg0: res.val_id, arg1: 0, imm: 0, src_tok: n_pos }, n_pos),
             _ -> 0
@@ -16997,7 +16997,7 @@ requires let_idx < 4084 terminates? {
         let bal: u64 = match |fir|::is_simd_type(bty) { true -> 16, _ -> |fir|::scalar_align(bty) };
         let access: u8 = match writable_referent { true -> 1, _ -> mut_flag };
         let pid: u64 = push_named_place_sized(src, ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: access, copy_kind: ck, lifetime_origin: 0, type_id: ty, elem_type: elem_ty, name_start: n_pos, name_len: n_len, byte_offset: 0, check_slot: 0, field_count: 1 }, bsz, bal, n_pos);
-        |fir|::set_binding_mutability(ir, pid, mut_flag);
+        |fir|::record_descriptor_binding(ir, pid, mut_flag);
         transition pid > 0 {
             true -> emit_store(next_i, pid, val_id, ty, n_pos, ir),
             _ -> 0
@@ -17304,7 +17304,7 @@ requires name_i < 4090 terminates? {
 machine lookup_assignment_place(src: @[u8], ir: @mutable |fir|::FlatIR, name_s: u64, name_l: u64) -> u64 terminates? {
     let pid: u64 = lookup_place(src, ir, name_s, name_l);
     transition {
-        pid > 0 && pid < |fir|::MAX_PLACES && |fir|::can_reassign_binding(ir, pid) -> pid,
+        pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].kind == |fir|::PLACE_LOCAL && |fir|::can_reassign_binding(ir, pid) -> pid,
         pid > 0 && pid < |fir|::MAX_PLACES -> {
             _ = |fir|::fail_ir_kind(ir, |arena|::CHK_IMMUTABLE_WRITE, name_s);
             fail_zero_d(ir, 196, name_s)
@@ -17316,7 +17316,7 @@ machine lookup_assignment_place(src: @[u8], ir: @mutable |fir|::FlatIR, name_s: 
 machine finish_assignment(ts: @|lex|::TokenStream, pid: u64, rhs: ExprResult, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
 requires pid < |fir|::MAX_PLACES terminates? {
     let ty: u16 = ir.places[pid].type_id;
-    let descriptor: bool = |fir|::is_borrow_type(ty) || ty == |fir|::TY_SLICE;
+    let descriptor: bool = |fir|::is_reference_descriptor(ty);
     transition rhs.val_id > 0 && (!descriptor || rhs.type_id == ty) && rhs.next_tok < |lex|::TOK_LAST && tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI {
         true -> match |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: ty, dst: pid, arg0: rhs.val_id, arg1: 0, imm: 0, src_tok: pos }, pos) > 0 {
             true -> rhs.next_tok + 1,
