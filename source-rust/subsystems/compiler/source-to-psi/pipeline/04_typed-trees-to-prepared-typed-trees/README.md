@@ -23,7 +23,7 @@ without looking for a provider.
 | Pass | What it writes | Who reads it |
 | --- | --- | --- |
 | [specialization](src/passes/specialization/specialization.rs) | For static-argument calls (`relay::<u8>(..)`, `advance::<Hold>(..)`): parameter bindings on the application, and—when arguments are closed—the specialized machine copied from the generic template with parameters substituted, which the call then targets | Structural elaboration reads open applications in generic machines from bindings (`read/invocations/calls.rs`, `type_arguments`), reads specialized machines like ordinary closed machines, and reads the template and application from its declaration (`declare.rs`, `application`) |
-| [conformance headers](src/passes/conformance_headers.rs) | Closed signatures for concrete provider requirements, even without a source call | Lowering reads required inputs and results from each closed signature |
+| [conformance headers](src/passes/conformance_headers.rs) | Applied requirement signatures for concrete providers and record arguments, including guarantees added by a transparent refinement. A generic member keeps its own parameters even when no source call names it. | Lowering reads required inputs and results from each closed signature |
 | [domain applications](src/passes/domain_applications.rs) | The declaration's underlying type, proof facts and cleanup selection with type and value arguments substituted, or a refusal on that application | Structural elaboration reads the theory for the exact declaration and semantic domain identity |
 
 Record patterns already carry their record and field identities from typing.

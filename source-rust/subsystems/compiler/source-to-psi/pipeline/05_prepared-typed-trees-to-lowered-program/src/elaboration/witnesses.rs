@@ -136,10 +136,13 @@ pub(crate) fn prepare_witness<'source>(
         implementation,
         expected,
     )?;
-    let callee = program.implementation(implementation, declaring_trait, requirement)?;
     let req_template = typed
         .closed_requirement_application(requirement)
         .map_or(requirement, |closed| closed.template);
+    let implementing = typed
+        .refined_witness_header(requirement)
+        .map_or(requirement, |(template, _)| template);
+    let callee = program.implementation(implementation, declaring_trait, implementing)?;
     let boundary_requirement_callable = typed
         .trait_machine_signature(req_template)
         .filter(|(owner, _)| owner.is_boundary)

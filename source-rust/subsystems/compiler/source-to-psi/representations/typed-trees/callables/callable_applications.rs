@@ -71,6 +71,8 @@ pub(crate) enum AppliedCallableOwner {
     },
     Trait {
         declaration: SymbolHandle,
+        /// Names this applied contract when an implementation is checked under its refinement.
+        witness: SymbolHandle,
         application: crate::source_state::type_identity::NormalizedTypeIdentity,
         scope: crate::source_state::trait_definition::RetainedTraitScope,
     },

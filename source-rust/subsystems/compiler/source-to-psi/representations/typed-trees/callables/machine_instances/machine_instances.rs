@@ -484,6 +484,75 @@ impl TypedTrees {
         Ok(None)
     }
 
+    pub(crate) fn invocation_frame(
+        &self,
+        receipt: MachineInstantiation<'_>,
+    ) -> Result<EnclosingInvocationFrame<'_>, &'static str> {
+        let (application, declaration, argument_owner, lifetimes) = match receipt {
+            MachineInstantiation::Specialization(receipt) => {
+                let application = receipt.binding_application;
+                if !application.is_valid() {
+                    return Err("enclosing specialization lost its binding application");
+                }
+                let declaration = self.specialization_binding_declaration(receipt)?;
+                let source = self.static_machine_application(application);
+                (
+                    application,
+                    declaration,
+                    source.lexical_owner,
+                    self.static_application_lifetimes_for_declaration(application, declaration)?
+                        .into_owned(),
+                )
+            }
+            MachineInstantiation::Capture(receipt, _) => {
+                let application = receipt.binding_application();
+                let selected = &receipt.conformance_application;
+                let scope = selected
+                    .trait_scope
+                    .scope(self)
+                    .ok_or("enclosing capture lost its supplying scope")?;
+                let declaration = self
+                    .conformance_by_symbol(selected.declaration)
+                    .ok_or("enclosing capture lost its implementation declaration")?;
+                if !application.is_valid()
+                    || scope.declaration.symbol != selected.trait_definition
+                    || declaration.lifetime_parameters.len() != selected.lifetime_arguments.len()
+                {
+                    return Err("enclosing capture changed its complete application");
+                }
+                let lifetimes = declaration
+                    .lifetime_parameters
+                    .iter()
+                    .zip(&selected.lifetime_arguments)
+                    .map(|(parameter, argument)| StaticMachineLifetimeBinding {
+                        parameter: parameter.clone(),
+                        argument: crate::source_state::name::Identifier::generated(argument),
+                    })
+                    .collect();
+                (
+                    application,
+                    selected.declaration,
+                    scope.argument_owner,
+                    lifetimes,
+                )
+            }
+        };
+        let source = self.static_machine_application(application);
+        if source.binding_declaration != declaration
+            || !self.symbols.symbols().nodes().is_valid(argument_owner)
+        {
+            return Err("enclosing invocation changed its declaration or supplier");
+        }
+        Ok(EnclosingInvocationFrame {
+            instance: receipt.instance(),
+            application,
+            declaration,
+            argument_owner,
+            bindings: self.static_machine_application_bindings(application),
+            lifetimes,
+        })
+    }
+
     /// Read enclosing applications from their exact instance receipts, from
     /// the immediate caller out to the original supplying declaration.
     pub fn enclosing_invocation_frames(
@@ -500,73 +569,9 @@ impl TypedTrees {
             let Some(receipt) = self.machine_instantiation(owner)? else {
                 break;
             };
-            let (application, declaration, argument_owner, lifetimes) = match receipt {
-                MachineInstantiation::Specialization(receipt) => {
-                    let application = receipt.binding_application;
-                    if !application.is_valid() {
-                        return Err("enclosing specialization lost its binding application");
-                    }
-                    let declaration = self.specialization_binding_declaration(receipt)?;
-                    let source = self.static_machine_application(application);
-                    (
-                        application,
-                        declaration,
-                        source.lexical_owner,
-                        self.static_application_lifetimes_for_declaration(
-                            application,
-                            declaration,
-                        )?
-                        .into_owned(),
-                    )
-                }
-                MachineInstantiation::Capture(receipt, _) => {
-                    let application = receipt.binding_application();
-                    let selected = &receipt.conformance_application;
-                    let scope = selected
-                        .trait_scope
-                        .scope(self)
-                        .ok_or("enclosing capture lost its supplying scope")?;
-                    let declaration = self
-                        .conformance_by_symbol(selected.declaration)
-                        .ok_or("enclosing capture lost its implementation declaration")?;
-                    if !application.is_valid()
-                        || scope.declaration.symbol != selected.trait_definition
-                        || declaration.lifetime_parameters.len()
-                            != selected.lifetime_arguments.len()
-                    {
-                        return Err("enclosing capture changed its complete application");
-                    }
-                    let lifetimes = declaration
-                        .lifetime_parameters
-                        .iter()
-                        .zip(&selected.lifetime_arguments)
-                        .map(|(parameter, argument)| StaticMachineLifetimeBinding {
-                            parameter: parameter.clone(),
-                            argument: crate::source_state::name::Identifier::generated(argument),
-                        })
-                        .collect();
-                    (
-                        application,
-                        selected.declaration,
-                        scope.argument_owner,
-                        lifetimes,
-                    )
-                }
-            };
-            let source = self.static_machine_application(application);
-            if source.binding_declaration != declaration
-                || !self.symbols.symbols().nodes().is_valid(argument_owner)
-            {
-                return Err("enclosing invocation changed its declaration or supplier");
-            }
-            frames.push(EnclosingInvocationFrame {
-                instance: owner,
-                application,
-                declaration,
-                argument_owner,
-                bindings: self.static_machine_application_bindings(application),
-                lifetimes,
-            });
+            let frame = self.invocation_frame(receipt)?;
+            let source = self.static_machine_application(frame.application);
+            frames.push(frame);
             // Inferred instances without an authored outer application
             // retain themselves as the terminal supplying owner.
             if source.lexical_owner == owner {

@@ -142,7 +142,7 @@ impl<'t> Program<'t> {
                 self.register_application(id, arguments, None);
             }
         }
-        self.closed_callback_requirements(id, symbol)?;
+        self.closed_argument_requirements(id, symbol)?;
         Ok(id)
     }
 

@@ -55,6 +55,63 @@ impl TypedTrees {
             .or_else(|| self.closed_requirement_in_scope(application, requirement))
     }
 
+    /// A witness names this exact applied header. The requirement's own generic
+    /// parameters remain bound so the proof holds for every choice of them.
+    pub fn refined_witness(
+        &self,
+        scope: &AppliedTraitScope<'_>,
+        member: SymbolHandle,
+    ) -> Option<SymbolHandle> {
+        if let Some(header) = self.closed_requirement_in_scope(scope, member) {
+            return Some(header.symbol);
+        }
+        let (owner, key) = scope.callable_contract_key(self)?;
+        self.applied_callable_signatures
+            .iter()
+            .find_map(|(_, row)| match row.owner {
+                AppliedCallableOwner::Trait {
+                    declaration,
+                    application,
+                    witness,
+                    ..
+                } if declaration == owner
+                    && application == key
+                    && row.signature.symbol == member
+                    && witness.is_valid() =>
+                {
+                    Some(witness)
+                }
+                _ => None,
+            })
+    }
+
+    /// Recover the applied header selected for a conformance proof. A closed
+    /// member can name the concrete record arguments of the receiving scope.
+    pub fn refined_witness_header(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<(SymbolHandle, &signature::StateSignature)> {
+        if !self.symbols.symbols().nodes().is_valid(symbol)
+            || !self.symbols.get(symbol).generated_from.is_valid()
+        {
+            return None;
+        }
+        if let Some(closed) = self.closed_requirement_application(symbol) {
+            let scope = closed.trait_scope.scope(self)?;
+            return scope
+                .refines_requirement(self, closed.signature)
+                .then_some((closed.template, closed.signature));
+        }
+        self.applied_callable_signatures
+            .iter()
+            .find_map(|(_, row)| match row.owner {
+                AppliedCallableOwner::Trait { witness, .. } if witness == symbol => {
+                    Some((row.signature.symbol, &row.signature))
+                }
+                _ => None,
+            })
+    }
+
     /// The header an implementation's own row is checked against. For a
     /// trait over static record arguments it is the conformance's closed
     /// header, which names the requirement as an explicit call does: the
@@ -301,11 +358,26 @@ impl CallableSignatureRequests {
             let scope = environment.retain(program)?;
             let inserted = row_key(applied.symbol, owner, identity);
             let before_insert = program.applied_callable_signatures.revision();
+            let witness = if clauses.is_empty()
+                || applied.type_parameters.is_empty()
+                || program
+                    .closed_requirement_application(requirement)
+                    .is_some()
+            {
+                SymbolHandle::invalid()
+            } else {
+                program.symbols.insert_generated_root_from(
+                    requirement,
+                    program.symbols.get(requirement).kind,
+                    applied.name.as_str(),
+                )
+            };
             program
                 .applied_callable_signatures
                 .insert(AppliedCallableSignature {
                     owner: AppliedCallableOwner::Trait {
                         declaration: owner,
+                        witness,
                         application: identity,
                         scope,
                     },

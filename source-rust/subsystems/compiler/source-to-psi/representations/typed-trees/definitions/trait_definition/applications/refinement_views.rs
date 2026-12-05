@@ -6,6 +6,14 @@ use crate::source_state::{
 };
 use symbols::SymbolHandle;
 
+impl TraitRefinementClause {
+    fn applies_to(&self, member: &str) -> bool {
+        self.requirement
+            .as_ref()
+            .is_none_or(|name| name.as_str() == member)
+    }
+}
+
 impl<'program> AppliedTraitScope<'program> {
     fn refinement_prefixes<'scope>(
         &'scope self,
@@ -75,6 +83,20 @@ impl<'program> AppliedTraitScope<'program> {
         Some(identities)
     }
 
+    /// Whether a clause in the receiving scope changes this base requirement.
+    pub fn refines_requirement(&self, program: &TypedTrees, required: &StateSignature) -> bool {
+        self.region_scopes.iter().any(|frame| {
+            program
+                .trait_definition_by_symbol(frame.declaration)
+                .is_some_and(|owner| {
+                    owner
+                        .refinement_clauses
+                        .iter()
+                        .any(|clause| clause.applies_to(required.name.as_str()))
+                })
+        })
+    }
+
     pub(crate) fn callable_refinement_clauses(
         &self,
         program: &TypedTrees,
@@ -88,12 +110,7 @@ impl<'program> AppliedTraitScope<'program> {
                     .declaration
                     .refinement_clauses
                     .iter()
-                    .filter(|clause| {
-                        clause
-                            .requirement
-                            .as_ref()
-                            .is_none_or(|name| name.as_str() == requirement)
-                    })
+                    .filter(|clause| clause.applies_to(requirement))
                     .cloned()
                     .map(|clause| (clause, environment.clone()))
                     .collect::<Vec<_>>()

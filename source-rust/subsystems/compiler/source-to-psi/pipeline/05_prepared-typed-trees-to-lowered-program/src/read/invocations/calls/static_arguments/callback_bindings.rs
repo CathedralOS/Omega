@@ -607,9 +607,8 @@ impl Program<'_> {
         Ok(bindings)
     }
 
-    /// Closing a generic application does not discharge its callback contracts.
-    /// Read their full applied headers and ask the ordinary refinement checker.
-    pub(in crate::read) fn closed_callback_requirements(
+    /// A closed application must still prove the contracts of the records and callbacks it selects.
+    pub(in crate::read) fn closed_argument_requirements(
         &mut self,
         caller: MachineId,
         symbol: SymbolHandle,
@@ -631,6 +630,13 @@ impl Program<'_> {
             .expression_table
             .static_machine_application(application);
         let lexical_owner = invocation.lexical_owner;
+        for (selected, bound) in self
+            .typed
+            .refined_record_arguments(receipt)
+            .map_err(|reason| crate::read::unavailable(caller, reason))?
+        {
+            self.selected_record_bound(caller, selected, &bound)?;
+        }
         let contracts = self
             .typed
             .static_callback_requirements(application)

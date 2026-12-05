@@ -38,7 +38,7 @@ pub(crate) fn prepare_for_conformance(
 /// A concrete conformance supplies its required header even when no
 /// source call enters the member. Close the same requirement as an
 /// explicit call using the row's declaring (possibly inherited) scope.
-pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), &'static str> {
+pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), String> {
     let mut requests = Vec::new();
     let mut request = |receiver: AppliedTraitScope<'_>, required: &signature::StateSignature| {
         if !required.type_parameters.is_empty()
@@ -87,7 +87,57 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), &'static str> {
             }
         }
     }
-    instantiate_requests(program, requests)
+    let mut roots = Vec::new();
+    for machine in program.machines() {
+        for formal in program.machine_type_parameters(machine) {
+            if let crate::source_state::data::TypeParameterKind::Const { type_reference } =
+                formal.kind
+                && let Some(bound) = program
+                    .static_record_schema(type_reference, program.symbols.get(formal.symbol).parent)
+                && bound.declaration.refines.is_some()
+            {
+                roots.push(bound);
+            }
+        }
+    }
+    for declaration in program.conformances() {
+        let Some(application) = AppliedTraitScope::from_conformance(program, declaration) else {
+            continue;
+        };
+        for parameter in program.trait_type_parameters(application.declaration) {
+            if let Some(bound) = application.bound_scope(program, parameter.symbol)
+                && bound.declaration.refines.is_some()
+            {
+                roots.push(bound);
+            }
+        }
+    }
+    for receipt in program.machine_specializations.iter() {
+        for (_, bound) in program.refined_record_arguments(receipt)? {
+            roots.push(bound);
+        }
+    }
+    for bound in &roots {
+        bound.try_visit(program, &mut |scope| {
+            for required in program.trait_machine_signatures(scope.declaration) {
+                if scope.refines_requirement(program, required)
+                    && required.type_parameters.is_empty()
+                    && program.require_receiving_trait_operands(scope).is_ok()
+                {
+                    requests.push((
+                        scope.environment(),
+                        scope.argument_owner,
+                        required.symbol,
+                        required.name.clone(),
+                    ));
+                }
+            }
+            Ok(())
+        })?;
+    }
+    let signatures = program.applied_callable_signature_requests(roots);
+    signatures.apply(program)?;
+    instantiate_requests(program, requests).map_err(String::from)
 }
 
 fn instantiate_requests(
