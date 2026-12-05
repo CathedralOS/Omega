@@ -71,9 +71,10 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 1 sample: "not supported yet: machine declared requirement with external supply or an alias". Families: `ring_law_trait` 1.
 
 - **SAMPLE-SECTOR-SINGLE-FAMILY-B.** The original audit counted 225 failing samples in this sector. A session claimed this sector (single-family rows 33-45) on 2026-12-04.
-  - 18 samples: "type argument … has the wrong arity (expected N lifetime and N ordinary arguments, found N and N)". Families: `fixed_layout_byte_roundtrip` 18.
-  - 16 samples: "exact arithmetic". Families: `data_where_standing` 13, `checked_dependency_reuse` 1, `bounded_exact_bareiss_step` 1, `build_member_selection` 1.
-  - 15 samples: "builtin operator … takes unqualified operands only, but … has type … and no operator … is declared for it; remove the domain with a cast first, such a". Families: `foreign_nested_record_backing` 10, `computed_owned_operands` 1, `corrected_mass_domain` 1, `operator_requires_effects` 1, `plan_bits_compact` 1, `mold_front_vent_analysis` 1.
+  - Finish [the target-selected fixed-layout decoder](samples/spec/layouts/fixed_layout_byte_roundtrip/target_body/main.omg). Its nested `roundtrip.bad()` executes `crash Trap` with no declared crash route. Keep the 41 and 42 checks and the unguarded twin's refusal at the escaping borrow.
+  - Align [checked dependency reuse](samples/spec/language/checked_dependency_reuse/README.md) with the [verification-unit boundary](wiki/spec/language/state_contracts.md#verification-unit-boundary). The caller needs the result of `count(19)` to subtract 19, but the dependency publishes no result guarantee.
+  - Provide the matching-host C fixture for [foreign nested record backing](samples/spec/build/foreign_nested_record_backing/README.md) to native execution and to the Psi host. Verify the retained storage programs and their early-read refusals.
+  - Check the qualified operands in [mold front and vent analysis](samples/programs/scientific/mold_front_vent_analysis/README.md) against the declared operators.
 
 - **SAMPLE-SECTOR-CONTENT-CUSTODY.** The placement collapse (#8765) resolved the earlier gated failures. `address_count_partition`, `borrowed_content_partition`, `content_interval_adjacency`, `content_reunion`, `finite_family_owned_field`, `generic_content_transfer`, `independent_content_partition`, `write_only_reference_store` and `fixed_layout_bit_observation` pass their `local` pair. The ungated `foreign_retained_shared_borrow` controls are listed below with their current stops.
 
