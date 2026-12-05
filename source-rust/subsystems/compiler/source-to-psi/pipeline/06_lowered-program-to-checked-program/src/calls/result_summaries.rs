@@ -584,16 +584,27 @@ impl<'a, 'known> Returned<'a, 'known> {
     }
 }
 
-/// The observations of structural inputs that the machine's `requires`
-/// clauses state, each with the term a guarantee would read for it at the
-/// return over `edge`. A summary may relate `result` to these and to nothing
-/// else in storage: the contract already names them, and the caller binds
-/// them at the call exactly as it does for a written `ensures`.
+/// The observations of structural inputs that a summary may name, each with
+/// the term a guarantee would read for it at the return over `edge`: those
+/// the machine's `requires` clauses state, and each scalar field of a record
+/// input the machine cannot change, such as `frame.tag` of a validity test
+/// `valid(frame: Frame) -> bool { frame.tag == 165u8 }`. A summary may relate
+/// `result` to these and to nothing else in storage: the caller binds an
+/// input's fields at the call exactly as it does for a written `ensures`.
 fn input_observations(
     lowered: &TerminalMachine,
+    types: &[terminal_psi::StructuralTypeDeclaration],
     returned: &mut dyn Bindings<Error = Unbound>,
 ) -> Vec<(ScalarTerm, ScalarTerm)> {
     let mut terms = Vec::new();
+    for formal in &lowered.structural_parameters {
+        if matches!(
+            formal.access,
+            terminal_psi::StructuralAccess::Owned | terminal_psi::StructuralAccess::SharedBorrow
+        ) {
+            immutable_field_terms(types, formal.place, formal.structural_type, &mut terms);
+        }
+    }
     for clause in &lowered.contract.requires {
         clause.visit_scalar_terms(|term| {
             if matches!(
@@ -621,6 +632,56 @@ fn input_observations(
             _ => None,
         })
         .collect()
+}
+
+/// The integer and Boolean fields of a record input, through nested records
+/// up to a small depth, as the terms a contract names them by.
+fn immutable_field_terms(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    root: PlaceId,
+    structural_type: semantic_vocabulary::StructuralTypeId,
+    terms: &mut Vec<ScalarTerm>,
+) {
+    const MAXIMUM_DEPTH: usize = 4;
+    let mut pending = vec![(structural_type, Vec::new())];
+    while let Some((structural_type, path)) = pending.pop() {
+        let Some(terminal_psi::StructuralTypeShape::Record { fields, .. }) =
+            terminal_psi::find_structural_type(types, structural_type)
+                .map(|declaration| &declaration.shape)
+        else {
+            continue;
+        };
+        for field in fields {
+            if field.relevance.is_erased() {
+                continue;
+            }
+            let mut field_path: Vec<CanonicalStructuralPathSegment> = path.clone();
+            field_path.push(CanonicalStructuralPathSegment::Field(field.id));
+            let term = match field.field_type {
+                terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(scalar_type)) => {
+                    ScalarTerm::IntegerField {
+                        version: semantic_vocabulary::ContentPlaceVersion::Current,
+                        root,
+                        path: field_path,
+                        scalar_type,
+                    }
+                }
+                terminal_psi::StructuralFieldType::Scalar(ScalarType::Boolean) => {
+                    ScalarTerm::boolean_field_path(root, field_path)
+                }
+                terminal_psi::StructuralFieldType::Structural(nested)
+                    if path.len() < MAXIMUM_DEPTH =>
+                {
+                    pending.push((nested, field_path));
+                    continue;
+                }
+                _ => continue,
+            };
+            if !terms.contains(&term) {
+                terms.push(term);
+            }
+        }
+    }
 }
 
 impl Bindings for Returned<'_, '_> {
@@ -1345,7 +1406,11 @@ fn summarize<'module>(
                         *edge,
                         Construct::Edge(*edge),
                     ) {
-                        Ok(mut returned) => input_observations(lowered, &mut returned),
+                        Ok(mut returned) => input_observations(
+                            lowered,
+                            &module.types.structural_types,
+                            &mut returned,
+                        ),
                         Err(_) => Vec::new(),
                     },
                 );
