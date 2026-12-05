@@ -195,7 +195,7 @@ fn effects_on_path(
                         place,
                         path,
                         event: AtomicAccessEvent::Store { value, .. },
-                        resident_obligation: None,
+                        resident_obligation: _,
                     } => {
                         let target = memory.locate(&frame.bindings, *place, path)?;
                         let subject = subject_of(&roots, &target)?;
@@ -206,7 +206,7 @@ fn effects_on_path(
                         place,
                         path,
                         event,
-                        resident_obligation: None,
+                        resident_obligation: _,
                     } => {
                         let result = op.result.as_scalar()?;
                         let target = memory.locate(&frame.bindings, *place, path)?;
@@ -223,7 +223,6 @@ fn effects_on_path(
                         });
                         sampled = Some((result, ordinal));
                     }
-                    OperationKind::AtomicAccess { .. } => return None,
                     OperationKind::MoveStructuralValue { source }
                     | OperationKind::DecomposeStructuralValue { subject: source }
                         if roots.iter().any(|(_, root)| {

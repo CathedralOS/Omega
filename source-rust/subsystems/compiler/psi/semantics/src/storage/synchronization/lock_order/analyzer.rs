@@ -24,12 +24,15 @@ pub(super) struct PreparedWorker {
     pub(super) entry_machine: MachineId,
     pub(super) arguments: Vec<Option<LockBinding>>,
     pub(super) initial_stores: Vec<(LockResource, Scalar)>,
+    pub(super) guaranteed: bool,
 }
 
 #[derive(Clone)]
 pub(super) struct BodyAnalysis {
     pub(super) summary: LockOrderSummary,
     pub(super) all_constraints: Vec<LockOrderEdge<LockResource>>,
+    pub(super) all_protocol_events: Vec<ProtocolEvent<LockResource>>,
+    pub(super) exit_held: Vec<(LockResource, SpinCondition)>,
     pub(super) prepared_workers: Vec<PreparedWorker>,
 }
 
@@ -45,6 +48,31 @@ pub(super) enum LockBinding {
         fields: Vec<(Vec<StructuralPathSegment>, LockTargets)>,
         guard: Option<GuardBinding>,
     },
+}
+
+pub(super) fn binding_has_local(binding: &LockBinding) -> bool {
+    fn resource_has_local(res: &LockResource) -> bool {
+        match res {
+            LockResource::Local { .. } => true,
+            LockResource::Formal(_) => false,
+            LockResource::ProviderResult { input_regions, .. } => {
+                input_regions.iter().any(resource_has_local)
+            }
+        }
+    }
+    let has_local = |targets: &LockTargets| targets.resources().iter().any(resource_has_local);
+    match binding {
+        LockBinding::Resource(targets) | LockBinding::Reference(targets) => has_local(targets),
+        LockBinding::Record { fields, guard } => {
+            fields.iter().any(|(_, targets)| has_local(targets))
+                || guard.as_ref().is_some_and(|guard| {
+                    guard
+                        .cleanup_stores
+                        .iter()
+                        .any(|(targets, _)| has_local(targets))
+                })
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -161,6 +189,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         ..LockOrderSummary::default()
                     },
                     all_constraints: Vec::new(),
+                    all_protocol_events: Vec::new(),
+                    exit_held: Vec::new(),
                     prepared_workers: Vec::new(),
                 });
             }
@@ -180,6 +210,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         ..LockOrderSummary::default()
                     },
                     all_constraints: Vec::new(),
+                    all_protocol_events: Vec::new(),
+                    exit_held: Vec::new(),
                     prepared_workers: Vec::new(),
                 });
             }
@@ -284,10 +316,28 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut exit_stores: Option<Vec<(LockResource, Scalar)>> = None;
         let mut exit_mask: Option<MaskState> = None;
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
-        let mut unresolved_binding = None;
+        let mut unresolved_binding =
+            if super::super::spin::has_atomic_dependent_same_arg_cycle(self.module, machine) {
+                let op_id = machine
+                    .operations()
+                    .find(|op| matches!(op.kind, OperationKind::AtomicAccess { .. }))
+                    .or_else(|| machine.operations().next())
+                    .map(|op| op.id)
+                    .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+                Some(PrivateWaitFailure {
+                    machine: machine.id,
+                    operation: op_id,
+                    cause: ProgressFailure::Unproved,
+                })
+            } else {
+                None
+            };
         let mut unknown_call: Option<(MachineId, OperationId)> = None;
+        let mut callee_may_diverge = false;
+        let mut callee_prepares_workers = false;
         let mut block_workers = vec![Vec::new(); block_count];
         let mut block_may_crash = vec![false; block_count];
+        let mut block_may_block = vec![false; block_count];
 
         while let Some(b_idx) = worklist.pop() {
             in_queue[b_idx] = false;
@@ -313,7 +363,15 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
 
                 if let Some(call) = op.declared_invocation() {
                     let prev_len = events.len();
-                    self.step_declared_call(
+                    let preceded_by_crash_or_wait = may_have_crashed
+                        || events.iter().any(|ev| {
+                            matches!(
+                                ev,
+                                ProtocolEvent::WaitSignal { .. }
+                                    | ProtocolEvent::AcquireLock { .. }
+                            )
+                        });
+                    let call_may_diverge = self.step_declared_call(
                         machine,
                         op,
                         &call,
@@ -330,6 +388,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut unknown_call,
                         &mut unresolved_binding,
                         prepared_workers,
+                        preceded_by_crash_or_wait,
                     );
                     if may_have_crashed {
                         for ev in &mut events[prev_len..] {
@@ -338,10 +397,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             }
                         }
                     }
-                    if declared_callee_may_crash(self.module, call.callee) {
+                    if declared_callee_may_crash(self.module, call.callee) || call_may_diverge {
                         may_have_crashed = true;
                         block_may_crash[b_idx] = true;
                     }
+                    callee_may_diverge |= call_may_diverge;
                     continue;
                 }
 
@@ -391,14 +451,63 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 if callee.summary.unknown_call.is_some() {
                                     unknown_call.get_or_insert((machine.id, op.id));
                                 }
+                                if callee.summary.unknown_while_holding.is_some() {
+                                    unknown_while_holding.get_or_insert((machine.id, op.id));
+                                }
+                                callee_may_diverge |= callee.summary.may_diverge;
+                                if !callee.prepared_workers.is_empty() {
+                                    let caller_args: Vec<Option<LockBinding>> = call
+                                        .structural_arguments
+                                        .iter()
+                                        .map(|arg| capture_argument_binding(&places, arg))
+                                        .collect();
+                                    for worker in &callee.prepared_workers {
+                                        if worker.arguments.iter().flatten().any(binding_has_local)
+                                        {
+                                            unresolved_binding.get_or_insert(PrivateWaitFailure {
+                                                machine: worker.preparation.0,
+                                                operation: worker.preparation.1,
+                                                cause: ProgressFailure::Unproved,
+                                            });
+                                        }
+                                        let remapped = worker
+                                            .arguments
+                                            .iter()
+                                            .map(|arg| {
+                                                arg.as_ref().and_then(|b| {
+                                                    substitute_binding(b, &caller_args)
+                                                })
+                                            })
+                                            .collect();
+                                        prepared_workers.push(PreparedWorker {
+                                            preparation: worker.preparation,
+                                            entry_machine: worker.entry_machine,
+                                            arguments: remapped,
+                                            initial_stores: Vec::new(),
+                                            guaranteed: false,
+                                        });
+                                    }
+                                }
                                 union_held(&mut merged_held, &arm_held);
                                 intersect_stores(&mut merged_stores, &arm_stores);
                                 merged_mask = merged_mask.join(arm_mask);
                             } else {
+                                callee_may_diverge = true;
                                 unknown_call.get_or_insert((machine.id, op.id));
                                 if !held.is_empty() {
                                     unknown_while_holding.get_or_insert((machine.id, op.id));
+                                    for (held_lock, _) in &held {
+                                        insert_unmasked(
+                                            &mut all_unmasked,
+                                            held_lock.clone(),
+                                            machine.id,
+                                            op.id,
+                                        );
+                                    }
                                 }
+                                intersect_stores(&mut merged_stores, &[]);
+                                merged_mask = MaskState::MayUnmasked;
+                                enables_interrupts = true;
                             }
                         }
                         held = merged_held;
@@ -407,10 +516,22 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             def_stores = s;
                         }
                     } else {
+                        callee_may_diverge = true;
                         unknown_call.get_or_insert((machine.id, op.id));
                         if !held.is_empty() {
                             unknown_while_holding.get_or_insert((machine.id, op.id));
+                            for (held_lock, _) in &held {
+                                insert_unmasked(
+                                    &mut all_unmasked,
+                                    held_lock.clone(),
+                                    machine.id,
+                                    op.id,
+                                );
+                            }
                         }
+                        def_stores.clear();
+                        mask = MaskState::MayUnmasked;
+                        enables_interrupts = true;
                     }
                     continue;
                 }
@@ -603,7 +724,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         place,
                         path,
                         event,
-                        resident_obligation: None,
+                        resident_obligation: _,
                     } if !matches!(event, AtomicAccessEvent::Load { .. }) => {
                         if let Some(target) = resolve_resource(&places, *place, path) {
                             if let AtomicAccessEvent::Store { value, .. } = event
@@ -636,7 +757,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     _ => {}
                 }
             }
-            block_events[b_idx] = events;
+            let cleanup_op = block
+                .operations
+                .last()
+                .map(|op| op.id)
+                .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
 
             // Apply owned cleanup actions on the block's terminator edges.
             match &block.terminator {
@@ -649,7 +774,36 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 | Terminator::ReturnStructural {
                     cleanup_actions, ..
                 } => {
-                    self.apply_cleanups(cleanup_actions, &places, &mut held, &mut def_stores);
+                    let prev_len = events.len();
+                    let cleanup_may_fail = self.apply_cleanups(
+                        cleanup_actions,
+                        &places,
+                        machine.id,
+                        cleanup_op,
+                        &mut held,
+                        &mut def_stores,
+                        &mut mask,
+                        &mut enables_interrupts,
+                        &mut all_acquires,
+                        &mut all_constraints,
+                        &mut all_unmasked,
+                        &mut events,
+                        &mut unknown_while_holding,
+                        &mut unknown_call,
+                        &mut unresolved_binding,
+                        &mut callee_prepares_workers,
+                    );
+                    if may_have_crashed {
+                        for ev in &mut events[prev_len..] {
+                            if let ProtocolEvent::WriteSignal { guaranteed, .. } = ev {
+                                *guaranteed = false;
+                            }
+                        }
+                    }
+                    if cleanup_may_fail {
+                        block_may_crash[b_idx] = true;
+                        callee_may_diverge = true;
+                    }
                     union_held(&mut exit_held, &held);
                     intersect_stores(&mut exit_stores, &def_stores);
                     exit_mask = Some(exit_mask.map_or(mask, |prev| prev.join(mask)));
@@ -657,23 +811,49 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 Terminator::Jump { .. }
                 | Terminator::Conditional { .. }
                 | Terminator::StructuralCase { .. } => {
-                    for (arm, edge) in
-                        crate::control_graph::feasible_bindings(block, conditions[b_idx])
-                            .enumerate()
-                    {
-                        let (mut cleaned_held, mut cleaned_stores);
-                        let (edge_held, edge_stores) = if edge.cleanup_actions.is_empty() {
-                            (&held, &def_stores)
+                    let feasible: Vec<_> =
+                        crate::control_graph::feasible_bindings(block, conditions[b_idx]).collect();
+                    let multi_arm = feasible.len() > 1;
+                    for (arm, edge) in feasible.into_iter().enumerate() {
+                        let (mut cleaned_held, mut cleaned_stores, mut cleaned_mask);
+                        let (edge_held, edge_stores, edge_mask) = if edge.cleanup_actions.is_empty()
+                        {
+                            (&held, &def_stores, mask)
                         } else {
                             cleaned_held = held.clone();
                             cleaned_stores = def_stores.clone();
-                            self.apply_cleanups(
+                            cleaned_mask = mask;
+                            let prev_len = events.len();
+                            let cleanup_may_fail = self.apply_cleanups(
                                 edge.cleanup_actions,
                                 &places,
+                                machine.id,
+                                cleanup_op,
                                 &mut cleaned_held,
                                 &mut cleaned_stores,
+                                &mut cleaned_mask,
+                                &mut enables_interrupts,
+                                &mut all_acquires,
+                                &mut all_constraints,
+                                &mut all_unmasked,
+                                &mut events,
+                                &mut unknown_while_holding,
+                                &mut unknown_call,
+                                &mut unresolved_binding,
+                                &mut callee_prepares_workers,
                             );
-                            (&cleaned_held, &cleaned_stores)
+                            if may_have_crashed || multi_arm {
+                                for ev in &mut events[prev_len..] {
+                                    if let ProtocolEvent::WriteSignal { guaranteed, .. } = ev {
+                                        *guaranteed = false;
+                                    }
+                                }
+                            }
+                            if cleanup_may_fail {
+                                block_may_crash[b_idx] = true;
+                                callee_may_diverge = true;
+                            }
+                            (&cleaned_held, &cleaned_stores, cleaned_mask)
                         };
                         let Some(&successor) = block_indices.get(&edge.target) else {
                             continue;
@@ -694,7 +874,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             &places,
                             edge_held,
                             edge_stores,
-                            mask,
+                            edge_mask,
                             &mut reachable,
                             &mut block_held,
                             &mut block_stores,
@@ -708,11 +888,147 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }
                     }
                 }
+                Terminator::InvokeNoNormal {
+                    callee,
+                    structural_arguments,
+                    ..
+                } => {
+                    if let Some(callee_body) = self.summarize_machine(*callee, mask) {
+                        let preceded_by_crash_or_wait = may_have_crashed
+                            || events.iter().any(|ev| {
+                                matches!(
+                                    ev,
+                                    ProtocolEvent::WaitSignal { .. }
+                                        | ProtocolEvent::AcquireLock { .. }
+                                )
+                            });
+                        let pre_call_stores = if callee_body.prepared_workers.is_empty() {
+                            Vec::new()
+                        } else {
+                            def_stores.clone()
+                        };
+                        let prev_len = events.len();
+                        if let Err(failure) = apply_callee_summary(
+                            &callee_body.summary,
+                            structural_arguments,
+                            &places,
+                            machine.id,
+                            cleanup_op,
+                            &mut held,
+                            &mut def_stores,
+                            &mut mask,
+                            &mut enables_interrupts,
+                            &mut all_acquires,
+                            &mut all_constraints,
+                            &mut all_unmasked,
+                            &mut events,
+                        ) {
+                            unresolved_binding.get_or_insert(failure);
+                        }
+                        if may_have_crashed {
+                            for ev in &mut events[prev_len..] {
+                                if let ProtocolEvent::WriteSignal { guaranteed, .. } = ev {
+                                    *guaranteed = false;
+                                }
+                            }
+                        }
+                        if callee_body.summary.unknown_call.is_some() {
+                            unknown_call.get_or_insert((machine.id, cleanup_op));
+                        }
+                        if callee_body.summary.unknown_while_holding.is_some() {
+                            unknown_while_holding.get_or_insert((machine.id, cleanup_op));
+                        }
+                        if !callee_body.prepared_workers.is_empty() {
+                            let caller_args: Vec<Option<LockBinding>> = structural_arguments
+                                .iter()
+                                .map(|arg| capture_argument_binding(&places, arg))
+                                .collect();
+                            for worker in &callee_body.prepared_workers {
+                                if worker.arguments.iter().flatten().any(binding_has_local) {
+                                    unresolved_binding.get_or_insert(PrivateWaitFailure {
+                                        machine: worker.preparation.0,
+                                        operation: worker.preparation.1,
+                                        cause: ProgressFailure::Unproved,
+                                    });
+                                }
+                                let remapped = worker
+                                    .arguments
+                                    .iter()
+                                    .map(|arg| {
+                                        arg.as_ref()
+                                            .and_then(|b| substitute_binding(b, &caller_args))
+                                    })
+                                    .collect();
+                                let guaranteed = worker.guaranteed && !preceded_by_crash_or_wait;
+                                let mut remapped_stores = if guaranteed {
+                                    pre_call_stores.clone()
+                                } else {
+                                    Vec::new()
+                                };
+                                if guaranteed {
+                                    for (res, val) in &worker.initial_stores {
+                                        if let Some(formal) = res.as_formal()
+                                            && let Some(mapped) =
+                                                substitute_in_bindings(formal, &caller_args)
+                                        {
+                                            let Some(mapped_lock) = mapped.exact() else {
+                                                remapped_stores.retain(|(resource, _)| {
+                                                    !mapped.resources().contains(resource)
+                                                });
+                                                continue;
+                                            };
+                                            let mapped = mapped_lock.clone();
+                                            if let Some(existing) = remapped_stores
+                                                .iter_mut()
+                                                .find(|(r, _)| r == &mapped)
+                                            {
+                                                existing.1 = *val;
+                                            } else {
+                                                remapped_stores.push((mapped, *val));
+                                            }
+                                        }
+                                    }
+                                }
+                                prepared_workers.push(PreparedWorker {
+                                    preparation: worker.preparation,
+                                    entry_machine: worker.entry_machine,
+                                    arguments: remapped,
+                                    initial_stores: remapped_stores,
+                                    guaranteed,
+                                });
+                            }
+                        }
+                    } else {
+                        unknown_call.get_or_insert((machine.id, cleanup_op));
+                        if !held.is_empty() {
+                            unknown_while_holding.get_or_insert((machine.id, cleanup_op));
+                            for (held_lock, _) in &held {
+                                insert_unmasked(
+                                    &mut all_unmasked,
+                                    held_lock.clone(),
+                                    machine.id,
+                                    cleanup_op,
+                                );
+                            }
+                        }
+                        def_stores.clear();
+                        mask = MaskState::MayUnmasked;
+                        enables_interrupts = true;
+                    }
+                }
                 Terminator::Crash { .. }
                 | Terminator::EliminateEmpty { .. }
-                | Terminator::ExternalCompletion { .. }
-                | Terminator::InvokeNoNormal { .. } => {}
+                | Terminator::ExternalCompletion { .. } => {}
             }
+            if events.iter().any(|ev| {
+                matches!(
+                    ev,
+                    ProtocolEvent::WaitSignal { .. } | ProtocolEvent::AcquireLock { .. }
+                )
+            }) {
+                block_may_block[b_idx] = true;
+            }
+            block_events[b_idx] = events;
         }
 
         // Check if this machine constructs an owned guard whose cleanup releases formal locks.
@@ -727,8 +1043,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         formal_acquires.dedup();
 
         let formal_holds: Vec<(LockSubject, SpinCondition)> = exit_held
-            .into_iter()
-            .filter_map(|(r, c)| Some((r.as_formal()?.clone(), c)))
+            .iter()
+            .filter_map(|(r, c)| Some((r.as_formal()?.clone(), *c)))
             .collect();
 
         let formal_stores: Vec<(LockSubject, Scalar)> = exit_stores
@@ -756,6 +1072,17 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             .collect();
         dedup_unmasked(&mut formal_unmasked);
 
+        if let Some(self_loop) = all_constraints
+            .iter()
+            .find(|e| e.before == e.after && e.before.as_formal().is_none())
+        {
+            unresolved_binding.get_or_insert(PrivateWaitFailure {
+                machine: self_loop.machine,
+                operation: self_loop.operation,
+                cause: ProgressFailure::Deadlock,
+            });
+        }
+
         let must_execute = must_execute_without_crash(
             machine,
             entry_idx,
@@ -764,16 +1091,63 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             &conditions,
             &block_indices,
         );
-        let formal_protocol_events: Vec<ProtocolEvent<LockSubject>> = rpo_order
+        // If a block `b_wait` containing a `WaitSignal`/`AcquireLock` appears
+        // AFTER `idx` in `rpo_order` yet can reach `idx` in the CFG (e.g. a loop
+        // body after its loop exit in RPO), flattening in `rpo_order` would emit
+        // `idx`'s `WriteSignal` before `b_wait`'s wait. Clear `guaranteed` there.
+        let mut rpo_pos = vec![usize::MAX; block_count];
+        for (pos, &idx) in rpo_order.iter().enumerate() {
+            rpo_pos[idx] = pos;
+        }
+        let mut preceded_by_later_rpo_wait = vec![false; block_count];
+        for wait_idx in 0..block_count {
+            if !reachable[wait_idx] || !block_may_block[wait_idx] {
+                continue;
+            }
+            let wait_pos = rpo_pos[wait_idx];
+            let mut seen = vec![false; block_count];
+            let mut stack = vec![wait_idx];
+            seen[wait_idx] = true;
+            while let Some(u) = stack.pop() {
+                for edge in
+                    crate::control_graph::feasible_bindings(&machine.blocks[u], conditions[u])
+                {
+                    if let Some(&next) = block_indices.get(&edge.target)
+                        && !seen[next]
+                    {
+                        seen[next] = true;
+                        if rpo_pos[next] < wait_pos {
+                            preceded_by_later_rpo_wait[next] = true;
+                        }
+                        stack.push(next);
+                    }
+                }
+            }
+        }
+        let all_protocol_events: Vec<ProtocolEvent<LockResource>> = rpo_order
             .into_iter()
             .filter(|&idx| reachable[idx])
             .flat_map(|idx| {
-                let is_must = must_execute[idx];
+                let is_must = must_execute[idx] && !preceded_by_later_rpo_wait[idx];
                 std::mem::take(&mut block_events[idx])
                     .into_iter()
-                    .map(move |ev| (is_must, ev))
+                    .map(move |ev| match ev {
+                        ProtocolEvent::WriteSignal {
+                            subject,
+                            value,
+                            guaranteed,
+                        } => ProtocolEvent::WriteSignal {
+                            subject,
+                            value,
+                            guaranteed: guaranteed && is_must,
+                        },
+                        other => other,
+                    })
             })
-            .filter_map(|(is_must, ev)| match ev {
+            .collect();
+        let formal_protocol_events: Vec<ProtocolEvent<LockSubject>> = all_protocol_events
+            .iter()
+            .filter_map(|ev| match ev {
                 ProtocolEvent::AcquireLock {
                     subject,
                     while_value,
@@ -781,9 +1155,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     operation,
                 } => Some(ProtocolEvent::AcquireLock {
                     subject: subject.as_formal()?.clone(),
-                    while_value,
-                    machine,
-                    operation,
+                    while_value: *while_value,
+                    machine: *machine,
+                    operation: *operation,
                 }),
                 ProtocolEvent::WaitSignal {
                     subject,
@@ -793,13 +1167,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     operation,
                 } => Some(ProtocolEvent::WaitSignal {
                     subject: subject.as_formal()?.clone(),
-                    while_value,
+                    while_value: *while_value,
                     held_locks: held_locks
-                        .into_iter()
+                        .iter()
                         .filter_map(|l| l.as_formal().cloned())
                         .collect(),
-                    machine,
-                    operation,
+                    machine: *machine,
+                    operation: *operation,
                 }),
                 ProtocolEvent::WriteSignal {
                     subject,
@@ -807,14 +1181,59 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     guaranteed,
                 } => Some(ProtocolEvent::WriteSignal {
                     subject: subject.as_formal()?.clone(),
-                    value,
-                    guaranteed: guaranteed && is_must,
+                    value: *value,
+                    guaranteed: *guaranteed,
                 }),
                 ProtocolEvent::MayResetSignal { subject } => Some(ProtocolEvent::MayResetSignal {
                     subject: subject.as_formal()?.clone(),
                 }),
             })
             .collect();
+
+        let nonformal_wait = all_protocol_events.iter().find_map(|ev| match ev {
+            ProtocolEvent::WaitSignal {
+                subject,
+                machine,
+                operation,
+                ..
+            } if subject.as_formal().is_none() => Some((*machine, *operation)),
+            _ => None,
+        });
+        let may_diverge = machine.contract.termination
+            != semantic_vocabulary::Termination::Terminates
+            && (super::super::spin::has_control_cycle(machine)
+                || callee_may_diverge
+                || unknown_call.is_some()
+                || nonformal_wait.is_some());
+
+        let block_may_crash_or_block: Vec<bool> = block_may_crash
+            .iter()
+            .zip(&block_may_block)
+            .map(|(&c, &b)| c || b)
+            .collect();
+        let must_execute_before_wait = must_execute_without_crash(
+            machine,
+            entry_idx,
+            &reachable,
+            &block_may_crash_or_block,
+            &conditions,
+            &block_indices,
+        );
+        let prepared_workers: Vec<PreparedWorker> = block_workers
+            .into_iter()
+            .enumerate()
+            .flat_map(|(idx, workers)| {
+                let block_guaranteed = reachable[idx] && must_execute_before_wait[idx];
+                workers.into_iter().map(move |mut worker| {
+                    worker.guaranteed &= block_guaranteed;
+                    if !worker.guaranteed {
+                        worker.initial_stores.clear();
+                    }
+                    worker
+                })
+            })
+            .collect();
+        let prepares_workers = !prepared_workers.is_empty() || callee_prepares_workers;
 
         Some(BodyAnalysis {
             summary: LockOrderSummary {
@@ -831,9 +1250,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 unknown_while_holding,
                 unknown_call,
                 unresolved_binding,
+                may_diverge,
+                prepares_workers,
+                nonformal_wait,
             },
             all_constraints,
-            prepared_workers: block_workers.into_iter().flatten().collect(),
+            all_protocol_events,
+            exit_held,
+            prepared_workers,
         })
     }
 
@@ -856,7 +1280,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         unknown_call: &mut Option<(MachineId, OperationId)>,
         unresolved_binding: &mut Option<PrivateWaitFailure>,
         prepared_workers: &mut Vec<PreparedWorker>,
-    ) {
+        preceded_by_crash_or_wait: bool,
+    ) -> bool {
         if let TargetMachineCallable::Boundary(slot) = call.callee {
             // `OwnedActivation::Prepare`: record worker entry and actual structural arguments.
             if let Some(&worker_entry) = self.prepared_by_boundary.get(&slot) {
@@ -865,13 +1290,19 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     .iter()
                     .map(|arg| capture_argument_binding(places, arg))
                     .collect();
+                let guaranteed = !preceded_by_crash_or_wait;
                 prepared_workers.push(PreparedWorker {
                     preparation: (machine.id, op.id),
                     entry_machine: worker_entry,
                     arguments,
-                    initial_stores: def_stores.clone(),
+                    initial_stores: if guaranteed {
+                        def_stores.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    guaranteed,
                 });
-                return;
+                return false;
             }
             // `view_static_interrupt_context`: binds the handler's returned `@Context`
             // borrow to parameter 0 (the installation's shared `@Context`).
@@ -892,7 +1323,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         ))),
                     );
                 }
-                return;
+                return false;
             }
         }
 
@@ -900,6 +1331,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         match resolved {
             Some(SelectedCall::Local(callee_id)) => {
                 if let Some(callee) = self.summarize_machine(callee_id, *mask) {
+                    let pre_call_stores = if callee.prepared_workers.is_empty() {
+                        Vec::new()
+                    } else {
+                        def_stores.clone()
+                    };
                     if let Err(failure) = apply_callee_summary(
                         &callee.summary,
                         call.structural_arguments,
@@ -920,6 +1356,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if callee.summary.unknown_call.is_some() {
                         unknown_call.get_or_insert((machine.id, op.id));
                     }
+                    if callee.summary.unknown_while_holding.is_some() {
+                        unknown_while_holding.get_or_insert((machine.id, op.id));
+                    }
                     bind_returned_value(&callee.summary, op, call.structural_arguments, places);
                     if !callee.prepared_workers.is_empty() {
                         let caller_args: Vec<Option<LockBinding>> = call
@@ -928,6 +1367,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             .map(|arg| capture_argument_binding(places, arg))
                             .collect();
                         for worker in &callee.prepared_workers {
+                            if worker.arguments.iter().flatten().any(binding_has_local) {
+                                unresolved_binding.get_or_insert(PrivateWaitFailure {
+                                    machine: worker.preparation.0,
+                                    operation: worker.preparation.1,
+                                    cause: ProgressFailure::Unproved,
+                                });
+                            }
                             let remapped = worker
                                 .arguments
                                 .iter()
@@ -936,25 +1382,32 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         .and_then(|b| substitute_binding(b, &caller_args))
                                 })
                                 .collect();
-                            let mut remapped_stores = def_stores.clone();
-                            for (res, val) in &worker.initial_stores {
-                                if let Some(formal) = res.as_formal()
-                                    && let Some(mapped) =
-                                        substitute_in_bindings(formal, &caller_args)
-                                {
-                                    let Some(mapped_lock) = mapped.exact() else {
-                                        remapped_stores.retain(|(resource, _)| {
-                                            !mapped.resources().contains(resource)
-                                        });
-                                        continue;
-                                    };
-                                    let mapped = mapped_lock.clone();
-                                    if let Some(existing) =
-                                        remapped_stores.iter_mut().find(|(r, _)| r == &mapped)
+                            let guaranteed = worker.guaranteed && !preceded_by_crash_or_wait;
+                            let mut remapped_stores = if guaranteed {
+                                pre_call_stores.clone()
+                            } else {
+                                Vec::new()
+                            };
+                            if guaranteed {
+                                for (res, val) in &worker.initial_stores {
+                                    if let Some(formal) = res.as_formal()
+                                        && let Some(mapped) =
+                                            substitute_in_bindings(formal, &caller_args)
                                     {
-                                        existing.1 = *val;
-                                    } else {
-                                        remapped_stores.push((mapped, *val));
+                                        let Some(mapped_lock) = mapped.exact() else {
+                                            remapped_stores.retain(|(resource, _)| {
+                                                !mapped.resources().contains(resource)
+                                            });
+                                            continue;
+                                        };
+                                        let mapped = mapped_lock.clone();
+                                        if let Some(existing) =
+                                            remapped_stores.iter_mut().find(|(r, _)| r == &mapped)
+                                        {
+                                            existing.1 = *val;
+                                        } else {
+                                            remapped_stores.push((mapped, *val));
+                                        }
                                     }
                                 }
                             }
@@ -963,11 +1416,23 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 entry_machine: worker.entry_machine,
                                 arguments: remapped,
                                 initial_stores: remapped_stores,
+                                guaranteed,
                             });
                         }
                     }
-                } else if !held.is_empty() {
-                    unknown_while_holding.get_or_insert((machine.id, op.id));
+                    return callee.summary.may_diverge;
+                } else {
+                    unknown_call.get_or_insert((machine.id, op.id));
+                    if !held.is_empty() {
+                        unknown_while_holding.get_or_insert((machine.id, op.id));
+                        for (held_lock, _) in held.iter() {
+                            insert_unmasked(all_unmasked, held_lock.clone(), machine.id, op.id);
+                        }
+                    }
+                    def_stores.clear();
+                    *mask = MaskState::MayUnmasked;
+                    *enables_interrupts = true;
+                    return true;
                 }
             }
             Some(SelectedCall::ImportedWait(wait)) => {
@@ -1028,6 +1493,21 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     ) {
                         unresolved_binding.get_or_insert(failure);
                     }
+                } else {
+                    unresolved_binding.get_or_insert(PrivateWaitFailure {
+                        machine: machine.id,
+                        operation: op.id,
+                        cause: ProgressFailure::Unproved,
+                    });
+                    unknown_call.get_or_insert((machine.id, op.id));
+                    if !held.is_empty() {
+                        unknown_while_holding.get_or_insert((machine.id, op.id));
+                        for (held_lock, _) in held.iter() {
+                            insert_unmasked(all_unmasked, held_lock.clone(), machine.id, op.id);
+                        }
+                    }
+                    def_stores.clear();
+                    return true;
                 }
             }
             Some(SelectedCall::ImportedLockOrder(summary))
@@ -1052,7 +1532,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 if summary.unknown_call.is_some() {
                     unknown_call.get_or_insert((machine.id, op.id));
                 }
+                if summary.unknown_while_holding.is_some() {
+                    unknown_while_holding.get_or_insert((machine.id, op.id));
+                }
                 bind_returned_value(&summary, op, call.structural_arguments, places);
+                return summary.may_diverge;
             }
             Some(SelectedCall::ImportedEffects(_, None)) => {
                 // Imported NormalEffects without lock-order or protocol events.
@@ -1077,39 +1561,120 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     );
                 }
             }
-            Some(SelectedCall::UnresolvedImport) | None => {
+            Some(SelectedCall::UnresolvedImport) => {
+                unknown_call.get_or_insert((machine.id, op.id));
                 if !held.is_empty() {
-                    // Ignore inert boundary calls that cannot touch any lock.
-                    let is_inert = match call.callee {
-                        TargetMachineCallable::Boundary(slot) => {
-                            self.module.boundary_machine(slot).is_some_and(|row| {
-                                call.structural_arguments.is_empty()
-                                    && row.published_service_ceiling.is_empty()
-                                    && row.published_synchronous_entries.is_empty()
-                            })
-                        }
-                        TargetMachineCallable::Machine(_) => false,
-                    };
-                    if !is_inert {
+                    unknown_while_holding.get_or_insert((machine.id, op.id));
+                    for (held_lock, _) in held.iter() {
+                        insert_unmasked(all_unmasked, held_lock.clone(), machine.id, op.id);
+                    }
+                }
+                def_stores.clear();
+                *mask = MaskState::MayUnmasked;
+                *enables_interrupts = true;
+                return true;
+            }
+            None => {
+                // Ignore inert boundary calls that cannot touch any lock or mask state.
+                let is_inert = match call.callee {
+                    TargetMachineCallable::Boundary(slot) => {
+                        self.module.boundary_machine(slot).is_some_and(|row| {
+                            call.structural_arguments.is_empty()
+                                && row.published_service_ceiling.is_empty()
+                                && row.published_synchronous_entries.is_empty()
+                        })
+                    }
+                    TargetMachineCallable::Machine(_) => false,
+                };
+                if !is_inert {
+                    *mask = MaskState::MayUnmasked;
+                    *enables_interrupts = true;
+                    def_stores.clear();
+                    if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
+                        for (held_lock, _) in held.iter() {
+                            insert_unmasked(all_unmasked, held_lock.clone(), machine.id, op.id);
+                        }
                     }
                 }
             }
         }
+        false
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_cleanups(
         &mut self,
         actions: &[TerminalAffineCleanupAction],
         places: &Facts<PlaceId, LockBinding>,
+        caller_machine: MachineId,
+        caller_operation: OperationId,
         held: &mut Vec<(LockResource, SpinCondition)>,
         def_stores: &mut Vec<(LockResource, Scalar)>,
-    ) {
+        mask: &mut MaskState,
+        enables_interrupts: &mut bool,
+        all_acquires: &mut Vec<LockResource>,
+        all_constraints: &mut Vec<LockOrderEdge<LockResource>>,
+        all_unmasked: &mut Vec<(LockResource, MachineId, OperationId)>,
+        events: &mut Vec<ProtocolEvent<LockResource>>,
+        unknown_while_holding: &mut Option<(MachineId, OperationId)>,
+        unknown_call: &mut Option<(MachineId, OperationId)>,
+        unresolved_binding: &mut Option<PrivateWaitFailure>,
+        callee_prepares_workers: &mut bool,
+    ) -> bool {
+        let mut any_may_fail = false;
         for action in actions {
             let TerminalAffineCleanupAction::InvokeOwned(invocation) = action else {
                 continue;
             };
+            let action_prev_len = events.len();
+            let mut this_may_fail = declared_callee_may_crash(
+                self.module,
+                TargetMachineCallable::Machine(invocation.cleanup_machine),
+            );
             let Some(binding) = places.get(&invocation.subject.place) else {
+                if let Some(destructor) = self.summarize_machine(invocation.cleanup_machine, *mask)
+                {
+                    this_may_fail |= destructor.summary.may_diverge;
+                    if destructor.summary.enables_interrupts {
+                        *enables_interrupts = true;
+                        *mask = MaskState::MayUnmasked;
+                        for (held_lock, _) in held.iter() {
+                            insert_unmasked(
+                                all_unmasked,
+                                held_lock.clone(),
+                                caller_machine,
+                                caller_operation,
+                            );
+                        }
+                    }
+                    if destructor.summary.prepares_workers {
+                        *callee_prepares_workers = true;
+                    }
+                    if destructor.summary.has_lock_behavior()
+                        || destructor.summary.nonformal_wait.is_some()
+                        || destructor.summary.prepares_workers
+                    {
+                        unresolved_binding.get_or_insert(PrivateWaitFailure {
+                            machine: caller_machine,
+                            operation: caller_operation,
+                            cause: ProgressFailure::Unproved,
+                        });
+                    }
+                    if destructor.summary.unknown_call.is_some() {
+                        unknown_call.get_or_insert((caller_machine, caller_operation));
+                    }
+                    if destructor.summary.unknown_while_holding.is_some() {
+                        unknown_while_holding.get_or_insert((caller_machine, caller_operation));
+                    }
+                } else {
+                    this_may_fail = true;
+                    unknown_call.get_or_insert((caller_machine, caller_operation));
+                    if !held.is_empty() {
+                        unknown_while_holding.get_or_insert((caller_machine, caller_operation));
+                    }
+                }
+                any_may_fail |= this_may_fail;
                 continue;
             };
             if let LockBinding::Record {
@@ -1119,23 +1684,71 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             {
                 for (resource, scalar) in &guard.cleanup_stores {
                     apply_store_to_targets(resource, *scalar, held, def_stores);
+                    for lock in resource.resources() {
+                        events.push(ProtocolEvent::WriteSignal {
+                            subject: lock.clone(),
+                            value: *scalar,
+                            guaranteed: !any_may_fail && resource.exact().is_some(),
+                        });
+                    }
                 }
-            } else if let LockBinding::Record {
-                fields,
-                guard: None,
-            } = binding
-                && let Some(destructor) =
-                    self.summarize_machine(invocation.cleanup_machine, MaskState::MayUnmasked)
+            } else if let Some(destructor) =
+                self.summarize_machine(invocation.cleanup_machine, *mask)
             {
-                for (store_subj, scalar) in &destructor.summary.definite_stores {
-                    if store_subj.parameter == 0
-                        && let Some(target) = match_record_field(fields, &store_subj.path)
-                    {
-                        apply_store_to_targets(&target, *scalar, held, def_stores);
+                this_may_fail |= destructor.summary.may_diverge;
+                let subject_arg = [StructuralArgument {
+                    place: invocation.subject.place,
+                    path: invocation.subject.path.clone(),
+                    access: terminal_psi::StructuralAccess::Owned,
+                }];
+                if let Err(failure) = apply_callee_summary(
+                    &destructor.summary,
+                    &subject_arg,
+                    places,
+                    caller_machine,
+                    caller_operation,
+                    held,
+                    def_stores,
+                    mask,
+                    enables_interrupts,
+                    all_acquires,
+                    all_constraints,
+                    all_unmasked,
+                    events,
+                ) {
+                    unresolved_binding.get_or_insert(failure);
+                }
+                if destructor.summary.prepares_workers {
+                    *callee_prepares_workers = true;
+                    unresolved_binding.get_or_insert(PrivateWaitFailure {
+                        machine: caller_machine,
+                        operation: caller_operation,
+                        cause: ProgressFailure::Unproved,
+                    });
+                }
+                if destructor.summary.unknown_call.is_some() {
+                    unknown_call.get_or_insert((caller_machine, caller_operation));
+                }
+                if destructor.summary.unknown_while_holding.is_some() {
+                    unknown_while_holding.get_or_insert((caller_machine, caller_operation));
+                }
+            } else {
+                this_may_fail = true;
+                unknown_call.get_or_insert((caller_machine, caller_operation));
+                if !held.is_empty() {
+                    unknown_while_holding.get_or_insert((caller_machine, caller_operation));
+                }
+            }
+            if any_may_fail {
+                for ev in &mut events[action_prev_len..] {
+                    if let ProtocolEvent::WriteSignal { guaranteed, .. } = ev {
+                        *guaranteed = false;
                     }
                 }
             }
+            any_may_fail |= this_may_fail;
         }
+        any_may_fail
     }
 
     fn returned_references(&self, machine: &TerminalMachine) -> Vec<ReturnedLockReference> {

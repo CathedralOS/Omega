@@ -414,8 +414,8 @@ pub(super) fn capture_members(
     if workers <= 1 {
         let mut scratch = vec![0_u8; FILE_READ_BUFFER_BYTES];
         let queue = WorkQueue::new(initial_tasks);
-        while let Some(task) = queue.pop() {
-            let outcome = run_capture_task(
+        while let Some((task, _guard)) = queue.pop() {
+            run_capture_task(
                 task,
                 root_directory,
                 root,
@@ -426,9 +426,7 @@ pub(super) fn capture_members(
                 &mut scratch,
                 &mut seed_output,
                 false,
-            );
-            queue.finish_one();
-            outcome?;
+            )?;
         }
         merge_worker_output(seed_output, entries, observations);
     } else {
@@ -441,7 +439,7 @@ pub(super) fn capture_members(
                     scope.spawn(|| {
                         let mut scratch = vec![0_u8; FILE_READ_BUFFER_BYTES];
                         let mut output = WorkerOutput::default();
-                        while let Some(task) = queue.pop() {
+                        while let Some((task, _guard)) = queue.pop() {
                             if !failed.load(Ordering::Relaxed)
                                 && let Err(error) = run_capture_task(
                                     task,
@@ -460,7 +458,6 @@ pub(super) fn capture_members(
                                 queue.cancel();
                                 errors.lock().expect("error lock poisoned").push(error);
                             }
-                            queue.finish_one();
                         }
                         output
                     })

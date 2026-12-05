@@ -102,7 +102,7 @@ impl<T> WorkQueue<T> {
         self.ready.notify_all();
     }
 
-    pub(super) fn pop(&self) -> Option<T> {
+    pub(super) fn pop(&self) -> Option<(T, WorkGuard<'_, T>)> {
         let mut state = self.state.lock().expect("work queue lock poisoned");
         loop {
             if state.closed {
@@ -110,7 +110,7 @@ impl<T> WorkQueue<T> {
             }
             if let Some(item) = state.items.pop() {
                 state.active += 1;
-                return Some(item);
+                return Some((item, WorkGuard { queue: self }));
             }
             if state.active == 0 {
                 state.closed = true;
@@ -121,13 +121,32 @@ impl<T> WorkQueue<T> {
         }
     }
 
-    pub(super) fn finish_one(&self) {
-        let mut state = self.state.lock().expect("work queue lock poisoned");
-        state.active -= 1;
-        if state.active == 0 && state.items.is_empty() {
+    fn finish_one(&self, panicked: bool) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.active = state.active.saturating_sub(1);
+        if panicked {
+            state.closed = true;
+            state.items.clear();
+            self.ready.notify_all();
+        } else if state.active == 0 && state.items.is_empty() {
             state.closed = true;
             self.ready.notify_all();
         }
+    }
+}
+
+/// Decrements `WorkQueue::active` on drop (including unwind) so a panicking
+/// worker cannot leave sibling threads blocked forever in `WorkQueue::pop`.
+pub(super) struct WorkGuard<'a, T> {
+    queue: &'a WorkQueue<T>,
+}
+
+impl<T> Drop for WorkGuard<'_, T> {
+    fn drop(&mut self) {
+        self.queue.finish_one(std::thread::panicking());
     }
 }
 
@@ -346,10 +365,8 @@ pub(super) fn verify_captured_tree(
 
     if workers <= 1 {
         let queue = WorkQueue::new(initial_tasks);
-        while let Some(task) = queue.pop() {
-            let outcome = process_verify_task(task, &queue, &context);
-            queue.finish_one();
-            outcome?;
+        while let Some((task, _guard)) = queue.pop() {
+            process_verify_task(task, &queue, &context)?;
         }
     } else {
         // Reversing keeps the first root at the top of the Vec stack.
@@ -360,7 +377,7 @@ pub(super) fn verify_captured_tree(
         std::thread::scope(|scope| {
             for _ in 0..workers {
                 scope.spawn(|| {
-                    while let Some(task) = queue.pop() {
+                    while let Some((task, _guard)) = queue.pop() {
                         if !failed.load(Ordering::Relaxed)
                             && let Err(error) = process_verify_task(task, &queue, &context)
                         {
@@ -368,7 +385,6 @@ pub(super) fn verify_captured_tree(
                             queue.cancel();
                             errors.lock().expect("error lock poisoned").push(error);
                         }
-                        queue.finish_one();
                     }
                 });
             }
@@ -842,5 +858,27 @@ mod tree_tests {
             fixture.verify(&observations),
             Err(SourceResolveError::LocalSourceChanged { .. })
         ));
+    }
+
+    #[test]
+    fn panicking_work_queue_worker_unblocks_waiting_siblings() {
+        let queue = super::WorkQueue::new(vec![1_u32]);
+        let sibling_exited = std::sync::atomic::AtomicBool::new(false);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| {
+                    let (item, _guard) = queue.pop().expect("initial work");
+                    assert_eq!(item, 1);
+                    panic!("simulated worker panic");
+                });
+                let second = scope.spawn(|| {
+                    while let Some((_item, _guard)) = queue.pop() {}
+                    sibling_exited.store(true, std::sync::atomic::Ordering::SeqCst);
+                });
+                let _ = first.join();
+                second.join().expect("sibling worker should exit cleanly");
+            });
+        }));
+        assert!(sibling_exited.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

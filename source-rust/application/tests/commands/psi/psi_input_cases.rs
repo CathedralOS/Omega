@@ -149,8 +149,17 @@ fn compiled_program_preserves_binary_input_and_separate_streams_for_each_process
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(bytes).unwrap();
-        let observed = child.wait_with_output().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let observed = std::thread::scope(|scope| {
+            let writer = scope.spawn(move || {
+                let result = stdin.write_all(bytes);
+                drop(stdin);
+                result
+            });
+            let observed = child.wait_with_output().unwrap();
+            writer.join().unwrap().unwrap();
+            observed
+        });
         assert_eq!(observed.status.code(), Some(0), "{observed:?}");
         assert_eq!(observed.stdout, bytes);
         assert_eq!(observed.stderr, b"!");

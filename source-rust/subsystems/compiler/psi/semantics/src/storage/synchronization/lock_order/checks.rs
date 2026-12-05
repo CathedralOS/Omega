@@ -86,7 +86,8 @@ pub(super) fn check_worker_protocols(
                         }
                     }
                 }
-                ProtocolEvent::MayResetSignal { subject } => {
+                ProtocolEvent::AcquireLock { subject, .. }
+                | ProtocolEvent::MayResetSignal { subject } => {
                     for (idx, (res, _)) in signals.iter().enumerate() {
                         if res == subject {
                             signal_resettable[idx] = true;
@@ -204,7 +205,10 @@ pub(super) fn check_worker_protocols(
                             }
                         }
                         for (pool_idx, (res, cond)) in locks.iter().enumerate() {
-                            if res == subject && cond.matches(*value) == Some(false) {
+                            if res == subject
+                                && cond.matches(*value) == Some(false)
+                                && held_pools.contains(&pool_idx)
+                            {
                                 steps.push(ProtocolStep::ReleaseCapacity {
                                     pool: PoolId(pool_idx as u32),
                                     permits: 1,

@@ -25,7 +25,7 @@ use checks::{
 };
 use transfer::{
     JoinEdge, apply_callee_summary, apply_store_to_targets, bind_returned_value,
-    capture_argument_binding, declared_callee_may_crash, intersect_stores, match_record_field,
+    capture_argument_binding, declared_callee_may_crash, intersect_stores,
     must_execute_without_crash, propagate_edge, resolve_callback_targets, resolve_resource,
     rpo_reachable_blocks, substitute_binding, substitute_in_bindings, union_held,
 };
@@ -62,7 +62,15 @@ pub fn check_lock_order(
     boundary: impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
     check_entry_self_loops: bool,
 ) -> Option<PrivateWaitFailure> {
-    check_execution_order(module, entry, boundary, check_entry_self_loops, false)
+    check_execution_order(
+        module,
+        entry,
+        boundary,
+        check_entry_self_loops,
+        check_entry_self_loops,
+        false,
+        false,
+    )
 }
 
 pub(super) fn check_execution_order(
@@ -70,18 +78,51 @@ pub(super) fn check_execution_order(
     entry: MachineId,
     boundary: impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
     check_entry_self_loops: bool,
+    check_entry_protocols: bool,
+    open_interface: bool,
     serial: bool,
 ) -> Option<PrivateWaitFailure> {
     let mut analyzer = Analyzer::new(module, &boundary);
-    let body = analyzer.summarize_machine(entry, MaskState::MayUnmasked)?;
+    let Some(body) = analyzer.summarize_machine(entry, MaskState::MayUnmasked) else {
+        let op = module
+            .machine(entry)
+            .and_then(|m| m.operations().next())
+            .map(|o| o.id)
+            .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+        return Some(PrivateWaitFailure {
+            machine: entry,
+            operation: op,
+            cause: ProgressFailure::Unproved,
+        });
+    };
 
-    if (check_entry_self_loops || !body.prepared_workers.is_empty())
-        && let Some(failure) = body.summary.unresolved_binding
+    if check_entry_self_loops
+        || !body.prepared_workers.is_empty()
+        || (body.summary.prepares_workers && !serial)
     {
-        return Some(failure);
+        if let Some(failure) = body.summary.unresolved_binding {
+            return Some(failure);
+        }
+        if let Some((machine, operation)) = body.summary.unknown_while_holding {
+            return Some(PrivateWaitFailure {
+                machine,
+                operation,
+                cause: ProgressFailure::Unproved,
+            });
+        }
+        if (check_entry_self_loops || !serial)
+            && let Some((machine, operation)) = body.summary.unknown_call
+        {
+            return Some(PrivateWaitFailure {
+                machine,
+                operation,
+                cause: ProgressFailure::Unproved,
+            });
+        }
     }
 
-    // 1. Definite self-reacquisition (`A < A`) when path-exact analysis did not cover entry.
+    // 1. Definite self-reacquisition (`A < A`) and unproved waits when path-exact
+    //    analysis did not cover entry.
     if check_entry_self_loops
         && let Some(self_loop) = body.all_constraints.iter().find(|e| e.before == e.after)
     {
@@ -91,100 +132,283 @@ pub(super) fn check_execution_order(
             cause: ProgressFailure::Deadlock,
         });
     }
+    if check_entry_protocols
+        && body.prepared_workers.is_empty()
+        && !body.all_protocol_events.is_empty()
+    {
+        let events = if open_interface {
+            body.all_protocol_events
+                .iter()
+                .filter(|ev| match ev {
+                    ProtocolEvent::AcquireLock { subject, .. }
+                    | ProtocolEvent::WaitSignal { subject, .. }
+                    | ProtocolEvent::WriteSignal { subject, .. }
+                    | ProtocolEvent::MayResetSignal { subject } => subject.as_formal().is_none(),
+                })
+                .cloned()
+                .collect()
+        } else {
+            body.all_protocol_events.clone()
+        };
+        if !events.is_empty()
+            && let Some(failure) = check_worker_protocols(&[events], &[])
+        {
+            return Some(failure);
+        }
+    }
 
     // 2. If `entry` prepares concurrent activations, compose all participants'
     //    lock-order constraints and ordered signal protocols over their actual
     //    shared arguments, and check both acyclicity and fixed-point progress.
-    let mut concurrent_worker_ids: Vec<MachineId> = Vec::new();
-    if !body.prepared_workers.is_empty() {
-        let mut combined = Vec::new();
-        let mut worker_protocols: Vec<Vec<ProtocolEvent<LockResource>>> = Vec::new();
-        let mut initial_stores: Vec<(LockResource, Scalar)> = Vec::new();
-        for prepared in &body.prepared_workers {
-            if !concurrent_worker_ids.contains(&prepared.entry_machine) {
-                concurrent_worker_ids.push(prepared.entry_machine);
-            }
-            // The interrupt checks below also need workers stepped by the caller.
-            // Their acquisition orders can form a cross-worker cycle only if
-            // the synchronous traversal did not establish their progress.
-            if serial {
-                continue;
-            }
-            for (res, val) in &prepared.initial_stores {
-                if let Some(existing) = initial_stores.iter_mut().find(|(r, _)| r == res) {
-                    existing.1 = *val;
-                } else {
-                    initial_stores.push((res.clone(), *val));
+    let mut concurrent_workers: Vec<(MachineId, analyzer::PreparedWorker)> = Vec::new();
+    if let Some(failure) = check_concurrent_workers_with_analyzer(
+        module,
+        &mut analyzer,
+        entry,
+        &body,
+        serial,
+        &mut concurrent_workers,
+    ) {
+        return Some(failure);
+    }
+
+    check_installed_interrupts_with_analyzer(module, &mut analyzer, &concurrent_workers)
+}
+
+fn check_concurrent_workers_with_analyzer<
+    'm,
+    'b,
+    F: Fn(BoundaryMachineId) -> Option<SelectedCall>,
+>(
+    module: &'m TerminalModule,
+    analyzer: &mut Analyzer<'m, 'b, F>,
+    root_machine: MachineId,
+    body: &analyzer::BodyAnalysis,
+    serial: bool,
+    concurrent_workers: &mut Vec<(MachineId, analyzer::PreparedWorker)>,
+) -> Option<PrivateWaitFailure> {
+    if body.prepared_workers.is_empty() {
+        return None;
+    }
+    let mut combined = Vec::new();
+    let mut worker_protocols: Vec<Vec<ProtocolEvent<LockResource>>> = Vec::new();
+    // Only stores holding before EVERY worker is prepared can be treated as
+    // initial signals at time 0; a store written after an earlier worker was
+    // prepared cannot rescue a circular wait with that earlier worker.
+    let mut initial_stores: Option<Vec<(LockResource, Scalar)>> = None;
+    let top_level_count = body.prepared_workers.len();
+    let mut pending_workers = body.prepared_workers.clone();
+    let mut cursor = 0usize;
+    while cursor < pending_workers.len() {
+        let is_top_level = cursor < top_level_count;
+        let prepared = pending_workers[cursor].clone();
+        cursor += 1;
+        concurrent_workers.push((root_machine, prepared.clone()));
+        // The interrupt checks below also need workers stepped by the caller.
+        // Their acquisition orders can form a cross-worker cycle only if
+        // the synchronous traversal did not establish their progress.
+        if serial {
+            continue;
+        }
+        if is_top_level {
+            match &mut initial_stores {
+                None => initial_stores = Some(prepared.initial_stores.clone()),
+                Some(common) => {
+                    common.retain(|(res, val)| {
+                        prepared
+                            .initial_stores
+                            .iter()
+                            .any(|(r, v)| r == res && v == val)
+                    });
                 }
             }
-            let unresolved_preparation = PrivateWaitFailure {
-                machine: prepared.preparation.0,
-                operation: prepared.preparation.1,
+        }
+        let unresolved_preparation = PrivateWaitFailure {
+            machine: prepared.preparation.0,
+            operation: prepared.preparation.1,
+            cause: ProgressFailure::Unproved,
+        };
+        let Some(worker) =
+            analyzer.summarize_machine(prepared.entry_machine, MaskState::MayUnmasked)
+        else {
+            return Some(unresolved_preparation);
+        };
+        if let Some(failure) = worker.summary.unresolved_binding {
+            return Some(failure);
+        }
+        if let Some(self_loop) = worker.all_constraints.iter().find(|e| e.before == e.after) {
+            return Some(PrivateWaitFailure {
+                machine: self_loop.machine,
+                operation: self_loop.operation,
+                cause: ProgressFailure::Deadlock,
+            });
+        }
+        // A concurrent worker that returns without releasing an acquired exclusive
+        // lock permanently leaks it, deadlocking any other participant acquiring it.
+        if !worker.summary.holds_on_return.is_empty() {
+            let (machine, operation) = worker
+                .summary
+                .protocol_events
+                .iter()
+                .find_map(|ev| match ev {
+                    ProtocolEvent::AcquireLock {
+                        machine, operation, ..
+                    } => Some((*machine, *operation)),
+                    _ => None,
+                })
+                .unwrap_or(prepared.preparation);
+            return Some(PrivateWaitFailure {
+                machine,
+                operation,
+                cause: ProgressFailure::Deadlock,
+            });
+        }
+        // Fail closed if a concurrent worker waits on a non-formal (local or
+        // provider-result) signal or invokes an unresolved call.
+        if let Some((machine, operation)) = worker
+            .summary
+            .nonformal_wait
+            .or(worker.summary.unknown_call)
+            .or(worker.summary.unknown_while_holding)
+        {
+            return Some(PrivateWaitFailure {
+                machine,
+                operation,
                 cause: ProgressFailure::Unproved,
-            };
-            let Some(worker) =
-                analyzer.summarize_machine(prepared.entry_machine, MaskState::MayUnmasked)
-            else {
-                return Some(unresolved_preparation);
-            };
-            if let Some(failure) = worker.summary.unresolved_binding {
-                return Some(failure);
-            }
-            if let Some(self_loop) = worker.all_constraints.iter().find(|e| e.before == e.after) {
-                return Some(PrivateWaitFailure {
-                    machine: self_loop.machine,
-                    operation: self_loop.operation,
-                    cause: ProgressFailure::Deadlock,
-                });
-            }
-            // Fail closed if a concurrent worker invokes an unresolved runtime callback
-            // when multiple concurrent workers exist (it could acquire locks or wait on
-            // signals in an unproved order).
-            if body.prepared_workers.len() >= 2
-                && let Some((machine, operation)) = worker.summary.unknown_call
+            });
+        }
+        // Also traverse workers prepared inside this worker (bounded to prevent
+        // self-spawning cycles from looping).
+        for nested in &worker.prepared_workers {
+            if pending_workers.len() >= 1024
+                || nested
+                    .arguments
+                    .iter()
+                    .flatten()
+                    .any(analyzer::binding_has_local)
             {
                 return Some(PrivateWaitFailure {
-                    machine,
-                    operation,
+                    machine: nested.preparation.0,
+                    operation: nested.preparation.1,
                     cause: ProgressFailure::Unproved,
                 });
             }
-            if let Err(failure) =
-                bind_constraints(&mut combined, &worker.summary.constraints, |subject| {
-                    substitute_in_bindings(subject, &prepared.arguments)
+            let remapped_args = nested
+                .arguments
+                .iter()
+                .map(|arg| {
+                    arg.as_ref()
+                        .and_then(|b| substitute_binding(b, &prepared.arguments))
                 })
+                .collect();
+            pending_workers.push(analyzer::PreparedWorker {
+                preparation: nested.preparation,
+                entry_machine: nested.entry_machine,
+                arguments: remapped_args,
+                initial_stores: Vec::new(),
+                guaranteed: prepared.guaranteed && nested.guaranteed,
+            });
+        }
+        if let Err(failure) =
+            bind_constraints(&mut combined, &worker.summary.constraints, |subject| {
+                substitute_in_bindings(subject, &prepared.arguments)
+            })
+        {
+            return Some(failure);
+        }
+        let mut events = Vec::new();
+        for event in &worker.summary.protocol_events {
+            if event
+                .bind_targets(
+                    |subject| substitute_in_bindings(subject, &prepared.arguments),
+                    &[],
+                    &mut events,
+                )
+                .is_none()
             {
-                return Some(failure);
+                return Some(unresolved_preparation);
             }
-            let mut events = Vec::new();
-            for event in &worker.summary.protocol_events {
-                if event
-                    .bind_targets(
-                        |subject| substitute_in_bindings(subject, &prepared.arguments),
-                        &[],
-                        &mut events,
-                    )
-                    .is_none()
-                {
-                    return Some(unresolved_preparation);
+        }
+        if !prepared.guaranteed {
+            for ev in &mut events {
+                if let ProtocolEvent::WriteSignal { guaranteed, .. } = ev {
+                    *guaranteed = false;
                 }
             }
-            worker_protocols.push(events);
         }
-        if !serial {
-            // Include entry's own constraints if entry also acquires locks while workers exist.
-            for edge in &body.all_constraints {
-                insert_edge(&mut combined, edge.clone());
-            }
-            if let Some(failure) = find_cycle(&combined) {
-                return Some(failure);
-            }
-            if let Some(failure) = check_worker_protocols(&worker_protocols, &initial_stores) {
-                return Some(failure);
-            }
+        worker_protocols.push(events);
+    }
+    if !serial {
+        // If `root_machine` returns while holding an exclusive lock while concurrent
+        // workers exist, it permanently leaks that lock.
+        if !body.exit_held.is_empty() {
+            let (machine, operation) = body
+                .all_protocol_events
+                .iter()
+                .find_map(|ev| match ev {
+                    ProtocolEvent::AcquireLock {
+                        machine, operation, ..
+                    } => Some((*machine, *operation)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| {
+                    let op = module
+                        .machine(root_machine)
+                        .and_then(|m| m.operations().next())
+                        .map(|o| o.id)
+                        .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+                    (root_machine, op)
+                });
+            return Some(PrivateWaitFailure {
+                machine,
+                operation,
+                cause: ProgressFailure::Deadlock,
+            });
+        }
+        // Include root's own constraints and protocol events while workers exist.
+        for edge in &body.all_constraints {
+            insert_edge(&mut combined, edge.clone());
+        }
+        if !body.all_protocol_events.is_empty() {
+            worker_protocols.push(body.all_protocol_events.clone());
+        }
+        if let Some(failure) = find_cycle(&combined) {
+            return Some(failure);
+        }
+        let initial_stores = initial_stores.unwrap_or_default();
+        if let Some(failure) = check_worker_protocols(&worker_protocols, &initial_stores) {
+            return Some(failure);
         }
     }
+    None
+}
 
+/// Check preemption safety for all installed static interrupt registrations in
+/// `module` (used for entryless modules that still install interrupt handlers).
+pub fn check_installed_interrupts(
+    module: &TerminalModule,
+    boundary: impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+) -> Option<PrivateWaitFailure> {
+    if module
+        .interfaces
+        .installed_interrupt_registrations
+        .is_empty()
+    {
+        return None;
+    }
+    let mut analyzer = Analyzer::new(module, &boundary);
+    check_installed_interrupts_with_analyzer(module, &mut analyzer, &[])
+}
+
+fn check_installed_interrupts_with_analyzer<
+    'm,
+    'b,
+    F: Fn(BoundaryMachineId) -> Option<SelectedCall>,
+>(
+    module: &'m TerminalModule,
+    analyzer: &mut Analyzer<'m, 'b, F>,
+    concurrent_workers: &[(MachineId, analyzer::PreparedWorker)],
+) -> Option<PrivateWaitFailure> {
     // 3. If the module installs static interrupt handlers, check preemption safety
     //    between each scope's StaticInterruptWork (and any concurrent prepared workers)
     //    and its installed handler callbacks.
@@ -198,73 +422,412 @@ pub(super) fn check_execution_order(
         // X86StaticInterruptScope::run method arguments carry StaticInterruptWork::run
         // as a ClosedReachArgument::Machine whose body matches a module machine.
         let mut handler_ids = Vec::new();
-        for cb in &registration.callbacks {
-            if let Some(id) = find_machine_by_callable(module, cb.body.callable)
-                && !handler_ids.contains(&id)
-            {
-                handler_ids.push(id);
-            }
-        }
-        if handler_ids.is_empty() {
-            continue;
-        }
-        let mut handler_summaries: Vec<LockOrderSummary> = Vec::with_capacity(handler_ids.len());
         let mut any_unsummarized_handler = false;
-        for &id in &handler_ids {
-            if let Some(body) = analyzer.summarize_machine(id, MaskState::Masked) {
-                handler_summaries.push(body.summary);
+        for cb in &registration.callbacks {
+            if let Some(id) = find_machine_by_callable(module, cb.body.callable) {
+                if !handler_ids.contains(&id) {
+                    handler_ids.push(id);
+                }
             } else {
                 any_unsummarized_handler = true;
             }
         }
-        let handler_refs: Vec<&LockOrderSummary> = handler_summaries.iter().collect();
-        let mut check_work_against_handlers =
-            |work_id: MachineId, entry_mask: MaskState| -> Option<PrivateWaitFailure> {
-                let Some(work) = analyzer.summarize_machine(work_id, entry_mask) else {
-                    let op = module
-                        .machine(work_id)
-                        .and_then(|m| m.operations().next())
-                        .map(|o| o.id)
-                        .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
-                    return Some(PrivateWaitFailure {
-                        machine: work_id,
-                        operation: op,
-                        cause: ProgressFailure::Unproved,
-                    });
-                };
-                if let Some(failure) = check_interrupt_preemption(&work.summary, &handler_refs) {
+        if handler_ids.is_empty() && !any_unsummarized_handler {
+            continue;
+        }
+        let mut handler_summaries: Vec<LockOrderSummary> = Vec::with_capacity(handler_ids.len());
+        for &id in &handler_ids {
+            if let Some(body) = analyzer.summarize_machine(id, MaskState::Masked) {
+                if let Some(failure) = body.summary.unresolved_binding {
                     return Some(failure);
                 }
-                if any_unsummarized_handler
-                    && let Some((_, machine, operation)) = work.summary.held_while_unmasked.first()
-                {
+                if let Some(self_loop) = body.all_constraints.iter().find(|e| e.before == e.after) {
                     return Some(PrivateWaitFailure {
-                        machine: *machine,
-                        operation: *operation,
-                        cause: ProgressFailure::Unproved,
+                        machine: self_loop.machine,
+                        operation: self_loop.operation,
+                        cause: ProgressFailure::Deadlock,
                     });
                 }
-                if let Some((machine, operation)) = work.summary.unknown_while_holding {
+                // An interrupt handler returning while holding an exclusive lock
+                // permanently leaks it, deadlocking the next interrupt or caller.
+                if !body.summary.holds_on_return.is_empty() {
+                    let (machine, operation) = body
+                        .summary
+                        .protocol_events
+                        .iter()
+                        .find_map(|ev| match ev {
+                            ProtocolEvent::AcquireLock {
+                                machine, operation, ..
+                            } => Some((*machine, *operation)),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| {
+                            let op = module
+                                .machine(id)
+                                .and_then(|m| m.operations().next())
+                                .map(|o| o.id)
+                                .unwrap_or_else(|| {
+                                    OperationId::new(1).expect("non-zero operation id")
+                                });
+                            (id, op)
+                        });
+                    return Some(PrivateWaitFailure {
+                        machine,
+                        operation,
+                        cause: ProgressFailure::Deadlock,
+                    });
+                }
+                if let Some((machine, operation)) = body.summary.nonformal_wait {
                     return Some(PrivateWaitFailure {
                         machine,
                         operation,
                         cause: ProgressFailure::Unproved,
                     });
                 }
-                None
-            };
+                // A preempting interrupt handler cannot safely spin-wait on a signal
+                // (formal or local) that it did not enable itself.
+                if !body.all_protocol_events.is_empty()
+                    && let Some(failure) =
+                        check_worker_protocols(std::slice::from_ref(&body.all_protocol_events), &[])
+                {
+                    return Some(failure);
+                }
+                if body.summary.unknown_call.is_some()
+                    || body.summary.unknown_while_holding.is_some()
+                {
+                    any_unsummarized_handler = true;
+                }
+                handler_summaries.push(body.summary);
+            } else {
+                any_unsummarized_handler = true;
+            }
+        }
+        let handler_refs: Vec<&LockOrderSummary> = handler_summaries.iter().collect();
+        let any_handler_acquires = handler_summaries
+            .iter()
+            .any(|handler| !handler.acquires.is_empty());
+        // If any interrupt handler re-enables interrupts, it can itself be preempted
+        // by installed handlers while holding locks unmasked.
+        for handler in &handler_summaries {
+            if !handler.enables_interrupts {
+                continue;
+            }
+            if let Some(failure) = check_interrupt_preemption(handler, &handler_refs) {
+                return Some(failure);
+            }
+            if any_unsummarized_handler
+                && let Some((_, machine, operation)) = handler.held_while_unmasked.first()
+            {
+                return Some(PrivateWaitFailure {
+                    machine: *machine,
+                    operation: *operation,
+                    cause: ProgressFailure::Unproved,
+                });
+            }
+            if let Some((machine, operation)) = handler.unknown_while_holding {
+                return Some(PrivateWaitFailure {
+                    machine,
+                    operation,
+                    cause: ProgressFailure::Unproved,
+                });
+            }
+            if (any_handler_acquires || any_unsummarized_handler)
+                && let Some((machine, operation)) = handler.unknown_call
+            {
+                return Some(PrivateWaitFailure {
+                    machine,
+                    operation,
+                    cause: ProgressFailure::Unproved,
+                });
+            }
+        }
+        // Determine the interrupt `@Context` structural type from `StaticInterruptWork`
+        // parameter 0 so concurrent workers receiving `@Context` at parameter `k != 0`
+        // are checked against the handler's parameter-0 `LockSubject`s too.
+        let mut context_types = Vec::new();
         for arg in &installer_decl.method_arguments {
             if let Some(work_id) = find_machine_by_reach_arg(module, arg)
                 && !handler_ids.contains(&work_id)
-                && let Some(failure) = check_work_against_handlers(work_id, MaskState::Masked)
+                && let Some(work_machine) = module.machine(work_id)
+                && let Some(param0) = work_machine.structural_parameters.first()
+                && !context_types.contains(&param0.structural_type)
+            {
+                context_types.push(param0.structural_type);
+            }
+        }
+        let mut extra_workers: Vec<(MachineId, analyzer::PreparedWorker)> = Vec::new();
+        let mut check_work_against_handlers = |work_id: MachineId,
+                                               entry_mask: MaskState,
+                                               is_interrupt_work: bool,
+                                               prepared_context: Option<(
+            MachineId,
+            &[Option<LockBinding>],
+        )>,
+                                               extra: &mut Vec<(
+            MachineId,
+            analyzer::PreparedWorker,
+        )>|
+         -> Option<PrivateWaitFailure> {
+            let Some(work) = analyzer.summarize_machine(work_id, entry_mask) else {
+                let op = module
+                    .machine(work_id)
+                    .and_then(|m| m.operations().next())
+                    .map(|o| o.id)
+                    .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+                return Some(PrivateWaitFailure {
+                    machine: work_id,
+                    operation: op,
+                    cause: ProgressFailure::Unproved,
+                });
+            };
+            if let Some(failure) = work.summary.unresolved_binding {
+                return Some(failure);
+            }
+            // Check local/formal self-reacquisition (`A < A`) inside interrupt
+            // work or workers prepared inside it.
+            if let Some(self_loop) = work.all_constraints.iter().find(|e| e.before == e.after) {
+                return Some(PrivateWaitFailure {
+                    machine: self_loop.machine,
+                    operation: self_loop.operation,
+                    cause: ProgressFailure::Deadlock,
+                });
+            }
+            if is_interrupt_work {
+                if !work.prepared_workers.is_empty() {
+                    let mut work_concurrent_workers = Vec::new();
+                    if let Some(failure) = check_concurrent_workers_with_analyzer(
+                        module,
+                        analyzer,
+                        work_id,
+                        &work,
+                        false,
+                        &mut work_concurrent_workers,
+                    ) {
+                        return Some(failure);
+                    }
+                } else if !work.all_protocol_events.is_empty()
+                    && let Some(failure) =
+                        check_worker_protocols(std::slice::from_ref(&work.all_protocol_events), &[])
+                {
+                    return Some(failure);
+                }
+            }
+            if (is_interrupt_work || prepared_context.is_some())
+                && !work.summary.holds_on_return.is_empty()
+            {
+                let (machine, operation) = work
+                    .summary
+                    .protocol_events
+                    .iter()
+                    .find_map(|ev| match ev {
+                        ProtocolEvent::AcquireLock {
+                            machine, operation, ..
+                        } => Some((*machine, *operation)),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| {
+                        let op = module
+                            .machine(work_id)
+                            .and_then(|m| m.operations().next())
+                            .map(|o| o.id)
+                            .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+                        (work_id, op)
+                    });
+                return Some(PrivateWaitFailure {
+                    machine,
+                    operation,
+                    cause: ProgressFailure::Deadlock,
+                });
+            }
+            let root_machine = prepared_context.map_or(work_id, |(root, _)| root);
+            for prepared in &work.prepared_workers {
+                if extra.len() >= 1024 {
+                    return Some(PrivateWaitFailure {
+                        machine: prepared.preparation.0,
+                        operation: prepared.preparation.1,
+                        cause: ProgressFailure::Unproved,
+                    });
+                }
+                let remapped_args = if let Some((_, parent_args)) = prepared_context {
+                    prepared
+                        .arguments
+                        .iter()
+                        .map(|arg| {
+                            arg.as_ref()
+                                .and_then(|b| substitute_binding(b, parent_args))
+                        })
+                        .collect()
+                } else {
+                    prepared.arguments.clone()
+                };
+                extra.push((
+                    root_machine,
+                    analyzer::PreparedWorker {
+                        preparation: prepared.preparation,
+                        entry_machine: prepared.entry_machine,
+                        arguments: remapped_args,
+                        initial_stores: Vec::new(),
+                        guaranteed: false,
+                    },
+                ));
+            }
+            let check_summary_in_machine_coords =
+                |coord_machine: MachineId, summary: &LockOrderSummary| {
+                    let param0_matches_context = context_types.is_empty()
+                        || module
+                            .machine(coord_machine)
+                            .and_then(|m| m.structural_parameters.first())
+                            .is_some_and(|p| context_types.contains(&p.structural_type));
+                    if param0_matches_context
+                        && let Some(failure) = check_interrupt_preemption(summary, &handler_refs)
+                    {
+                        return Some(failure);
+                    }
+                    // If `coord_machine` takes `@Context` at parameter `p != 0`, swap
+                    // parameter `0 <-> p` so distinct parameters never collide on `0`.
+                    if let Some(coord) = module.machine(coord_machine) {
+                        for (param_idx, param) in coord.structural_parameters.iter().enumerate() {
+                            if param_idx == 0 || !context_types.contains(&param.structural_type) {
+                                continue;
+                            }
+                            let swap_param = |p: usize| -> usize {
+                                if p == param_idx {
+                                    0
+                                } else if p == 0 {
+                                    param_idx
+                                } else {
+                                    p
+                                }
+                            };
+                            let mut remapped = summary.clone();
+                            for (subj, _, _) in &mut remapped.held_while_unmasked {
+                                subj.parameter = swap_param(subj.parameter);
+                            }
+                            for edge in &mut remapped.constraints {
+                                edge.before.parameter = swap_param(edge.before.parameter);
+                                edge.after.parameter = swap_param(edge.after.parameter);
+                            }
+                            if let Some(failure) =
+                                check_interrupt_preemption(&remapped, &handler_refs)
+                            {
+                                return Some(failure);
+                            }
+                        }
+                    }
+                    None
+                };
+            if let Some((coord_machine, args)) = prepared_context {
+                // Substitute the worker's formal lock subjects back into the
+                // root caller's coordinates (catching sub-fields such as
+                // `&ctx.lock` passed to a worker), then normalize `@Context`
+                // parameter `p != 0` to `0` if needed.
+                let mut substituted = work.summary.clone();
+                substituted.held_while_unmasked.clear();
+                for (subj, m, op) in &work.summary.held_while_unmasked {
+                    let Some(targets) = substitute_in_bindings(subj, args) else {
+                        return Some(PrivateWaitFailure {
+                            machine: *m,
+                            operation: *op,
+                            cause: ProgressFailure::Unproved,
+                        });
+                    };
+                    for res in targets.resources() {
+                        if let Some(formal) = res.as_formal() {
+                            substituted
+                                .held_while_unmasked
+                                .push((formal.clone(), *m, *op));
+                        } else if any_handler_acquires || any_unsummarized_handler {
+                            // A concurrent worker holding an unmasked lock on a
+                            // caller-local allocation may alias the interrupt
+                            // scope's `@Context` storage; fail closed.
+                            return Some(PrivateWaitFailure {
+                                machine: *m,
+                                operation: *op,
+                                cause: ProgressFailure::Unproved,
+                            });
+                        }
+                    }
+                }
+                let mut sub_edges = Vec::new();
+                if let Err(failure) =
+                    bind_constraints(&mut sub_edges, &work.summary.constraints, |subject| {
+                        substitute_in_bindings(subject, args)
+                    })
+                {
+                    return Some(failure);
+                }
+                substituted.constraints = sub_edges
+                    .into_iter()
+                    .filter_map(|e| {
+                        Some(LockOrderEdge {
+                            before: e.before.as_formal()?.clone(),
+                            after: e.after.as_formal()?.clone(),
+                            machine: e.machine,
+                            operation: e.operation,
+                        })
+                    })
+                    .collect();
+                if let Some(failure) = check_summary_in_machine_coords(coord_machine, &substituted)
+                {
+                    return Some(failure);
+                }
+            } else if let Some(failure) = check_summary_in_machine_coords(work_id, &work.summary) {
+                return Some(failure);
+            }
+            if any_unsummarized_handler
+                && let Some((_, machine, operation)) = work.summary.held_while_unmasked.first()
+            {
+                return Some(PrivateWaitFailure {
+                    machine: *machine,
+                    operation: *operation,
+                    cause: ProgressFailure::Unproved,
+                });
+            }
+            if let Some((machine, operation)) = work.summary.unknown_while_holding {
+                return Some(PrivateWaitFailure {
+                    machine,
+                    operation,
+                    cause: ProgressFailure::Unproved,
+                });
+            }
+            if (any_handler_acquires || any_unsummarized_handler)
+                && let Some((machine, operation)) = work.summary.unknown_call
+            {
+                return Some(PrivateWaitFailure {
+                    machine,
+                    operation,
+                    cause: ProgressFailure::Unproved,
+                });
+            }
+            None
+        };
+        for arg in &installer_decl.method_arguments {
+            if let Some(work_id) = find_machine_by_reach_arg(module, arg)
+                && !handler_ids.contains(&work_id)
+                && let Some(failure) = check_work_against_handlers(
+                    work_id,
+                    MaskState::Masked,
+                    true,
+                    None,
+                    &mut extra_workers,
+                )
             {
                 return Some(failure);
             }
         }
-        for &worker_id in &concurrent_worker_ids {
-            if !handler_ids.contains(&worker_id)
-                && let Some(failure) =
-                    check_work_against_handlers(worker_id, MaskState::MayUnmasked)
+        extra_workers.extend(concurrent_workers.iter().cloned());
+        let mut checked_extra = 0;
+        while checked_extra < extra_workers.len() {
+            let (root_machine, prepared) = extra_workers[checked_extra].clone();
+            checked_extra += 1;
+            if !handler_ids.contains(&prepared.entry_machine)
+                && let Some(failure) = check_work_against_handlers(
+                    prepared.entry_machine,
+                    MaskState::MayUnmasked,
+                    false,
+                    Some((root_machine, &prepared.arguments)),
+                    &mut extra_workers,
+                )
             {
                 return Some(failure);
             }

@@ -26,9 +26,11 @@ impl SelectedCall {
         match self {
             Self::ImportedEffects(effects, lock_order) => {
                 effects.requires_progress()
-                    || lock_order.as_ref().is_some_and(|s| s.has_lock_behavior())
+                    || lock_order
+                        .as_ref()
+                        .is_some_and(|s| s.has_nontrivial_summary())
             }
-            Self::ImportedLockOrder(summary) => summary.has_lock_behavior(),
+            Self::ImportedLockOrder(summary) => summary.has_nontrivial_summary(),
             Self::ImportedWait(_) | Self::UnresolvedImport => true,
             Self::Local(_) | Self::PendingProvider => false,
         }

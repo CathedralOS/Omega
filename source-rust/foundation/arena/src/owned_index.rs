@@ -65,11 +65,14 @@ impl<T, Revision: PartialEq> OwnedIndex<T, Revision> {
         {
             return run(index);
         }
-        let mut slot = self.slot.lock().unwrap_or_else(|error| error.into_inner());
-        if !slot.as_ref().is_some_and(|(seen, _)| seen == &revision) {
-            *slot = Some((revision, Arc::new(build())));
-        }
-        run(&slot.as_ref().expect("index just built").1)
+        let index = {
+            let mut slot = self.slot.lock().unwrap_or_else(|error| error.into_inner());
+            if !slot.as_ref().is_some_and(|(seen, _)| seen == &revision) {
+                *slot = Some((revision, Arc::new(build())));
+            }
+            Arc::clone(&slot.as_ref().expect("index just built").1)
+        };
+        run(&index)
     }
 
     /// Moves the built index out of the mutex so readers with the same
@@ -259,5 +262,18 @@ mod tests {
             ),
             66
         );
+    }
+
+    #[test]
+    fn reentrant_with_does_not_deadlock() {
+        let (index, _) = populated();
+        let sum = index.with(
+            7,
+            || panic!("already built"),
+            |outer| {
+                outer.rows[0] + index.with(7, || panic!("already built"), |inner| inner.rows[1])
+            },
+        );
+        assert_eq!(sum, 33);
     }
 }

@@ -124,8 +124,7 @@ pub(super) fn substitute_binding(
 ) -> Option<LockBinding> {
     let concrete = |target: &LockResource| match target {
         LockResource::Formal(subject) => substitute_in_bindings(subject, caller_actuals),
-        LockResource::Local { .. } => Some(LockTargets::One(target.clone())),
-        LockResource::ProviderResult { .. } => None,
+        LockResource::Local { .. } | LockResource::ProviderResult { .. } => None,
     };
     let resolve = |target: &LockResource| {
         if let LockResource::ProviderResult {
@@ -186,7 +185,7 @@ pub(super) fn apply_callee_summary(
         operation: call_op,
         cause: ProgressFailure::Unproved,
     };
-    if callee.unresolved_binding.is_some() {
+    if callee.unresolved_binding.is_some() || callee.nonformal_wait.is_some() {
         return Err(unresolved);
     }
     let held_before_call: Vec<LockResource> = held.iter().map(|(r, _)| r.clone()).collect();
@@ -635,8 +634,11 @@ pub(super) fn must_execute_without_crash(
 ) -> Vec<bool> {
     let n = machine.blocks.len();
     let mut must = vec![false; n];
-    let mut visited = vec![false; n];
-    let mut stack = Vec::with_capacity(n);
+    let may_loop_forever =
+        machine.contract.termination != semantic_vocabulary::Termination::Terminates;
+    // 0 = unvisited, 1 = on DFS stack, 2 = finished
+    let mut color = vec![0u8; n];
+    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(n);
 
     for target_idx in 0..n {
         if !reachable[target_idx] {
@@ -646,42 +648,69 @@ pub(super) fn must_execute_without_crash(
             must[target_idx] = true;
             continue;
         }
-        visited.fill(false);
+        color.fill(0);
         stack.clear();
-        visited[entry_idx] = true;
-        stack.push(entry_idx);
+        color[entry_idx] = 1;
+        stack.push((entry_idx, 0));
         let mut bypassed = false;
-        while let Some(u) = stack.pop() {
-            if block_may_crash[u] {
-                bypassed = true;
-                break;
+        while let Some((u, edge_cursor)) = stack.last_mut() {
+            let u = *u;
+            if *edge_cursor == 0 {
+                if block_may_crash[u] {
+                    bypassed = true;
+                    break;
+                }
+                if matches!(
+                    &machine.blocks[u].terminator,
+                    Terminator::ReturnUnit { .. }
+                        | Terminator::Return { .. }
+                        | Terminator::ReturnStructural { .. }
+                        | Terminator::Crash { .. }
+                        | Terminator::ExternalCompletion { .. }
+                        | Terminator::InvokeNoNormal { .. }
+                ) {
+                    bypassed = true;
+                    break;
+                }
             }
-            match &machine.blocks[u].terminator {
-                Terminator::ReturnUnit { .. }
+            let next_edge = match &machine.blocks[u].terminator {
+                Terminator::Jump { .. }
+                | Terminator::Conditional { .. }
+                | Terminator::StructuralCase { .. } => {
+                    let edge =
+                        crate::control_graph::feasible_bindings(&machine.blocks[u], conditions[u])
+                            .nth(*edge_cursor);
+                    *edge_cursor += 1;
+                    edge
+                }
+                Terminator::EliminateEmpty { .. }
+                | Terminator::ReturnUnit { .. }
                 | Terminator::Return { .. }
                 | Terminator::ReturnStructural { .. }
                 | Terminator::Crash { .. }
                 | Terminator::ExternalCompletion { .. }
-                | Terminator::InvokeNoNormal { .. } => {
-                    bypassed = true;
-                    break;
-                }
-                Terminator::EliminateEmpty { .. } => {}
-                Terminator::Jump { .. }
-                | Terminator::Conditional { .. }
-                | Terminator::StructuralCase { .. } => {
-                    for edge in
-                        crate::control_graph::feasible_bindings(&machine.blocks[u], conditions[u])
-                    {
-                        if let Some(&next) = block_indices.get(&edge.target)
-                            && next != target_idx
-                            && !visited[next]
-                        {
-                            visited[next] = true;
-                            stack.push(next);
-                        }
-                    }
-                }
+                | Terminator::InvokeNoNormal { .. } => None,
+            };
+            let Some(edge) = next_edge else {
+                color[u] = 2;
+                stack.pop();
+                continue;
+            };
+            let Some(&next) = block_indices.get(&edge.target) else {
+                continue;
+            };
+            if next == target_idx {
+                continue;
+            }
+            if may_loop_forever && color[next] == 1 {
+                // A cycle reachable before `target_idx` in a machine without
+                // proved termination can diverge without ever reaching `target_idx`.
+                bypassed = true;
+                break;
+            }
+            if color[next] == 0 {
+                color[next] = 1;
+                stack.push((next, 0));
             }
         }
         must[target_idx] = !bypassed;

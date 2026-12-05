@@ -1667,7 +1667,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     std::thread::scope(|scope| {
         for _ in 0..jobs {
             scope.spawn(|| {
-                while let Some(index) = schedule.claim() {
+                while let Some((index, _claim)) = schedule.claim() {
                     let proj = &projects[index];
                     let cache_key = cache.and_then(|c| c.key_for(proj));
                     if let (Some(c), Some(key)) = (cache, cache_key.as_deref())
@@ -1675,7 +1675,6 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                     {
                         println!("{cached} (cached)\t{}", proj.rel_path);
                         *results[index].lock().expect("sample result") = Some(Ok(cached));
-                        schedule.finish(index);
                         continue;
                     }
                     let outcome = verify_sample_in_mode(
@@ -1698,7 +1697,6 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                         ),
                     }
                     *results[index].lock().expect("sample result") = Some(outcome);
-                    schedule.finish(index);
                 }
             });
         }
@@ -1895,7 +1893,7 @@ impl<'a> NestedSchedule<'a> {
     /// The first unclaimed sample that nests with no running sample, waiting
     /// while every unclaimed sample nests with one; `None` once all are
     /// claimed.
-    fn claim(&self) -> Option<usize> {
+    fn claim(&self) -> Option<(usize, ScheduleClaim<'_, 'a>)> {
         let mut state = self.state.lock().expect("sample schedule");
         loop {
             let mut any_unclaimed = false;
@@ -1912,7 +1910,13 @@ impl<'a> NestedSchedule<'a> {
             if let Some(index) = ready {
                 state.claimed[index] = true;
                 state.running.push(index);
-                return Some(index);
+                return Some((
+                    index,
+                    ScheduleClaim {
+                        schedule: self,
+                        index,
+                    },
+                ));
             }
             if !any_unclaimed {
                 return None;
@@ -1922,10 +1926,26 @@ impl<'a> NestedSchedule<'a> {
     }
 
     fn finish(&self, index: usize) {
-        let mut state = self.state.lock().expect("sample schedule");
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.running.retain(|&running| running != index);
         drop(state);
         self.changed.notify_all();
+    }
+}
+
+/// Releases a claimed sample directory on drop (including unwind) so a
+/// panicking worker cannot leave sibling workers blocked in `claim`.
+struct ScheduleClaim<'s, 'a> {
+    schedule: &'s NestedSchedule<'a>,
+    index: usize,
+}
+
+impl Drop for ScheduleClaim<'_, '_> {
+    fn drop(&mut self) {
+        self.schedule.finish(self.index);
     }
 }
 
@@ -1952,17 +1972,51 @@ mod tests {
         ];
         let directories: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
         let schedule = NestedSchedule::new(&directories);
-        assert_eq!(schedule.claim(), Some(0));
+        let (idx0, claim0) = schedule.claim().expect("parent");
+        assert_eq!(idx0, 0);
         // `parent/dependency` waits for `parent`; unrelated and
         // prefix-sharing siblings do not.
-        assert_eq!(schedule.claim(), Some(2));
-        assert_eq!(schedule.claim(), Some(3));
-        schedule.finish(0);
-        assert_eq!(schedule.claim(), Some(1));
-        schedule.finish(1);
-        schedule.finish(2);
-        schedule.finish(3);
-        assert_eq!(schedule.claim(), None);
+        let (idx2, claim2) = schedule.claim().expect("other");
+        assert_eq!(idx2, 2);
+        let (idx3, claim3) = schedule.claim().expect("parent_sibling");
+        assert_eq!(idx3, 3);
+        drop(claim0);
+        let (idx1, claim1) = schedule.claim().expect("parent/dependency");
+        assert_eq!(idx1, 1);
+        drop(claim1);
+        drop(claim2);
+        drop(claim3);
+        assert!(schedule.claim().is_none());
+    }
+
+    #[test]
+    fn a_panicking_worker_releases_its_claim_for_waiting_nested_samples() {
+        let paths = [
+            PathBuf::from("/s/parent"),
+            PathBuf::from("/s/parent/dependency"),
+        ];
+        let directories: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let schedule = NestedSchedule::new(&directories);
+        let completed = std::sync::atomic::AtomicBool::new(false);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| {
+                    let (idx, _claim) = schedule.claim().expect("parent");
+                    assert_eq!(idx, 0);
+                    panic!("simulated worker panic");
+                });
+                let second = scope.spawn(|| {
+                    while let Some((idx, _claim)) = schedule.claim() {
+                        if idx == 1 {
+                            completed.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
+                    }
+                });
+                let _ = first.join();
+                second.join().expect("second worker should not deadlock");
+            });
+        }));
+        assert!(completed.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[cfg(unix)]

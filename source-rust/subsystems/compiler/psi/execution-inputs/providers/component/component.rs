@@ -67,11 +67,13 @@ impl AdmittedComponentProvider {
             ImportProgress::Waiting(_) => ProgressScope::OpenInterface,
             ImportProgress::Effects(ref effects, ref lock_order)
                 if effects.requires_progress()
-                    || lock_order.as_ref().is_some_and(|s| s.has_lock_behavior()) =>
+                    || lock_order
+                        .as_ref()
+                        .is_some_and(|s| s.has_nontrivial_summary()) =>
             {
                 ProgressScope::OpenInterface
             }
-            ImportProgress::LockOrder(ref summary) if summary.has_lock_behavior() => {
+            ImportProgress::LockOrder(ref summary) if summary.has_nontrivial_summary() => {
                 ProgressScope::OpenInterface
             }
             _ => ProgressScope::Executable,
@@ -223,6 +225,12 @@ pub fn admit_component_provider<'receiver>(
             |_| None,
         )
         .is_some()
+            || terminal_semantics::synchronization::lock_order_summary(
+                provider.module(),
+                selected.candidate,
+                |_| None,
+            )
+            .is_none_or(|summary| summary.has_nontrivial_summary())
         {
             ImportProgress::Unresolved
         } else {
@@ -264,7 +272,7 @@ pub fn invocation_progress_failure<'a, 'receiver, 'start>(
             .get(first + 1)
             .is_some_and(|other| other.receiving_boundary == slot)
         {
-            return None;
+            return Some(SelectedCall::UnresolvedImport);
         }
         match &supplier.progress {
             ImportProgress::Closed => None,

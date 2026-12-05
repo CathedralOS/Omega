@@ -21,7 +21,10 @@ pub fn component_lock_order(
 ) -> Option<LockOrderSummary> {
     let body = producer.machine(candidate)?;
     let mut summary = lock_order_summary(producer, candidate, |_| None)?;
-    if !summary.has_lock_behavior()
+    if summary.prepares_workers {
+        return None;
+    }
+    if !summary.has_nontrivial_summary()
         && summary.definite_stores.is_empty()
         && summary.returned_references.is_empty()
     {

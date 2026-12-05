@@ -489,6 +489,15 @@ pub struct LockOrderSummary {
     /// First unresolved runtime callback encountered anywhere in this machine
     /// (even when no lock is held at the call site).
     pub(in crate::storage::synchronization) unknown_call: Option<(MachineId, OperationId)>,
+    /// Whether this machine may fail to return normally due to an unproved loop
+    /// or non-terminating callee (excluding explicitly modeled `SpinWait`s).
+    pub(in crate::storage::synchronization) may_diverge: bool,
+    /// Whether this machine (or a callee) prepares concurrent workers via
+    /// `OwnedActivation::Prepare`.
+    pub(in crate::storage::synchronization) prepares_workers: bool,
+    /// First `WaitSignal` on a non-formal resource (e.g. `Local` or `ProviderResult`)
+    /// that cannot be projected into `protocol_events`.
+    pub(in crate::storage::synchronization) nonformal_wait: Option<(MachineId, OperationId)>,
 }
 
 impl LockOrderSummary {
@@ -501,6 +510,19 @@ impl LockOrderSummary {
             || !self.held_while_unmasked.is_empty()
             || self.returned_guard.is_some()
             || !self.protocol_events.is_empty()
+    }
+
+    /// Whether this summary has any synchronization, interrupt, divergence,
+    /// worker-preparation, or unknown-call effect that must not be downgraded
+    /// to an inert closed import.
+    pub fn has_nontrivial_summary(&self) -> bool {
+        self.has_lock_behavior()
+            || self.enables_interrupts
+            || self.unknown_call.is_some()
+            || self.unknown_while_holding.is_some()
+            || self.may_diverge
+            || self.prepares_workers
+            || self.nonformal_wait.is_some()
     }
 
     pub(in crate::storage::synchronization) fn map_subjects(

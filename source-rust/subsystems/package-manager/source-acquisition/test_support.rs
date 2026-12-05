@@ -184,13 +184,20 @@ where
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn git");
-    command
-        .stdin
-        .take()
-        .expect("capture git stdin")
-        .write_all(input)
-        .expect("write git input");
-    let output = command.wait_with_output().expect("wait for git");
+    let mut stdin = command.stdin.take().expect("capture git stdin");
+    let output = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            let result = stdin.write_all(input);
+            drop(stdin);
+            result
+        });
+        let output = command.wait_with_output().expect("wait for git");
+        writer
+            .join()
+            .expect("git stdin writer panicked")
+            .expect("write git input");
+        output
+    });
     assert!(
         output.status.success(),
         "git command failed: {}",
