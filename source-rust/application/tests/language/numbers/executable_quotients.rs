@@ -186,3 +186,24 @@ fn a_generic_stored_quotient_must_prove_its_open_and_closed_laws() {
         assert!(report.contains(&expected), "{report}");
     }
 }
+
+#[test]
+fn a_generic_stored_quotient_checks_the_nested_type_in_its_relation() {
+    // Both key types store one i32. Their type arguments must still distinguish them.
+    let run = fixture("run", "generic_stored")
+        .replace("data Key [copy]", "data Key<T [copy]> [copy]")
+        .replace("key: Key;", "key: Key<T>;")
+        .replace("Identity::<Key>", "Identity::<Key<T>>")
+        .replace("key: Key {", "key: Key::<u8> {");
+    program::assert_silent_return(&run);
+
+    let written = "Identity::<Key<T>>";
+    assert_eq!(run.matches(written).count(), 1);
+    let wrong = run.replace(written, "Identity::<Key<u64>>");
+    let (output, report) = invoke(&wrong, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("Identity operand differs from the written carrier"),
+        "{report}"
+    );
+}

@@ -22,6 +22,46 @@ impl Program<'_> {
     ) -> Checked<Option<(TypeReferenceHandle, Vec<StaticMachineBinding>)>> {
         let typed = self.typed;
         let expressions = &typed.expression_table;
+        if let Some((_, definition)) = self.mathematical_definition(owner)
+            && let Some(application) = &definition.application
+        {
+            let missing = || {
+                refuse_at(
+                    id,
+                    Unserved::Contract("Identity lost its mathematical definition application"),
+                )
+            };
+            let (_, template) = self
+                .mathematical_definition(application.template)
+                .ok_or_else(missing)?;
+            let parameters = typed.data_type_parameters.span_or_empty(template.binders);
+            if parameters.len() != application.arguments.len()
+                || parameters
+                    .iter()
+                    .any(|parameter| parameter.kind != TypeParameterKind::Type)
+            {
+                return Err(missing());
+            }
+            let body = match template.body {
+                crate::source_state::mathematical::MathematicalBody::Definition(body)
+                | crate::source_state::mathematical::MathematicalBody::DependentArrow {
+                    body,
+                    ..
+                } => body,
+                crate::source_state::mathematical::MathematicalBody::Assumption => {
+                    return Err(missing());
+                }
+            };
+            let bindings = parameters
+                .iter()
+                .zip(&application.arguments)
+                .map(|(parameter, &reference)| StaticMachineBinding {
+                    parameter: parameter.symbol,
+                    value: StaticMachineBindingValue::Type(reference),
+                })
+                .collect();
+            return self.identity_in_template(id, call, copied, applied, vec![body], bindings);
+        }
         for instance in [owner, typed.symbols.get(owner).parent] {
             // A machine instantiation, or a trait requirement closed at an
             // implementation's arguments: both copy the template's call with
@@ -106,65 +146,81 @@ impl Program<'_> {
                     }
                 }
             }
-            while let Some(handle) = pending.pop() {
-                if !expressions.expression_is_valid(handle) {
-                    continue;
-                }
-                let node = expressions.expression(handle);
-                if let ExpressionNode::Call(written) = node
-                    && written.authored_call_selection == call.authored_call_selection
-                    && written.target_symbol == call.target_symbol
-                    && let [argument] = written.machine_arguments.as_ref()
-                    && typed.contains_type_reference(argument.type_reference)
-                {
-                    let authored = argument.type_reference;
-                    let substitutions: Vec<_> = expressions
-                        .static_machine_application_bindings(application)
-                        .iter()
-                        .filter_map(|binding| match binding.value {
-                            StaticMachineBindingValue::Type(supplied) => {
-                                Some((binding.parameter, supplied))
-                            }
-                            _ => None,
-                        })
-                        .chain(trait_arguments.iter().copied())
-                        .collect();
-                    // A bare binder has no declaration-selection row. Its
-                    // actual must come from this specialization's bindings.
-                    if !applied
-                        && !matches!(typed.type_reference_table.type_reference(authored),
-                        TypeReferenceNode::Named {symbol, ..} if substitutions.iter().any(|(parameter, _)| parameter == symbol))
-                    {
-                        return Ok(None);
+            let bindings = expressions
+                .static_machine_application_bindings(application)
+                .iter()
+                .cloned()
+                .chain(trait_arguments.into_iter().map(|(parameter, supplied)| {
+                    StaticMachineBinding {
+                        parameter,
+                        value: StaticMachineBindingValue::Type(supplied),
                     }
-                    let expected =
-                        typed.type_identity_with_simultaneous_substitutions(TypeIdentityRequest {
-                            substitutions: &substitutions,
-                            ..TypeIdentityRequest::ordinary(authored)
-                        });
-                    if typed.normalized_type_identity(copied) != expected {
-                        return Err(refuse_at(
-                            id,
-                            Unserved::Contract(
-                                "Identity differs from its specialized written carrier",
-                            ),
-                        ));
-                    }
-                    let bindings = expressions
-                        .static_machine_application_bindings(application)
-                        .iter()
-                        .cloned()
-                        .chain(trait_arguments.iter().map(|&(parameter, supplied)| {
-                            StaticMachineBinding {
-                                parameter,
-                                value: StaticMachineBindingValue::Type(supplied),
-                            }
-                        }))
-                        .collect();
-                    return Ok(Some((authored, bindings)));
-                }
-                typed.expression_children(node, |child| pending.push(child));
+                }))
+                .collect();
+            if let Some(matched) =
+                self.identity_in_template(id, call, copied, applied, pending, bindings)?
+            {
+                return Ok(Some(matched));
             }
+        }
+        Ok(None)
+    }
+
+    /// Resolve the same source call in the declaration that was copied. A
+    /// type argument supplied for a binder has no authored occurrence at
+    /// that position, so compare its identity after applying the bindings.
+    fn identity_in_template(
+        &self,
+        id: MachineId,
+        call: &TableCallExpression,
+        copied: TypeReferenceHandle,
+        applied: bool,
+        mut pending: Vec<ExpressionHandle>,
+        bindings: Vec<StaticMachineBinding>,
+    ) -> Checked<Option<(TypeReferenceHandle, Vec<StaticMachineBinding>)>> {
+        let typed = self.typed;
+        let expressions = &typed.expression_table;
+        while let Some(handle) = pending.pop() {
+            if !expressions.expression_is_valid(handle) {
+                continue;
+            }
+            let node = expressions.expression(handle);
+            if let ExpressionNode::Call(written) = node
+                && written.authored_call_selection == call.authored_call_selection
+                && written.target_symbol == call.target_symbol
+                && let [argument] = written.machine_arguments.as_ref()
+                && typed.contains_type_reference(argument.type_reference)
+            {
+                let authored = argument.type_reference;
+                let substitutions: Vec<_> = bindings
+                    .iter()
+                    .filter_map(|binding| match binding.value {
+                        StaticMachineBindingValue::Type(reference) => {
+                            Some((binding.parameter, reference))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                if !applied
+                    && !matches!(typed.type_reference_table.type_reference(authored),
+                    TypeReferenceNode::Named { symbol, .. } if substitutions.iter().any(|(parameter, _)| parameter == symbol))
+                {
+                    return Ok(None);
+                }
+                let expected =
+                    typed.type_identity_with_simultaneous_substitutions(TypeIdentityRequest {
+                        substitutions: &substitutions,
+                        ..TypeIdentityRequest::ordinary(authored)
+                    });
+                if !expected.is_valid() || typed.normalized_type_identity(copied) != expected {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Contract("Identity differs from its specialized written carrier"),
+                    ));
+                }
+                return Ok(Some((authored, bindings)));
+            }
+            typed.expression_children(node, |child| pending.push(child));
         }
         Ok(None)
     }
