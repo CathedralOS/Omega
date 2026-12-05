@@ -450,6 +450,31 @@ impl AtCall<'_, '_> {
                     .map_err(crate::Unbound::Refused)?
             }
             Reached::Established(_) => actual,
+            Reached::Value(_) if !actual.segments.is_empty() => {
+                // A shared borrow of an inline scalar observes the cell at
+                // the call, including a value written before this argument.
+                // A local copy has its own home and cannot name that cell.
+                let observed = self.projected_input(&actual)?;
+                if subject.path().is_empty()
+                    && let Some(caller) = self.storage.lowered.structural_parameter(actual.root)
+                    && let Some(callee) =
+                        terminal_psi::StructuralParameterDeclaration::find_by_place(
+                            self.callee_formals,
+                            subject.root(),
+                        )
+                    && callee.access == StructuralAccess::SharedBorrow
+                    && terminal_semantics::indexed_borrowed_scalar_declaration(
+                        self.storage.types.iter(),
+                        caller.structural_type,
+                        &observed.path,
+                    ) == Some(callee.structural_type)
+                {
+                    return Ok(observed);
+                }
+                return Err(crate::Unbound::Unproved(
+                    "no single input supplies this projected value",
+                ));
+            }
             _ if actual.segments.is_empty() => actual,
             _ => {
                 return Err(crate::Unbound::Unproved(
@@ -457,6 +482,13 @@ impl AtCall<'_, '_> {
                 ));
             }
         };
+        self.projected_input(&origin)
+    }
+
+    fn projected_input(
+        &self,
+        origin: &Lineage,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, crate::Unbound> {
         let mut path = Vec::with_capacity(origin.segments.len());
         for segment in &origin.segments {
             let step = match *segment {

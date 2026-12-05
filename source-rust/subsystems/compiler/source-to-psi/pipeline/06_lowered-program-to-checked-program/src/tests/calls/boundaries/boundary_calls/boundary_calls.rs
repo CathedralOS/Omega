@@ -1314,8 +1314,8 @@ boundary trait Write {
     reaches none;
 }
 machine entry() {
-    let mutable left: i64 = 17;
-    let mutable right: i64 = 23;
+    mutable left: i64 = 17;
+    mutable right: i64 = 23;
     Write::write(@mutable left, @mutable right);
 }
 "#;
@@ -1333,8 +1333,8 @@ boundary trait Write {
     reaches none;
 }
 machine entry() {
-    let mutable left: i64 = 17;
-    let mutable right: i64 = 23;
+    mutable left: i64 = 17;
+    mutable right: i64 = 23;
     Write::write(@mutable left, @mutable right);
 }
 "#;
@@ -3312,6 +3312,8 @@ machine entry() -> u64 reaches none {{
                             matches!(
                                 obligation.kind,
                                 terminal_check_tables::obligations::ObligationKind::RecordIndexCompatibility { .. }
+                            ) && obligation.reject_diagnostic().refusal_kind == Some(
+                                diagnostics::CheckingRefusalKind::UnprovedRecordIndexCompatibility.into(),
                             )
                         })
                 )),
@@ -3319,56 +3321,42 @@ machine entry() -> u64 reaches none {{
             );
         }
     }
+}
 
-    for (owner_index, accepts) in [("2 + 2", true), ("2 + 3", false)] {
-        let text = format!(
-            r#"
-trait G<const N: u64> {{
-    machine go(value: u32) -> u32 reaches none;
-}}
-Owner satisfies G<{owner_index}> {{
-    machine go(value: u32) -> u32 reaches none {{ value }}
-}}
-Selected satisfies G<4> {{ G::go = Owner::go; }}
-machine entry() -> u32 reaches none {{ Selected::go(7u32) }}
-"#
-        );
-        let typed = crate::prepare_fixture(typed(&text));
-        let verdicts = crate::judge_compilation(
-            crate::lowering::prepare_compilation(
-                &typed,
-                crate::lowering::Compilation {
-                    calling: None,
-                    providers: None,
-                    declaration_metadata: &[],
-                    entries: &[entry(typed.trees())],
-                    subjects: &[None],
-                    purpose: source_provenance::DependencyScope::Product,
-                    selected: &[],
-                    bindings: &[],
-                    supplies: &[],
-                },
-                terminal_codec::TerminalPublication::Invocation,
-            )
-            .expect("fixture must lower to checker input")
-            .program,
-        );
-        if accepts {
-            assert!(
-                verdicts
-                    .iter()
-                    .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
-                "{verdicts:?}"
-            );
-        } else {
-            assert!(
-                verdicts
-                    .iter()
-                    .any(|verdict| !matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
-                "unequal const indices must not cross: {verdicts:?}"
-            );
-        }
-    }
+#[test]
+fn selecting_a_conformer_checks_its_evaluated_const_index() {
+    let source = r"
+trait G<const N: u64> { machine go(value: u32) -> u32 reaches none; }
+Owner satisfies G<2 + 2> { machine go(value: u32) -> u32 reaches none { value } }
+machine selected<const Implementation: G<4>>(value: u32) -> u32 reaches none {
+    Implementation::go(value)
+}
+machine entry() -> u32 reaches none { selected::<Owner>(7u32) }
+";
+    let check = |text: &str| {
+        try_typed(text)
+            .map_err(|error| error.message)
+            .and_then(|typed| {
+                crate::preparation::prepare_typed_trees(typed, &[], &[])
+                    .map_err(|errors| format!("{errors:?}"))
+            })
+            .map(|prepared| compilation_results_for_subjects(&prepared, &[None]))
+    };
+    let matched = check(source).unwrap();
+    assert!(
+        matched
+            .iter()
+            .all(|part| matches!(part, Ok(RouteVerdict::Accepted(_)))),
+        "{matched:?}"
+    );
+
+    let mismatched = check(&source.replace("G<2 + 2>", "G<2 + 3>"));
+    assert!(
+        format!("{mismatched:?}").contains(
+            "expected a complete `G` implementation with the instantiated trait arguments"
+        ),
+        "{mismatched:?}"
+    );
 }
 
 #[test]

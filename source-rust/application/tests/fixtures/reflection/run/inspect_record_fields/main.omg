@@ -17,7 +17,7 @@ requires Kind == u64 || Kind == bool
     notes.last = field.declaration_position;
 }
 machine described() -> bool {
-    let mutable notes: Notes;
+    mutable notes: Notes;
     notes.last = 7u64;
     notes.first_seen = false;
     |reflect|::inspect_record_fields::<Reading, note>(@mutable notes);

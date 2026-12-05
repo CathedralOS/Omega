@@ -283,7 +283,7 @@ fn a_store_fills_the_vacant_field_and_replaces_the_live_sibling() {
     let replace = |destination: &str| {
         Program::of(&format!(
             "{PAIR} machine replace(p: Pair, new: Token) -> Token {{ \
-             let mutable q: Pair = move p; let old: Token = move q.left; q.{destination} = move new; old }}"
+             mutable q: Pair = move p; let old: Token = move q.left; q.{destination} = move new; old }}"
         ))
     };
     let mut vacant_store = None;

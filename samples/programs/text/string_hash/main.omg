@@ -70,7 +70,7 @@ machine main() terminates? blocks? reaches |process_exit|::ProcessExit + |proces
     let output: i32 = |numeric_conversion|::narrow_u32_to_i32_trapping(digest as - |numeric_policy|::Wrapping);
     |console|::Console::write_line("result: the digest's low byte, 40 for omega (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
-    let mutable pause: [u8; 256];
+    mutable pause: [u8; 256];
     _ = blocks? |console|::Console::read_line(@mutable pause[..]);
     |process_exit|::ProcessExit::exit_process(output);
 }

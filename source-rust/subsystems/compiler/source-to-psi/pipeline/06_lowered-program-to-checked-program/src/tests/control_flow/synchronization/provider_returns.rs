@@ -12,7 +12,7 @@ fn program(loan: &str, after: &str) -> String {
         data Pair {{ first: Signal; second: Signal; }}
         boundary trait Gate {{ machine receive(signal: @Signal) reaches none; }}
         machine build_entry() reaches Gate terminates? {{
-            let mutable pair: Pair;
+            mutable pair: Pair;
             pair.first.word.store(1, Publish);
             Gate::receive(@pair.{loan});
             {after}
@@ -79,7 +79,7 @@ fn an_opaque_continuation_only_owes_progress_for_a_wait_that_can_block() {
     );
     let fresh = source.replace(
         "await_change(@pair.first);",
-        "let mutable fresh: Signal; fresh.word.store(0, Publish); await_change(@fresh);",
+        "mutable fresh: Signal; fresh.word.store(0, Publish); await_change(@fresh);",
     );
     assert_eq!(selected(&fresh), None);
     reject_deadlock(&fresh.replace("fresh.word.store(0", "fresh.word.store(1"));
@@ -108,7 +108,7 @@ fn the_provider_alternative_cannot_erase_the_other_arms_wait() {
             machine release(signal: @Signal) terminates? {{ signal.word.store(0, Publish); }}
         }}
         machine build_entry(first: bool) reaches Gate terminates? {{
-            let mutable local: Signal;
+            mutable local: Signal;
             choose(@local, first);
             await_change(@local);
         }}"
@@ -125,7 +125,7 @@ fn an_owned_provider_result_leaves_a_fresh_private_signal_under_the_callers_cont
         boundary trait Gate {{ machine read_value() -> Reply reaches none; }}
         machine build_entry() reaches Gate terminates? {{
             let _: Reply = Gate::read_value();
-            let mutable signal: Signal;
+            mutable signal: Signal;
             signal.word.store(0, Publish);
             await_change(@signal);
         }}"

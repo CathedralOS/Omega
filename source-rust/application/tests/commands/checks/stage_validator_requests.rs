@@ -132,8 +132,8 @@ PairWriter satisfies PairWrite {{
 }}
 
 machine main() crashes? Trap {{
-    let mutable left: i64 = 17;
-    let mutable right: i64 = 23;
+    mutable left: i64 = 17;
+    mutable right: i64 = 23;
     PairWrite::write(@mutable left, @mutable right);
     transition left == 41 && right == 43 {{
         true -> accepted(),

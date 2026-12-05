@@ -29,7 +29,7 @@ public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certif
         }
     }
     machine candidate(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) terminates? {
-        let mutable travel: |model|::Travel;
+        mutable travel: |model|::Travel;
         travel.heights[0] = digit(code as + |numeric_policy|::Wrapping, 1000 as + |numeric_policy|::Wrapping);
         travel.heights[1] = digit(code as + |numeric_policy|::Wrapping, 100 as + |numeric_policy|::Wrapping);
         travel.heights[2] = digit(code as + |numeric_policy|::Wrapping, 10 as + |numeric_policy|::Wrapping);

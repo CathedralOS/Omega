@@ -43,7 +43,7 @@ machine fills_the_capture_buffer() satisfies Tests::capture terminates? {
 }
 
 machine many(remaining: u64) reaches |process_authority|::StandardOutput terminates? {
-    let mutable payload: [u8; 4096];
+    mutable payload: [u8; 4096];
     let observed: i64 = Output::write(1i32, @payload, 4096u64);
     transition remaining > 1 {
         true -> many(remaining - 1),

@@ -4,6 +4,8 @@ use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 data Storage { left_canary: u32; value: u32; right_canary: u32; }
 
+data Output<'view> { storage: @'view write Storage; }
+
 domain Storage::Issued access |layout|::IssuedByAny<2, [|reflect|::callable(issue), |reflect|::callable(write)]>;
 
 machine issue(value: u32) -> Storage in Issued {
@@ -11,12 +13,12 @@ machine issue(value: u32) -> Storage in Issued {
 }
 
 machine write(storage: @write Storage in Issued) {
-    let view: @write Storage = storage as -Issued;
-    view.value = 73;
+    let output: Output = Output { storage: storage as -Issued };
+    output.storage.value = 73;
 }
 
 machine observed_exit() -> u32 {
-    let mutable storage: Storage in Issued = issue(0);
+    mutable storage: Storage in Issued = issue(0);
     write(@write storage);
     transition storage.value == 73 && storage.left_canary == 17 && storage.right_canary == 23 { true -> 0, _ -> 1 }
 }

@@ -40,8 +40,8 @@ machine ba(first: @Lock, second: @Lock) terminates? {
 }
 
 machine build_entry() terminates? {
-    let mutable a: Lock;
-    let mutable b: Lock;
+    mutable a: Lock;
+    mutable b: Lock;
     ab(@a, @b);
     ba(@a, @b);
 }
@@ -200,8 +200,8 @@ machine release(lock: @Lock) terminates? {{
 }}
 {helpers}
 machine build_entry(bit: bool) terminates? {{
-    let mutable primary: Lock;
-    let mutable aux: Lock;
+    mutable primary: Lock;
+    mutable aux: Lock;
     acquire(@primary);
 {branches}    acquire(@primary);
     release(@primary);
@@ -248,8 +248,8 @@ machine sequential<'s>(first: @'s Lock, second: @'s Lock) terminates? {
 }
 
 machine build_entry() terminates? {
-    let mutable a: Lock;
-    let mutable b: Lock;
+    mutable a: Lock;
+    mutable b: Lock;
     nested(@a, @b);
     sequential(@a, @b);
 }
@@ -368,9 +368,9 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable pair: Pair;
-    let mutable stack_a: [u8; 65536];
-    let mutable stack_b: [u8; 65536];
+    mutable pair: Pair;
+    mutable stack_a: [u8; 65536];
+    mutable stack_b: [u8; 65536];
     let _: u8 = blocks? run_pair(@pair, @mutable stack_a[0u64..65536u64], @mutable stack_b[0u64..65536u64]);
 }
 "#;
@@ -492,7 +492,7 @@ machine work_masks_around_lock(ctx: @Context) reaches MachineControl + |assembly
 }
 
 machine build_entry() reaches MachineControl + |assembly|::InterruptControl terminates? {
-    let mutable ctx: Context;
+    mutable ctx: Context;
     handler(@ctx);
     work_stays_masked(@ctx);
     work_unmasked_lock(@ctx);
@@ -576,7 +576,7 @@ machine acquire(cell: @WaitCell) terminates? {
 }
 
 machine build_entry() terminates? {
-    let mutable cell: WaitCell;
+    mutable cell: WaitCell;
     acquire(@cell);
     acquire(@cell);
 }
@@ -606,7 +606,7 @@ machine spin_opaque(flag: @Flag) terminates? {
 }
 
 machine build_entry() terminates? {
-    let mutable flag: Flag;
+    mutable flag: Flag;
     flag.held.store(1, Publish);
     spin_opaque(@flag);
 }
@@ -685,11 +685,11 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable pair: Pair;
+    mutable pair: Pair;
     pair.a.ready.store(0, Publish);
     pair.b.ready.store(INITIAL_B, Publish);
-    let mutable stack_a: [u8; 65536];
-    let mutable stack_b: [u8; 65536];
+    mutable stack_a: [u8; 65536];
+    mutable stack_b: [u8; 65536];
     let _: u8 = blocks? run_pair(@pair, @mutable stack_a[0u64..65536u64], @mutable stack_b[0u64..65536u64]);
 }
 "#;
@@ -835,7 +835,7 @@ machine pong(flag: @Flag) terminates? {
     machine done() {}
 }
 machine build_entry() terminates? {
-    let mutable flag: Flag;
+    mutable flag: Flag;
     flag.held.store(1, Publish);
     ping(@flag);
 }
@@ -855,7 +855,7 @@ machine spin(flag: @Flag, ticks: u32) terminates? {
     machine done() {}
 }
 machine build_entry() terminates? {
-    let mutable flag: Flag;
+    mutable flag: Flag;
     flag.held.store(1, Publish);
     spin(@flag, 0u32);
 }
@@ -877,7 +877,7 @@ machine spin(flag: @Flag, ticks: u32) terminates? {
     machine done() {}
 }
 machine build_entry() terminates? {
-    let mutable flag: Flag;
+    mutable flag: Flag;
     flag.held.store(1, Publish);
     spin(@flag, 0u32);
 }
@@ -907,7 +907,7 @@ machine acquire_two(a: @Lock, b: @Lock) terminates? {
     release(a);
 }
 machine build_entry() terminates? {
-    let mutable lock: Lock;
+    mutable lock: Lock;
     lock.word.store(0, Publish);
     acquire_two(@lock, @lock);
 }
@@ -935,7 +935,7 @@ machine acquire_bit(lock: @Lock) terminates? {
     machine done() {}
 }
 machine build_entry() terminates? {
-    let mutable lock: Lock;
+    mutable lock: Lock;
     lock.word.store(0, Publish);
     acquire_swap(@lock);
     acquire_bit(@lock);
@@ -962,7 +962,7 @@ machine spin_wrap(flag: @Flag) terminates? {
     machine done() {}
 }
 machine build_entry() terminates? {
-    let mutable flag: Flag;
+    mutable flag: Flag;
     flag.held.store(1, Publish);
     spin_wrap(@flag);
 }
@@ -1027,13 +1027,13 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable trio: Trio;
+    mutable trio: Trio;
     trio.a.ready.store(0, Publish);
     trio.b.ready.store(0, Publish);
     trio.c.ready.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
-    let mutable s3: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
+    mutable s3: [u8; 65536];
     let _: u8 = blocks? run_trio(@trio, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
 }
 "#;
@@ -1102,7 +1102,7 @@ machine write_lock(rw: @RwLock) terminates? {
     machine done() {}
 }
 machine build_entry() terminates? {
-    let mutable rw: RwLock;
+    mutable rw: RwLock;
     rw.state.store(0, Publish);
     read_lock(@rw);
     write_lock(@rw);
@@ -1127,7 +1127,7 @@ machine ticket_lock(lock: @TicketLock) terminates? {
     spin_ticket(lock, my_ticket);
 }
 machine build_entry() terminates? {
-    let mutable lock: TicketLock;
+    mutable lock: TicketLock;
     lock.next.store(0, Publish);
     lock.serving.store(0, Publish);
     ticket_lock(@lock);
@@ -1149,7 +1149,7 @@ machine seq_read_wait(s: @SeqLock) terminates? {
     machine done() {}
 }
 machine build_entry() terminates? {
-    let mutable s: SeqLock;
+    mutable s: SeqLock;
     s.seq.store(0, Publish);
     let _: u32 = s.seq.fetch_add(1u32, ReceivePublish);
     seq_read_wait(@s);
@@ -1183,7 +1183,7 @@ machine acquire_pair(t: @Table, i: u64, j: u64) requires i < 4u64 requires j < 4
     release(@t.locks[i]);
 }
 machine build_entry(i: u64, j: u64) requires i < 4u64 requires j < 4u64 terminates? {
-    let mutable t: Table;
+    mutable t: Table;
     t.locks[0u64].word.store(0, Publish);
     t.locks[1u64].word.store(0, Publish);
     t.locks[2u64].word.store(0, Publish);
@@ -1318,13 +1318,13 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable t: Table;
+    mutable t: Table;
     t.a.word.store(0, Publish);
     t.b.word.store(0, Publish);
     t.c.word.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
-    let mutable s3: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
+    mutable s3: [u8; 65536];
     let _: u8 = blocks? run_dining(@t, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
 }
 "#;
@@ -1418,11 +1418,11 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable sh: Shared;
+    mutable sh: Shared;
     sh.lock.word.store(0, Publish);
     sh.done.ready.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let _: u8 = blocks? run_pair(@sh, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
@@ -1546,13 +1546,13 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable c: Chain;
+    mutable c: Chain;
     c.lock.word.store(0, Publish);
     c.s1.ready.store(0, Publish);
     c.s2.ready.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
-    let mutable s3: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
+    mutable s3: [u8; 65536];
     let _: u8 = blocks? run_chain(@c, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
 }
 "#;
@@ -1595,7 +1595,7 @@ machine nested<'s>(first: @'s Lock, second: @'s Lock) terminates? {
     let _keep: Guard<'s> = move g1;
 }
 machine build_entry() terminates? {
-    let mutable a: Lock;
+    mutable a: Lock;
     a.word.store(0, Publish);
     nested(@a, @a);
 }
@@ -1636,7 +1636,7 @@ machine sequential<'s>(lock: @'s Lock) terminates? {
     let g2: Guard<'s> = lock_guard(lock);
 }
 machine build_entry() terminates? {
-    let mutable a: Lock;
+    mutable a: Lock;
     a.word.store(0, Publish);
     sequential(@a);
 }
@@ -1662,7 +1662,7 @@ machine acquire(lock: @Lock) terminates? {
 }
 machine release(lock: @Lock) terminates? { lock.word.store(0, Publish); }
 machine build_entry(cond: bool) terminates? {
-    let mutable a: Lock;
+    mutable a: Lock;
     a.word.store(0, Publish);
     match cond {
         true -> { acquire(@a); },
@@ -1782,10 +1782,10 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable sig: Signal;
+    mutable sig: Signal;
     sig.ready.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let _: u8 = blocks? run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
@@ -1848,10 +1848,10 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable sig: Signal;
+    mutable sig: Signal;
     sig.ready.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let _: u8 = blocks? run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
@@ -1930,11 +1930,11 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable sh: Shared;
+    mutable sh: Shared;
     sh.lock.word.store(0, Publish);
     sh.done.ready.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let _: u8 = blocks? run_pair(@sh, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
@@ -1958,7 +1958,7 @@ machine ping(flag: @Flag) terminates? {
     machine done() {}
 }
 machine build_entry() terminates? {
-    let mutable flag: Flag;
+    mutable flag: Flag;
     flag.held.store(1, Publish);
     ping(@flag);
 }
@@ -2131,10 +2131,10 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable sig: Signal;
+    mutable sig: Signal;
     sig.ready.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let _: u8 = blocks? run_pair(@sig, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
@@ -2142,8 +2142,8 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
     // Attack 22: Reset of a pre-initialized signal (signal starts at 1, but W2 resets it to 0).
     let attack_22 = attack_21
         .replace(
-            "let mutable sig: Signal;\n    sig.ready.store(0, Publish);",
-            "let mutable sig: Signal;\n    sig.ready.store(1, Publish);",
+            "mutable sig: Signal;\n    sig.ready.store(0, Publish);",
+            "mutable sig: Signal;\n    sig.ready.store(1, Publish);",
         )
         .replace(
             "publish_signal(r.sig);\n    reset_signal(r.sig);",
@@ -2226,12 +2226,12 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable lock: Lock;
-    let mutable done: Signal;
+    mutable lock: Lock;
+    mutable done: Signal;
     lock.word.store(0, Publish);
     done.ready.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let _: u8 = blocks? run_pair(@lock, @done, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
@@ -2301,11 +2301,11 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable pair: Pair;
+    mutable pair: Pair;
     pair.first.word.store(0, Publish);
     pair.second.word.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let _: u8 = blocks? run_pair(@pair, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
@@ -2503,15 +2503,15 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable pair: Pair;
+    mutable pair: Pair;
     pair.first.word.store(0, Publish);
     pair.second.word.store(0, Publish);
     let op: PairOp = match cond {
         true -> do_ab,
         false -> do_ba,
     };
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let _: u8 = blocks? run_pair(@pair, op, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
@@ -2571,10 +2571,10 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry(val: u32) blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable sig: Signal;
+    mutable sig: Signal;
     sig.ready.store(1, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let _: u8 = blocks? run_pair(@sig, val, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
@@ -2703,11 +2703,11 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable sh: Shared;
+    mutable sh: Shared;
     sh.lock.word.store(0, Publish);
     sh.done.ready.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let _: u8 = blocks? run_pair(@sh, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
@@ -2780,10 +2780,10 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable sig: Signal;
+    mutable sig: Signal;
     sig.ready.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let _: u8 = blocks? run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
@@ -2849,10 +2849,10 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable sig: Signal;
+    mutable sig: Signal;
     sig.ready.store(1, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
     let _: u8 = blocks? run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
@@ -2873,7 +2873,7 @@ machine acquire(lock: @Lock) reaches none terminates? {
 }
 machine release(lock: @Lock) reaches none terminates? { lock.word.store(0, Publish); }
 machine build_entry() reaches none terminates? {
-    let mutable a: Lock;
+    mutable a: Lock;
     a.word.store(0, Publish);
     let cb: LockOp = acquire;
     acquire(@a);
@@ -2948,12 +2948,12 @@ blocks? crashes? Abort crashes? Trap terminates? {
 }
 
 machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
-    let mutable p: Pair;
+    mutable p: Pair;
     p.s1.ready.store(0, Publish);
     p.s2.ready.store(0, Publish);
-    let mutable s1: [u8; 65536];
-    let mutable s2: [u8; 65536];
-    let mutable s3: [u8; 65536];
+    mutable s1: [u8; 65536];
+    mutable s2: [u8; 65536];
+    mutable s3: [u8; 65536];
     let _: u8 = blocks? run_trio(@p, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
 }
 "#;

@@ -114,7 +114,7 @@ const LINUX_POSITIVE_BODY: &str = r#"    let path: [u8; 4] = [47, 116, 109, 0];
     machine inspect_and_close(fd: i32)
     reaches |fs|::FilesystemMetadataQuery
      {
-        let mutable stat: [u8; 144];
+        mutable stat: [u8; 144];
         let _rc: i32 = LinuxFileIo::fstat(fd, @mutable stat);
         let _closed: i32 = LinuxFileIo::close(fd);
     }
@@ -148,7 +148,7 @@ const LINUX_USE_AFTER_CLOSE_BODY: &str = r#"    let path: [u8; 4] = [47, 116, 10
     reaches |fs|::FilesystemMetadataQuery
      {
         let _closed: i32 = LinuxFileIo::close(fd);
-        let mutable stat: [u8; 144];
+        mutable stat: [u8; 144];
         let _rc: i32 = LinuxFileIo::fstat(fd, @mutable stat);
     }
     machine done() {}"#;
@@ -317,7 +317,7 @@ fn macos_arm64_classifies_bounded_close_and_refuses_unproved_twins() {
     machine inspect_and_close(fd: i32)
     reaches |fs|::FilesystemMetadataQuery
      {
-        let mutable stat: [u8; 144];
+        mutable stat: [u8; 144];
         let _rc: i32 = DarwinFileIo::c_fstat(fd, @mutable stat);
         let _closed: i32 = DarwinFileIo::c_close(fd);
     }
@@ -430,7 +430,7 @@ fn windows_x86_64_and_arm64_classify_bounded_close_handle_and_refuse_delete_on_c
     machine inspect_and_close(handle: i64)
     reaches |fs|::FilesystemMetadataQuery
      {
-        let mutable out: [u16; 4];
+        mutable out: [u16; 4];
         let _len: u32 = WinFileIo::c_final_path(handle, @mutable out, 4, 0);
         let _closed: i32 = WinFileIo::c_close_handle(handle);
     }

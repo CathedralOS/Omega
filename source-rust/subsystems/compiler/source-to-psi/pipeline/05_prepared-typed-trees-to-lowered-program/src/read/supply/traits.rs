@@ -487,7 +487,18 @@ impl<'program> Program<'program> {
                     .any(|reference| {
                         self.schema_has_rigid_carrier(reference, &scope.source.rigid_parameters)
                     });
+            let has_own_const_parameters = typed
+                .state_signature_type_parameters(signature)
+                .iter()
+                .any(|parameter| {
+                    matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Const { .. }
+                            | crate::source_state::data::TypeParameterKind::Value { .. }
+                    )
+                });
             let template = if self.checked_as_template(signature)
+                || (has_own_const_parameters && has_clauses)
                 || (!declaration.lifetime_parameters.is_empty() && !has_const_parameters)
             {
                 Some(signature.symbol)

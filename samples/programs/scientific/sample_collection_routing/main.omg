@@ -53,6 +53,6 @@ machine main(collection: @mutable Collection) terminates? blocks? reaches |proce
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Collection;
+    mutable entry_storage: Collection;
     blocks? main(@mutable entry_storage);
 }

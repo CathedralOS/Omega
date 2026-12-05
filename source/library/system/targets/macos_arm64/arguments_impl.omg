@@ -29,8 +29,8 @@ public MacosArm64CommandLine satisfies |arguments|::CommandLine {
     reaches |process|::ProcessArguments {
         let pid: i32 = MacosArm64CommandLineIo::getpid();
         let mib: [i32; 3] = [1, 49, pid];
-        let mutable raw: [u8; 65536];
-        let mutable size: u64 = 65536;
+        mutable raw: [u8; 65536];
+        mutable size: u64 = 65536;
         let rc: i32 = MacosArm64CommandLineIo::sysctl(@mib, 3, @mutable raw, @mutable size, 0, 0);
         // Require strict `< 65536`: when KERN_PROCARGS2 exceeds the buffer,
         // XNU sysctl returns `size == 65536` with a truncated tail.

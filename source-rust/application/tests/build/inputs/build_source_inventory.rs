@@ -91,7 +91,7 @@ use {omega}/build/filesystem.omg as fs;
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) blocks? crashes? Trap {
     builder.product = BuildProduct::Application { name: "reader" };
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "numbers");
     _ = |dependency|::add(builder, request);
     let opened: |fs|::OpenResult = blocks? |fs|::open("dep/api.omg");

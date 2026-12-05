@@ -722,7 +722,7 @@ use {omega}/language/core/foundation.omg as proof;
         machine forward(outer: Outer) -> Inner
         ensures |proof|::Identity::<Inner>(result, outer.inner)
         {
-            let mutable got: Inner = pick(outer);
+            mutable got: Inner = pick(outer);
             got.value = got.value +% 1;
             got
         }

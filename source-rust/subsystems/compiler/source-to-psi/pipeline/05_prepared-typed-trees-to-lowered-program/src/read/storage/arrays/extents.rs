@@ -22,6 +22,7 @@ impl Program<'_> {
         machine: MachineId,
         declaration: SymbolHandle,
         parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+        reference: TypeReferenceHandle,
         argument: TypeReferenceHandle,
     ) -> Checked<()> {
         use crate::source_state::types::TypeReferenceNode;
@@ -49,6 +50,26 @@ impl Program<'_> {
             return Err(unavailable(
                 "array length needs an unsigned integer of at most 64 bits",
             ));
+        }
+        // A data predicate reads its own open record after checking the fields.
+        // Reuse one static input for every occurrence of the same array type,
+        // just as the signature of a generic machine does.
+        if let Some(next) = self.open_equation_inputs {
+            let identity = self.typed.normalized_type_identity_text(reference);
+            if !self
+                .open_extents
+                .iter()
+                .any(|extent| extent.identity == identity)
+            {
+                let value = semantic_vocabulary::ValueId::new(next)
+                    .ok_or_else(|| unavailable("array length input identity overflow"))?;
+                self.open_extents.push(crate::read::OpenExtent {
+                    identity,
+                    owner: machine,
+                    value,
+                });
+                self.open_equation_inputs = Some(next + 1);
+            }
         }
         Ok(())
     }

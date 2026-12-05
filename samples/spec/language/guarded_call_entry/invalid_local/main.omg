@@ -7,7 +7,7 @@ public data PlanFn = machine(context: @mutable Ctx);
 public machine read_record<const Plan: PlanFn>(slots: @mutable [u64], remaining_steps: u64, choose: bool) -> Observation
 requires remaining_steps >= 0u64
 {
-    let mutable context: Ctx = Ctx { slots: slots, count: 0u64, valid: true };
+    mutable context: Ctx = Ctx { slots: slots, count: 0u64, valid: true };
     let selected: u64 = remaining_steps;
     Plan(@mutable context);
     transition context.valid && context.count <= context.slots.length {
@@ -23,11 +23,11 @@ requires remaining_steps >= 0u64
 machine PlanGood(context: @mutable Ctx) { context.count = context.slots.length; }
 machine PlanFalse(context: @mutable Ctx) { context.valid = false; }
 machine main() crashes? Trap {
-    let mutable first: [u64; 4] = [0x13579BDFu64, 7u64, 11u64, 0x2468ACE0u64];
+    mutable first: [u64; 4] = [0x13579BDFu64, 7u64, 11u64, 0x2468ACE0u64];
     let first_result: Observation = read_record::<PlanGood>(@mutable first[1u64..3u64], 2u64, true);
-    let mutable second: [u64; 4] = [0x13579BDFu64, 7u64, 11u64, 0x2468ACE0u64];
+    mutable second: [u64; 4] = [0x13579BDFu64, 7u64, 11u64, 0x2468ACE0u64];
     let second_result: Observation = read_record::<PlanGood>(@mutable second[1u64..3u64], 2u64, false);
-    let mutable third: [u64; 4] = [0x13579BDFu64, 7u64, 11u64, 0x2468ACE0u64];
+    mutable third: [u64; 4] = [0x13579BDFu64, 7u64, 11u64, 0x2468ACE0u64];
     let invalid: Observation = read_record::<PlanFalse>(@mutable third[1u64..3u64], 2u64, false);
     transition first_result.remaining == 0u64 && first_result.remaining_steps == 1u64
         && second_result.remaining == 0u64 && second_result.remaining_steps == 1u64

@@ -31,53 +31,53 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     machine create(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_create(@mutable context, path)
     }
 
     machine create_new(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_create_new(@mutable context, path)
     }
 
     machine open(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_open(@mutable context, path)
     }
 
     machine append(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_append(@mutable context, path)
     }
 
     machine read(file: |filesystem|::File, buffer: @mutable [u8], count: u64) -> |filesystem|::IoResult
     reaches |authority|::FilesystemContentRead
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_read(@mutable context, file, buffer, count)
     }
 
     machine write(file: |filesystem|::File, bytes: @[u8]) -> |filesystem|::IoResult
     reaches |authority|::FilesystemContentWrite
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_write(@mutable context, file, bytes)
     }
 
     machine close(file: |filesystem|::File) -> |filesystem|::UnitResult
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         let result: i32 = posix_filesystem_close(@mutable context, file);
         transition result == 0 { true -> closed(), false -> failed(result) }
         machine closed() -> |filesystem|::UnitResult { |filesystem|::UnitResult::Ok }
         machine failed(result: i32) -> |filesystem|::UnitResult {
-            let mutable context: PosixFilesystem;
+            mutable context: PosixFilesystem;
             let kind: |filesystem|::ErrorKind = posix_filesystem_last_error_i32(@mutable context, result);
             |filesystem|::UnitResult::Error { kind: kind }
         }
@@ -87,14 +87,14 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_write_all(@mutable context, path, bytes)
     }
 
     machine read_all(path: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64) -> |filesystem|::IoResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_read_all(@mutable context, path, buffer, count)
     }
 
@@ -102,63 +102,63 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_copy(@mutable context, from, to, buffer, cap)
     }
 
     machine exists(path: @[u8] in |paths|::Path) -> bool
     reaches |authority|::FilesystemMetadataQuery
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_exists(@mutable context, path)
     }
 
     machine try_exists(path: @[u8] in |paths|::Path) -> |filesystem|::ExistsResult
     reaches |authority|::FilesystemMetadataQuery
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_try_exists(@mutable context, path)
     }
 
     machine metadata_path(path: @[u8] in |paths|::Path) -> |filesystem|::MetadataResult
     reaches |authority|::FilesystemMetadataQuery
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_metadata_path(@mutable context, path)
     }
 
     machine symlink_metadata(path: @[u8] in |paths|::Path) -> |filesystem|::MetadataResult
     reaches |authority|::FilesystemMetadataQuery
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_symlink_metadata(@mutable context, path)
     }
 
     machine remove(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemNamespaceMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_remove(@mutable context, path)
     }
 
     machine create_dir(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_create_dir(@mutable context, path)
     }
 
     machine remove_dir(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemNamespaceMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_remove_dir(@mutable context, path)
     }
 
     machine create_dir_all(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_create_dir_all(@mutable context, path)
     }
 
@@ -166,102 +166,102 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_read_dir_is_empty(@mutable context, path)
     }
 
     machine set_permissions(path: @[u8] in |paths|::Path, perms: |filesystem|::Permissions) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_set_permissions(@mutable context, path, perms)
     }
 
     machine symlink(target: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemNamespaceMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_symlink(@mutable context, target, link)
     }
 
     machine read_link(path: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64) -> |filesystem|::IoResult
     reaches |authority|::FilesystemMetadataQuery
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_read_link(@mutable context, path, buffer, count)
     }
 
     machine set_file_permissions(file: |filesystem|::File, perms: |filesystem|::Permissions) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_set_file_permissions(@mutable context, file, perms)
     }
 
     machine rename(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemNamespaceMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_rename(@mutable context, from, to)
     }
 
     machine set_len(file: |filesystem|::File, length: i64) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_set_len(@mutable context, file, length)
     }
 
     machine sync(file: |filesystem|::File) -> |filesystem|::UnitResult
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_sync(@mutable context, file)
     }
 
     machine sync_data(file: |filesystem|::File) -> |filesystem|::UnitResult
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_sync_data(@mutable context, file)
     }
 
     machine try_clone(file: |filesystem|::File) -> |filesystem|::OpenResult
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_try_clone(@mutable context, file)
     }
 
     machine set_owner(path: @[u8] in |paths|::Path, uid: i32, gid: i32) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_set_owner(@mutable context, path, uid, gid)
     }
 
     machine set_owner_no_follow(path: @[u8] in |paths|::Path, uid: i32, gid: i32) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_set_owner_no_follow(@mutable context, path, uid, gid)
     }
 
     machine set_file_owner(file: |filesystem|::File, uid: i32, gid: i32) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_set_file_owner(@mutable context, file, uid, gid)
     }
 
     machine metadata(file: |filesystem|::File) -> |filesystem|::MetadataResult
     reaches |authority|::FilesystemMetadataQuery
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_metadata(@mutable context, file)
     }
 
     machine open_with(path: @[u8] in |paths|::Path, options: |filesystem|::OpenOptions) -> |filesystem|::OpenResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_open_with(@mutable context, path, options)
     }
 
@@ -269,7 +269,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_read_dir_count(@mutable context, path)
     }
 
@@ -277,7 +277,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_read_dir_nth(@mutable context, path, n)
     }
 
@@ -285,72 +285,72 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_remove_dir_all(@mutable context, path)
     }
 
     machine read_at(file: |filesystem|::File, buffer: @mutable [u8], count: u64, offset: i64) -> |filesystem|::IoResult
     reaches |authority|::FilesystemContentRead
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_read_at(@mutable context, file, buffer, count, offset)
     }
 
     machine write_at(file: |filesystem|::File, bytes: @[u8], offset: i64) -> |filesystem|::IoResult
     reaches |authority|::FilesystemContentWrite
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_write_at(@mutable context, file, bytes, offset)
     }
 
     machine hard_link(original: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemNamespaceMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_hard_link(@mutable context, original, link)
     }
 
     machine set_times(file: |filesystem|::File, accessed: i64, modified: i64) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataMutation
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_set_times(@mutable context, file, accessed, modified)
     }
 
     machine canonicalize(path: @[u8] in |paths|::Path, buffer: @mutable [u8]) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataQuery
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_canonicalize(@mutable context, path, buffer)
     }
 
     machine lock(file: |filesystem|::File) -> |filesystem|::UnitResult
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_lock(@mutable context, file)
     }
 
     machine lock_shared(file: |filesystem|::File) -> |filesystem|::UnitResult
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_lock_shared(@mutable context, file)
     }
 
     machine try_lock(file: |filesystem|::File) -> |filesystem|::TryLockResult
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_try_lock(@mutable context, file)
     }
 
     machine try_lock_shared(file: |filesystem|::File) -> |filesystem|::TryLockResult
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_try_lock_shared(@mutable context, file)
     }
 
     machine unlock(file: |filesystem|::File) -> |filesystem|::UnitResult
     {
-        let mutable context: PosixFilesystem;
+        mutable context: PosixFilesystem;
         posix_filesystem_unlock(@mutable context, file)
     }
 }
@@ -1412,7 +1412,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
     // The open-directory stack belongs to this call, like Windows' handle
     // frames: both families allow 4096 nested levels and no step budget, so a
     // wide tree is never cut off part-way.
-    let mutable stack: [i32; 4096];
+    mutable stack: [i32; 4096];
     filesystem.read_flags = |raw|::PosixFilesystemTarget::directory_descent_flags();
     let dfd: i32 = |raw|::PosixFilesystemHost::open(path, filesystem.read_flags);
     transition dfd >= 0 { true -> rda_run(filesystem, @mutable stack, dfd, path), _ -> rda_err(filesystem, @mutable stack, path, dfd) }
@@ -1785,13 +1785,13 @@ machine posix_canonicalize(path: @[u8] in |paths|::Path, output: @mutable [u8]) 
 reaches |authority|::FilesystemMetadataQuery
 
 {
-    let mutable terminated: [u8; 4096];
-    let mutable resolved: [u8; 4096];
+    mutable terminated: [u8; 4096];
+    mutable resolved: [u8; 4096];
     let fits: bool = |raw|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     transition fits { true -> resolve(terminated, resolved, output), false -> failed() }
     machine resolve(terminated: [u8; 4096], resolved: [u8; 4096], output: @mutable [u8]) -> i64 {
-        let mutable source: [u8; 4096] = terminated;
-        let mutable destination: [u8; 4096] = resolved;
+        mutable source: [u8; 4096] = terminated;
+        mutable destination: [u8; 4096] = resolved;
         let result: u64 = PosixCanonicalLibc::resolve(@source, @mutable destination);
         transition result != 0 { true -> count(destination, output, 0, 4096), false -> os_error() }
     }

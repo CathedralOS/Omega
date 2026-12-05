@@ -7,7 +7,7 @@ data Grid {
 }
 
 machine main() crashes? Trap {
-    let mutable grid: Grid;
+    mutable grid: Grid;
     grid.rows = 2;
     grid.columns = 3;
     walk(@mutable grid);

@@ -84,7 +84,7 @@ fn replacement(action: &str, formation: &str, grants: &[&str]) -> Program {
     let code = format!(
         r#"
 machine inspect<'a>(left: @'a u8, right: @'a u8) -> u8 {{
-    let mutable stored: @'a u8 = left;
+    mutable stored: @'a u8 = left;
     {formation}
     {action}
     $stored
@@ -229,7 +229,7 @@ machine load<'a>(location: address, replacement: @'a u8) -> u8 {
     $restored
 }
 machine inspect<'a>(source: @'a u8, replacement: @'a u8) -> bool {
-    let mutable slot: @'a u8 = source;
+    mutable slot: @'a u8 = source;
     let loaded: u8 = load(address_of(@slot), replacement);
     loaded == 31u8 && $slot == 31u8 && $source == 19u8 && $replacement == 31u8
 }
@@ -372,7 +372,7 @@ machine main() crashes? Trap {
     );
     Program::new(&native, &[READ]).assert_native_returns();
 
-    let mutable_cell = native.replace("let slot:", "let mutable slot:");
+    let mutable_cell = native.replace("let slot:", "mutable slot:");
     let replace = "let edit: @mutable @'a u8 = |native|::borrow_mutable_at::<@'a u8>(address_of(@slot)); $edit = source;";
     let grants = &[READ, super::WRITE];
     let before = mutable_cell.replace("    let view:", &format!("    {replace}\n    let view:"));

@@ -122,7 +122,7 @@ machine answer<'back, 'work, 'permit>(parked: Parked<'back, 'work>, allowed: Per
     }
 }
 machine empty_slot() -> |generator|::Slot<Mailbox> reaches none {
-    let mutable box: Mailbox;
+    mutable box: Mailbox;
     box.full.store(0u32, Publish);
     box.item.store(0u32, Publish);
     |generator|::Slot {
@@ -131,12 +131,12 @@ machine empty_slot() -> |generator|::Slot<Mailbox> reaches none {
     }
 }
 public machine main() reaches |process_exit|::ProcessExit blocks? crashes? Trap crashes? Abort terminates? {
-    let mutable left_slot: |generator|::Slot<Mailbox> = empty_slot();
-    let mutable right_slot: |generator|::Slot<Mailbox> = empty_slot();
-    let mutable left_stack: [u8; 65536];
-    let mutable right_stack: [u8; 65536];
-    let mutable left_audit: Audit;
-    let mutable right_audit: Audit;
+    mutable left_slot: |generator|::Slot<Mailbox> = empty_slot();
+    mutable right_slot: |generator|::Slot<Mailbox> = empty_slot();
+    mutable left_stack: [u8; 65536];
+    mutable right_stack: [u8; 65536];
+    mutable left_audit: Audit;
+    mutable right_audit: Audit;
     left_audit.starts.store(0u32, Publish);
     right_audit.starts.store(0u32, Publish);
     left_audit.cleanups.store(0u32, Publish);
@@ -153,7 +153,7 @@ machine interleave<'left, 'right, 'left_back, 'right_back>(
 ) blocks? crashes? Trap crashes? Abort terminates? {
     let left: |generator|::Pair<'left, Mailbox, u32, MailboxOps> = |generator|::open::<Mailbox, u32, MailboxOps>(left_slot);
     let right: |generator|::Pair<'right, Mailbox, u32, MailboxOps> = |generator|::open::<Mailbox, u32, MailboxOps>(right_slot);
-    let mutable guard: [u8; 3] = [23u8, 19u8, 41u8];
+    mutable guard: [u8; 3] = [23u8, 19u8, 41u8];
     let left_work: Work<'left> = recover_work(Work { seed: 7u32, emitter: move left.emitter, audit: left_audit }, @mutable guard[1..2]);
     expect(guard[0] == 23u8 && guard[1] == 31u8 && guard[2] == 41u8);
     let left_ready: Ready<'left_back, 'left> = prepare(move left_work, left_stack);

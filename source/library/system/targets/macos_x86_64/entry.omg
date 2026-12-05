@@ -67,7 +67,7 @@ machine macos_x86_64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::B
     }
 
     machine build_physical() -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan;
+        mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 4;
         // System V AMD64 integer argument order: edi, rsi, rdx, rcx.
         output.call.parameters[0] = |shapes|::hosted_entry_named_word(4,
@@ -109,7 +109,7 @@ machine macos_x86_64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::B
     }
 
     machine build_semantic() -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan;
+        mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 2;
         // The generated bridge passes the image and initial-storage roots in
         // the first four System V integer registers.
@@ -121,14 +121,14 @@ machine macos_x86_64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::B
     }
 
     machine finish(output: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
-        let mutable plan: |abi|::BoundaryEntryPlan = output;
+        mutable plan: |abi|::BoundaryEntryPlan = output;
         plan.call.stack_alignment = 16;
         plan.call.entry_control = |abi|::EntryControl::CallReturn;
         transition { _ -> seal(plan) }
     }
 
     machine seal(plan: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan = plan;
+        mutable output: |abi|::BoundaryEntryPlan = plan;
         // System V AMD64 caller-saved banks.
         output.call.ordinary_clobbers.register_count = 25;
         output.call.ordinary_clobbers.registers[0] = |abi|::MachineRegister::X86Rax;

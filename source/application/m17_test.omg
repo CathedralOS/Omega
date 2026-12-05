@@ -214,11 +214,11 @@ machine g3_owned_activations(
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
     // Leaf-allocated Psi containers (zero stack impact on main.omg or other groups!):
-    let mutable pm: |psi|::PsiModule;
-    let mutable pm2: |psi|::PsiModule;
-    let mutable buf: |psi|::PsiBuffer;
-    let mutable st: |psi|::PsiExecState;
-    let mutable pool: |psi|::PsiActivationPool;
+    mutable pm: |psi|::PsiModule;
+    mutable pm2: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
+    mutable pool: |psi|::PsiActivationPool;
 
     |arena|::reset_program(prog);
     prog.ok = true;

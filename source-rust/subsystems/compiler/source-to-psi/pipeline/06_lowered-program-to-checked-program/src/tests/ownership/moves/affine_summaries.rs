@@ -26,7 +26,7 @@ machine middle(boxes: @mutable Boxes) -> @mutable Cell { leaf(boxes) }
 machine left(boxes: @mutable Boxes) -> @mutable Cell { middle(boxes) }
 machine right(boxes: @mutable Boxes) -> @mutable Cell { middle(boxes) }
 machine entry() -> u64 {
-    let mutable boxes: Boxes;
+    mutable boxes: Boxes;
     let cell: @mutable Cell = left(@mutable boxes);
     cell.value = 7u64;
     let other: @mutable Cell = right(@mutable boxes);

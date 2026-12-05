@@ -1,3 +1,10 @@
-# Callback result relations (effects.md#callback-result-relations)
+# Callback result relations
 
-Positive saves F(@words[0]), writes disjoint words[1], and proves F::ensures(words[0], result); negative overwrites words[0] and must be refused at ensures.
+A wrapper may promise the selected callback’s guarantee for the value it returns. [Callback result relations](../../../../wiki/spec/language/effects.md#callback-result-relations)
+
+| Program | What the wrapper does |
+| --- | --- |
+| [Forward a result](positive/main.omg) | Returns the callback’s result. The caller checks that adding one to 41 produced 42. |
+| [Return an unrelated value](invalid_overwrite/main.omg) | Calls the callback, then returns zero. The wrapper cannot prove its guarantee. |
+| [Write a neighboring element](disjoint_write/main.omg) | Saves the result of reading the first word, writes the second word, and returns the saved value. The caller checks the returned 7 and the stored 13. |
+| [Overwrite the borrowed element](invalid_same_element_write/main.omg) | Changes only the destination of the write. The callback observed the earlier contents of the first word, so its guarantee cannot establish the wrapper’s postcondition. |

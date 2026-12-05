@@ -9,13 +9,13 @@ public machine store(destination: @mutable [u32; 4], value: @|simd|::Lanes<u32, 
 }
 
 public machine wrapping_add(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
-    let mutable values: [u32; 4];
+    mutable values: [u32; 4];
     asm { vpaddd values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine udot_u8x16(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u32, 4> {
-    let mutable values: [u32; 4];
+    mutable values: [u32; 4];
     asm { vudot values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
@@ -29,131 +29,131 @@ public machine store_i32x4(destination: @mutable [i32; 4], value: @|simd|::Lanes
 }
 
 public machine wrapping_add_i32x4(left: @|simd|::Lanes<i32, 4>, right: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
-    let mutable values: [i32; 4];
+    mutable values: [i32; 4];
     asm { vpaddd_i32 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine wrapping_mul_i32x4(left: @|simd|::Lanes<i32, 4>, right: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
-    let mutable values: [i32; 4];
+    mutable values: [i32; 4];
     asm { vpmulld values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine shift_right_arithmetic_i32x4<const Count: u64>(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4>
 requires Count < 32u64 {
-    let mutable values: [i32; 4];
+    mutable values: [i32; 4];
     asm { vpsrad values, input.values, Count }
     |simd|::Lanes { values: values }
 }
 
 public machine widen_i16x4(input: @[i16; 4]) -> |simd|::Lanes<i32, 4> {
-    let mutable values: [i32; 4];
+    mutable values: [i32; 4];
     asm { vpmovsxwd_low4 values, input }
     |simd|::Lanes { values: values }
 }
 
 public machine saturating_narrow_i16x4(input: @|simd|::Lanes<i32, 4>) -> [i16; 4] {
-    let mutable out: [i16; 4];
+    mutable out: [i16; 4];
     asm { vpackssdw_low4 out, input.values }
     out
 }
 
 public machine wrapping_sub_i32x4(left: @|simd|::Lanes<i32, 4>, right: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
-    let mutable values: [i32; 4];
+    mutable values: [i32; 4];
     asm { vpsubd_i32 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine pack_i32x4_pair_to_i16x8(low: @|simd|::Lanes<i32, 4>, high: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpackssdw_i16x8 values, low.values, high.values }
     |simd|::Lanes { values: values }
 }
 
 public machine rounding_shift_right_arithmetic_i32x4<const Count: u64>(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4>
 requires Count < 32u64 {
-    let mutable values: [i32; 4];
+    mutable values: [i32; 4];
     asm { vsrshrd values, input.values, Count }
     |simd|::Lanes { values: values }
 }
 
 public machine widen_low_i16x8(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i32, 4> {
-    let mutable values: [i32; 4];
+    mutable values: [i32; 4];
     asm { vwiden_low_i16x8 values, input.values }
     |simd|::Lanes { values: values }
 }
 
 public machine widen_high_i16x8(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i32, 4> {
-    let mutable values: [i32; 4];
+    mutable values: [i32; 4];
     asm { vwiden_high_i16x8 values, input.values }
     |simd|::Lanes { values: values }
 }
 
 public machine shift_left<const Count: u64>(source: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4>
 requires Count < 32u64 {
-    let mutable values: [u32; 4];
+    mutable values: [u32; 4];
     asm { vpslld values, source.values, Count }
     |simd|::Lanes { values: values }
 }
 
 public machine shift_right<const Count: u64>(source: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4>
 requires Count < 32u64 {
-    let mutable values: [u32; 4];
+    mutable values: [u32; 4];
     asm { vpsrld values, source.values, Count }
     |simd|::Lanes { values: values }
 }
 
 public machine bit_and(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
-    let mutable values: [u32; 4];
+    mutable values: [u32; 4];
     asm { vpand_u32x4 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine bit_and_not(mask: @|simd|::Lanes<u32, 4>, value: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
-    let mutable values: [u32; 4];
+    mutable values: [u32; 4];
     asm { vpandn_u32x4 values, mask.values, value.values }
     |simd|::Lanes { values: values }
 }
 
 public machine bit_xor(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
-    let mutable values: [u32; 4];
+    mutable values: [u32; 4];
     asm { vpxor_u32x4 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine bit_or(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
-    let mutable values: [u32; 4];
+    mutable values: [u32; 4];
     asm { vpor_u32x4 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine from_le_bytes(source: @[u8; 16]) -> |simd|::Lanes<u32, 4> {
-    let mutable values: [u32; 4];
+    mutable values: [u32; 4];
     asm { vload_le_u32x4 values, source }
     |simd|::Lanes { values: values }
 }
 
 public machine unpack_low_u32(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
-    let mutable values: [u32; 4];
+    mutable values: [u32; 4];
     asm { vpunpckldq_u32x4 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine unpack_high_u32(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
-    let mutable values: [u32; 4];
+    mutable values: [u32; 4];
     asm { vpunpckhdq_u32x4 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine unpack_low_u64(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
-    let mutable values: [u32; 4];
+    mutable values: [u32; 4];
     asm { vpunpcklqdq_u32x4 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine unpack_high_u64(left: @|simd|::Lanes<u32, 4>, right: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
-    let mutable values: [u32; 4];
+    mutable values: [u32; 4];
     asm { vpunpckhqdq_u32x4 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }

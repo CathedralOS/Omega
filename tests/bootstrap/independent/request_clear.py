@@ -21,7 +21,7 @@ from compiled import add_invocation_budget, execute, pack, stamp
 from conformance.vectors import epsilon_request
 
 CALLER = b"""machine main() -> u8 {
-    let mutable request: Request;
+    mutable request: Request;
     request.length = 1;
     request.observed = 7 as +Trapping;
     request.bytes[65535] = 42;
@@ -38,7 +38,7 @@ machine remember(request: @mutable Request, canary: u8) -> bool {
 """
 
 STAGE_CALLER = b"""machine main() -> u8 crashes? Trap {
-    let mutable request: Request;
+    mutable request: Request;
     clear(@mutable request);
     request_stage(@mutable request, 42);
     request_byte(@request, 0 as +Trapping)
@@ -46,7 +46,7 @@ STAGE_CALLER = b"""machine main() -> u8 crashes? Trap {
 """
 
 FULL_BUFFER_CALLER = b"""machine main() -> u8 crashes? Trap {
-    let mutable request: Request;
+    mutable request: Request;
     request.length = 65536;
     request.observed = 65536 as +Trapping;
     request.bytes[65535] = 42;

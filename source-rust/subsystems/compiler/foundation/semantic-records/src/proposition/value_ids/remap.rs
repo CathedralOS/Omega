@@ -60,10 +60,18 @@ impl Proposition {
                     | Proposition::IntegerIeeeFloatExact { source, .. } => {
                         pending.push(Pending::Scalar(source))
                     }
+                    Self::ScalarIeeeFloatComparison {
+                        kind, left, right, ..
+                    } => {
+                        left.remap_value_ids(&mut map);
+                        right.remap_value_ids(&mut map);
+                        if kind.is_symmetric() && *left > *right {
+                            std::mem::swap(left, right);
+                        }
+                    }
                     Self::Equal(left, right)
                     | Self::LessThan(left, right)
                     | Self::LessOrEqual(left, right)
-                    | Self::ScalarIeeeFloatComparison { left, right, .. }
                     | Self::PortWritten {
                         port: left,
                         byte: right,

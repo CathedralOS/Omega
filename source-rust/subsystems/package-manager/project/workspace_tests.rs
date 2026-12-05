@@ -229,12 +229,12 @@ machine build(builder: @mutable BuildPlan) {
     let build = fs::read_to_string(fixture.join("unselected/build.omg")).unwrap();
     // Looking up the default name of this candidate settles its dependencies first.
     // The subsequent explicit "naming" request reaches its child through a different Git ref.
-    let build = build.replace("    let mutable naming_dependency:", r#"    let candidate: DependencyDescription = |dependency|::from_source(Source::Git {
+    let build = build.replace("    mutable naming_dependency:", r#"    let candidate: DependencyDescription = |dependency|::from_source(Source::Git {
         repository: "ssh://git@candidate-fixture.invalid/candidate.git", revision: "executed-build-fixture-v1",
         selection: PackageSelection::Root
     });
     _ = |dependency|::add(builder, candidate);
-    let mutable naming_dependency:"#);
+    mutable naming_dependency:"#);
     fs::write(
         observer.join("build.omg"),
         build.replace(

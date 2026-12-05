@@ -1,0 +1,8 @@
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": [
+    "this executable membership test requires retained authorized provenance",
+    "the tested operand has no retained issuance on at least one incoming path"
+  ]
+}

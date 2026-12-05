@@ -35,13 +35,13 @@ machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a> in
 data Main {}
 machine main(main: @mutable Main) reaches Writer crashes? Trap {
     let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
-    let mutable buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
+    mutable buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
     let original: u64 = buffer.value;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
     let routed: Pending in Pending::Retained = forward(pending as +Pending::Retained);
     let next_capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
     let forbidden: Pending = Writer::register(next_capacity, @mutable buffer);
-    let mutable observed: u64 = 0;
+    mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Writer::complete(routed, @mutable observed) as +Capacity::Available;
     Writer::release(returned);
     let next_returned: Capacity in Capacity::Available = Writer::complete(forbidden as +Pending::Retained, @mutable observed) as +Capacity::Available;
@@ -55,6 +55,6 @@ machine main(main: @mutable Main) reaches Writer crashes? Trap {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches Writer crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

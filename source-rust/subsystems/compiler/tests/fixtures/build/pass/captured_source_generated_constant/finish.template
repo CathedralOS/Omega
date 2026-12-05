@@ -10,7 +10,7 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     }
     machine wrong() crashes Trap { crash Trap; }
     machine publish(plan: @mutable BuildPlan) blocks? {
-        let mutable bytes: [u8; 31];
+        mutable bytes: [u8; 31];
         _ = blocks? |fs|::read_all("generated.omg", @mutable bytes[..], 31u64);
         let obligation: RequiredOutput = Build::require_artifact(plan, "generated.omg");
         let file: BuildPath = Build::output_path(plan, "generated.omg");

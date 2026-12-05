@@ -1,5 +1,5 @@
 machine outer()->u8 {
-        let mutable tmp:[u16;3];
+        mutable tmp:[u16;3];
         tmp[1]=513u16;
         read(@mutable tmp)
         machine read(items:@mutable [u16;3])->u8 {

@@ -1,1 +1,1 @@
-use {records}/api.omg;machine main()->u8{let mutable a:|api|::Packet;let mutable b:|api|::Packet;a.length=2;checked(@a,@b,1)}machine checked(a:@|api|::Packet,b:@|api|::Packet,i:u32)->u8{transition i<a.length{true->|api|::select(b,i),_->7}}
+use {records}/api.omg;machine main()->u8{mutable a:|api|::Packet;mutable b:|api|::Packet;a.length=2;checked(@a,@b,1)}machine checked(a:@|api|::Packet,b:@|api|::Packet,i:u32)->u8{transition i<a.length{true->|api|::select(b,i),_->7}}

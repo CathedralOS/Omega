@@ -22,7 +22,7 @@ public machine solve(orders: @|model|::Orders, best: @mutable |model|::Plan) ter
     }
     machine evaluate(orders: @|model|::Orders, best: @mutable |model|::Plan, code: i32 in |numeric_policy|::Wrapping) terminates? {
         let z: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
-        let mutable trial: |model|::Plan;
+        mutable trial: |model|::Plan;
         trial.code = code;
         trial.fulfilled = z;
         trial.useful = z;

@@ -1,7 +1,7 @@
 use {kernel}/levels.omg;
 
 machine main()->u8 terminates? {
-    let mutable arena:|levels|::LevelArena;
+    mutable arena:|levels|::LevelArena;
     let a:u16=|levels|::level_const(@mutable arena,3);
     let b:u16=|levels|::level_const(@mutable arena,7);
     let folded:u16=|levels|::level_max(@mutable arena,a,b);

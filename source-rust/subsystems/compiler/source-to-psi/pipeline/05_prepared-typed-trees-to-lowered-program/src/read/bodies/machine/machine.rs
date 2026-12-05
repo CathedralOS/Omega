@@ -131,8 +131,6 @@ mod shape;
 mod signatures;
 mod witnesses;
 
-use body_reading::mutable_formal;
-
 /// Whose clauses a contract read is reading, for what an absent `crashes` row
 /// means: on a machine, inference when private and no route when public; on
 /// a requirement, deferral to the selected member. An authored `crashes

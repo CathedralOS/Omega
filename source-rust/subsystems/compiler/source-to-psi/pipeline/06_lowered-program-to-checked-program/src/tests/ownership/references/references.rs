@@ -1,7 +1,7 @@
 // Formals passed by reference and the loans a call forms for them.
 //
 //     machine bump(x: @mutable u32) requires $x < 10 { $x = $x + 1; }
-//     machine main() { let mutable y: u32 = 3; bump(@mutable y); }
+//     machine main() { mutable y: u32 = 3; bump(@mutable y); }
 //
 // The callee reads and stores the caller's storage in place, its `requires`
 // names what that storage holds at entry, and the caller lends a home of its
@@ -656,7 +656,7 @@ fn a_loan_row_the_lowered_form_does_not_owe_is_a_defect() {
 
 #[test]
 fn a_home_a_loan_gives_a_local_in_an_arm_is_not_the_continuations() {
-    // `machine main(c: bool) { let mutable y: u32 = 3;
+    // `machine main(c: bool) { mutable y: u32 = 3;
     //   transition c { true -> set(@mutable y) } y + 1; }`: the arm completes
     // the machine, so the continuation still reads the value `y` was bound
     // to, which every path establishes.
@@ -731,7 +731,7 @@ machine relay<const Chosen: Handoff>(source: @mutable i64) {
     $child = 41;
 }
 machine entry() {
-    let mutable backing: i64 = 17;
+    mutable backing: i64 = 17;
     relay::<Direct>(@mutable backing);
 }
 "#;
@@ -1463,8 +1463,8 @@ machine both(first: @Pair, second: @Pair) -> u32 {{ first.left }}
 machine relay(pair: @mutable Pair) -> u32 {{ see(@mutable $pair) }}
 machine watch(pair: @Pair) -> u32 {{ see(@$pair) }}
 machine build_entry() {{
-    let {binding}: Pair = Pair {{ left: 1, right: 2 }};
-    let mutable other: Pair = Pair {{ left: 3, right: 4 }};
+    {binding}: Pair = Pair {{ left: 1, right: 2 }};
+    mutable other: Pair = Pair {{ left: 3, right: 4 }};
     use({call});
     pair_left(pair.left);
 }}
@@ -1489,7 +1489,7 @@ machine pair_left(left: u32) {{ }}"
     }
     // The place does not admit an exclusive loan.
     assert_eq!(
-        verdict(&program("pair", "see(@mutable pair)")),
+        verdict(&program("let pair", "see(@mutable pair)")),
         "call exclusive loan of an immutable binding while reading the body of `build_entry`"
     );
     // The exclusive loan overlaps another loan of its storage.
@@ -1520,7 +1520,7 @@ fn exclusive_formation_beside(cohort: &str) -> String {
         "data Item {{ value: u32; }}
 machine observe(value: @Item) {{ }}
 machine build_entry() {{
-    let mutable item: Item = Item {{ value: 3 }};
+    mutable item: Item = Item {{ value: 3 }};
     let view: @Item = @item;
 {cohort}
 }}"
@@ -1566,7 +1566,7 @@ fn a_shared_reference_formed_from_an_exclusive_loan_holds_it_exclusively() {
             "data Item {{ value: u32; }}
 machine observe(value: @Item) {{ }}
 machine build_entry() {{
-    let mutable item: Item = Item {{ value: 3 }};
+    mutable item: Item = Item {{ value: 3 }};
     let view: @Item = @mutable item;
 {uses}
 }}"
@@ -1783,7 +1783,7 @@ fn a_returned_selected_result_keeps_its_input_lent_and_runs() {
     use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram};
     let verdict = returned_relay(
         "machine entry() -> i64 {
-    let mutable backing: i64 = 17;
+    mutable backing: i64 = 17;
     let child: @mutable i64 = relay::<Direct>(@mutable backing);
     $child = 41;
     backing
@@ -1814,7 +1814,7 @@ fn a_returned_selected_result_keeps_its_input_lent_and_runs() {
     // The negative twin writes `backing` while the returned `child` is live.
     let verdict = returned_relay(
         "machine entry() {
-    let mutable backing: i64 = 17;
+    mutable backing: i64 = 17;
     let child: @mutable i64 = relay::<Direct>(@mutable backing);
     backing = 5;
     $child = 41;
@@ -1857,7 +1857,7 @@ requires index < 4
         "",
         "index",
         "machine build_entry() -> u64 {
-    let mutable inventory: Inventory;
+    mutable inventory: Inventory;
     inventory.slots[2] = Slot::Held { item: Item { value: 42 } };
     inspect(@inventory, 2)
 }",
@@ -1932,7 +1932,7 @@ machine bump_both(item: @mutable Item, holder: @Holder) -> u64 {
     0
 }
 machine build_entry() -> u64 {
-    let mutable holder: Holder;
+    mutable holder: Holder;
     holder.slot = Slot::Held { item: Item { value: 1 } };
     transition @mutable holder.slot {
         Slot::Held { item } -> bump_both(item, @holder),
@@ -1970,7 +1970,7 @@ machine repack<'a>(reader: Reader<'a>) -> Reader<'a> {
     Reader { state: reader.state }
 }
 machine build_entry() -> u8 {
-    let mutable file: File = File { byte: 17u8 };
+    mutable file: File = File { byte: 17u8 };
     let r1: Reader = Reader { state: @file };
     let first: Reader = repack(r1);
     file.byte = 99u8;
@@ -1996,9 +1996,9 @@ requires $counter == 0
 }
 
 machine build_entry() -> bool {
-    let mutable chosen: [i64; 2] = [17, 5];
-    let mutable other: [i64; 2] = [0, 8];
-    let mutable visits: u64 = 0;
+    mutable chosen: [i64; 2] = [17, 5];
+    mutable other: [i64; 2] = [0, 8];
+    mutable visits: u64 = 0;
     let selected: @mutable i64 = match chosen[compute(@mutable visits)] {
         17 -> @mutable chosen[0],
         _ -> @mutable other[0]
@@ -2022,9 +2022,9 @@ requires $counter == 0
 }
 
 machine build_entry() -> bool {
-    let mutable chosen: [i64; 2] = [17, 5];
-    let mutable other: [i64; 2] = [0, 8];
-    let mutable visits: u64 = 0;
+    mutable chosen: [i64; 2] = [17, 5];
+    mutable other: [i64; 2] = [0, 8];
+    mutable visits: u64 = 0;
     let selected: @mutable i64 = match chosen[compute(@mutable visits)] {
         17 -> @mutable chosen[0],
         _ -> @mutable other[0]
@@ -2046,8 +2046,8 @@ machine build_entry() -> bool {
 fn match_joined_child_reference_releases_before_parent_reference() {
     let valid = r#"
 machine build_entry(flag: bool) -> bool {
-    let mutable left: [i64; 2] = [10, 20];
-    let mutable right: [i64; 2] = [30, 40];
+    mutable left: [i64; 2] = [10, 20];
+    mutable right: [i64; 2] = [30, 40];
     let outer_left: @mutable [i64; 2] = @mutable left;
     let outer_right: @mutable [i64; 2] = @mutable right;
     let selected: @mutable i64 = match flag {
@@ -2066,8 +2066,8 @@ machine build_entry(flag: bool) -> bool {
 
     let conflicting = r#"
 machine build_entry(flag: bool) -> bool {
-    let mutable left: [i64; 2] = [10, 20];
-    let mutable right: [i64; 2] = [30, 40];
+    mutable left: [i64; 2] = [10, 20];
+    mutable right: [i64; 2] = [30, 40];
     let outer_left: @mutable [i64; 2] = @mutable left;
     let outer_right: @mutable [i64; 2] = @mutable right;
     let selected: @mutable i64 = match flag {
@@ -2111,9 +2111,9 @@ machine forward(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mu
 }
 
 machine build_entry() -> bool {
-    let mutable chosen: [i64; 2] = [17, 5];
-    let mutable other: [i64; 2] = [0, 8];
-    let mutable visits: u64 = 0;
+    mutable chosen: [i64; 2] = [17, 5];
+    mutable other: [i64; 2] = [0, 8];
+    mutable visits: u64 = 0;
     let written: i64 = forward(@mutable chosen, @mutable other, @mutable visits);
     written == 41 && chosen[0] == 41 && visits == 1
 }
@@ -2142,9 +2142,9 @@ machine apply(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @muta
 }
 
 machine build_entry() -> i64 {
-    let mutable chosen: [i64; 2] = [17, 5];
-    let mutable other: [i64; 2] = [0, 8];
-    let mutable visits: u64 = 1;
+    mutable chosen: [i64; 2] = [17, 5];
+    mutable other: [i64; 2] = [0, 8];
+    mutable visits: u64 = 1;
     apply(@mutable chosen, @mutable other, @mutable visits)
 }
 "#;

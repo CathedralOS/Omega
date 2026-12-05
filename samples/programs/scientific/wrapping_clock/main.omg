@@ -9,7 +9,7 @@ use {system}/console.omg;
 // IND17: independent acquisition counter reconstruction and clock fitting.
 
 machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? crashes? Trap {
-    let mutable acquisition: |model|::Acquisition;
+    mutable acquisition: |model|::Acquisition;
     blocks? |reader|::read_acquisition(@mutable acquisition);
     transition acquisition.error == 0 { true -> decode(@mutable acquisition), false -> reject(@acquisition) }
     machine decode(acquisition: @mutable |model|::Acquisition) terminates? crashes? Trap {

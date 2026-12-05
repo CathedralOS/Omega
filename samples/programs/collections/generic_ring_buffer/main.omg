@@ -33,7 +33,7 @@ machine pop(ring: @mutable Ring) -> i32 in |numeric_policy|::Saturating {
 }
 
 machine wrap_at_capacity() -> bool {
-    let mutable ring: Ring;
+    mutable ring: Ring;
     push_pair(@mutable ring, 1, 2);
     push_pair(@mutable ring, 3, 4);
     push_pair(@mutable ring, 5, 6);
@@ -64,7 +64,7 @@ machine pop_pair(ring: @mutable Ring, first: i32, second: i32) -> bool {
 
 data Main { }
 machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable ring: Ring;
+    mutable ring: Ring;
     |console|::Console::write_line("generic_ring_buffer: pushes and pops through a fixed 8-slot ring");
     push(@mutable ring, 20i32 as + |numeric_policy|::Saturating);
     push(@mutable ring, 30i32 as + |numeric_policy|::Saturating);
@@ -121,7 +121,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
     machine finish(code: i32) terminates? blocks? {
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(code);
     }
@@ -129,6 +129,6 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

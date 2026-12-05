@@ -1,14 +1,14 @@
 data Table {cells:[u8;3];index:u32;}
         machine set(table:@mutable Table,i:u32,j:u32)->u8 {
-            let mutable result:u8=7;
+            mutable result:u8=7;
 
-        let mutable cursor:u32=i;
+        mutable cursor:u32=i;
         match cursor<3 {true->{cursor=3;result=table.cells[cursor];},_->{}};
 
             result
         }
         machine main()->u8 {
-            let mutable table:Table;
+            mutable table:Table;
             table.cells[2]=42;
             set(@mutable table,2,1)
         }

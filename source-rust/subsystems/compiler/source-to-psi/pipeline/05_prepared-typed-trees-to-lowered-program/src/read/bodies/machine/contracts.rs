@@ -1,6 +1,51 @@
 use super::*;
 
+pub(in crate::read) type LoweredFormal = (ValueType, bool, Option<crate::body::Borrowed>);
+
 impl<'t> Program<'t> {
+    /// Read a clause callee's inputs and result in its own lifetime scope.
+    pub(in crate::read) fn clause_signature_types<'a>(
+        &mut self,
+        id: MachineId,
+        owner: SymbolHandle,
+        parameters: impl Iterator<Item = &'a StateParameter>,
+        return_type: crate::source_state::types::TypeReferenceHandle,
+    ) -> Checked<(Vec<LoweredFormal>, Option<ValueType>)> {
+        // A clause may read a signature already checked on its own. Reuse
+        // the same elided parameter ordinals on each reading of that owner.
+        let key = owner.arena_index() as usize;
+        let previous = self.elided_lifetimes.get_mut(&key).map(std::mem::take);
+        let saved_elision = std::mem::replace(
+            &mut self.elision,
+            crate::read::regions::Elision::Inputs(owner),
+        );
+        let saved_owner = std::mem::replace(&mut self.lifetime_owner, owner);
+        let signature = (|| {
+            let formals = parameters
+                .map(|parameter| self.formal(id, parameter))
+                .collect::<Checked<Vec<_>>>()?;
+            self.elision = self.result_elision(
+                owner,
+                formals.iter().map(|(value, _, borrowed)| {
+                    (
+                        *value,
+                        borrowed
+                            .as_ref()
+                            .map_or(crate::body::Regions::NONE, |borrowed| borrowed.regions),
+                    )
+                }),
+            );
+            let result = self.result_type(id, return_type)?;
+            Ok((formals, result))
+        })();
+        self.elision = saved_elision;
+        self.lifetime_owner = saved_owner;
+        if let Some(count) = self.elided_lifetimes.get_mut(&key) {
+            *count = (*count).max(previous.unwrap_or_default());
+        }
+        signature
+    }
+
     /// Reads the parameters, return type, and contract clauses of one callable.
     /// `owner` owns the reserved `result` symbol; `declared` controls what an
     /// omitted `crashes` clause means; `binders` are trailing rigid value
@@ -97,8 +142,8 @@ impl<'t> Program<'t> {
             slots.push(Slot {
                 symbol: formal.symbol,
                 value_type,
-                // Keep mutability mode; contract scalar names always use immutable input `ValueId`s.
-                assignable: mutable_formal(formal, access),
+                // A scalar name in a contract refers to its immutable input value.
+                assignable: false,
                 homed: false,
                 erased: is_erased,
                 borrowed: access,
@@ -121,7 +166,13 @@ impl<'t> Program<'t> {
         // Resolve elided result lifetimes from input lifetimes (`regions::Elision::Result`).
         let inputs = self.elision;
         if let crate::read::regions::Elision::Inputs(owner) = inputs {
-            self.elision = crate::read::regions::Elision::Result(owner);
+            self.elision = self.result_elision(
+                owner,
+                slots
+                    .iter()
+                    .take(formals.len())
+                    .map(|slot| (slot.value_type, slot.borrowed_regions)),
+            );
         }
         let result = self.result_type(id, return_type);
         self.elision = inputs;
@@ -792,15 +843,12 @@ impl<'t> Program<'t> {
 
     /// Reads one parameter's type, erased flag, and borrow info.
     ///
-    /// References (`@T`, `@mutable T`) return referent `T` with `Borrowed`
-    /// metadata (`@write T` is unsupported). `mutable` value parameters only
-    /// allow local reassignment (`mutable_formal`); mutable erased or
-    /// type-parameter parameters are refused.
+    /// Reference inputs carry their referent type and access separately.
     pub(in crate::read) fn formal(
         &mut self,
         id: MachineId,
         formal: &StateParameter,
-    ) -> Checked<(ValueType, bool, Option<crate::body::Borrowed>)> {
+    ) -> Checked<LoweredFormal> {
         if !formal.symbol.is_valid() {
             return Err(refuse_at(
                 id,
@@ -820,6 +868,12 @@ impl<'t> Program<'t> {
             }) => Some((*referee, *access)),
             _ => None,
         };
+        if formal.is_mutable && !reference.is_some_and(|(_, access)| access.is_exclusive()) {
+            return Err(refuse_at(
+                id,
+                Unserved::Parameter("writable parameter binding"),
+            ));
+        }
         let erased = match formal.relevance {
             language_core::BindingRelevance::Relevant => false,
             language_core::BindingRelevance::Erased => true,
@@ -834,15 +888,6 @@ impl<'t> Program<'t> {
                 return Ok((crate::read::families::evidence_witness(), true, None));
             }
             let value_type = self.value_type(id, formal.type_reference)?;
-            if formal.is_mutable {
-                let unserved = |what| Err(refuse_at(id, Unserved::Parameter(what)));
-                if erased {
-                    return unserved("mutable erased parameter");
-                }
-                if matches!(value_type, ValueType::Rigid(_)) {
-                    return unserved("mutable parameter of a type parameter");
-                }
-            }
             if erased && value_type.policy().is_some() {
                 return Err(refuse_at(
                     id,
@@ -886,13 +931,6 @@ impl<'t> Program<'t> {
                 &identity,
             )?)
         };
-        // Stage 01 sets `is_mutable` for exclusive refs; reject `mutable` on shared refs.
-        if access == language_core::ReferenceAccess::Shared
-            && formal.is_mutable
-            && referent != BorrowedReferent::Slice
-        {
-            return unserved("mutable binding of a shared reference");
-        }
         let value_type = self.formal_value_type(id, carrier, referent)?;
         let proof_fields = if !erased {
             Vec::new()

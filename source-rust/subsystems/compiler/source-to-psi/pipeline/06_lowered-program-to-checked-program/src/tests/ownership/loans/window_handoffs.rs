@@ -33,7 +33,7 @@ machine walk(s: @mutable State) terminates? {{
     machine done(s: @mutable State) {{ }}
 }}
 machine entry() terminates? crashes? Trap {{
-    let mutable s: State = State {{ row: [1, 2, 3, 4], y: 0, a: 0, b: 0 }};
+    mutable s: State = State {{ row: [1, 2, 3, 4], y: 0, a: 0, b: 0 }};
     walk(@mutable s);
     transition s.y == 3 && s.a == 3 && s.b == 3 {{ true -> ok(), false -> bad() }}
     machine ok() {{ }}

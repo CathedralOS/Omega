@@ -155,35 +155,20 @@ impl<'t> Program<'t> {
             .collect();
         let mut slots: Vec<Slot> = formals
             .iter()
-            .map(|formal| (formal.symbol, formal.is_mutable))
-            .chain(binders.iter().map(|binder| (binder.symbol, false)))
+            .map(|formal| formal.symbol)
+            .chain(binders.iter().map(|binder| binder.symbol))
             .zip(&signature.parameters)
             .enumerate()
-            .map(|(position, ((symbol, is_mutable), value_type))| {
-                // A borrowed formal names the caller's storage: a scalar
-                // referent is read and stored in place like a home, a record
-                // referent like a record formal's root; `@mutable` lets the body
-                // store into it, `&` does not.
-                //
-                // A `mutable` formal that holds its own value is the callee's
-                // own storage, initialised from the argument, and is
-                // assigned and stored into as a `mutable` local is: a scalar is
-                // rebound to the assigned value, so the formal's entry
-                // value keeps its identity and every entry fact stays a
-                // fact about that value only (fact_validity.md: "Current
-                // body values are not entry snapshots"); a record is stored
-                // into by field in its own parameter place, which holds the
-                // copy the call passed.
+            .map(|(position, (symbol, value_type))| {
+                // Borrowed formals name the caller's storage. Its access governs
+                // writes through the formal. By-value inputs are immutable.
                 let borrowed = signature
                     .borrowed(position)
                     .map(|reference| reference.access);
                 Slot {
                     symbol,
                     value_type: *value_type,
-                    assignable: match borrowed {
-                        Some(access) => access.is_exclusive(),
-                        None => is_mutable,
-                    },
+                    assignable: borrowed.is_some_and(|access| access.is_exclusive()),
                     homed: !signature.is_erased(position)
                         && borrowed.is_some()
                         && value_type.scalar().is_some(),
@@ -215,41 +200,6 @@ impl<'t> Program<'t> {
             };
         }
         let mut body = Vec::with_capacity(statements.len());
-        // A `mutable` parameter that holds a shared view is a working
-        // binding the body may replace (state_contracts.md, "Contract
-        // inputs and working values"). The formal's own slot names the
-        // caller's descriptor, which has no stored value to replace, so the
-        // body gets a local of the same name that starts as a copy of that
-        // view. Contracts were read against the formal and keep naming the
-        // supplied input. Stage 01 also marks an exclusive reference
-        // mutable; that formal names the caller's storage and gets no copy.
-        for (position, formal) in formals.iter().enumerate() {
-            if !formal.is_mutable
-                || slots[position].borrowed != Some(language_core::ReferenceAccess::Shared)
-            {
-                continue;
-            }
-            let value_type = slots[position].value_type;
-            body.push(Statement::Bind {
-                slot: slots.len(),
-                value: crate::Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Slot(position),
-                    result: Some(value_type),
-                    source: SourceOrigin::Unpositioned(crate::Unpositioned::MachineEntry),
-                },
-            });
-            slots.push(Slot {
-                symbol: formal.symbol,
-                value_type,
-                assignable: true,
-                homed: false,
-                erased: false,
-                borrowed: None,
-                borrowed_regions: crate::body::Regions::NONE,
-            });
-            slot_names.push(formal.name.as_str().to_owned());
-        }
         let mut completed = false;
         // Set once an arm whose guard closed type equations decide as true
         // has completed the machine: the arms after it are the branches of
@@ -679,16 +629,6 @@ fn branch_on_conjunction_subjects(body: &mut Vec<Statement>, slot_names: &[Strin
         }
         at += 1;
     }
-}
-
-/// Whether a formal is a `mutable` binding of its own value. Stage 01 also marks
-/// `x: @mutable T` mutable, for the reference's exclusivity; that formal names
-/// the caller's storage and is not a binding the body may replace.
-pub(super) fn mutable_formal(
-    formal: &StateParameter,
-    borrowed: Option<language_core::ReferenceAccess>,
-) -> bool {
-    formal.is_mutable && borrowed.is_none()
 }
 
 /// Every span of a value expression whose result a binder receives, with

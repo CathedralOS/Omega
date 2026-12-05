@@ -39,6 +39,6 @@ reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardO
 blocks?
 terminates?
 {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

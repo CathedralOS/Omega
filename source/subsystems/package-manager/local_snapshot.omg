@@ -100,7 +100,7 @@ public machine local_snap_capture(tree: @SnapTree, out_digest: @mutable |pkey|::
     }
     machine run(tree: @SnapTree, n: u64, out_digest: @mutable |pkey|::Digest32) -> u8
     requires n <= 16 terminates? {
-        let mutable ctx: |pkey|::Blake3Ctx;
+        mutable ctx: |pkey|::Blake3Ctx;
         |pkey|::blake3_init(@mutable ctx);
         |pkey|::blake3_update_bytes(@mutable ctx, "source-v2\n");
         let ok: bool = walk(tree, 0, n, @mutable ctx);
@@ -121,7 +121,7 @@ public machine local_snap_capture(tree: @SnapTree, out_digest: @mutable |pkey|::
         transition tree.entry_kind[i] != SNAP_ENTRY_FILE || tree.is_root_ctrl[i] != 0 {
             true -> false,
             _ -> {
-                let mutable rec: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                mutable rec: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
                 put_u64_le(@mutable rec, 0, tree.path_hash[i]);
                 put_u64_le(@mutable rec, 8, tree.size[i]);
                 put_u64_le(@mutable rec, 16, tree.perms[i] as u64);

@@ -265,7 +265,7 @@ fn a_written_input_is_not_the_value_the_precondition_compared() {
     // `a` is written before the comparison, so its result is about another
     // value than the one `requires` compared.
     call_requirement_or_ensures_unproved(&coin(
-        "machine same(mutable a: Coin, b: Coin) -> bool requires a == b ensures result { a.value = 3i32; a == b }\n",
+        "machine same(a: Coin, b: Coin) -> bool requires a == b ensures result { mutable updated_a: Coin = a; updated_a.value = 3i32; updated_a == b }\n",
     ));
 }
 
@@ -1126,8 +1126,9 @@ fn a_component_theorem_tracks_the_compared_field_after_a_write() {
             "{inner}
 data Pair {{ compared: Inner; other: Inner; }}
 machine need(a: Inner, b: Inner) requires |proof|::Identity::<Inner>(a, b) {{}}
-machine use_it(mutable a: Pair, b: Pair)
-requires InnerByValue::equals(@a.compared, @b.compared) {{
+machine use_it(first: Pair, b: Pair)
+requires InnerByValue::equals(@first.compared, @b.compared) {{
+    mutable a: Pair = first;
     InnerByValue::identity_of_equal(a.compared, b.compared);
     a.{written}.value = 9i32;
     need(a.compared, b.compared);

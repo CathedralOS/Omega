@@ -123,8 +123,8 @@ reaches
     }
     machine terminated(class_name: @[u8], title: @[u8], style: u32, x: i32, y: i32, width: i32, height: i32) -> u64
     requires class_name.length > 0 && title.length > 0 {
-        let mutable class_copy: [u8; 4096];
-        let mutable title_copy: [u8; 4096];
+        mutable class_copy: [u8; 4096];
+        mutable title_copy: [u8; 4096];
         let class_fits: bool = |raw_fs|::posix_terminated_path(class_name, @mutable class_copy[..]);
         let title_fits: bool = |raw_fs|::posix_terminated_path(title, @mutable title_copy[..]);
         transition class_name[class_name.length - 1] == 0 && title[title.length - 1] == 0
@@ -222,7 +222,7 @@ reaches
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
 {
-    let mutable rectangle: |gui|::WindowsRectangle = |gui|::WindowsRectangle { left: 0, top: 0, right: width, bottom: height };
+    mutable rectangle: |gui|::WindowsRectangle = |gui|::WindowsRectangle { left: 0, top: 0, right: width, bottom: height };
     let adjusted: i32 = WindowsGuiIo::adjust_rectangle(@mutable rectangle, style, 0, 0);
     let outer_width: i64 = (rectangle.right as i64) - (rectangle.left as i64);
     let outer_height: i64 = (rectangle.bottom as i64) - (rectangle.top as i64);

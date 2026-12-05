@@ -360,7 +360,7 @@ OTHER_BODY
 fn a_private_writer_receives_the_extent_of_the_slice_each_caller_passes() {
     let source = r"
 machine entry() {
-    let mutable backing: [u8; 16];
+    mutable backing: [u8; 16];
     forward(@mutable backing[WINDOW]);
 }
 machine forward(bytes: @mutable [u8]) { write_back(bytes); }
@@ -1173,7 +1173,7 @@ fn a_guard_on_a_nested_local_fixed_array_element_reaches_a_helper() {
             machine need(holder: @Holder) -> u64
             requires holder.rows[1].cells[2] < 5 {{ holder.rows[1].cells[2] }}
             machine entry(value: u64) -> u64 {{
-                let mutable holder: Holder = Holder {{ .. }};
+                mutable holder: Holder = Holder {{ .. }};
                 holder.rows[1].cells[2] = value;
                 transition {guarded} < 5 {{ true -> finish(@holder), false -> (0) }}
                 machine finish(holder: @Holder) -> u64 {{ need(holder) }}
@@ -1517,7 +1517,7 @@ machine need_positive(cell: @Cell) -> u32 requires cell.value > 0 { cell.value }
 public machine entry(seed: u32) -> u32 {
     transition seed > 0 {
         true -> {
-            let mutable cell: Cell = Cell { value: seed };
+            mutable cell: Cell = Cell { value: seed };
             let ticket: Ticket = Ticket { id: seed };
             mid(ticket, @mutable cell)
         },
@@ -1623,7 +1623,7 @@ machine directory(p: @Plan) {
         true -> "omega-out.exe", _ -> "omega-out"
     };
     let count: u64 = length(name);
-    let mutable buf: [u8; 20];
+    mutable buf: [u8; 20];
     transition count <= 20 { true -> consume(p, @buf[0..count]), _ -> {} }
 }
 machine length(x: @[u8]) -> u64 { x.length }
@@ -1791,8 +1791,9 @@ fn a_cell_selected_by_another_field_of_the_input_meets_the_cell_the_body_reads()
         let source = format!(
             "data Row [copy] {{ cells: [u64; 4]; }}
             data Container [copy] {{ row: Row; idx: u64; }}
-            machine spare(mutable c: Container) -> u64
-            requires c.idx < 4 && c.row.cells[c.idx] <= {limit} {{
+            machine spare(input: Container) -> u64
+            requires input.idx < 4 && input.row.cells[input.idx] <= {limit} {{
+                mutable c: Container = input;
                 {write}
                 let elem: u64 = c.row.cells[c.idx];
                 80u64 - elem
@@ -1882,7 +1883,7 @@ fn a_shared_atomic_payload_call_keeps_the_case_and_a_replacement_loses_it() {
     let source = r#"
 data Choice { case Cell(counter: AtomicU32); case Empty; }
 machine make() -> Choice ensures result in Choice::Cell {
-    let mutable choice: Choice = Choice::Cell { .. };
+    mutable choice: Choice = Choice::Cell { .. };
     choice.counter.store(3u32, NoOrdering);
     move choice
 }
@@ -1892,7 +1893,7 @@ machine bump(choice: @Choice, amount: u32) -> u32 requires choice in Choice::Cel
 }
 machine clear(choice: @mutable Choice) { $choice = Choice::Empty {}; }
 machine entry() -> u32 {
-    let mutable choice: Choice = make();
+    mutable choice: Choice = make();
     let first: u32 = bump(@choice, 5u32);
     BETWEEN
     bump(@choice, 8u32)
@@ -2012,7 +2013,7 @@ machine render(main: @mutable Main) terminates? {
     machine done(main: @mutable Main) {}
 }
 machine entry() terminates? {
-    let mutable state: Main;
+    mutable state: Main;
     render(@mutable state);
 }
 ";

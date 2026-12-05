@@ -7,7 +7,7 @@ machine write_first(slice: @mutable [u32]) crashes? Trap {
     machine bad() crashes Trap { crash Trap; }
 }
 machine main() reaches |unsafe|::BorrowMutabilityUpgrade crashes? Trap {
-    let mutable items: [u32; 3] = [10u32, 20u32, 30u32];
+    mutable items: [u32; 3] = [10u32, 20u32, 30u32];
     let part: @[u32] = @items[1..3];
     let upgraded: @mutable [u32] = |unsafe|::upgrade_mutability::<[u32]>(part);
     write_first(upgraded);

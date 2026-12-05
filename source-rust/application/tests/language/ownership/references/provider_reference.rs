@@ -478,7 +478,7 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     let overwritten = ordinary_program
         .replace(
             expected,
-            "let mutable left: IssuedTable = TableSource::provide(0u32);",
+            "mutable left: IssuedTable = TableSource::provide(0u32);",
         )
         .replace(
             "    let first:",

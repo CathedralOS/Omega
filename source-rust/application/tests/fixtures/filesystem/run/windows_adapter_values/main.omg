@@ -44,7 +44,7 @@ machine scalar_values() crashes? Trap {
 
 // Expected exit: 0
 machine invalid_length(length: u64) -> bool {
-    let mutable record: |win_fs|::WindowsDirectoryEntry;
+    mutable record: |win_fs|::WindowsDirectoryEntry;
     record.name_len = length;
     let result: |filesystem|::DirEntryResult = |directory|::windows_filesystem_directory_entry(record);
     transition result {

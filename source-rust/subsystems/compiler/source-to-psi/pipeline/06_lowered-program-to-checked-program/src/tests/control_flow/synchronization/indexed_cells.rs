@@ -15,7 +15,7 @@ const INDEXED: &str = r#"
 fn program(body: &str) -> String {
     format!(
         "{INDEXED} machine build_entry(index: u32) requires index < 2 terminates? {{
-        let mutable pool: Pool; {body}
+        mutable pool: Pool; {body}
     }}"
     )
 }
@@ -126,7 +126,7 @@ fn a_private_wait_after_a_literal_observation_still_requires_a_publisher() {
         }}
         machine build_entry() terminates? {{
             let _: u64 = inspect_literal();
-            let mutable signal: Signal;
+            mutable signal: Signal;
             signal.word.store(1, Publish);
             await_change(@signal);
         }}"#
@@ -166,7 +166,7 @@ fn a_private_wait_can_be_released_by_a_known_literal_byte() {
             }};
         }}
         machine build_entry() terminates? {{
-            let mutable signal: Signal;
+            mutable signal: Signal;
             signal.word.store(1, Publish);
             release("ab", @signal);
             await_change(@signal);
@@ -200,9 +200,9 @@ fn borrowing_a_scalar_preserves_the_value_that_decides_a_wait() {
         "{AWAIT_CHANGE}
         machine observe(cell: @mutable u32) -> u32 {{ $cell }}
         machine build_entry() terminates? {{
-            let mutable marker: u32 = 0;
+            mutable marker: u32 = 0;
             let observed: u32 = observe(@mutable marker);
-            let mutable signal: Signal;
+            mutable signal: Signal;
             signal.word.store(observed, Publish);
             await_change(@signal);
         }}"
@@ -218,7 +218,7 @@ fn an_unknown_checked_cast_returns_before_a_later_private_wait() {
         machine narrow(value: u32) -> u8 {{ (value & 255u32) as u8 }}
         machine build_entry(value: u32) terminates? {{
             let _: u8 = narrow(value);
-            let mutable signal: Signal;
+            mutable signal: Signal;
             signal.word.store(0, Publish);
             await_change(@signal);
         }}"
@@ -236,7 +236,7 @@ fn a_wait_observes_the_bounds_of_a_stored_slice_length() {
         r#"{wait}
         machine build_entry(choice: u32) terminates? {{
             let text: @[u8] = match choice == 0 {{ true -> "ab", false -> "cde" }};
-            let mutable signal: Signal;
+            mutable signal: Signal;
             signal.word.store(text.length, Publish);
             await_change(@signal);
         }}"#
@@ -254,7 +254,7 @@ fn reading_an_immutable_slice_twice_preserves_its_length() {
         machine build_entry(choice: u32) terminates? {{
             let first: @[u8] = match choice == 0 {{ true -> "ab", false -> "cde" }};
             let second: @[u8] = first;
-            let mutable signal: Signal;
+            mutable signal: Signal;
             signal.word.store(1, Publish);
             match length(first) == length(second) {{
                 true -> {{ signal.word.store(0, Publish); }},
@@ -301,7 +301,7 @@ fn a_selected_slice_reads_the_byte_written_on_its_branch() {
             match bytes.length > 0u64 {{ true -> bytes[0u64], false -> 0u8 }}
         }}
         machine build_entry(choice: u32) terminates? {{
-            let mutable bytes: [u8; 4];
+            mutable bytes: [u8; 4];
             let left: bool = choice == 0;
             match left {{
                 true -> {{ bytes[0u64] = 1u8; }},
@@ -310,7 +310,7 @@ fn a_selected_slice_reads_the_byte_written_on_its_branch() {
             let view: @[u8] = match left {{
                 true -> @bytes[0u64..1u64], false -> @bytes[2u64..4u64]
             }};
-            let mutable signal: Signal;
+            mutable signal: Signal;
             signal.word.store(1, Publish);
             match first(view) == 1u8 {{
                 true -> {{ signal.word.store(0, Publish); }}, false -> {{}}

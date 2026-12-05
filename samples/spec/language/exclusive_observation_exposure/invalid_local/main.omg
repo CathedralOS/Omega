@@ -12,7 +12,7 @@ machine expose(slot: @mutable u64) -> u64 {
 }
 
 machine main() crashes? Trap {
-    let mutable items: [u64; 2] = [7, 1];
+    mutable items: [u64; 2] = [7, 1];
     let saved: u64 = items[0];
     let held: u64 = expose(@mutable items[0]);
     transition agree(saved, items[0]) == 7 { true -> done(held), _ -> bad() }

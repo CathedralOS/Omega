@@ -2596,10 +2596,32 @@ impl Program<'_> {
                 // A field of data that has storage is the input's value at
                 // that field path; the checker projects it from the record.
                 (ExpressionNode::Member(_), Some(expected)) if !self.mathematical => {
-                    let (root, path, ty) =
-                        self.projected(id, scope, expression)?.ok_or_else(|| {
+                    let (root, mut path, mut ty) = self
+                        .read_projection(id, scope, expression, None)?
+                        .ok_or_else(|| {
                             unavailable("Identity operand has no term at its written carrier")
                         })?;
+                    // A field holding a shared reference, passed to a
+                    // borrowed formal, is its referent, as a borrowed formal
+                    // named bare is: the shared loan keeps the referent fixed.
+                    if ty != expected
+                        && let ValueType::Record(_, _, regions) = ty
+                        && let Some(record) = self.opened(id, Some(ty), Access::Read)?
+                        && matches!(
+                            self.data_type(id, record.record())?.shape,
+                            crate::StorageShape::Reference {
+                                access: terminal_psi::StructuralAccess::SharedBorrow,
+                                ..
+                            }
+                        )
+                    {
+                        let (referent, inner) =
+                            self.through_shared_referent(id, &mut path, record, regions)?;
+                        ty = ValueType::Record(referent.record(), Qualification::NONE, inner);
+                    }
+                    let path = crate::read::contracts::static_read_path(&path).ok_or_else(|| {
+                        unavailable("dynamic selection used as a static structural subject")
+                    })?;
                     if ty != expected {
                         return Err(unavailable(
                             "Identity operand differs from the written carrier",

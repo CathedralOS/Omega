@@ -50,7 +50,7 @@ fn a_parked_call_certifies_only_the_remaining_private_wait() {
         (
             "0",
             false,
-            "let mutable other: |signals|::Signal; Gate::observe(@other);",
+            "mutable other: |signals|::Signal; Gate::observe(@other);",
             None,
         ),
     ]
@@ -67,7 +67,7 @@ public boundary trait Gate {{
     machine observe(s: @|signals|::Signal) reaches none;
 }}
 public machine work() reaches |signals|::Wait + Gate terminates? suspends? {{
-    let mutable signal: |signals|::Signal;
+    mutable signal: |signals|::Signal;
     signal.word.store({value}, Publish);
     {lends_before}
     suspends? Gate::ready({args});
@@ -83,13 +83,13 @@ public boundary trait Gate { machine ready() reaches none suspends?; }
 public machine work(choose: bool) reaches |signals|::Wait + Gate terminates? suspends? {
     match choose {
         true -> {
-            let mutable signal: |signals|::Signal;
+            mutable signal: |signals|::Signal;
             signal.word.store(0, Publish);
             suspends? Gate::ready();
             |signals|::Wait::until_clear(@signal);
         },
         false -> {
-            let mutable signal: |signals|::Signal;
+            mutable signal: |signals|::Signal;
             signal.word.store(1, Publish);
             |signals|::Wait::until_clear(@signal);
         },

@@ -524,7 +524,7 @@ Fields, generic arguments, results, and assignments accept an existing binding,
 but an expected type never creates one.
 
 ```omega
-machine clear(item: @mutable u32) { item = 0; }
+machine clear(item: @mutable u32) { $item = 0; }
 
 const clear_a = (clear satisfies A::clear);
 const clear_b = (clear satisfies B::clear);

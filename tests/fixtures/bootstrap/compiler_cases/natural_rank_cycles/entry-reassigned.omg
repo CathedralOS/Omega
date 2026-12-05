@@ -1,5 +1,6 @@
 
-machine count(mutable remaining:u64)->u8 terminates by remaining {
-    remaining=400; transition remaining > 0 { true -> count(remaining - 1), _ -> 42 }
+machine count(remaining:u64)->u8 terminates by remaining {
+    mutable updated_remaining: u64 = remaining;
+    updated_remaining=400; transition updated_remaining > 0 { true -> count(updated_remaining - 1), _ -> 42 }
 }
 machine main()->u8 { count(250) }

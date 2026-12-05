@@ -152,7 +152,7 @@ requires offset <= 4092 {
 }
 
 machine linux_now_ns() -> u64 reaches ClockObservation {
-    let mutable tp: LinuxTimespec = LinuxTimespec { seconds: 0, nanoseconds: 0 };
+    mutable tp: LinuxTimespec = LinuxTimespec { seconds: 0, nanoseconds: 0 };
     let rc: i64 = LinuxX11Syscall::clock_gettime(1, @mutable tp);
     transition rc == 0 && tp.seconds >= 0 && tp.seconds <= 18_000_000_000 && tp.nanoseconds >= 0 && tp.nanoseconds < 1_000_000_000 {
         true -> convert(tp.seconds, tp.nanoseconds),
@@ -171,7 +171,7 @@ machine try_connect_display(digit1: u8, digit2: u8, has_second: bool) -> i32 rea
         _ -> (-1)
     }
     machine do_connect(fd: i32, digit1: u8, digit2: u8, has_second: bool) -> i32 {
-        let mutable addr: [u8; 110];
+        mutable addr: [u8; 110];
         addr[0] = 1;
         addr[1] = 0;
         // "/tmp/.X11-unix/X"
@@ -370,7 +370,7 @@ machine apply_key(x11: @mutable X11State, keycode: u8, down: bool) {
 machine pump_events(x11: @mutable X11State, close_requested: @mutable bool)
 reaches WindowEventObservation + ExecutionDelay
 terminates? {
-    let mutable pfd: LinuxPollFd = LinuxPollFd { fd: x11.fd, events: 1, revents: 0 };
+    mutable pfd: LinuxPollFd = LinuxPollFd { fd: x11.fd, events: 1, revents: 0 };
     let zero_timeout: LinuxTimespec = LinuxTimespec { seconds: 0, nanoseconds: 0 };
     let ready: i64 = LinuxX11Syscall::ppoll(@mutable pfd, 1, @zero_timeout, 0, 8);
     transition ready > 0 && (pfd.revents & 1) != 0 {
@@ -452,11 +452,11 @@ terminates? {
     }
 
     machine on_close(close_requested: @mutable bool) {
-        close_requested = true;
+        $close_requested = true;
     }
 
     machine set_closed(close_requested: @mutable bool) {
-        close_requested = true;
+        $close_requested = true;
     }
 
     machine done() {}
@@ -655,7 +655,7 @@ terminates? {
 
     machine wait_next(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, x11: @mutable X11State) terminates? {
         // Sleep up to 4 ms (240 Hz input/present cadence) or wake immediately on X11 event.
-        let mutable pfd: LinuxPollFd = LinuxPollFd { fd: x11.fd, events: 1, revents: 0 };
+        mutable pfd: LinuxPollFd = LinuxPollFd { fd: x11.fd, events: 1, revents: 0 };
         let wait_ts: LinuxTimespec = LinuxTimespec { seconds: 0, nanoseconds: 4_000_000 };
         let polled: i64 = LinuxX11Syscall::ppoll(@mutable pfd, 1, @wait_ts, 0, 8);
         transition polled >= 0 || polled < 0 {
@@ -680,7 +680,7 @@ public machine entry_start() reaches
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
     |process_authority|::StandardOutput + |process_exit|::ProcessExit
 terminates? {
-    let mutable main: |app|::Main;
+    mutable main: |app|::Main;
     let ready: bool = |app|::prepare(@mutable main);
     transition ready { true -> open(@mutable main), _ -> fail() }
 
@@ -694,7 +694,7 @@ terminates? {
     }
 
     machine setup(main: @mutable |app|::Main, fd: i32) terminates? {
-        let mutable x11: X11State;
+        mutable x11: X11State;
         x11.fd = fd;
         x11.window = 0;
         x11.gc = 0;
@@ -716,7 +716,7 @@ terminates? {
     }
 
     machine start_loop(main: @mutable |app|::Main, x11: @mutable X11State) terminates? {
-        let mutable pacer: |app|::FramePacer = |app|::init_pacer(true, 1_000_000_000, linux_now_ns());
+        mutable pacer: |app|::FramePacer = |app|::init_pacer(true, 1_000_000_000, linux_now_ns());
         linux_loop(main, @mutable pacer, x11);
     }
 

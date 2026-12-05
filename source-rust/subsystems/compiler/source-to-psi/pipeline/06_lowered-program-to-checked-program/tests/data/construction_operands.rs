@@ -322,9 +322,9 @@ fn unclosed_at(program: &Program) -> Vec<terminal_check_tables::Construct> {
 fn mutable_omission_is_owed_at_the_destination_until_the_predicate_is_restored() {
     for assignment in [false, true] {
         let create = if assignment {
-            "let mutable x: Options = Options { n: 1u8 }; x = Options { .. };"
+            "mutable x: Options = Options { n: 1u8 }; x = Options { .. };"
         } else {
-            "let mutable x: Options = Options { .. };"
+            "mutable x: Options = Options { .. };"
         };
         for (body, succeeds) in [
             ("x.n = 1u8; x.n", true),
@@ -349,7 +349,7 @@ fn mutable_omission_must_be_restored_on_every_incoming_path() {
         let source = format!(
             "data Options requires self.n > 0 {{ n: u8; }}
             machine build(flag: bool) -> u8 {{
-                let mutable x: Options = Options {{ .. }};
+                mutable x: Options = Options {{ .. }};
                 let marker: u8 = match flag {{
                     true -> {{ x.n = 1u8; 0u8 }},
                     false -> {{ {right} 0u8 }},
@@ -374,7 +374,7 @@ fn mutable_literal_is_owed_at_its_block_exit() {
     let source = "data Options requires self.n > 0 { n: u8; }
         machine build(flag: bool) -> u8 {
             let marker: u8 = match flag {
-                true -> { let mutable x: Options = Options { .. }; 1u8 },
+                true -> { mutable x: Options = Options { .. }; 1u8 },
                 false -> 2u8,
             };
             marker
@@ -401,7 +401,7 @@ fn mutable_omission_moves_the_predicate_to_the_selected_array_element() {
         let source = format!(
             "data Options requires self.n > 0 {{ n: u8; }}
             machine build(at: u64) -> u8 requires at < 2 {{
-                let mutable items: [Options; 2] = [Options {{ n: 2u8 }}, Options {{ n: 3u8 }}];
+                mutable items: [Options; 2] = [Options {{ n: 2u8 }}, Options {{ n: 3u8 }}];
                 items[at] = Options {{ .. }};
                 {repair}
                 items[at].n
@@ -421,7 +421,7 @@ fn a_generated_field_default_cannot_initialize_a_second_field_with_the_same_debt
     let source = "data Positive [copy] requires self.n > 0 { n: u8; }
         data Pair { first: Positive; second: Positive; }
         machine build() -> u8 {
-            let mutable pair: Pair = Pair { first: Positive { n: 2u8 }, .. };
+            mutable pair: Pair = Pair { first: Positive { n: 2u8 }, .. };
             pair.second.n = 1u8;
             pair.first.n
         }";

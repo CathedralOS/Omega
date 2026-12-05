@@ -75,14 +75,14 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine finish(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: 40 generations rendered (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
     machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: internal bounds check failed (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
-        let mutable pause: [u8; 256];
+        mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(1);
     }
@@ -91,7 +91,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 // The next grid is invocation-owned scratch, not part of the persistent model.
 // It stays private until every cell has been computed from the original grid.
 machine advance_generation(grid: @mutable [i32; 364]) -> bool terminates? {
-    let mutable next: [i32; 364];
+    mutable next: [i32; 364];
     transition { _ -> cells(grid, @mutable next, 0) }
 
     machine cells(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32) -> bool terminates? {
@@ -199,12 +199,12 @@ requires cell_index >= 0 && cell_index < 364
 // Rendering owns its row buffer for one invocation. The grid and bindings stay
 // in Main; row/column positions travel as values on the edges that use them.
 machine main_render(main: @mutable Main) -> bool terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-    let mutable home: [u8; 3] = "XXX";
+    mutable home: [u8; 3] = "XXX";
     home[0] = 27;
     home[1] = 91;
     home[2] = 72;
     |console|::Console::write(@home[..]);
-    let mutable line: [u8; 24] = "                        ";
+    mutable line: [u8; 24] = "                        ";
     transition { _ -> render_row(main, @mutable line, 1) }
 
     machine render_row(main: @mutable Main, line: @mutable [u8; 24], row: i32) -> bool terminates? {
@@ -278,6 +278,6 @@ machine main_render(main: @mutable Main) -> bool terminates? reaches |process_ex
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

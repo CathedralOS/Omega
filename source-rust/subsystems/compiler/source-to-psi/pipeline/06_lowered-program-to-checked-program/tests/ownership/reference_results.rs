@@ -481,8 +481,8 @@ fn a_reference_returned_through_a_type_parameter_keeps_its_original_loan() {
 data File { byte: u8; }
 machine borrow<'a, T>(state: @'a T) -> @'a T { state }
 machine main() crashes? Trap {
-    let mutable file: File = File { byte: 17u8 };
-    let mutable other: File = File { byte: 3u8 };
+    mutable file: File = File { byte: 17u8 };
+    mutable other: File = File { byte: 3u8 };
     let state: @File = borrow(@file);
     other.byte = 23u8;
     transition state.byte == 17u8 { true -> done(), false -> wrong() }
@@ -503,9 +503,9 @@ data File { byte: u8; }
 data Socket<'a> { file: @'a File; }
 machine pass<'outer, 'inside>(socket: @'outer Socket<'inside>) -> @'outer Socket<'inside> { socket }
 machine main() crashes? Trap {
-    let mutable other: File = File { byte: 8u8 };
-    let mutable file: File = File { byte: 17u8 };
-    let mutable socket: Socket = Socket { file: @file };
+    mutable other: File = File { byte: 8u8 };
+    mutable file: File = File { byte: 17u8 };
+    mutable socket: Socket = Socket { file: @file };
     let r: @Socket = pass(@socket);
     other.byte = 7u8;
     transition r.file.byte == 17u8 { true -> done(), false -> wrong() }
@@ -529,7 +529,7 @@ fn an_indexed_borrow_only_holds_the_owner_through_its_last_use() {
         data Item { value: i32; }
         machine clear_one(cell: @mutable Item) { cell.value = 1; }
         machine main() crashes? Trap {
-            let mutable items: [Item; 2] = [Item { value: 0 }, Item { value: 0 }];
+            mutable items: [Item; 2] = [Item { value: 0 }, Item { value: 0 }];
             let view: @mutable [Item] = @mutable items[..];
             clear_one(@mutable view[0]);
             clear_one(@mutable items[0]);
@@ -615,8 +615,8 @@ fn a_returned_mutable_reference_keeps_the_input_selected_by_the_callee() {
     }
     machine overwrite(slot: @mutable u64) { $slot = 9; }
     machine read(flag: bool) -> u8 {
-        let mutable left: u64 = 0;
-        let mutable right: u64 = 1;
+        mutable left: u64 = 0;
+        mutable right: u64 = 1;
         let bytes: [u8; 4] = [4, 7, 8, 9];
         overwrite(choose(@mutable left, @mutable right, true));
         bytes[right]

@@ -1,5 +1,6 @@
 public machine accept(size:u32,count:u32,extra:u32)->u8
-requires size==(2*count)+extra {42}machine compute(mutable count:u32,extra:u32)->u8 requires count<=4,extra<=8 {
-    let old:u32=count;let size:u32=(2*old)+extra;
-    count=3;accept(size,count,extra)
+requires size==(2*count)+extra {42}machine compute(count:u32,extra:u32)->u8 requires count<=4,extra<=8 {
+    mutable updated_count: u32 = count;
+    let old:u32=updated_count;let size:u32=(2*old)+extra;
+    updated_count=3;accept(size,updated_count,extra)
 }machine main()->u8 {compute(1,2)}

@@ -24,7 +24,7 @@ machine main() crashes? Trap {
     exercise(@first, @second);
 }
 machine exercise<'source>(first: @'source [u8; 2], second: @'source [u8; 2]) crashes? Trap {
-    let mutable subject: Subject<'source> = Subject { items: @first[..] };
+    mutable subject: Subject<'source> = Subject { items: @first[..] };
     update(@mutable subject, second);
     transition valid(@subject) && first[0u64] == 11u8 && second[1u64] == 47u8 { true -> done(), false -> bad() }
     machine done() {}

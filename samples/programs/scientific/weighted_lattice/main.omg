@@ -45,7 +45,7 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
         }
     }
     machine calculate(sites: i32, activity: i32, bond: i32, topology: i32) crashes? Trap {
-        let mutable lattice: |enumeration|::Lattice;
+        mutable lattice: |enumeration|::Lattice;
         lattice.sites = |numeric_conversion|::narrow_i32_to_u64_trapping(sites - 48);
         lattice.activity = |numeric_conversion|::narrow_i32_to_u64_trapping(activity - 48) as u64 + |numeric_policy|::Trapping;
         lattice.bond = |numeric_conversion|::narrow_i32_to_u64_trapping(bond - 48) as u64 + |numeric_policy|::Trapping;

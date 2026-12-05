@@ -9,7 +9,7 @@ machine read(message: Message) -> i32 {
     transition message.left == 5 && message.right == 9 { true -> message.body.value, _ -> 0 }
 }
 machine main() reaches Scheduler suspends? crashes? Trap {
-    let mutable cell: Cell = Cell { value: 73 };
+    mutable cell: Cell = Cell { value: 73 };
     let reference: @Cell = @cell;
     let message: Message = Message { left: 5, body: reference, right: 9 };
     suspends? Scheduler::park();

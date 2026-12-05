@@ -306,6 +306,6 @@ machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExi
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

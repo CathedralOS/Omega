@@ -29,7 +29,7 @@ machine fill(grid: @mutable Grid) -> u64 {
 }
 
 machine main() crashes? Trap {
-    let mutable grid: Grid = Grid { cells: [0, 0, 0, 0], total: 9 };
+    mutable grid: Grid = Grid { cells: [0, 0, 0, 0], total: 9 };
     let last: u64 = fill(@mutable grid);
     transition last == 9 && grid.cells[0] == 9 {
         true -> good(),

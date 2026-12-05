@@ -1266,6 +1266,16 @@ fn inlines_non_loop_diamond_join_with_block_parameter_and_refuses_loop_header_pa
     ]
     .into();
 
+    // The join adds one eight-byte home to the cloned callee locals.
+    let limit = super::MAX_INLINED_CALLEE_LOCAL_BYTES as u32;
+    for (existing_bytes, should_inline) in [(limit - 8, true), (limit, false)] {
+        let mut framed_diamond = diamond.clone();
+        framed_diamond.local_storage_slots[0].byte_size = existing_bytes;
+        let mut functions = vec![caller.clone(), framed_diamond];
+        inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+        assert_eq!(functions[0].calls.is_empty(), should_inline);
+    }
+
     let mut diamond_run = vec![caller.clone(), diamond];
     inline_and_simplify(&mut diamond_run, &environment, |_| false).unwrap();
     assert!(diamond_run[0].calls.is_empty());
@@ -1509,6 +1519,25 @@ fn inlines_stack_passed_argument_between_outgoing_and_incoming_and_refuses_unmat
         },
         byte_offset: 0,
     };
+
+    // This site clones eight callee-local bytes and converts a 16-byte outgoing slot.
+    let limit = super::MAX_CALLER_LOCAL_BYTES_AFTER_INLINE as u32;
+    for (available, should_inline) in [(24, true), (16, false)] {
+        let mut framed_caller = caller.clone();
+        framed_caller
+            .local_storage_slots
+            .push(SelectedLocalStorageSlot {
+                id: LocalStorageSlotId::Boundary {
+                    operation: caller_op,
+                },
+                byte_size: limit - available,
+                alignment: 8,
+            });
+        let mut functions = vec![framed_caller, callee.clone()];
+        inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+        assert_eq!(functions[0].calls.is_empty(), should_inline);
+        assert_eq!(functions[0].outgoing_arguments.is_empty(), should_inline);
+    }
 
     let mut matched = vec![caller.clone(), callee.clone()];
     inline_and_simplify(&mut matched, &environment, |_| false).unwrap();

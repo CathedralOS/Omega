@@ -11,7 +11,7 @@ public machine integer(value: i64 in |numeric_policy|::Saturating) reaches |proc
 invokes |console|::Console
 terminates?
 {
-    let mutable output: Digits;
+    mutable output: Digits;
     transition value < 0 { true -> negative(value, @mutable output), false -> collect(value, @mutable output) }
     machine negative(value: i64 in |numeric_policy|::Saturating, output: @mutable Digits) terminates? {
         |console|::Console::write("-");

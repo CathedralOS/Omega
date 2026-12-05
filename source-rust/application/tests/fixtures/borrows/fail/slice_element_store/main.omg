@@ -10,9 +10,9 @@ machine apply_room(room: Room, out_room: @mutable Room) {
     out_exits[1] = room_exits[1];
 }
 machine main() crashes? Trap {
-    let mutable source: Room;
+    mutable source: Room;
     source.exits[1].destination = 7u32;
-    let mutable target: Room;
+    mutable target: Room;
     apply_room(source, @mutable target);
     transition target.exits[0].destination == 0u32 && target.exits[1].destination == 7u32 {
         true -> end(), false -> trapped()

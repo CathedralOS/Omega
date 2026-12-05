@@ -26,7 +26,7 @@ ensures result <= 50u64
 }
 
 machine main() crashes? Trap {
-    let mutable dropped: Counter = Counter { value: 0u64 };
+    mutable dropped: Counter = Counter { value: 0u64 };
     let result: u64 = exercise(@mutable dropped);
     let diff: u64 = 50u64 - result;
     transition diff == 20u64 && dropped.value == 1u64 {

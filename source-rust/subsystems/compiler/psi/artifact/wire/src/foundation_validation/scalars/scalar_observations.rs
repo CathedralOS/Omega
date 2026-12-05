@@ -236,6 +236,17 @@ pub(in crate::foundation_validation) fn validate(
     root_type: &impl Fn(PlaceId) -> Option<StructuralTypeId>,
     value_type: &impl Fn(ValueId) -> Option<ScalarType>,
 ) -> Result<(), CodecError> {
+    validate_with_returned_stores(analyses, owner, proposition, None, root_type, value_type)
+}
+
+pub(in crate::foundation_validation) fn validate_with_returned_stores(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    owner: Option<semantic_vocabulary::MachineId>,
+    proposition: &Proposition,
+    returned_stores: Option<&terminal_psi::MachineContract>,
+    root_type: &impl Fn(PlaceId) -> Option<StructuralTypeId>,
+    value_type: &impl Fn(ValueId) -> Option<ScalarType>,
+) -> Result<(), CodecError> {
     let module = analyses.module();
     let mut propositions = vec![proposition];
     let mut scalars = Vec::new();
@@ -320,6 +331,26 @@ pub(in crate::foundation_validation) fn validate(
             Proposition::IeeeFloatIntegerExact { source, .. }
             | Proposition::IntegerIeeeFloatExact { source, .. } => scalars.push((source, false)),
             Proposition::Equal(a, b)
+                if let Some(contract) = returned_stores
+                    && let Some((place, ty)) =
+                        stored_scalar(contract, a, b).or_else(|| stored_scalar(contract, b, a)) =>
+            {
+                // The value a callee stored is observable when the caller regains
+                // its storage. Only this equality can use the write-only root.
+                validate_terms(
+                    module,
+                    vec![(a, false), (b, false)],
+                    &|root| {
+                        if root == place {
+                            Some(ty)
+                        } else {
+                            root_type(root)
+                        }
+                    },
+                    value_type,
+                )?;
+            }
+            Proposition::Equal(a, b)
             | Proposition::LessThan(a, b)
             | Proposition::LessOrEqual(a, b)
             | Proposition::ScalarIeeeFloatComparison {
@@ -344,6 +375,65 @@ pub(in crate::foundation_validation) fn validate(
         }
     }
     validate_terms(module, scalars, root_type, value_type)
+}
+
+fn stored_scalar(
+    contract: &terminal_psi::MachineContract,
+    field: &ScalarTerm,
+    value: &ScalarTerm,
+) -> Option<(PlaceId, StructuralTypeId)> {
+    use semantic_vocabulary::{CanonicalStructuralPathSegment, ContentPlaceVersion};
+    let (ScalarTerm::BooleanField {
+        version,
+        root,
+        path,
+    }
+    | ScalarTerm::IntegerField {
+        version,
+        root,
+        path,
+        ..
+    }) = field
+    else {
+        return None;
+    };
+    if *version != ContentPlaceVersion::Current
+        || value.scalar_type() != field.scalar_type()
+        || !path
+            .iter()
+            .all(|step| matches!(step, CanonicalStructuralPathSegment::Field(_)))
+    {
+        return None;
+    }
+    match value {
+        ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. } => {}
+        ScalarTerm::Value { id, scalar_type }
+            if contract
+                .parameters
+                .iter()
+                .any(|p| p.id == *id && p.scalar_type == *scalar_type) => {}
+        _ => return None,
+    }
+    let formal = terminal_psi::StructuralParameterDeclaration::find_by_place(
+        &contract.structural_parameters,
+        *root,
+    )?;
+    if formal.access != StructuralAccess::WriteOnlyBorrow {
+        return None;
+    }
+    let covers_field = contract
+        .published_writes
+        .as_ref()?
+        .iter()
+        .any(|(position, written)| {
+            *position == formal.position
+                && written.len() <= path.len()
+                && written
+                    .iter()
+                    .zip(path)
+                    .all(|(id, step)| *step == CanonicalStructuralPathSegment::Field(*id))
+        });
+    covers_field.then_some((*root, formal.structural_type))
 }
 
 fn validate_terms(

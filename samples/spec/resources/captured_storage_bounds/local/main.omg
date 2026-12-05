@@ -44,9 +44,9 @@ machine intact(counter: @Counter, origin: u32, marker: u32) -> bool {
 }
 
 machine main() crashes? Trap terminates? {
-    let mutable first: Counter = Counter { before: 0x13579BDF, pumped: 0, after: 0x2468ACE0, have: 0, marker: 0, origin: 11 };
+    mutable first: Counter = Counter { before: 0x13579BDF, pumped: 0, after: 0x2468ACE0, have: 0, marker: 0, origin: 11 };
     update(@mutable first, true);
-    let mutable second: Counter = Counter { before: 0x13579BDF, pumped: 0, after: 0x2468ACE0, have: 0, marker: 0, origin: 13 };
+    mutable second: Counter = Counter { before: 0x13579BDF, pumped: 0, after: 0x2468ACE0, have: 0, marker: 0, origin: 13 };
     update(@mutable second, false);
     transition intact(@first, 11, 11) && intact(@second, 13, 13) {
         true -> done(),

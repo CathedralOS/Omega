@@ -9,7 +9,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Complete bounded echo acquisition, validation, prediction and reporting.
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
-    let mutable acquisition: |records|::Acquisition;
+    mutable acquisition: |records|::Acquisition;
     let layers: |records|::Token = blocks? |tokens|::read_token();
     let echoes: |records|::Token = blocks? |tokens|::read_token();
     let window: |records|::Token = blocks? |tokens|::read_token();
@@ -126,6 +126,6 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

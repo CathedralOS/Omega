@@ -179,7 +179,7 @@ public boundary trait NetworkService {
 // --- Pure portable constructors and validators ---
 
 public machine ipv4_endpoint(a: u8, b: u8, c: u8, d: u8, port: u16) -> EndpointAddress {
-    let mutable addr: EndpointAddress;
+    mutable addr: EndpointAddress;
     addr.family = AddressFamily::Ipv4;
     addr.octets[0] = a;
     addr.octets[1] = b;
@@ -191,7 +191,7 @@ public machine ipv4_endpoint(a: u8, b: u8, c: u8, d: u8, port: u16) -> EndpointA
 }
 
 public machine ipv6_loopback(port: u16) -> EndpointAddress {
-    let mutable addr: EndpointAddress;
+    mutable addr: EndpointAddress;
     addr.family = AddressFamily::Ipv6;
     addr.octets[15] = 1;
     addr.port = port;

@@ -14,6 +14,6 @@ machine main(root: @mutable Main) reaches none {
 }
 
 machine entry_start() reaches |process_exit|::ProcessExit {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

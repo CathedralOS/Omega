@@ -439,7 +439,7 @@ requires marker <= 7,
 }"""
     caller = b"""use {types}/buffers.omg;
 machine main()->u8{
-    let mutable pair:|buffers|::Buffers;
+    mutable pair:|buffers|::Buffers;
     pair.unit.length=131072;
     pair.path.length=256;
     pair.marker=7;
@@ -479,7 +479,7 @@ machine main()->u8{
              copy_declaration(source, b"SourceRange"), copy_declaration(source, b"DependencyScope")]
     reader = b"""use {inputs}/sources.omg;
 machine main()->u8{
- let mutable sources:|sources|::SourceSet;
+ mutable sources:|sources|::SourceSet;
  sources.unit_count=512;
  sources.byte_count=8388608;
  sources.path_byte_count=16384;
@@ -513,7 +513,7 @@ public machine retained(unit:@|unit|::SourceUnit)->bool{unit.last_retained}
 """
     caller = b"""use {store}/unit.omg;use {store}/id.omg;use {store}/api.omg;
 machine main()->u8{
- let mutable unit:|unit|::SourceUnit;
+ mutable unit:|unit|::SourceUnit;
  unit.bytes[7]=42;
  unit.length=11;
  let id:|id|::SourceId=|id|::SourceId{value:17 as +Trapping};
@@ -642,14 +642,14 @@ def sum_equality_cases(encode):
          b"echo(Mode::Second)==echo(Mode::Second)" + finish + b"}"),
         ("sum-equality-left-observed-before-mutation", carrier +
          b"data Holder{mode:Mode;}machine change(holder:@mutable Holder)->Mode{"
-         b"holder.mode=Mode::Second;holder.mode}machine main()->u8{let mutable holder:Holder;"
+         b"holder.mode=Mode::Second;holder.mode}machine main()->u8{mutable holder:Holder;"
          b"holder.mode=Mode::First;let different:bool=holder.mode!=change(@mutable holder);"
          b"transition different && holder.mode==Mode::Second" + finish + b"}"),
         ("sum-equality-evaluation-order", carrier +
          b"data Counter{value:u8;}machine first(counter:@mutable Counter)->Mode{"
          b"counter.value=1;Mode::First}machine second(counter:@mutable Counter)->Mode{"
          b"transition counter.value==1{true->Mode::Second,_->Mode::First}}"
-         b"machine main()->u8{let mutable counter:Counter;"
+         b"machine main()->u8{mutable counter:Counter;"
          b"transition first(@mutable counter)!=second(@mutable counter)" + finish + b"}"),
         ("sum-equality-authorized-effect", carrier +
          b"machine risky()->Mode crashes? Trap{Mode::First}"
@@ -658,7 +658,7 @@ def sum_equality_cases(encode):
         ("sum-equality-loan-independent-place", carrier + b"data Holder{mode:Mode;}"
          b"machine blocked(holder:@mutable Holder)->bool{transition{_->next(holder,Mode::First==Mode::First)}"
          b"machine next(holder:@mutable Holder,answer:bool)->bool{answer}}"
-         b"machine main()->u8{let mutable holder:Holder;transition blocked(@mutable holder)" + finish + b"}"),
+         b"machine main()->u8{mutable holder:Holder;transition blocked(@mutable holder)" + finish + b"}"),
     ]:
         yield name, packet(source)[0], 42
 
@@ -712,7 +712,7 @@ def sum_equality_cases(encode):
         ("sum-equality-retains-loans", carrier + b"data Holder{mode:Mode;}"
          b"machine blocked(holder:@mutable Holder)->bool{transition{_->next(holder,holder.mode==Mode::First)}"
          b"machine next(holder:@mutable Holder,answer:bool)->bool{answer}}"
-         b"machine main()->u8{let mutable holder:Holder;transition blocked(@mutable holder)" + finish + b"}", b"machine blocked", 1),
+         b"machine main()->u8{mutable holder:Holder;transition blocked(@mutable holder)" + finish + b"}", b"machine blocked", 1),
         ("sum-equality-retains-copy-check", carrier.replace(b"[copy]", b"") +
          b"machine main()->u8{let a:Mode=Mode::First;transition a==a" + finish + b"}", b"machine main", 2),
     ]:
@@ -734,7 +734,7 @@ def storage_window_cases(encode):
         ("storage-record-last-valid", b"data Region{left:[u8;536870912];right:[u8;536870912];}machine main()->u8{42}"),
         ("storage-payload-last-valid", b"data Region [copy]{case Value(bytes:[u8;1073741816]);}machine main()->u8{42}"),
         ("storage-arena-last-valid", b"data Reserve [copy]{bytes:[u8;1073741808];}machine reserve(bytes:Reserve)->u8{42}machine main()->u8{42}"),
-        ("storage-byte-view-relocated", b"data B{bytes:[u8;3];}machine second(bytes:@[u8])->u8 requires bytes.length>=2 {bytes[1]}machine main()->u8{let mutable b:B;b.bytes[1]=42;second(@b.bytes[0..2])}"),
+        ("storage-byte-view-relocated", b"data B{bytes:[u8;3];}machine second(bytes:@[u8])->u8 requires bytes.length>=2 {bytes[1]}machine main()->u8{mutable b:B;b.bytes[1]=42;second(@b.bytes[0..2])}"),
     ]:
         yield name, packet(source)[0], 42
 
@@ -759,7 +759,7 @@ def storage_window_cases(encode):
             b"machine poison(tree:@mutable |syntax|::SyntaxTrees){tree.accepted=false;tree.root_count=7;}"
             b"machine inspect(a:@|syntax|::SyntaxTrees,b:@|syntax|::SyntaxTrees)->bool{"
             b"a.accepted && !b.accepted && a.root_count==42 && b.root_count==7}"
-            b"machine main()->u8{let mutable a:|syntax|::SyntaxTrees;let mutable b:|syntax|::SyntaxTrees;"
+            b"machine main()->u8{mutable a:|syntax|::SyntaxTrees;mutable b:|syntax|::SyntaxTrees;"
             b"mark(@mutable a);poison(@mutable b);transition inspect(@a,@b){true->42,_->7}}")
     yield "storage-product-two-complete-syntax-trees", syntax_request(encode, main, units), 42
 
@@ -777,7 +777,7 @@ def nominal_array_cases(encode):
     definitions = (PROTOTYPE / "input.omg").read_bytes()
     storage = declaration(definitions, b"data ConstructionInput {")
     caller = b"""use input.omg;machine main()->u8{
-    let mutable a:|input|::ConstructionInput;
+    mutable a:|input|::ConstructionInput;
     a.unit_count=305;
     a.bytes[8388607]=255;
     a.bytes[8388606]=41;
@@ -790,7 +790,7 @@ def nominal_array_cases(encode):
     definitions = (PROTOTYPE / "emit.omg").read_bytes()
     emitter = declaration(definitions, b"public data AlphaEmitter {")
     caller = b"""use {alpha}/emit.omg;machine main()->u8{
-    let mutable a:|emit|::AlphaEmitter;
+    mutable a:|emit|::AlphaEmitter;
     a.bytes[2097151]=42;
     a.labels[10239]=73;
     a.marks[65535]=99;
@@ -802,7 +802,7 @@ def nominal_array_cases(encode):
     storage = b"public data Packet{bytes:[u8;9];tail:u64;}"
     length = b"public machine length(bytes:@[u8])->u64{bytes.length}"
     for name, end in [("borrow-retained-byte-array", b"9"), ("borrow-past-retained-byte-array", b"10")]:
-        main = (b"use {wire}/packet.omg;use {wire}/length.omg;machine main()->u8{let mutable p:|packet|::Packet;p.bytes[8]=42;p.tail=77;"
+        main = (b"use {wire}/packet.omg;use {wire}/length.omg;machine main()->u8{mutable p:|packet|::Packet;p.bytes[8]=42;p.tail=77;"
                 b"let n:u64=|length|::length(@p.bytes[7.." + end + b"]);"
                 b"transition n==2&&p.tail==77{true->p.bytes[8],_->7}}")
         data, _, _, rows = packet([(0, main), (1, length), (1, storage)], ["main.omg", "length.omg", "packet.omg"], "wire")
@@ -812,7 +812,7 @@ def nominal_array_cases(encode):
     # Two directories expose the same spelling and layout. The field's owner
     # file chooses the element identity and declares the indexable extent.
     caller = b"""use types/shelf.omg;use left/part.omg;machine main()->u8{
-    let mutable s:|shelf|::Shelf;
+    mutable s:|shelf|::Shelf;
     let p:|part|::Part=|part|::Part{byte:42};
     s.parts[2]=p;
     let saved:|part|::Part=s.parts[2];
@@ -981,7 +981,7 @@ def private_arrival_sources():
     yield 'explicit-too-weak', b"machine choose(index:u64)->u8{transition index<2{true->read(index),_ ->0}"+body.replace(b'->u8{',b'->u8 requires index<=2 {')+b"}"+main, (2,0)
     cyclic=b"machine read(index:u64)->u8{let bytes:[u8;2]=[41,42];transition index<2{true->read(index),_ ->bytes[index]}}"
     yield 'terminal-cycle', b"machine choose(index:u64)->u8{transition index<2{true->read(index),_ ->0}"+cyclic+b"}"+main, (2,151)
-    field=(b"data B requires count<=2,{bytes:[u8;2];count:u64;} machine choose(box:@B,index:u64)->u8{transition index<box.count{true->read(box,index),_ ->0}machine read(box:@B,index:u64)->u8{box.bytes[index]}}machine main()->u8{let mutable box:B;box.count=2;box.bytes[1]=42;choose(@box,1)}")
+    field=(b"data B requires count<=2,{bytes:[u8;2];count:u64;} machine choose(box:@B,index:u64)->u8{transition index<box.count{true->read(box,index),_ ->0}machine read(box:@B,index:u64)->u8{box.bytes[index]}}machine main()->u8{mutable box:B;box.count=2;box.bytes[1]=42;choose(@box,1)}")
     yield 'field-upper-bound', field, 42
     yield 'field-upper-bound-too-wide', field.replace(b'count<=2',b'count<=3'), (2,121)
     yield 'field-upper-bound-inclusive', field.replace(b'index<box.count',b'index<=box.count'), (2,122)
@@ -1004,7 +1004,7 @@ def private_arrival_full_cases(encode):
     yield "private-arrival-full-product-compile", syntax_request(encode, b"machine main()->u8{42}", units), 42
     def caller(second_magnitude):
         return (f"use {SYNTAX_FILE} as syntax;\nuse {NUMERIC_FILE};\n".encode() +
-                b"machine main()->u8 crashes? Trap {let mutable store:|syntax|::SyntaxTrees;"
+                b"machine main()->u8 crashes? Trap {mutable store:|syntax|::SyntaxTrees;"
                 b"store.integer_literal_count=2;"
                 b"store.integer_literals[0]=|syntax|::IntegerLiteral{magnitude:4u64 as +Wrapping,"
                 b"exact:true,empty_digits:false,suffix:|numeric|::IntegerSuffix::None};"

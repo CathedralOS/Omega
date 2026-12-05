@@ -1,16 +1,17 @@
 data Outcome { seen: u32; other: u32; total: u32; }
 
-machine result(code: u32, mutable total: u32) -> Outcome {
-    let mutable other: u32 = 2;
+machine result(code: u32, total: u32) -> Outcome {
+    mutable updated_total: u32 = total;
+    mutable other: u32 = 2;
     let seen: u32 = match code {
-        0 -> { total = 8; other = total + 2; other },
-        _ -> { other = 5; total },
+        0 -> { updated_total = 8; other = updated_total + 2; other },
+        _ -> { other = 5; updated_total },
     };
-    Outcome { seen: seen, other: other, total: total }
+    Outcome { seen: seen, other: other, total: updated_total }
 }
 
 machine dispatch(code: u32) -> u32 {
-    let mutable port: u32 = 3;
+    mutable port: u32 = 3;
     transition code { 0 -> { port = 9; done(port) }, _ -> done(port) }
     machine done(chosen: u32) -> u32 { chosen }
 }

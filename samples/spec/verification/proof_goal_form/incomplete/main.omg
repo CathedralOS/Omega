@@ -1,0 +1,10 @@
+machine accept_pair(left: i64, right: i64)
+requires embed(left) * embed(left) + embed(right) * embed(right) >= 2 * embed(left) * embed(right)
+{}
+
+public machine forward_pair(left: i64, right: i64)
+{
+    accept_pair(left, right);
+}
+
+machine main() { forward_pair(3i64, 7i64); }

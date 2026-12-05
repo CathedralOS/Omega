@@ -4,6 +4,75 @@
 use crate::tests::*;
 
 #[test]
+fn saved_scalar_arrays_preserve_the_domains_of_every_element() {
+    use crate::tests::boundary_calls::{lower_boundary, typed};
+    use terminal_psi::{OperationKind, OperationResult, StructuralPathSegment};
+
+    let input = typed(
+        "domain u32::Span;
+         machine entry() -> u32 {
+             let distance: u32 in Span = 7u32 as +Span;
+             let samples: [u32 in Span; 2] = [distance, distance];
+             samples[0] as -Span
+         }",
+    );
+    let RouteVerdict::Accepted(accepted) = judge(lower_boundary(
+        input,
+        terminal_codec::TerminalPublication::Portable,
+    ))
+    .unwrap() else {
+        panic!("the checked array must carry its elements' Span domain");
+    };
+    let bytes = terminal_codec::encode_module(&accepted.elaboration.module).unwrap();
+    let received = terminal_codec::decode_module(&bytes).unwrap();
+    terminal_codec::sealing::prepare_received_execution(&received).unwrap();
+
+    let alter = |change: fn(&mut Vec<terminal_psi::StructuralPathQualification>)| {
+        let mut altered = received.clone();
+        let result = altered
+            .machines
+            .iter_mut()
+            .flat_map(|machine| &mut machine.blocks)
+            .flat_map(|block| &mut block.operations)
+            .find_map(|operation| match (&operation.kind, &mut operation.result) {
+                (
+                    OperationKind::EstablishScalarArray { .. },
+                    OperationResult::Structural(result),
+                ) => Some(result),
+                _ => None,
+            })
+            .expect("a real scalar-array constructor");
+        let [membership] = result.projected_qualifications.as_mut_slice() else {
+            panic!("one domain shared by the two elements");
+        };
+        assert_eq!(membership.path, [StructuralPathSegment::AllElements]);
+        change(&mut result.projected_qualifications);
+        altered
+    };
+
+    let indexed = alter(|memberships| {
+        memberships[0].path = vec![StructuralPathSegment::FixedIndex(0)];
+    });
+    let bytes = terminal_codec::encode_module(&indexed).unwrap();
+    let refusal = terminal_codec::decode_module(&bytes).unwrap_err();
+    assert!(
+        refusal
+            .to_string()
+            .contains("scalar array element does not preserve its declared membership"),
+        "{refusal}"
+    );
+
+    let erased = alter(Vec::clear);
+    let refusal = terminal_codec::sealing::prepare_received_execution(&erased).unwrap_err();
+    assert!(
+        refusal
+            .to_string()
+            .contains("scalar array does not preserve its elements' exact domains"),
+        "{refusal}"
+    );
+}
+
+#[test]
 fn projecting_a_called_record_retains_every_fields_formation() {
     let source = |kept, count| {
         format!(
@@ -769,7 +838,7 @@ fn a_mutable_reference_that_keeps_its_domain_checks_each_store() {
             $view = {value}u32 as +Small;
         }}
         machine entry() {{
-            let mutable cell: Cell = Cell {{ value: 0u32 as +Small }};
+            mutable cell: Cell = Cell {{ value: 0u32 as +Small }};
             write(@mutable cell);
         }}"
         )
@@ -814,7 +883,7 @@ fn mutable_scalar_domain_removal_keeps_its_reference_type() {
 machine clear(value: @mutable i64) {{ $value = 0; }}
 machine borrow_remove(value: @mutable i64 in Classified) {{ clear(value as -Classified); }}
 machine entry() {{
-    let mutable handle: i64 in Classified = issue(7);
+    mutable handle: i64 in Classified = issue(7);
     borrow_remove(@mutable handle);
 }}
 "#

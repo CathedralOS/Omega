@@ -2,4 +2,4 @@ data Box {n:u32;}
         machine small(n:u32)->u8 requires n<=32 {42}
         machine test(cell:@mutable Box)->u8 {let ok:bool=cell.n<=32;cell.n=100;
             match ok {true->small(cell.n),_->7}}
-        machine main()->u8 {let mutable cell:Box; test(@mutable cell)}
+        machine main()->u8 {mutable cell:Box; test(@mutable cell)}

@@ -1289,7 +1289,7 @@ public machine plan_regalloc(
         }
     }
     machine do_fold_pass(ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
-        let mutable fold_uses: [u16; 1024];
+        mutable fold_uses: [u16; 1024];
         count_fold_uses(ir, arch, 1, plan, @mutable fold_uses);
         finalize_folded(ir, 1, @fold_uses, plan);
     }
@@ -1383,8 +1383,8 @@ public machine plan_regalloc(
 
     // --- Pass 6: Scalar `Place` Promotion ---
     machine promote_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
-        let mutable used_gpr: u32 = 0;
-        let mutable used_fp: u32 = 0;
+        mutable used_gpr: u32 = 0;
+        mutable used_fp: u32 = 0;
         // First pass: coalesce scalar GPR params directly into their incoming ABI arg regs when safe!
         coalesce_params(prog, ir, arch, 0, @mutable used_gpr, plan);
         // Second pass: promote remaining scalar GPR and FP Places
@@ -1553,10 +1553,10 @@ public machine plan_regalloc(
 
     // --- Pass 7: Linear-Scan Register Allocation for `Val`s ---
     machine linear_scan_vals(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
-        let mutable active_gpr: [u16; 24];
-        let mutable active_gpr_cnt: u64 = 0;
-        let mutable active_fp: [u16; 24];
-        let mutable active_fp_cnt: u64 = 0;
+        mutable active_gpr: [u16; 24];
+        mutable active_gpr_cnt: u64 = 0;
+        mutable active_fp: [u16; 24];
+        mutable active_fp_cnt: u64 = 0;
         let place_gpr_mask: u32 = build_place_mask(ir, plan, false, 1, 0);
         let place_fp_mask: u32 = build_place_mask(ir, plan, true, 1, 0);
         walk_v(prog, ir, arch, 1, place_gpr_mask, place_fp_mask, @mutable active_gpr, @mutable active_gpr_cnt, @mutable active_fp, @mutable active_fp_cnt, plan);

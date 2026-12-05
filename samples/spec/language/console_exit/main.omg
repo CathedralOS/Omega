@@ -13,6 +13,6 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

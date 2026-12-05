@@ -442,7 +442,7 @@ public data PluginInfo [copy] {
 }
 
 machine make_info() -> |c_layout|::CLayout<PluginInfo> reaches none {
-    let mutable info: |c_layout|::CLayout<PluginInfo>;
+    mutable info: |c_layout|::CLayout<PluginInfo>;
     info.version_major = 1u32;
     info.version_minor = 2u32;
     info.magic = 0x1122_3344_5566_7788u64;
@@ -475,7 +475,7 @@ public InitSlot satisfies |layout|::PrivateCallbackSlot<ClapEntry, ClapEntryLayo
 
 public ClapEntryLayout satisfies |layout|::FixedLayout<ClapEntry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 4 } };
         let plan: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 16, size_is_dynamic: false, align: 8 };
@@ -484,7 +484,7 @@ public ClapEntryLayout satisfies |layout|::FixedLayout<ClapEntry> {
 }
 
 machine make_clap_entry() -> |layout|::LayoutStorage<ClapEntry, ClapEntryLayout> reaches none {
-    let mutable entry: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout>;
+    mutable entry: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout>;
     entry.major = 1u32;
     entry.minor = 2u32;
     entry
@@ -801,7 +801,7 @@ public InitSlot satisfies |layout|::PrivateCallbackSlot<ClapEntry, ClapEntryLayo
 
 public ClapEntryLayout satisfies |layout|::FixedLayout<ClapEntry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 4 } };
         let plan: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 16, size_is_dynamic: false, align: 8 };
@@ -810,7 +810,7 @@ public ClapEntryLayout satisfies |layout|::FixedLayout<ClapEntry> {
 }
 
 machine make_clap_entry() -> |layout|::LayoutStorage<ClapEntry, ClapEntryLayout> reaches none {
-    let mutable entry: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout>;
+    mutable entry: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout>;
     entry.major = 1u32;
     entry.minor = 2u32;
     entry
@@ -873,7 +873,7 @@ public machine sum_pair(a: u32, b: u32) -> u32
     reaches none
     requires a <= 1000u32 && b <= 1000u32
 {
-    let mutable pair: Pair;
+    mutable pair: Pair;
     pair.left = a;
     pair.right = b;
     pair.left + pair.right
@@ -969,7 +969,7 @@ public CombineSlot satisfies |layout|::PrivateCallbackSlot<ClapEntry, ClapEntryL
 
 public ClapEntryLayout satisfies |layout|::FixedLayout<ClapEntry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,
             representation: |layout|::FieldPlan::At { offset: 0 },
@@ -1022,14 +1022,14 @@ machine plugin_combine(left: i32, right: i32) -> i32
 }
 
 machine make_sub_header() -> |c_layout|::CLayout<SubHeader> reaches none {
-    let mutable header: |c_layout|::CLayout<SubHeader>;
+    mutable header: |c_layout|::CLayout<SubHeader>;
     header.tag_a = 0x1234u16;
     header.tag_b = 0x5678u16;
     header
 }
 
 machine make_clap_entry() -> |layout|::LayoutStorage<ClapEntry, ClapEntryLayout> reaches none {
-    let mutable entry: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout>;
+    mutable entry: |layout|::LayoutStorage<ClapEntry, ClapEntryLayout>;
     entry.kind = 0x5au8;
     entry.flags = 0xa5u8;
     entry.abi_minor = 0x0000_0402u32;
@@ -1279,7 +1279,7 @@ public data Constants [copy] {
 }
 
 machine make_constants() -> |c_layout|::CLayout<Constants> reaches none {
-    let mutable value: |c_layout|::CLayout<Constants>;
+    mutable value: |c_layout|::CLayout<Constants>;
     value.version = 3u32;
     value.checksum = 0xfeed_faceu32;
     value.magic = 0x0102_0304_0506_0708u64;
@@ -1443,7 +1443,7 @@ public data Entry [copy] { major: u32; }
 public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
 public EntryLayout satisfies |layout|::FixedLayout<Entry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         let base: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 };
         |layout|::layout_plan_place_private_field::<InitSlot>(base, |layout|::FieldPlan::At { offset: 8 })
@@ -1452,7 +1452,7 @@ public EntryLayout satisfies |layout|::FixedLayout<Entry> {
 
 machine matching_shape_only(x: i32) -> i32 reaches none { x }
 machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none {
-    let mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
+    mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
     e.major = 1u32;
     e
 }
@@ -1492,7 +1492,7 @@ public data Entry [copy] { major: u32; }
 public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
 public EntryLayout satisfies |layout|::FixedLayout<Entry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         let base: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 };
         |layout|::layout_plan_place_private_field::<InitSlot>(base, |layout|::FieldPlan::At { offset: 8 })
@@ -1501,7 +1501,7 @@ public EntryLayout satisfies |layout|::FixedLayout<Entry> {
 
 machine wrong_callback(x: i32) -> i32 satisfies OtherBoundary::other reaches none { x }
 machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none {
-    let mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
+    mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
     e.major = 1u32;
     e
 }
@@ -1538,7 +1538,7 @@ public data Entry [copy] { major: u32; }
 public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
 public EntryLayout satisfies |layout|::FixedLayout<Entry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         let base: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 };
         |layout|::layout_plan_place_private_field::<InitSlot>(base, |layout|::FieldPlan::At { offset: 8 })
@@ -1552,7 +1552,7 @@ machine trapping_init(x: i32) -> i32 satisfies PluginInit::init reaches none cra
     }
 }
 machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none {
-    let mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
+    mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
     e.major = 1u32;
     e
 }
@@ -1598,14 +1598,14 @@ public data Entry [copy] { major: u32; }
 public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
 public EntryLayout satisfies |layout|::FixedLayout<Entry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         let base: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 };
         |layout|::layout_plan_place_private_field::<InitSlot>(base, |layout|::FieldPlan::At { offset: 8 })
     }
 }
 machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none {
-    let mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
+    mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
     e.major = 1u32;
     e
 }
@@ -1668,7 +1668,7 @@ public data Entry [copy] { major: u32; }
 public InitSlot satisfies |layout|::PrivateCallbackSlot<Entry, EntryLayout, |reflect|::callable(PluginInit::init)> {}
 public EntryLayout satisfies |layout|::FixedLayout<Entry> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         let base: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 };
         |layout|::layout_plan_place_private_field::<InitSlot>(base, |layout|::FieldPlan::At { offset: 8 })
@@ -1677,7 +1677,7 @@ public EntryLayout satisfies |layout|::FixedLayout<Entry> {
 machine init_a(x: i32) -> i32 satisfies PluginInit::init reaches none { x }
 machine init_b(x: i32) -> i32 satisfies PluginInit::init reaches none { x }
 machine make_entry() -> |layout|::LayoutStorage<Entry, EntryLayout> reaches none {
-    let mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
+    mutable e: |layout|::LayoutStorage<Entry, EntryLayout>;
     e.major = 1u32;
     e
 }
@@ -1708,7 +1708,7 @@ use {omega}/language/core/c_layout.omg;
 
 public data Info [copy] { version: u32; }
 machine make_info() -> |c_layout|::CLayout<Info> reaches none {
-    let mutable info: |c_layout|::CLayout<Info>;
+    mutable info: |c_layout|::CLayout<Info>;
     info.version = 1u32;
     info
 }
