@@ -15,7 +15,7 @@ use crate::descriptor_results::{
 use crate::descriptors::row_source::DescriptorRowSource;
 use crate::module_analyses::DescriptorRows;
 use arena::IdTable;
-use semantic_vocabulary::{BlockId, MachineId, OperationId, PlaceId};
+use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, PlaceId};
 use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{OperationKind, StructuralAccess, StructuralArgument, TerminalModule};
 
@@ -27,9 +27,19 @@ pub struct Candidate {
 
 pub type Candidates = BTreeMap<DescriptorPosition, Vec<Candidate>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorSite {
+    Operation(OperationId),
+    Edge(EdgeId),
+    Block(BlockId),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
     pub machine: MachineId,
     pub operation: Option<OperationId>,
+    pub site: Option<ErrorSite>,
+    pub block: Option<BlockId>,
     pub detail: String,
 }
 
@@ -42,6 +52,37 @@ impl Error {
         Self {
             machine,
             operation,
+            site: operation.map(ErrorSite::Operation),
+            block: None,
+            detail: detail.into(),
+        }
+    }
+
+    fn at_block(machine: MachineId, block: BlockId, detail: impl Into<String>) -> Self {
+        Self {
+            machine,
+            operation: None,
+            site: Some(ErrorSite::Block(block)),
+            block: Some(block),
+            detail: detail.into(),
+        }
+    }
+
+    fn at_position(
+        machine: &terminal_psi::TerminalMachine,
+        at: DescriptorPosition,
+        detail: impl Into<String>,
+    ) -> Self {
+        let site = position_site(machine, at);
+        let operation = match site {
+            Some(ErrorSite::Operation(operation)) => Some(operation),
+            _ => None,
+        };
+        Self {
+            machine: machine.id,
+            operation,
+            site,
+            block: Some(at.0),
             detail: detail.into(),
         }
     }
@@ -50,12 +91,62 @@ impl Error {
         module: &TerminalModule,
         error: crate::descriptor_results::DescriptorGraphError,
     ) -> Self {
+        let operation = error.operation(module);
+        let (site, block) = match error {
+            crate::descriptor_results::DescriptorGraphError::IncompleteMachine {
+                position,
+                successor,
+                ..
+            } => {
+                let block = position.map(|(block, _)| block);
+                let site = if let Some(operation) = operation {
+                    Some(ErrorSite::Operation(operation))
+                } else if let Some((edge, _)) = successor {
+                    Some(ErrorSite::Edge(edge))
+                } else {
+                    block.map(ErrorSite::Block)
+                };
+                (site, block)
+            }
+            crate::descriptor_results::DescriptorGraphError::MissingOrAmbiguousMachine(_) => {
+                (operation.map(ErrorSite::Operation), None)
+            }
+        };
         Self {
             machine: error.machine(),
-            operation: error.operation(module),
+            operation,
+            site,
+            block,
             detail: error.in_module(module),
         }
     }
+}
+
+/// Resolves a descriptor position to its operation, single-edge terminator, or
+/// enclosing block coordinate in `machine`.
+fn position_site(
+    machine: &terminal_psi::TerminalMachine,
+    at: DescriptorPosition,
+) -> Option<ErrorSite> {
+    let block = machine.blocks.iter().find(|block| block.id == at.0)?;
+    if let Some(operation) = usize::try_from(at.1)
+        .ok()
+        .and_then(|index| block.operations.get(index))
+    {
+        return Some(ErrorSite::Operation(operation.id));
+    }
+    Some(match &block.terminator {
+        terminal_psi::Terminator::EliminateEmpty { edge, .. }
+        | terminal_psi::Terminator::InvokeNoNormal { edge, .. }
+        | terminal_psi::Terminator::ExternalCompletion { edge, .. }
+        | terminal_psi::Terminator::Jump { edge, .. }
+        | terminal_psi::Terminator::Return { edge, .. }
+        | terminal_psi::Terminator::ReturnUnit { edge, .. }
+        | terminal_psi::Terminator::ReturnStructural { edge, .. }
+        | terminal_psi::Terminator::Crash { edge, .. } => ErrorSite::Edge(*edge),
+        terminal_psi::Terminator::Conditional { .. }
+        | terminal_psi::Terminator::StructuralCase { .. } => ErrorSite::Block(block.id),
+    })
 }
 
 pub fn candidates(module: &TerminalModule) -> Result<IdTable<MachineId, Candidates>, Error> {
@@ -133,10 +224,12 @@ fn candidates_with(
     let compute_machine = |machine: &terminal_psi::TerminalMachine,
                            analysis: &mut DescriptorAnalysis<'_>|
      -> Result<Candidates, Error> {
-        let prepared = graph.machine(machine.id).ok_or_else(|| Error {
-            machine: machine.id,
-            operation: None,
-            detail: "reference disposition lost its prepared descriptor graph".into(),
+        let prepared = graph.machine(machine.id).ok_or_else(|| {
+            Error::local(
+                machine.id,
+                None,
+                "reference disposition lost its prepared descriptor graph",
+            )
         })?;
         let flow = analysis
             .flow_arc(machine.id)
@@ -394,16 +487,17 @@ fn candidates_with(
                             analysis.release_storage_snapshots();
                             res
                         }
-                        None => Err(Error {
-                            machine: machine.id,
-                            operation: None,
-                            detail: "reference disposition lost its prepared descriptor graph"
-                                .into(),
-                        }),
+                        None => Err(Error::local(
+                            machine.id,
+                            None,
+                            "reference disposition lost its prepared descriptor graph",
+                        )),
                     },
                     Some(Err(err)) => Err(Error {
                         machine: err.machine,
                         operation: err.operation,
+                        site: err.site,
+                        block: err.block,
                         detail: err.detail.clone(),
                     }),
                     None => Ok(Candidates::new()),
@@ -438,11 +532,11 @@ fn candidates_with(
     for (machine, candidates) in module.machines.iter().zip(per_machine) {
         let owner = result.push(candidates?);
         if owner != machine.id {
-            return Err(Error {
-                machine: machine.id,
-                operation: None,
-                detail: "reference disposition machines are not dense".into(),
-            });
+            return Err(Error::local(
+                machine.id,
+                None,
+                "reference disposition machines are not dense",
+            ));
         }
     }
     Ok(result)
@@ -1108,9 +1202,9 @@ fn machine_candidates(
                 let inventory = DescriptorSlotKind::BorrowedStorage
                     .owned_inventory_indexed(type_index, parameter.place, parameter.structural_type)
                     .ok_or_else(|| {
-                        Error::local(
+                        Error::at_block(
                             machine.id,
-                            None,
+                            block.id,
                             "incoming reference disposition has no finite owned slot inventory",
                         )
                     })?;
@@ -1372,7 +1466,7 @@ fn machine_candidates(
                     .get(&location.root)
                     .copied()
                     .ok_or_else(|| {
-                        Error::local(machine.id, None, "reference disposition lost its root type")
+                        Error::at_position(machine, at, "reference disposition lost its root type")
                     })?;
                 let (path, _) = crate::descriptor_lifetimes::resolved_path(
                     &module.types.structural_types,
@@ -1391,11 +1485,7 @@ fn machine_candidates(
                     },
                 )
                 .ok_or_else(|| {
-                    Error::local(
-                        machine.id,
-                        None,
-                        "reference disposition has no exact owned path",
-                    )
+                    Error::at_position(machine, at, "reference disposition has no exact owned path")
                 })?;
                 let resolved = if !crate::projection_stays_in_inline_storage(
                     module.types.structural_types.iter(),
@@ -1409,9 +1499,9 @@ fn machine_candidates(
                         root_type,
                         &path,
                     ) else {
-                        return Err(Error::local(
-                            machine.id,
-                            None,
+                        return Err(Error::at_position(
+                            machine,
+                            at,
                             "reference disposition lost its leaf type",
                         ));
                     };
@@ -1508,9 +1598,9 @@ fn machine_candidates(
             }
         }
         if !selected.is_empty() {
-            return Err(Error::local(
-                machine.id,
-                None,
+            return Err(Error::at_position(
+                machine,
+                at,
                 "reference disposition has cyclic descriptor-storage ancestry",
             ));
         }
@@ -1696,5 +1786,359 @@ fn record_parent_homes(
         if child.authorized.get(&at).is_none_or(BTreeSet::is_empty) {
             record(at, children);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, ScalarType, StructuralPlaceKind, StructuralTypeId, ValueId,
+    };
+    use terminal_psi::{
+        Block, BoundaryParameterKind, ByteSequenceCarrier, MachineContract, Operation,
+        OperationResult, StructuralMultiplicity, StructuralOperationResult,
+        StructuralParameterDeclaration, StructuralPlaceDeclaration, StructuralTypeDeclaration,
+        StructuralTypeShape, SuccessorEdge, TerminalIdentityIndex, TerminalMachine,
+        TerminalMachineResult, Terminator, ValueDeclaration,
+    };
+
+    fn id<T: arena::NumericId>(raw: u64) -> T {
+        T::new(raw).unwrap()
+    }
+
+    fn cyclic_ancestry_module(cyclic: bool, exit_has_op: bool) -> TerminalModule {
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let view_ty: StructuralTypeId = id(1);
+        let scalar_val = |value: ValueId, scalar_type: ScalarType| ValueDeclaration {
+            id: value,
+            scalar_type,
+            qualifications: Default::default(),
+        };
+        let owned_param = |place: PlaceId, position: u32| StructuralParameterDeclaration {
+            place,
+            position,
+            structural_type: view_ty,
+            multiplicity: StructuralMultiplicity::Affine,
+            access: StructuralAccess::Owned,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        };
+        let owned_arg = |place: PlaceId| StructuralArgument {
+            place,
+            path: Vec::new(),
+            access: StructuralAccess::Owned,
+        };
+        let shared_arg = |place: PlaceId| StructuralArgument {
+            place,
+            path: Vec::new(),
+            access: StructuralAccess::SharedBorrow,
+        };
+        let view_result = |place: PlaceId| {
+            OperationResult::Structural(StructuralOperationResult {
+                place,
+                structural_type: view_ty,
+                multiplicity: StructuralMultiplicity::Affine,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            })
+        };
+        let flag: ValueId = id(1);
+        let zero: ValueId = id(2);
+        let len_a: ValueId = id(3);
+        let len_b: ValueId = id(4);
+        let exit_val: ValueId = id(5);
+
+        let p_in_a: PlaceId = id(1);
+        let p_in_b: PlaceId = id(2);
+        let p_exit_a: PlaceId = id(3);
+        let p_exit_b: PlaceId = id(4);
+        let p_sub_b: PlaceId = id(5);
+        let p_sub_a: PlaceId = id(6);
+
+        let b_entry: BlockId = id(1);
+        let b_ab: BlockId = id(2);
+        let b_ba: BlockId = id(3);
+        let b_exit: BlockId = id(4);
+
+        let op_zero: OperationId = id(1);
+        let op_len_a: OperationId = id(2);
+        let op_sub_b: OperationId = id(3);
+        let op_len_b: OperationId = id(4);
+        let op_sub_a: OperationId = id(5);
+        let op_exit: OperationId = id(6);
+
+        let e_ab: EdgeId = id(1);
+        let e_ba: EdgeId = id(2);
+        let e_join_ab: EdgeId = id(3);
+        let e_join_ba: EdgeId = id(4);
+        let e_return: EdgeId = id(5);
+
+        let mut contract = MachineContract {
+            result: TerminalMachineResult::Unit,
+            ..MachineContract::empty(id(1))
+        };
+        contract.parameters = vec![scalar_val(flag, ScalarType::Boolean)];
+        contract.structural_parameters = vec![owned_param(p_in_a, 0), owned_param(p_in_b, 1)];
+        contract.parameter_order = vec![
+            BoundaryParameterKind::Scalar,
+            BoundaryParameterKind::Structural,
+            BoundaryParameterKind::Structural,
+        ];
+
+        let plain_block = |id: BlockId, operations: Vec<Operation>, terminator: Terminator| {
+            let mut block = Block::plain(id, Vec::new(), terminator);
+            block.operations = operations;
+            block
+        };
+
+        let entry = plain_block(
+            b_entry,
+            vec![Operation::unsuspended(
+                op_zero,
+                OperationResult::Scalar(scalar_val(zero, u64_ty)),
+                OperationKind::IntegerConstant {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(0),
+                },
+            )],
+            Terminator::Conditional {
+                condition: flag,
+                when_true: SuccessorEdge {
+                    edge: e_ab,
+                    target: b_ab,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+                when_false: SuccessorEdge {
+                    edge: e_ba,
+                    target: b_ba,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+            },
+        );
+
+        let arm_ab = plain_block(
+            b_ab,
+            vec![
+                Operation::unsuspended(
+                    op_len_a,
+                    OperationResult::Scalar(scalar_val(len_a, u64_ty)),
+                    OperationKind::ByteSequenceLength {
+                        source: shared_arg(p_in_a),
+                    },
+                ),
+                Operation::unsuspended(
+                    op_sub_b,
+                    view_result(p_sub_b),
+                    OperationKind::ByteSequenceSubslice {
+                        source: shared_arg(p_in_a),
+                        start: zero,
+                        end: len_a,
+                        length: len_a,
+                        obligation: id(1),
+                    },
+                ),
+            ],
+            Terminator::Jump {
+                edge: e_join_ab,
+                target: b_exit,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: vec![owned_arg(p_in_a), owned_arg(p_sub_b)],
+                cleanup_actions: Vec::new(),
+            },
+        );
+
+        let arm_ba = if cyclic {
+            plain_block(
+                b_ba,
+                vec![
+                    Operation::unsuspended(
+                        op_len_b,
+                        OperationResult::Scalar(scalar_val(len_b, u64_ty)),
+                        OperationKind::ByteSequenceLength {
+                            source: shared_arg(p_in_b),
+                        },
+                    ),
+                    Operation::unsuspended(
+                        op_sub_a,
+                        view_result(p_sub_a),
+                        OperationKind::ByteSequenceSubslice {
+                            source: shared_arg(p_in_b),
+                            start: zero,
+                            end: len_b,
+                            length: len_b,
+                            obligation: id(2),
+                        },
+                    ),
+                ],
+                Terminator::Jump {
+                    edge: e_join_ba,
+                    target: b_exit,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: vec![owned_arg(p_sub_a), owned_arg(p_in_b)],
+                    cleanup_actions: Vec::new(),
+                },
+            )
+        } else {
+            plain_block(
+                b_ba,
+                Vec::new(),
+                Terminator::Jump {
+                    edge: e_join_ba,
+                    target: b_exit,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: vec![owned_arg(p_in_a), owned_arg(p_in_b)],
+                    cleanup_actions: Vec::new(),
+                },
+            )
+        };
+
+        let exit_ops = if exit_has_op {
+            vec![Operation::unsuspended(
+                op_exit,
+                OperationResult::Scalar(scalar_val(exit_val, u64_ty)),
+                OperationKind::IntegerConstant {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(42),
+                },
+            )]
+        } else {
+            Vec::new()
+        };
+        let mut exit = plain_block(
+            b_exit,
+            exit_ops,
+            Terminator::ReturnUnit {
+                edge: e_return,
+                cleanup_actions: Vec::new(),
+            },
+        );
+        exit.structural_parameters = vec![owned_param(p_exit_a, 0), owned_param(p_exit_b, 1)];
+
+        let mut structural_places = vec![
+            StructuralPlaceDeclaration {
+                id: p_in_a,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            },
+            StructuralPlaceDeclaration {
+                id: p_in_b,
+                kind: StructuralPlaceKind::Parameter { position: 1 },
+            },
+            StructuralPlaceDeclaration {
+                id: p_exit_a,
+                kind: StructuralPlaceKind::BlockParameter {
+                    block: b_exit,
+                    position: 0,
+                },
+            },
+            StructuralPlaceDeclaration {
+                id: p_exit_b,
+                kind: StructuralPlaceKind::BlockParameter {
+                    block: b_exit,
+                    position: 1,
+                },
+            },
+            StructuralPlaceDeclaration {
+                id: p_sub_b,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: op_sub_b,
+                    structural_type: view_ty,
+                },
+            },
+        ];
+        if cyclic {
+            structural_places.push(StructuralPlaceDeclaration {
+                id: p_sub_a,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: op_sub_a,
+                    structural_type: view_ty,
+                },
+            });
+        }
+
+        let machine = TerminalMachine {
+            assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            id: id(1),
+            attachment: None,
+            ranked_scc: None,
+            contract,
+            entry: b_entry,
+            structural_places,
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            blocks: vec![entry, arm_ab, arm_ba, exit],
+        };
+
+        let mut module = TerminalModule::for_entry(id(1));
+        module.types.structural_types = vec![StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: view_ty,
+            identity: TerminalIdentityIndex(1),
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Affine,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::SharedBorrow),
+            }),
+            scalar_restriction: None,
+        }];
+        module.machines.push(machine);
+        module
+    }
+
+    #[test]
+    fn cyclic_descriptor_ancestry_reports_operation_or_edge_coordinate() {
+        // With an operation at the dead point, the error names that operation.
+        let with_op = cyclic_ancestry_module(true, true);
+        let error = candidates(&with_op).expect_err("cyclic ancestry must be refused");
+        assert_eq!(
+            error.detail,
+            "reference disposition has cyclic descriptor-storage ancestry"
+        );
+        assert_eq!(error.machine, id(1));
+        assert_eq!(error.operation, Some(id(6)));
+        assert_eq!(error.site, Some(ErrorSite::Operation(id(6))));
+        assert_eq!(error.block, Some(id(4)));
+
+        // At an empty terminator block, the error names the terminator edge.
+        let at_edge = cyclic_ancestry_module(true, false);
+        let error =
+            candidates(&at_edge).expect_err("cyclic ancestry at terminator must be refused");
+        assert_eq!(
+            error.detail,
+            "reference disposition has cyclic descriptor-storage ancestry"
+        );
+        assert_eq!(error.machine, id(1));
+        assert_eq!(error.operation, None);
+        assert_eq!(error.site, Some(ErrorSite::Edge(id(5))));
+        assert_eq!(error.block, Some(id(4)));
+
+        // Acyclic control twin with one-way ancestry succeeds cleanly.
+        let acyclic = cyclic_ancestry_module(false, true);
+        assert!(candidates(&acyclic).is_ok());
     }
 }

@@ -31,22 +31,42 @@ fn candidates_refusal(
     error: terminal_semantics::reference_ends::Error,
     sources: &IdTable<MachineId, MachineSources>,
 ) -> Refusal {
-    Refusal {
-        source_span: error.operation.and_then(|operation| {
-            sources
-                .get(error.machine)?
+    use terminal_semantics::reference_ends::ErrorSite;
+    let concerns = match error.site {
+        Some(ErrorSite::Operation(operation)) => Construct::Operation(operation),
+        Some(ErrorSite::Edge(edge)) => Construct::Edge(edge),
+        Some(ErrorSite::Block(block)) => Construct::Block(block),
+        None => error
+            .operation
+            .map(Construct::Operation)
+            .unwrap_or(Construct::Machine),
+    };
+    let source_span = sources.get(error.machine).and_then(|sources| {
+        let exact = match concerns {
+            Construct::Operation(operation) => sources
                 .operations
-                .get(operation)?
-                .authored_span()
-        }),
-        reason: RefusalReason::Unsupported,
-        site: terminal_check_tables::RefusalSite::Machine(
-            error.machine,
+                .get(operation)
+                .and_then(|origin| origin.authored_span()),
+            Construct::Edge(edge) => sources
+                .edges
+                .get(edge)
+                .and_then(|origin| origin.authored_span()),
+            Construct::Block(block) => sources
+                .blocks
+                .get(block)
+                .and_then(|origin| origin.authored_span()),
+            _ => None,
+        };
+        exact.or_else(|| {
             error
-                .operation
-                .map(Construct::Operation)
-                .unwrap_or(Construct::Machine),
-        ),
+                .block
+                .and_then(|block| sources.blocks.get(block)?.authored_span())
+        })
+    });
+    Refusal {
+        source_span,
+        reason: RefusalReason::Unsupported,
+        site: terminal_check_tables::RefusalSite::Machine(error.machine, concerns),
         detail: error.detail,
         obligation: None,
     }
@@ -391,6 +411,81 @@ mod tests {
                 Some(&sources),
             );
             assert_eq!(refusal.source_span, expected);
+        }
+    }
+
+    #[test]
+    fn candidates_refusals_use_the_exact_authored_operation_edge_or_block() {
+        use terminal_semantics::reference_ends::{Error as CandidateError, ErrorSite};
+
+        let machine = MachineId::new(1).unwrap();
+        let source = source_text::SourceId(3);
+        let op_span = source_text::SourceSpan::new(source, source_text::Span::new(10, 14));
+        let edge_span = source_text::SourceSpan::new(source, source_text::Span::new(20, 26));
+        let block_span = source_text::SourceSpan::new(source, source_text::Span::new(30, 38));
+
+        let mut machine_sources = MachineSources::default();
+        let op = machine_sources
+            .operations
+            .push(SourceOrigin::Authored(op_span).into());
+        let synthetic_op = machine_sources
+            .operations
+            .push(SourceOrigin::Unpositioned(Unpositioned::ReferenceLastUse).into());
+        let edge = machine_sources
+            .edges
+            .push(SourceOrigin::Authored(edge_span).into());
+        let block = machine_sources
+            .blocks
+            .push(SourceOrigin::Authored(block_span).into());
+        let mut all_sources = IdTable::default();
+        all_sources.push(machine_sources);
+
+        for (site, fallback_block, expected_construct, expected_span) in [
+            (
+                Some(ErrorSite::Operation(op)),
+                Some(block),
+                Construct::Operation(op),
+                Some(op_span),
+            ),
+            (
+                Some(ErrorSite::Edge(edge)),
+                Some(block),
+                Construct::Edge(edge),
+                Some(edge_span),
+            ),
+            (
+                Some(ErrorSite::Block(block)),
+                Some(block),
+                Construct::Block(block),
+                Some(block_span),
+            ),
+            (
+                Some(ErrorSite::Operation(synthetic_op)),
+                Some(block),
+                Construct::Operation(synthetic_op),
+                Some(block_span),
+            ),
+            (None, None, Construct::Machine, None),
+        ] {
+            let operation = match site {
+                Some(ErrorSite::Operation(op)) => Some(op),
+                _ => None,
+            };
+            let refusal = candidates_refusal(
+                CandidateError {
+                    machine,
+                    operation,
+                    site,
+                    block: fallback_block,
+                    detail: "reference disposition has cyclic descriptor-storage ancestry".into(),
+                },
+                &all_sources,
+            );
+            assert_eq!(
+                refusal.site,
+                terminal_check_tables::RefusalSite::Machine(machine, expected_construct)
+            );
+            assert_eq!(refusal.source_span, expected_span);
         }
     }
 }

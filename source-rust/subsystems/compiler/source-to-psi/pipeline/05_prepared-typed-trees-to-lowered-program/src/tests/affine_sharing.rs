@@ -141,13 +141,11 @@ fn alone(
 fn walks_sharing_one_round_answer_as_they_do_alone() {
     let module = chain().module;
     let candidates = terminal_semantics::reference_ends::candidates(&module)
-        .ok()
         .expect("the chain has reference-end candidates");
     for order in [ids(&module), ids(&module).into_iter().rev().collect()] {
         let round = ModuleWalks::new(&module, &[]);
         let sharing = round
             .reference_end_candidates()
-            .ok()
             .expect("sharing finds the same candidates");
         assert_eq!(sharing, candidates);
         // Finding the candidates replayed the callees once for the walks.

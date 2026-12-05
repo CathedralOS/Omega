@@ -362,7 +362,15 @@ fn closures_of_one_source_share_the_bundle_it_builds() {
 }
 
 /// Candidates print but do not copy, so answers compare as text.
-type CandidateAnswer = Result<Vec<(MachineId, String)>, (MachineId, Option<OperationId>, String)>;
+type CandidateAnswer = Result<
+    Vec<(MachineId, String)>,
+    (
+        MachineId,
+        Option<OperationId>,
+        Option<crate::reference_ends::ErrorSite>,
+        String,
+    ),
+>;
 
 fn candidate_answer(
     answer: Result<
@@ -377,7 +385,7 @@ fn candidate_answer(
                 .map(|(machine, candidates)| (machine, format!("{candidates:?}")))
                 .collect()
         })
-        .map_err(|error| (error.machine, error.operation, error.detail))
+        .map_err(|error| (error.machine, error.operation, error.site, error.detail))
 }
 
 #[test]

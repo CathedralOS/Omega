@@ -45,17 +45,22 @@ pub(super) fn check_affine(
     let mut unsupported = Unsupported::default();
     let reference_ends =
         terminal_semantics::reference_ends::candidates_in(analyses).map_err(|error| {
-            fall_back_or_defect(
-                Roster::of(elaboration).locate(refusal(
-                    RefusalReason::Unsupported,
-                    error.machine,
-                    error
-                        .operation
-                        .map(Construct::Operation)
-                        .unwrap_or(Construct::Machine),
-                    &error.detail,
-                )),
-            )
+            use terminal_semantics::reference_ends::ErrorSite;
+            let concerns = match error.site {
+                Some(ErrorSite::Operation(operation)) => Construct::Operation(operation),
+                Some(ErrorSite::Edge(edge)) => Construct::Edge(edge),
+                Some(ErrorSite::Block(block)) => Construct::Block(block),
+                None => error
+                    .operation
+                    .map(Construct::Operation)
+                    .unwrap_or(Construct::Machine),
+            };
+            fall_back_or_defect(Roster::of(elaboration).locate(refusal(
+                RefusalReason::Unsupported,
+                error.machine,
+                concerns,
+                &error.detail,
+            )))
         })?;
     // Plans are computed on the workers, then read in machine order: the
     // first deciding refusal and the noted machines are those one pass meets.
