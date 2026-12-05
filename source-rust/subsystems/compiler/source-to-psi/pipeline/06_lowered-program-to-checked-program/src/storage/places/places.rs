@@ -705,6 +705,7 @@ impl<'a> Storage<'a> {
                         storage.provider_referent(references, &row.destination, at, concerns)?,
                         Some((_, access))
                             if access == StructuralAccess::MutableBorrow
+                                || (!atomic_write && access == StructuralAccess::WriteOnlyBorrow)
                                 || (atomic_write && access == StructuralAccess::SharedBorrow)
                     )
                     && storage.provider_scalar_contents(&row.destination, concerns, call_write)?

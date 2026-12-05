@@ -858,6 +858,34 @@ fn a_write_through_a_reborrowed_provider_result_reaches_its_input() {
 }
 
 #[test]
+fn a_returned_write_only_provider_borrow_allows_a_store() {
+    let source = r#"
+boundary trait Memory {
+    machine lend(destination: @write i32) -> @write i32 reaches none;
+}
+machine entry() reaches Memory invokes Memory {
+    mutable value: i32 = 7;
+    let result: @write i32 = Memory::lend(@write value);
+    $result = 42;
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+    let read = source.replace("$result = 42;", "$result = $result;");
+    let Ok(RouteVerdict::Rejected { violations, .. }) = crate::judge(elaborate(&read)) else {
+        panic!("reading through the returned write-only reference must be rejected");
+    };
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.statement.contains("write-only")),
+        "{violations:?}"
+    );
+    let overlapping = source.replace("$result = 42;", "value = 0; $result = 42;");
+    let error = verdict(&overlapping);
+    assert!(error.starts_with("rejected:"), "{error}");
+}
+
+#[test]
 fn a_call_can_mutate_provider_scalar_cells_without_a_guest_address() {
     let source = r#"
 data Fields { value: i32; }

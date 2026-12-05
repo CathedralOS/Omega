@@ -82,8 +82,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **SAMPLE-SECTOR-CONTENT-CUSTODY.** The placement collapse (#8765) resolved the earlier gated failures. `address_count_partition`, `borrowed_content_partition`, `content_interval_adjacency`, `content_reunion`, `finite_family_owned_field`, `generic_content_transfer`, `independent_content_partition`, `write_only_reference_store` and `fixed_layout_bit_observation` pass their `local` pair. The ungated `foreign_retained_shared_borrow` controls are listed below with their current stops.
 
-- **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** 31 historical domain failures and two archived selected-provider programs still need verification.
-  - Two selected-provider programs stop at different stages. [Returning a write destination](https://github.com/CathedralOS/Omega/tree/d4ff115f7ca/samples/cli/facts/core/returned_write_destination/target_body) needs the borrowed payload region. [Storing a reference](https://github.com/CathedralOS/Omega/tree/d4ff115f7ca/samples/cli/facts/core/write_only_reference_store/target_body) runs natively, but its saved Psi fails to identify the checked provider’s normal output effect.
+- **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** 31 historical domain failures still need verification.
   - 31 samples: "this value's type carries no domain and the parameter it is passed for declares …: a type gains or loses a domain only through a cast that names the d". Families: `w100` 3, `foreign_nested_record_backing` 2, `foreign_retained_shared_borrow` 2, `gene_set_enrichment_audit` 2, `foreign_retained_mutable_borrow` 1, `address_model_package` 1, and 20 more.
 
 - **SAMPLE-SECTOR-REACH-AND-RESULT-DOMAIN.** 82 failing samples. A session claimed this sector (reach ceiling and result-domain) on 2026-12-04.
