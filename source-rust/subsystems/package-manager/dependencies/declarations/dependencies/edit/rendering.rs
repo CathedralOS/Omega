@@ -67,7 +67,7 @@ pub(crate) fn canonical_dependency_statement(
     };
     let local = fresh_local(build_source, &format!("{base}_dependency"));
     format!(
-        "let mutable {local}: {DEPENDENCY_DESCRIPTION_TYPE_NAME} = {description};\n\
+        "mutable {local}: {DEPENDENCY_DESCRIPTION_TYPE_NAME} = {description};\n\
          |{import}|::{WITH_ALIAS_HELPER_NAME}(@mutable {local}, {});\n\
          let {registration}: {REGISTRATION_TYPE_NAME} = {BUILD_MODULE_NAME}::{DEPENDENCY_REGISTRATION_NAME}({receiver}, {local});",
         source_text::display_literal_bytes(alias.as_str().as_bytes())

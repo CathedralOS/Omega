@@ -193,9 +193,24 @@ impl CallableApplication {
             .invocation_elision
             .as_ref()
             .ok_or("invocation has no elision scope")?;
-        let ordinal = elision
-            .region()
-            .ok_or("invocation result has ambiguous lifetime elision")?;
+        use crate::source_state::type_identity::{
+            identity_context::SignatureRegion, lifetime_parameter_name,
+        };
+        let ordinal = match elision.region(None) {
+            Some(SignatureRegion::Bound(ordinal)) => ordinal,
+            Some(SignatureRegion::Captured(region)) => {
+                return Ok(ScopedCallableLifetime {
+                    name: lifetime_parameter_name(program, region)
+                        .ok_or("invocation result lost its supplying lifetime")?
+                        .clone(),
+                    region,
+                    origin: CallableLifetimeOrigin::Captured,
+                });
+            }
+            Some(SignatureRegion::Argument { .. }) | None => {
+                return Err("invocation result has ambiguous lifetime elision");
+            }
+        };
         if !program
             .machines()
             .get(*position)

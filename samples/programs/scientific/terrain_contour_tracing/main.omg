@@ -70,6 +70,6 @@ machine main(context: @mutable |report|::Main) blocks? terminates? reaches |proc
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: |report|::Main;
+    mutable entry_storage: |report|::Main;
     blocks? main(@mutable entry_storage);
 }

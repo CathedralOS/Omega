@@ -276,7 +276,7 @@ fn an_applied_policy_must_supply_the_record_callers_exact_lifetime() {
         data Cell<'item, T> [copy] { value: @'item T; }
         Policy<'slot, T> satisfies |layout|::FixedLayout<Cell<'slot, T>> {
             machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-                let mutable entries: [|layout|::FieldEntry; 64];
+                mutable entries: [|layout|::FieldEntry; 64];
                 entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
                 |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 8, size_is_dynamic: false, align: 8 }
             }
@@ -357,8 +357,8 @@ fn a_borrowed_record_field_uses_the_target_pointer_extent() {
 #[test]
 fn a_fresh_record_literal_constructs_its_selected_storage() {
     let source = AUTHORED.replace(
-        "let mutable value: |layout|::LayoutStorage<Pair, PairLayout>;",
-        "let mutable value: |layout|::LayoutStorage<Pair, PairLayout> = Pair { .. };",
+        "mutable value: |layout|::LayoutStorage<Pair, PairLayout>;",
+        "mutable value: |layout|::LayoutStorage<Pair, PairLayout> = Pair { .. };",
     );
     let typed = with_reflection(&source).unwrap();
     let machine = typed
@@ -449,7 +449,7 @@ fn a_layout_first_closed_by_a_reached_machine_application_receives_its_plan() {
     let authored = format!(
         r#"{policy}
 machine inspect<const Marker: u64>() -> u64 {{
-    let mutable value: |layout|::LayoutStorage<Pair, PairLayout<Marker>>;
+    mutable value: |layout|::LayoutStorage<Pair, PairLayout<Marker>>;
     value.lo = 42u64 as +Delivered;
     value.hi = 9u64;
     value.hi

@@ -137,10 +137,10 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine report(main: @mutable Main) terminates? {
         |console|::Console::write("sample "); |console|::Console::write_byte(48 + main.sample % 10);
         |console|::Console::write(" power ");
-        let mutable displayed_power: f64 = main.power * 1000000.0;
+        mutable displayed_power: f64 = main.power * 1000000.0;
         number(main, displayed_power);
         |console|::Console::write(" normalized ");
-        let mutable displayed_normalized: f64 = main.normalized * 1000000.0;
+        mutable displayed_normalized: f64 = main.normalized * 1000000.0;
         number(main, displayed_normalized);
         transition main.power < 0.0000000001 { true -> null(main), false -> nonnull(main) }
     }
@@ -161,7 +161,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
     machine diagnostic(main: @mutable Main) terminates? {
         |console|::Console::write("symmetry ");
-        let mutable displayed_symmetry: f64 = main.symmetry * 1000000.0;
+        mutable displayed_symmetry: f64 = main.symmetry * 1000000.0;
         number(main, displayed_symmetry);
         |console|::Console::write_line("");
         transition main.all && main.selection < 4 { true -> next_case(main), false -> complete(main) }
@@ -183,6 +183,6 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

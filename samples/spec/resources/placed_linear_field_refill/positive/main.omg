@@ -4,7 +4,7 @@ data Token { id: u32; }
 data Holder { slot: Token; }
 machine consume(t: Token) -> u32 { t.id }
 machine main() crashes? Trap {
-    let mutable holder: Holder = Holder { slot: Token { id: 10 } };
+    mutable holder: Holder = Holder { slot: Token { id: 10 } };
     let first: Token = holder.slot;
     holder.slot = Token { id: 32 };
     let a: u32 = consume(first);

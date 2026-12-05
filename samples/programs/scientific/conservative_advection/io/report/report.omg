@@ -38,7 +38,7 @@ public machine write_scaled(value:f64,offset:i64 in |numeric_policy|::Wrapping) 
 // that endpoint only within a1e-12 relative rounding envelope; larger
 // deviations refuse. This changes reporting, never a transport weight.
 public machine field(value:f64,power:i32 in |numeric_policy|::Wrapping,lower:u64 in |numeric_policy|::Wrapping,lower_power:i32 in |numeric_policy|::Wrapping,upper:u64 in |numeric_policy|::Wrapping,upper_power:i32 in |numeric_policy|::Wrapping,lower_value:f64,lower_value_power:i32 in |numeric_policy|::Wrapping,upper_value:f64,upper_value_power:i32 in |numeric_policy|::Wrapping) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput invokes |console|::Console terminates? {
- let mutable parts:|scale|::Scale; |scale|::normalize(value,@mutable parts);
+ mutable parts:|scale|::Scale; |scale|::normalize(value,@mutable parts);
  let scaled:f64=parts.mantissa*1000000000000000.0;
  transition scaled == scaled && scaled >= 0.0 && scaled <= 10000000000000000.0 { true -> bounded(scaled,power+parts.exponent-15,lower,lower_power,upper,upper_power,lower_value,lower_value_power,upper_value,upper_value_power), false -> failure() }
  machine bounded(scaled:f64,power:i32 in |numeric_policy|::Wrapping,lower:u64 in |numeric_policy|::Wrapping,lower_power:i32 in |numeric_policy|::Wrapping,upper:u64 in |numeric_policy|::Wrapping,upper_power:i32 in |numeric_policy|::Wrapping,lower_value:f64,lower_value_power:i32 in |numeric_policy|::Wrapping,upper_value:f64,upper_value_power:i32 in |numeric_policy|::Wrapping) terminates? requires scaled == scaled && scaled >= 0.0 && scaled <= 10000000000000000.0 {

@@ -261,7 +261,7 @@ ensures
     result.capacity == 24,
     result.remaining == 24
 {
-    let mutable strategy: |bump|::Bump = |bump|::open(whole);
+    mutable strategy: |bump|::Bump = |bump|::open(whole);
     let initial: |backing|::VacantStorage = |bump|::allocate(@mutable strategy, 8, 24);
     let opened: |container|::BumpContainer = |container|::open_bump(initial, 2);
     // Within-capacity pushes use held backing without changing the bump cursor (remaining stays 16).
@@ -313,7 +313,7 @@ requires
     requested_capacity <= 10,
     requested_capacity >= 2
 {
-    let mutable strategy: |bump|::Bump = |bump|::open(whole);
+    mutable strategy: |bump|::Bump = |bump|::open(whole);
     let initial: |backing|::VacantStorage = |bump|::allocate(@mutable strategy, 8, 24);
     let opened: |container|::BumpContainer = |container|::open_bump(initial, 2);
     let full: |container|::BumpContainer = |container|::push_slot_bump(|container|::push_slot_bump(opened));

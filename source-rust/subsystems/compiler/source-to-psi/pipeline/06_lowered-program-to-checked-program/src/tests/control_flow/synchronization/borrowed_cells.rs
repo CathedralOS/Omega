@@ -6,8 +6,8 @@ fn selected(left: u32, right: u32, updates: &str) -> String {
         "{AWAIT_CHANGE}
         data Choice<'s> {{ signal: @'s Signal; }}
         machine build_entry(input: u32) terminates? {{
-            let mutable left: Signal;
-            let mutable right: Signal;
+            mutable left: Signal;
+            mutable right: Signal;
             left.word.store({left}, Publish);
             right.word.store({right}, Publish);
             let chosen: Choice = match input == 0 {{
@@ -26,15 +26,13 @@ fn a_selected_loan_can_reach_either_of_two_distant_allocations() {
     for n in 0..80 {
         writeln!(
             intervening,
-            "let mutable spare{n}: Signal; spare{n}.word.store(1, Publish);"
+            "mutable spare{n}: Signal; spare{n}.word.store(1, Publish);"
         )
         .unwrap();
     }
     let program = |left, right, updates| {
-        selected(left, right, updates).replace(
-            "let mutable right:",
-            &format!("{intervening} let mutable right:"),
-        )
+        selected(left, right, updates)
+            .replace("mutable right:", &format!("{intervening} mutable right:"))
     };
     reject_deadlock(&program(1, 1, ""));
     expect_unproved_progress(&program(0, 1, ""));

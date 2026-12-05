@@ -17,8 +17,8 @@ machine update(item: @mutable Item, value: i13) {
 }
 
 machine main() crashes? Trap {
-    let mutable values: [i17; 3] = [-65536i17, 0i17, 65535i17];
-    let mutable item: Item = Item { left: 37u8, value: 9i13, right: 222u8 };
+    mutable values: [i17; 3] = [-65536i17, 0i17, 65535i17];
+    mutable item: Item = Item { left: 37u8, value: 9i13, right: 222u8 };
     write(@mutable values, 1u64, -17i17);
     update(@mutable item, -4096i13);
     match read(@values, 0u64) == -65536i17 && read(@values, 1u64) == -17i17

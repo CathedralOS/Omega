@@ -1,4 +1,4 @@
 data Cell {value:u8;}
-        machine main()->u8 {let mutable c:Cell; work(@mutable c,@c);42
+        machine main()->u8 {mutable c:Cell; work(@mutable c,@c);42
             machine work(left:@mutable Cell,right:@Cell){left.value=right.value;}
         }

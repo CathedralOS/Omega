@@ -53,12 +53,13 @@ field by value, storage analysis traces its copy to the original input and
 field path. The field's cited theorem can then supply that field's identity
 to the enclosing record proof.
 
-A sum with only payload-free cases keeps its own inductive type in the
-kernel. Each case test eliminates a value of that type to a Boolean.
-Induction proves that choosing a constructor from those answers recovers the
-original value. The checker uses this proof to establish field identity
-from matching cases. In the opposite direction, applying each case test to
-identical values gives identical Boolean answers.
+A sum without common fields, a quotient, or a scalar restriction has its own
+inductive type in the kernel. Each case test reads the constructor tag and
+ignores its payload. An identity with a known constructor therefore proves
+the corresponding tag, including for a call whose implementation is a
+generic parameter. From a tag alone the checker can recover the whole
+value when all cases are payload-free. Its reconstruction proof uses
+induction over the declared constructors.
 
 For a concrete record determined by its fields, the
 [automatic discharge rule](../../../../../../wiki/spec/proofs/contracts.md#record-identity-from-field-identities)
@@ -828,11 +829,11 @@ independently of establishing a value.": the clause's verdict is
 `Discharged::Window`, which rejects nothing by itself, and the declaration
 opens an initial-establishment window for that clause on the place
 ([Invariant windows](#invariant-windows)). A store that proves the clause
-closes it, so `let mutable g: Both; g.a = 3; g.b = 2; take(g)` is accepted when
+closes it, so `mutable g: Both; g.a = 3; g.b = 2; take(g)` is accepted when
 each store proves its field's clause. A use that observes a leaf the
 declaration zeroed while some clause's window is still open is
 `Unestablished`, with the declaration named beside it
-(`UnestablishedUse::declared`): `let mutable g: Both; g.a = 3; take(g)` is
+(`UnestablishedUse::declared`): `mutable g: Both; g.a = 3; take(g)` is
 refused at `take(g)`, because `g.b` is still the zero `1 <= b` fails on. A
 read of a leaf a store wrote observes that store, not zeroed storage, and is
 established as before.
@@ -848,7 +849,7 @@ defaults. Ordinary nested literals prove their own clauses when constructed.
 
 A scalar local declared without an initializer is zero-constructed by the
 same rule: elaboration logs the zero constant on its home at
-`EstablishPrimitiveLocal`, so `let mutable x: u32; f(x)` reads a value that is
+`EstablishPrimitiveLocal`, so `mutable x: u32; f(x)` reads a value that is
 provably zero. Every scalar type this route
 serves (`i8`..`u64`, `bool`) admits zero, and a qualified or ranged scalar
 type is refused by the reader as `type constrained`, so a scalar home owes
@@ -912,7 +913,7 @@ described next; it is never refused at the store.
 "A write known to preserve the default domain keeps it established.
 Otherwise the write opens a window on the place, whose actual new contents
 remain available to ordinary flow reasoning. The domain must be proved again
-at the next consumption point". So `let mutable s = Span { low: 1, high: 9 };
+at the next consumption point". So `mutable s = Span { low: 1, high: 9 };
 s.low = 12; s.high = 20; width(s)` is valid: the first store breaks
 `low <= high`, the second restores it, and only then is `s` consumed.
 
@@ -1599,7 +1600,7 @@ directly.
    call's result, so those stores are all `Overwritten` in the log. The walk
    reads the derived store (`Stored`), which says each of them, and the log
    is only compared with it.
-8. **A scalar local with no initializer holds zero.** `let mutable x: u32; f(x)`
+8. **A scalar local with no initializer holds zero.** `mutable x: u32; f(x)`
    is accepted with `x == 0` known (`local-without-initializer`). The
    establishing operation names the zero as its operand, so the home's store
    is derived from it like any other, and elaboration logs the same row. A
@@ -1626,7 +1627,7 @@ directly.
     discharge nor a refusal.** `Discharged::Window` holds why the clause
     was not proved at the store or the zero establishment. The
     specification puts the refusal at the consumption, and an `Unproved`
-    verdict at the write would reject `let mutable g: Gated; g = Gated { .. };`
+    verdict at the write would reject `mutable g: Gated; g = Gated { .. };`
     and `s.low = 12; s.high = 20;` before their later restoration could count.
 12. **Invariant windows are judged, not handed back.** See
     [Invariant windows](#invariant-windows). The sentence "Terminal Psi
@@ -1657,7 +1658,7 @@ directly.
     one yet. A callee's implementation cannot substitute for missing
     caller-visible result correspondence.
 16. **A clause over a field with no value identity is unproved even when it
-    is true of every value.** After `let mutable s = make(); s.low = 0;`, the
+    is true of every value.** After `mutable s = make(); s.low = 0;`, the
     clause `low <= high` is unproved: `high` has no value there. Stating a
     result leaf as a value needs the callee's `ensures` over `result`, which
     this slice does not serve.

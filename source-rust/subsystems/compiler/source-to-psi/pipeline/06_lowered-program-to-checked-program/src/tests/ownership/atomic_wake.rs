@@ -85,7 +85,7 @@ machine has_observation(wake: @TimerRootWakeState, expected: u64) -> bool {
 }
 
 machine build_entry() crashes? Trap {
-    let mutable storage: WakeStorage;
+    mutable storage: WakeStorage;
     storage.before = 101;
     storage.after = 103;
     let initially_idle: bool = is_idle(@storage.wake);
@@ -128,7 +128,7 @@ fn projected_atomic_events_return_prior_bits_and_keep_neighbor_storage() {
         prior
     }
     machine build_entry() crashes? Trap {
-        let mutable cell: Cell;
+        mutable cell: Cell;
         cell.before = 101;
         cell.after = 103;
         let idle: u32 = take(@cell);
@@ -207,7 +207,7 @@ fn atomic_load_is_not_a_plain_value_equation_or_permission_upgrade() {
         "cannot prove ensures contract",
     );
     refused(
-        "data Cell { value: AtomicU32; } machine write(cell: @write Cell) { cell.value.store(1, Publish); } machine build_entry() { let mutable cell: Cell; write(@write cell); }",
+        "data Cell { value: AtomicU32; } machine write(cell: @write Cell) { cell.value.store(1, Publish); } machine build_entry() { mutable cell: Cell; write(@write cell); }",
         "grants write-only access only",
     );
     refused(
@@ -229,7 +229,7 @@ fn a_shared_atomic_helper_can_write_while_another_shared_loan_is_live() {
         data Loan<'s> { cell: @'s Cell; }
         machine set(cell: @Cell) { cell.value.store(11, Publish); }
         machine build_entry() crashes? Trap {
-            let mutable cell: Cell;
+            mutable cell: Cell;
             let loan: Loan = Loan { cell: @cell };
             set(@cell);
             let observed: u32 = loan.cell.value.load(Receive);
@@ -252,7 +252,7 @@ fn atomic_access_still_conflicts_with_an_outstanding_exclusive_loan() {
         data Cell { value: AtomicU32; }
         machine read(cell: @mutable Cell) -> u32 { cell.value.load(NoOrdering) }
         machine build_entry() -> u32 {
-            let mutable cell: Cell;
+            mutable cell: Cell;
             let loan: @mutable Cell = @mutable cell;
             cell.value.store(1, Publish);
             read(loan)
@@ -277,7 +277,7 @@ fn computed_subject_is_evaluated_once_and_transfers_its_owned_payload() {
             match make(counter) { Reply::Ready { owner } -> owner }
         }
         machine build_entry() crashes? Trap {
-            let mutable counter: Counter;
+            mutable counter: Counter;
             let result: Owner = take(@mutable counter);
             transition counter.value == 1 && result.value == 97 {
                 true -> done(),

@@ -7,7 +7,7 @@ machine unchecked_base(reference: @[u8; 8], position: u64) -> u8 {
     reference[position]
 }
 machine main(entry: @mutable Invalid) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable input: [u8; 8];
+    mutable input: [u8; 8];
     let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition observed {
         |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
@@ -24,6 +24,6 @@ machine main(entry: @mutable Invalid) terminates? blocks? reaches |process_exit|
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Invalid;
+    mutable entry_storage: Invalid;
     blocks? main(@mutable entry_storage);
 }

@@ -137,7 +137,7 @@ blocks? terminates? {
     // its borrowed rendering context. Each transition transfers that owner.
     main.close_requested = false;
     main.hdc = 0;
-    let mutable window: |macos_gui|::Window = Gui::window_create(main.cls, main.title, 0x10CF0000, 200, 200, 256, 256);
+    mutable window: |macos_gui|::Window = Gui::window_create(main.cls, main.title, 0x10CF0000, 200, 200, 256, 256);
     main.hwnd = window.window;
     transition main.hwnd > 0 { true -> blocks? dc(main, window), _ -> bad(main, window) }
     machine dc(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
@@ -187,9 +187,10 @@ blocks? terminates? {
         main.pumped = 0;
         transition { _ -> blocks? pump_loop(main, window) }
     }
-    machine pump_loop(main: @mutable Main, mutable window: |macos_gui|::Window) blocks? terminates? {
-        main.have = Gui::pump_message(@mutable window, @mutable main.message, @mutable main.close_requested);
-        transition main.have > 0 { true -> blocks? pump_handle(main, window), _ -> blocks? liveness(main, window) }
+    machine pump_loop(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        mutable updated_window: |macos_gui|::Window = window;
+        main.have = Gui::pump_message(@mutable updated_window, @mutable main.message, @mutable main.close_requested);
+        transition main.have > 0 { true -> blocks? pump_handle(main, updated_window), _ -> blocks? liveness(main, updated_window) }
     }
     machine pump_handle(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.pumped < 16 { true -> blocks? pump_next(main, window), _ -> blocks? liveness(main, window) }
@@ -243,6 +244,6 @@ machine entry_start() reaches
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
     |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui
 blocks? terminates? {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? run_demo(@mutable entry_storage);
 }

@@ -23,7 +23,7 @@ reaches |process|::StandardInput + |process|::StandardOutput + |process|::Standa
     }
     machine read(packages: u32, edges: u32, units: u32, builds: u32, size: u32) blocks? terminates?
     requires packages <= 64u32, edges <= 256u32, units <= 512u32, builds <= 512u32 {
-        let mutable tables: Tables;
+        mutable tables: Tables;
         let rows: u32 = units + builds;
         blocks? |stream|::skip(packages * 12u32 + edges * 16u32);
         blocks? read_rows(@mutable tables, 0u32, units, packages, size);

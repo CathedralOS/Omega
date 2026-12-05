@@ -33,7 +33,7 @@ fn independent_cells(count: usize, gate: Option<u32>, branch: Branch) -> String 
     }
     let tail = gate.map(|value| {
         source.push_str(AWAIT_CLEAR);
-        format!("let mutable gate:Cell; gate.word.store({value},Publish); await_clear(@gate);")
+        format!("mutable gate:Cell; gate.word.store({value},Publish); await_clear(@gate);")
     });
     entry_with_branches(source, count, branch, "", tail.as_deref().unwrap_or(""))
 }
@@ -55,7 +55,7 @@ fn entry_with_branches(
     source.push_str(") terminates? {");
     source.push_str(before);
     for index in 0..count {
-        write!(source, "let mutable cell{index}:Cell;").unwrap();
+        write!(source, "mutable cell{index}:Cell;").unwrap();
         match branch {
             Branch::Call => write!(source, "write(@cell{index},flag{index});"),
             Branch::Inline => write!(
@@ -94,7 +94,7 @@ fn inline_branches_preserve_earlier_borrows_and_separate_later_choices() {
             format!("{CELL} {AWAIT_CLEAR} data Choice<'s> {{ cell: @'s Cell; }}"),
             40,
             Branch::Inline,
-            "let mutable left:Cell; let mutable right:Cell;
+            "mutable left:Cell; mutable right:Cell;
          left.word.store(1,Publish); right.word.store(1,Publish);
          let first:Choice = match flag0 {
              true -> Choice { cell:@left }, false -> Choice { cell:@right }
@@ -168,7 +168,7 @@ fn complementary_branches_release_the_same_private_wait() {
     let source = format!(
         "{CELL} {AWAIT_CLEAR}
         machine build_entry(input: u32) terminates? {{
-            let mutable cell: Cell;
+            mutable cell: Cell;
             cell.word.store(1, Publish);
             let enabled: bool = input == 0;
             match enabled {{ true -> {{ cell.word.store(0, Publish); }}, false -> {{}}, }};
@@ -195,7 +195,7 @@ fn atomic_updates_keep_the_condition_that_supplied_each_word() {
     let source = format!(
         "{CELL} {AWAIT_CLEAR}
         machine build_entry(input: u32) terminates? {{
-            let mutable cell: Cell;
+            mutable cell: Cell;
             let first: bool = input == 0;
             match first {{ true -> {{ cell.word.store(1, Publish); }}, false -> {{}}, }};
             let _: u32 = cell.word.fetch_xor(1u32, ReceivePublish);
@@ -217,7 +217,7 @@ fn wait_checks_each_word_returned_by_a_branch() {
             match enabled {{ true -> 0u32, false -> 2u32 }}
         }}
         machine build_entry(input: u32) terminates? {{
-            let mutable cell: Cell;
+            mutable cell: Cell;
             cell.word.store(choose(input == 0), Publish);
             await_clear(@cell);
         }}"
@@ -239,7 +239,7 @@ fn wait_checks_each_possible_comparison_argument() {
             machine done() {{}}
         }}
         machine build_entry(input: u32) terminates? {{
-            let mutable cell: Cell;
+            mutable cell: Cell;
             cell.word.store(1u32, Publish);
             let pivot: u32 = match input == 0 {{ true -> 0u32, false -> 2u32 }};
             wait(@cell, pivot);
@@ -256,7 +256,7 @@ fn a_private_atomic_update_reads_the_word_supplied_on_its_branch() {
     let safe = format!(
         "{CELL} {AWAIT_CLEAR}
         machine build_entry(input: u32) terminates? {{
-            let mutable cell: Cell;
+            mutable cell: Cell;
             let enabled: bool = input == 0;
             let prior: u32 = match enabled {{ true -> 0u32, false -> 1u32 }};
             let operand: u32 = match enabled {{ true -> 0u32, false -> 3u32 }};
@@ -277,7 +277,7 @@ fn a_single_exchange_joins_the_possible_residents_of_each_outcome() {
         "use {{omega}}/language/core/layout.omg;
         {CELL} {AWAIT_CLEAR}
         machine build_entry(input: u32) terminates? {{
-            let mutable cell: Cell;
+            mutable cell: Cell;
             let enabled: bool = input == 0;
             let initial: u32 = match enabled {{ true -> 3u32, false -> 5u32 }};
             let proposal: u32 = match enabled {{ true -> 2u32, false -> 1u32 }};
@@ -303,7 +303,7 @@ fn computing_a_private_flag_preserves_feasible_operand_pairs() {
     let source = format!(
         "{CELL} {AWAIT_CLEAR}
         machine build_entry(input: u32) terminates? {{
-            let mutable cell: Cell;
+            mutable cell: Cell;
             let enabled: bool = input == 0;
             let left: u32 = match enabled {{ true -> 0u32, false -> 1u32 }};
             let right: u32 = match enabled {{ true -> 0u32, false -> 3u32 }};
@@ -322,7 +322,7 @@ fn a_computed_branch_releases_the_flag_on_its_blocking_path() {
     let safe = format!(
         "{CELL} {AWAIT_CLEAR}
         machine build_entry(input: u32) terminates? {{
-            let mutable cell: Cell;
+            mutable cell: Cell;
             let enabled: bool = input == 0;
             let flag: u32 = match enabled {{ true -> 1u32, false -> 0u32 }};
             let mask: u32 = match enabled {{ true -> 1u32, false -> 2u32 }};
@@ -344,7 +344,7 @@ fn a_comparison_selected_on_one_path_can_only_skip_an_optional_release() {
     let safe = format!(
         "{CELL} {AWAIT_CLEAR}
         machine build_entry(input: u32) terminates? {{
-            let mutable cell: Cell;
+            mutable cell: Cell;
             let held: bool = input == 0;
             let extra: bool = input == 1;
             let initial: u32 = match held {{ true -> 1u32, false -> 0u32 }};
@@ -369,8 +369,8 @@ fn a_store_through_the_selected_reference_clears_the_matching_cell() {
     let safe = format!(
         "{CELL} {AWAIT_CLEAR}
         machine build_entry(input:u32) terminates? {{
-            let mutable a:Cell;
-            let mutable b:Cell;
+            mutable a:Cell;
+            mutable b:Cell;
             a.word.store(1,Publish);
             b.word.store(1,Publish);
             let first:bool=input==0;
@@ -391,9 +391,9 @@ fn nested_reference_choices_keep_each_path_to_the_written_word() {
     let safe = format!(
         "{CELL} {AWAIT_CLEAR}
         machine build_entry(input:u32) terminates? {{
-            let mutable a:Cell;
-            let mutable b:Cell;
-            let mutable c:Cell;
+            mutable a:Cell;
+            mutable b:Cell;
+            mutable c:Cell;
             a.word.store(1,Publish); b.word.store(1,Publish); c.word.store(1,Publish);
             let left:bool=input<2;
             let inner:bool=input==0;
@@ -420,8 +420,8 @@ fn a_selected_atomic_swap_returns_the_word_from_the_written_cell() {
     let safe = format!(
         "{CELL} {AWAIT_CLEAR}
         machine build_entry(input:u32) terminates? {{
-            let mutable a:Cell;
-            let mutable b:Cell;
+            mutable a:Cell;
+            mutable b:Cell;
             let selected:@Cell=match input==0 {{true -> @a, false -> @b}};
             a.word.store(1,Publish);
             b.word.store(2,Publish);
@@ -445,7 +445,7 @@ fn two_excluded_words_identify_the_third_cleared_flag() {
             machine done() {{}}
         }}
         machine build_entry(input:u32) terminates? {{
-            let mutable a:Cell; let mutable b:Cell; let mutable c:Cell;
+            mutable a:Cell; mutable b:Cell; mutable c:Cell;
             a.word.store(3,Publish); b.word.store(5,Publish); c.word.store(9,Publish);
             let selected:@Cell=match input<2 {{true -> match input==0 {{true -> @a,false -> @b}}, false -> @c}};
             let old:u32=selected.word.swap(7,ReceivePublish);

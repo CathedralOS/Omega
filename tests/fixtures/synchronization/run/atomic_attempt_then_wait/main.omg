@@ -26,7 +26,7 @@ machine prepare(flag: @Flag) {
 }
 
 machine main() terminates? {
-    let mutable flag: Flag;
+    mutable flag: Flag;
     flag.held.store(1, Publish);
     prepare(@flag);
     await_clear(@flag);

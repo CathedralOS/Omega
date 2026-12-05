@@ -173,7 +173,7 @@ reaches
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
 {
-    let mutable terminated: [u8; 256];
+    mutable terminated: [u8; 256];
     let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
     terminated[255] = 0;
     transition fits { true -> ObjectiveC::get_class(@terminated), _ -> (0) }
@@ -182,7 +182,7 @@ reaches
 machine macos_objc_selector(name: @[u8]) -> u64
 reaches none
 {
-    let mutable terminated: [u8; 256];
+    mutable terminated: [u8; 256];
     let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
     terminated[255] = 0;
     transition fits { true -> ObjectiveC::register_selector(@terminated), _ -> (0) }
@@ -222,23 +222,23 @@ reaches
     let loaded: bool = AppKit::load();
     let rx: f64 = |float_operations|::F64::from_i32(x);
     let ry: f64 = |float_operations|::F64::from_i32(y);
-    let mutable rw: f64 = |float_operations|::F64::from_i32(width);
-    let mutable rh: f64 = |float_operations|::F64::from_i32(height);
+    mutable rw: f64 = |float_operations|::F64::from_i32(width);
+    mutable rh: f64 = |float_operations|::F64::from_i32(height);
     rw = rw - 16.0;
     rh = rh - 39.0;
     let cbuf1: [u8; 14] = "NSApplication\0";
-    let mutable cls: u64 = macos_objc_class(@cbuf1[..]);
+    mutable cls: u64 = macos_objc_class(@cbuf1[..]);
     let cbuf2: [u8; 18] = "sharedApplication\0";
-    let mutable sel: u64 = macos_objc_selector(@cbuf2[..]);
+    mutable sel: u64 = macos_objc_selector(@cbuf2[..]);
     let app: u64 = ObjectiveC::send(cls, sel);
     let cbuf3: [u8; 21] = "setActivationPolicy:\0";
     sel = macos_objc_selector(@cbuf3[..]);
-    let mutable rc: u64 = ObjectiveC::send_scalar(app, sel, 0);
+    mutable rc: u64 = ObjectiveC::send_scalar(app, sel, 0);
     let cbuf4: [u8; 9] = "NSWindow\0";
     cls = macos_objc_class(@cbuf4[..]);
     let cbuf5: [u8; 6] = "alloc\0";
     sel = macos_objc_selector(@cbuf5[..]);
-    let mutable tmp: u64 = ObjectiveC::send(cls, sel);
+    mutable tmp: u64 = ObjectiveC::send(cls, sel);
     let cbuf6: [u8; 45] = "initWithContentRect:styleMask:backing:defer:\0";
     sel = macos_objc_selector(@cbuf6[..]);
     let window: u64 = ObjectiveC::send_rect(tmp, sel, rx, ry, rw, rh, 15, 2, 0);
@@ -350,7 +350,7 @@ reaches
 {
     let close_name: [u8; 6] = "close\0";
     let close_selector: u64 = macos_objc_selector(@close_name[..]);
-    let mutable ignored: u64 = ObjectiveC::send(window.window, close_selector);
+    mutable ignored: u64 = ObjectiveC::send(window.window, close_selector);
     ignored = ObjectiveC::send(window.window, window.relsel);
     ignored = ObjectiveC::send(window.view, window.relsel);
     ignored = ObjectiveC::send(window.mode, window.relsel);
@@ -460,7 +460,7 @@ reaches
         let cbuf30: [u8; 8] = "NSImage\0";
         let cls: u64 = macos_objc_class(@cbuf30[..]);
         let cbuf31: [u8; 6] = "alloc\0";
-        let mutable sel: u64 = macos_objc_selector(@cbuf31[..]);
+        mutable sel: u64 = macos_objc_selector(@cbuf31[..]);
         let tmp: u64 = ObjectiveC::send(cls, sel);
         let cbuf32: [u8; 22] = "initWithCGImage:size:\0";
         sel = macos_objc_selector(@cbuf32[..]);

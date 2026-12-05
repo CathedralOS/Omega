@@ -1,6 +1,6 @@
 use {kernel}/levels.omg;
 machine main()->u8 terminates? {
-    let mutable arena:|levels|::LevelArena;
+    mutable arena:|levels|::LevelArena;
     let p:u16=|levels|::level_param(@mutable arena,0);
     let q:u16=|levels|::level_param(@mutable arena,1);
     let low:u16=|levels|::level_const(@mutable arena,2);
@@ -8,7 +8,7 @@ machine main()->u8 terminates? {
     let sx:|levels|::LevelRes=|levels|::level_succ(@mutable arena,p);
     let pair:u16=|levels|::level_max(@mutable arena,sx.handle,q);
     let rev:u16=|levels|::level_max(@mutable arena,q,sx.handle);
-    let mutable args:[u16;2];args[0]=low;args[1]=high;
+    mutable args:[u16;2];args[0]=low;args[1]=high;
     let result:|levels|::LevelRes=|levels|::level_instantiate(@mutable arena,pair,@args[..]);
     let missing:|levels|::LevelRes=|levels|::level_instantiate(@mutable arena,pair,@args[0..1]);
     let match_max:bool=|levels|::levels_equal(@arena,pair,rev);

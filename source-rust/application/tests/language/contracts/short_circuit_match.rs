@@ -63,8 +63,8 @@ machine disjunction(bits: @mutable u64) -> u32 crashes? Trap {
     }
 }
 machine main() crashes? Trap {
-    let mutable a: u64 = 13u64;
-    let mutable b: u64 = 10u64;
+    mutable a: u64 = 13u64;
+    mutable b: u64 = 10u64;
     match conjunction(@mutable a) == 11u32 && a == 3u64
         && disjunction(@mutable b) == 17u32 && b == 2u64 {
         true -> {}, false -> { crash Trap; },
@@ -102,7 +102,7 @@ requires start >= 0.0 && start <= 4.0 && end >= -4.0 && end <= 4.0
 machine through_field(start: f64, end: f64) -> f64
 requires start >= 0.0 && start <= 4.0 && end >= -4.0 && end <= 4.0
 {
-    let mutable gap: Gap;
+    mutable gap: Gap;
     gap.difference = start - end;
     match gap.difference >= 0.5 && gap.difference <= 8.0 {
         true -> admit(start, gap.difference), false -> 0.0,

@@ -68,11 +68,11 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |proc
 blocks?
 terminates?
 {
-    let mutable packet: |input_packet|::ConstructionInput;
+    mutable packet: |input_packet|::ConstructionInput;
     blocks? |reader|::read_input(@mutable packet);
     |build_sources|::check_closed_input(@packet);
 
-    let mutable st: |alpha|::CompilerState;
+    mutable st: |alpha|::CompilerState;
     copy_buffer(@packet, @mutable st, 0);
     st.pkt_len = packet.buffer_length as u64;
     st.src_start = |build_sources|::entry_source_start(@packet);

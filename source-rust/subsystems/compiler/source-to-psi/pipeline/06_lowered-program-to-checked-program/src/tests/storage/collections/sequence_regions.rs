@@ -87,9 +87,9 @@ fn mutable_sequence_fields_preserve_each_backing_loan() {
             machine done() {}
         }
         machine build_entry() -> u32 {
-            let mutable left: [Cell; 1] = [Cell { value: 1u32 }];
-            let mutable right: [Cell; 1] = [Cell { value: 2u32 }];
-            let mutable pair: Pair = Pair {
+            mutable left: [Cell; 1] = [Cell { value: 1u32 }];
+            mutable right: [Cell; 1] = [Cell { value: 2u32 }];
+            mutable pair: Pair = Pair {
                 first: @mutable left[..], second: @mutable right[..]
             };
             update(@mutable pair);
@@ -187,7 +187,7 @@ fn mutable_view_inputs_can_be_retained_in_a_local_context() {
         machine touch_bytes(bytes: @mutable [u8]) {}
         machine touch_fields(fields: @mutable [Cell]) {}
         machine populate(bytes: @mutable [u8], fields: @mutable [Cell]) {
-            let mutable context: Context = Context { bytes: bytes, fields: fields };
+            mutable context: Context = Context { bytes: bytes, fields: fields };
             transition context.bytes.length > 0u64 && context.fields.length > 0u64 {
                 true -> fill(@mutable context),
                 false -> done()
@@ -200,8 +200,8 @@ fn mutable_view_inputs_can_be_retained_in_a_local_context() {
             machine done() {}
         }
         machine build_entry() -> u32 {
-            let mutable bytes: [u8; 1] = [0u8];
-            let mutable fields: [Cell; 1] = [Cell { value: 0u32 }];
+            mutable bytes: [u8; 1] = [0u8];
+            mutable fields: [Cell; 1] = [Cell { value: 0u32 }];
             populate(@mutable bytes[..], @mutable fields[..]);
             match bytes[0u64] == 11u8 && fields[0u64].value == 22u32 {
                 true -> 1u32,
@@ -241,8 +241,7 @@ fn mutable_view_inputs_can_be_retained_in_a_local_context() {
         assert_integer_result(*accepted, 1);
     }
     for competing in ["touch_bytes(bytes);", "touch_fields(fields);"] {
-        let constructor =
-            "let mutable context: Context = Context { bytes: bytes, fields: fields };";
+        let constructor = "mutable context: Context = Context { bytes: bytes, fields: fields };";
         let conflicting = source.replace(constructor, &format!("{constructor} {competing}"));
         let negative = judge_build(&conflicting).unwrap();
         assert!(
@@ -283,7 +282,7 @@ fn indexed_view_loans_capture_noncopy_elements_with_their_own_bounds() {
         .replace("get(@items[", "get(@mutable items[")
         .replace(
             "let items: [Cell; 1] = [Cell { value: 17u32 }]",
-            "let mutable items: [Cell; 1] = [Cell { value: 3u32 }]",
+            "mutable items: [Cell; 1] = [Cell { value: 3u32 }]",
         )
         .replace("fetch(@items[..])", "fetch(@mutable items[..])");
     let positive = judge_build(&mutable).unwrap();
@@ -333,7 +332,7 @@ fn a_returned_slice_element_keeps_the_region_of_its_backing_array() {
             @mutable cells[0]
         }
         machine build_entry() -> u32 {
-            let mutable row: Row = Row { cells: [Cell { value: 3u32 }] };
+            mutable row: Row = Row { cells: [Cell { value: 3u32 }] };
             let child: @mutable Cell = first(@mutable row);
             child.value = 17u32;
             row.cells[0].value
@@ -358,7 +357,7 @@ fn a_returned_slice_element_keeps_the_region_of_its_backing_array() {
 
     let local = source.replace(
         "let cells: @mutable [Cell] = @mutable row.cells[..]",
-        "let mutable local: [Cell; 1] = [Cell { value: 3u32 }]; let cells: @mutable [Cell] = @mutable local[..]",
+        "mutable local: [Cell; 1] = [Cell { value: 3u32 }]; let cells: @mutable [Cell] = @mutable local[..]",
     );
     let negative = judge_build(&local).unwrap();
     assert!(
@@ -417,8 +416,8 @@ fn a_later_argument_cannot_retarget_a_borrowed_slice_element() {
             write(@mutable cells[cursor.index], advance(cursor));
         }
         machine build_entry() -> u32 {
-            let mutable row: Row = Row { cells: [Cell { value: 3u64 }, Cell { value: 7u64 }] };
-            let mutable cursor: Cursor = Cursor { index: 0u64 };
+            mutable row: Row = Row { cells: [Cell { value: 3u64 }, Cell { value: 7u64 }] };
+            mutable cursor: Cursor = Cursor { index: 0u64 };
             fill(@mutable row, @mutable cursor);
             transition row.cells[0].value == 19u64 && row.cells[1].value == 7u64
                 && cursor.index == 1u64 { true -> 47u32, false -> 0u32 }
@@ -459,7 +458,7 @@ fn bare_ranges_lend_shared_element_views_of_noncopy_records() {
     // An expected `@mutable [T]` never inserts the mutable borrow.
     let mutable = source
         .replace("items: @[Cell]", "items: @mutable [Cell]")
-        .replace("let items: [Cell; 3]", "let mutable items: [Cell; 3]");
+        .replace("let items: [Cell; 3]", "mutable items: [Cell; 3]");
     let negative = judge_build(&mutable);
     assert!(
         !matches!(negative, Ok(RouteVerdict::Accepted(_))),
@@ -565,7 +564,7 @@ fn match_joins_references_without_explicit_lifetimes() {
         }
         machine join_formal_and_local(flag: bool, left: @mutable [u32], value: u32) -> u32
         requires left.length > 0u64 {
-            let mutable local: [u32; 2] = [10u32, 20u32];
+            mutable local: [u32; 2] = [10u32, 20u32];
             let chosen: @mutable [u32] = match flag { true -> left, false -> @mutable local[..], };
             chosen[0u64] = value;
             local[0u64]
@@ -580,9 +579,9 @@ fn match_joins_references_without_explicit_lifetimes() {
             chosen.slice.length
         }
         machine build_entry() -> u32 {
-            let mutable a: [u32; 3] = [1u32, 2u32, 3u32];
-            let mutable b: [u32; 4] = [4u32, 5u32, 6u32, 7u32];
-            let mutable c: [u32; 2] = [8u32, 9u32];
+            mutable a: [u32; 3] = [1u32, 2u32, 3u32];
+            mutable b: [u32; 4] = [4u32, 5u32, 6u32, 7u32];
+            mutable c: [u32; 2] = [8u32, 9u32];
             let len_u: u64 = join_unannotated_expr(true, @mutable a[..], @mutable b[..]);
             let len_a: u64 = join_annotated(true, @mutable a[..], @mutable b[..], 41u32);
             let len_b: u64 = join_annotated(false, @mutable a[..], @mutable b[..], 52u32);
@@ -590,8 +589,8 @@ fn match_joins_references_without_explicit_lifetimes() {
             let len_c: u64 = join_three(2u32, @mutable a[..], @mutable b[..], @mutable c[..], 88u32);
             let kept_local: u32 = join_formal_and_local(true, @mutable a[..], 11u32);
             let updated_local: u32 = join_formal_and_local(false, @mutable a[..], 77u32);
-            let mutable x: u32 = 1u32;
-            let mutable y: u32 = 2u32;
+            mutable x: u32 = 1u32;
+            mutable y: u32 = 2u32;
             let rx: u32 = join_scalar_refs(true, @mutable x, @mutable y, 13u32);
             let ry: u32 = join_scalar_refs(false, @mutable x, @mutable y, 29u32);
             let vlen: u64 = join_view_records(false, View { slice: @a[..] }, View { slice: @b[..] });
@@ -715,7 +714,7 @@ fn writing_through_a_match_joined_mutable_view_checks_bounds_and_conflicts_on_al
             value: u32
         ) -> u32
         requires left.length > 1u64 requires right.length > 1u64 requires value < 1000u32 {
-            let mutable chosen: @mutable [u32] = match flag { true -> left, false -> right, };
+            mutable chosen: @mutable [u32] = match flag { true -> left, false -> right, };
             helper(chosen, value);
             let tail: @mutable [u32] = @mutable chosen[1u64..];
             tail[0u64] = value + 1u32;
@@ -736,8 +735,8 @@ fn writing_through_a_match_joined_mutable_view_checks_bounds_and_conflicts_on_al
             }
         }
         machine build_entry() -> u32 {
-            let mutable short: [u32; 3] = [1u32, 2u32, 3u32];
-            let mutable long: [u32; 5] = [10u32, 20u32, 30u32, 40u32, 50u32];
+            mutable short: [u32; 3] = [1u32, 2u32, 3u32];
+            mutable long: [u32; 5] = [10u32, 20u32, 30u32, 40u32, 50u32];
             let l1: u64 = edit_explicit(true, @mutable short[..], @mutable long[..], 40u32);
             let l2: u64 = edit_explicit(false, @mutable short[..], @mutable long[..], 70u32);
             let written: u32 = edit_via_helper_and_subslice(true, @mutable short[..], @mutable long[..], 90u32);

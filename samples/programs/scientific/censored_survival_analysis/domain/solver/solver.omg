@@ -137,7 +137,7 @@ machine product(limbs: @mutable [u64 in |numeric_policy|::Wrapping; 4], factor: 
     }
 }
 machine half(table: @|model|::Table) -> bool terminates? {
-    let mutable twice: [u64 in |numeric_policy|::Wrapping; 4] = table.numerator;
+    mutable twice: [u64 in |numeric_policy|::Wrapping; 4] = table.numerator;
     product(@mutable twice, 2 as + |numeric_policy|::Wrapping);
     transition twice[3] != table.denominator[3] { true -> (twice[3] < table.denominator[3]), false -> limb2(table, @twice) }
     machine limb2(table: @|model|::Table, twice: @[u64 in |numeric_policy|::Wrapping; 4]) -> bool terminates? {

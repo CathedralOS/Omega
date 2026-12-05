@@ -10,10 +10,10 @@ requires amount <= 321 - counter.total
 }
 
 machine main() crashes? Trap {
-    let mutable interior: Counter = Counter { total: 30 };
-    let mutable endpoint: Counter = Counter { total: 300 };
-    let mutable unchanged: Counter = Counter { total: 320 };
-    let mutable full: Counter = Counter { total: 0 };
+    mutable interior: Counter = Counter { total: 30 };
+    mutable endpoint: Counter = Counter { total: 300 };
+    mutable unchanged: Counter = Counter { total: 320 };
+    mutable full: Counter = Counter { total: 0 };
     advance(@mutable interior, 40);
     advance(@mutable endpoint, 20);
     advance(@mutable unchanged, 0);

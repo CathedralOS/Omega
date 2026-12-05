@@ -295,9 +295,9 @@ machine g5_dispatch_and_native(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable buf: |psi|::PsiBuffer;
-    let mutable st: |psi|::PsiExecState;
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
     |psi|::reset_psi_module(@mutable pm);
 
     let src: [u8; 60] = "machine target() -> u64 { 42 } machine caller() -> u64 { 0 }";
@@ -519,9 +519,9 @@ machine g10_addresses_align_layout(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable buf: |psi|::PsiBuffer;
-    let mutable st: |psi|::PsiExecState;
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
 
     // Positive: `address_of(@x)` (storage NS 0x8000...) and `address_of::<helper>()` (code NS 0x4000...) are disjoint in Psi
     let src_addr: [u8; 135] = "machine helper() -> u64 { 1 } machine get_s(x: u64) -> address { address_of(@x) } machine get_c() -> address { address_of::<helper>() }";

@@ -11,7 +11,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Main { }
 
 machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable raster: |raster|::Raster;
+    mutable raster: |raster|::Raster;
     transition { _ -> blocks? read(main, @mutable raster, 0 as + |numeric_policy|::Wrapping) }
     machine read(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -77,6 +77,6 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

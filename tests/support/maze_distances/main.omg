@@ -16,7 +16,7 @@ reaches |process_authority|::StandardInput + |process_authority|::StandardError 
         "#.....#",
         "#######"
     ];
-    let mutable distances: [i32; 49];
+    mutable distances: [i32; 49];
     distances[8] = 1;
     flood(@terrain, @mutable distances, 1, 8);
     blocks? check_transcript(@distances, 0, 0, 0);

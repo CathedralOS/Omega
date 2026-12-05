@@ -299,7 +299,8 @@ fn a_literal_index_past_the_extent_is_an_unproved_bound() {
             &format!(
                 r#"
 data Table [copy] {{ cells: [u32; 256]; count: u64; }}
-machine pick(mutable table: Table) -> u32 {{
+machine pick(input: Table) -> u32 {{
+    mutable table: Table = input;
     {body}
 }}
 "#
@@ -368,9 +369,9 @@ fn a_guard_over_the_fields_of_a_formal_reaches_its_arm() {
     // the guard and the read leaves the read unbounded.
     let stored = |store: &str| {
         keyed_index(
-            "mutable key: Key",
+            "input: Key",
             &format!(
-                "let within: bool = key.slot < 256 && key.other < 256;\n    {store}\n    \
+                "mutable key: Key = input; let within: bool = key.slot < 256 && key.other < 256;\n    {store}\n    \
                  transition within {{ true -> sum(table.cells[key.slot]), _ -> none() }}"
             ),
         )
@@ -386,7 +387,7 @@ fn a_write_only_input_predicate_is_proved_at_the_call_and_can_expire() {
     let source = "data Cell { value: u32; }
         domain Cell::Before requires self.value == 0;
         machine overwrite(cell: @write Cell) requires cell in Before { cell.value = 73; }
-        machine root() { let mutable cell: Cell = Cell { value: 0 }; overwrite(@write cell); }";
+        machine root() { mutable cell: Cell = Cell { value: 0 }; overwrite(@write cell); }";
     assert_eq!(verdict(source, &["root"]), "accepted");
     let bad_input = source.replace("Cell { value: 0 }", "Cell { value: 9 }");
     let wrong = judged(&bad_input, &["root"]);
@@ -542,7 +543,7 @@ fn data_with_requires_is_lent_and_restored_at_loan_handback() {
     let gated = judged(
         "data Positive [copy] requires value > 0 { value: u64; }\n\
          machine consume(value: @mutable Positive) -> u64 { 1u64 }\n\
-         machine root() -> u64 { let mutable value: Positive; consume(@mutable value) }",
+         machine root() -> u64 { mutable value: Positive; consume(@mutable value) }",
         &["root"],
     );
     let [Ok(RouteVerdict::Rejected { unestablished, .. })] = gated.as_slice() else {
@@ -661,19 +662,21 @@ public data Pair [copy] { left: u64; right: u64; }
 public machine update(pair: @mutable Pair, value: u64) reaches none {
     pair.left = value;
 }
-machine root(mutable pair: Pair) -> u64
+machine root(pair: Pair) -> u64
 requires pair.right == 9
 ensures result == 9
 {
-    update(@mutable pair, 7);
-    pair.right
+    mutable updated_pair: Pair = pair;
+    update(@mutable updated_pair, 7);
+    updated_pair.right
 }
-public machine change_owned(mutable pair: Pair) -> Pair
+public machine change_owned(pair: Pair) -> Pair
 reaches none
 ensures result.left == 7
 {
-    pair.left = 7;
-    pair
+    mutable updated_pair: Pair = pair;
+    updated_pair.left = 7;
+    updated_pair
 }
 machine owned_result(pair: Pair) -> u64
 requires pair.left == 9
@@ -1010,7 +1013,7 @@ fn runtime_record_replacement_needs_an_intact_array_and_its_actual_bound() {
         format!(
             "data Item {{ value: u64; }}\n\
          data Table {{ items: [Item; 2]; side: Item; }}\n\
-         machine root(mutable table: Table, index: u64) -> u64 requires index < {bound} {{\n\
+         machine root(input: Table, index: u64) -> u64 requires index < {bound} {{ mutable table: Table = input;\n\
              {prefix}\n\
              table.items[index] = Item {{ value: 7 }};\n\
              table.items[index].value\n\
@@ -1267,7 +1270,7 @@ machine poll(target: @mutable Box, now: u64) -> u64 reaches Kernel blocks? {
     blocks? available(target, now)
 }
 machine entry() -> u64 reaches Kernel blocks? {
-    let mutable target: Box = Box { value: 1 };
+    mutable target: Box = Box { value: 1 };
     blocks? poll(@mutable target, 7)
 }
 ";

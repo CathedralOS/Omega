@@ -66,7 +66,7 @@ machine digests_hold() -> bool reaches none {
     ];
 
     // 3. Multi-chunk Merkle tree (1025 bytes of i % 251) -> d00278ae...
-    let mutable h_mc: |blake3|::Hasher = |blake3|::init();
+    mutable h_mc: |blake3|::Hasher = |blake3|::init();
     feed_pattern(@mutable h_mc, 1025u64);
     let d_mc: [u8; 32] = |blake3|::finalize(@h_mc);
     let want_mc: [u8; 32] = [
@@ -77,7 +77,7 @@ machine digests_hold() -> bool reaches none {
     ];
 
     // 4. PackageKeyIdentity GitHub vector (using reset + update_field) -> 42be2ebb...
-    let mutable h_pk: |blake3|::Hasher = |blake3|::init();
+    mutable h_pk: |blake3|::Hasher = |blake3|::init();
     |blake3|::update_byte(@mutable h_pk, 0xffu8);
     |blake3|::reset(@mutable h_pk);
     let dom: [u8; 29] = "omega-package-key-identity-v1";

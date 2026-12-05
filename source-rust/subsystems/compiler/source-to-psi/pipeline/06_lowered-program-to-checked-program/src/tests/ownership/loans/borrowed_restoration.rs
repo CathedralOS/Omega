@@ -66,7 +66,7 @@ fn a_whole_local_owned_home_is_repaired_before_its_reference_ends() {
     let program = |during: &str, repair: &str| {
         format!(
             "machine take(value: Inner, next: Inner) -> Inner {{\n\
-             let mutable owner: Inner = value;\n\
+             mutable owner: Inner = value;\n\
              let local: @mutable Inner = @mutable owner;\n\
              let taken: Inner = move $local;\n\
              {during}\n\
@@ -89,7 +89,7 @@ fn a_whole_local_owned_home_is_repaired_before_its_reference_ends() {
 fn missing_whole_local_repair() -> terminal_check_tables::program::Elaboration {
     let source = format!(
         "{DATA}machine take(value: Inner, next: Inner) -> Inner {{\n\
-         let mutable owner: Inner = value;\n\
+         mutable owner: Inner = value;\n\
          let local: @mutable Inner = @mutable owner;\n\
          let taken: Inner = move local;\n\
          taken\n}}\n"
@@ -229,8 +229,8 @@ fn malformed_return_claims_are_refused_before_unrestored_storage() {
 fn a_whole_local_repair_must_fill_the_captured_home() {
     rejected(
         "machine take(value: Inner, other: Inner, next: Inner) -> Inner {\n\
-         let mutable owner: Inner = value;\n\
-         let mutable unrelated: Inner = other;\n\
+         mutable owner: Inner = value;\n\
+         mutable unrelated: Inner = other;\n\
          let local: @mutable Inner = @mutable owner;\n\
          let taken: Inner = move $local;\n\
          unrelated = next;\n\
@@ -244,7 +244,7 @@ fn a_whole_owned_home_remains_captured_when_its_reference_moves() {
     let program = |repair: &str| {
         format!(
             "machine take(value: Inner, next: Inner) -> Inner {{\n\
-             let mutable owner: Inner = value;\n\
+             mutable owner: Inner = value;\n\
              let local: @mutable Inner = @mutable owner;\n\
              let taken: Inner = move $local;\n\
              let retained: @mutable Inner = move local;\n\
@@ -260,7 +260,7 @@ fn a_whole_owned_home_remains_captured_when_its_reference_moves() {
 fn ordinary_whole_owned_transfer_does_not_owe_borrowed_storage_repair() {
     accepted(
         "machine take(value: Inner) -> Inner {\n\
-         let mutable owner: Inner = value;\n\
+         mutable owner: Inner = value;\n\
          let taken: Inner = move owner;\n\
          taken\n}\n",
     );
@@ -271,7 +271,7 @@ fn a_whole_qualified_owned_origin_remains_explicitly_unsupported() {
     let source = "domain Inner::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;\n\
          machine stamp(value: Inner) -> Inner in Stamped { value as +Stamped }\n\
          machine take(value: Inner in Stamped, next: Inner in Stamped) -> Inner in Stamped {\n\
-         let mutable owner: Inner in Stamped = value;\n\
+         mutable owner: Inner in Stamped = value;\n\
          let local: @mutable Inner in Stamped = @mutable owner;\n\
          let taken: Inner in Stamped = move local;\n\
          $local = next;\n\
@@ -290,7 +290,7 @@ fn a_local_owned_field_is_restored_before_its_reference_is_released() {
     let program = |restore: &str| {
         format!(
             "machine take(value: Holder, next: Inner) -> Inner {{\n\
-         let mutable owner: Holder = value;\n\
+         mutable owner: Holder = value;\n\
          let local: @mutable Holder = @mutable owner;\n\
          let taken: Inner = move local.inner;\n\
          {restore}\n\
@@ -308,7 +308,7 @@ fn a_local_owned_field_is_restored_before_its_reference_is_released() {
 fn an_ordinary_owned_partial_move_owes_no_borrowed_storage_repair() {
     accepted(
         "machine take(value: Holder) -> Inner {\n\
-         let mutable owner: Holder = value;\n\
+         mutable owner: Holder = value;\n\
          let taken: Inner = move owner.inner;\n\
          taken\n}\n",
     );
@@ -320,7 +320,7 @@ fn a_local_window_restores_only_the_storage_its_reference_captured() {
         format!(
             "data Separate {{ lent: Holder; other: Inner; }}\n\
          machine take(value: Separate, next: Inner) -> Inner {{\n\
-         let mutable owner: Separate = value;\n\
+         mutable owner: Separate = value;\n\
          let local: @mutable Holder = @mutable owner.lent;\n\
          let taken: Inner = move local.inner;\n\
          let detached: Inner = move owner.other;\n\
@@ -374,7 +374,7 @@ fn an_owned_field_window_keeps_its_loan_after_the_carrier_moves() {
     let program = |restore: &str| {
         format!(
             "machine take(value: Holder, next: Inner) -> Inner {{\n\
-         let mutable owner: Holder = value;\n\
+         mutable owner: Holder = value;\n\
          let local: @mutable Holder = @mutable owner;\n\
          let taken: Inner = move local.inner;\n\
          let repair: @mutable Holder = move local;\n\
@@ -394,7 +394,7 @@ fn a_field_replacement_keeps_the_old_loan_during_rhs_evaluation() {
     rejected(
         "data Held<'storage> { item: @'storage mutable Inner; }\n\
          machine replace(owner: @mutable Inner) {\n\
-             let mutable held: Held = Held { item: @mutable $owner };\n\
+             mutable held: Held = Held { item: @mutable $owner };\n\
              held.item = @mutable $owner;\n\
          }\n",
         "TwiceExclusive",
@@ -405,7 +405,7 @@ fn a_field_replacement_keeps_the_old_loan_during_rhs_evaluation() {
 fn a_last_reference_use_does_not_authorize_parent_use_before_actual_release() {
     let source = format!(
         "{DATA}machine read(value: Holder, next: Inner) -> u32 {{\n\
-         let mutable owner: Holder = value;\n\
+         mutable owner: Holder = value;\n\
          let local: @mutable Holder = @mutable owner;\n\
          let taken: Inner = move local.inner;\n\
          local.inner = next;\n\
@@ -627,7 +627,7 @@ fn a_window_through_a_local_reference_fences_the_same_calls() {
     let program = |first: &str, second: &str| {
         format!(
             "{CLOCK}machine keep() -> Inner {{\n    \
-             let mutable holder: Holder = Holder {{ inner: Inner {{ value: 3u32 }}, tag: 1u32 }};\n    \
+             mutable holder: Holder = Holder {{ inner: Inner {{ value: 3u32 }}, tag: 1u32 }};\n    \
              let local: @mutable Holder = @mutable holder;\n    \
              let taken: Inner = move local.inner;\n    {first}\n    {second}\n    taken\n}}\n"
         )
@@ -1055,7 +1055,7 @@ fn taking_a_whole_referent_requires_its_child_loan_to_have_ended() {
              machine swap(holder: @mutable Inner, next: Inner) -> Inner {{\n    \
              let held: @u32 = @holder.value;\n    {before}\n    \
              let taken: Inner = move holder;\n    {during}\n    \
-             holder = next;\n    taken\n}}\n"
+             $holder = next;\n    taken\n}}\n"
         )
     };
     accepted(&program("observe(held);", ""));
@@ -1135,8 +1135,8 @@ fn a_borrowed_field_window_publishes_and_executes_the_original_storage() {
         .replace("$owner = next;", "owner.item = next;")
         .replace("second: Item", "second: Box")
         .replace(
-            "let mutable owner: Item = Item { value: 3u32 };",
-            "let mutable owner: Box = Box { item: Item { value: 3u32 } };",
+            "mutable owner: Item = Item { value: 3u32 };",
+            "mutable owner: Box = Box { item: Item { value: 3u32 } };",
         )
         .replace("owner.value", "owner.item.value");
     execute_restoration(&source);
@@ -1492,7 +1492,7 @@ machine repair(choice: @mutable Choice) {
     $choice = Choice::Right { token: Token { value: ((value as + |numeric_policy|::Wrapping) + (1u64 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping } };
 }
 machine build_entry() crashes? Trap {
-    let mutable boxed: Boxed = Boxed { marker: 19u64, choice: Choice::Left { token: Token { value: 41u64 } } };
+    mutable boxed: Boxed = Boxed { marker: 19u64, choice: Choice::Left { token: Token { value: 41u64 } } };
     repair(@mutable boxed.choice);
     let marker: u64 = boxed.marker;
     let result: u64 = take(boxed.choice);
@@ -1755,7 +1755,7 @@ machine swap(p: @mutable [Cell; 4], i: u64, j: u64)
 }
 
 machine main() crashes? Trap {
-    let mutable cells: [Cell; 4] = [
+    mutable cells: [Cell; 4] = [
         Cell { value: 10u32 },
         Cell { value: 20u32 },
         Cell { value: 30u32 },
@@ -1818,18 +1818,18 @@ machine consume_outer(choice: OuterChoice) -> u64 {
 }
 
 machine main() crashes? Trap {
-    let mutable absent: Holder = Holder { marker: 30, choice: OuterChoice::Absent {} };
-    let mutable empty: Holder = Holder {
+    mutable absent: Holder = Holder { marker: 30, choice: OuterChoice::Absent {} };
+    mutable empty: Holder = Holder {
         marker: 40,
         choice: OuterChoice::Present { inner: InnerChoice::Empty {} },
     };
-    let mutable populated: Holder = Holder {
+    mutable populated: Holder = Holder {
         marker: 50,
         choice: OuterChoice::Present {
             inner: InnerChoice::Value { token: Token { value: 7 } },
         },
     };
-    let mutable single: InnerChoice = InnerChoice::Empty {};
+    mutable single: InnerChoice = InnerChoice::Empty {};
     let populated_tag: u64 = populate_inner(@mutable single);
     clear(@mutable absent.choice);
     clear(@mutable empty.choice);

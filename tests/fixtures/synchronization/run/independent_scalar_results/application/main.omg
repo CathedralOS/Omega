@@ -6,7 +6,7 @@ machine wait(signal: @|signals|::Signal) terminates? {
 }
 machine main() reaches |signals|::Samples terminates? {
     let observed: u32 = |signals|::Samples::read(0);
-    let mutable signal: |signals|::Signal;
+    mutable signal: |signals|::Signal;
     signal.word.store(observed, Publish);
     wait(@signal);
 }

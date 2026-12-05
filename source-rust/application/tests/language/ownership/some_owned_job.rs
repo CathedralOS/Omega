@@ -535,7 +535,7 @@ public data CounterPlacement = Counter in Counter::Placed;
 public WordLayout satisfies |layout|::FixedLayout<Word> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
         entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 16 } };
@@ -546,7 +546,7 @@ public WordLayout satisfies |layout|::FixedLayout<Word> {
 public WordAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Word::prefix),
             |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
         |access|::observe(@mutable plan, |reflect|::field(Word::value),
@@ -560,7 +560,7 @@ public WordAccess satisfies |layout|::AccessPolicy {
 public CounterLayout satisfies |layout|::FixedLayout<Counter> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
         |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 16, size_is_dynamic: false, align: 8 }
@@ -570,7 +570,7 @@ public CounterLayout satisfies |layout|::FixedLayout<Counter> {
 public CounterAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Counter::count),
             |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
         |access|::observe(@mutable plan, |reflect|::field(Counter::bias),
@@ -582,7 +582,7 @@ public CounterAccess satisfies |layout|::AccessPolicy {
 MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
     machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile {
         let services: [u64; 32];
-        let mutable regions: [|layout|::ResourceRegion; 32];
+        mutable regions: [|layout|::ResourceRegion; 32];
         regions[0] = |layout|::ResourceRegion {
             range: |layout|::RelativeRange { offset: 0, length: storage.length },
             peer: |layout|::PeerWritability::Exclusive,
@@ -665,7 +665,7 @@ machine mutate_and_retire_word(
     owner: |owned|::ResidentOwner<WordPlacement, PoolA, Word>
 ) -> Settled reaches none crashes? Trap {
     let { extent, align } = move owner;
-    let mutable resident: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = move extent;
+    mutable resident: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = move extent;
     let view: @mutable WordStorage in Word::Placed =
         |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable resident);
     let before: u64 = view.value;
@@ -688,7 +688,7 @@ machine mutate_and_retire_counter(
     owner: |owned|::ResidentOwner<CounterPlacement, PoolA, Counter>
 ) -> Settled reaches none crashes? Trap {
     let { extent, align } = move owner;
-    let mutable resident: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<CounterPlacement, Counter> = move extent;
+    mutable resident: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<CounterPlacement, Counter> = move extent;
     let view: @mutable CounterStorage in Counter::Placed =
         |access|::view_resident_mut::<CounterPlacement, Counter, CounterStorage in Counter::Placed>(@mutable resident);
     let before: u64 = view.count;
@@ -912,7 +912,7 @@ machine settle_guard(owner: Owner<LocalGuard>) -> u64 suspends? reaches none {
 // attach to `critical_step` or `close_sync` merely because they share a package.
 public machine in_critical_section(job: ResourceJob<some S>) -> u64 reaches none {
     let { owner, critical_step, close_sync, settle_async as _ } = move job;
-    let mutable held: Owner<S> = move owner;
+    mutable held: Owner<S> = move owner;
     let stepped: u64 = (critical_step)(@mutable held);
     let closed: u64 = (close_sync)(move held);
     stepped +% closed
@@ -922,7 +922,7 @@ public machine in_critical_section(job: ResourceJob<some S>) -> u64 reaches none
 // it across a suspension crossing, and settles it with the suspending operation.
 machine run_across_suspension(job: ResourceJob<some S>) -> u64 suspends? reaches none {
     let { owner, critical_step, close_sync as _, settle_async } = move job;
-    let mutable held: Owner<S> = move owner;
+    mutable held: Owner<S> = move owner;
     let before: u64 = (critical_step)(@mutable held);
     let paused: u64 = suspends? yield_point(before);
     let settled: u64 = suspends? (settle_async)(move held);
@@ -1006,7 +1006,7 @@ machine main() suspends? crashes? Trap {
     // hidden owner (`self.align > 0`) is open must be refused.
     let open_window_across_suspend = SOURCE.replace(
         "machine settle_guard(owner: Owner<LocalGuard>) -> u64 suspends? reaches none {\n    let { state, align } = move owner;\n    let resumed: u64 = suspends? yield_point(state);\n    resumed +% align\n}",
-        "machine settle_guard(mutable owner: Owner<LocalGuard>) -> u64 suspends? reaches none {\n    owner.align = 0u64;\n    let resumed: u64 = suspends? yield_point(owner.state);\n    owner.align = 8u64;\n    let { state as _, align } = move owner;\n    resumed +% align\n}",
+        "machine settle_guard(owner: Owner<LocalGuard>) -> u64 suspends? reaches none { mutable updated_owner: Owner<LocalGuard> = owner;\n    updated_owner.align = 0u64;\n    let resumed: u64 = suspends? yield_point(updated_owner.state);\n    updated_owner.align = 8u64;\n    let { state as _, align } = move updated_owner;\n    resumed +% align\n}",
     );
     assert_ne!(open_window_across_suspend, SOURCE);
     let (output, report) = program::invoke(&open_window_across_suspend, &["--check"]);

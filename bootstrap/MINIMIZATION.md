@@ -52,7 +52,7 @@ The Omega-written compiler should follow the structure of
 stages, Psi/Omega ownership boundaries, representations and core mechanisms.
 This is a structural reference, not a requirement for line-by-line translation.
 Reasonable simplifications and improvements are welcome. Keep the implementation
-within a deliberate subset of the language it implements so that this structural
+within the [documented self-host subset](omega/SUBSET.md) of the language it implements so that this structural
 correspondence does not force every product-language facility into the bootstrap
 compiler. Required source semantics and safety checks remain binding.
 

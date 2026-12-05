@@ -16,7 +16,7 @@ public LinuxX86_64CCalling satisfies |abi|::CallingPolicy {
 }
 
 machine sysv_amd64_c_plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
-    let mutable plan: |abi|::BoundaryEntryPlan = |posix|::posix_byte_view_system_v_entry();
+    mutable plan: |abi|::BoundaryEntryPlan = |posix|::posix_byte_view_system_v_entry();
     plan.state.permitted_transitive_use.instruction_pointer = true;
     plan.state.permitted_transitive_use.stack_pointer = true;
     plan.state.permitted_transitive_use.control_state = true;
@@ -231,7 +231,7 @@ machine sysv_classify_root(signature: @|abi|::BoundarySignature, root: u64) -> S
         shape: @|abi|::ValueShape) -> SysvClassified
     requires shape.byte_size >= 1, shape.byte_size <= 16
     {
-        let mutable st: SysvScanState;
+        mutable st: SysvScanState;
         st.ok = true;
         st.leaf_count = 0;
         st.hfa_ok = true;
@@ -611,7 +611,7 @@ machine sysv_amd64_c_signature(signature: @|abi|::BoundarySignature,
     {
         plan.call.parameter_count = signature.parameter_count;
         plan.call.callback_materialization_count = 0;
-        let mutable st: SysvPlacementState = SysvPlacementState {
+        mutable st: SysvPlacementState = SysvPlacementState {
             ok: true, integer_index: 0, float_index: 0, stack_offset: 0
         };
         sysv_place_result(signature, plan, @mutable st);
@@ -895,7 +895,7 @@ terminates by remaining
         ordinal: u64, c: SysvClassified, remaining: u64)
     requires signature.parameter_count <= 32, ordinal < 32, remaining > 0
     {
-        let mutable place: |abi|::ValuePlacement;
+        mutable place: |abi|::ValuePlacement;
         place.shape = sysv_to_abi_shape(c);
         place.location_count = 0;
         plan.call.parameters[ordinal] = place;
@@ -942,7 +942,7 @@ terminates by remaining
         let i1: u64 = st.integer_index + flag_u64(!c.first_sse);
         let f1: u64 = st.float_index + flag_u64(c.first_sse);
         let r1: |abi|::MachineRegister = arg_reg_for_eb(c.second_sse, i1, f1);
-        let mutable place: |abi|::ValuePlacement;
+        mutable place: |abi|::ValuePlacement;
         place.shape = sysv_to_abi_shape(c);
         place.location_count = 2;
         place.locations[0] = |abi|::ValueLocation::Register {
@@ -993,7 +993,7 @@ terminates by remaining
     requires signature.parameter_count <= 32, ordinal < 32, c.byte_size > 8, c.byte_size <= 16,
         st.float_index <= 6, remaining > 0
     {
-        let mutable place: |abi|::ValuePlacement;
+        mutable place: |abi|::ValuePlacement;
         place.shape = sysv_to_abi_shape(c);
         place.location_count = 2;
         place.locations[0] = |abi|::ValueLocation::Register {
@@ -1016,7 +1016,7 @@ terminates by remaining
         ordinal: u64, c: SysvClassified, remaining: u64)
     requires signature.parameter_count <= 32, ordinal < 32, st.float_index < 8, remaining > 0
     {
-        let mutable place: |abi|::ValuePlacement;
+        mutable place: |abi|::ValuePlacement;
         place.shape = sysv_to_abi_shape(c);
         place.location_count = 1;
         place.locations[0] = |abi|::ValueLocation::Register {
@@ -1046,7 +1046,7 @@ terminates by remaining
     requires signature.parameter_count <= 32, ordinal < 32, c.byte_size > 8, c.byte_size <= 16,
         st.integer_index <= 4, remaining > 0
     {
-        let mutable place: |abi|::ValuePlacement;
+        mutable place: |abi|::ValuePlacement;
         place.shape = sysv_to_abi_shape(c);
         place.location_count = 2;
         place.locations[0] = |abi|::ValueLocation::Register {
@@ -1080,7 +1080,7 @@ terminates by remaining
         ordinal: u64, c: SysvClassified, remaining: u64)
     requires signature.parameter_count <= 32, ordinal < 32, st.integer_index < 6, remaining > 0
     {
-        let mutable place: |abi|::ValuePlacement;
+        mutable place: |abi|::ValuePlacement;
         place.shape = sysv_to_abi_shape(c);
         place.location_count = 1;
         place.locations[0] = |abi|::ValueLocation::Register {
@@ -1112,7 +1112,7 @@ terminates by remaining
     {
         let slot_align: u64 = sysv_max(c.alignment, 8);
         let offset: u64 = sysv_align_up(st.stack_offset, slot_align);
-        let mutable place: |abi|::ValuePlacement;
+        mutable place: |abi|::ValuePlacement;
         place.shape = sysv_to_abi_shape(c);
         place.location_count = 1;
         place.locations[0] = |abi|::ValueLocation::Stack {
@@ -1131,7 +1131,7 @@ terminates by remaining
         ordinal: u64, c: SysvClassified, remaining: u64)
     requires signature.parameter_count <= 32, ordinal < 32, remaining > 0
     {
-        let mutable place: |abi|::ValuePlacement;
+        mutable place: |abi|::ValuePlacement;
         place.shape = sysv_to_abi_shape(c);
         sysv_spill_fragments(@mutable place, st, c);
         plan.call.parameters[ordinal] = place;

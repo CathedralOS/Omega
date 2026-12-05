@@ -22,7 +22,7 @@ fn a_final_swap_keeps_its_lender_live_through_the_access() {
         .unwrap();
     let source = declarations.to_owned()
         + r#"machine main() crashes? Trap {
-    let mutable value: Value = Value { numbers: [17, 31] };
+    mutable value: Value = Value { numbers: [17, 31] };
     let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable value);
     let displaced: u64 = |layout|::swap::<|layout|::Accessor<u64>, u64>(@mutable view.numbers[1], 47u64);
     transition displaced == 31 { true -> done(), false -> wrong() }
@@ -40,7 +40,7 @@ fn runtime_indexed_lenders_keep_their_existing_scalar_read() {
     let source = declarations.to_owned()
         + r#"machine main() crashes? Trap { examine(0u64); }
 machine examine(index: u64) requires index < 2u64 crashes? Trap {
-    let mutable rows: [Value; 2] = [Value { numbers: [2, 3] }, Value { numbers: [5, 7] }];
+    mutable rows: [Value; 2] = [Value { numbers: [2, 3] }, Value { numbers: [5, 7] }];
     let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable rows[index]);
     let received: u64 = view.numbers[0];
 }"#;
@@ -82,7 +82,7 @@ fn placed_swap_and_take_are_independent_permissions() {
     let (declarations, _) = PLACED_STABLE_TRANSFER.split_once("machine main()").unwrap();
     let swap_only = declarations.replace("take: true, write: true", "take: false, write: false")
         + r#"machine main() crashes? Trap {
-    let mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
+    mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
     let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable value);
     let displaced: Token = |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });
     let correct: bool = displaced.guard == 101 && value.number.guard == 202;
@@ -111,7 +111,7 @@ fn placed_stable_write_cannot_discard_an_occupied_resource() {
         .replace("take: true", "take: false")
         .replace("swap: true", "swap: false")
         + r#"machine main() {
-    let mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
+    mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
     let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable value);
     |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });
 }"#;
@@ -132,7 +132,7 @@ fn placed_take_must_restore_the_lender_before_handback() {
     |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number)
 }
 machine main() {
-    let mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
+    mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
     let removed: Token = remove_without_refill(@mutable value);
     drop_token(removed);
 }"#;
@@ -159,7 +159,7 @@ public data ValueStorage = |layout|::LayoutStorage<Value, ValueLayout>;
 public ValueLayout satisfies |layout|::FixedLayout<Value> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 }
     }
@@ -168,7 +168,7 @@ public ValueLayout satisfies |layout|::FixedLayout<Value> {
 public ValueAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Value::number),
             |layout|::FieldAccess::Stable { read: false, take: true, write: true, swap: true, exposure: |layout|::Exposure::Exported });
         plan
@@ -176,7 +176,7 @@ public ValueAccess satisfies |layout|::AccessPolicy {
 }
 
 machine main() crashes? Trap {
-    let mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
+    mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
     let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable value);
     let original: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number);
     |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });
@@ -272,7 +272,7 @@ public data PairStorage = |layout|::LayoutStorage<Pair, PairLayout>;
 public PairLayout satisfies |layout|::FixedLayout<Pair> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 16 } };
         |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 32, size_is_dynamic: false, align: 8 }
@@ -282,7 +282,7 @@ public PairLayout satisfies |layout|::FixedLayout<Pair> {
 public PairAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Pair::first),
             |layout|::FieldAccess::Stable { read: false, take: true, write: true, swap: true, exposure: |layout|::Exposure::Exported });
         |access|::observe(@mutable plan, |reflect|::field(Pair::second),
@@ -292,7 +292,7 @@ public PairAccess satisfies |layout|::AccessPolicy {
 }
 
 machine main() crashes? Trap {
-    let mutable pair: Pair = Pair {
+    mutable pair: Pair = Pair {
         first: Token { id: 11, guard: 111 },
         second: Token { id: 22, guard: 222 },
     };
@@ -369,7 +369,7 @@ public data PairStorage = |layout|::LayoutStorage<Pair, PairLayout>;
 public PairLayout satisfies |layout|::FixedLayout<Pair> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 32, size_is_dynamic: false, align: 8 }
     }
@@ -378,7 +378,7 @@ public PairLayout satisfies |layout|::FixedLayout<Pair> {
 public PairAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Pair::tokens),
             |layout|::FieldAccess::Stable { read: false, take: true, write: true, swap: true, exposure: |layout|::Exposure::Exported });
         plan
@@ -386,7 +386,7 @@ public PairAccess satisfies |layout|::AccessPolicy {
 }
 
 machine main() crashes? Trap {
-    let mutable pair: Pair = Pair {
+    mutable pair: Pair = Pair {
         tokens: [Token { id: 17, guard: 101 }, Token { id: 31, guard: 202 }],
     };
     let view: @mutable PairStorage in Pair::Placed = |access|::view_mut::<Pair, PairStorage in Pair::Placed>(@mutable pair);
@@ -414,7 +414,7 @@ machine main() crashes? Trap {
 fn placed_linear_transfers_restore_the_runtime_selected_element() {
     let (declarations, _) = PLACED_LINEAR_ARRAY.split_once("machine main()").unwrap();
     let body = r#"machine examine(index: u64, wanted: u64, guard: u64) requires index < 2u64 crashes? Trap {
-    let mutable pair: Pair = Pair { tokens: [Token { id: 17, guard: 101 }, Token { id: 31, guard: 202 }] };
+    mutable pair: Pair = Pair { tokens: [Token { id: 17, guard: 101 }, Token { id: 31, guard: 202 }] };
     let view: @mutable PairStorage in Pair::Placed = |access|::view_mut::<Pair, PairStorage in Pair::Placed>(@mutable pair);
     let taken: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[index]);
     |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.tokens[index], Token { id: 47, guard: 303 });

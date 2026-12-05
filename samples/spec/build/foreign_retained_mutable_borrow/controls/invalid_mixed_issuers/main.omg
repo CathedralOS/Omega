@@ -52,7 +52,7 @@ machine main(main: @mutable Main) reaches Reader, Writer crashes? Trap {
     let shared_capacity: SharedCapacity in SharedCapacity::Available = Reader::acquire();
     let mutable_capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
     let shared_buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
-    let mutable mutable_buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
+    mutable mutable_buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
     let original: u64 = mutable_buffer.value;
     let shared_pending: Pending = Reader::register(shared_capacity, @shared_buffer);
     let shared_forwarded: Pending in Pending::Retained = forward(shared_pending);
@@ -64,8 +64,8 @@ machine main(main: @mutable Main) reaches Reader, Writer crashes? Trap {
     let mutable_routed: Pending in Pending::Retained = mutable_envelope.pending;
     let forbidden: u64 = mutable_buffer.value;
     let readable: u64 = shared_buffer.value;
-    let mutable shared_observed: u64 = 0;
-    let mutable mutable_observed: u64 = 0;
+    mutable shared_observed: u64 = 0;
+    mutable mutable_observed: u64 = 0;
     let mutable_returned: Capacity in Capacity::Available = Writer::complete(mutable_routed, @mutable mutable_observed) as +Capacity::Available;
     Writer::release(mutable_returned);
     let shared_returned: SharedCapacity in SharedCapacity::Available = Reader::complete(shared_routed, @mutable shared_observed);
@@ -80,6 +80,6 @@ machine main(main: @mutable Main) reaches Reader, Writer crashes? Trap {
     machine bad() crashes Trap { crash Trap; }
 }
 machine entry_start() reaches Reader, Writer crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

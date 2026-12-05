@@ -273,7 +273,15 @@ impl Program<'_> {
                     if self.record_parameter(parameter.symbol).is_some() {
                         continue;
                     }
-                    if !self.binder_application_names(view_owner, receiver, parameter.symbol) {
+                    let named_by_arguments = self.const_scope.iter().any(|input| {
+                        input.symbol == parameter.symbol
+                            && arguments
+                                .iter()
+                                .any(|argument| argument.any_value_id(|value| value == input.value))
+                    });
+                    if !self.binder_application_names(view_owner, receiver, parameter.symbol)
+                        && !named_by_arguments
+                    {
                         continue;
                     }
                     let value_type = self.value_type(id, type_reference)?;

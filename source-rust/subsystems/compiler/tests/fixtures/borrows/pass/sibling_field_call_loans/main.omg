@@ -14,8 +14,9 @@ machine fill(fd: u64, status: @mutable Status) -> u64 {
 machine pick(table: @Table, item: @u64) -> u64 { $item }
 
 machine inspect(handle: @mutable Handle) -> bool {
+    let before: u64 = fill(handle.status.size, @mutable handle.status);
     let fd: u64 = fill(handle.fd, @mutable handle.status);
-    fd == 3 && handle.status.size == 40 && handle.status.mode == 5
+    before == 0 && fd == 3 && handle.status.size == 40 && handle.status.mode == 5
 }
 
 machine look(table: @Table) -> u64 requires table.count < 4 {
@@ -23,7 +24,7 @@ machine look(table: @Table) -> u64 requires table.count < 4 {
 }
 
 machine main() crashes? Trap {
-    let mutable handle: Handle = Handle { fd: 3, status: Status { size: 0, mode: 5 } };
+    mutable handle: Handle = Handle { fd: 3, status: Status { size: 0, mode: 5 } };
     let table: Table = Table { count: 2, items: [10, 20, 30, 40] };
     let filled: bool = inspect(@mutable handle);
     let picked: u64 = look(@table);
@@ -32,5 +33,5 @@ machine main() crashes? Trap {
         false -> bad()
     }
     machine good() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

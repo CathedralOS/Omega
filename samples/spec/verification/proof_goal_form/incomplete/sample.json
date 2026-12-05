@@ -1,0 +1,8 @@
+{
+  "role": "expected-incomplete",
+  "incomplete": {
+    "code": 36,
+    "resource": "coverage_proof_goal_forms",
+    "obligation_contains": "cannot prove requires contract for call accept_pair from forward_pair"
+  }
+}

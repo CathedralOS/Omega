@@ -53,6 +53,6 @@ machine main(clearance: @mutable Clearance) terminates? blocks? reaches |process
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Clearance;
+    mutable entry_storage: Clearance;
     blocks? main(@mutable entry_storage);
 }

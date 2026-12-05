@@ -15,7 +15,7 @@ def kernel_lookup():
             transition { _ -> lookup_param(index,args) }
         """ + states + """}
         machine main()->u8 {
-            let mutable args:[u16;3]; args[1]=513;
+            mutable args:[u16;3]; args[1]=513;
             let found:LevelRes=lookup(1,@args[..]);
             let absent:LevelRes=lookup(3,@args[..]);
             match found.handle==513u16 && found.err==ERR_OK && absent.err==ERR_UNBOUND_LEVEL_PARAM {

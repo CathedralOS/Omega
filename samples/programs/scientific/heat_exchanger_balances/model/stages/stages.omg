@@ -29,11 +29,11 @@ machine trial(input: @|input|::Input, pair: @mutable Pair) terminates? {
     machine done() { }
 }
 public machine solve(input: @|input|::Input, solution: @mutable Solution) -> bool terminates? {
-    let mutable base: Pair;
+    mutable base: Pair;
     base.hot = input.hot_in;
     base.cold = 0.0;
     trial(input, @mutable base);
-    let mutable slope: Pair;
+    mutable slope: Pair;
     slope.hot = 0.0;
     slope.cold = 1.0;
     trial(input, @mutable slope);
@@ -42,7 +42,7 @@ public machine solve(input: @|input|::Input, solution: @mutable Solution) -> boo
         false -> bad()
     }
     machine resolved(input: @|input|::Input, solution: @mutable Solution, base: f64, slope: f64) -> bool terminates? {
-        let mutable pair: Pair;
+        mutable pair: Pair;
         pair.hot = input.hot_in;
         pair.cold = (input.cold_in - base) / slope;
         solution.hot[0] = pair.hot;

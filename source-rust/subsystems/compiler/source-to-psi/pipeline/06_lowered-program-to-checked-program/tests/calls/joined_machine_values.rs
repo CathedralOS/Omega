@@ -551,7 +551,7 @@ machine consume_provider(p: |provider|::Provider<Preview>) {}
         r#"{header}
 machine replace_after_use(v1_img: @[u8], v1_desc: @[u8], v2_img: @[u8], v2_desc: @[u8]) -> i32
 crashes? Trap {{
-    let mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
+    mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
     let next: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v2_img, v2_desc);
     let ops: @Preview = |provider|::get(@preview);
     let read: Preview::read = ops.read;
@@ -573,7 +573,7 @@ crashes? Trap {{
         r#"{header}
 machine bad_replace(v1_img: @[u8], v1_desc: @[u8], v2_img: @[u8], v2_desc: @[u8]) -> i32
 crashes? Trap {{
-    let mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
+    mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
     let next: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v2_img, v2_desc);
     let ops: @Preview = |provider|::get(@preview);
     let read: Preview::read = ops.read;
@@ -614,7 +614,7 @@ crashes? Trap {{
         r#"{header}
 machine bad_helper_call(v1_img: @[u8], v1_desc: @[u8], v2_img: @[u8], v2_desc: @[u8]) -> i32
 crashes? Trap {{
-    let mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
+    mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
     let next: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v2_img, v2_desc);
     let ops: @Preview = |provider|::get(@preview);
     let read: Preview::read = ops.read;
@@ -636,7 +636,7 @@ crashes? Trap {{
         r#"{header}
 machine bad_extract(v1_img: @[u8], v1_desc: @[u8], v2_img: @[u8], v2_desc: @[u8]) -> i32
 crashes? Trap {{
-    let mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
+    mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
     let next: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v2_img, v2_desc);
     let read: Preview::read = extract_reader(@preview);
     preview = next;
@@ -657,7 +657,7 @@ crashes? Trap {{
         r#"{header}
 machine bad_forward(v1_img: @[u8], v1_desc: @[u8], v2_img: @[u8], v2_desc: @[u8]) -> i32
 crashes? Trap {{
-    let mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
+    mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
     let next: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v2_img, v2_desc);
     let ops: @Preview = |provider|::get(@preview);
     let read: Preview::read = forward_reader(ops.read);

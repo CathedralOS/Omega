@@ -78,7 +78,7 @@ machine entry_start()
 terminates? blocks?
 reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let pause: [u8; 256];
-    let mutable entry_storage: Main = Main {
+    mutable entry_storage: Main = Main {
         items: [
             Item { id: 0, name: @""[..] as +Utf8 },
             Item { id: 0, name: @""[..] as +Utf8 },

@@ -61,17 +61,19 @@ requires Rooms >= 1 && actor.room < Rooms && direction >= 0 && direction < 4
     }
 }
 
-machine face<const Rooms: u64>(mutable actor: |actor_state|::Actor<Rooms>, direction: i32) -> |actor_state|::Actor<Rooms>
+machine face<const Rooms: u64>(actor: |actor_state|::Actor<Rooms>, direction: i32) -> |actor_state|::Actor<Rooms>
 requires Rooms >= 1 && direction >= 0 && direction < 4 {
-    actor.facing = direction;
-    actor
+    mutable updated_actor: |actor_state|::Actor<Rooms> = actor;
+    updated_actor.facing = direction;
+    updated_actor
 }
 
-machine locate<const Rooms: u64>(mutable actor: |actor_state|::Actor<Rooms>, direction: i32, position: |actor_state|::Position) -> |actor_state|::Actor<Rooms>
+machine locate<const Rooms: u64>(actor: |actor_state|::Actor<Rooms>, direction: i32, position: |actor_state|::Position) -> |actor_state|::Actor<Rooms>
 requires Rooms >= 1 && direction >= 0 && direction < 4 {
-    actor.facing = direction;
-    actor.position = position;
-    actor
+    mutable updated_actor: |actor_state|::Actor<Rooms> = actor;
+    updated_actor.facing = direction;
+    updated_actor.position = position;
+    updated_actor
 }
 
 machine arrive<const Rooms: u64>(actor: |actor_state|::Actor<Rooms>, direction: i32, exit: |rooms|::Exit<Rooms>) -> |actor_state|::Actor<Rooms>
@@ -87,11 +89,12 @@ requires Rooms >= 1 && direction >= 0 && direction < 4 {
         _ -> install(actor, direction, destination, |actor_state|::Position { x: |configuration|::ROOM_WIDTH - |configuration|::ARRIVAL_INSET - 2, y: actor.position.y })
     }
     }
-    machine install(mutable actor: |actor_state|::Actor<Rooms>, direction: i32, destination: u64, position: |actor_state|::Position) -> |actor_state|::Actor<Rooms>
+    machine install(actor: |actor_state|::Actor<Rooms>, direction: i32, destination: u64, position: |actor_state|::Position) -> |actor_state|::Actor<Rooms>
     requires Rooms >= 1 && direction >= 0 && direction < 4 && destination < Rooms {
-        actor.room = destination;
-        actor.facing = direction;
-        actor.position = position;
-        actor
+        mutable updated_actor: |actor_state|::Actor<Rooms> = actor;
+        updated_actor.room = destination;
+        updated_actor.facing = direction;
+        updated_actor.position = position;
+        updated_actor
     }
 }

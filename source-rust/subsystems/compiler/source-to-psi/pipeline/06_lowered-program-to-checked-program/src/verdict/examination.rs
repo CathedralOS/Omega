@@ -137,9 +137,7 @@ pub(super) fn examine(
                 .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
                 .map_err(|error| no_shared_analyses(&elaboration, error))?;
             let _ = check_affine(&elaboration, &analyses, further)?;
-            return Err(fall_back_or_defect(
-                Roster::of(&elaboration).locate(refused),
-            ));
+            return Err(discharge_refusal(&elaboration, refused));
         }
     };
     // `prepare_discharge` made the last module edit before publishing rankings.
@@ -176,10 +174,51 @@ pub(super) fn examine(
             discharged,
             affine_unestablished,
         }),
-        Err(refused) => Err(fall_back_or_defect(
-            Roster::of(&elaboration).locate(refused),
-        )),
+        Err(refused) => Err(discharge_refusal(&elaboration, refused)),
     }
+}
+
+/// Content replay can reject a published guarantee before machine verdicts
+/// exist. Resolve its contract coordinate against this machine's minted row.
+fn discharge_refusal(elaboration: &Elaboration, refused: Refusal) -> Checked<RouteVerdict> {
+    if refused.reason == RefusalReason::Unproved(UnprovedCause::NoDerivation)
+        && let terminal_check_tables::RefusalSite::Machine(machine, Construct::Obligation(id)) =
+            refused.site
+        && let Some(tables) = elaboration.tables.machines.get(machine)
+        && let Some(row) = tables.obligations.get(id)
+        && let ObligationKind::PublishedGuarantee { clause } = row.kind
+        && let Some(guarantee) = elaboration
+            .module
+            .machine(machine)
+            .and_then(|body| body.ensures.get(clause as usize))
+        && guarantee.obligation == id
+        && matches!(
+            guarantee.proposition,
+            semantic_vocabulary::Proposition::ContentConservation(_)
+        )
+    {
+        let sources =
+            terminal_check_tables::row(&elaboration.sources, machine, machine, Construct::Machine)?;
+        let site = source_of(sources, machine, Construct::Obligation(id))?;
+        return Ok(RouteVerdict::Rejected {
+            formations: Vec::new(),
+            violations: Vec::new(),
+            unproved: vec![UnprovedObligation {
+                machine,
+                source: ObligationSource::Lowered(id),
+                kind: row.kind,
+                site,
+                cause: UnprovedCause::NoDerivation,
+                detail: refused.detail,
+                statement: describe::unproved(elaboration, machine, tables, id, row.kind, site),
+                consumed: None,
+            }],
+            unestablished: Vec::new(),
+            conflicts: Vec::new(),
+            exceeded: Vec::new(),
+        });
+    }
+    fall_back_or_defect(Roster::of(elaboration).locate(refused))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

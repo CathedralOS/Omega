@@ -66,7 +66,7 @@ reaches none {
 }
 
 machine main() crashes? Trap {
-    let mutable b: Bucket<6> = Bucket { value: 5u64 };
+    mutable b: Bucket<6> = Bucket { value: 5u64 };
     let a: u64 = pass_algebraic::<3>(b);
     let c: u64 = pass_by_premise::<6, 3>(b);
     let d: Bucket<6> = init_wrap_and_return::<6, 6>(b);
@@ -127,7 +127,7 @@ reaches none {
 }
 
 machine main() {
-    let mutable b: Bucket<6> = Bucket { value: 5u64 };
+    mutable b: Bucket<6> = Bucket { value: 5u64 };
     forward_bump::<6, 6>(@mutable b);
 }
 "#;

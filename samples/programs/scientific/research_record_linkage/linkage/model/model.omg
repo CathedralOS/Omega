@@ -36,7 +36,7 @@ public machine read_score_byte(rows: @[ScoreCell; 2], index: u64, dynamic: bool)
 }
 
 public machine score_byte_witness() -> u64 in |numeric_policy|::Wrapping {
-    let mutable rows: [ScoreCell; 2];
+    mutable rows: [ScoreCell; 2];
     rows[0].bytes[1] = 20;
     rows[1].bytes[1] = 22;
     let first: u64 in |numeric_policy|::Wrapping = read_score_byte(@rows, 0, true);
@@ -74,7 +74,7 @@ public data Linkage {
 // Modulo 1000 additions below bound accumulator arithmetic without changing
 // any value reachable under the declared three-by-three model.
 public machine pair_score(left: Record, right: Record) -> u64 {
-    let mutable score: u64 = 0;
+    mutable score: u64 = 0;
     transition left.identifier > 0 && right.identifier > 0 && left.identifier != right.identifier {
         true -> conflict(),
         false -> identifier(left, right, score)

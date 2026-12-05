@@ -1,5 +1,5 @@
 data Cell [copy] {value:u8;} machine first()->Cell terminates? {
-        let mutable local:Cell; local.value=39;
+        mutable local:Cell; local.value=39;
         transition {_ -> update(@mutable local,3)}
     }
     machine update(held:@mutable Cell, extra:u8)->Cell terminates? {

@@ -9,8 +9,8 @@ requires Kind == u64
     $count = $count +% 1u64;
 }
 machine main() crashes? Trap {
-    let mutable value: Subject = Subject { first: 1u64, second: 2u64, third: 18446744073709551615u64 };
-    let mutable count: u64 = 0u64;
+    mutable value: Subject = Subject { first: 1u64, second: 2u64, third: 18446744073709551615u64 };
+    mutable count: u64 = 0u64;
     |reflect|::visit_runtime_fields_mut::<Subject, increment>(@mutable value, @mutable count);
     transition value.first == 2u64 && value.second == 3u64 && value.third == 0u64 && count == 3u64 {
         true -> done(),

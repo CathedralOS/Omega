@@ -16,9 +16,9 @@ boundary trait HostErrno {
 machine read_errno(slot: @i32) -> i32 { $slot }
 
 machine main() reaches |filesystem_authority|::FilesystemMetadataQuery crashes? Trap {
-    let mutable missing: [u8; 4096];
+    mutable missing: [u8; 4096];
     missing[0] = 113u8;
-    let mutable output: [u8; 4096];
+    mutable output: [u8; 4096];
     let address: u64 = HostRealpath::resolve(@missing, @mutable output);
     transition address == 0u64 {
         true -> failed_lookup(),

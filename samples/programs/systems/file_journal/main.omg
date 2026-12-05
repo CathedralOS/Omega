@@ -106,6 +106,6 @@ reaches |process|::ProcessExit + |authority|::FilesystemContentRead + |authority
 machine entry_start()
 blocks?
 reaches |process|::ProcessExit + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemMetadataQuery + |authority|::FilesystemNamespaceMutation {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

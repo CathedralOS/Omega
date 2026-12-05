@@ -9,55 +9,55 @@ public machine store(destination: @mutable [u8; 16], value: @|simd|::Lanes<u8, 1
 }
 
 public machine wrapping_add(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
-    let mutable values: [u8; 16];
+    mutable values: [u8; 16];
     asm { vpaddb values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine bit_xor(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
-    let mutable values: [u8; 16];
+    mutable values: [u8; 16];
     asm { vpxor values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine clmul_step(acc: @|simd|::Lanes<u8, 16>, k: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
-    let mutable values: [u8; 16];
+    mutable values: [u8; 16];
     asm { vclmul_step values, acc.values, k.values }
     |simd|::Lanes { values: values }
 }
 
 public machine shuffle_bytes(table: @|simd|::Lanes<u8, 16>, indices: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
-    let mutable values: [u8; 16];
+    mutable values: [u8; 16];
     asm { vpshufb values, table.values, indices.values }
     |simd|::Lanes { values: values }
 }
 
 public machine bit_or(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
-    let mutable values: [u8; 16];
+    mutable values: [u8; 16];
     asm { vpor values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine eq_mask(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
-    let mutable values: [u8; 16];
+    mutable values: [u8; 16];
     asm { vpcmpeqb values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine gt_signed_mask(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
-    let mutable values: [u8; 16];
+    mutable values: [u8; 16];
     asm { vpcmpgtb values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine bit_and(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
-    let mutable values: [u8; 16];
+    mutable values: [u8; 16];
     asm { vpand_u8x16 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine movemask(source: @|simd|::Lanes<u8, 16>) -> u32 {
-    let mutable mask: [u32; 1];
+    mutable mask: [u32; 1];
     asm { vpmovmskb mask, source.values }
     mask[0]
 }
@@ -71,7 +71,7 @@ public machine interleave3_u8x16(source: @[u8; 48], destination: @mutable [u8; 4
 }
 
 public machine concat_u8x8(left: @[u8; 8], right: @[u8; 8]) -> |simd|::Lanes<u8, 16> {
-    let mutable values: [u8; 16];
+    mutable values: [u8; 16];
     asm { vconcat_u8x8 values, left, right }
     |simd|::Lanes { values: values }
 }

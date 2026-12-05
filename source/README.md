@@ -4,6 +4,13 @@ The Omega implementation has a hosted application, shared foundations and
 compiler subsystems corresponding to the [Rust implementation](../source-rust).
 This tree also ships the language libraries that Omega programs import.
 
+The self-hosted compiler closure (`foundation/`, `subsystems/source/`,
+`subsystems/compiler/`, `subsystems/interpreter/`, `subsystems/package-manager/`,
+and `application/construction/`) stays within the
+[self-host Omega subset](../bootstrap/omega/SUBSET.md), enforced by
+`cargo xtask check-rules`. Bundled libraries under `library/` belong to full
+Omega and are not restricted to that subset.
+
 | Directory | Responsibility |
 | --- | --- |
 | [application](application) | Hosted `omega` CLI, project loading, command dispatch and output. |

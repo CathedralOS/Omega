@@ -6,7 +6,7 @@ machine finish(first: @mutable Main, second: @mutable Main) reaches |process_exi
 }
 
 machine entry_start() reaches |process_exit|::ProcessExit {
-    let mutable first: Main;
-    let mutable second: Main;
+    mutable first: Main;
+    mutable second: Main;
     finish(@mutable first, @mutable first);
 }

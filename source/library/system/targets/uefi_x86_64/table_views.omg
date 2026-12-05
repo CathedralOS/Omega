@@ -155,7 +155,7 @@ reaches none {
 public EfiBootServicesTableAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         plan.fields[0] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::raise_tpl));
         plan.fields[1] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::restore_tpl));
         plan.fields[2] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::allocate_pages));
@@ -193,7 +193,7 @@ public domain |tables|::EfiBootServicesFields::EfiBootServicesFirmwareTable acce
 public EfiTextOutputProtocolAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         plan.fields[0] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::reset));
         plan.fields[1] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::output_string));
         plan.fields[2] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::test_string));
@@ -214,7 +214,7 @@ public domain |tables|::EfiTextOutputProtocolFields::EfiTextOutputFirmwareTable 
 public EfiRuntimeServicesTableAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         plan.fields[0] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::get_time));
         plan.fields[1] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::set_time));
         plan.fields[2] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::get_wakeup_time));
@@ -245,7 +245,7 @@ public EfiFirmwareTableProfileSupply satisfies |layout|::ResourceProfileSupply<E
     machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
     reaches none {
         let services: [u64; 32];
-        let mutable regions: [|layout|::ResourceRegion; 32];
+        mutable regions: [|layout|::ResourceRegion; 32];
         regions[0] = |layout|::ResourceRegion {
             range: |layout|::RelativeRange { offset: 0, length: storage.length },
             peer: |layout|::PeerWritability::Exclusive,

@@ -14,10 +14,10 @@ fn span(lent: &str, restore: &str) -> String {
     format!(
         r#"
 data Span requires self.low <= self.high {{ low: u32; high: u32; spare: u32; }}
-machine bump(value: @mutable u32) {{ value = 99; }}
+machine bump(value: @mutable u32) {{ $value = 99; }}
 machine width(s: Span) -> u32 {{ s.high - s.low }}
 machine entry() crashes? Trap {{
-    let mutable s: Span = Span {{ low: 1, high: 5, spare: 0 }};
+    mutable s: Span = Span {{ low: 1, high: 5, spare: 0 }};
     bump(@mutable s.{lent});
     {restore}
     transition width(s) == 4 {{ true -> ok(), false -> bad() }}
@@ -68,7 +68,7 @@ requires items.length == 4
     a[0] == 11 && b[1] == 41
 }}
 machine entry() crashes? Trap {{
-    let mutable entries: [i32; 4] = [10, 20, 30, 40];
+    mutable entries: [i32; 4] = [10, 20, 30, 40];
     let written: bool = exercise(@mutable entries[..]);
     transition written && entries[0] == 11 && entries[1] == 20
         && entries[2] == 30 && entries[3] == 41 {{ true -> done(), false -> wrong() }}
@@ -99,7 +99,7 @@ machine exercise(holder: @mutable Holder) crashes? Trap {
     machine bad() crashes Trap { crash Trap; }
 }
 machine entry() crashes? Trap {
-    let mutable holder: Holder;
+    mutable holder: Holder;
     exercise(@mutable holder);
 }
 "#;

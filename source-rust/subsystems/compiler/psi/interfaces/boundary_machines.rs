@@ -181,15 +181,25 @@ pub enum BoundaryReferenceDestination {
     Parameter(u32),
 }
 
+/// A declaration-relative member in a public lifetime path, independent of a module’s local IDs.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum BoundaryLifetimeDependency {
+pub enum LifetimeMember {
+    Field(String),
+    Case(String),
+    AllElements,
+    Referent,
+    FixedIndex(u64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BoundaryLifetimeDependency<P = crate::StructuralPathSegment> {
     Referent {
         argument_index: u32,
         access: crate::StructuralAccess,
     },
     Stored {
         argument_index: u32,
-        path: Vec<crate::StructuralPathSegment>,
+        path: Vec<P>,
         access: crate::StructuralAccess,
     },
 }

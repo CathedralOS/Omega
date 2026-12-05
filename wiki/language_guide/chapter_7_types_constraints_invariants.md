@@ -76,7 +76,7 @@ A copy keeps its facts when the original changes, while facts about storage end
 when that storage is written:
 
 ```omega
-let mutable current: u32 = 10;
+mutable current: u32 = 10;
 let saved: u32 = current;
 current = 20;
 // saved is still 10; old facts about current no longer hold.

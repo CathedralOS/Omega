@@ -29,7 +29,7 @@ requires value in Token::Fair
 machine main() reaches Grants crashes? Trap {
     let left: Token = Grants::grant(37);
     let right: Token = Grants::grant(43);
-    let mutable calls: u64 = 0;
+    mutable calls: u64 = 0;
     let first: u64 = walk(consume, @left, @mutable calls);
     let second: u64 = walk(consume, @right, @mutable calls);
     transition first == 37 && second == 43 && calls == 2 {

@@ -219,6 +219,8 @@ pub enum UnprovedCause {
     /// Proof search for one goal hit its step budget (`limit` steps,
     /// `proof_search_goal_steps`, code 37).
     GoalStepsExhausted { limit: u32 },
+    /// The attempted record-index expansion needs more summands than Build granted.
+    IndexExpansionTermsExhausted { limit: u64, requested: u64 },
     /// The prover has no rule for this goal form (such as non-integer orders or
     /// unsupported propositions) and cannot decide it.
     NoRuleForGoalForm,
@@ -233,7 +235,9 @@ impl UnprovedCause {
     /// what was not proved, never that the goal is false.
     pub const fn describe(self) -> &'static str {
         match self {
-            Self::BudgetExhausted => "mathematical proof budget exhausted",
+            Self::BudgetExhausted | Self::IndexExpansionTermsExhausted { .. } => {
+                "mathematical proof budget exhausted"
+            }
             Self::GoalStepsExhausted { .. } => "proof search step budget exhausted",
             Self::NoDerivation => "no proof found from the facts available here",
             Self::NoRuleForGoalForm => "the prover has no rule for this form of goal",
@@ -246,7 +250,10 @@ impl UnprovedCause {
     pub const fn is_incomplete(self) -> bool {
         matches!(
             self,
-            Self::NoRuleForGoalForm | Self::BudgetExhausted | Self::GoalStepsExhausted { .. }
+            Self::NoRuleForGoalForm
+                | Self::BudgetExhausted
+                | Self::GoalStepsExhausted { .. }
+                | Self::IndexExpansionTermsExhausted { .. }
         )
     }
 }

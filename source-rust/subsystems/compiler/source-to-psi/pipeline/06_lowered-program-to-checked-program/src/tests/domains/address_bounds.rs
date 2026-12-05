@@ -687,7 +687,7 @@ machine convert(cell: @mutable Cell) -> address requires cell.value <= 4096 {
     saved as address
 }
 machine build_entry() {
-    let mutable cell: Cell = Cell { value: 4096 };
+    mutable cell: Cell = Cell { value: 4096 };
     let seen: address = convert(@mutable cell);
 }",
             "saved as address",

@@ -37,7 +37,7 @@ reaches |authority|::FilesystemMetadataQuery blocks? {
 
 machine windows_filesystem_native_read_metadata(path: @[u8] in |paths|::Path, no_follow: bool) -> |win_fs|::WindowsMetadataResult
 reaches |authority|::FilesystemMetadataQuery blocks? {
-    let mutable wide: [u16; 32768];
+    mutable wide: [u16; 32768];
     let count: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
     wide[32767] = 0;
     transition count > 0 {
@@ -146,7 +146,7 @@ reaches |authority|::FilesystemMetadataQuery blocks? {
         false -> (windows_metadata_error())
     }
     machine basic(handle: i64 in |metadata_io|::WindowsDiskFileOrAbsent) -> |win_fs|::WindowsMetadataResult requires (handle as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 blocks? {
-        let mutable basic: |metadata_io|::WindowsNativeFileBasicInfo;
+        mutable basic: |metadata_io|::WindowsNativeFileBasicInfo;
         let succeeded: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::basic(handle, 0, @mutable basic, 40);
         transition succeeded != 0 {
             true -> blocks? standard(handle, basic),
@@ -154,7 +154,7 @@ reaches |authority|::FilesystemMetadataQuery blocks? {
         }
     }
     machine standard(handle: i64 in |metadata_io|::WindowsDiskFileOrAbsent, basic: |metadata_io|::WindowsNativeFileBasicInfo) -> |win_fs|::WindowsMetadataResult requires (handle as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 blocks? {
-        let mutable standard: |metadata_io|::WindowsNativeFileStandardInfo;
+        mutable standard: |metadata_io|::WindowsNativeFileStandardInfo;
         let succeeded: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::standard(handle, 1, @mutable standard, 24);
         transition succeeded != 0 {
             true -> blocks? attributes(handle, basic, standard),
@@ -162,7 +162,7 @@ reaches |authority|::FilesystemMetadataQuery blocks? {
         }
     }
     machine attributes(handle: i64 in |metadata_io|::WindowsDiskFileOrAbsent, basic: |metadata_io|::WindowsNativeFileBasicInfo, standard: |metadata_io|::WindowsNativeFileStandardInfo) -> |win_fs|::WindowsMetadataResult requires (handle as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 blocks? {
-        let mutable tag: |metadata_io|::WindowsNativeFileAttributeTagInfo;
+        mutable tag: |metadata_io|::WindowsNativeFileAttributeTagInfo;
         let succeeded: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::attribute_tag(handle, 9, @mutable tag, 8);
         transition succeeded != 0 {
             true -> value(basic, standard, tag),

@@ -75,6 +75,6 @@ invokes |console|::Console
 blocks?
 crashes? Trap
 {
-    let mutable entry_storage: |model|::Spectrometer;
+    mutable entry_storage: |model|::Spectrometer;
     blocks? main(@mutable entry_storage);
 }

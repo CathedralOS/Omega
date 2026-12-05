@@ -17,7 +17,7 @@ public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certif
         }
     }
     machine candidate(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) terminates? {
-        let mutable tour: |model|::Tour;
+        mutable tour: |model|::Tour;
         tour.route[0] = code / 64;
         tour.route[1] = (code / 16) % 4;
         tour.route[2] = (code / 4) % 4;

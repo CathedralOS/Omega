@@ -25,7 +25,7 @@ public machine normalize(value:f64,result:@mutable Scale) terminates? {
 // Retain the parser's decimal parts until products/quotients are combined.
 // Equal extreme decimal scales cancel before any representational underflow.
 public machine courant(velocity:f64,velocity_power:i32 in |numeric_policy|::Wrapping,spacing:f64,spacing_power:i32 in |numeric_policy|::Wrapping,timestep:f64,timestep_power:i32 in |numeric_policy|::Wrapping) -> f64 terminates? {
- let mutable speed:Scale; let mutable distance:Scale; let mutable duration:Scale;
+ mutable speed:Scale; mutable distance:Scale; mutable duration:Scale;
  normalize(match velocity < 0.0 { true -> -velocity, false -> velocity },@mutable speed);
  normalize(spacing,@mutable distance); normalize(timestep,@mutable duration);
  let value:f64=(speed.mantissa*duration.mantissa)/distance.mantissa;

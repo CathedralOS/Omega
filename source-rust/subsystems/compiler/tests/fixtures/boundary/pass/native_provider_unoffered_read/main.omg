@@ -6,7 +6,7 @@ public boundary trait Probe {
     reaches Probe blocks?;
 }
 machine entry_start() reaches Probe blocks? crashes? Trap {
-    let mutable value: u64 = 0;
+    mutable value: u64 = 0;
     let count: i64 = blocks? Probe::read(0, @mutable value, 1);
     transition count == 1 && value == 65 { true -> done(), _ -> bad() }
     machine done() {}

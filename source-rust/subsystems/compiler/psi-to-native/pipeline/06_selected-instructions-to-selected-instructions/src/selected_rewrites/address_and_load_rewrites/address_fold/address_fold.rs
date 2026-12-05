@@ -2,15 +2,16 @@ pub(crate) mod admission;
 pub(crate) fn fold_selected_address(
     source: &impl ValidatedSelectedAnalysis,
     function_index: usize,
-    access: SelectedInstructionId,
+    site: admission::AddressFoldSite,
     environment: &ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
 ) -> Result<ValidatedAddressFold, AddressFoldError> {
-    let admitted = admission::admit(source, function_index, access, environment, budget)?;
+    let admitted = admission::admit(source, function_index, site, environment, budget)?;
     let mut transformed = source.selected_plan().clone();
     let function = &mut transformed.functions[function_index];
-    function.blocks[admitted.block_index].instructions[admitted.consumer_index] =
-        admission::rewritten(&admitted);
+    let rewritten = admission::rewritten(&admitted);
+    let access = rewritten.id;
+    function.blocks[admitted.block_index].instructions[admitted.consumer_index] = rewritten;
     Ok(
         sealed!(ValidatedAddressFold, AddressFoldReceipt, source, transformed, function_index: function_index, access: access),
     )

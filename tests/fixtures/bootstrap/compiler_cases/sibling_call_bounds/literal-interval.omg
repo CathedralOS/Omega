@@ -6,6 +6,6 @@ data Cell {index:u32;}
             take(1,y,change(cell))
         }
         machine main()->u8 {
-            let mutable cell:Cell;
+            mutable cell:Cell;
             match relay(@mutable cell,1,2)==42 && cell.index==9 {true->42,_->7}
         }

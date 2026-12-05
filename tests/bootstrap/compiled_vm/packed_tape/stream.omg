@@ -88,7 +88,7 @@ reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::P
 public machine expand(dictionary: @|dictionary|::Dictionary, entries: u64, end: u64, stream: u64, report: @mutable Report)
 blocks? terminates?
 reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit {
-    let mutable row: |instruction|::Instruction;
+    mutable row: |instruction|::Instruction;
     transition { _ -> blocks? scan(dictionary, entries, end, stream, report, @mutable row) }
     machine scan(dictionary: @|dictionary|::Dictionary, entries: u64, end: u64, remaining: u64, report: @mutable Report, row: @mutable |instruction|::Instruction)
     blocks? terminates? {

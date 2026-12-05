@@ -33,7 +33,7 @@ machine service(handler: Handler, locks: @Locks) terminates? {
 }
 
 machine build_entry() terminates? {
-    let mutable locks: Locks;
+    mutable locks: Locks;
     locks.primary.word.store(0, Publish);
     locks.auxiliary.word.store(0, Publish);
     let handler: Handler = auxiliary_handler;
@@ -138,7 +138,7 @@ fn an_unknown_callback_cannot_discharge_a_later_local_wait() {
     let source = format!(
         "{service}
         machine build_entry(handler: Handler) terminates? {{
-            let mutable locks: Locks;
+            mutable locks: Locks;
             locks.primary.word.store(1, Publish);
             handler(@locks);
             acquire(@locks.primary);

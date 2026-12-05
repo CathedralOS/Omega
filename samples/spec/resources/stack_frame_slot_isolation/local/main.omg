@@ -22,9 +22,9 @@ ensures result == 0
 }
 
 machine main() crashes? Trap {
-    let mutable slot_a: SlotPair = SlotPair { left: 10, right: 20 };
-    let mutable slot_b: SlotPair = SlotPair { left: 0, right: 0 };
-    let mutable slot_c: SlotPair = SlotPair { left: 10, right: 20 };
+    mutable slot_a: SlotPair = SlotPair { left: 10, right: 20 };
+    mutable slot_b: SlotPair = SlotPair { left: 0, right: 0 };
+    mutable slot_c: SlotPair = SlotPair { left: 10, right: 20 };
 
     write_slot(@mutable slot_b, 15, 25);
 

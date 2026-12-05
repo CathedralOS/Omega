@@ -11,7 +11,7 @@ public data ValueStorage = |layout|::LayoutStorage<Value, ValueLayout>;
 public ValueLayout satisfies |layout|::FixedLayout<Value> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 }
     }
@@ -20,7 +20,7 @@ public ValueLayout satisfies |layout|::FixedLayout<Value> {
 public ValueAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Value::number),
             |layout|::FieldAccess::Stable { read: false, take: true, write: true, swap: true, exposure: |layout|::Exposure::Exported });
         plan
@@ -28,7 +28,7 @@ public ValueAccess satisfies |layout|::AccessPolicy {
 }
 
 machine main() crashes? Trap {
-    let mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
+    mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
     let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable value);
     let original: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number);
     |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });

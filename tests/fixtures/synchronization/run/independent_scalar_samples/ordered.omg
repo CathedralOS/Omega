@@ -7,11 +7,11 @@ machine wait(signal: @|signals|::Signal, expected: u32) terminates? {
 }
 
 public machine work(initial: u32) reaches |signals|::Samples terminates? {
-    let mutable source: |signals|::Signal;
+    mutable source: |signals|::Signal;
     source.word.store(initial, Publish);
     let prior: u32 = |signals|::Samples::read(@source);
     wait(@source, 5);
-    let mutable signal: |signals|::Signal;
+    mutable signal: |signals|::Signal;
     signal.word.store(prior, Publish);
     wait(@signal, 0);
 }

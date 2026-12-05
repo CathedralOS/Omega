@@ -13,7 +13,7 @@ machine acquire(flag: @Flag) terminates? {
 data Pair { first: Flag; second: Flag; }
 
 machine main() terminates? {
-    let mutable p: Pair;
+    mutable p: Pair;
     acquire(@p.first);
     acquire(@p.second);
     p.second.held.store(0, Publish);

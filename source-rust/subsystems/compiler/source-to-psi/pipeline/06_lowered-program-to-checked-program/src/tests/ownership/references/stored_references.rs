@@ -59,7 +59,7 @@ fn a_member_of_the_referent_is_read_and_stored_through_a_stored_reference() {
             r#"{CARRIER}
 machine update(carrier: @mutable Carrier, incoming: u64) {{ carrier.cell.value = incoming; }}
 machine build_entry(cell: @mutable Cell) {{
-    let mutable carrier: Carrier = Carrier {{ cell: cell }};
+    mutable carrier: Carrier = Carrier {{ cell: cell }};
     update(@mutable carrier, 41);
     let observed: bool = carrier.cell.value == 41;
     carrier.cell.value = 73;
@@ -67,6 +67,42 @@ machine build_entry(cell: @mutable Cell) {{
 "#
         )),
         "accepted"
+    );
+}
+
+#[test]
+fn writing_through_a_stored_write_only_reference_keeps_its_access_and_backing() {
+    let source = r#"
+data Cell { value: u32; neighbor: u32; }
+data Output<'view> { cell: @'view write Cell; }
+machine update(cell: @write Cell) {
+    let output: Output = Output { cell: cell };
+    output.cell.value = 42;
+}
+machine entry() crashes? Trap {
+    mutable cell: Cell = Cell { value: 7, neighbor: 19 };
+    update(@write cell);
+    transition cell.value == 42 && cell.neighbor == 19 {
+        true -> done(), false -> fail()
+    }
+    machine done() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+"#;
+    assert_eq!(
+        run(source),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
+    );
+    let reads_previous_value = source.replace(
+        "output.cell.value = 42",
+        "output.cell.value = output.cell.neighbor",
+    );
+    let failure = run(&reads_previous_value).unwrap_err();
+    assert!(
+        failure.contains("cannot read stored contents through write-only access"),
+        "{failure}"
     );
 }
 
@@ -78,7 +114,7 @@ fn nothing_is_stored_through_a_stored_shared_reference() {
     let refused = verdict(&format!(
         r#"{CARRIER}
 machine build_entry(cell: @Cell) {{
-    let mutable view: View = View {{ cell: cell }};
+    mutable view: View = View {{ cell: cell }};
     view.cell.value = 73;
 }}
 "#
@@ -119,7 +155,7 @@ fn a_reference_assigned_to_its_field_replaces_the_descriptor() {
         verdict(&format!(
             r#"{CARRIER}
 machine build_entry<'storage>(left: @'storage Cell, right: @'storage Cell) {{
-    let mutable view: View = View {{ cell: left }};
+    mutable view: View = View {{ cell: left }};
     view.cell = right;
     let observed: bool = view.cell.value == 9;
 }}
@@ -179,8 +215,8 @@ fn a_store_through_a_stored_reference_changes_the_original_cell() {
             r#"{CARRIER}
 machine update(carrier: @mutable Carrier, incoming: u64) {{ carrier.cell.value = incoming; }}
 machine entry() crashes? Trap {{
-    let mutable cell: Cell = Cell {{ before: 11, value: 5, after: 17 }};
-    let mutable carrier: Carrier = Carrier {{ cell: @mutable cell }};
+    mutable cell: Cell = Cell {{ before: 11, value: 5, after: 17 }};
+    mutable carrier: Carrier = Carrier {{ cell: @mutable cell }};
     update(@mutable carrier, 41);
     let observed: bool = carrier.cell.value == 41;
     carrier.cell.value = 73;
@@ -214,7 +250,7 @@ fn a_rebound_stored_reference_reads_its_new_referent() {
         r#"{CARRIER}
 data Two {{ left: Cell; right: Cell; }}
 machine observe(two: @Two) -> bool {{
-    let mutable view: View = View {{ cell: @two.left }};
+    mutable view: View = View {{ cell: @two.left }};
     let first: bool = view.cell.value == 5;
     view.cell = @two.right;
     first && view.cell.value == 9
@@ -276,7 +312,7 @@ fn a_stored_exclusive_reference_excludes_its_parent_while_it_is_used() {
         format!(
             r#"{CARRIER}
 machine build_entry(cell: @mutable Cell) {{
-    let mutable carrier: Carrier = Carrier {{ cell: cell }};
+    mutable carrier: Carrier = Carrier {{ cell: cell }};
     {first}
     {second}
 }}
@@ -303,8 +339,8 @@ fn a_store_through_a_stored_reference_ends_facts_about_the_original_cell() {
             r#"{CARRIER}
 machine need(value: u64) requires value == 5 {{ }}
 machine entry() {{
-    let mutable cell: Cell = Cell {{ before: 11, value: 5, after: 17 }};
-    let mutable carrier: Carrier = Carrier {{ cell: @mutable cell }};
+    mutable cell: Cell = Cell {{ before: 11, value: 5, after: 17 }};
+    mutable carrier: Carrier = Carrier {{ cell: @mutable cell }};
     {store}
     need(cell.value);
 }}
@@ -335,8 +371,8 @@ fn a_callee_store_through_a_lent_record_ends_facts_about_the_original_cell() {
 machine need(value: u64) requires value == 5 {{ }}
 machine update(carrier: {formal}, incoming: u64) {{ {store} }}
 machine entry() {{
-    let mutable cell: Cell = Cell {{ before: 11, value: 5, after: 17 }};
-    let mutable carrier: Carrier = Carrier {{ cell: @mutable cell }};
+    mutable cell: Cell = Cell {{ before: 11, value: 5, after: 17 }};
+    mutable carrier: Carrier = Carrier {{ cell: @mutable cell }};
     update({actual}, 73);
     need(cell.value);
 }}
@@ -370,12 +406,12 @@ fn a_rebound_exclusive_reference_writes_only_its_new_referent() {
         r#"{CARRIER}
 data Two {{ left: Cell; right: Cell; }}
 machine swap<'storage>(left: @'storage mutable Cell, right: @'storage mutable Cell) {{
-    let mutable carrier: Carrier = Carrier {{ cell: left }};
+    mutable carrier: Carrier = Carrier {{ cell: left }};
     carrier.cell = right;
     carrier.cell.value = 9;
 }}
 machine entry() crashes? Trap {{
-    let mutable two: Two = Two {{
+    mutable two: Two = Two {{
         left: Cell {{ before: 11, value: 5, after: 17 }},
         right: Cell {{ before: 23, value: 7, after: 29 }}
     }};
@@ -408,7 +444,7 @@ fn an_exclusive_reference_is_weakened_into_a_shared_field() {
     let status = run(&format!(
         r#"{CARRIER}
 machine entry() crashes? Trap {{
-    let mutable cell: Cell = Cell {{ before: 11, value: 5, after: 17 }};
+    mutable cell: Cell = Cell {{ before: 11, value: 5, after: 17 }};
     let exclusive: @mutable Cell = @mutable cell;
     let view: View = View {{ cell: exclusive }};
     transition view.cell.value == 5 && view.cell.before == 11 && view.cell.after == 17 {{
@@ -466,7 +502,7 @@ fn a_plain_local_reference_ends_before_its_noncopyable_owner_is_moved() {
             "machine start(engine: @mutable Engine) { engine.mode",
         )
         .replace(
-            "let mutable holder: Holder = Holder { engine: @mutable engine };",
+            "mutable holder: Holder = Holder { engine: @mutable engine };",
             "let lent: @mutable Engine = @mutable engine;",
         )
         .replace("start(@mutable holder);", "start(lent);");
@@ -585,14 +621,14 @@ fn a_helper_that_keeps_the_views_it_was_lent_does_not_extend_the_loan() {
         format!(
             r#"{NAMED}
 machine journey(named: @mutable Named) -> bool {{
-    let mutable holder: Holder = Holder {{ named: named }};
+    mutable holder: Holder = Holder {{ named: named }};
     update(@mutable holder, 41);
     let observed: bool = holder.named.value == 41;
     named.value = 7;
     observed
 }}
 machine entry() crashes? Trap {{
-    let mutable named: Named = Named {{ name: "abc", value: 5 }};
+    mutable named: Named = Named {{ name: "abc", value: 5 }};
     transition journey(@mutable named) && named.value == {expected} {{
         true -> done(),
         false -> bad()
@@ -620,7 +656,7 @@ fn a_write_between_two_uses_of_the_lent_record_is_still_a_conflict() {
     let verdict = verdict(&format!(
         r#"{NAMED}
 machine build_entry(named: @mutable Named) {{
-    let mutable holder: Holder = Holder {{ named: named }};
+    mutable holder: Holder = Holder {{ named: named }};
     update(@mutable holder, 41);
     named.value = 7;
     update(@mutable holder, 73);
@@ -639,7 +675,7 @@ machine wrap<'storage, 'name>(named: @'storage mutable Named<'name>) -> Holder<'
     Holder { named: named }
 }
 machine consume(holder: Holder) {
-    let mutable owned: Holder = holder;
+    mutable owned: Holder = holder;
     update(@mutable owned, 41);
 }
 "#;
@@ -659,7 +695,7 @@ fn a_record_holding_a_reference_is_passed_on_as_an_owned_argument() {
             r#"{NAMED}{HANDED_ON}
 machine journey(named: @mutable Named) {{ consume(wrap(named)); }}
 machine entry() crashes? Trap {{
-    let mutable named: Named = Named {{ name: "abc", value: 5 }};
+    mutable named: Named = Named {{ name: "abc", value: 5 }};
     journey(@mutable named);
     transition named.value == {expected} {{
         true -> done(),
@@ -687,7 +723,7 @@ data File { byte: u8; }
 data Pair<'a> { slots: [@'a File; 2]; }
 machine observe(file: @File) -> u8 { file.byte }
 machine build_entry() crashes? Trap {
-    let mutable file: File = File { byte: 17u8 };
+    mutable file: File = File { byte: 17u8 };
     let slots: [@File; 2] = [@file, @file];
     let pair: Pair = Pair { slots: slots };
     transition observe(slots[0]) == 17u8 { true -> done(), false -> wrong() }
@@ -745,7 +781,7 @@ const LENT_MODE: &str = "data Mode { case Idle; case Busy(level: u64); }
 data Engine { mode: Mode; count: u64; }
 machine start(engine: @mutable Engine) { engine.mode = Mode::Busy { level: 7 }; }
 machine entry() crashes? Trap {
-    let mutable engine: Engine = Engine { mode: Mode::Idle, count: 3 };
+    mutable engine: Engine = Engine { mode: Mode::Idle, count: 3 };
     let lent: @mutable Engine = @mutable engine;
     BEFORE
     start(lent);
