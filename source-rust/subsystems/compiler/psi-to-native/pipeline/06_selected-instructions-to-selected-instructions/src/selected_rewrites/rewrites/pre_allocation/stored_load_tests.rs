@@ -87,7 +87,9 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
             transformation,
             validation_steps,
             ..
-        } = attempt(function, others, steps).unwrap()
+        } = attempt(function, others, steps).unwrap_or_else(|error| {
+            panic!("{others} unrelated functions, {steps} validation steps: {error:?}")
+        })
         else {
             panic!("expected store-to-load forwarding");
         };
@@ -105,8 +107,9 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
         assert_eq!(transformed.memory_accesses, function.memory_accesses[..1]);
         validation_steps
     };
-    let small = applied(&function, 0, 1000);
-    let large = applied(&function, 100, 1000);
+    let default_validation_steps = 64_000_000;
+    let small = applied(&function, 0, default_validation_steps);
+    let large = applied(&function, 100, default_validation_steps);
     assert_eq!(large - small, 100);
     assert_eq!(applied(&function, 100, large), large);
     assert!(matches!(
