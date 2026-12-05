@@ -12,8 +12,8 @@ pub struct DeniedEstablishment {
     pub domain: DomainSemanticId,
 }
 
-/// Boundary requirements establish membership on the exact completed call.
-/// Only guest routes authorize a cast in the body of this machine.
+/// Check whether any declared route authorizes this body, including a checked
+/// implementation of the exact boundary requirement.
 pub(crate) fn excludes_machine(
     module: &TerminalModule,
     machine: &TerminalMachine,

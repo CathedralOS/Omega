@@ -346,6 +346,11 @@ rules could not have decided
 
 ## Forming declarations before using their facts
 
+When a provider changes part of a domain-qualified value, the checker verifies
+the write while the selected provider and its requirement are available
+together. Opening saved Psi checks the write against the published selection
+with the same rule.
+
 A contract clause justifies other code only once it is well defined:
 `a / b > 0` means nothing where `b` may be zero.
 [formation.rs](src/obligations/formation/formation.rs) checks every partial scalar term with the

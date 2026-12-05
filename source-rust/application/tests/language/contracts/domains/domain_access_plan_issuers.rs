@@ -533,3 +533,53 @@ machine main() {{ let _t: Ticket in Bad = mint(); }}
         );
     }
 }
+
+#[test]
+fn an_inline_provider_may_restore_the_domain_its_requirement_issues() {
+    let build = r#"use main.omg as app;
+machine build(b: @mutable BuildPlan) {
+    b.product = BuildProduct::Application { name: "routed_write" };
+    Build::bind(b, linux_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|app|::Writer, |app|::Selected>(b, linux_x86_64);
+}"#;
+    let source = r#"use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Cell { value: i32; }
+domain Cell::Issued access |layout|::IssuedByAny<2, [|reflect|::callable(issue), |reflect|::callable(Writer::write)]>;
+domain Cell::Other access |layout|::IssuedBy<|reflect|::callable(other)>;
+machine issue() -> Cell in Issued { Cell { value: 0 } as +Issued }
+machine other() -> Cell in Other { Cell { value: 0 } as +Other }
+boundary trait Writer { machine write(dst: @write Cell in Issued) reaches none; }
+Selected satisfies Writer {
+    machine write(dst: @write Cell in Issued) {
+        let target: @write Cell = dst as -Issued;
+        target.value = 73;
+    }
+}
+machine main() crashes? Trap {
+    mutable cell: Cell in Issued = issue();
+    Writer::write(@write cell);
+    transition cell.value == 73 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}"#;
+    let project = project::stage(
+        "inline-domain-writer",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+    let args = ["--target", "linux_x86_64", "build.omg"];
+    let (runs, report) = invoke(&["run"], project.path(), &args);
+    assert!(runs, "{report}");
+    let forbidden = source.replace(
+        "@write Cell = dst as -Issued",
+        "@write Cell in Other = dst as -Issued +Other",
+    );
+    project::write(project.path(), &[("main.omg", &forbidden)]);
+    let (accepted, report) = invoke(&["--check"], project.path(), &args);
+    assert!(
+        !accepted
+            && report.contains("this cast adds `Cell::Other`")
+            && report.contains("no retained membership to forward"),
+        "{report}"
+    );
+}
