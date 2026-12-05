@@ -71,8 +71,10 @@ its bounds allow either operand to exceed the maximum of 50 required by `apply`.
 
 Matching-host execution covers Linux x86-64 (19/19 pass), macOS x86-64
 (19/19 pass), macOS ARM64 (19/19 pass), and earlier Windows x86-64 runs;
-`linux_arm64` and `windows_arm64` emit native images here and await
-matching-host execution.
+Windows ARM64 still awaits matching-host execution. On Linux ARM64 at
+`8092652409479e8fc4217c9e316ce2eb31f7abc6`, the maintained root and
+`local` programs exited 0 natively and returned unit in Psi. The checker
+refused `invalid_local` at the required bounds on the right operand of `apply`.
 
 ## Run record
 
