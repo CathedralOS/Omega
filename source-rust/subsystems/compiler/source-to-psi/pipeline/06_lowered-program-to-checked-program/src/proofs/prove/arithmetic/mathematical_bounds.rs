@@ -163,6 +163,7 @@ impl Prover<'_> {
         second: &IntegerMathTerm,
         direction: Direction,
     ) -> Result<ProofNode, Unproven> {
+        let term = IntegerMathTerm::Add(Box::new(first.clone()), Box::new(second.clone()));
         let first = self.arithmetic_image(first, direction)?;
         let second = self.arithmetic_image(second, direction)?;
         let (Proposition::IntegerMathLessOrEqual(a, b), Proposition::IntegerMathLessOrEqual(c, d)) =
@@ -192,7 +193,11 @@ impl Prover<'_> {
                 middle_less_or_equal_right: Box::new(second),
             },
         );
-        Ok(self.normalize_image_endpoint(image, direction))
+        let image = self.normalize_image_endpoint(image, direction);
+        if !image_makes_progress(&term, &image, direction) {
+            return Err("sum bound image makes no progress");
+        }
+        Ok(image)
     }
 
     pub(in crate::proofs::prove) fn mathematical_difference_image(
@@ -201,6 +206,7 @@ impl Prover<'_> {
         second: &IntegerMathTerm,
         direction: Direction,
     ) -> Result<ProofNode, Unproven> {
+        let term = IntegerMathTerm::Subtract(Box::new(first.clone()), Box::new(second.clone()));
         let opposite = match direction {
             Direction::Upper => Direction::Lower,
             Direction::Lower => Direction::Upper,
@@ -236,7 +242,11 @@ impl Prover<'_> {
                 middle_less_or_equal_right: Box::new(second),
             },
         );
-        Ok(self.normalize_image_endpoint(image, direction))
+        let image = self.normalize_image_endpoint(image, direction);
+        if !image_makes_progress(&term, &image, direction) {
+            return Err("difference bound image makes no progress");
+        }
+        Ok(image)
     }
 
     /// Keep the exact authored mathematical relation. A strict upper bound
@@ -252,6 +262,9 @@ impl Prover<'_> {
             let Some(candidate) = self.mathematical_fact_image(index, term, direction) else {
                 continue;
             };
+            if !image_makes_progress(term, &candidate, direction) {
+                continue;
+            }
             if preferred.is_some_and(|limit| image_satisfies(&candidate, limit, direction)) {
                 return Some(candidate);
             }
@@ -502,6 +515,9 @@ impl Prover<'_> {
                 image = translated;
             }
             let image = self.normalize_image_endpoint(image, direction);
+            if !image_makes_progress(term, &image, direction) {
+                continue;
+            }
             if preferred.is_some_and(|limit| image_satisfies(&image, limit, direction)) {
                 return Some(image);
             }
@@ -631,7 +647,11 @@ impl Prover<'_> {
         None
     }
 
-    fn normalize_image_endpoint(&self, image: ProofNode, direction: Direction) -> ProofNode {
+    pub(super) fn normalize_image_endpoint(
+        &self,
+        image: ProofNode,
+        direction: Direction,
+    ) -> ProofNode {
         let (left, right, endpoint) = match (&image.conclusion, direction) {
             (Proposition::IntegerMathLessOrEqual(left, right), Direction::Upper) => {
                 (left, right, 1)
@@ -712,6 +732,35 @@ pub(in crate::proofs::prove) fn image_satisfies(
             Direction::Upper => ordering.is_le(),
             Direction::Lower => ordering.is_ge(),
         })
+}
+
+/// An open bound endpoint that is already equivalent to or strictly weaker
+/// than `term` itself (for example `E <= Embed(E) + 16`) adds no upper/lower
+/// information and can loop through `land` and `by_transport`.
+pub(super) fn image_makes_progress(
+    term: &IntegerMathTerm,
+    image: &ProofNode,
+    direction: Direction,
+) -> bool {
+    let Some(endpoint) = direction.image_endpoint(image) else {
+        return false;
+    };
+    if matches!(endpoint, IntegerMathTerm::IntegerLiteral(_))
+        || ClosedIntegerEvaluator::default()
+            .evaluate_closed(endpoint)
+            .ok()
+            .flatten()
+            .is_some()
+    {
+        return true;
+    }
+    match compare_integer_math_terms(endpoint, term).ok().flatten() {
+        Some(ordering) => match direction {
+            Direction::Upper => ordering == Ordering::Less,
+            Direction::Lower => ordering == Ordering::Greater,
+        },
+        None => true,
+    }
 }
 
 /// One fact as `mathematical_relation_image` reads it.

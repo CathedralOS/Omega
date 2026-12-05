@@ -108,6 +108,9 @@ const PROOF_STEP_BUDGET: usize = diagnostics::CoverageForm::ProofGoalSteps.limit
 const EXHAUSTED_SCOPE_ALLOWANCE: usize = PROOF_STEP_BUDGET;
 const EXHAUSTED_SCOPE_STEP_BUDGET: usize = 8_192;
 const STEPS_EXHAUSTED: &str = "the proof search exceeded its step budget";
+/// Maximum recursive nesting of `arithmetic_interval -> land -> prove_direct_subgoal`.
+/// Prevents cyclic or expanding open-term images from looping across `value_equalities`.
+pub(in crate::proofs::prove) const MAX_LANDING_DEPTH: u8 = 2;
 /// A case branch can settle a chain of scalar bounds while its parent is
 /// still proving a goal on that chain. Leave room for a full search frame
 /// (including its arithmetic and certificate helpers) on this worker.
@@ -673,6 +676,12 @@ pub(crate) struct Prover<'a> {
     /// A product-slack step is already searching for its lower half;
     /// nesting another multiplies work by the order facts at each level.
     slack_search: bool,
+    /// Current nesting depth of `arithmetic_interval -> land -> prove_direct_subgoal`.
+    /// Prevents cyclic or expanding open-term images from looping unboundedly across subgoals.
+    landing_depth: u8,
+    /// True if any subgoal under the current goal hit `MAX_LANDING_DEPTH`,
+    /// so its failure must not be cached in `failed_goals`.
+    subgoal_landing_truncated: bool,
     /// Steps this goal's search may still take (`PROOF_STEP_BUDGET`).
     /// Shared with each branch and returned after its search.
     remaining_steps: usize,
@@ -1265,6 +1274,8 @@ impl<'a> Prover<'a> {
             scoped_failed_goals: Vec::new(),
             refuting: false,
             slack_search: false,
+            landing_depth: 0,
+            subgoal_landing_truncated: false,
             remaining_steps: PROOF_STEP_BUDGET,
             steps_exhausted: false,
             branch: is_branch,
@@ -1473,6 +1484,7 @@ impl<'a> Prover<'a> {
         let saved_hit_mask = std::mem::replace(&mut self.active_goal_hit_mask, 0);
         let saved_hit_overflow = std::mem::replace(&mut self.active_goal_hit_overflow, false);
         let saved_case_exhausted = std::mem::replace(&mut self.subgoal_case_exhausted, false);
+        let saved_landing_truncated = std::mem::replace(&mut self.subgoal_landing_truncated, false);
         self.active_goals.push(goal.clone());
         let result = self.prove_goal(goal);
         let popped_goal = self.active_goals.pop();
@@ -1484,6 +1496,7 @@ impl<'a> Prover<'a> {
         let inner_hit_mask = self.active_goal_hit_mask;
         let inner_hit_overflow = self.active_goal_hit_overflow;
         let inner_case_exhausted = self.subgoal_case_exhausted;
+        let inner_landing_truncated = self.subgoal_landing_truncated;
         let dep_mask = if depth < 128 {
             inner_hit_mask & ((1u128 << depth) - 1)
         } else {
@@ -1492,10 +1505,12 @@ impl<'a> Prover<'a> {
         self.active_goal_hit_mask = saved_hit_mask | dep_mask;
         self.active_goal_hit_overflow = saved_hit_overflow || inner_hit_overflow;
         self.subgoal_case_exhausted = saved_case_exhausted || inner_case_exhausted;
+        self.subgoal_landing_truncated = saved_landing_truncated || inner_landing_truncated;
         if let Err(reason) = result
             && self.active_cuts.len() == self.initial_active_cuts
             && !self.steps_exhausted
             && !inner_case_exhausted
+            && !inner_landing_truncated
             && !inner_hit_overflow
             && depth < 128
         {
