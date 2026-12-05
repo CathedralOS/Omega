@@ -80,7 +80,8 @@ impl crate::ProductStage<'_> {
     ) -> Result<CheckedPackagePolicy, build_evaluation_result::CompileFailure> {
         let mut accounting = Default::default();
         self.collect_policy(profile, &mut accounting)
-            .map_err(|diagnostics| {
+            .map_err(|mut diagnostics| {
+                self.product.attribute_diagnostics(&mut diagnostics);
                 build_evaluation_result::CompileFailure::source_completion(diagnostics, accounting)
             })
     }

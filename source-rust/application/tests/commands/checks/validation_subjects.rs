@@ -717,6 +717,13 @@ machine build(builder: @mutable BuildPlan) {
         stderr.contains(UNPROVED) && stderr.contains("unused_admitted"),
         "{stderr}"
     );
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.contains("in package `acceptance_vendor`")
+                && line.ends_with("api.omg:2:59")),
+        "{stderr}"
+    );
 }
 
 #[test]
