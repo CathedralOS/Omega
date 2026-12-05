@@ -12,7 +12,7 @@ struct ViewWindow {
     projection: Projection,
     /// A direct subslice of the whole source collection counts its elements.
     /// Offsets from a representation view can have different units.
-    indexes_source_collection: bool,
+    collection_formation: Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,7 +177,7 @@ impl Backing {
         for region in &mut self.regions {
             region.window_projection = Some(ViewWindow {
                 projection: projection.clone(),
-                indexes_source_collection: false,
+                collection_formation: None,
             });
         }
         self
@@ -188,12 +188,18 @@ impl Backing {
         start: ValueId,
         end: ValueId,
         position: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-        collection: Option<&Lineage>,
+        collection: Option<(
+            &Lineage,
+            terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        )>,
     ) {
         for region in &mut self.regions {
-            let indexes_source_collection = region.place_is_exact
-                && collection == Some(&region.place)
-                && region.window_projection.is_none();
+            let collection_formation = collection.and_then(|(source, at)| {
+                (region.place_is_exact
+                    && source == &region.place
+                    && region.window_projection.is_none())
+                .then_some(at)
+            });
             let base = region
                 .window_projection
                 .take()
@@ -207,7 +213,7 @@ impl Backing {
                 .unwrap_or_else(|| terminal_semantics::borrowed_storage::Projection::new(&[]));
             region.window_projection = Some(ViewWindow {
                 projection: base.with_window(start, end, position),
-                indexes_source_collection,
+                collection_formation,
             });
         }
     }
@@ -1708,8 +1714,9 @@ impl<'a> Storage<'a> {
         &self,
         written: &Backing,
         watched: &Backing,
+        point: ProgramPoint,
         concerns: Construct,
-    ) -> Checked<Option<(IndexSelector, IndexSelector, IndexSelector)>> {
+    ) -> Checked<Option<(ProgramPoint, IndexSelector, IndexSelector, IndexSelector)>> {
         let ([region], [cell]) = (written.regions.as_slice(), watched.regions.as_slice()) else {
             return Ok(None);
         };
@@ -1744,16 +1751,26 @@ impl<'a> Storage<'a> {
         }) {
             return Ok(None);
         }
-        let (start, end) = if let Some(window) = &region.window_projection
-            && window.indexes_source_collection
+        let (bounds, captured, comparison) = if let Some(window) = &region.window_projection
+            && let Some(formation) = window.collection_formation
         {
             if region.place.root != cell.place.root || region.place.segments != prefix {
                 return Ok(None);
             }
-            let Some(bounds) = window.projection.window else {
+            let (Some(bounds), Some(captured)) =
+                (window.projection.window, window.projection.captured_at)
+            else {
                 return Ok(None);
             };
-            bounds
+            // The whole view has no use before its one subslice except length
+            // and scalar arithmetic. At formation its endpoints may still be
+            // ahead of us, so compare after that arithmetic has produced them.
+            let comparison = if self.block_point(formation.0, formation.1 as usize)? == point {
+                self.block_point(captured.0, captured.1 as usize)?
+            } else {
+                point
+            };
+            (bounds, captured, comparison)
         } else {
             let Some(DescriptorCallOrigin::Argument { source, projection }) =
                 written.single_window()
@@ -1776,12 +1793,25 @@ impl<'a> Storage<'a> {
             if array.segments != prefix {
                 return Ok(None);
             }
-            let Some(bounds) = window.byte_offsets else {
+            let (Some(bounds), Some(captured)) = (window.element_offsets, projection.captured_at)
+            else {
                 return Ok(None);
             };
-            bounds
+            (bounds, captured, point)
         };
+        // A different loop arrival can renew an endpoint without executing
+        // the subslice. Its current value cannot justify the old address.
+        if self.graph.in_cycle(captured.0)?
+            && !self.graph.dominates(
+                self.block_point(captured.0, captured.1 as usize)?,
+                comparison,
+            )?
+        {
+            return Ok(None);
+        }
+        let (start, end) = bounds;
         Ok(Some((
+            comparison,
             IndexSelector::Runtime(start),
             IndexSelector::Runtime(end),
             element,

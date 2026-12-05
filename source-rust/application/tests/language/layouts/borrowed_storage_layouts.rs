@@ -922,8 +922,14 @@ fn subslices_borrow_the_selected_array_elements() {
             source
                 .replace("@[u16; 2]", "@mutable [u16; 2]")
                 .replace("= @row.words[off..", "= @mutable row.words[off..")
-                .replace("    address_of(@view[0])", "    let before: u16 = view[1];\n    view[1] = 1001;\n    address_of(@view[0])")
-                .replace("view[1] == expected", "before == expected && view[1] == 1001"),
+                .replace(
+                    "    address_of(@view[0])",
+                    "    let before: u16 = view[1];\n    view[1] = 1001;\n    address_of(@view[0])",
+                )
+                .replace(
+                    "view[1] == expected",
+                    "before == expected && view[1] == 1001",
+                ),
         ),
     ] {
         observations::assert_silent_return(
@@ -931,26 +937,42 @@ fn subslices_borrow_the_selected_array_elements() {
             &["build.omg"],
         );
     }
-    for (name, program) in [
+    for (name, program, reason) in [
         (
             "inside",
             source.replace("row.words[0] = 701", "row.words[2] = 701"),
+            "storage is changed while a conflicting reference remains live",
         ),
-        ("unknown", source.replace("off >= 1 && ", "")),
+        (
+            "unknown",
+            source.replace("off >= 1 && ", ""),
+            "storage is changed while a conflicting reference remains live",
+        ),
+        (
+            "cell-borrowed-first",
+            source.replace("@mutable row.words[4]", "@mutable row.words[2]"),
+            "both mutable and read-only",
+        ),
         (
             "whole-view-still-live",
             source
-                .replace("let view:", "let whole: @[u16] = @row.words[..];\n    let view:")
+                .replace(
+                    "let right: @mutable u16 = @mutable row.words[4];",
+                    "mutable right: u16 = 0;",
+                )
+                .replace("$right", "right")
+                .replace(
+                    "let view:",
+                    "let whole: @[u16] = @row.words[..];\n    let view:",
+                )
                 .replace("@row.words[off..off + 2]", "whole[off..off + 2]")
                 .replace("row.words[0] == 701", "whole[0] == 701"),
+            "storage is changed while a conflicting reference remains live",
         ),
     ] {
         let scratch = stage_record_window(&format!("element-window-{name}"), &program);
         let (result, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
         assert!(!result.status.success(), "{report}");
-        assert!(
-            report.contains("storage is changed while a conflicting reference remains live"),
-            "{report}"
-        );
+        assert!(report.contains(reason), "{report}");
     }
 }

@@ -1213,7 +1213,12 @@ impl<'a> super::super::Storage<'a> {
             let collection = (*region == terminal_psi::ElementViewRegion::WholeCollection)
                 .then(|| self.argument(source, concerns))
                 .transpose()?;
-            backing.narrow_window(start, end, (at.0, sub_pos), collection.as_ref());
+            backing.narrow_window(
+                start,
+                end,
+                (at.0, sub_pos),
+                collection.as_ref().map(|source| (source, at)),
+            );
         }
 
         formed.push(Formed {

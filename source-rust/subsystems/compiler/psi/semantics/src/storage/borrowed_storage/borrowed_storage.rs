@@ -601,9 +601,9 @@ pub fn precise_call_write_regions(
 /// An inline read through a fixed-array reference to a captured window.
 pub struct CapturedArrayWindow {
     pub(crate) byte_recast: bool,
-    /// Byte offsets from the start of the backing array, when the recast
-    /// selects one live window directly from an array of individual bytes.
-    pub byte_offsets: Option<(ValueId, ValueId)>,
+    /// Endpoints counted in elements of the backing array. A byte recast
+    /// uses the same units only when the backing elements are bytes.
+    pub element_offsets: Option<(ValueId, ValueId)>,
     path: Vec<StructuralPathSegment>,
     depth: usize,
     pub presentation: semantic_vocabulary::StructuralTypeId,
@@ -977,12 +977,12 @@ impl Projection {
             return None;
         };
         let source = crate::runtime_structural_path_tip(types.clone(), root, backing)?;
-        let last_window = self.address.as_deref()?.iter().rev().find(|step| {
-            matches!(
-                step,
-                AddressStep::Window { .. } | AddressStep::ErasedWindow { .. }
-            )
-        });
+        let mut windows = self
+            .address
+            .as_deref()?
+            .iter()
+            .filter(|step| !matches!(step, AddressStep::Path(..)));
+        let last_window = windows.next_back();
         let byte_recast = matches!(last_window, Some(AddressStep::Window { referent: Some(ty), .. }) if ty == structural_type);
         let typed_window = if byte_recast {
             crate::representation_view_declaration(types.clone(), *structural_type, *stored_scalar)
@@ -994,28 +994,22 @@ impl Projection {
                 && matches!(crate::structural_shape(types.clone(), *structural_type)?, StructuralTypeShape::FixedArray { element, length: ArrayExtent::Literal(length) }
                 if source.shape.fixed_range_element(0, *length) == Some(*element))
         };
-        let byte_offsets =
-            if byte_recast && crate::fixed_byte_extent(types.clone(), source.id).is_some() {
-                let mut windows = self
-                    .address
-                    .as_deref()?
-                    .iter()
-                    .filter(|step| !matches!(step, AddressStep::Path(..)));
-                match (windows.next(), windows.next()) {
-                    (
-                        Some(AddressStep::Window {
-                            start,
-                            end,
-                            repeated: false,
-                            ..
-                        }),
-                        None,
-                    ) => Some((*start, *end)),
-                    _ => None,
-                }
-            } else {
-                None
-            };
+        let element_offsets = match last_window {
+            Some(AddressStep::Window {
+                start,
+                end,
+                referent,
+                repeated: false,
+                ..
+            }) if windows.next().is_none()
+                && (referent.is_none()
+                    || (byte_recast
+                        && crate::fixed_byte_extent(types.clone(), source.id).is_some())) =>
+            {
+                Some((*start, *end))
+            }
+            _ => None,
+        };
         if !typed_window
             || !crate::projection_stays_in_inline_storage(types.clone(), root, backing)
             || !crate::projection_stays_in_inline_storage(types, *structural_type, selection)
@@ -1023,7 +1017,7 @@ impl Projection {
             return None;
         }
         Some(CapturedArrayWindow {
-            byte_offsets,
+            element_offsets,
             byte_recast,
             presentation: *structural_type,
             path,

@@ -543,8 +543,8 @@ impl<'a> super::Storage<'a> {
             return prove(point, IndexRelation::Distinct, left, right);
         }
         for (window, cell) in [(a, b), (b, a)] {
-            if let Some((start, end, index)) =
-                self.array_window_and_element(window, cell, concerns)?
+            if let Some((point, start, end, index)) =
+                self.array_window_and_element(window, cell, point, concerns)?
             {
                 return Ok(prove(point, IndexRelation::LessThan, index, start)?
                     || prove(point, IndexRelation::LessOrEqual, end, index)?);
