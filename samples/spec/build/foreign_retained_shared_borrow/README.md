@@ -33,25 +33,18 @@ obligation forbids overlapping writes and early disposal. It creates no pointer
 inside `Pending`, copying permission or implicit write-back. The completion's
 observed output has its own explicit `@mutable u64` contract.
 
-## Reproduce on Linux
+## Run the local sample
 
-The fixture declares imports and program-entry bindings for all four hosted
-target slots. Its preparation script builds the matching ELF, Mach-O or PE
-library and checks the same C lifecycle. Native process controls require the
-actual deliberate trap status; Python exception translation is not that oracle.
+From the repository root on Linux x86-64, Linux ARM64, macOS ARM64 or Windows
+x86-64, run the sample on that host:
 
 ```sh
-python3 samples/cli/facts/foreign_retained_shared_borrow/fixture/prepare.py
-export LD_LIBRARY_PATH="$PWD/build/foreign_retained_fixture${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-mbx xtask sample-gate --filter samples/cli/facts/foreign_retained_shared_borrow/local
+mbx xtask sample-gate --no-cache --exact --filter samples/spec/build/foreign_retained_shared_borrow/local
 ```
 
-On macOS ARM64, prepare the same fixture and supply its dylib search directory:
-
-```sh
-python3 samples/cli/facts/foreign_retained_shared_borrow/fixture/prepare.py
-DYLD_LIBRARY_PATH="$PWD/build/foreign_retained_fixture" omega run samples/cli/facts/foreign_retained_shared_borrow/local/main.omg
-```
+The gate builds the C library, checks its registration lifecycle and supplies
+the same library to the native program and the Psi interpreter. The sample
+requires both the foreign reader and the caller to observe 37.
 
 The standalone CLI and corpus sponsor an isolated native provider for Terminal
 execution. It loads the exact fixed-frame adapter produced with the selected
