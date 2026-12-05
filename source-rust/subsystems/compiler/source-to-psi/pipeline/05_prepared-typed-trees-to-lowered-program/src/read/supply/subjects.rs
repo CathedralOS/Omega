@@ -745,6 +745,16 @@ impl Program<'_> {
         }
         for (definition_index, definition) in typed.mathematical_definitions().iter().enumerate() {
             let read = (|| -> Checked<()> {
+                // Preparation also instantiates relation bodies inside generic
+                // rows. A copy referring to the row's type binder is checked in
+                // that row; the declaration itself is checked under its own binders.
+                if definition.application.as_ref().is_some_and(|application| {
+                    application.arguments.iter().any(|argument| {
+                        !crate::source_state::domain::index_argument_is_closed(typed, *argument)
+                    })
+                }) {
+                    return Ok(());
+                }
                 // Definitions returning indexed data are checked by the
                 // mathematical reader (`families::evidence_definition`).
                 if self.returns_indexed_data(definition)
@@ -888,11 +898,6 @@ impl Program<'_> {
                 "generic data that is itself an application of generic data",
             ));
         }
-        // Quotients of stored data only support non-generic declarations
-        // (`quotients::executable_quotient_record`).
-        if data.quotient.is_some() {
-            return Err(unserved("generic quotient of data with storage"));
-        }
         // `retired #N` declares no members (`plans.md`). Opaque data leaves
         // layout to its boundary (`authority.md`) and must have no members.
         if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque
@@ -941,6 +946,11 @@ impl Program<'_> {
         }
         let outer_lifetime_owner = std::mem::replace(&mut self.lifetime_owner, data.symbol);
         let result = (|| -> Checked<()> {
+            if let Some(quotient) = &data.quotient {
+                // Check the carrier under the template binders. Each closed
+                // application checks its selected relation and all four laws.
+                self.template_type(entry, data.symbol, parameters, quotient.carrier, 0)?;
+            }
             if let Some(selection) = data.cleanup_selection {
                 self.template_cleanup_selection(
                     entry,

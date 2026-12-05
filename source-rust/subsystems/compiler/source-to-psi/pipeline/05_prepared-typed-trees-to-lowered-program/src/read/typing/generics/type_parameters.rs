@@ -58,15 +58,14 @@ pub(in crate::read) fn can_check_implementation_parameter(
     typed: &crate::source_state::TypedTrees,
     parameter: &crate::source_state::data::TypeParameter,
 ) -> bool {
-    parameter.bounds == crate::source_state::data::DataProperties::default()
-        && match parameter.kind {
-            TypeParameterKind::Type => true,
-            TypeParameterKind::Const { type_reference } => {
-                crate::source_state::canonical_const_carrier_is_supported(typed, type_reference)
-                    || is_reflection_callable_info_carrier(typed, type_reference)
-            }
-            _ => false,
+    match parameter.kind {
+        TypeParameterKind::Type => true,
+        TypeParameterKind::Const { type_reference } if parameter.bounds == Default::default() => {
+            crate::source_state::canonical_const_carrier_is_supported(typed, type_reference)
+                || is_reflection_callable_info_carrier(typed, type_reference)
         }
+        _ => false,
+    }
 }
 
 pub(in crate::read) fn rigid_type_scope<'a>(
