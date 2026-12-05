@@ -40,7 +40,7 @@ Every positive below, including the root, declares `Expected exit: 0` and binds
 | Another target body | [main](target_body/main.omg) | [invalid](invalid_target_body/main.omg) |
 
 Run the maintained family, including the helper controls, with
-`mbx xtask sample-gate --filter samples/cli/facts/core/generic_calling_policy`.
+`mbx xtask sample-gate --filter samples/spec/build/generic_calling_policy`.
 The gate compares native and Psi observations for positive programs and
 checks each negative against its authored diagnostic.
 The nine width-4 placement twins must report
