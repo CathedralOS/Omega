@@ -19,16 +19,19 @@ pub(super) fn verdict(fixture: &str) -> String {
         Err(crate::CompilationRefusal::Elaboration(refusal))
         | Ok(RouteVerdict::FallBack(refusal)) => refusal.detail,
         Ok(RouteVerdict::Rejected {
+            formations,
             violations,
             unproved,
-            ..
+            unestablished,
+            conflicts,
+            exceeded,
         }) => {
             if let Some(violation) = violations.first() {
                 format!("violation: {}", violation.statement)
             } else if let Some(obligation) = unproved.first() {
                 format!("unproved: {}", obligation.statement)
             } else {
-                "rejected".to_owned()
+                format!("rejected: {unestablished:?} {conflicts:?} {formations:?} {exceeded:?}")
             }
         }
         Ok(RouteVerdict::Accepted(accepted)) => {
@@ -51,7 +54,19 @@ fn erased_shared_reference_names_the_scalar_at_the_call() {
             let direct: i32 = keep(1, @scalar);
             let aliased: i32 = keep(2, reference);
         }";
-    assert_eq!(verdict(source), "accepted");
+    for (variant, source) in [
+        (
+            "direct",
+            source.replace("let aliased: i32 = keep(2, reference);", ""),
+        ),
+        (
+            "named",
+            source.replace("let direct: i32 = keep(1, @scalar);", ""),
+        ),
+        ("both", source.to_owned()),
+    ] {
+        assert_eq!(verdict(&source), "accepted", "{variant}");
+    }
     let wrong = source.replace("scalar: i32 = 7", "scalar: i32 = 8");
     let rejected = verdict(&wrong);
     assert!(rejected.contains("requires"), "{rejected}");
