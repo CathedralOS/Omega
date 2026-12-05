@@ -23,18 +23,26 @@ struct KnownBits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BitConflict {
     index: u32,
-    left: bool,
+    required: Option<bool>,
 }
 
 impl std::fmt::Display for BitConflict {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "bit {} differs across the required equality (left {}, right {})",
-            self.index,
-            u8::from(self.left),
-            u8::from(!self.left)
-        )
+        if let Some(required) = self.required {
+            write!(
+                f,
+                "bit {} is {} where the equality requires {}",
+                self.index,
+                u8::from(!required),
+                u8::from(required)
+            )
+        } else {
+            write!(
+                f,
+                "the two sides of the required equality differ at bit {}",
+                self.index
+            )
+        }
     }
 }
 
@@ -80,24 +88,15 @@ impl KnownBits {
         self.mask & self.value
     }
 
-    fn conflict(self, other: Self) -> Option<BitConflict> {
-        let differing = self.mask & other.mask & (self.value ^ other.value);
-        if differing == 0 || self.width != other.width {
-            return None;
-        }
-        let index = differing.trailing_zeros();
-        Some(BitConflict {
-            index,
-            left: self.value & (1u128 << index) != 0,
-        })
+    fn differing_bits(self, other: Self) -> u128 {
+        self.mask & other.mask & (self.value ^ other.value)
     }
 
     fn merge(&mut self, incoming: Self) -> Result<bool, ()> {
         let all = all_bits(self.width);
         let mask = incoming.mask & all;
         let value = incoming.value & mask;
-        let overlap = self.mask & mask;
-        if (self.value & overlap) != (value & overlap) {
+        if self.differing_bits(incoming) & all != 0 {
             return Err(());
         }
         let new_mask = self.mask | mask;
@@ -456,7 +455,7 @@ fn constrain_term_bits(
     }
     if let Some((integer, value)) = term.integer_value() {
         if let Some(lit) = literal_bits(integer, value)
-            && lit.conflict(target).is_some()
+            && lit.differing_bits(target) != 0
         {
             return Err(());
         }
@@ -565,7 +564,22 @@ fn constrain_term_bits(
 fn conflicting_bit(goal: &Proposition, table: &KnownBitTable<'_>) -> Option<BitConflict> {
     match goal {
         Proposition::Equal(left, right) => {
-            eval_term_bits(left, table)?.conflict(eval_term_bits(right, table)?)
+            let lhs = eval_term_bits(left, table)?;
+            let rhs = eval_term_bits(right, table)?;
+            let differing = lhs.differing_bits(rhs);
+            if differing == 0 || lhs.width != rhs.width {
+                return None;
+            }
+            let index = differing.trailing_zeros();
+            let literal = match (left.integer_value(), right.integer_value()) {
+                (Some(_), None) => Some(lhs),
+                (None, Some(_)) => Some(rhs),
+                _ => None,
+            };
+            Some(BitConflict {
+                index,
+                required: literal.map(|bits| bits.value & (1u128 << index) != 0),
+            })
         }
         Proposition::Conjunction(parts) => {
             parts.iter().find_map(|part| conflicting_bit(part, table))

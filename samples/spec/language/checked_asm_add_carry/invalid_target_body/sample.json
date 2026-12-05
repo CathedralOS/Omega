@@ -2,6 +2,7 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "cannot prove"
+    "entry requirement of assembly block `observed`",
+    "bit 6 is 1 where the equality requires 0"
   ]
 }
