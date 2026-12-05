@@ -698,7 +698,7 @@ public Selected satisfies Probe {
     machine read(cell: @Cell) -> @Cell reaches none { cell }
 }
 machine main() {
-    let mutable cell: Cell = Cell { storage: [0u8, 0u8, 0u8, 0u8] as +Clean };
+    mutable cell: Cell = Cell { storage: [0u8, 0u8, 0u8, 0u8] as +Clean };
     let chosen: @mutable Cell = Probe::get(@mutable cell);
     let observed: @Cell = Probe::read(chosen);
 }
