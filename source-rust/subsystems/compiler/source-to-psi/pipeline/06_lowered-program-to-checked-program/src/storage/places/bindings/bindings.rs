@@ -605,6 +605,7 @@ impl<'a> Storage<'a> {
         operation: OperationId,
         owner: &Owner,
         concerns: Construct,
+        prove: &mut loans::IndexProof<'_>,
     ) -> Checked<bool> {
         let stored: Vec<_> = self
             .log
@@ -632,13 +633,35 @@ impl<'a> Storage<'a> {
             .ok_or_else(|| self.foreign(concerns, "a preserving write has no prestate"))?;
         for read in names.found {
             let access = self.backing_access(references, &read, block, before, concerns)?;
-            if stored.iter().any(|row| {
-                crate::places::overlap(&self.field_overlaps, &row.backing, &access.storage)
-                    || access.pointers.iter().any(|pointer| {
-                        crate::places::overlap(&self.field_overlaps, &row.backing, pointer)
-                    })
-            }) {
-                return Ok(false);
+            for row in &stored {
+                for watched in std::iter::once(&access.storage).chain(&access.pointers) {
+                    if !crate::places::overlap(&self.field_overlaps, &row.backing, watched) {
+                        continue;
+                    }
+                    // These effects can reach more than the addressed cell.
+                    // Its captured selectors cannot narrow the write.
+                    if matches!(
+                        row.stored,
+                        Stored::MayChange(MutationSource::NativeAddress(_))
+                            | Stored::UnknownPayloadWrite { .. }
+                    ) {
+                        return Ok(false);
+                    }
+                    let point = self.block_point(block, before)?;
+                    if let Some((left, right)) = row.backing.competing_indices(watched)
+                        && prove(point, IndexRelation::Distinct, left, right)?
+                    {
+                        continue;
+                    }
+                    if let Some((start, end, element)) =
+                        self.byte_window_and_element(&row.backing, watched, concerns)?
+                        && (prove(point, IndexRelation::LessThan, element, start)?
+                            || prove(point, IndexRelation::LessOrEqual, end, element)?)
+                    {
+                        continue;
+                    }
+                    return Ok(false);
+                }
             }
         }
         Ok(true)

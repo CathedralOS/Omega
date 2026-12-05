@@ -1,0 +1,27 @@
+use {omega}/language/core/layout.omg;
+
+data Bytes requires self.buf[8] == 0 { buf: [u8; 48]; }
+data Map = |layout|::LayoutStorage<Bytes, MapLayout>;
+
+MapLayout satisfies |layout|::FixedLayout<Bytes> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 48, size_is_dynamic: false, align: 8 }
+    }
+}
+
+machine store(map: @mutable Map, off: u32)
+    requires off >= 16 && off <= 40 && off % 8 == 0 {
+    let word: @mutable u64 = @mutable map.buf[off..off + 8] as @mutable u64;
+    $word = 0x1200000000000034u64;
+}
+public machine main() crashes? Trap {
+    mutable map: Map;
+    store(@mutable map, 16);
+    transition map.buf[8] == 0 && map.buf[16] == 0x34 && map.buf[23] == 0x12 {
+        true -> done(), false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

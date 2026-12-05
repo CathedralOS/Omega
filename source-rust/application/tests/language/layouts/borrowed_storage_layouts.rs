@@ -846,3 +846,46 @@ fn byte_window_writes_restore_the_enclosing_maps_invariants() {
         );
     }
 }
+
+#[test]
+fn runtime_writes_outside_a_protected_byte_preserve_its_value() {
+    let window =
+        include_str!("../../fixtures/layouts/run/runtime_record_window/protected_byte.omg");
+    let direct = window.replace(
+        "let word: @mutable u64 = @mutable map.buf[off..off + 8] as @mutable u64;\n    $word = 0x1200000000000034u64;",
+        "map.buf[off] = 0x34;\n    map.buf[off + 7] = 0x12;",
+    );
+    // A half-open write ending at the protected byte also leaves it intact.
+    let before_byte = window
+        .replace("buf[8]", "buf[32]")
+        .replace("off >= 16 && off <= 40", "off <= 24");
+    observations::assert_silent_return(
+        || stage_record_window("write-before-protected-byte", &before_byte),
+        &["build.omg"],
+    );
+    assert_ne!(window, direct);
+    for (label, source) in [("window", window), ("index", direct.as_str())] {
+        observations::assert_silent_return(
+            || stage_record_window(&format!("disjoint-{label}"), source),
+            &["build.omg"],
+        );
+        for (reason, invalid) in [
+            ("could-overlap", source.replace("off >= 16 && ", "")),
+            (
+                "already-invalid",
+                source.replace(
+                    "    requires off >= 16 && off <= 40 && off % 8 == 0 {",
+                    "    requires off >= 16 && off <= 40 && off % 8 == 0 {\n    map.buf[8] = 1;",
+                ),
+            ),
+        ] {
+            let scratch = stage_record_window(&format!("{reason}-{label}"), &invalid);
+            let (output, report) = observations::run(&scratch, &["--check"], &["build.omg"]);
+            assert!(!output.status.success(), "{report}");
+            assert!(
+                report.contains("cannot prove requires clause 1 of a data type in machine `store`"),
+                "{report}"
+            );
+        }
+    }
+}

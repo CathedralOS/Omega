@@ -601,6 +601,9 @@ pub fn precise_call_write_regions(
 /// An inline read through a fixed-array reference to a captured window.
 pub struct CapturedArrayWindow {
     pub(crate) byte_recast: bool,
+    /// Byte offsets from the start of the backing array, when the recast
+    /// selects one live window directly from an array of individual bytes.
+    pub byte_offsets: Option<(ValueId, ValueId)>,
     path: Vec<StructuralPathSegment>,
     depth: usize,
     pub presentation: semantic_vocabulary::StructuralTypeId,
@@ -991,6 +994,28 @@ impl Projection {
                 && matches!(crate::structural_shape(types.clone(), *structural_type)?, StructuralTypeShape::FixedArray { element, length: ArrayExtent::Literal(length) }
                 if source.shape.fixed_range_element(0, *length) == Some(*element))
         };
+        let byte_offsets =
+            if byte_recast && crate::fixed_byte_extent(types.clone(), source.id).is_some() {
+                let mut windows = self
+                    .address
+                    .as_deref()?
+                    .iter()
+                    .filter(|step| !matches!(step, AddressStep::Path(..)));
+                match (windows.next(), windows.next()) {
+                    (
+                        Some(AddressStep::Window {
+                            start,
+                            end,
+                            repeated: false,
+                            ..
+                        }),
+                        None,
+                    ) => Some((*start, *end)),
+                    _ => None,
+                }
+            } else {
+                None
+            };
         if !typed_window
             || !crate::projection_stays_in_inline_storage(types.clone(), root, backing)
             || !crate::projection_stays_in_inline_storage(types, *structural_type, selection)
@@ -998,6 +1023,7 @@ impl Projection {
             return None;
         }
         Some(CapturedArrayWindow {
+            byte_offsets,
             byte_recast,
             presentation: *structural_type,
             path,
