@@ -224,6 +224,27 @@ machine lookup_place(src: @[u8], ir: @|fir|::FlatIR, name_s: u64, name_l: u64) -
     |fir|::lookup_place_bucket(src, ir, name_s, name_l)
 }
 
+// An assignment names the binding. Only a projection or an explicit dereference writes through it.
+machine lookup_assignment_place(src: @[u8], ir: @mutable |fir|::FlatIR, name_s: u64, name_l: u64) -> u64 terminates? {
+    let pid: u64 = lookup_place(src, ir, name_s, name_l);
+    transition pid > 0 && pid < 128 && |fir|::can_reassign_binding(ir, pid) {
+        true -> pid,
+        _ -> fail_zero_d(ir, 196, name_s)
+    }
+}
+
+machine finish_assignment(ts: @|lex|::TokenStream, pid: u64, rhs: ExprResult, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
+requires pid < 128 terminates? {
+    let ty: u16 = ir.places[pid].type_id;
+    transition rhs.val_id > 0 && rhs.next_tok < 4095 && tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI {
+        true -> match |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: ty, dst: pid, arg0: rhs.val_id, arg1: 0, imm: 0, src_tok: pos }, pos) > 0 {
+            true -> rhs.next_tok + 1,
+            _ -> 0
+        },
+        _ -> fail_zero_d(ir, 196, pos)
+    }
+}
+
 machine lookup_machine_decl(src: @[u8], prog: @|arena|::ProgramArena, cur_did: u64, name_s: u64, name_l: u64) -> u64 terminates? {
     let file: u64 = match cur_did > 0 && cur_did < 512 { true -> prog.decls[cur_did].file_id, _ -> prog.mods.active_fid };
     walk(src, prog, cur_did, file, name_s, name_l, 0)
@@ -12996,7 +13017,7 @@ requires i < 4088 terminates? {
             c: u64, base: u64, res_ty: u16, pos: u64, ir: @mutable |fir|::FlatIR
         ) -> ExprResult
         requires c < 4093 terminates? {
-            let pid: u64 = lookup_place(src, ir, tok_abs_start(ts, c, base), tok_len(ts, c));
+            let pid: u64 = lookup_assignment_place(src, ir, tok_abs_start(ts, c, base), tok_len(ts, c));
             transition pid > 0 && pid < 128 {
                 true -> step_na(src, prog, mono, prov, ts, c, pid, base, res_ty, pos, ir),
                 _ -> err_expr_d(ir, 176, pos)
@@ -13006,19 +13027,11 @@ requires i < 4088 terminates? {
                 c: u64, pid: u64, base: u64, res_ty: u16, pos: u64, ir: @mutable |fir|::FlatIR
             ) -> ExprResult
             requires c < 4093, pid < 128 terminates? {
-                let pty: u16 = ir.places[pid].type_id;
-                let is_deref: bool = pty == |fir|::TY_BORROW_MUT || pty == |fir|::TY_BORROW_WRITE;
-                let tgt_ty: u16 = match is_deref { true -> ir.places[pid].elem_type, _ -> pty };
-                let is_mut: u8 = ir.places[pid].mutable_flag;
-                let rhs: ExprResult = match is_mut == 1 {
-                    true -> lower_pratt_or_ack(src, prog, mono, prov, ts, c + 2, base, tgt_ty, ir),
-                    _ -> err_expr_d(ir, 176, pos)
-                };
-                let op: u8 = match is_deref { true -> |fir|::OP_DEREF_WRITE, _ -> |fir|::OP_STORE };
-                let ok: bool = rhs.val_id > 0 && rhs.next_tok < 4095 && tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI
-                    && |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: tgt_ty, dst: pid, arg0: rhs.val_id, arg1: 0, imm: 0, src_tok: pos }, pos) > 0;
-                transition ok && rhs.next_tok + 1 > c {
-                    true -> walk_nb(src, prog, mono, prov, ts, rhs.next_tok + 1, base, res_ty, pos, ir),
+                let ty: u16 = ir.places[pid].type_id;
+                let rhs: ExprResult = lower_pratt_or_ack(src, prog, mono, prov, ts, c + 2, base, ty, ir);
+                let next_i: u64 = finish_assignment(ts, pid, rhs, tok_abs_start(ts, c, base), ir);
+                transition next_i > c {
+                    true -> walk_nb(src, prog, mono, prov, ts, next_i, base, res_ty, pos, ir),
                     _ -> err_expr_d(ir, 176, pos)
                 }
             }
@@ -13137,7 +13150,7 @@ requires i < 4088 terminates? {
                     src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream,
                     cur: u64, base: u64, pos: u64, ir: @mutable |fir|::FlatIR
                 ) -> u64 requires cur < 4093 terminates? {
-                    let pid: u64 = lookup_place(src, ir, tok_abs_start(ts, cur, base), tok_len(ts, cur));
+                    let pid: u64 = lookup_assignment_place(src, ir, tok_abs_start(ts, cur, base), tok_len(ts, cur));
                     transition pid > 0 && pid < 128 {
                         true -> step_ma_a(src, prog, mono, prov, ts, cur, pid, base, pos, ir),
                         _ -> 0
@@ -13146,21 +13159,14 @@ requires i < 4088 terminates? {
                         src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream,
                         cur: u64, pid: u64, base: u64, pos: u64, ir: @mutable |fir|::FlatIR
                     ) -> u64 requires cur < 4093, pid < 128 terminates? {
-                        let p: |fir|::Place = ir.places[pid];
-                        let is_ad: bool = (p.type_id == |fir|::TY_BORROW_MUT || p.type_id == |fir|::TY_BORROW_WRITE) && p.elem_type != |fir|::TY_NONE;
-                        let tty: u16 = match is_ad { true -> p.elem_type, _ -> p.type_id };
-                        let op: u8 = match is_ad { true -> |fir|::OP_DEREF_WRITE, _ -> |fir|::OP_STORE };
-                        let rhs: ExprResult = match p.mutable_flag == 1 {
-                            true -> match cur + 2 < 4090 && tok_kind(ts, cur + 2) == |lex|::TOK_MATCH {
-                                true -> lower_rec_field_match(src, prog, mono, ts, cur + 2, base, tty, ir),
-                                _ -> lower_pratt_expr(src, prog, mono, prov, ts, cur + 2, base, tty, ir)
-                            },
-                            _ -> ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+                        let ty: u16 = ir.places[pid].type_id;
+                        let rhs: ExprResult = match cur + 2 < 4090 && tok_kind(ts, cur + 2) == |lex|::TOK_MATCH {
+                            true -> lower_rec_field_match(src, prog, mono, ts, cur + 2, base, ty, ir),
+                            _ -> lower_pratt_expr(src, prog, mono, prov, ts, cur + 2, base, ty, ir)
                         };
-                        let ok: bool = rhs.val_id > 0 && rhs.next_tok < 4095 && tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI
-                            && |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: tty, dst: pid, arg0: rhs.val_id, arg1: 0, imm: 0, src_tok: pos }, pos) > 0;
-                        transition ok && rhs.next_tok + 1 > cur {
-                            true -> walk_ma(src, prog, mono, prov, ts, rhs.next_tok + 1, base, pos, ir),
+                        let next_i: u64 = finish_assignment(ts, pid, rhs, tok_abs_start(ts, cur, base), ir);
+                        transition next_i > cur {
+                            true -> walk_ma(src, prog, mono, prov, ts, next_i, base, pos, ir),
                             _ -> 0
                         }
                     }
@@ -13865,7 +13871,7 @@ requires lb_i < 4094 terminates? {
         ts: @|lex|::TokenStream, cur: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR
     ) -> ExprResult
     requires cur < 4093 terminates? {
-        let pid: u64 = lookup_place(src, ir, pos, tok_len(ts, cur));
+        let pid: u64 = lookup_assignment_place(src, ir, tok_abs_start(ts, cur, base), tok_len(ts, cur));
         transition pid > 0 && pid < 128 {
             true -> step_as(src, prog, mono, prov, ts, cur, pid, pos, base, expected_ty, ir),
             _ -> err_expr_d(ir, 177, pos)
@@ -13875,19 +13881,10 @@ requires lb_i < 4094 terminates? {
             ts: @|lex|::TokenStream, cur: u64, pid: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR
         ) -> ExprResult
         requires cur < 4093, pid < 128 terminates? {
-            let p: |fir|::Place = ir.places[pid];
-            let is_auto_deref: bool = (p.type_id == |fir|::TY_BORROW_MUT || p.type_id == |fir|::TY_BORROW_WRITE) && p.elem_type != |fir|::TY_NONE;
-            let tgt_ty: u16 = match is_auto_deref { true -> p.elem_type, _ -> p.type_id };
-            let op: u8 = match is_auto_deref { true -> |fir|::OP_DEREF_WRITE, _ -> |fir|::OP_STORE };
-            transition p.mutable_flag == 1 {
-                true -> {
-                    let rhs: ExprResult = lower_pratt_expr(src, prog, mono, prov, ts, cur + 2, base, tgt_ty, ir);
-                    let ok: bool = rhs.val_id > 0 && rhs.next_tok < 4095 && tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI
-                        && |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: tgt_ty, dst: pid, arg0: rhs.val_id, arg1: 0, imm: 0, src_tok: pos }, pos) > 0;
-                    cont(src, prog, mono, prov, ts, match ok { true -> rhs.next_tok + 1, _ -> 0 }, cur, pos, base, expected_ty, ir)
-                },
-                _ -> err_expr_d(ir, 177, pos)
-            }
+            let ty: u16 = ir.places[pid].type_id;
+            let rhs: ExprResult = lower_pratt_expr(src, prog, mono, prov, ts, cur + 2, base, ty, ir);
+            let next_i: u64 = finish_assignment(ts, pid, rhs, tok_abs_start(ts, cur, base), ir);
+            cont(src, prog, mono, prov, ts, next_i, cur, pos, base, expected_ty, ir)
         }
     }
 
@@ -14822,7 +14819,7 @@ requires lb_i < 4094 terminates? {
             ts: @|lex|::TokenStream, c: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
         ) -> u64
         requires c < 4093 terminates? {
-            let pid: u64 = lookup_place(src, ir, tok_abs_start(ts, c, base), tok_len(ts, c));
+            let pid: u64 = lookup_assignment_place(src, ir, tok_abs_start(ts, c, base), tok_len(ts, c));
             transition pid > 0 && pid < 128 {
                 true -> step_ua(src, prog, mono, prov, ts, c, pid, pos, base, ir),
                 _ -> 0
@@ -14832,15 +14829,11 @@ requires lb_i < 4094 terminates? {
                 ts: @|lex|::TokenStream, c: u64, pid: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
             ) -> u64
             requires c < 4093, pid < 128 terminates? {
-                let p: |fir|::Place = ir.places[pid];
-                let is_auto_deref: bool = (p.type_id == |fir|::TY_BORROW_MUT || p.type_id == |fir|::TY_BORROW_WRITE) && p.elem_type != |fir|::TY_NONE;
-                let tgt_ty: u16 = match is_auto_deref { true -> p.elem_type, _ -> p.type_id };
-                let op: u8 = match is_auto_deref { true -> |fir|::OP_DEREF_WRITE, _ -> |fir|::OP_STORE };
-                let rhs: ExprResult = lower_pratt_expr(src, prog, mono, prov, ts, c + 2, base, tgt_ty, ir);
-                let ok: bool = p.mutable_flag == 1 && rhs.val_id > 0 && rhs.next_tok < 4095 && tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI
-                    && |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: tgt_ty, dst: pid, arg0: rhs.val_id, arg1: 0, imm: 0, src_tok: pos }, pos) > 0;
-                transition ok && rhs.next_tok + 1 > c {
-                    true -> walk_ublk(src, prog, mono, prov, ts, rhs.next_tok + 1, pos, base, ir),
+                let ty: u16 = ir.places[pid].type_id;
+                let rhs: ExprResult = lower_pratt_expr(src, prog, mono, prov, ts, c + 2, base, ty, ir);
+                let next_i: u64 = finish_assignment(ts, pid, rhs, tok_abs_start(ts, c, base), ir);
+                transition next_i > c {
+                    true -> walk_ublk(src, prog, mono, prov, ts, next_i, pos, base, ir),
                     _ -> 0
                 }
             }
@@ -16822,7 +16815,7 @@ requires let_idx < 4084 terminates? {
             _ -> |fir|::TY_NONE
         };
         transition fast_ty != |fir|::TY_NONE {
-            true -> init_local(src, prog, mono, prov, ts, name_i + 4, n_pos, n_len, mut_flag, fast_ty, 0, base, ir),
+            true -> init_local(src, prog, mono, prov, ts, name_i + 4, n_pos, n_len, mut_flag, false, fast_ty, 0, base, ir),
             _ -> scan_general_ty(src, prog, mono, prov, ts, name_i, n_pos, n_len, mut_flag, base, ir)
         }
     }
@@ -16932,9 +16925,9 @@ requires let_idx < 4084 terminates? {
             true -> resolve_type_subst(src, prog, mono, t_s, t_e - t_s, @cur_s, cur_d),
             _ -> ParamTypeInfo { type_id: |fir|::TY_NONE, elem_type: |fir|::TY_NONE, is_mut: 0 }
         };
-        let eff_mut: u8 = match (|fir|::is_borrow_type(pti.type_id) || pti.type_id == |fir|::TY_SLICE) && pti.is_mut != 0 { true -> 1, _ -> mut_flag };
+        let writable_referent: bool = (|fir|::is_borrow_type(pti.type_id) || pti.type_id == |fir|::TY_SLICE) && pti.is_mut != 0;
         transition {
-            pti.type_id != |fir|::TY_NONE -> dispatch_init(src, prog, mono, prov, ts, eq_i + 1, n_pos, n_len, eff_mut, pti.type_id, pti.elem_type, base, ir),
+            pti.type_id != |fir|::TY_NONE -> dispatch_init(src, prog, mono, prov, ts, eq_i + 1, n_pos, n_len, mut_flag, writable_referent, pti.type_id, pti.elem_type, base, ir),
             mono.err_code != 0 -> fail_mono_k(ir, mono.err_code, n_pos),
             _ -> fail_zero_d(ir, 193, n_pos)
         }
@@ -16945,11 +16938,11 @@ requires let_idx < 4084 terminates? {
         0
     }
 
-    machine dispatch_init(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, expr_i: u64, n_pos: u64, n_len: u64, mut_flag: u8, ty: u16, elem_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+    machine dispatch_init(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, expr_i: u64, n_pos: u64, n_len: u64, mut_flag: u8, writable_referent: bool, ty: u16, elem_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         let bty: u16 = |fir|::strip_domains(prog, ty);
         transition |fir|::is_data_type(bty) {
             true -> init_record(src, prog, mono, prov, ts, expr_i, n_pos, n_len, mut_flag, ty, |fir|::data_decl_id(bty), base, ir),
-            _ -> init_local(src, prog, mono, prov, ts, expr_i, n_pos, n_len, mut_flag, ty, elem_ty, base, ir)
+            _ -> init_local(src, prog, mono, prov, ts, expr_i, n_pos, n_len, mut_flag, writable_referent, ty, elem_ty, base, ir)
         }
     }
 
@@ -17023,20 +17016,25 @@ requires let_idx < 4084 terminates? {
         }
     }
 
-    machine init_local(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, expr_i: u64, n_pos: u64, n_len: u64, mut_flag: u8, ty: u16, elem_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+    machine init_local(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, expr_i: u64, n_pos: u64, n_len: u64, mut_flag: u8, writable_referent: bool, ty: u16, elem_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         let rhs: ExprResult = lower_expr_top(src, prog, mono, prov, ts, expr_i, base, ty, ir);
         transition rhs.val_id > 0 && rhs.next_tok < 4095 && tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI {
-            true -> push_local(src, prog, rhs.next_tok + 1, n_pos, n_len, mut_flag, ty, elem_ty, rhs.val_id, ir),
+            true -> push_local(src, prog, rhs.next_tok + 1, n_pos, n_len, mut_flag, writable_referent, ty, elem_ty, rhs.val_id, ir),
             _ -> fail_zero_d(ir, 193, n_pos)
         }
     }
 
-    machine push_local(src: @[u8], prog: @|arena|::ProgramArena, next_i: u64, n_pos: u64, n_len: u64, mut_flag: u8, ty: u16, elem_ty: u16, val_id: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+    machine push_local(src: @[u8], prog: @|arena|::ProgramArena, next_i: u64, n_pos: u64, n_len: u64, mut_flag: u8, writable_referent: bool, ty: u16, elem_ty: u16, val_id: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         let bty: u16 = |fir|::strip_domains(prog, ty);
         let ck: u8 = type_copy_kind(prog, ty);
         let bsz: u64 = match |fir|::is_simd_type(bty) { true -> |fir|::simd_byte_size(prog, bty), _ -> |fir|::scalar_byte_size(bty) };
         let bal: u64 = match |fir|::is_simd_type(bty) { true -> 16, _ -> |fir|::scalar_align(bty) };
-        let pid: u64 = push_named_place_sized(src, ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: mut_flag, copy_kind: ck, lifetime_origin: 0, type_id: ty, elem_type: elem_ty, name_start: n_pos, name_len: n_len, byte_offset: 0, check_slot: 0, field_count: 1 }, bsz, bal, n_pos);
+        let access: u8 = match writable_referent { true -> 1, _ -> mut_flag };
+        let pid: u64 = push_named_place_sized(src, ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: access, copy_kind: ck, lifetime_origin: 0, type_id: ty, elem_type: elem_ty, name_start: n_pos, name_len: n_len, byte_offset: 0, check_slot: 0, field_count: 1 }, bsz, bal, n_pos);
+        match pid > 0 && pid < 128 && writable_referent && mut_flag == 0 {
+            true -> { ir.place_flags[pid] = ir.place_flags[pid] | |fir|::PLACE_FROZEN_BINDING; },
+            _ -> {}
+        };
         transition pid > 0 {
             true -> emit_store(next_i, pid, val_id, ty, n_pos, ir),
             _ -> 0
@@ -17343,39 +17341,14 @@ machine lower_assign(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mu
 requires name_i < 4093 terminates? {
     let n_pos: u64 = tok_abs_start(ts, name_i, base);
     let n_len: u64 = tok_len(ts, name_i);
-    let pid: u64 = lookup_place(src, ir, n_pos, n_len);
+    let pid: u64 = lookup_assignment_place(src, ir, n_pos, n_len);
     transition pid > 0 && pid < 128 {
-        true -> check_mut(src, prog, mono, prov, ts, name_i, pid, n_pos, base, ir),
-        _ -> fail_zero_d(ir, 196, n_pos)
-    }
-
-    machine check_mut(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, name_i: u64, pid: u64, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
-    requires name_i < 4093, pid < 128 terminates? {
-        let is_mut: u8 = ir.places[pid].mutable_flag;
-        let pty: u16 = ir.places[pid].type_id;
-        let ety: u16 = ir.places[pid].elem_type;
-        let is_br: bool = |fir|::is_borrow_type(pty) && ety != |fir|::TY_NONE;
-        transition {
-            is_mut == 1 && is_br -> do_rhs(src, prog, mono, prov, ts, name_i + 2, pid, ety, |fir|::OP_DEREF_WRITE, n_pos, base, ir),
-            is_mut == 1 -> do_rhs(src, prog, mono, prov, ts, name_i + 2, pid, pty, |fir|::OP_STORE, n_pos, base, ir),
-            _ -> fail_zero_d(ir, 196, n_pos)
-        }
-    }
-
-    machine do_rhs(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, expr_i: u64, pid: u64, pty: u16, store_op: u8, n_pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
-        let rhs: ExprResult = lower_expr(src, prog, mono, prov, ts, expr_i, base, pty, ir);
-        transition rhs.val_id > 0 && rhs.next_tok < 4095 && tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI {
-            true -> emit_store(rhs.next_tok + 1, pid, rhs.val_id, pty, store_op, n_pos, ir),
-            _ -> fail_zero_d(ir, 196, n_pos)
-        }
-    }
-
-    machine emit_store(next_i: u64, pid: u64, val_id: u64, ty: u16, store_op: u8, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
-        let iid: u64 = |fir|::push_inst(ir, |fir|::Inst { op: store_op, type_id: ty, dst: pid, arg0: val_id, arg1: 0, imm: 0, src_tok: pos }, pos);
-        transition iid > 0 {
-            true -> next_i,
-            _ -> 0
-        }
+        true -> {
+            let ty: u16 = ir.places[pid].type_id;
+            let rhs: ExprResult = lower_expr(src, prog, mono, prov, ts, name_i + 2, base, ty, ir);
+            finish_assignment(ts, pid, rhs, n_pos, ir)
+        },
+        _ -> 0
     }
 }
 

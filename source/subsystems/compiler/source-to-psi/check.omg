@@ -2433,7 +2433,7 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         let is_zii_arr_init: bool = ir.places[pid].kind == |fir|::PLACE_LOCAL
             && ir.places[pid].type_id == |fir|::TY_ARRAY
             && cs.place_val[slot] == 0;
-        let allowed: bool = (cs.place_live[slot] == 0 && cs.place_state[pid] == PSTATE_UNINIT) || is_zii_arr_init || ir.places[pid].mutable_flag == 1;
+        let allowed: bool = (cs.place_live[slot] == 0 && cs.place_state[pid] == PSTATE_UNINIT) || is_zii_arr_init || |fir|::can_reassign_binding(ir, pid);
         transition {
             ir.has_device_op != 0 && has_dma_conflict(cs, pid, true) -> reject(cs, CHK_DMA_CONFINEMENT, idx, ins.src_tok),
             cs.witness_loan_count > 0 && is_witness_loaned(cs, pid) -> reject(cs, CHK_WITNESS_LOAN_MUTATED, idx, ins.src_tok),

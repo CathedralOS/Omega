@@ -751,6 +751,7 @@ public const PLACE_LOCAL: u8 = 2;
 
 public const PLACE_ERASED: u8 = 1;
 public const PLACE_COLLAPSE_SLOTS: u8 = 2;
+public const PLACE_FROZEN_BINDING: u8 = 4; // A let-bound descriptor grants writes through its referent.
 
 public const VAL_NONE: u8 = 0;
 public const VAL_CONST_INT: u8 = 1;
@@ -1703,6 +1704,12 @@ public machine fail_ir_kind(ir: @mutable FlatIR, kind: u8, pos: u64) -> bool ter
     ir.err_kind = kind;
     ir.err_pos = pos;
     false
+}
+
+public machine can_reassign_binding(ir: @FlatIR, pid: u64) -> bool
+requires pid < 128 terminates? {
+    ir.places[pid].kind == PLACE_LOCAL && ir.places[pid].mutable_flag == 1
+        && (ir.place_flags[pid] & PLACE_FROZEN_BINDING) == 0
 }
 
 public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, align: u64, err_pos: u64) -> u64 terminates? {

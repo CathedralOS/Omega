@@ -61,6 +61,34 @@ machine test_lower_neg_immutable_assign(ts: @mutable |lex|::TokenStream, prog: @
     ok1 && !ok2 && !ir.ok && ts.count == 0
 }
 
+machine test_lower_borrowed_assignment(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+    let explicit: [u8; 94] = "data Item { value: u32; } machine replace(owner: @mutable Item, item: Item) { $owner = item; }";
+    let bare: [u8; 93] = "data Item { value: u32; } machine replace(owner: @mutable Item, item: Item) { owner = item; }";
+    let frozen: [u8; 79] = "machine f(a: @mutable u32, b: @mutable u32) { let r: @mutable u32 = a; r = b; }";
+    let rebind: [u8; 83] = "machine f(a: @mutable u32, b: @mutable u32) { mutable r: @mutable u32 = a; r = b; }";
+    let write: [u8; 63] = "machine f(a: @mutable u32) { let r: @mutable u32 = a; $r = 7; }";
+    let explicit_ok: bool = |index|::scan_file(@explicit[..], ts, prog)
+        && lower_plain(@explicit[..], prog, mono, 2, ts, ir) && ir.ok
+        && last_write(ir, |fir|::OP_DEREF_WRITE, 1);
+    let bare_ok: bool = |index|::scan_file(@bare[..], ts, prog)
+        && !lower_plain(@bare[..], prog, mono, 2, ts, ir) && !ir.ok && ir.err_pos == 78;
+    let frozen_ok: bool = |index|::scan_file(@frozen[..], ts, prog)
+        && !lower_plain(@frozen[..], prog, mono, 1, ts, ir) && !ir.ok && ir.err_pos == 71;
+    let rebind_ok: bool = |index|::scan_file(@rebind[..], ts, prog)
+        && lower_plain(@rebind[..], prog, mono, 1, ts, ir) && ir.ok
+        && last_write(ir, |fir|::OP_STORE, 3);
+    let write_ok: bool = |index|::scan_file(@write[..], ts, prog)
+        && lower_plain(@write[..], prog, mono, 1, ts, ir) && ir.ok
+        && last_write(ir, |fir|::OP_DEREF_WRITE, 2);
+    explicit_ok && bare_ok && frozen_ok && rebind_ok && write_ok
+
+    machine last_write(ir: @|fir|::FlatIR, op: u8, dst: u64) -> bool terminates? {
+        let count: u64 = ir.inst_count;
+        count >= 2 && count < 1024 && ir.insts[count].op == |fir|::OP_RETURN
+            && ir.insts[count - 1].op == op && ir.insts[count - 1].dst == dst
+    }
+}
+
 machine test_lower_neg_unknown_and_mismatch(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     let s1: [u8; 29] = "machine bad() -> u32 { nope }";
     let s2: [u8; 32] = "machine bad(a: u32) -> u8 { a } ";
@@ -89,5 +117,6 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::
         && test_lower_params_locals_assign(ts, prog, mono, ir)
         && test_lower_void_machine(ts, prog, mono, ir)
         && test_lower_neg_immutable_assign(ts, prog, mono, ir)
+        && test_lower_borrowed_assignment(ts, prog, mono, ir)
         && test_lower_neg_unknown_and_mismatch(ts, prog, mono, ir)
 }
