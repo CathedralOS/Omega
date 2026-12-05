@@ -40,48 +40,35 @@ velocity components. Output is signed fixed point with six fractional digits.
 Capture stdout as the ledger artifact. Exit 0 means completion, 2 invalid
 runtime input/model, 3 exhausted event budget, 4 invariant violation.
 
-Existing samples were compared before authoring: `rendering/bouncing_ball_2d`
-is a fixed-step gravity/wall animation; `simulation/particle_sim` is a five-step
-single-particle integrator; `arithmetic/vector_distance` computes one static
-norm. None searches all disk pairs, orders contacts or applies and audits
-Newton pair impulses. This is a distinct workflow.
+The independent reference in `data/oracle.md` derives the contact times,
+impulses and final states from rational inputs. `data/expected.json` records
+the values and the absolute output tolerance of `1e-6`. The program checks
+its final state in `data/expectations/expectations.omg`.
 
-`data/oracle.md`, `data/expected.json` and `data/FROZEN.sha256` freeze independent
-rational reference calculations and tolerances before Omega execution.
-`data/expectations.omg` also tests the final computed state against the frozen
-oracle before success, so Terminal exit comparison checks the scientific results.
-Batch execution also retains each engine's actual stdout and stderr, so the same
-frozen output oracle can check both. Fixtures are actual stdin byte files.
-
-From the repository root, with a current compiler `OMEGA`:
+From the repository root, run the oblique contact (case 6) on Linux x86-64.
+The disk pair meets at two seconds with impulse 0.6. The native executable
+writes the event ledger to stdout. Psi writes its ledger and exit status
+under the output directory.
 
 ```sh
-"$OMEGA" update --project samples/cli/scientific/disk_collision_lab --target linux_x86_64
-# Read and accept the exact pending package decisions through the documented
-# review workflow, then use update --resume. Do not bypass denied acceptance.
-"$OMEGA" --check --target linux_x86_64 samples/cli/scientific/disk_collision_lab/main.omg
-"$OMEGA" --target linux_x86_64 samples/cli/scientific/disk_collision_lab/main.omg
-"$OMEGA" run samples/cli/scientific/disk_collision_lab/main.omg < samples/cli/scientific/disk_collision_lab/data/case_0.stdin
-"$OMEGA" --check samples/cli/scientific/disk_collision_lab/controls/intended_invalid/main.omg
+sample=samples/programs/scientific/disk_collision_lab
+omega --target linux_x86_64 --build-dir build/disk-collision "$sample/build.omg"
+build/disk-collision/omega-program < "$sample/data/case_6.stdin"
+omega run --target linux_x86_64 --outputs build/disk-oblique "$sample/build.omg" < "$sample/data/case_6.stdin"
+cat build/disk-oblique/stdout
 ```
 
-The separate complete intended-invalid source writes a two-entry contact ledger
-then reads index 2. It must reject for the documented array bounds rule;
-`controls/intended_invalid/expected.txt` pins `cannot prove index`. A package,
-parser or missing-entry diagnostic is not a successful control. The positive
-application guards all runtime indices before access.
-
-Build metadata binds exact `main` entry contracts for Linux x86-64,
-Windows x86-64 and macOS arm64. Execution evidence here is host-specific;
-other hosts require their own provider/package preparation and validation.
-See `VALIDATION.md` for exact measured commands, revisions and remaining limits.
-For a host-local replay of all fifteen frozen inputs with one compilation per engine:
+Run all fifteen inputs in a fresh output directory to retain each case's
+stdout, stderr and termination status.
 
 ```sh
-omega run --inputs samples/cli/scientific/disk_collision_lab/data --outputs build/disk-collision-results-native samples/cli/scientific/disk_collision_lab/main.omg
-omega run --inputs samples/cli/scientific/disk_collision_lab/data --outputs build/disk-collision-results-psi samples/cli/scientific/disk_collision_lab/main.omg
+omega run --target linux_x86_64 --psi-work-budget 1000000000 --inputs "$sample/data" --outputs build/disk-cases "$sample/build.omg"
 ```
 
-Malformed-input cases must return 2 with the exact invalid-input message. Generated child
-builds and Python bytecode are excluded from accepted source; retained ledgers and exact
-commands are in `evidence/qualified/`.
+The source control reads index 2 of a two-entry contact ledger. The checker
+must refuse it at the index with the message pinned in
+`controls/intended_invalid/expected.txt`.
+
+```sh
+omega --check --target linux_x86_64 "$sample/controls/intended_invalid/build.omg"
+```
