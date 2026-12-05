@@ -583,3 +583,46 @@ machine main() crashes? Trap {
         "{report}"
     );
 }
+
+#[test]
+fn a_write_only_reference_field_cannot_issue_its_own_domain() {
+    let family =
+        support::repository_root().join("samples/spec/resources/non_owning_reference_erasure");
+    let build = std::fs::read_to_string(family.join("build.omg")).unwrap();
+    let program = std::fs::read_to_string(family.join("main.omg")).unwrap();
+    let project = project::stage(
+        "reference-field-issuer",
+        &[("build.omg", &build), ("main.omg", &program)],
+    );
+    let args = ["--target", "linux_x86_64", "build.omg"];
+    let (runs, report) = invoke(&["run"], project.path(), &args);
+    assert!(runs, "{report}");
+
+    // The archived field control has two independent errors. First keep its
+    // unqualified destination. Then match the field to the cast so that the
+    // checker can decide whether the writer may establish Reissued.
+    let unauthorized = format!("{program}\ndomain Storage::Reissued access |layout|::IssuedBy<|reflect|::callable(issue)>;\n")
+        .replace("storage as -Issued", "storage as -Issued +Reissued");
+    project::write(project.path(), &[("main.omg", &unauthorized)]);
+    let (accepted, report) = invoke(&["--check"], project.path(), &args);
+    assert!(
+        !accepted
+            && report.contains(
+                "carries `Storage::Reissued` and the field it initializes declares no domain"
+            ),
+        "{report}"
+    );
+
+    let matched = unauthorized.replace(
+        "storage: @'view write Storage;",
+        "storage: @'view write Storage in Reissued;",
+    );
+    project::write(project.path(), &[("main.omg", &matched)]);
+    let (accepted, report) = invoke(&["--check"], project.path(), &args);
+    assert!(
+        !accepted
+            && report.contains("this cast adds `Storage::Reissued`")
+            && report.contains("no retained membership to forward"),
+        "{report}"
+    );
+}
