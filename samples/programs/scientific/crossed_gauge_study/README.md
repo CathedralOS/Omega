@@ -37,6 +37,9 @@ closest existing sample, `arithmetic/stats_compute`, computes mean/variance of
 one fixed series and a weighted sum; it has no crossed cell validation,
 interaction decomposition, signed components or stdin study workflow.
 
+On Linux x86-64, all 19 native and Psi reports matched the frozen output
+bytes and exit codes, including incomplete and unbalanced studies.
+
 From the repository root, build the Linux x86-64 executable and run the same
 input under Psi. The interpreter writes its output and termination status
 under the directory selected by `--outputs`.

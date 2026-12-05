@@ -98,6 +98,11 @@ two-element array. Acceptance requires rejection for that bounds violation.
 Package-review, entry-slot, parse, or unrelated type errors do not pass this
 control. It has no package dependency and is checked separately.
 
+On Linux x86-64, native and Psi agreed on all 21 inputs. Of the 54
+operating points, 44 converged, five exhausted the iteration budget and five
+had no bracket. All twelve malformed or out-of-range inputs produced their
+expected diagnostics and exits.
+
 ## Running the sweep
 
 From the repository root, build the Linux x86-64 executable and run the same
