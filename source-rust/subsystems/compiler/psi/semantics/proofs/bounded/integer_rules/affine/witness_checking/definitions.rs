@@ -80,6 +80,11 @@ pub(super) fn apply_definition(
             left,
             right,
         }
+        | ScalarTerm::SaturatingIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        }
         | ScalarTerm::ExactIntegerRemainder {
             scalar_type,
             left,
@@ -98,7 +103,10 @@ pub(super) fn apply_definition(
                 ScalarTerm::ExactIntegerDivide { .. } => {
                     CheckedIntegerEndpointStep::Divide(literal)
                 }
-                ScalarTerm::WrappingIntegerDivide { .. } => {
+                ScalarTerm::WrappingIntegerDivide { .. }
+                | ScalarTerm::SaturatingIntegerDivide { .. } => {
+                    // MIN / -1 can wrap or saturate. Its ordinary quotient is
+                    // outside the signed carrier used by this endpoint map.
                     if integer_type.carrier() != IntegerCarrier::Fixed
                         || (integer_type.sign() == IntegerSign::Signed && literal == -1)
                     {

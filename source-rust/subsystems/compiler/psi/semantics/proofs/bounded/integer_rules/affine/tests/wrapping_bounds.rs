@@ -309,7 +309,7 @@ fn wrapping_divide_maps_both_directions_and_rejects_zero() {
 }
 
 #[test]
-fn signed_wrapping_division_maps_truncating_bounds_except_overflow() {
+fn signed_policy_division_maps_truncating_bounds_except_overflow() {
     let integer_type = IntegerType::new(IntegerSign::Signed, 8).unwrap();
     let root = value(1, integer_type);
     let target = value(2, integer_type);
@@ -320,24 +320,23 @@ fn signed_wrapping_division_maps_truncating_bounds_except_overflow() {
     .unwrap();
     let witness = affine_witness(root.clone(), target.clone(), vec![0], vec![None]);
     for divisor in [-128, -3, -1, 0, 1, 3, 127] {
-        let axioms = [Proposition::Equal(
-            target.clone(),
-            ScalarTerm::wrapping_integer_divide(
-                integer_type,
-                root.clone(),
-                literal(integer_type, divisor),
-            )
-            .unwrap(),
-        )];
-        let checked = check_integer_affine_witness(&context, &axioms, &witness);
+        let [wrapping, saturating] = [
+            ScalarTerm::wrapping_integer_divide,
+            ScalarTerm::saturating_integer_divide,
+        ]
+        .map(|divide| {
+            let axioms = [Proposition::Equal(
+                target.clone(),
+                divide(integer_type, root.clone(), literal(integer_type, divisor)).unwrap(),
+            )];
+            check_integer_affine_witness(&context, &axioms, &witness)
+        });
         if matches!(divisor, -1 | 0) {
-            assert!(
-                checked.is_err(),
-                "zero and the MIN/-1 discontinuity are not monotone division"
-            );
+            assert!(wrapping.is_err() && saturating.is_err());
             continue;
         }
-        let checked = checked.unwrap();
+        let checked = wrapping.unwrap();
+        assert_eq!(saturating.unwrap(), checked);
         for bound in -128..=127 {
             for lower in [false, true] {
                 let endpoint = literal(integer_type, bound);
