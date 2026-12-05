@@ -183,13 +183,15 @@ pub(super) fn infer(
         }
         ExpressionNode::Member(member) => {
             infer(program, member.receiver, active, mutated.as_deref_mut())?.and_then(|receiver| {
-                crate::types::typing_queries::declared_field_type(
+                let field = crate::types::typing_queries::declared_field_type(
                     program,
                     receiver,
                     member.member.as_str(),
                     member.selection.field_symbol(),
                 )
-                .ok()
+                .ok()?;
+                let owner = program.type_reference_table.peeled_type_reference(receiver);
+                program.instantiate_data_member_type(field, owner).ok()
             })
         }
         // The owner selects the range operator and its access in retain_borrow_type.
