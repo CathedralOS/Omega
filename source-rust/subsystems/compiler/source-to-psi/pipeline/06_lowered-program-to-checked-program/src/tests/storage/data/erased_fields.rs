@@ -108,6 +108,35 @@ fn erased_shared_reference_fields_keep_their_identity_and_have_no_executable_lan
         .collect::<Vec<_>>();
     assert_eq!(calls, vec![(1, 3)]);
 
+    // The same authored locals and call without proof inputs have exactly
+    // the same executable operation kinds in both caller and callee.
+    let ordinary = source
+        .replace(", proof [erased]: @Pair, tag [erased]: @i32", "")
+        .replace("requires proof.left == 3", "")
+        .replace("requires proof.right == 7", "")
+        .replace("requires $tag == 9", "")
+        .replace("41, @pair, @tag", "41");
+    let RouteVerdict::Accepted(ordinary) = judge_build(&ordinary).unwrap() else {
+        panic!("the control with the same executable locals and call must check");
+    };
+    let control = ordinary.publish_invocation().unwrap();
+    let operations = |module: &terminal_psi::TerminalModule| {
+        module
+            .machines
+            .iter()
+            .map(|machine| {
+                machine
+                    .operations()
+                    .map(|op| std::mem::discriminant(&op.kind))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        operations(module),
+        operations(control.artifact.view().module())
+    );
+
     for (from, to) in [
         ("left: 3,", "left: 8,"),
         ("right: 7 }", "right: 8 }"),

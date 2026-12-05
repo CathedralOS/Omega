@@ -411,13 +411,10 @@ pub(crate) fn formal_reference_values(
                 .binary_search_by_key(&position, |formal| formal.position)
                 .ok()
                 .map(|index| &borrowed[index]);
-            (
+            terminal_check_tables::contracts::FormalScalars::new(
                 ty.declared().is_some(),
                 erased,
-                reference.is_some(),
-                reference.map_or(usize::from(ty.declared().is_some()), |formal| {
-                    formal.proof_fields.len()
-                }),
+                reference.map(|formal| formal.proof_fields.len()),
             )
         }),
         result.and_then(ValueType::declared).is_some(),

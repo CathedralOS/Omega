@@ -166,6 +166,7 @@ struct PreparedFormalValues {
 
 impl PreparedFormalValues {
     fn matches(&self, signature: &Signature) -> bool {
+        let typed = signature.formal_values();
         self.shapes.len() == signature.parameters.len()
             && self
                 .shapes
@@ -176,9 +177,11 @@ impl PreparedFormalValues {
                     shape.declared == value_type.declared().is_some()
                         && shape.erased == signature.is_erased(position)
                         && shape.borrowed == signature.borrowed(position).is_some()
+                        // Only runtime IDs prepare width and extent binders. The typed
+                        // referent schema determines how many proof values follow.
+                        && (shape.erased || self.values[position] == typed[position])
                 })
             && self.result == signature.result.and_then(ValueType::declared).is_some()
-            && self.values == signature.formal_values()
     }
 }
 

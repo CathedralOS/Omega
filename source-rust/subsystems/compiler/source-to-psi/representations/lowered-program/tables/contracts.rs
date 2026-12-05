@@ -261,11 +261,10 @@ impl StaticSignature {
         formal_value_columns(
             self.parameters.iter().enumerate().map(|(position, value)| {
                 let borrowed = self.borrowed(position);
-                (
+                FormalScalars::new(
                     value.is_value(),
                     self.is_erased(position),
-                    borrowed.is_some(),
-                    borrowed.map_or(usize::from(value.is_value()), |formal| formal.proof_width),
+                    borrowed.map(|formal| formal.proof_width),
                 )
             }),
             self.result.is_some_and(StaticValueType::is_value),
@@ -273,46 +272,65 @@ impl StaticSignature {
     }
 }
 
-/// One value numbering for source preparation and static interfaces. Runtime
-/// value formals come first, then the value result, then erased value formals.
-/// Borrowed and structural formals belong to the place namespace instead.
+/// A source parameter's contribution to the disjoint runtime and proof value
+/// declarations. A structural parameter has no scalar unless it declares
+/// an erased view of its referent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FormalScalars {
+    None,
+    Runtime,
+    Erased(std::num::NonZeroUsize),
+}
+
+impl FormalScalars {
+    pub fn new(scalar: bool, erased: bool, borrowed_width: Option<usize>) -> Self {
+        if erased {
+            let width = borrowed_width.unwrap_or(usize::from(scalar));
+            std::num::NonZeroUsize::new(width).map_or(Self::None, Self::Erased)
+        } else if scalar && borrowed_width.is_none() {
+            Self::Runtime
+        } else {
+            Self::None
+        }
+    }
+}
+
+/// Layout without referent observations, used while reading scalar signatures
+/// and preparing the runtime identities of const binders.
 pub fn formal_value_ids(
     formals: impl Iterator<Item = (bool, bool, bool)> + Clone,
     value_result: bool,
 ) -> Vec<Option<ValueId>> {
     formal_value_columns(
         formals.map(|(value, erased, borrowed)| {
-            (value, erased, borrowed, usize::from(erased && value))
+            FormalScalars::new(value, erased, borrowed.then_some(0))
         }),
         value_result,
     )
 }
 
-/// Each proof-only input owns a contiguous range of scalar observations. Return
-/// its first ID; no column contributes a runtime value or address.
+/// Runtime formals come first, followed by the result and then the erased
+/// observations in source-formal order. Each entry names its first scalar.
 pub fn formal_value_columns(
-    formals: impl Iterator<Item = (bool, bool, bool, usize)> + Clone,
+    formals: impl Iterator<Item = FormalScalars> + Clone,
     value_result: bool,
 ) -> Vec<Option<ValueId>> {
     let relevant = formals
         .clone()
-        .filter(|(value, erased, borrowed, _)| *value && !erased && !borrowed)
+        .filter(|shape| *shape == FormalScalars::Runtime)
         .count() as u64;
     let (mut next_relevant, mut next_erased) = (0, relevant + u64::from(value_result));
     formals
-        .map(|(value, erased, borrowed, width)| {
-            if erased {
-                if width == 0 {
-                    return None;
-                }
-                let first = ValueId::new(next_erased + 1);
-                next_erased += width as u64;
-                first
-            } else if value && !borrowed {
+        .map(|shape| match shape {
+            FormalScalars::None => None,
+            FormalScalars::Runtime => {
                 next_relevant += 1;
                 ValueId::new(next_relevant)
-            } else {
-                None
+            }
+            FormalScalars::Erased(width) => {
+                let first = ValueId::new(next_erased + 1);
+                next_erased += width.get() as u64;
+                first
             }
         })
         .collect()
