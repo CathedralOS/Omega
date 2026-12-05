@@ -611,7 +611,7 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
         }
         for call in calls {
             let site = at(call.site);
-            let violation = |detail| {
+            let refuse_call = |reason, detail| {
                 let span = elaboration.sources.get(machine.id).and_then(|sources| {
                     sources
                         .call_targets
@@ -623,8 +623,9 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
                             CallSite::Edge(id) => sources.edges.get(id)?.authored_span(),
                         })
                 });
-                refusal(RefusalReason::Violation, machine.id, site, detail).with_source_span(span)
+                refusal(reason, machine.id, site, detail).with_source_span(span)
             };
+            let violation = |detail| refuse_call(RefusalReason::Violation, detail);
             let flags = envelope(call, &inferred, machine.id, site)?;
             let must_flags = call_must_flags(call, &must_summaries);
             let ack = call.acknowledgement;
@@ -655,11 +656,18 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
                     continue;
                 }
                 if !published(machine)[axis] {
-                    return Err(violation(if axis == 0 {
-                        "call may suspend but its caller's suspends ceiling is false"
+                    let (ceiling, detail) = if axis == 0 {
+                        (
+                            crate::ceilings::Axis::Suspension,
+                            "call may suspend but its caller's suspends ceiling is false",
+                        )
                     } else {
-                        "call may block but its caller's blocks ceiling is false"
-                    }));
+                        (
+                            crate::ceilings::Axis::Blocking,
+                            "call may block but its caller's blocks ceiling is false",
+                        )
+                    };
+                    return Err(refuse_call(RefusalReason::ExceededCeiling(ceiling), detail));
                 }
                 if !ack_modalities[axis].is_possible() {
                     return Err(violation(if axis == 0 {

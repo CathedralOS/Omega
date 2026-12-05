@@ -517,7 +517,7 @@ impl CallableApplication {
                                 && application.binder_arguments.is_empty()
                                 && program.symbols.symbols().nodes().is_valid(*base_symbol)
                                 && program.symbols.get(*base_symbol).kind
-                                    == symbols::SymbolKind::Proposition =>
+                                    == symbols::SymbolKind::MathematicalDefinition =>
                             {
                                 application.proposition = *base_symbol;
                                 application.name = base_name.clone();

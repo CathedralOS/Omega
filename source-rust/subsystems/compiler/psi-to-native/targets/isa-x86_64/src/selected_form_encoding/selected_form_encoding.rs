@@ -274,6 +274,21 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedMulF32x8Reg
             | SelectedInstructionKind::PackedFmaF32x8Reg
             | SelectedInstructionKind::PackedHsumF32x8ToF32Reg
+            | SelectedInstructionKind::PackedConcatU8x8
+            | SelectedInstructionKind::PackedConcatU8x8Reg
+            | SelectedInstructionKind::PackedBitSelectI16x8Reg
+            | SelectedInstructionKind::PackedClmulXorU64x2Reg
+            | SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
+            | SelectedInstructionKind::PackedDeinterleave3U8x16
+            | SelectedInstructionKind::PackedInterleave3U8x16
+            | SelectedInstructionKind::PackedDeinterleave4U8x16
+            | SelectedInstructionKind::PackedInterleave4U8x16
+            | SelectedInstructionKind::PackedInterleave4U8x8
+            | SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
+            | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem
+            | SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs
+            | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
+            | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
     )
 }
 

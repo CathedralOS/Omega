@@ -46,6 +46,14 @@ pub struct MathematicalDefinition {
     pub parameters: HandleSpan<MathematicalParameter>,
     pub result: MathematicalTypeHandle,
     pub body: MathematicalBody,
+    /// The exact template and type arguments retained by preparation.
+    pub application: Option<MathematicalDefinitionApplication>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
+pub struct MathematicalDefinitionApplication {
+    pub template: SymbolHandle,
+    pub arguments: Box<[TypeReferenceHandle]>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]

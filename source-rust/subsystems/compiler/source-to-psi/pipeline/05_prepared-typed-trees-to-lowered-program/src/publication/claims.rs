@@ -354,6 +354,196 @@ fn preparation_error(
     }
 }
 
+/// Compute, for each densely-indexed structural type, whether it or any
+/// reachable child/referent/element type can carry a linear claim or is an
+/// unmonomorphized type parameter. Returns `None` when structural types are
+/// not densely indexed so callers fall back conservatively.
+fn type_needs_claims(types: &[terminal_psi::StructuralTypeDeclaration]) -> Option<Vec<bool>> {
+    if types
+        .iter()
+        .enumerate()
+        .any(|(slot, decl)| decl.id.get() as usize != slot + 1)
+    {
+        return None;
+    }
+    let mut needs: Vec<bool> = types
+        .iter()
+        .map(|decl| {
+            decl.owns_linear_claim || matches!(decl.shape, StructuralTypeShape::TypeParameter)
+        })
+        .collect();
+    if !needs.iter().any(|&flag| flag) {
+        return Some(needs);
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (slot, decl) in types.iter().enumerate() {
+            if needs[slot] {
+                continue;
+            }
+            let child_needs = |child: StructuralTypeId| {
+                needs
+                    .get((child.get() as usize).wrapping_sub(1))
+                    .copied()
+                    .unwrap_or(true)
+            };
+            let hit = decl.shape.fields_with_case().any(|(_, field)| {
+                !field.relevance.is_erased()
+                    && matches!(
+                        field.field_type,
+                        StructuralFieldType::Structural(child) if child_needs(child)
+                    )
+            }) || match decl.shape {
+                StructuralTypeShape::FixedArray { element, .. }
+                | StructuralTypeShape::ElementView { element, .. } => child_needs(element),
+                StructuralTypeShape::Reference { referent, .. } => child_needs(referent),
+                _ => false,
+            };
+            if hit {
+                needs[slot] = true;
+                changed = true;
+            }
+        }
+    }
+    Some(needs)
+}
+
+fn type_flag(flags: &[bool], ty: StructuralTypeId) -> bool {
+    flags
+        .get((ty.get() as usize).wrapping_sub(1))
+        .copied()
+        .unwrap_or(true)
+}
+
+/// Conservative static check for whether `machine` can produce any non-empty
+/// `ClaimsPlan` row or trigger any claim-specific refusal after `storage_plan`
+/// has already succeeded on `module`.
+fn machine_needs_claim_walk(
+    machine: &TerminalMachine,
+    type_flags: &[bool],
+    ordinals: &[(MachineId, usize)],
+    callee_has_claims: &[bool],
+) -> bool {
+    if !machine.contract.entry_claims.is_empty()
+        || !machine.block_entry_claims.is_empty()
+        || !machine.content_entry_claims.is_empty()
+        || !machine.loan_completions.is_empty()
+    {
+        return true;
+    }
+    if machine
+        .contract
+        .structural_parameters
+        .iter()
+        .any(|param| type_flag(type_flags, param.structural_type))
+    {
+        return true;
+    }
+    if let terminal_psi::TerminalMachineResult::Structural(result) = &machine.contract.result
+        && type_flag(type_flags, result.structural_type)
+    {
+        return true;
+    }
+    for place in &machine.structural_places {
+        let Some(ty) = machine.structural_place_type(place.id) else {
+            return true;
+        };
+        if type_flag(type_flags, ty) {
+            return true;
+        }
+    }
+    let mut result_ops = Vec::new();
+    let mut return_edges = Vec::new();
+    for block in &machine.blocks {
+        if block
+            .structural_parameters
+            .iter()
+            .any(|param| type_flag(type_flags, param.structural_type))
+        {
+            return true;
+        }
+        for operation in &block.operations {
+            if let terminal_psi::OperationResult::Structural(result) = &operation.result {
+                if !result.claims.is_empty() || type_flag(type_flags, result.structural_type) {
+                    return true;
+                }
+                result_ops.push(operation.id);
+            }
+            if matches!(
+                operation.kind,
+                OperationKind::BoundaryCall { .. }
+                    | OperationKind::ReleaseActivationClaim { .. }
+                    | OperationKind::DecomposeStructuralValue { .. }
+                    | OperationKind::TransformContent { .. }
+                    | OperationKind::CallMachine { .. }
+            ) {
+                return true;
+            }
+            if !operation.kind.claim_transfers().is_empty() {
+                return true;
+            }
+            if let Some(callee) = operation.kind.direct_callee() {
+                let Some(slot) = lookup_ordinal(ordinals, callee) else {
+                    return true;
+                };
+                if callee_has_claims[slot] {
+                    return true;
+                }
+            }
+        }
+        match &block.terminator {
+            Terminator::ReturnStructural {
+                edge,
+                returned_claims,
+                ..
+            } => {
+                if !returned_claims.is_empty() {
+                    return true;
+                }
+                return_edges.push(*edge);
+            }
+            Terminator::InvokeNoNormal {
+                callee,
+                claim_transfers,
+                ..
+            } => {
+                if !claim_transfers.is_empty() {
+                    return true;
+                }
+                let Some(slot) = lookup_ordinal(ordinals, *callee) else {
+                    return true;
+                };
+                if callee_has_claims[slot] {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        for (_, actions) in block.terminator.cleanup_rosters() {
+            if actions
+                .iter()
+                .any(|action| matches!(action, TerminalAffineCleanupAction::InvokeOwned(_)))
+            {
+                return true;
+            }
+        }
+    }
+    if result_ops.len() >= 2 {
+        result_ops.sort_unstable();
+        if result_ops.windows(2).any(|pair| pair[0] == pair[1]) {
+            return true;
+        }
+    }
+    if return_edges.len() >= 2 {
+        return_edges.sort_unstable();
+        if return_edges.windows(2).any(|pair| pair[0] == pair[1]) {
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) fn publish(
     diagnostic: MachineId,
     module: &mut TerminalModule,
@@ -362,6 +552,8 @@ pub(crate) fn publish(
     dirty: &[usize],
     parallel: bool,
 ) -> Checked<()> {
+    let type_flags = type_needs_claims(&module.types.structural_types);
+    let mut validated_catalogues = false;
     // Complete every public header before deriving call rows. The body and a
     // selected requirement can expose different contracts; neither borrows the
     // other's private promises. Boundary custody is separately authenticated.
@@ -377,11 +569,22 @@ pub(crate) fn publish(
                 .map(|machine| (machine.id, &mut machine.contract)),
         )
     {
-        terminal_semantics::plain_affine::publish_contract_claims(
-            contract,
-            &module.types.structural_types,
-        )
-        .map_err(|error| preparation_error(machine, error))?;
+        let needs_contract_claims = !validated_catalogues
+            || !contract.entry_claims.is_empty()
+            || type_flags.as_deref().is_none_or(|flags| {
+                contract.structural_parameters.iter().any(|parameter| {
+                    parameter.access == terminal_psi::StructuralAccess::Owned
+                        && type_flag(flags, parameter.structural_type)
+                })
+            });
+        if needs_contract_claims {
+            terminal_semantics::plain_affine::publish_contract_claims(
+                contract,
+                &module.types.structural_types,
+            )
+            .map_err(|error| preparation_error(machine, error))?;
+            validated_catalogues = true;
+        }
         terminal_semantics::content_transformations::entry_claims::publish_declared_entry_contents(
             &module.types.structural_types,
             &module.types.structural_domains,
@@ -406,40 +609,79 @@ pub(crate) fn publish(
     // A walk reads only this machine and its transitive callees/cleanups,
     // falling back to `None` (all machines) only when an unresolved/dynamic
     // callable or missing target is encountered.
-    let read_sets = static_claim_read_sets(module);
     let machine_ordinals = machine_ordinal_index(module);
-    struct PlannedClaims<'a> {
-        reads: Option<&'a [MachineId]>,
-        plan: Result<
-            terminal_semantics::plain_affine::ClaimsPlan,
-            terminal_semantics::plain_affine::Error,
-        >,
+    let needs_walk: Vec<bool> = match (&type_flags, &machine_ordinals) {
+        (Some(flags), Some(ordinals)) => {
+            let callee_has_claims: Vec<bool> = module
+                .machines
+                .iter()
+                .map(|machine| {
+                    !machine.contract.entry_claims.is_empty()
+                        || matches!(
+                            &machine.contract.result,
+                            terminal_psi::TerminalMachineResult::Structural(result)
+                                if type_flag(flags, result.structural_type)
+                        )
+                })
+                .collect();
+            module
+                .machines
+                .iter()
+                .map(|machine| {
+                    machine_needs_claim_walk(machine, flags, ordinals, &callee_has_claims)
+                })
+                .collect()
+        }
+        _ => vec![true; module.machines.len()],
+    };
+    if needs_walk.iter().any(|&flag| flag) {
+        let read_sets = static_claim_read_sets(module);
+        struct PlannedClaims<'a> {
+            reads: Option<&'a [MachineId]>,
+            plan: Result<
+                Option<terminal_semantics::plain_affine::ClaimsPlan>,
+                terminal_semantics::plain_affine::Error,
+            >,
+        }
+        crate::lower::machine_order::plan_then_apply_speculative(
+            module,
+            nominal_calls,
+            parallel,
+            carried,
+            dirty,
+            |walks, machine| {
+                let slot = machine_ordinals
+                    .as_deref()
+                    .and_then(|ordinals| lookup_ordinal(ordinals, machine.id));
+                if let Some(slot) = slot
+                    && !needs_walk[slot]
+                {
+                    return PlannedClaims {
+                        reads: Some(&[]),
+                        plan: Ok(None),
+                    };
+                }
+                let reads = slot
+                    .and_then(|slot| read_sets.get(slot))
+                    .and_then(Option::as_deref);
+                let plan = walks
+                    .affine(machine.id)
+                    .and_then(|walks| walks.plan_claims())
+                    .map(Some);
+                PlannedClaims { reads, plan }
+            },
+            |planned| planned.reads,
+            |machine, planned| {
+                planned
+                    .plan
+                    .and_then(|plan| match plan {
+                        Some(plan) => install_claims_plan(machine, plan),
+                        None => Ok(false),
+                    })
+                    .map_err(|error| preparation_error(machine.id, error))
+            },
+        )?;
     }
-    crate::lower::machine_order::plan_then_apply_speculative(
-        module,
-        nominal_calls,
-        parallel,
-        carried,
-        dirty,
-        |walks, machine| {
-            let reads = machine_ordinals
-                .as_deref()
-                .and_then(|ordinals| lookup_ordinal(ordinals, machine.id))
-                .and_then(|slot| read_sets.get(slot))
-                .and_then(Option::as_deref);
-            let plan = walks
-                .affine(machine.id)
-                .and_then(|walks| walks.plan_claims());
-            PlannedClaims { reads, plan }
-        },
-        |planned| planned.reads,
-        |machine, planned| {
-            planned
-                .plan
-                .and_then(|plan| install_claims_plan(machine, plan))
-                .map_err(|error| preparation_error(machine.id, error))
-        },
-    )?;
     if !terminal_semantics::content_transformations::boundary_calls::has_declared_conservation(
         module,
     ) {
@@ -637,5 +879,121 @@ mod tests {
             unreachable!()
         };
         assert!(claim_transfers.is_empty());
+    }
+
+    #[test]
+    fn machine_needs_claim_walk_distinguishes_claim_free_from_claim_bearing_machines() {
+        use semantic_vocabulary::StructuralFieldId;
+        use terminal_psi::{
+            StructuralFieldDeclaration, StructuralMultiplicity, StructuralRecordStorage,
+            StructuralTypeDeclaration,
+        };
+
+        let make_ty =
+            |raw_id: u64,
+             multiplicity: StructuralMultiplicity,
+             no_code_affine_cleanup: bool,
+             descriptor_cleanup: bool,
+             owns_linear_claim: bool,
+             shape: StructuralTypeShape| StructuralTypeDeclaration {
+                declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
+                quotient_carrier: None,
+                id: id(raw_id),
+                identity: terminal_psi::TerminalIdentityIndex::default(),
+                owns_linear_claim,
+                multiplicity,
+                no_code_affine_cleanup,
+                descriptor_cleanup,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape,
+                scalar_restriction: None,
+                requires: Vec::new(),
+            };
+        let plain_ty = make_ty(
+            1,
+            StructuralMultiplicity::Unrestricted,
+            true,
+            true,
+            false,
+            StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        let claimed_leaf = make_ty(
+            2,
+            StructuralMultiplicity::Linear,
+            false,
+            false,
+            true,
+            StructuralTypeShape::Opaque,
+        );
+        let wrapper = make_ty(
+            3,
+            StructuralMultiplicity::Linear,
+            false,
+            false,
+            false,
+            StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: terminal_psi::TerminalIdentityIndex::default(),
+                    inline_carrier: None,
+                    id: id::<StructuralFieldId>(1),
+                    identity: terminal_psi::TerminalIdentityIndex::default(),
+                    field_type: StructuralFieldType::Structural(id(2)),
+                    relevance: language_core::BindingRelevance::Relevant,
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        let flags = type_needs_claims(&[plain_ty, claimed_leaf, wrapper]).expect("dense types");
+        assert_eq!(flags, vec![false, true, true]);
+
+        let plain = unit_machine(1, Vec::new());
+        let mut claiming = unit_machine(2, Vec::new());
+        claiming
+            .contract
+            .entry_claims
+            .push(terminal_psi::EntryClaim {
+                claim: id(1),
+                input: id(1),
+                path: Vec::new(),
+            });
+        let call_claiming = Operation::unsuspended(
+            id::<OperationId>(1),
+            OperationResult::Unit,
+            OperationKind::Call {
+                callee: id(2),
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        );
+        let caller = unit_machine(3, vec![call_claiming]);
+        let ordinals = vec![(id(1), 0), (id(2), 1), (id(3), 2)];
+        let callee_has_claims = vec![false, true, false];
+
+        assert!(!machine_needs_claim_walk(
+            &plain,
+            &flags,
+            &ordinals,
+            &callee_has_claims
+        ));
+        assert!(machine_needs_claim_walk(
+            &claiming,
+            &flags,
+            &ordinals,
+            &callee_has_claims
+        ));
+        assert!(machine_needs_claim_walk(
+            &caller,
+            &flags,
+            &ordinals,
+            &callee_has_claims
+        ));
     }
 }

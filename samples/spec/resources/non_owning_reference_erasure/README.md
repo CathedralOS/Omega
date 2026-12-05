@@ -1,29 +1,38 @@
 # Explicit non-owning reference erasure
 
-Fact: explicit non-owning reference erasure writes 73 to the original record
-without minting routed membership.
+The root program and local fixture write 73 into the original record through a
+write-only reference. The adjacent fields retain their values of 17 and 23.
+The issuer marks the fresh record with `as +Issued`. The writer removes the
+displayed qualification with `as -Issued`. Because the caller gets the
+qualified backing back when the exclusive loan ends, the writer is also an
+establishment route for `Issued`.
 
-The [root](main.omg) and nine places carry an issued record through an explicit
-bare write-only view, write 73, and read the original backing afterward. Nonzero
-17/23 fields surround the written slot and remain unchanged. The matching
-reject twin changes only the view contract to unrelated `Reissued` membership;
-erasure cannot establish a new route. The fact declares no domain access
-policy and makes no promise that an input `Issued` qualification survives a write.
+The invalid local fixture asks for `as -Issued +Reissued`. Only the separate
+`reissue` machine can establish that domain. The checker must identify the
+attempt to add `Storage::Reissued` without retained evidence.
+
+The maintained fixtures are the [root](main.omg), [local write](local/main.omg)
+and [attempted reissuance](invalid_local/main.omg).
+
+## Historical transport coverage
+
+The following paths and receipts describe the original nine-place family in
+[the archived checkout](https://github.com/CathedralOS/Omega/tree/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure).
 
 | Place | Positive | Reject twin |
 | --- | --- | --- |
-| Local | [program](local/main.omg) | [control](invalid_local/main.omg) |
-| Field | [program](field/main.omg) | [control](invalid_field/main.omg) |
-| Parameter | [program](parameter/main.omg) | [control](invalid_parameter/main.omg) |
-| Call result | [program](call_result/main.omg) | [control](invalid_call_result/main.omg) |
-| Match join | [program](match_join/main.omg) | [control](invalid_match_join/main.omg) |
-| Const name | [program](const_name/main.omg) | [control](invalid_const_name/main.omg) |
-| Nested machine | [program](other_state/main.omg) | [control](invalid_other_state/main.omg) |
-| Other machine | [program](other_machine/main.omg) | [control](invalid_other_machine/main.omg) |
-| Selected implementation | [program](target_body/main.omg) | [control](invalid_target_body/main.omg) |
+| Local | [program](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/local/main.omg) | [control](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/invalid_local/main.omg) |
+| Field | [program](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/field/main.omg) | [control](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/invalid_field/main.omg) |
+| Parameter | [program](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/parameter/main.omg) | [control](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/invalid_parameter/main.omg) |
+| Call result | [program](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/call_result/main.omg) | [control](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/invalid_call_result/main.omg) |
+| Match join | [program](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/match_join/main.omg) | [control](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/invalid_match_join/main.omg) |
+| Const name | [program](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/const_name/main.omg) | [control](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/invalid_const_name/main.omg) |
+| Nested machine | [program](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/other_state/main.omg) | [control](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/invalid_other_state/main.omg) |
+| Other machine | [program](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/other_machine/main.omg) | [control](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/invalid_other_machine/main.omg) |
+| Selected implementation | [program](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/target_body/main.omg) | [control](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/invalid_target_body/main.omg) |
 
 The selected place uses an ordinary `ErasedWrite` requirement and checked
-`ErasedWriteCode` implementation. [Build](target_body/build.omg) records four
+`ErasedWriteCode` implementation. [Build](https://github.com/CathedralOS/Omega/blob/d4ff115f7ca/samples/cli/facts/core/non_owning_reference_erasure/target_body/build.omg) records four
 explicit provider selections and four hosted entries. The public incoming
 contract and write are identical to the former target-prefixed bodies. The
 match place executes both inputs against distinct original homes and verifies

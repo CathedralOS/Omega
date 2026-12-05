@@ -1,32 +1,20 @@
 //! Project the owned occurrences on either side of a conservation law.
 use super::{Bounds, Checked, Flow, Record, Term, checked};
 use crate::content_transformations::partition::{Failure, intervals::Interval};
-use semantic_vocabulary::{ContentProjectionExpression, ContentProjectionScalar, IntegerValue};
+use semantic_vocabulary::{ContentAlgebraKind, ContentProjectionExpression, IntegerValue};
 use std::cmp::Ordering;
 use terminal_psi::TerminalModule;
 
-pub(super) enum Measurements<'a> {
-    Intervals {
-        members: &'a [(ContentProjectionScalar, ContentProjectionScalar)],
-        values: Vec<Interval>,
-    },
-    Quantities {
-        magnitude: &'a ContentProjectionScalar,
-        values: Vec<Term>,
-    },
+pub(super) enum Measurements {
+    Intervals(Vec<Interval>),
+    Quantities(Vec<Term>),
 }
 
-impl<'a> Measurements<'a> {
-    pub(super) fn new(projection: &'a ContentProjectionExpression) -> Self {
-        match projection {
-            ContentProjectionExpression::IntervalSet(members) => Self::Intervals {
-                members,
-                values: Vec::new(),
-            },
-            ContentProjectionExpression::CountedQuantity(magnitude) => Self::Quantities {
-                magnitude,
-                values: Vec::new(),
-            },
+impl Measurements {
+    pub(super) fn new(kind: ContentAlgebraKind) -> Self {
+        match kind {
+            ContentAlgebraKind::IntervalSet => Self::Intervals(Vec::new()),
+            ContentAlgebraKind::CountedQuantity => Self::Quantities(Vec::new()),
         }
     }
 
@@ -35,43 +23,35 @@ impl<'a> Measurements<'a> {
         flow: &mut Flow,
         module: &TerminalModule,
         record: &Record,
+        projection: &ContentProjectionExpression,
         remaining: &mut usize,
     ) -> Checked<()> {
-        match self {
-            Self::Intervals { members, values } => {
+        match (self, projection) {
+            (Self::Intervals(values), ContentProjectionExpression::IntervalSet(members)) => {
                 // A projection can contribute several members per owner. Bound
                 // that expansion by the return check's existing work budget.
                 *remaining = remaining
                     .checked_sub(members.len())
                     .ok_or("content partition exceeds its receiving work budget")?;
-                for (start, end) in *members {
+                for (start, end) in members {
                     values.push((
                         flow.coordinate(module, record, start, 0)?,
                         flow.coordinate(module, record, end, 0)?,
                     ));
                 }
             }
-            Self::Quantities { magnitude, values } => {
+            (Self::Quantities(values), ContentProjectionExpression::CountedQuantity(magnitude)) => {
                 values.push(flow.coordinate(module, record, magnitude, 0)?)
             }
+            _ => return Err("partition changes content algebra across the return"),
         }
         Ok(())
     }
 
     pub(super) fn conserve(&self, returned: &Self, bounds: &Bounds) -> Result<(), Failure> {
         match (self, returned) {
-            (
-                Self::Intervals { values: inputs, .. },
-                Self::Intervals {
-                    values: outputs, ..
-                },
-            ) => bounds.conserve(inputs, outputs),
-            (
-                Self::Quantities { values: inputs, .. },
-                Self::Quantities {
-                    values: outputs, ..
-                },
-            ) => {
+            (Self::Intervals(inputs), Self::Intervals(outputs)) => bounds.conserve(inputs, outputs),
+            (Self::Quantities(inputs), Self::Quantities(outputs)) => {
                 let sum = |values: &[Term]| {
                     let zero = Term::literal(IntegerValue::Unsigned(0));
                     values.iter().try_fold(zero.clone(), |total, magnitude| {
@@ -116,7 +96,7 @@ fn natural(bounds: &Bounds, value: &Term, zero: &Term) -> Checked<bool> {
 mod tests {
     use super::super::Fields;
     use super::*;
-    use semantic_vocabulary::{PlaceId, StructuralTypeId};
+    use semantic_vocabulary::{ContentProjectionScalar, PlaceId, StructuralTypeId};
 
     #[test]
     fn a_projection_contributes_every_member_in_the_owners_set() {
@@ -139,19 +119,19 @@ mod tests {
         };
         let mut flow = Flow::default();
         let mut remaining = 5;
-        let mut none = Measurements::new(&empty);
-        none.observe(&mut flow, &module, &record, &mut remaining)
+        let mut none = Measurements::new(ContentAlgebraKind::IntervalSet);
+        none.observe(&mut flow, &module, &record, &empty, &mut remaining)
             .unwrap();
         assert_eq!(remaining, 5);
         assert!(none.conserve(&none, &flow.bounds).is_ok());
 
-        let mut original = Measurements::new(&projection);
+        let mut original = Measurements::new(ContentAlgebraKind::IntervalSet);
         original
-            .observe(&mut flow, &module, &record, &mut remaining)
+            .observe(&mut flow, &module, &record, &projection, &mut remaining)
             .unwrap();
-        let mut returned = Measurements::new(&missing);
+        let mut returned = Measurements::new(ContentAlgebraKind::IntervalSet);
         returned
-            .observe(&mut flow, &module, &record, &mut remaining)
+            .observe(&mut flow, &module, &record, &missing, &mut remaining)
             .unwrap();
         assert_eq!(remaining, 2);
         assert!(original.conserve(&original, &flow.bounds).is_ok());
@@ -164,8 +144,8 @@ mod tests {
             Err(Failure::Unproved(_))
         ));
 
-        let mut bad = Measurements::new(&overlapping);
-        bad.observe(&mut flow, &module, &record, &mut remaining)
+        let mut bad = Measurements::new(ContentAlgebraKind::IntervalSet);
+        bad.observe(&mut flow, &module, &record, &overlapping, &mut remaining)
             .unwrap();
         assert_eq!(remaining, 0);
         assert!(matches!(
@@ -175,7 +155,7 @@ mod tests {
 
         assert!(
             returned
-                .observe(&mut flow, &module, &record, &mut remaining)
+                .observe(&mut flow, &module, &record, &missing, &mut remaining)
                 .is_err()
         );
     }

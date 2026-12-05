@@ -330,6 +330,7 @@ pub(super) fn direct_call(
 
 pub(super) fn declaration_call(target: SymbolHandle, name: Identifier) -> TableCallExpression {
     TableCallExpression {
+        authored_operator: None,
         // The retained declaration is the callee; there is no runtime value.
         runtime_call: None,
         authored_call_selection: None,

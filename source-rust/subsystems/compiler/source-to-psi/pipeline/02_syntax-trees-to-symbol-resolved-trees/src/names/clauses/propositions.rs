@@ -1,8 +1,7 @@
-use crate::source_resolved::data::{TypeParameter, TypeParameterKind};
+use crate::source_resolved::data::TypeParameter;
 use crate::source_resolved::expression::{
     ExpressionHandle, ExpressionNode, ExpressionTable, MatchPattern,
 };
-use crate::source_resolved::proposition::PropositionBody;
 use crate::source_resolved::types::TypeConstraint;
 use crate::source_symbols::SymbolTable;
 use arena::{Arena, HandleSpan};
@@ -17,41 +16,6 @@ use crate::names::targets::{
     assign_static_argument_symbols, normalize_expression_module_call,
     resolve_free_call_target_symbol,
 };
-
-pub(in crate::names) fn assign_proposition_expression_symbols(
-    program: &mut crate::source_resolved::SymbolResolvedTrees,
-    symbols: &SymbolTable,
-) {
-    let proposition_binders = &program.tables.declarations.proposition_binders;
-    let child_type_references = &mut program.tables.declarations.child_type_references;
-    let type_constraints = &program.tables.types.constraints;
-    let expressions = &mut program.tables.bodies.expressions;
-    let propositions = &program.roots.propositions;
-    for proposition in propositions {
-        let PropositionBody::Transparent { proposition: body } = proposition.body else {
-            continue;
-        };
-        let local_type_parameters = proposition_binders
-            .span_or_empty(proposition.binders)
-            .iter()
-            .map(|binder| TypeParameter {
-                symbol: binder.symbol,
-                name: binder.name.clone(),
-                kind: TypeParameterKind::Type,
-                bounds: binder.bounds,
-            })
-            .collect::<Vec<_>>();
-        assign_expression_symbols(
-            expressions,
-            child_type_references,
-            type_constraints,
-            symbols,
-            proposition.symbol,
-            &local_type_parameters,
-            body,
-        );
-    }
-}
 
 fn assign_expression_span_symbols(
     expressions: &mut ExpressionTable,
@@ -82,8 +46,7 @@ fn assign_expression_span_symbols(
     scope; callable declarations use the shared source target resolver.
     Exact lexical binders precede authored declarations, which precede the
     outermost compiler builtins. Ambiguous declarations stay unresolved.
-    Shared by proposition formulas and mathematical `let`/`boundary let`
-    terms (PROOF-CONTRACT-MIGRATION).
+    Resolves mathematical `let` and `boundary let` terms.
 */
 pub(in crate::names) fn assign_expression_symbols(
     expressions: &mut ExpressionTable,

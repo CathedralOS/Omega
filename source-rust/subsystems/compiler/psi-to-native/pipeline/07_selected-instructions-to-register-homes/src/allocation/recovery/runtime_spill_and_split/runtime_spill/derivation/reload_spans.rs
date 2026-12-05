@@ -233,6 +233,43 @@ pub(super) fn plan_reload_spans(
         .iter()
         .map(|&flexible| flexible && base_surviving_home)
         .collect();
+    let mut class_units_mask = 0u128;
+    let mut class_units_set = BTreeSet::new();
+    let mut class_units_fit_mask = true;
+    {
+        let physical = environment.physical().model();
+        if let Some(row) = physical.classes.iter().find(|row| row.id == victim.class) {
+            for view_id in &row.views {
+                if let Some(view) = physical.views.get(usize::from(view_id.0))
+                    && view.id == *view_id
+                    && view.allocatable
+                {
+                    for &unit in view.units.iter().chain(&view.write_units) {
+                        if (unit.0 as usize) < 128 {
+                            class_units_mask |= 1u128 << unit.0;
+                        } else {
+                            class_units_fit_mask = false;
+                            class_units_set.insert(unit);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let writes_class_unit = |instruction: &selected_instructions::SelectedInstruction| -> bool {
+        instruction
+            .clobbers
+            .iter()
+            .chain(&instruction.implicit_defs)
+            .any(|unit| {
+                let idx = usize::from(unit.0);
+                if idx < 128 {
+                    (class_units_mask & (1u128 << idx)) != 0
+                } else {
+                    !class_units_fit_mask && class_units_set.contains(unit)
+                }
+            })
+    };
     let mut crossed_unit_writes: Vec<BTreeSet<usize>> =
         function.blocks.iter().map(|_| BTreeSet::new()).collect();
     if span_policy == RuntimeSpillSpanPolicy::UnitWriteCrossing {
@@ -272,9 +309,7 @@ pub(super) fn plan_reload_spans(
                         written.clear();
                         continue;
                     }
-                    if instruction.clobbers.is_empty() && instruction.implicit_defs.is_empty()
-                        || !open
-                    {
+                    if !open || !writes_class_unit(instruction) {
                         continue;
                     }
                     if can_use_unit_mask
@@ -332,35 +367,31 @@ pub(super) fn plan_reload_spans(
         {
             continue;
         }
+        let block = &function.blocks[block_index];
         if let Some(writers) = function.blocks.block_unit_writer_indices(block_index) {
             let crossed = &crossed_unit_writes[block_index];
-            if redefinitions[block_index].is_empty() && crossed.is_empty() {
-                span_closes[block_index] = writers.to_vec();
-            } else {
-                let mut closes: Vec<usize> = redefinitions[block_index].iter().copied().collect();
-                if crossed.is_empty() {
-                    closes.extend_from_slice(writers);
-                } else {
-                    for &index in writers {
-                        if !crossed.contains(&index) {
-                            closes.push(index);
-                        }
-                    }
+            let mut closes: Vec<usize> = redefinitions[block_index].iter().copied().collect();
+            for &index in writers {
+                if !crossed.contains(&index)
+                    && block
+                        .instructions
+                        .get(index)
+                        .is_some_and(&writes_class_unit)
+                {
+                    closes.push(index);
                 }
-                closes.sort_unstable();
-                closes.dedup();
-                span_closes[block_index] = closes;
             }
+            closes.sort_unstable();
+            closes.dedup();
+            span_closes[block_index] = closes;
         } else {
-            let block = &function.blocks[block_index];
             span_closes[block_index] = block
                 .instructions
                 .iter()
                 .enumerate()
                 .filter_map(|(index, instruction)| {
                     (redefinitions[block_index].contains(&index)
-                        || ((!instruction.clobbers.is_empty()
-                            || !instruction.implicit_defs.is_empty())
+                        || (writes_class_unit(instruction)
                             && !crossed_unit_writes[block_index].contains(&index)))
                     .then_some(index)
                 })

@@ -22,23 +22,7 @@ use terminal_semantics::callable_values::{
 
 use crate::refusal;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Axis {
-    Reach,
-    Entries,
-    Suspension,
-    Blocking,
-    Termination,
-}
-impl Axis {
-    const ALL: [Self; 5] = [
-        Self::Reach,
-        Self::Entries,
-        Self::Suspension,
-        Self::Blocking,
-        Self::Termination,
-    ];
-}
+pub use terminal_check_tables::contracts::CeilingAxis as Axis;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Permission {

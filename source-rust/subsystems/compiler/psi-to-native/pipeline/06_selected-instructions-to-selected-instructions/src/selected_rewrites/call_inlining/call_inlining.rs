@@ -705,12 +705,13 @@ fn check_inline_eligibility(
     if callee_inst_count > MAX_INLINED_CALLEE_INSTRUCTIONS
         || callee.blocks.len() > MAX_INLINED_CALLEE_BLOCKS
         || total_instructions(caller) + callee_inst_count > MAX_CALLER_INSTRUCTIONS_AFTER_INLINE
-        || callee_local_bytes > MAX_INLINED_CALLEE_LOCAL_BYTES
-        || caller_local_bytes.saturating_add(callee_local_bytes)
-            > MAX_CALLER_LOCAL_BYTES_AFTER_INLINE
     {
         return None;
     }
+    let new_slot_budget = MAX_CALLER_LOCAL_BYTES_AFTER_INLINE
+        .checked_sub(caller_local_bytes)?
+        .min(MAX_INLINED_CALLEE_LOCAL_BYTES)
+        .checked_sub(callee_local_bytes)?;
     if !callee.normalized_foreign_calls.is_empty() || !callee.boundary_settlements.is_empty() {
         return None;
     }
@@ -1222,6 +1223,13 @@ fn check_inline_eligibility(
     {
         return None;
     }
+
+    // Stack arguments and join parameters become private slots in the caller too.
+    extra_inlined_slots
+        .iter()
+        .try_fold(new_slot_budget, |remaining, (_, slot)| {
+            remaining.checked_sub(u64::from(slot.byte_size))
+        })?;
 
     Some(InlinedPlan {
         call_op,

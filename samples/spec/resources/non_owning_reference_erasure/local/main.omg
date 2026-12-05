@@ -3,12 +3,12 @@
 use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 data Storage { left_canary: u32; value: u32; right_canary: u32; }
-domain Storage::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>;
+domain Storage::Issued access |layout|::IssuedByAny<2, [|reflect|::callable(issue), |reflect|::callable(write)]>;
 domain Storage::Reissued access |layout|::IssuedBy<|reflect|::callable(reissue)>;
-machine issue(value: u32) -> Storage in Issued { Storage { left_canary: 17, value: value, right_canary: 23 } }
-machine reissue(value: u32) -> Storage in Reissued { Storage { left_canary: 17, value: value, right_canary: 23 } }
+machine issue(value: u32) -> Storage in Issued { Storage { left_canary: 17, value: value, right_canary: 23 } as +Issued }
+machine reissue(value: u32) -> Storage in Reissued { Storage { left_canary: 17, value: value, right_canary: 23 } as +Reissued }
 machine write(storage: @write Storage in Issued) {
-    let view: @write Storage = storage as @write Storage;
+    let view: @write Storage = storage as -Issued;
     view.value = 73;
 }
 machine main() crashes? Trap {

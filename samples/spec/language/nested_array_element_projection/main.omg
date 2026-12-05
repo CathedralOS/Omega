@@ -1,4 +1,4 @@
-// Fact: indexing a fixed-size array field inside a structural record (row.cells[idx]) with a bounded index (idx < 4u64) proves safe element projection and preserves the element bound (elem <= 80u64) to discharge exact subtraction 80u64 - elem across all nine places.
+// Fact: indexing a fixed-size array field inside a structural record (row.cells[idx]) with a bounded index (idx < 4u64) proves safe element projection and preserves the element bound (elem <= 80u64) to discharge exact subtraction 80u64 - elem.
 // Expected exit: 0
 
 data Row [copy] {
@@ -25,7 +25,7 @@ machine main() crashes? Trap {
         true -> run(row),
         _ -> bad()
     }
-    machine run(r: Row) {
+    machine run(r: Row) crashes? Trap {
         let spare: u64 = probe(r, 2);
         transition spare == 30 {
             true -> done(),

@@ -631,3 +631,233 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
         .is_err()
     );
 }
+
+#[test]
+fn planar_u8_bit_select_clmul_xor_concat_and_shuffle_reg_encode_validate_and_reject_aliases() {
+    use selected_instructions::MachineSizeKnowledge;
+    use target::NativeTarget;
+    use target_x86_64::{
+        X86_64_PACKED_BIT_SELECT_I16X8_REG, X86_64_PACKED_CLMUL_XOR_U64X2_REG,
+        X86_64_PACKED_CONCAT_U8X8, X86_64_PACKED_CONCAT_U8X8_REG,
+        X86_64_PACKED_DEINTERLEAVE3_U8X16, X86_64_PACKED_DEINTERLEAVE3_U8X16_MEM_TO_REGS,
+        X86_64_PACKED_DEINTERLEAVE4_U8X16, X86_64_PACKED_DEINTERLEAVE4_U8X16_MEM_TO_REGS,
+        X86_64_PACKED_INTERLEAVE3_U8X16, X86_64_PACKED_INTERLEAVE3_U8X16_REGS_TO_MEM,
+        X86_64_PACKED_INTERLEAVE4_U8X8, X86_64_PACKED_INTERLEAVE4_U8X8_REGS_TO_MEM,
+        X86_64_PACKED_INTERLEAVE4_U8X16, X86_64_PACKED_INTERLEAVE4_U8X16_REGS_TO_MEM,
+        X86_64_PACKED_SHUFFLE_GENERAL_I16X8_REG, validate_x86_64_register_constraint_catalog,
+        x86_64_machine_effect_catalog, x86_64_register_constraint_catalog,
+    };
+
+    let physical = crate::validated_x86_64_physical_register_model();
+    let prepared = validate_x86_64_register_constraint_catalog(
+        x86_64_register_constraint_catalog(physical),
+        physical,
+    )
+    .unwrap();
+    let effects = x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &prepared).unwrap();
+    let v = |name| physical.model().view_named(name).unwrap().id;
+    let lanes: [u8; 8] = [0, 8, 3, 15, 7, 9, 2, 14];
+
+    let valid_cases = [
+        (
+            Kind::PackedConcatU8x8,
+            Family::PackedConcatU8x8,
+            X86_64_PACKED_CONCAT_U8X8,
+            vec!["r12", "r13", "rdi"],
+        ),
+        (
+            Kind::PackedConcatU8x8Reg,
+            Family::PackedConcatU8x8Reg,
+            X86_64_PACKED_CONCAT_U8X8_REG,
+            vec!["xmm0", "xmm15", "xmm0"],
+        ),
+        (
+            Kind::PackedBitSelectI16x8Reg,
+            Family::PackedBitSelectI16x8Reg,
+            X86_64_PACKED_BIT_SELECT_I16X8_REG,
+            vec!["xmm0", "xmm1", "xmm2", "xmm0"],
+        ),
+        (
+            Kind::PackedBitSelectI16x8Reg,
+            Family::PackedBitSelectI16x8Reg,
+            X86_64_PACKED_BIT_SELECT_I16X8_REG,
+            vec!["xmm8", "xmm9", "xmm10", "xmm9"],
+        ),
+        (
+            Kind::PackedClmulXorU64x2Reg,
+            Family::PackedClmulXorU64x2Reg,
+            X86_64_PACKED_CLMUL_XOR_U64X2_REG,
+            vec!["xmm0", "xmm1", "xmm2", "xmm3"],
+        ),
+        (
+            Kind::PackedClmulXorU64x2Reg,
+            Family::PackedClmulXorU64x2Reg,
+            X86_64_PACKED_CLMUL_XOR_U64X2_REG,
+            vec!["xmm8", "xmm9", "xmm10", "xmm8"],
+        ),
+        (
+            Kind::PackedShuffleGeneralI16x8Reg { lanes },
+            Family::PackedShuffleGeneralI16x8Reg,
+            X86_64_PACKED_SHUFFLE_GENERAL_I16X8_REG,
+            vec!["xmm0", "xmm15", "xmm7"],
+        ),
+        (
+            Kind::PackedDeinterleave3U8x16,
+            Family::PackedDeinterleave3U8x16,
+            X86_64_PACKED_DEINTERLEAVE3_U8X16,
+            vec!["r12", "r13"],
+        ),
+        (
+            Kind::PackedInterleave3U8x16,
+            Family::PackedInterleave3U8x16,
+            X86_64_PACKED_INTERLEAVE3_U8X16,
+            vec!["rdi", "rsi"],
+        ),
+        (
+            Kind::PackedDeinterleave4U8x16,
+            Family::PackedDeinterleave4U8x16,
+            X86_64_PACKED_DEINTERLEAVE4_U8X16,
+            vec!["r12", "r13"],
+        ),
+        (
+            Kind::PackedInterleave4U8x16,
+            Family::PackedInterleave4U8x16,
+            X86_64_PACKED_INTERLEAVE4_U8X16,
+            vec!["rdi", "r12"],
+        ),
+        (
+            Kind::PackedInterleave4U8x8,
+            Family::PackedInterleave4U8x8,
+            X86_64_PACKED_INTERLEAVE4_U8X8,
+            vec!["r13", "rsi"],
+        ),
+        (
+            Kind::PackedDeinterleave3U8x16MemToRegs,
+            Family::PackedDeinterleave3U8x16MemToRegs,
+            X86_64_PACKED_DEINTERLEAVE3_U8X16_MEM_TO_REGS,
+            vec!["r12", "xmm0", "xmm1", "xmm15"],
+        ),
+        (
+            Kind::PackedDeinterleave3U8x16MemToRegs,
+            Family::PackedDeinterleave3U8x16MemToRegs,
+            X86_64_PACKED_DEINTERLEAVE3_U8X16_MEM_TO_REGS,
+            vec!["r13", "xmm13", "xmm14", "xmm15"],
+        ),
+        (
+            Kind::PackedInterleave3U8x16RegsToMem,
+            Family::PackedInterleave3U8x16RegsToMem,
+            X86_64_PACKED_INTERLEAVE3_U8X16_REGS_TO_MEM,
+            vec!["rdi", "xmm0", "xmm2", "xmm14"],
+        ),
+        (
+            Kind::PackedInterleave3U8x16RegsToMem,
+            Family::PackedInterleave3U8x16RegsToMem,
+            X86_64_PACKED_INTERLEAVE3_U8X16_REGS_TO_MEM,
+            vec!["r13", "xmm13", "xmm14", "xmm15"],
+        ),
+        (
+            Kind::PackedDeinterleave4U8x16MemToRegs,
+            Family::PackedDeinterleave4U8x16MemToRegs,
+            X86_64_PACKED_DEINTERLEAVE4_U8X16_MEM_TO_REGS,
+            vec!["rdi", "xmm0", "xmm1", "xmm2", "xmm3"],
+        ),
+        (
+            Kind::PackedDeinterleave4U8x16MemToRegs,
+            Family::PackedDeinterleave4U8x16MemToRegs,
+            X86_64_PACKED_DEINTERLEAVE4_U8X16_MEM_TO_REGS,
+            vec!["r13", "xmm12", "xmm13", "xmm14", "xmm15"],
+        ),
+        (
+            Kind::PackedInterleave4U8x16RegsToMem,
+            Family::PackedInterleave4U8x16RegsToMem,
+            X86_64_PACKED_INTERLEAVE4_U8X16_REGS_TO_MEM,
+            vec!["r12", "xmm0", "xmm1", "xmm2", "xmm15"],
+        ),
+        (
+            Kind::PackedInterleave4U8x8RegsToMem,
+            Family::PackedInterleave4U8x8RegsToMem,
+            X86_64_PACKED_INTERLEAVE4_U8X8_REGS_TO_MEM,
+            vec!["r13", "xmm12", "xmm13", "xmm14", "xmm15"],
+        ),
+    ];
+
+    for (kind, family, constraint_key, reg_names) in valid_cases {
+        let ops: Vec<_> = reg_names.iter().map(|n| v(n)).collect();
+        let key = MachineAlternativeKey { family, variant: 0 };
+        let encoded = encode_x86_64_selected_form(physical, kind, key, &ops).unwrap();
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, encoded.bytes())
+                .unwrap(),
+            encoded
+        );
+        assert_byte_fragility(encoded.bytes(), |b| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, b).is_err()
+        });
+        assert_every_bit_flip_rejected(encoded.bytes(), |b| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, b).is_err()
+        });
+        let decl = effects.declaration(constraint_key).unwrap();
+        let alt = &decl.alternatives[0];
+        assert_eq!(
+            encoded.footprint().encoded.implicit_unit_clobbers,
+            alt.encoded.implicit_unit_clobbers,
+            "{kind:?}"
+        );
+        assert_eq!(
+            encoded.footprint().encoded.memory,
+            alt.encoded.memory,
+            "{kind:?}"
+        );
+        let len = encoded.bytes().len() as u16;
+        match alt.size {
+            MachineSizeKnowledge::ExactBytes(n) => assert_eq!(len, n, "{kind:?}"),
+            MachineSizeKnowledge::EncoderResolved {
+                minimum_bytes,
+                maximum_bytes,
+            } => {
+                assert!(len >= minimum_bytes, "{kind:?}: {len} < {minimum_bytes}");
+                if let Some(max) = maximum_bytes {
+                    assert!(len <= max, "{kind:?}: {len} > {max}");
+                }
+            }
+        }
+    }
+
+    // Invalid early-clobber aliases and out-of-range lanes must reject.
+    for (kind, family, reg_names) in [
+        (
+            Kind::PackedShuffleGeneralI16x8Reg { lanes },
+            Family::PackedShuffleGeneralI16x8Reg,
+            vec!["xmm0", "xmm1", "xmm0"],
+        ),
+        (
+            Kind::PackedShuffleGeneralI16x8Reg {
+                lanes: [16, 0, 0, 0, 0, 0, 0, 0],
+            },
+            Family::PackedShuffleGeneralI16x8Reg,
+            vec!["xmm0", "xmm1", "xmm2"],
+        ),
+        (
+            Kind::PackedDeinterleave3U8x16MemToRegs,
+            Family::PackedDeinterleave3U8x16MemToRegs,
+            vec!["rdi", "xmm0", "xmm0", "xmm1"],
+        ),
+        (
+            Kind::PackedDeinterleave4U8x16MemToRegs,
+            Family::PackedDeinterleave4U8x16MemToRegs,
+            vec!["rdi", "xmm0", "xmm1", "xmm2", "xmm1"],
+        ),
+    ] {
+        let ops: Vec<_> = reg_names.iter().map(|n| v(n)).collect();
+        assert!(
+            encode_x86_64_selected_form(
+                physical,
+                kind,
+                MachineAlternativeKey { family, variant: 0 },
+                &ops,
+            )
+            .is_err(),
+            "{kind:?}"
+        );
+    }
+}

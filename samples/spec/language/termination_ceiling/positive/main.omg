@@ -1,7 +1,6 @@
 // Expected exit: 0
-// Fact: A caller declaring terminates? may invoke a terminates? helper.
-machine may_diverge(x: u32) -> u32 requires x <= 42 terminates? {
-    transition x < 42 { true -> may_diverge(x + 1), false -> x }
+public machine may_diverge(x: u32) -> u32 requires x <= 42 terminates? {
+    x + 1
 }
 machine caller(x: u32) -> u32 requires x <= 42 terminates? { may_diverge(x) }
 machine main() crashes? Trap terminates? {

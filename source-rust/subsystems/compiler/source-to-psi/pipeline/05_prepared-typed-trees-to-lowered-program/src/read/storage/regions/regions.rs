@@ -1023,7 +1023,7 @@ impl Program<'_> {
 impl Program<'_> {
     /// Whether two regions are one, deciding a region variable if that
     /// makes them so.
-    fn same_region(&mut self, left: Region, right: Region) -> bool {
+    pub(in crate::read) fn same_region(&mut self, left: Region, right: Region) -> bool {
         let (left, right) = (self.resolved(left), self.resolved(right));
         match (left, right) {
             _ if left == right => true,
