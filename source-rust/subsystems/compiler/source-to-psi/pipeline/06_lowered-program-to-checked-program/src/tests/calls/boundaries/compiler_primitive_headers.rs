@@ -684,7 +684,7 @@ machine take_ref(r: @u32) -> u32 { $r }
 machine set_ref(r: @mutable u32, v: u32) { $r = v; }
 
 machine main() -> u32 {
-    let mutable nums: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
+    mutable nums: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
     |indexing|::write_array::<u32, 4, i32>(@mutable nums, 1i32, 25u32);
     let a: u32 = |indexing|::read_array::<u32, 4, i32>(@nums, 1i32);
     let b: u32 = take_ref(|indexing|::borrow_array::<u32, 4, i32>(@nums, 2i32));
@@ -700,7 +700,7 @@ machine main() -> u32 {
     let c: u32 = |indexing|::read::<u32>(sub, 0u64);
     let d: u32 = take_ref(|indexing|::borrow::<u32>(sub, 2u64));
 
-    let mutable bytes: [u8; 3] = [1u8, 2u8, 3u8];
+    mutable bytes: [u8; 3] = [1u8, 2u8, 3u8];
     let bmv: @mutable [u8] = |indexing|::view_mut::<u8, 3>(@mutable bytes);
     |indexing|::write::<u8>(bmv, 1u64, 9u8);
     let bsv: @[u8] = |indexing|::view::<u8, 3>(@bytes);
@@ -716,13 +716,13 @@ machine take_ref(r: @u32) -> u32 { $r }
 machine set_ref(r: @mutable u32, v: u32) { $r = v; }
 
 machine main() -> u32 {
-    let mutable nums: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
+    mutable nums: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
     nums[1u64] = 25u32;
     let a: u32 = nums[1u64];
     let b: u32 = take_ref(@nums[2u64]);
     set_ref(@mutable nums[3u64], 45u32);
 
-    let mutable mv: @mutable [u32] = @mutable nums[..];
+    mutable mv: @mutable [u32] = @mutable nums[..];
     let sub_mut: @mutable [u32] = @mutable mv[1u64..4u64];
     sub_mut[0u64] = 27u32;
     set_ref(@mutable sub_mut[2u64], 50u32);
@@ -732,7 +732,7 @@ machine main() -> u32 {
     let c: u32 = sub[0u64];
     let d: u32 = take_ref(@sub[2u64]);
 
-    let mutable bytes: [u8; 3] = [1u8, 2u8, 3u8];
+    mutable bytes: [u8; 3] = [1u8, 2u8, 3u8];
     let bmv: @mutable [u8] = @mutable bytes[..];
     bmv[1u64] = 9u8;
     let bsv: @[u8] = @bytes[..];
@@ -1508,7 +1508,7 @@ machine mark(window: @mutable [u32]) crashes? Trap {
     machine wrong() crashes? Trap { crash Trap; }
 }
 machine main() crashes? Trap {
-    let mutable items: [u32; 4] = [11u32, 23u32, 47u32, 59u32];
+    mutable items: [u32; 4] = [11u32, 23u32, 47u32, 59u32];
     let writable: @mutable [u32] = upgraded(@items[1..3]);
     mark(writable);
     transition items[0u64] == 11u32 && items[1u64] == 65538u32
@@ -1534,14 +1534,14 @@ machine use_both(a: @mutable [u32], b: @[u32]) {}
 "#;
     for application in [
         r#"machine main() {
-    let mutable cells: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    mutable cells: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
     let shared: @[u32] = @cells[1..3];
     let alias: @[u32] = @cells[1..3];
     let writable: @mutable [u32] = |native|::upgrade_mutability::<[u32]>(shared);
     use_both(writable, alias);
 }"#,
         r#"machine main() {
-    let mutable cells: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    mutable cells: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
     forward(@cells[1..3]);
 }
 machine forward(shared: @[u32]) {
@@ -1573,13 +1573,13 @@ machine upgraded<'a>(holder: @Window<'a>) -> @'a mutable [u32] {
 machine use_window(result: @mutable [u32]) {}
 machine use_both(result: @mutable [u32], other: @[u32]) {}
 machine forward<'a>(cells: @'a [u32]) {
-    let mutable holder: Window<'a> = Window { cells: cells, stamp: 0u8 };
+    mutable holder: Window<'a> = Window { cells: cells, stamp: 0u8 };
     let result: @mutable [u32] = upgraded(@holder);
     holder.stamp = 1u8;
     use_window(result);
 }
 machine main() {
-    let mutable cells: [u32; 4] = [3u32, 5u32, 7u32, 11u32];
+    mutable cells: [u32; 4] = [3u32, 5u32, 7u32, 11u32];
     forward(@cells[1..3]);
 }
 "#;
@@ -1962,7 +1962,7 @@ fn packed_add_reads_both_inputs_and_establishes_an_owned_array() {
 machine main() crashes? Trap {
     let a: [i16; 8] = [32767i16, -32768i16, 1i16, 2i16, 3i16, 4i16, 5i16, 6i16];
     let b: [i16; 8] = [1i16, -1i16, 0i16, 0i16, 0i16, 0i16, 0i16, 2i16];
-    let mutable c: [i16; 8];
+    mutable c: [i16; 8];
     asm { vpaddw c, a, b }
     transition c[0] == -32768i16 && c[1] == 32767i16 && c[7] == 8i16 {
         true -> done(), false -> wrong()
@@ -2004,7 +2004,7 @@ fn packed_integer_instruction_contracts_lower_check_and_execute_on_psi() {
         r#"
 machine shift_wrapper<const Count: u64>(x: @[i16; 8]) -> [i16; 8]
 requires Count < 16u64 {
-    let mutable shifted: [i16; 8];
+    mutable shifted: [i16; 8];
     asm { vpsraw shifted, x, Count }
     shifted
 }
@@ -2012,8 +2012,8 @@ requires Count < 16u64 {
 machine main() crashes? Trap {
     let a: [i16; 8] = [32767i16, -32768i16, -65i16, 128i16, 10i16, 20i16, 30i16, -40i16];
     let b: [i16; 8] = [1i16, 1i16, 0i16, 0i16, 3i16, 4i16, 5i16, 6i16];
-    let mutable added: [i16; 8];
-    let mutable subbed: [i16; 8];
+    mutable added: [i16; 8];
+    mutable subbed: [i16; 8];
     asm {
         vpaddw added, a, b;
         vpsubw subbed, added, b
@@ -2022,10 +2022,10 @@ machine main() crashes? Trap {
     let bytes_in: [u8; 8] = [0u8, 128u8, 255u8, 1u8, 2u8, 3u8, 4u8, 5u8];
     let to_clip: [i16; 8] = [-1i16, 0i16, 127i16, 255i16, 256i16, 32767i16, -32768i16, 42i16];
     let quad_in: [i16; 4] = [-10i16, 20i16, 300i16, -400i16];
-    let mutable shuffled: [i16; 8];
-    let mutable widened: [i16; 8];
-    let mutable narrowed: [u8; 8];
-    let mutable quad_loaded: [i16; 8];
+    mutable shuffled: [i16; 8];
+    mutable widened: [i16; 8];
+    mutable narrowed: [u8; 8];
+    mutable quad_loaded: [i16; 8];
     asm {
         vpunpcklwd shuffled, shifted, b;
         vpmovzxbw widened, bytes_in;
@@ -2262,7 +2262,7 @@ fn a_utf8_array_element_write_must_preserve_the_whole_sequence() {
 domain [u8; 2]::Utf8 requires |byte_observation|::valid_utf8(@self[..]);
 machine main() crashes? Trap {
     let plain: [u8; 2] = [65u8, 66u8];
-    let mutable bytes: [u8; 2] in Utf8 = plain as +Utf8;
+    mutable bytes: [u8; 2] in Utf8 = plain as +Utf8;
     (@mutable bytes as -Utf8)[0] = 65u8;
     let valid: bool = |byte_observation|::valid_utf8((@bytes as -Utf8)[..]);
     transition valid { true -> {}, false -> bad() }
@@ -2478,7 +2478,7 @@ machine put(bytes: @mutable [u8; 2] in Ascii, index: u64, value: u8)
 requires index < 2, value <= 127u8
 { (bytes as -Ascii)[index] = value; }
 machine main() crashes? Trap {
-    let mutable bytes: [u8; 2] in Ascii = [65u8, 90u8] as +Ascii;
+    mutable bytes: [u8; 2] in Ascii = [65u8, 90u8] as +Ascii;
     put(@mutable bytes, 1, 66u8);
     transition (@bytes as -Ascii)[0] == 65u8 && (@bytes as -Ascii)[1] == 66u8 {
         true -> {}, false -> bad()
@@ -2529,13 +2529,13 @@ fn checked_inline_assembly_register_and_gdt_operations_publish_and_enforce_autho
 machine main() -> u64
 reaches |assembly|::PortIo + |assembly|::MachineControl
 {
-    let mutable status: u8 = 0;
+    mutable status: u8 = 0;
     asm { out 1019, 128 }
     asm { in status, 1021 }
-    let mutable cr0: u64 = 0;
-    let mutable cr3: u64 = 0;
-    let mutable efer: u64 = 0;
-    let mutable saved: u64 = 0;
+    mutable cr0: u64 = 0;
+    mutable cr3: u64 = 0;
+    mutable efer: u64 = 0;
+    mutable saved: u64 = 0;
     let msr: u32 = 3221225600;
     asm { cli }
     asm { read_cr0 cr0 }
@@ -2543,7 +2543,7 @@ reaches |assembly|::PortIo + |assembly|::MachineControl
     asm { write_cr3 cr3 }
     asm { rdmsr efer, msr }
     asm clobbers r10, r15 { pushfq saved }
-    let mutable gdtr: [u8; 10];
+    mutable gdtr: [u8; 10];
     asm clobbers r10 { sgdt @write gdtr }
     asm clobbers r10 { lgdt @gdtr }
     asm { hlt }
@@ -2580,7 +2580,7 @@ reaches |assembly|::PortIo + |assembly|::MachineControl
 machine main()
 reaches |assembly|::PortIo
 {
-    let mutable gdtr: [u8; 10];
+    mutable gdtr: [u8; 10];
     asm clobbers r10 { sgdt @write gdtr }
 }
 "#;
@@ -2693,7 +2693,7 @@ invokes |code_segment|::CodeSegmentControl
 invokes |data_segment|::DataSegmentControl
 invokes |task_register|::TaskRegisterControl
 {
-    let mutable gdt: [u64; 5] = [0, 0, 0, 0, 0];
+    mutable gdt: [u64; 5] = [0, 0, 0, 0, 0];
     let cs_ok: bool = |code_segment|::CodeSegmentControl::reload::<5>(@mutable gdt, 8);
     let ds_ok: bool = |data_segment|::DataSegmentControl::reload::<5>(@mutable gdt, 16);
     let tr_ok: bool = |task_register|::TaskRegisterControl::activate::<5>(@mutable gdt, tss, 24);
@@ -2770,7 +2770,7 @@ machine main(tss: @[u8; 104]) -> bool
 reaches |assembly|::MachineControl + |task_register|::TaskRegisterControl
 invokes |task_register|::TaskRegisterControl
 {
-    let mutable gdt: [u64; 1] = [0];
+    mutable gdt: [u64; 1] = [0];
     |task_register|::TaskRegisterControl::activate::<1>(@mutable gdt, tss, 8)
 }
 "#;

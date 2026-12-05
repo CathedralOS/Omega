@@ -241,7 +241,7 @@ machine observe_value_and_field<const Test: ObserveRegisterTest>()
 reaches |process_authority|::StandardOutput
 crashes? Trap
 {{
-    let mutable fixture: Registers = Registers {{ status: 41u32, transmit: 3u8 }};
+    mutable fixture: Registers = Registers {{ status: 41u32, transmit: 3u8 }};
     let returned: u8 = Test(@mutable fixture);
     emit(returned);
     emit(fixture.transmit);

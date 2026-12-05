@@ -15,7 +15,7 @@ machine advance_reversed(count: u64, base: address) -> address
 requires embed(base) + embed(count) < address::Bound
 { count + base }
 machine main() crashes Trap {
-    let mutable state: Main = Main { marker: 7 };
+    mutable state: Main = Main { marker: 7 };
     exercise(@mutable state);
     let base: address = 4096;
     let count: u64 = 17;

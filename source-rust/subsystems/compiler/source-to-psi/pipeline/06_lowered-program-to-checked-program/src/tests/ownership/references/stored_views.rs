@@ -168,7 +168,7 @@ fn a_stored_view_is_established_by_a_literal_and_by_zero() {
 data Inner<'held> { count: u32; name: @'held [u8]; }
 data Session<'storage> { ready: bool; inner: Inner<'storage>; }
 machine build_entry(session: @mutable Session) {
-    let mutable zeroed: Session;
+    mutable zeroed: Session;
     let made: Inner = Inner { count: 1, name: "made" };
     zeroed.inner.name = made.name;
     session.inner.name = made.name;
@@ -201,7 +201,7 @@ machine build_entry(session: @mutable Session) {
     let executable = format!(
         r#"{SOURCE}
 machine entry() crashes? Trap {{
-    let mutable session: Session;
+    mutable session: Session;
     build_entry(@mutable session);
     transition session.inner.name.length == 4 {{
         true -> done(),
@@ -246,8 +246,8 @@ machine read(bytes: @[u8]) -> u8 {
     machine first(bytes: @[u8]) -> u8 requires bytes.length > 0u64 { bytes[0] }
 }
 machine entry() crashes? Trap {
-    let mutable left: [u8; 2] = [1u8, 2u8];
-    let mutable right: [u8; 2] = [3u8, 4u8];
+    mutable left: [u8; 2] = [1u8, 2u8];
+    mutable right: [u8; 2] = [3u8, 4u8];
     let rows: [Kept; 1] = [Kept { first: @left[..], second: @right[..] }];
     let cursor: @[Kept] = @rows[..];
     let kept: Kept = cursor[0];

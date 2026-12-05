@@ -6,7 +6,7 @@ machine step(env: @mutable State) {
     }
 }
 machine main()->u8 {
-    let mutable env:State;
+    mutable env:State;
     env.depth=3;
     step(@mutable env);
     match env.depth==2 {true->42,_->1}

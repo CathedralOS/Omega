@@ -8,7 +8,7 @@ public data Reading [copy] {
 
 public ReadingLayout satisfies |layout|::FixedLayout<Reading> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.cases[0].key, representation: |layout|::FieldPlan::CaseTag { offset: 0, width: 8, value: 7 } };
         entries[1] = |layout|::FieldEntry { key: schema.cases[1].key, representation: |layout|::FieldPlan::CaseTag { offset: 0, width: 8, value: 42 } };
         entries[2] = |layout|::FieldEntry { key: schema.cases[0].payload_fields[0].key, representation: |layout|::FieldPlan::At { offset: 1 } };
@@ -42,7 +42,7 @@ machine hold<'backing, Item>(value: @'backing Item) -> @'backing Item { value }
 
 public machine main() crashes? Trap {
     let temperature: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::Temperature { degrees: -1i8 };
-    let mutable error: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::Temperature { degrees: -1i8 };
+    mutable error: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::Temperature { degrees: -1i8 };
     let was_temperature: bool = temperature_matches(@error);
     error = returned_error();
     let temperature_bytes: @[u8; 2] = @temperature as @[u8; 2];

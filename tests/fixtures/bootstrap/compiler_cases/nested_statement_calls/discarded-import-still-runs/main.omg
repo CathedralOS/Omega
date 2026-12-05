@@ -1,1 +1,1 @@
-use part1.omg; machine main()->u8 {let mutable c:|part1|::Cell; _ = |part1|::write(@mutable c); c.value}
+use part1.omg; machine main()->u8 {mutable c:|part1|::Cell; _ = |part1|::write(@mutable c); c.value}

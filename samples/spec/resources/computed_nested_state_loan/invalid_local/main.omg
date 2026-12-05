@@ -33,8 +33,8 @@ requires row == 2, column == 1 {
     machine apply(value: @mutable i32 in |numeric_policy|::Wrapping, incoming: i32 in |numeric_policy|::Wrapping) { store(value, incoming); }
 }
 machine main() crashes? Trap {
-    let mutable rows: [Row; 3];
-    let mutable cursor: Cursor;
+    mutable rows: [Row; 3];
+    mutable cursor: Cursor;
     rows[2].tag = 7 as + |numeric_policy|::Wrapping;
     rows[1].cells[1] = 5 as + |numeric_policy|::Wrapping;
     visit(@mutable rows, @mutable cursor, 2, 1);

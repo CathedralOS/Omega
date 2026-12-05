@@ -9,8 +9,8 @@ data Stepper<'a, some S> {
 machine read_counter(c: @mutable Counter) -> u32 { c.value }
 machine invoke(s: @mutable Stepper) -> u32 { (s.step)(s.state) }
 machine main() crashes? Trap {
-    let mutable c: Counter = Counter { value: 42 };
-    let mutable s: Stepper = Stepper { state: @mutable c, step: read_counter };
+    mutable c: Counter = Counter { value: 42 };
+    mutable s: Stepper = Stepper { state: @mutable c, step: read_counter };
     let v: u32 = invoke(@mutable s);
     transition v == 42 { true -> done(), false -> bad() }
     machine done() {}

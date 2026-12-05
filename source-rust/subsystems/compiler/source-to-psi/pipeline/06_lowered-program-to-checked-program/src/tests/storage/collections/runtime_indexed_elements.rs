@@ -70,7 +70,7 @@ fn an_element_chosen_at_run_time_is_read_and_written_through_a_lent_record() {
     assert_eq!(
         verdict(&counting(
             3,
-            "machine build_entry(kind: Kind) { let mutable table: Table; count(@mutable table, kind); }"
+            "machine build_entry(kind: Kind) { mutable table: Table; count(@mutable table, kind); }"
         )),
         "accepted"
     );
@@ -92,7 +92,7 @@ fn an_element_chosen_at_run_time_is_read_and_written_through_a_lent_record() {
 fn a_slot_that_may_lie_outside_the_array_is_rejected() {
     let verdict = verdict(&counting(
         4,
-        "machine build_entry(kind: Kind) { let mutable table: Table; count(@mutable table, kind); }",
+        "machine build_entry(kind: Kind) { mutable table: Table; count(@mutable table, kind); }",
     ));
     assert!(verdict.starts_with("rejected"), "{verdict}");
 }
@@ -247,7 +247,7 @@ machine use_valid(slot: @Slot in Valid) -> u64 {{ slot.tag }}
 machine build_entry(index: u64) -> u64 requires index < 2u64 {{
     let s0: Slot in Valid = Slot {{ tag: 1u64 }} as +Valid;
     let s1: Slot in Valid = Slot {{ tag: 2u64 }} as +Valid;
-    let mutable inv: Inventory = Inventory {{ slots: [s0, s1] }};
+    mutable inv: Inventory = Inventory {{ slots: [s0, s1] }};
     let r0: Slot in Valid = Slot {{ tag: 3u64 }} as +Valid;
     let r1: Slot in Valid = Slot {{ tag: 4u64 }} as +Valid;
     let _old0: Slot{formal_domain} = install(@mutable inv.slots[0], r0);
@@ -363,7 +363,7 @@ machine repair(holder: @mutable Holder) {{
     holder.tokens[{restore_slot}] = take_and_return(detached);
 }}
 machine build_entry() {{
-    let mutable holder: Holder = Holder {{
+    mutable holder: Holder = Holder {{
         tokens: [Token {{ value: 42u64 }}, Token {{ value: 7u64 }}],
         sibling: 7u64,
     }};

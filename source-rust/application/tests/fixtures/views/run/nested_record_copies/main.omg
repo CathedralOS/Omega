@@ -30,7 +30,7 @@ machine shrink(raw: @[u8], r: Span, k: u64) -> u64 terminates? {
         false -> sum_row(raw, r),
     }
     machine again(raw: @[u8], r: Span, k: u64) -> u64 requires k > 0 && r.n > 0 terminates? {
-        let mutable t: Span = r;
+        mutable t: Span = r;
         t.n = r.n - 1;
         transition { _ -> shrink(raw, t, k - 1) }
     }

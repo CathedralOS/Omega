@@ -127,11 +127,8 @@ impl<'t> Program<'t> {
         if edge.external_binding.is_some()
             || edge.external_binding_source_span.is_some()
             || edge.via_expression.is_valid()
-            || edge.alias.is_some()
         {
-            return Err(unserved(
-                "declared requirement with external supply or an alias",
-            ));
+            return Err(unserved("declared requirement with external supply"));
         }
         let typed = self.typed;
         let Some(crate::source_state::machine::SatisfiedDeclaration::Trait {

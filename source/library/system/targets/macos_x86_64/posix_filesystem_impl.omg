@@ -69,7 +69,7 @@ machine macos_x86_64_posix_read_link(path: @[u8] in |paths|::Path, buffer: @muta
     satisfies |raw_fs|::PosixFilesystemHost::read_link
 reaches |authority|::FilesystemMetadataQuery
 {
-    let mutable terminated: [u8; 4096];
+    mutable terminated: [u8; 4096];
     let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     transition fits { true -> transfer(terminated, buffer, count), _ -> -63 }
     machine transfer(terminated: [u8; 4096], buffer: @mutable [u8], count: u64) -> i64 {

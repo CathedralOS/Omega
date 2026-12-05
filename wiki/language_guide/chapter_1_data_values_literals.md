@@ -61,7 +61,7 @@ let forgotten: Options = Options { timeout_ms: 1000 }; // Rejected.
 
 Adding a field later breaks `exact` until you update it, while `defaults` fills
 the new field with zero. If zero is invalid for an omitted field, supply it
-explicitly (or assign it on a `let mutable` before reading the value). There are
+explicitly (or assign it on a `mutable` before reading the value). There are
 no per-field defaults; use a constructor machine for non-zero defaults.
 
 ## Sums

@@ -20,9 +20,9 @@ machine read_pair(left: @mutable Reader<some S>, right: @mutable Reader) -> bool
 }
 
 machine main() crashes? Trap {
-    let mutable file: File = File { byte: 17u8, unused: 91u8 };
-    let mutable socket: Socket = Socket { unused: 93u8, byte: 41u8 };
-    let mutable readers: [Reader; 2] = [
+    mutable file: File = File { byte: 17u8, unused: 91u8 };
+    mutable socket: Socket = Socket { unused: 93u8, byte: 41u8 };
+    mutable readers: [Reader; 2] = [
         Reader { state: @mutable file, read: read_file },
         Reader { state: @mutable socket, read: read_socket }
     ];

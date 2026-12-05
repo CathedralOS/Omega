@@ -1,4 +1,4 @@
 machine main()->u8 {
-         let mutable flags:[bool;3]; let mutable words:[i32;2]; let mutable bytes:[u8;9];
+         mutable flags:[bool;3]; mutable words:[i32;2]; mutable bytes:[u8;9];
          match !flags[2] && words[1] == 0i32 && bytes[8] == 0u8 {true -> 42, _ -> 7}
      }

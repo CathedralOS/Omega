@@ -3,7 +3,7 @@ use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "executed_dependency_private_call" };
-    let mutable selected_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../../../../../tests/fixtures/build/pass/executed_dependency_source_library" });
+    mutable selected_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../../../../../tests/fixtures/build/pass/executed_dependency_source_library" });
     |dependency|::with_alias(@mutable selected_dependency, "selected");
     let selected_registration: DependencyRegistration = Build::dependency(builder, selected_dependency);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);

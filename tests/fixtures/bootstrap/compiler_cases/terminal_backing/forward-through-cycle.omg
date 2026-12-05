@@ -1,5 +1,5 @@
 data Cell [copy] {value:u8;} machine main()->u8 terminates? {
-        let mutable local:Cell; local.value=42; transition {_ -> loop_read(@local,true)}
+        mutable local:Cell; local.value=42; transition {_ -> loop_read(@local,true)}
         machine loop_read(x:@Cell,again:bool)->u8 terminates? {
             transition again {true->loop_read(x,false),_->x.value}
         }

@@ -50,7 +50,7 @@ data Buffers {{
     count: u64;
 }}
 public machine main() reaches |process_authority|::StandardOutput {{
-    let mutable buffers: Buffers;
+    mutable buffers: Buffers;
     buffers.count = 3u64;
     buffers.input[{last}] = 7u8;
     |console|::Console::write_line(\"ok\");

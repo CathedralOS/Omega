@@ -1,5 +1,5 @@
 data Cell [copy] {value:u8;} machine run(x:@Cell,again:bool)->u8 terminates? {
-        let mutable local:Cell; local.value=7;
+        mutable local:Cell; local.value=7;
         transition again {true->run(@local,false),_->x.value}
     }
     machine main()->u8 terminates? {let local:Cell; run(@local,true)}

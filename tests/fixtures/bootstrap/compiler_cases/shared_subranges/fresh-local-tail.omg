@@ -4,6 +4,6 @@ machine first(part: @[u8]) -> u8 {
     machine byte(part: @[u8]) -> u8 requires part.length > 0 { part[0] }
 }
 machine cut(source: @[u8]) -> u8 {
-        let mutable local: Buffer; local.bytes[0] = 42; transition { _ -> local_read(@local.bytes[..]) }
+        mutable local: Buffer; local.bytes[0] = 42; transition { _ -> local_read(@local.bytes[..]) }
         machine local_read(part: @[u8]) -> u8 { first(part) }
         } machine main() -> u8 { let buffer: Buffer; cut(@buffer.bytes[..]) }

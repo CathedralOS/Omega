@@ -149,11 +149,11 @@ terminates by remaining {
 
 machine first_sibling(cpu: u64) -> u64
 reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {
-    let mutable path: [u8; 80];
+    mutable path: [u8; 80];
     let start: u64 = append_bytes(@mutable path, "/sys/devices/system/cpu/cpu", 0u64, 0u64, 80u64);
     let end: u64 = append_decimal(@mutable path, start, cpu, 10000u64, 5u64);
     _ = append_bytes(@mutable path, "/topology/thread_siblings_list\0", end, 0u64, 80u64);
-    let mutable list: [u8; 4096];
+    mutable list: [u8; 4096];
     let length: u64 = read_sysfs(@path, @mutable list);
     transition length > 0u64 && length <= 4096u64 {
         true -> find(@list, length),
@@ -249,9 +249,9 @@ terminates by remaining {
 
 machine linux_physical_core_count(logical: u64) -> u64
 reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {
-    let mutable path: [u8; 80];
+    mutable path: [u8; 80];
     _ = append_bytes(@mutable path, "/sys/devices/system/cpu/online\0", 0u64, 0u64, 80u64);
-    let mutable online: [u8; 4096];
+    mutable online: [u8; 4096];
     let length: u64 = read_sysfs(@path, @mutable online);
     transition length > 0u64 && length <= 4096u64 {
         true -> count_online(@online, length, logical),
@@ -260,7 +260,7 @@ reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {
     machine count_online(online: @[u8; 4096], length: u64, logical: u64) -> u64
     requires length > 0u64, length <= 4096u64
     reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {
-        let mutable scan: CoreScan = CoreScan { .. };
+        mutable scan: CoreScan = CoreScan { .. };
         let ok: bool = online_ranges(@mutable scan, online, length, 0u64, 0u64, length);
         transition ok && scan.logical == logical && scan.physical > 0u64 {
             true -> scan.physical,

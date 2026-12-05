@@ -292,7 +292,7 @@ public machine compile_source_to_psi_artifact(
 terminates?
 {
     out_buf.len = 0;
-    let mutable cur: SrcCursor = SrcCursor { pos: 0, failed: false, err_code: 0, err_off: 0 };
+    mutable cur: SrcCursor = SrcCursor { pos: 0, failed: false, err_code: 0, err_off: 0 };
 
     let kw_machine: [u8; 7] = "machine";
     let kw_main: [u8; 4]    = "main";

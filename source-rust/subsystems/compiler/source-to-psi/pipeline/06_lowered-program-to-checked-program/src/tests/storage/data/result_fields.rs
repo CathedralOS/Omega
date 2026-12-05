@@ -11,7 +11,7 @@ ensures result.first == input, result.second == 7
 { Pair { first: input, second: 7 } }
 machine seven(value: u32) requires value == 7 { }
 machine build_entry() {
-    let mutable value: Pair = pair(3);
+    mutable value: Pair = pair(3);
     value.first = 9;
     seven(value.second);
 }
@@ -115,14 +115,17 @@ ensures result.first == 0
     }
 
     for (input, extent, owned_pair) in [
-        ("mutable p: Pair", false, true),
+        ("input: Pair", false, true),
         ("p: @mutable Pair", false, false),
         ("p: @mutable Pair", true, false),
     ] {
-        let typed = frontier_of(
-            "machine product_entry() { }",
-            &SOURCE.replace("INPUT", input),
-        );
+        let mut source = SOURCE.replace("INPUT", input);
+        if owned_pair {
+            source = source
+                .replace("requires p.first", "requires input.first")
+                .replace("let original:", "mutable p: Pair = input; let original:");
+        }
+        let typed = frontier_of("machine product_entry() { }", &source);
         let entry = symbol(&typed, "build_entry");
         let elaborate = || {
             crate::lowering::elaborate_for(
@@ -223,7 +226,7 @@ ensures embed(p.first) == embed(old(p.first)) + 1
 machine build_entry() -> u32
 ensures result == 2
 {
-    let mutable value: Pair = Pair { first: 0, second: 9 };
+    mutable value: Pair = Pair { first: 0, second: 9 };
     step(@mutable value);
     step(@mutable value);
     value.first
@@ -314,10 +317,10 @@ ensures result == 2
 fn owned_field_guarantees_keep_the_input_separate_from_working_storage() {
     const SOURCE: &str = r#"
 data Pair [copy] { first: u32; second: u32; }
-machine build_entry(mutable p: Pair) -> Pair
+machine build_entry(p: Pair) -> Pair
 requires p.first == 0
 ensures p.first == old(p.first), result.first == 9
-{ p.first = 9; p }
+{ mutable updated_p: Pair = p; updated_p.first = 9; updated_p }
 "#;
     // Keep the actual test-package source identity for an independently
     // received artifact; an invocation-only module is not made portable.

@@ -4,7 +4,7 @@ use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
  builder.product = BuildProduct::Application { name: "independent_opaque_import_alias" };
- let mutable renamed_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../producer" });
+ mutable renamed_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../producer" });
  |dependency|::with_alias(@mutable renamed_dependency, "renamed");
  let renamed_reach: [BoundaryServiceReference; 1] = [Build::service::<|renamed|::AddressParts>(builder)];
  let renamed_registration: DependencyRegistration = |dependency|::add(builder, renamed_dependency, @renamed_reach[..]);

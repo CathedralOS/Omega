@@ -164,7 +164,7 @@ fn runtime_value_arguments_enforce_bounds_at_construction_writes_calls_and_retur
         verdict(&format!(
             "{header}\
              machine write_ok(limit: u32) -> u32 requires limit >= 9 && limit <= 10 {{\n\
-                 let mutable indexed: Index<limit> = Index {{ value: 8u32 }};\n\
+                 mutable indexed: Index<limit> = Index {{ value: 8u32 }};\n\
                  indexed.value = 7u32;\n\
                  indexed.value\n\
              }}\n\
@@ -176,7 +176,7 @@ fn runtime_value_arguments_enforce_bounds_at_construction_writes_calls_and_retur
         verdict(&format!(
             "{header}\
              machine write_bad(limit: u32) -> u32 requires limit >= 9 && limit <= 10 {{\n\
-                 let mutable indexed: Index<limit> = Index {{ value: 8u32 }};\n\
+                 mutable indexed: Index<limit> = Index {{ value: 8u32 }};\n\
                  indexed.value = 10u32;\n\
                  indexed.value\n\
              }}\n\
@@ -231,7 +231,7 @@ fn runtime_value_arguments_enforce_bounds_at_construction_writes_calls_and_retur
         format!(
             "{header}\
              machine check(a: u32, b: u32) -> u32 requires a >= 9 && b >= 9{extra_req} {{\n\
-                 let mutable x: Index<a> = Index {{ value: 8u32 }};\n\
+                 mutable x: Index<a> = Index {{ value: 8u32 }};\n\
                  let y: Index<b> = Index {{ value: 7u32 }};\n\
                  x = y;\n\
                  x.value\n\
@@ -249,8 +249,8 @@ fn runtime_value_arguments_enforce_bounds_at_construction_writes_calls_and_retur
     let mutated_limit = format!(
         "{header}\
          machine main() -> u32 {{\n\
-             let mutable limit: u32 = 10u32;\n\
-             let mutable idx: Index<limit> = Index {{ value: 8u32 }};\n\
+             mutable limit: u32 = 10u32;\n\
+             mutable idx: Index<limit> = Index {{ value: 8u32 }};\n\
              limit = 20u32;\n\
              idx.value = 15u32;\n\
              idx.value\n\
@@ -623,14 +623,14 @@ machine main() -> i32 {
     assert_eq!(verdict(default_eq_pos), "accepted");
 
     let default_eq_neg = r#"
-data Value<T> [copy]
+public data Value<T> [copy]
     requires ((self in Value::Integer) && T == i32)
        || (self in Value::Boolean)
 {
     case Integer(value: i32);
     case Boolean(value: bool);
 }
-machine extract<T>(v: Value<T>) -> T {
+public machine extract<T>(v: Value<T>) -> T {
     match v {
         Value::Integer { value } -> value,
         Value::Boolean { value } -> value
@@ -641,14 +641,58 @@ machine main() -> i32 {
     extract(n)
 }
 "#;
-    match judge_build(&build(default_eq_neg)) {
-        Ok(RouteVerdict::Rejected { violations, .. })
-            if violations.iter().any(|violation| {
-                violation.statement.contains(
+    let (declarations, _) = default_eq_neg.split_once("machine main()").unwrap();
+    let (value_declaration, _) = declarations.split_once("public machine extract").unwrap();
+    let flag = format!(
+        "{value_declaration}
+         public machine flag<T>(item: Value<T>) -> bool {{
+             match item {{ Value::Integer {{ .. }} -> false, Value::Boolean {{ value }} -> value }}
+         }}"
+    );
+    // A record type outside the listed equation can still inhabit the Boolean case.
+    for caller in [
+        "machine main() {}",
+        "data Reading { byte: u8; }
+         machine main() -> bool {
+             let reading: Value<Reading> = Value::Boolean { value: true };
+             flag(reading)
+         }",
+    ] {
+        assert_eq!(verdict(&format!("{flag}\n{caller}")), "accepted");
+    }
+    // Every admitted type must support the return, even when no caller chooses i32.
+    let unused = format!("{declarations}machine main() {{}}");
+    let bool_only = format!(
+        "{declarations}machine main() -> bool {{ \
+         let flag: Value<bool> = Value::Boolean {{ value: true }}; extract(flag) }}"
+    );
+    for source in [default_eq_neg, &unused, &bool_only] {
+        let checked = judge_build(&build(source));
+        assert!(
+            matches!(&checked, Ok(RouteVerdict::Rejected { violations, .. })
+            if violations.iter().any(|violation| violation.site.is_some()
+                && violation.statement.contains(
                     "this value has scalar carrier `bool` but the match's common result type requires `i32`",
-                )
-            }) => {}
-        other => panic!("omitting T == bool must reject extract::<i32>, got: {other:?}"),
+                ))),
+            "the Boolean arm cannot supply an i32 for the open declaration: {checked:?}"
+        );
+    }
+
+    // Integer is checked separately. A fixed i32 cannot supply T in the
+    // remaining Boolean case even if no caller selects another type.
+    for source in [default_eq_neg, &unused] {
+        let literal = source.replace(
+            "Value::Boolean { value } -> value",
+            "Value::Boolean { .. } -> 3i32",
+        );
+        let checked = judge_build(&build(&literal));
+        assert!(
+            matches!(&checked, Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|violation| violation.site.is_some()
+                    && violation.statement.contains("this value has type `i32`")
+                    && violation.statement.contains("requires the type parameter `T`"))),
+            "{checked:?}"
+        );
     }
 
     // 2. Named-domain case-type equation recovery + carrier-cast rejection.
@@ -737,7 +781,7 @@ machine both(span: @mutable Interval<32>) -> u64 requires span in Interval::Rang
     a + b
 }
 machine main() -> u64 {
-    let mutable s: Interval<32> = Interval::Range { lo: 3, hi: 9 };
+    mutable s: Interval<32> = Interval::Range { lo: 3, hi: 9 };
     both(@mutable s)
 }
 "#;
@@ -764,7 +808,7 @@ machine both(span: @mutable Interval<32>) -> u64 requires span in Interval::Rang
     a + b
 }
 machine main() -> u64 {
-    let mutable s: Interval<32> = Interval::Range { lo: 3, hi: 9 };
+    mutable s: Interval<32> = Interval::Range { lo: 3, hi: 9 };
     both(@mutable s)
 }
 "#;

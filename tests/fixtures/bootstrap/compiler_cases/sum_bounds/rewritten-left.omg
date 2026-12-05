@@ -1,1 +1,1 @@
-machine add(a:u32,b:u32)->u32 requires a+b<=42 {a+b} machine relay(mutable a:u32,b:u32)->u32 requires a+b<=42 {a=100;add(a,b)} machine main()->u8{42}
+machine add(a:u32,b:u32)->u32 requires a+b<=42 {a+b} machine relay(a:u32,b:u32)->u32 requires a+b<=42 { mutable updated_a: u32 = a;updated_a=100;add(updated_a,b)} machine main()->u8{42}

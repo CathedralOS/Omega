@@ -12,7 +12,7 @@ data Main { }
 
 // The entry owns input, private codec storage, decoding and certification.
 machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
-    let mutable input: |model|::InputBuffer;
+    mutable input: |model|::InputBuffer;
     let success: bool = blocks? |input|::read_input(@mutable input);
     transition success && input.length > 0 {
         true -> dispatch(main, @input),
@@ -26,7 +26,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
     machine compress(main: @mutable Main, input: @|model|::InputBuffer) terminates? {
-        let mutable original: |model|::SensorBlock;
+        mutable original: |model|::SensorBlock;
         let parsed: bool = |input|::parse_records(input, @mutable original);
         transition parsed {
             true -> compression(main, @original),
@@ -34,7 +34,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
     machine compression(main: @mutable Main, original: @|model|::SensorBlock) terminates? {
-        let mutable stream: |model|::SensorStream;
+        mutable stream: |model|::SensorStream;
         let success: bool = |codec|::encode(original, @mutable stream);
         transition success {
             true -> verification(main, original, @stream),
@@ -42,7 +42,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
     machine verification(main: @mutable Main, original: @|model|::SensorBlock, stream: @|model|::SensorStream) terminates? {
-        let mutable decoded: |model|::SensorBlock;
+        mutable decoded: |model|::SensorBlock;
         let success: bool = |codec|::decode(stream, @mutable decoded);
         transition success {
             true -> certificate(main, original, stream, @decoded),
@@ -57,7 +57,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
     machine decompress(main: @mutable Main, input: @|model|::InputBuffer) terminates? {
-        let mutable stream: |model|::SensorStream;
+        mutable stream: |model|::SensorStream;
         let parsed: bool = |input|::parse_stream(input, @mutable stream);
         transition parsed {
             true -> decoding(main, @stream),
@@ -65,7 +65,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
     machine decoding(main: @mutable Main, stream: @|model|::SensorStream) terminates? {
-        let mutable decoded: |model|::SensorBlock;
+        mutable decoded: |model|::SensorBlock;
         let success: bool = |codec|::decode(stream, @mutable decoded);
         transition success {
             true -> output(main, stream, @decoded, -1),
@@ -82,6 +82,6 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

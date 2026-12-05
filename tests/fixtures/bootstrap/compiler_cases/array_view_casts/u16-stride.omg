@@ -1,1 +1,1 @@
-machine tail(view:@[u16])->u16 requires view.length>=2{view[1]}machine widen(a:@[u16;3])->u16{tail(a as @[u16])}machine main()->u8{let mutable a:[u16;3];a[0]=512;a[1]=513;match widen(@a)==513u16{true->42,_->7}}
+machine tail(view:@[u16])->u16 requires view.length>=2{view[1]}machine widen(a:@[u16;3])->u16{tail(a as @[u16])}machine main()->u8{mutable a:[u16;3];a[0]=512;a[1]=513;match widen(@a)==513u16{true->42,_->7}}

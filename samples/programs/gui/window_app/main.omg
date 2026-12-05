@@ -42,7 +42,7 @@ public boundary trait Gui {
         SurfacePresentation + FilesystemContentRead + FilesystemContentWrite +
         FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration +
         FilesystemNamespaceMutation invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo;
-    machine blit(window_state: @|macos_gui|::Window, device: u64, dest_width: u32, dest_height: u32, source_width: u32, source_height: u32, mutable pixels: [i32; 4096], info: [i32; 11]) -> u32
+    machine blit(window_state: @|macos_gui|::Window, device: u64, dest_width: u32, dest_height: u32, source_width: u32, source_height: u32, pixels: [i32; 4096], info: [i32; 11]) -> u32
         reaches
             GlobalInputObservation + ForeignCodeExecution + WindowManagement +
             SurfacePresentation + WindowEventObservation + WindowEventDispatch +
@@ -51,7 +51,7 @@ public boundary trait Gui {
             DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
             |process_authority|::StandardOutput + |process_exit|::ProcessExit
         invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_image|::MacosImageData invokes |macos_image|::MacosImageObjects invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo;
-    machine msg_peek(window_state: @mutable |macos_gui|::Window, mutable message: [u64; 6]) -> u32 reaches
+    machine msg_peek(window_state: @mutable |macos_gui|::Window, message: [u64; 6]) -> u32 reaches
         ForeignCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
@@ -148,7 +148,7 @@ blocks? terminates? {
     main.info[2] = 0 - 64;
     main.info[3] = 2097153;
     // WS_VISIBLE|WS_OVERLAPPEDWINDOW; outer padded so client is roughly 256x256.
-    let mutable window: |macos_gui|::Window = Gui::window_create(main.cls, main.title, 282001408, 200, 200, 272, 295);
+    mutable window: |macos_gui|::Window = Gui::window_create(main.cls, main.title, 282001408, 200, 200, 272, 295);
     main.hwnd = window.window;
     transition main.hwnd > 0 { true -> blocks? dc(main, window), _ -> bad(main, window) }
     machine dc(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
@@ -173,9 +173,10 @@ blocks? terminates? {
         main.pumped = 0;
         transition { _ -> blocks? pump_loop(main, window) }
     }
-    machine pump_loop(main: @mutable Main, mutable window: |macos_gui|::Window) blocks? terminates? {
-        main.have = Gui::msg_peek(@mutable window, main.message);
-        transition main.have > 0 { true -> blocks? pump_check_close(main, window), _ -> blocks? liveness(main, window) }
+    machine pump_loop(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        mutable updated_window: |macos_gui|::Window = window;
+        main.have = Gui::msg_peek(@mutable updated_window, main.message);
+        transition main.have > 0 { true -> blocks? pump_check_close(main, updated_window), _ -> blocks? liveness(main, updated_window) }
     }
     machine pump_check_close(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.msg_code = main.message[1] % 65536;
@@ -288,6 +289,6 @@ machine entry_start() reaches
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
     |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input
 blocks? terminates? {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? run_main(@mutable entry_storage);
 }

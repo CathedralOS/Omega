@@ -792,7 +792,7 @@ mod tests {
         assert_eq!(left.witnesses, right.witnesses);
         let reassigned = source.replace(
             "let copied: Pair = p;",
-            "let mutable copied: Pair = q; copied = p;",
+            "mutable copied: Pair = q; copied = p;",
         );
         let trees = checked(&reassigned).expect("assignment transfers the replacing witness");
         let [left, right] = trees.package_projections.as_slice() else {
@@ -810,7 +810,7 @@ mod tests {
         );
         let survivors = source.replace(
             "let copied: Pair = p;",
-            "let mutable slot: Pair = p; let original: Pair = slot; let copied: Pair = slot; slot = q;",
+            "mutable slot: Pair = p; let original: Pair = slot; let copied: Pair = slot; slot = q;",
         ).replace("left: p.left", "left: original.left");
         let trees = checked(&survivors)
             .expect("two saved copies remain related after replacing the original slot");
@@ -1076,7 +1076,7 @@ machine observe(items: @mutable [Pair; 2], first: Pair, second: Pair, index: u64
         let source = r#"
 data Pair<'a, some S> { first: @'a S; second: @'a S; }
 machine observe(items: @mutable [Pair; 2], other: @mutable Pair) {
-    let mutable index: u64 = 0u64;
+    mutable index: u64 = 0u64;
     items[0].first;
     items[0].second;
     items[1].second;

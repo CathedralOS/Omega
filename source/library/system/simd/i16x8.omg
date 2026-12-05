@@ -9,7 +9,7 @@ public machine load(source: @[i16; 8]) -> |simd|::Lanes<i16, 8> {
 }
 
 public machine load_low4(source: @[i16; 4]) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vmovq values, source }
     |simd|::Lanes { values: values }
 }
@@ -19,151 +19,151 @@ public machine store(destination: @mutable [i16; 8], value: @|simd|::Lanes<i16, 
 }
 
 public machine wrapping_add(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpaddw values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine wrapping_sub(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpsubw values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine wrapping_abs(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpabsw values, input.values }
     |simd|::Lanes { values: values }
 }
 
 public machine abs_diff(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpabsdiffw values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine wrapping_mul(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpmullw values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine min(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpminsw values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine gt_mask(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpcmpgtw values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine bit_and(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpand values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 public machine bit_and_not(mask: @|simd|::Lanes<i16, 8>, value: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpandn values, mask.values, value.values }
     |simd|::Lanes { values: values }
 }
 
 public machine shift_right_arithmetic<const Count: u64>(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8>
 requires Count < 16u64 {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpsraw values, input.values, Count }
     |simd|::Lanes { values: values }
 }
 
 public machine widen_u8x8(input: @[u8; 8]) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpmovzxbw values, input }
     |simd|::Lanes { values: values }
 }
 
 // The upper four lanes are zero.
 public machine widen_u8x4(input: @[u8; 4]) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpmovzxbw_low4 values, input }
     |simd|::Lanes { values: values }
 }
 
 public machine saturating_narrow_u8x8(input: @|simd|::Lanes<i16, 8>) -> [u8; 8] {
-    let mutable bytes: [u8; 8];
+    mutable bytes: [u8; 8];
     asm { vpackuswb bytes, input.values }
     bytes
 }
 
 // Narrows the lower four lanes.
 public machine saturating_narrow_u8x4(input: @|simd|::Lanes<i16, 8>) -> [u8; 4] {
-    let mutable bytes: [u8; 4];
+    mutable bytes: [u8; 4];
     asm { vpackuswb_low4 bytes, input.values }
     bytes
 }
 
 // Lanes 0 to 3 of `low`, then lanes 0 to 3 of `high`.
 public machine concat_low4(low: @|simd|::Lanes<i16, 8>, high: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpunpcklqdq values, low.values, high.values }
     |simd|::Lanes { values: values }
 }
 
 // Lanes 4 to 7 of `low`, then lanes 4 to 7 of `high`.
 public machine concat_high4(low: @|simd|::Lanes<i16, 8>, high: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpunpckhqdq values, low.values, high.values }
     |simd|::Lanes { values: values }
 }
 
 // Lanes 4 to 7, repeated in both halves.
 public machine high4(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpunpckhqdq values, input.values, input.values }
     |simd|::Lanes { values: values }
 }
 
 // Widen and duplicate 4 u8 lanes into 8 i16 lanes: [u0, u0, u1, u1, u2, u2, u3, u3].
 public machine widen_dup_u8x4(input: @[u8; 4]) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vwiden_dup_u8x4_i16x8 values, input }
     |simd|::Lanes { values: values }
 }
 
 // Narrow two i16x8 vectors with unsigned saturation into one u8x16 vector.
 public machine saturating_narrow_pair_u8x16(low: @|simd|::Lanes<i16, 8>, high: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<u8, 16> {
-    let mutable values: [u8; 16];
+    mutable values: [u8; 16];
     asm { vpackuswb_u8x16 values, low.values, high.values }
     |simd|::Lanes { values: values }
 }
 
 // Interleave low 4 i16 lanes: [l0, r0, l1, r1, l2, r2, l3, r3].
 public machine unpack_low_words(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpunpcklwd values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 // Interleave high 4 i16 lanes: [l4, r4, l5, r5, l6, r6, l7, r7].
 public machine unpack_high_words(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpunpckhwd values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 // Interleave low 2 i32 pairs of i16 lanes: [l0, l1, r0, r1, l2, l3, r2, r3].
 public machine unpack_low_dwords(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpunpckldq values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 
 // Interleave high 2 i32 pairs of i16 lanes: [l4, l5, r4, r5, l6, l7, r6, r7].
 public machine unpack_high_dwords(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
-    let mutable values: [i16; 8];
+    mutable values: [i16; 8];
     asm { vpunpckhdq values, left.values, right.values }
     |simd|::Lanes { values: values }
 }

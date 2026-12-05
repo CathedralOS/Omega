@@ -1,0 +1,12 @@
+machine add(left: u32, right: u32) -> u32 requires left + right <= 42 {
+    left + right
+}
+machine relay(left: u32, upper: u32, value: u32) -> u32 requires left + upper <= 42 {
+    mutable working_upper: u32 = upper;
+    working_upper = 100;
+    transition value <= upper {
+        true -> add(left, value),
+        _ -> 0
+    }
+}
+machine main() -> u8 { match relay(30, 12, 42) == 0u32 { true -> 42, _ -> 7 } }

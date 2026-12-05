@@ -148,7 +148,7 @@ fn bundled_registration_selects_the_declared_name_and_preserves_the_edge_ceiling
         "public boundary trait AuditEffect {}\npublic machine charged() reaches AuditEffect {}\npublic machine free() {}").unwrap();
     fs::write(project.join("build.omg"), r#"use {omega}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {
-    let mutable dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "answers" });
+    mutable dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "answers" });
     |dependency|::with_alias(@mutable dep, "tool");
     _ = |dependency|::add(plan, dep);
     plan.product = BuildProduct::InterpretedBuild { entry: "select.omg" };
@@ -207,7 +207,7 @@ machine build(plan: @mutable BuildPlan) {
         project.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {
-    let mutable dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "physical_dir_17" });
+    mutable dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "physical_dir_17" });
     |dependency|::with_alias(@mutable dep, "tool");
     _ = |dependency|::add(plan, dep);
     plan.product = BuildProduct::InterpretedBuild { entry: "select.omg" };
@@ -411,7 +411,7 @@ fn zeroed_source_selects_a_path_with_an_empty_location() {
     fs::write(
         project.path().join("build.omg"),
         r#"machine build(plan: @mutable BuildPlan) crashes? Trap {
-    let mutable selection: Source;
+    mutable selection: Source;
     transition selection {
         Source::Path { location } -> chosen(plan, location),
         _ -> unexpected()

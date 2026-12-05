@@ -68,7 +68,7 @@ requires remaining > 0 && remaining <= 5
 }
 
 machine main() crashes? Trap {
-    let mutable workers: Workers = Workers {
+    mutable workers: Workers = Workers {
         first: Worker { identifier: 1, last_round: 0 },
         second: Worker { identifier: 2, last_round: 0 }
     };

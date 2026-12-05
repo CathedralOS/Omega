@@ -19,7 +19,7 @@ machine apply<Kind>(value: @mutable Kind) requires Kind == u32 || Kind == u64 {
     operate::<Kind, increment<Kind>>(value);
 }
 machine main() crashes? Trap {
-    let mutable value: u64 = 4294967295u64;
+    mutable value: u64 = 4294967295u64;
     apply(@mutable value);
     transition value == 4294967296u64 { true -> done(), false -> bad() }
     machine done() {}

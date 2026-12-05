@@ -42,14 +42,14 @@ machine release(lease: Lease) {
 }
 machine discard(x: Choice) {}
 machine main() crashes? Trap {
-    let mutable counter_a: Counter = Counter { value: 10u64 };
+    mutable counter_a: Counter = Counter { value: 10u64 };
     let choice_a: Choice = Choice::A {
         left: Token { id: 1u64 },
         right: Lease { counter: @mutable counter_a, value: 7u64 },
     };
     discard(choice_a);
 
-    let mutable counter_b: Counter = Counter { value: 10u64 };
+    mutable counter_b: Counter = Counter { value: 10u64 };
     let choice_b: Choice = Choice::B {
         left: Token { id: 1u64 },
         right: Token { id: 2u64 },
@@ -162,9 +162,9 @@ machine run_ignored_rest(oc: @mutable Counter, ic: @mutable Counter, hc: @mutabl
 }
 
 machine main() crashes? Trap {
-    let mutable oc: Counter = Counter { value: 0u64 as + |numeric_policy|::Wrapping };
-    let mutable ic: Counter = Counter { value: 0u64 as + |numeric_policy|::Wrapping };
-    let mutable hc: Counter = Counter { value: 0u64 as + |numeric_policy|::Wrapping };
+    mutable oc: Counter = Counter { value: 0u64 as + |numeric_policy|::Wrapping };
+    mutable ic: Counter = Counter { value: 0u64 as + |numeric_policy|::Wrapping };
+    mutable hc: Counter = Counter { value: 0u64 as + |numeric_policy|::Wrapping };
 
     run_auto(@mutable oc, @mutable ic, @mutable hc);
     run_direct(@mutable oc, @mutable ic, @mutable hc);
@@ -212,7 +212,7 @@ machine release_guard<'b, 'o>(guard: Guard<'b, 'o>) {
 }
 
 machine use_flag() {
-    let mutable flag: Flag;
+    mutable flag: Flag;
     flag.held.store(1u32, Publish);
 }
 
@@ -222,8 +222,8 @@ machine use_guard(backing: @mutable Backing, obs: @mutable Observe) {
 
 machine main() crashes? Trap {
     use_flag();
-    let mutable backing: Backing = Backing { value: 5u64 as + |numeric_policy|::Wrapping };
-    let mutable obs: Observe = Observe { in_cleanup: 0 };
+    mutable backing: Backing = Backing { value: 5u64 as + |numeric_policy|::Wrapping };
+    mutable obs: Observe = Observe { in_cleanup: 0 };
     let before: address = address_of(@backing);
     use_guard(@mutable backing, @mutable obs);
     transition before != 0 && before == obs.in_cleanup && backing.value == 6u64 {

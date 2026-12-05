@@ -184,7 +184,7 @@ public machine with_reach(plan: |layout|::AccessPlan, reach: |layout|::BoundaryR
 reaches none
 
 {
-    let mutable updated: |layout|::AccessPlan = plan;
+    mutable updated: |layout|::AccessPlan = plan;
     updated.reach = reach;
     updated
 }

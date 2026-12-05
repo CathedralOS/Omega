@@ -54,9 +54,9 @@ machine collect(pool: @Pool, first: @Slot, next: @Job, second: @Slot, later: @Jo
 }
 
 machine build_entry(reverse: u32) terminates? {
-    let mutable pool: Pool;
-    let mutable a: Job;
-    let mutable b: Job;
+    mutable pool: Pool;
+    mutable a: Job;
+    mutable b: Job;
     park_parent(@pool.first, @a);
     park_parent(@pool.second, @b);
     pool.second.held.store(0, Publish);

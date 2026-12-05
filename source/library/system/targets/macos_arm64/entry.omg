@@ -66,7 +66,7 @@ machine macos_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
     }
 
     machine build_physical() -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan;
+        mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 4;
         // X-register identity plus a four-byte fragment denotes W0.
         output.call.parameters[0] = macos_arm64_entry_word(4, 0);
@@ -104,7 +104,7 @@ machine macos_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
     }
 
     machine build_semantic() -> |abi|::BoundaryPlanResult {
-        let mutable output: |abi|::BoundaryEntryPlan;
+        mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 2;
         output.call.parameters[0] = |shapes|::hosted_entry_arm_extent_value(0, 1);
         output.call.parameters[0].shape.class = |abi|::AbiValueClass::IntegerAggregate;
@@ -114,7 +114,7 @@ machine macos_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
     }
 
     machine finish(output: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
-        let mutable plan: |abi|::BoundaryEntryPlan = output;
+        mutable plan: |abi|::BoundaryEntryPlan = output;
         plan.call.stack_alignment = 16;
         plan.call.entry_control = |abi|::EntryControl::CallReturn;
         // Standard AAPCS64 volatile banks; x18 is platform-reserved.
@@ -143,7 +143,7 @@ machine macos_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
 }
 
 machine macos_arm64_entry_word(bytes: u64, register: u64) -> |abi|::ValuePlacement {
-    let mutable value: |abi|::ValuePlacement;
+    mutable value: |abi|::ValuePlacement;
     value.shape.class = |abi|::AbiValueClass::Integer;
     value.shape.byte_size = bytes;
     value.shape.alignment = bytes;

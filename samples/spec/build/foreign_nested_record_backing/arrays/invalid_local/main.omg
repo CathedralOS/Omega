@@ -38,13 +38,13 @@ public boundary trait Writer {
 data Main {}
 machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
     let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
-    let mutable fresh: Buffer = Buffer { marker: 91u64 as +MarkerValue, cells: [Cell { value: 305419896u64 as +ResidentValue }, Cell { value: 37u64 as +ResidentValue }, Cell { value: 1515863100u64 as +ResidentValue }] };
+    mutable fresh: Buffer = Buffer { marker: 91u64 as +MarkerValue, cells: [Cell { value: 305419896u64 as +ResidentValue }, Cell { value: 37u64 as +ResidentValue }, Cell { value: 1515863100u64 as +ResidentValue }] };
     Writer::adopt(@mutable fresh);
-    let mutable buffer: Buffer in Buffer::Owned = fresh as +Buffer::Owned;
+    mutable buffer: Buffer in Buffer::Owned = fresh as +Buffer::Owned;
     let original: u64 = buffer.cells[1].value as -ResidentValue;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
     let forbidden: u64 = buffer.cells[1].value as -ResidentValue;
-    let mutable observed: u64 = 0;
+    mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Writer::complete(pending as +Pending::Retained, @mutable observed) as +Capacity::Available;
     Writer::release(returned);
     let remaining: u64 = 2147483647u64 - (buffer.cells[1].value as -ResidentValue);
@@ -61,6 +61,6 @@ machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches Writer crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     run_main(@mutable entry_storage);
 }

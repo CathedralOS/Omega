@@ -6,7 +6,7 @@ public data InterruptGate { selector: u16; ist: u8; attributes: u8; reserved: u3
 public GateSlot00 satisfies |layout|::PrivateCallbackSlot<InterruptGate, GateLayout00, |reflect|::callable(FatalVector00::enter)> {}
 public GateLayout00 satisfies |layout|::FixedLayout<InterruptGate> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 2 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 4 } };
         entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 5 } };
@@ -22,7 +22,7 @@ public GateLayout00 satisfies |layout|::FixedLayout<InterruptGate> {
 }
 
 machine main() crashes? Trap {
-    let mutable value: |layout|::LayoutStorage<InterruptGate, GateLayout00>;
+    mutable value: |layout|::LayoutStorage<InterruptGate, GateLayout00>;
     value.selector = 3u16;
     transition size_of::<|layout|::LayoutStorage<InterruptGate, GateLayout00>>() == 16u64 && value.selector == 3u16 {
         true -> done(),

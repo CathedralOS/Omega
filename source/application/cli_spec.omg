@@ -20,7 +20,7 @@ wired with `cli.omg`, `omega_interpreter` (`psi_wire.omg`, `psi_memory.omg`,
   - Saved `.psi` trust & containment (`--trusted-artifact <hex64>`,
     `--max-psi-input-bytes`, `--max-psi-output-bytes`).
   - `omega run` batch case runner (`--inputs`/`--input`, `--outputs`,
-    `results.tsv`/`termination.tsv`, `--entry-ram POS=HEX`,
+    `results.tsv`/`termination.tsv`,
     `--psi-work-budget`, `--keep`).
   - Compile-control & Build-grant flags (`--floor-only`, `--verify`,
     `--timings`, `--report-file`, `--disable-optimization`, `--compare-tests`,
@@ -34,7 +34,6 @@ use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_psi_to_native}/obj_verify.omg as ov;
 use {omega_interpreter}/psi_wire.omg as psi;
-use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/review.omg as rev;
 use {omega_package_manager}/security.omg as psec;
@@ -148,9 +147,6 @@ public data SpecCliPlan [copy] {
     batch_inputs_len: u16;
     batch_outputs_start: u16;
     batch_outputs_len: u16;
-    has_entry_ram: bool;
-    entry_ram_pos: u64;
-    entry_ram_val: u64;
 
     // Build grants
     grants: u8;
@@ -292,53 +288,6 @@ machine is_hex64_span(buf: @[u8], s: u64, l: u64) -> bool terminates? {
     }
 }
 
-// Parse `POS=HEX` for `--entry-ram POS=HEX` (decimal POS, hex byte/u64 value).
-machine parse_entry_ram_arg(buf: @[u8], s: u64, l: u64, out_pos: @mutable u64, out_val: @mutable u64) -> bool terminates? {
-    out_pos = 0;
-    out_val = 0;
-    transition l >= 3 && buf.length <= 4096 && s <= buf.length && l <= buf.length - s {
-        true -> find_eq(buf, s, l, 0, out_pos, out_val),
-        _ -> false
-    }
-    machine find_eq(buf: @[u8], s: u64, l: u64, i: u64, out_pos: @mutable u64, out_val: @mutable u64) -> bool
-    requires buf.length <= 4096, s <= buf.length, l <= buf.length - s terminates? {
-        transition i < l {
-            true -> check_eq(buf, s, l, i, out_pos, out_val),
-            _ -> false
-        }
-    }
-    machine check_eq(buf: @[u8], s: u64, l: u64, i: u64, out_pos: @mutable u64, out_val: @mutable u64) -> bool
-    requires buf.length <= 4096, s <= buf.length, l <= buf.length - s, i < l terminates? {
-        let next_i: u64 = i + 1;
-        transition buf[s + i] == 61 { // '='
-            true -> parse_parts(buf, s, i, s + next_i, l - next_i, out_pos, out_val),
-            _ -> find_eq(buf, s, l, next_i, out_pos, out_val)
-        }
-    }
-    machine parse_parts(
-        buf: @[u8], ps: u64, pl: u64, vs: u64, vl: u64, out_pos: @mutable u64, out_val: @mutable u64
-    ) -> bool terminates? {
-        let ok_p: bool = parse_u64_span(buf, ps, pl, out_pos);
-        let ok_v: bool = vl > 0 && vl <= 16 && buf.length <= 4096 && vs <= buf.length && vl <= buf.length - vs && parse_hex(buf, vs, vl, 0, 0, out_val);
-        ok_p && ok_v
-    }
-    machine parse_hex(buf: @[u8], vs: u64, vl: u64, i: u64, acc: u64, out_val: @mutable u64) -> bool
-    requires buf.length <= 4096, vs <= buf.length, vl <= buf.length - vs terminates? {
-        transition i < vl {
-            true -> step_h(buf, vs, vl, i, acc, out_val),
-            _ -> { out_val = acc; true }
-        }
-    }
-    machine step_h(buf: @[u8], vs: u64, vl: u64, i: u64, acc: u64, out_val: @mutable u64) -> bool
-    requires buf.length <= 4096, vs <= buf.length, vl <= buf.length - vs, i < vl terminates? {
-        let n: u8 = hex_nibble(buf[vs + i]);
-        transition n < 16 && acc <= 1152921504606846975u64 {
-            true -> parse_hex(buf, vs, vl, i + 1, (acc << 4) | (n as u64), out_val),
-            _ -> false
-        }
-    }
-}
-
 public machine count_target_mask(mask: u64) -> u64 terminates? {
     let b1: u64 = match (mask & 2) != 0 { true -> 1, _ -> 0 };
     let b2: u64 = match (mask & 4) != 0 { true -> 1, _ -> 0 };
@@ -412,7 +361,6 @@ public machine reset_spec_cli_plan(p: @mutable SpecCliPlan) terminates? {
     p.pkg_dangerously_accept_all = false;
     p.batch_inputs_start = 0; p.batch_inputs_len = 0;
     p.batch_outputs_start = 0; p.batch_outputs_len = 0;
-    p.has_entry_ram = false; p.entry_ram_pos = 0; p.entry_ram_val = 0;
     p.grants = GRANT_NONE;
     p.has_network_peer = false;
     p.network_max_datagram = 0;
@@ -518,7 +466,7 @@ requires i < 32 terminates? {
     }
     machine do_bud(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
-        let mutable v: u64 = 0;
+        mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
         transition ok && v > 0 {
             true -> { p.has_psi_work_budget = true; p.psi_work_budget = v; 2 },
@@ -593,7 +541,7 @@ requires i < 32 terminates? {
     }
     machine do_mi(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
-        let mutable v: u64 = 0;
+        mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
         transition ok { true -> { p.has_max_psi_in = true; p.max_psi_input_bytes = v; 2 }, _ -> 255 }
     }
@@ -602,7 +550,7 @@ requires i < 32 terminates? {
     }
     machine do_mo(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
-        let mutable v: u64 = 0;
+        mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
         transition ok { true -> { p.has_max_psi_out = true; p.max_psi_output_bytes = v; 2 }, _ -> 255 }
     }
@@ -674,7 +622,6 @@ requires i < 32 terminates? {
     let f_inps: [u8; 8]  = "--inputs";
     let f_inp: [u8; 7]   = "--input";
     let f_outs: [u8; 9]  = "--outputs";
-    let f_ram: [u8; 11]  = "--entry-ram";
     let f_allw: [u8; 7]  = "--allow";
     let f_peer: [u8; 14] = "--network-peer";
     let f_dgm: [u8; 22]  = "--network-max-datagram";
@@ -685,7 +632,6 @@ requires i < 32 terminates? {
     transition {
         arg_eq(av, i, @f_inps[..]) || arg_eq(av, i, @f_inp[..]) -> parse_bi(av, i + 1, p),
         arg_eq(av, i, @f_outs[..]) -> parse_bo(av, i + 1, p),
-        arg_eq(av, i, @f_ram[..])  -> parse_ram(av, i + 1, p),
         arg_eq(av, i, @f_allw[..]) -> parse_allow(av, i + 1, p),
         arg_eq(av, i, @f_peer[..]) -> parse_peer(av, i + 1, p),
         arg_eq(av, i, @f_dgm[..])  -> parse_dgm(av, i + 1, p),
@@ -709,16 +655,6 @@ requires i < 32 terminates? {
     requires ni < 32 terminates? {
         p.batch_outputs_start = av.arg_start[ni]; p.batch_outputs_len = av.arg_len[ni]; 2
     }
-    machine parse_ram(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8 terminates? {
-        transition ni < av.argc && ni < 32 { true -> do_ram(av, ni, p), _ -> 255 }
-    }
-    machine do_ram(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
-    requires ni < 32 terminates? {
-        let mutable pos: u64 = 0;
-        let mutable val: u64 = 0;
-        let ok: bool = parse_entry_ram_arg(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable pos, @mutable val);
-        transition ok { true -> { p.has_entry_ram = true; p.entry_ram_pos = pos; p.entry_ram_val = val; 2 }, _ -> 255 }
-    }
     machine parse_allow(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8 terminates? {
         let s_net: [u8; 7] = "Network";
         let s_pl: [u8; 13] = "ProgramLaunch";
@@ -737,7 +673,7 @@ requires i < 32 terminates? {
     }
     machine do_dgm(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
-        let mutable v: u64 = 0;
+        mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
         transition ok && v > 0 { true -> { p.network_max_datagram = v; 2 }, _ -> 255 }
     }
@@ -767,7 +703,7 @@ requires i < 32 terminates? {
     }
     machine do_pt(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
-        let mutable v: u64 = 0;
+        mutable v: u64 = 0;
         let ok: bool = parse_u64_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64, @mutable v);
         transition ok && v > 0 { true -> { p.program_timeout_ms = v; 2 }, _ -> 255 }
     }
@@ -940,7 +876,7 @@ public machine parse_spec_cli(av: @CliArgv, p: @mutable SpecCliPlan) -> u8 termi
 // --- `omega psi inspect`: `TerminalTraceV1` BLAKE3 Observation Profile ---
 
 public machine psi_inspect_emit_profile(m: @|psi|::PsiModule, out_prof: @mutable TerminalTraceProfile) -> u8 terminates? {
-    let mutable ctx: |pkey|::Blake3Ctx;
+    mutable ctx: |pkey|::Blake3Ctx;
     |pkey|::blake3_init(@mutable ctx);
     let magic: [u8; 15] = "TerminalTraceV1";
     |pkey|::blake3_update_bytes(@mutable ctx, @magic[..]);
@@ -974,7 +910,7 @@ public machine psi_inspect_emit_profile(m: @|psi|::PsiModule, out_prof: @mutable
 }
 
 public machine psi_inspect_verify_profile(m: @|psi|::PsiModule, expected: @TerminalTraceProfile) -> u8 terminates? {
-    let mutable actual: TerminalTraceProfile;
+    mutable actual: TerminalTraceProfile;
     let rc: u8 = psi_inspect_emit_profile(m, @mutable actual);
     let same: bool = rc == EXIT_COMPLETE
         && actual.machine_rows == expected.machine_rows
@@ -1058,7 +994,7 @@ public machine cli_verify_saved_psi(
     p: @SpecCliPlan,
     out_digest: @mutable |pkey|::Digest32
 ) -> u8 terminates? {
-    let mutable ctx: |pkey|::Blake3Ctx;
+    mutable ctx: |pkey|::Blake3Ctx;
     |pkey|::blake3_init(@mutable ctx);
     |pkey|::blake3_update_bytes(@mutable ctx, psi_bytes);
     let dig: |pkey|::Digest32 = |pkey|::blake3_final(@mutable ctx);
@@ -1084,7 +1020,7 @@ public machine cli_verify_saved_psi(
     }
     machine copy_hex64(av: @CliArgv, s: u64) -> [u8; 64]
     requires s <= 1984 terminates? {
-        let mutable out: [u8; 64];
+        mutable out: [u8; 64];
         walk(av, s, @mutable out, 0);
         out
         machine walk(av: @CliArgv, s: u64, out: @mutable [u8; 64], i: u64)
@@ -1138,7 +1074,6 @@ public machine cli_run_psi_batch(
     p: @SpecCliPlan,
     case_count: u64,
     exec_st: @mutable |psi|::PsiExecState,
-    mem: @mutable |pmem|::PsiMemArena,
     tsv: @mutable BatchTsvOut
 ) -> u8 terminates? {
     tsv.results_len = 0;
@@ -1150,22 +1085,10 @@ public machine cli_run_psi_batch(
     tsv_append(@mutable tsv.results_buf[..], @mutable tsv.results_len, @hdr_r[..]);
     tsv_append(@mutable tsv.term_buf[..], @mutable tsv.term_len, @hdr_t[..]);
 
-    // Apply `--entry-ram POS=HEX` if requested
-    let ram_ok: bool = match p.has_entry_ram {
-        true -> init_entry_ram(mem, p.entry_ram_pos, p.entry_ram_val),
-        _ -> true
-    };
     let budget: u64 = match p.has_psi_work_budget { true -> p.psi_work_budget, _ -> 10000 };
-    transition ram_ok && case_count <= 8 {
+    transition case_count <= 8 {
         true -> run_cases(m, budget, case_count, 0, exec_st, tsv),
         _ -> EXIT_REJECT
-    }
-    machine init_entry_ram(mem: @mutable |pmem|::PsiMemArena, pos: u64, val: u64) -> bool terminates? {
-        let slot: u64 = |pmem|::psi_mem_issue_root(mem, 256, |pmem|::EXT_PERM_RWF);
-        transition slot > 0 && pos < 256 {
-            true -> |pmem|::psi_mem_store_u8(mem, slot, pos, (val & 255) as u8) == |pmem|::CHK_MEM_OK,
-            _ -> false
-        }
     }
     machine run_cases(
         m: @|psi|::PsiModule, budget: u64, total: u64, ci: u64,

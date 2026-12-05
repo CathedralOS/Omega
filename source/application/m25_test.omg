@@ -466,7 +466,7 @@ machine test_g6_cfg_exact_held_wait(prog: @mutable |arena|::ProgramArena, ir: @m
     let released_acquire: bool = |chk|::check_machine(prog, ir, cs);
 
     // A caller-supplied condition keeps both arms possible.
-    let mutable param: |fir|::Place = mk_local(|fir|::TY_BOOL, 0);
+    mutable param: |fir|::Place = mk_local(|fir|::TY_BOOL, 0);
     param.kind = |fir|::PLACE_PARAM;
     let pid: u64 = |fir|::push_place(ir, param, 0);
     ir.vals[1].kind = |fir|::VAL_READ_PLACE;
@@ -527,10 +527,10 @@ machine test_g7_callback_and_irq_preempt(prog: @mutable |arena|::ProgramArena, i
 // --- G8: Full Interpreted `build.omg` Execution with Helpers, Conditionals & All 9 HOST_BUILD_* Callbacks ---
 
 machine test_g8_interpreted_build_eval_pos(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
-    let mutable pmod: |psi|::PsiModule;
-    let mutable pbuf: |psi|::PsiBuffer;
-    let mutable st: |psi|::PsiExecState;
-    let mutable host: |psi|::BuildPlanHost;
+    mutable pmod: |psi|::PsiModule;
+    mutable pbuf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
+    mutable host: |psi|::BuildPlanHost;
 
     let src: @[u8] = "machine build_product(b: u64, kind: u64, pid: u64) -> u64 { pid }\nmachine build_dependency(b: u64, dep: u64) -> u64 { dep }\nmachine build_dep_add(b: u64, dep: u64, reach: u64) -> u64 { reach }\nmachine build_bind(b: u64, tgt: u64, entry: u64) -> u64 { entry }\nmachine build_bind_native(b: u64, tgt: u64, sym: u64) -> u64 { sym }\nmachine build_select_provider(b: u64, pid: u64) -> u64 { pid }\nmachine build_service(b: u64, bit: u64) -> u64 { bit }\nmachine build_test_group(b: u64, gid: u64) -> u64 { gid }\nmachine build_opt_enable(b: u64, mask: u64) -> u64 { mask }\nmachine bind_target_if(b: u64, enable_win: u64) -> u64 { transition enable_win == 1 { true -> build_bind(b, 4, 42), _ -> build_bind(b, 1, 42) } }\nmachine build(b: u64) -> u64 { let r1: u64 = build_product(b, 1, 77); let r2: u64 = build_dependency(b, 10); let r3: u64 = build_dep_add(b, 10, 4); let r4: u64 = bind_target_if(b, 1); let r5: u64 = build_bind(b, 1, 42); let r6: u64 = build_bind_native(b, 4, 9); let r7: u64 = build_select_provider(b, 3); let r8: u64 = build_service(b, 1); let r9: u64 = build_test_group(b, 1); let r10: u64 = build_opt_enable(b, 63); r1 }\n";
     let res: |psi|::PsiExecResult = |cli|::cli_eval_build_source(
@@ -559,10 +559,10 @@ machine test_g8_interpreted_build_eval_pos(ts: @mutable |lex|::TokenStream, prog
 // --- G9: Interpreted `build.omg` Negative Twins (Forged Ticket, Budget Exhaustion, Unsupported Opt) ---
 
 machine test_g9_interpreted_build_eval_neg(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
-    let mutable pmod: |psi|::PsiModule;
-    let mutable pbuf: |psi|::PsiBuffer;
-    let mutable st: |psi|::PsiExecState;
-    let mutable host: |psi|::BuildPlanHost;
+    mutable pmod: |psi|::PsiModule;
+    mutable pbuf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
+    mutable host: |psi|::BuildPlanHost;
 
     // 1. Forged activation ticket (passes 12345 instead of b) -> CHK_BUILD_EVAL_TICKET (190)
     let src_forge: @[u8] = "machine build_bind(b: u64, tgt: u64, entry: u64) -> u64 { entry }\nmachine build(b: u64) -> u64 { build_bind(12345, 4, 1) }\n";
@@ -597,8 +597,8 @@ machine test_g9_interpreted_build_eval_neg(ts: @mutable |lex|::TokenStream, prog
 // --- G10: Published PE64 Object Verification & Tamper Negative Twins ---
 
 machine test_g10_pe64_verify() -> bool terminates? {
-    let mutable out: |emit|::OutputBuffer;
-    let mutable img: |pe64|::Pe64Image;
+    mutable out: |emit|::OutputBuffer;
+    mutable img: |pe64|::Pe64Image;
     |emit|::reset_output(@mutable out);
     // Minimal valid x86-64 machine: `mov eax, 42; ret`
     out.bytes[0] = 184; out.bytes[1] = 42; out.bytes[2] = 0; out.bytes[3] = 0; out.bytes[4] = 0;
@@ -643,8 +643,8 @@ machine test_g10_pe64_verify() -> bool terminates? {
 // --- G11: Published ELF64 Object Verification & Tamper Negative Twins ---
 
 machine test_g11_elf64_verify() -> bool terminates? {
-    let mutable out: |emit|::OutputBuffer;
-    let mutable img: |elf64|::Elf64Image;
+    mutable out: |emit|::OutputBuffer;
+    mutable img: |elf64|::Elf64Image;
     |emit|::reset_output(@mutable out);
     out.bytes[0] = 184; out.bytes[1] = 42; out.bytes[2] = 0; out.bytes[3] = 0; out.bytes[4] = 0;
     out.bytes[5] = 195;
@@ -688,8 +688,8 @@ machine test_g11_elf64_verify() -> bool terminates? {
 // --- G12: Published Mach-O ARM64 Verification, Tamper Twins & M25 Diagnostic Messages ---
 
 machine test_g12_macho64_and_diags() -> bool terminates? {
-    let mutable out: |emit|::OutputBuffer;
-    let mutable img: |macho|::MachO64Arm64Image;
+    mutable out: |emit|::OutputBuffer;
+    mutable img: |macho|::MachO64Arm64Image;
     |emit|::reset_output(@mutable out);
     // Minimal AArch64 `mov w0, #42; ret` (8 bytes LE)
     out.bytes[0] = 64; out.bytes[1] = 5; out.bytes[2] = 128; out.bytes[3] = 82;

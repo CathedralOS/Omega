@@ -163,7 +163,7 @@ trait PositiveBias requires bias > 0u32 {
 machine add_one(x: u32) -> u32 satisfies PositiveBias::apply reaches none { x +% 1u32 }
 
 machine main() crashes? Trap {
-    let mutable op: PositiveBias = PositiveBias {
+    mutable op: PositiveBias = PositiveBias {
         apply: add_one,
         bias: 3u32,
         tag: 9u32,
@@ -204,7 +204,7 @@ trait PositiveBias requires bias > 0u32 {
 }
 machine add_one(x: u32) -> u32 satisfies PositiveBias::apply reaches none { x +% 1u32 }
 machine main() {
-    let mutable op: PositiveBias = PositiveBias { apply: add_one, bias: 1u32 };
+    mutable op: PositiveBias = PositiveBias { apply: add_one, bias: 1u32 };
     op.bias = 0u32;
 }
 "#;

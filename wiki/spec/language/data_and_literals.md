@@ -165,7 +165,7 @@ When a literal is immediately consumed as an established value—in an immutable
 field and the complete aggregate must satisfy their default-domain,
 qualification, establishment, and custody rules immediately.
 
-When initializing a `let mutable` local or writing a mutable place, `..`
+When initializing a `mutable` local or writing a mutable place, `..`
 zero-initializes every omitted field that has a zero representation—opening an
 ordinary [invariant window](dependent_values.md#invariant-windows) if zero
 violates a field or aggregate `requires` predicate—and leaves omitted fields
@@ -188,7 +188,7 @@ let missing: Options = Options { timeout_ms: 1000 }; // Rejected: retries missin
 
 Adding a runtime field forces exhaustive literals to update. An immediately
 consumed or immutable literal using `..` accepts the new zero field only if the
-whole value remains valid; a `let mutable` local using `..` opens an invariant
+whole value remains valid; a `mutable` local using `..` opens an invariant
 window or initialization hole until later writes establish it. Required nonzero
 or computed values must still be written before observation.
 

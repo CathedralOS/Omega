@@ -17,7 +17,7 @@ data Simulation {
 
 public machine main() terminates? reaches |streams|::StandardOutput {
     let frames: [i32; 6] = [4, 16, 27, 120, 3, 10];
-    let mutable simulation: Simulation;
+    mutable simulation: Simulation;
     |console|::Console::write_line("frame_ms used_ms ticks left_ms position");
     replay(@frames, @mutable simulation);
 }

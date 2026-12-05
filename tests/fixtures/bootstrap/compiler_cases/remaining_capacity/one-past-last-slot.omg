@@ -3,7 +3,7 @@ data Table {items:[u8;43];}
             table.items[start+i]
         }
         machine main()->u8 {
-            let mutable table:Table;
+            mutable table:Table;
             table.items[42]=42;
             read(@table,42,1)
         }

@@ -30,7 +30,7 @@ fn ordered_two_lock_acquire_release_and_reentry_agree_in_psi_and_native() {
         }
 
         machine main() terminates? crashes? Trap {
-            let mutable pair: Pair;
+            mutable pair: Pair;
             enter_ordered(@pair);
             enter_ordered(@pair);
             let first: u32 = pair.first.held.load(Receive);
@@ -84,7 +84,7 @@ fn atomic_wait_registration_wakeup_and_reacquisition_agree_in_psi_and_native() {
         }
 
         machine main() terminates? crashes? Trap {
-            let mutable cell: WaitCell;
+            mutable cell: WaitCell;
             // Contended initial observation: cell is held (1), so try_claim observes 1.
             cell.state.store(1, Publish);
             let observed: u32 = try_claim(@cell);
@@ -148,7 +148,7 @@ fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_wit
         }
 
         machine main() terminates? {
-            let mutable cell: WaitCell;
+            mutable cell: WaitCell;
             cell.state.store(1, Publish);
             cell.state.store(0, Publish);
             acquire(@cell);
@@ -192,7 +192,7 @@ fn helper_mapped_compare_exchange_outcome_catches_missing_release_and_passes_wit
         }
 
         machine main() terminates? {
-            let mutable cell: WaitCell;
+            mutable cell: WaitCell;
             acquire(@cell);
             cell.state.store(0, Publish);
             acquire(@cell);

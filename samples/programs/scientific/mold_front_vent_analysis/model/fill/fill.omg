@@ -177,7 +177,7 @@ requires window.length >= 1 {
 }
 
 public machine arrival_row_holds() -> bool {
-    let mutable row: [i32 in |numeric_policy|::Wrapping; 4] = [1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping, 4 as + |numeric_policy|::Wrapping];
+    mutable row: [i32 in |numeric_policy|::Wrapping; 4] = [1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping, 4 as + |numeric_policy|::Wrapping];
     let gate: HeldTicks = gate_window(@mutable row);
     let gate_length: u64 = gate.values.length;
     write_first(gate.values, 1 as + |numeric_policy|::Wrapping);

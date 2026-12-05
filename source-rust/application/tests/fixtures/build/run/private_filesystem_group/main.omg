@@ -79,7 +79,7 @@ reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::
     let written: i64 = FileCalls::write(file, @value, 1u64);
     let closed: i32 = FileCalls::close(file);
     let read_file: i32 = FileCalls::open(-100, @path, 0, 0);
-    let mutable byte: u8 = 0;
+    mutable byte: u8 = 0;
     let read: i64 = FileCalls::read(read_file, @mutable byte, 1u64);
     let closed_read: i32 = FileCalls::close(read_file);
     transition host_directory == -2 && file >= 0 && written == 1 && closed == 0 && read_file >= 0 && read == 1 && closed_read == 0 && byte == value {

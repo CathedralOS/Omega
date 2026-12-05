@@ -12,7 +12,7 @@ registration journey from
 ```omega
 let math: DependencyRegistration = Build::dependency(builder, Source::Path { location: "math" });
 
-let mutable host: DependencyDescription = |dependency|::from_source(Source::Path { location: "host" });
+mutable host: DependencyDescription = |dependency|::from_source(Source::Path { location: "host" });
 |dependency|::with_alias(@mutable host, "host");
 let host_registration: DependencyRegistration = Build::dependency(builder, host);
 ```
@@ -77,7 +77,7 @@ impl fmt::Display for DependencyRowError {
                 "dependency registration must call Build::dependency with the root build machine's first parameter"
             }
             Self::WrongArguments => {
-                "a directly editable product registration takes a literal Source, as in `_ = Build::dependency(builder, source);`, or a fresh dependency description or, with an alias, a `let mutable name: DependencyDescription = |dependency|::from_source(source);` local, one `|dependency|::with_alias(@mutable name, \"alias\");` and `_ = Build::dependency(builder, name);`, with no generic, evidence or operational modifiers"
+                "a directly editable product registration takes a literal Source, as in `_ = Build::dependency(builder, source);`, or a fresh dependency description or, with an alias, a `mutable name: DependencyDescription = |dependency|::from_source(source);` local, one `|dependency|::with_alias(@mutable name, \"alias\");` and `_ = Build::dependency(builder, name);`, with no generic, evidence or operational modifiers"
             }
         })
     }
@@ -291,11 +291,11 @@ mod tests {
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "probe" };
     _ = Build::dependency(builder, Source::Path { location: "math" });
-    let mutable other: DependencyDescription = |dependency|::from_source(Source::Path { location: "other" });
+    mutable other: DependencyDescription = |dependency|::from_source(Source::Path { location: "other" });
     |dependency|::with_alias(@mutable other, "other");
     let other_registration: DependencyRegistration = Build::dependency(builder, other);
     let git: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Git { repository: "r", revision: "v" }));
-    let mutable host: DependencyDescription = |dependency|::from_source(Source::Path { location: "host" });
+    mutable host: DependencyDescription = |dependency|::from_source(Source::Path { location: "host" });
     |dependency|::with_alias(@mutable host, "host");
     _ = Build::dependency(builder, host);
 }
@@ -344,9 +344,9 @@ machine build(builder: @mutable BuildPlan) {
             "_ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"x\" }), 1)",
             "_ = Build::dependency(builder, Source::Path { location: \"x\" }, |dependency|::with_programs(builder, @paths[..]))",
             // An alias configuration must follow its description directly.
-            "let mutable x: DependencyDescription = |dependency|::from_source(Source::Path { location: \"x\" });\n    _ = Build::dependency(builder, x)",
+            "mutable x: DependencyDescription = |dependency|::from_source(Source::Path { location: \"x\" });\n    _ = Build::dependency(builder, x)",
             "let x: DependencyDescription = |dependency|::from_source(Source::Path { location: \"x\" });\n    |dependency|::with_alias(@mutable x, \"x\");\n    _ = Build::dependency(builder, x)",
-            "let mutable x: DependencyDescription = |dependency|::from_source(Source::Path { location: \"x\" });\n    |dependency|::with_alias(@mutable x, \"x\");\n    _ = Build::dependency(builder, y)",
+            "mutable x: DependencyDescription = |dependency|::from_source(Source::Path { location: \"x\" });\n    |dependency|::with_alias(@mutable x, \"x\");\n    _ = Build::dependency(builder, y)",
         ];
         for statement in wrong_arguments {
             let source = format!(

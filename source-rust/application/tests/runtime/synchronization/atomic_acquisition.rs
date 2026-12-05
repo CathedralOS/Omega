@@ -80,7 +80,7 @@ fn a_decisive_exchange_must_receive_the_observing_outcome() {
         data Flag { held: AtomicU32; }
         data Impostor [copy] { case Mismatched(observed: u32); case Exchanged; }
         machine main() {
-            let mutable flag: Flag;
+            mutable flag: Flag;
             let outcome: RESULT = flag.held.compare_exchange(0, 1, ReceivePublish, Receive);
         }
     "#;
@@ -107,9 +107,9 @@ fn a_mismatch_returns_the_observed_word_and_leaves_the_cell_unchanged() {
         data Flag { held: AtomicU32; }
 
         machine main() crashes? Trap {
-            let mutable flag: Flag;
+            mutable flag: Flag;
             flag.held.store(17, Publish);
-            let mutable attempt: |layout|::AtomicCompareExchangeOutcome<u32> =
+            mutable attempt: |layout|::AtomicCompareExchangeOutcome<u32> =
                 |layout|::AtomicCompareExchangeOutcome::Exchanged;
             attempt = flag.held.compare_exchange(0, 9, ReceivePublish, Receive);
             transition attempt {
@@ -136,7 +136,7 @@ fn an_exchange_in_the_entry_supplies_the_actual_bits_and_case_to_a_later_wait() 
     let (library, _) = DECISIVE.split_once("machine main()").unwrap();
     let entry = r#"
         machine main() terminates? {
-            let mutable flag: Flag;
+            mutable flag: Flag;
             flag.held.store(1, Publish);
             let first: |layout|::AtomicCompareExchangeOutcome<u32> =
                 flag.held.compare_exchange(0, 0, ReceivePublish, Receive);
@@ -271,7 +271,7 @@ fn only_a_mismatch_forever_blocks_a_single_attempt_lock() {
                 machine done() {{}}
             }}
             machine main() terminates? {{
-                let mutable flag: Flag;
+                mutable flag: Flag;
                 acquire(@flag, 0, 1);
                 flag.held.store(0, Publish);
                 acquire(@flag, 0, 1);
@@ -383,7 +383,7 @@ fn an_exchange_through_a_reordered_borrow_updates_only_the_selected_flag() {
             machine done() {}
         }
         machine main() terminates? crashes? Trap {
-            let mutable pair: Pair;
+            mutable pair: Pair;
             pair.left.held.store(73, Publish);
             pair.right.held.store(0, Publish);
             acquire(@pair);

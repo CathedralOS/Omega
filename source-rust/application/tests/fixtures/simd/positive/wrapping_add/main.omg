@@ -8,7 +8,7 @@ public machine main() crashes? Trap {
     let b: |simd|::Lanes<i16, 8> = |i16x8|::load(@right);
     let sum: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@a, @b);
     let second: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@sum, @a);
-    let mutable out: [i16; 8];
+    mutable out: [i16; 8];
     |i16x8|::store(@mutable out, @second);
     transition out[0] == -1i16 && out[1] == -1i16 && out[2] == 12i16 && out[3] == -6i16 &&
                out[4] == -3i16 && out[5] == 8i16 && out[6] == 6i16 && out[7] == -10i16 {

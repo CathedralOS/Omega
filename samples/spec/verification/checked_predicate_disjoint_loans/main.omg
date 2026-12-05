@@ -12,7 +12,7 @@ requires values.length == 2, first_index < values.length, second_index < values.
     $second = Cell { value: 53 };
 }
 machine main() crashes? Trap {
-    let mutable values: [Cell; 2] = [Cell { value: 1 }, Cell { value: 2 }];
+    mutable values: [Cell; 2] = [Cell { value: 1 }, Cell { value: 2 }];
     let selected: u64 = 0;
     replace(@mutable values[..], selected, 1);
     transition values[0].value == 17 && values[1].value == 53 { true -> done(), _ -> bad() }

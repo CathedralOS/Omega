@@ -809,14 +809,14 @@ requires runs >= 1 && runs <= MAX_RUNS
 blocks?
 reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentWrite
 terminates? {
-    let mutable iters_buf: [u8; 24];
+    mutable iters_buf: [u8; 24];
     let iters_len: u64 = |text|::format_u64_into(iters, @mutable iters_buf);
-    let mutable k_ns: [u64; 16];
-    let mutable w_ns: [u64; 16];
-    let mutable c_ns: [u64; 16];
-    let mutable rsss: [u64; 16];
-    let mutable parsed: ParsedKernelOut;
-    let mutable started: bool = true;
+    mutable k_ns: [u64; 16];
+    mutable w_ns: [u64; 16];
+    mutable c_ns: [u64; 16];
+    mutable rsss: [u64; 16];
+    mutable parsed: ParsedKernelOut;
+    mutable started: bool = true;
 
     let ok: bool = blocks? loop_runs(
         0,
@@ -916,7 +916,7 @@ terminates? {
     reaches |prog_auth|::ProgramLaunch
     terminates? {
         let olen: u64 = match cap.stdout_len <= CAPTURE_OUT_CAP { true -> cap.stdout_len, false -> CAPTURE_OUT_CAP };
-        let mutable sample: ParsedKernelOut;
+        mutable sample: ParsedKernelOut;
         let ok: bool = run_result_exited_zero(cap.outcome) && parse_rust_lexer_stdout(@stdout_buf[0..olen], @mutable sample);
         let consistent: bool = k == 0 || same_timed_observation(parsed, @sample);
         transition ok && consistent {
@@ -949,7 +949,7 @@ terminates? {
     blocks?
     reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentWrite
     terminates? {
-        let mutable rmeas: RuntimeMeasurement;
+        mutable rmeas: RuntimeMeasurement;
         let bytes: bool = omega_meas.work_kind_len == 5 && |text|::bytes_eq(@omega_meas.work_kind[0..5], "bytes");
         rmeas.ok = ok && bytes && parsed.work_units == omega_meas.work_units;
         rmeas.verify_status = 0;
@@ -1032,7 +1032,7 @@ terminates? {
         true -> cfg.iters_override,
         false -> kernel_default_iters(idx)
     };
-    let mutable iters_buf: [u8; 24];
+    mutable iters_buf: [u8; 24];
     let iters_len: u64 = |text|::format_u64_into(iters, @mutable iters_buf);
 
     let vstat: u64 = match cfg.skip_verify {
@@ -1041,11 +1041,11 @@ terminates? {
     };
     let verify_ok: bool = vstat == 0 || vstat == 1;
 
-    let mutable k_ns: [u64; 16];
-    let mutable w_ns: [u64; 16];
-    let mutable c_ns: [u64; 16];
-    let mutable rsss: [u64; 16];
-    let mutable first_parsed: ParsedKernelOut;
+    mutable k_ns: [u64; 16];
+    mutable w_ns: [u64; 16];
+    mutable c_ns: [u64; 16];
+    mutable rsss: [u64; 16];
+    mutable first_parsed: ParsedKernelOut;
     first_parsed.ok = false;
     first_parsed.iters = iters;
 
@@ -1067,7 +1067,7 @@ terminates? {
     };
 
     let bin_bytes: u64 = blocks? query_kernel_bin_bytes(idx);
-    let mutable meas: RuntimeMeasurement;
+    mutable meas: RuntimeMeasurement;
     meas.ok = verify_ok && timed_ok;
     meas.verify_status = vstat;
     meas.runs = cfg.runs;
@@ -1161,7 +1161,7 @@ terminates? {
     terminates? {
         let cap: |plaunch|::CapturedRunResult = blocks? launch_kernel_timed(idx, iters_s, stdout_buf, stderr_buf);
         let olen: u64 = match cap.stdout_len <= CAPTURE_OUT_CAP { true -> cap.stdout_len, false -> CAPTURE_OUT_CAP };
-        let mutable cur: ParsedKernelOut;
+        mutable cur: ParsedKernelOut;
         let ok: bool = run_result_exited_zero(cap.outcome) && parse_kernel_stdout(@stdout_buf[0..olen], @mutable cur);
         let chk_match: bool = match k == 0 {
             true -> cur.iters == first_parsed.iters,
@@ -1194,7 +1194,7 @@ requires cfg.runs >= 1 && cfg.runs <= MAX_RUNS
 blocks?
 reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
 terminates? {
-    let mutable ks: KernelScratch;
+    mutable ks: KernelScratch;
     ks.ran_count = 0;
     ks.fail_count = 0;
     let out_ok: bool = blocks? open_runtime_out(cfg, @mutable ks);
@@ -1317,7 +1317,7 @@ machine delta_pct(base_v: u64, cand_v: u64) -> SignedPct terminates? {
 machine push_pct_delta(buf: @mutable |text|::TextBuf, d: SignedPct, width: u64) terminates? {
     transition d.valid {
         true -> {
-            let mutable tmp: [u8; 32];
+            mutable tmp: [u8; 32];
             let n: u64 = |text|::format_signed_pct_into(d.positive, d.abs_tenths, @mutable tmp);
             |text|::buf_push_padded_right(buf, @tmp[0..n], width);
         },
@@ -1566,7 +1566,7 @@ terminates? {
         let end: u64 = strip_cr_end(rows, pos, nl);
         let next: u64 = match nl < rows.length { true -> nl + 1, false -> rows.length };
         let line: @[u8] = @rows[pos..end];
-        let mutable row: RuntimeRow;
+        mutable row: RuntimeRow;
         let parsed: bool = parse_runtime_tsv_line(line, @mutable row);
         let valid: bool = match parsed {
             true -> check_row(@row, @rows[0..pos], peer, pass, buf),
@@ -1601,7 +1601,7 @@ terminates? {
     machine check_name(row: @RuntimeRow, name: @[u8], earlier: @[u8], peer: @[u8], candidate: bool) -> bool
     reaches |proc_auth|::StandardOutput
     terminates? {
-        let mutable other: RuntimeRow;
+        mutable other: RuntimeRow;
         transition {
             find_runtime_row(earlier, name, @mutable other) -> {
                 match candidate {
@@ -1633,7 +1633,7 @@ terminates? {
     machine compare_one(brow: @RuntimeRow, name: @[u8], cand: @[u8], buf: @mutable |text|::TextBuf) -> bool
     reaches |proc_auth|::StandardOutput
     terminates? {
-        let mutable crow: RuntimeRow;
+        mutable crow: RuntimeRow;
         let found: bool = find_runtime_row(cand, name, @mutable crow);
         |text|::buf_clear(buf);
         |text|::buf_push_bytes(buf, "               ");

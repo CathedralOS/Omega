@@ -322,7 +322,7 @@ machine g5_uefi_pe64(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
-    let mutable efi_img: |pe64|::Pe64Image;
+    mutable efi_img: |pe64|::Pe64Image;
 
     // Positive: valid UEFI image check + real PE32+ EFI Application emission
     _ = reset_unit_ir(prog, ir);
@@ -558,9 +558,9 @@ machine g12_state_plan_and_psi_halt(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable pb: |psi|::PsiBuffer;
-    let mutable pst: |psi|::PsiExecState;
+    mutable pm: |psi|::PsiModule;
+    mutable pb: |psi|::PsiBuffer;
+    mutable pst: |psi|::PsiExecState;
 
     // Positive A: StatePlan ceilings satisfied (`actual_fp=64 <= permitted=128`, `clob=0x3 & unsaved=0xC == 0`, `exit_ok=1`)
     _ = reset_unit_ir(prog, ir);

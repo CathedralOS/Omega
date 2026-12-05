@@ -27,8 +27,8 @@ machine windows_positioned_pin(handle: u64) -> WindowsPinnedAccessResult blocks?
         WindowsPinnedAccessResult::Error { code: |win_io|::WindowsFilesystemIo::c_get_last_error() }
     }
     machine query(duplicate: u64) -> WindowsPinnedAccessResult blocks? {
-        let mutable information: |position_io|::WindowsNativeObjectBasicInfo;
-        let mutable returned: u32 = 0;
+        mutable information: |position_io|::WindowsNativeObjectBasicInfo;
+        mutable returned: u32 = 0;
         let raw: i64 = |numeric|::narrow_u64_to_i64_wrapping(duplicate);
         let status: i32 = blocks? |position_io|::WindowsFilesystemPositionIo::object_access(raw, 0, @mutable information, 56, @mutable returned);
         transition status == 0 {

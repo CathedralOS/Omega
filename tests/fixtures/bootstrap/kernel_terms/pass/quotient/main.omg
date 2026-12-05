@@ -3,9 +3,9 @@ use {kernel}/quotient.omg;
 use {kernel}/term.omg;
 
 machine main() -> u8 terminates? {
-    let mutable levels: |levels|::LevelArena;
-    let mutable terms: |term|::TermArena;
-    let mutable declarations: [|term|::Declaration; 64];
+    mutable levels: |levels|::LevelArena;
+    mutable terms: |term|::TermArena;
+    mutable declarations: [|term|::Declaration; 64];
     |levels|::level_arena_reset(@mutable levels);
     |term|::term_arena_reset(@mutable terms);
     let count: u32 = |quotient|::quotient_scheme(@mutable levels, @mutable terms, @mutable declarations);

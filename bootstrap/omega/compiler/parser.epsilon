@@ -506,7 +506,6 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.machine_clause_start = 0;
     self.machine_is_bodyless = 0;
     self.machine_parameter_is_const = 0;
-    self.machine_parameter_is_leading_mutable = 0;
     self.machine_parameter_is_mutable = 0;
     self.machine_parameter_has_binding_reference = 0;
     self.machine_parameter_binding_access = OmegaReferenceAccess::Shared;
@@ -744,7 +743,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             31 -> machine_parameter_token()
             32 -> machine_parameter_colon_token()
             33 -> machine_parameter_after_const_token()
-            34 -> machine_parameter_core_token()
             35 -> machine_binding_access_or_name_token()
             36 -> machine_binding_name_token()
             37 -> type_reference_access_or_type_token()
@@ -785,7 +783,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             73 -> reach_tail_token()
             74 -> indexed_index_token()
             76 -> local_data_name_token()
-            77 -> local_data_name_after_mutable_token()
             78 -> local_data_colon_token()
             79 -> local_data_initial_value_token()
             80 -> additive_call_argument_token()
@@ -1072,11 +1069,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
                 source.len,
                 source.len
             )
-            34 -> syntax_failure(
-                OmegaParseDiagnosticCode::ExpectedMachineParameter,
-                source.len,
-                source.len
-            )
             35 -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedMachineParameter,
                 source.len,
@@ -1257,11 +1249,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             )
             76 -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedLocalDataName,
-                source.len,
-                source.len
-            )
-            77 -> syntax_failure(
-                OmegaParseDiagnosticCode::ExpectedLocalDataColon,
                 source.len,
                 source.len
             )
@@ -2328,7 +2315,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine begin_machine_parameter_form() {
         self.machine_parameter_is_const = 0;
-        self.machine_parameter_is_leading_mutable = 0;
         self.machine_parameter_is_mutable = 0;
         self.machine_parameter_has_binding_reference = 0;
         self.machine_parameter_binding_access = OmegaReferenceAccess::Shared;
@@ -2356,18 +2342,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             "const"
         ) {
             1 -> retain_machine_parameter_const()
-            _ -> machine_parameter_leading_mutable_identifier()
-        }
-    }
-
-    machine machine_parameter_leading_mutable_identifier() {
-        transition self.scan.span_equals(
-            source,
-            self.scan.token_start,
-            self.scan.token_end,
-            "mutable"
-        ) {
-            1 -> retain_machine_parameter_leading_mutable()
             _ -> begin_machine_parameter()
         }
     }
@@ -2379,38 +2353,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine machine_parameter_after_const_token() {
-        transition self.scan.token_kind {
-            OmegaTokenKind::Identifier -> machine_parameter_after_const_identifier()
-            OmegaTokenKind::Keyword -> machine_parameter_core_keyword()
-            OmegaTokenKind::Punctuation -> machine_parameter_core_punctuation()
-            _ -> syntax_failure(
-                OmegaParseDiagnosticCode::ExpectedMachineParameter,
-                self.scan.token_start,
-                self.scan.token_end
-            )
-        }
-    }
-
-    machine machine_parameter_after_const_identifier() {
-        transition self.scan.span_equals(
-            source,
-            self.scan.token_start,
-            self.scan.token_end,
-            "mutable"
-        ) {
-            1 -> retain_machine_parameter_leading_mutable()
-            _ -> begin_machine_parameter()
-        }
-    }
-
-    machine retain_machine_parameter_leading_mutable() {
-        self.machine_parameter_is_leading_mutable = 1;
-        self.machine_parameter_is_mutable = 1;
-        self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(34) }
-    }
-
-    machine machine_parameter_core_token() {
         transition self.scan.token_kind {
             OmegaTokenKind::Identifier -> begin_machine_parameter()
             OmegaTokenKind::Keyword -> machine_parameter_core_keyword()
@@ -2559,7 +2501,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine possible_native_callback() {
         transition (self.in_trait == 1) && (self.pending_trait_is_boundary == 1) &&
-            (self.machine_parameter_is_const == 0) && (self.machine_parameter_is_leading_mutable == 0) &&
+            (self.machine_parameter_is_const == 0) &&
             (self.machine_parameter_has_binding_reference == 0) &&
             (self.scan.span_equals(source, self.type_subject_name_start, self.type_subject_name_end, "native") == 1) &&
             (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "callback") == 1) {
@@ -4019,6 +3961,29 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine ordinary_statement_identifier() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "crash") {
             1 -> begin_crash_statement()
+            _ -> possible_writable_binding()
+        }
+    }
+
+    machine possible_writable_binding() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "mutable") {
+            1 -> inspect_writable_binding_name()
+            _ -> begin_named_statement_path()
+        }
+    }
+
+    machine inspect_writable_binding_name() {
+        let look: OmegaLexScan = self.scan;
+        transition look.scan_significant(source, self.scan.next_cursor) {
+            OmegaParserScanResult::Token -> writable_binding_name_kind(look)
+            _ -> begin_named_statement_path()
+        }
+    }
+
+    machine writable_binding_name_kind(look: OmegaLexScan) {
+        transition look.token_kind {
+            OmegaTokenKind::Identifier -> begin_local_data_statement(1)
+            OmegaTokenKind::Keyword -> begin_local_data_statement(1)
             _ -> begin_named_statement_path()
         }
     }
@@ -4096,7 +4061,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             OmegaKeywordKind::SelfValue -> begin_self_statement_path()
             OmegaKeywordKind::True -> begin_boolean_expression_statement(1)
             OmegaKeywordKind::False -> begin_boolean_expression_statement(0)
-            OmegaKeywordKind::Let -> begin_local_data_statement()
+            OmegaKeywordKind::Let -> begin_local_data_statement(0)
             OmegaKeywordKind::If -> incomplete_root()
             OmegaKeywordKind::Transition -> begin_transition()
             OmegaKeywordKind::Match -> begin_statement_match()
@@ -4134,13 +4099,13 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> assignment_value_punctuation() }
     }
 
-    machine begin_local_data_statement() {
-        transition self.local_pattern_phase { OmegaLocalPatternPhase::Outside -> start_local_data_statement() _ -> incomplete_root() }
+    machine begin_local_data_statement(writable: i32) {
+        transition self.local_pattern_phase { OmegaLocalPatternPhase::Outside -> start_local_data_statement(writable) _ -> incomplete_root() }
     }
-    machine start_local_data_statement() {
+    machine start_local_data_statement(writable: i32) {
         self.state_has_body_syntax = 1;
         self.local_data_start = self.scan.token_start;
-        self.local_data_is_mutable = 0;
+        self.local_data_is_mutable = writable;
         self.local_data_has_initial_value = 0;
         self.local_data_initial_value = 0;
         self.cursor = self.scan.next_cursor;
@@ -4150,7 +4115,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine local_data_name_token() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> local_pattern_open()
-            OmegaTokenKind::Identifier -> local_data_name_identifier()
+            OmegaTokenKind::Identifier -> retain_local_data_name()
             OmegaTokenKind::Keyword -> local_data_name_keyword()
             _ -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedLocalDataName,
@@ -4167,20 +4132,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedLocalDataName, self.scan.token_start, self.scan.token_end)
         }
     }
-    machine local_data_name_identifier() {
-        self.local_data_name_start = self.scan.token_start;
-        self.local_data_name_end = self.scan.token_end;
-        transition self.scan.span_equals(
-            source,
-            self.scan.token_start,
-            self.scan.token_end,
-            "mutable"
-        ) {
-            1 -> retain_possible_local_data_mutable()
-            _ -> retain_local_data_name()
-        }
-    }
-
     machine local_data_name_keyword() {
         transition self.scan.keyword {
             OmegaKeywordKind::SelfType -> syntax_failure(
@@ -4195,32 +4146,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             )
             _ -> retain_local_data_name()
         }
-    }
-
-    machine retain_possible_local_data_mutable() {
-        self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(77) }
-    }
-
-    machine local_data_name_after_mutable_token() {
-        transition self.scan.token_kind {
-            OmegaTokenKind::Identifier -> retain_mutable_local_data_name()
-            OmegaTokenKind::Keyword -> local_data_name_after_mutable_keyword()
-            _ -> local_data_colon_token()
-        }
-    }
-
-    machine local_data_name_after_mutable_keyword() {
-        transition self.scan.keyword {
-            OmegaKeywordKind::SelfType -> local_data_colon_token()
-            OmegaKeywordKind::SelfValue -> local_data_colon_token()
-            _ -> retain_mutable_local_data_name()
-        }
-    }
-
-    machine retain_mutable_local_data_name() {
-        self.local_data_is_mutable = 1;
-        transition true { true -> retain_local_data_name() }
     }
 
     machine retain_local_data_name() {

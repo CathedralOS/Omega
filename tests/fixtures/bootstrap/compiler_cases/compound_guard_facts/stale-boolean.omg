@@ -5,4 +5,4 @@ machine take(cursor:@mutable Cursor) -> u8 {
     let ready:bool = cursor.pos > 0;
     transition ready && reset(cursor) { true -> use(cursor.pos - 1), _ -> 0 }
 }
-machine main() -> u8 { let mutable cursor:Cursor = Cursor { pos: 1 }; take(@mutable cursor) }
+machine main() -> u8 { mutable cursor:Cursor = Cursor { pos: 1 }; take(@mutable cursor) }

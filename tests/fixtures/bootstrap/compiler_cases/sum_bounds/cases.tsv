@@ -7,6 +7,7 @@ guarded-call	exit	42
 permuted-arrival	exit	42
 forward-contract	exit	42
 smaller-arrival	exit	42
+preserved-input-upper	exit	42
 match-before-store	exit	42
 u64-sum	exit	42
 offset-insufficient-floor	refuse	2

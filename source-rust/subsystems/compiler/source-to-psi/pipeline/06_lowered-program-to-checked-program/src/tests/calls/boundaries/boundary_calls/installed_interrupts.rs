@@ -209,7 +209,7 @@ TableLayout satisfies |layout|::FixedLayout<InterruptTable> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none
     {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         let base: |layout|::LayoutPlan = |layout|::LayoutPlan {
             entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8
@@ -541,7 +541,7 @@ TableLayout satisfies |layout|::FixedLayout<InterruptTable> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none
     {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         let base: |layout|::LayoutPlan = |layout|::LayoutPlan {
             entries: entries, entry_count: 1, size_fixed: 24, size_is_dynamic: false, align: 8
@@ -1056,7 +1056,7 @@ TableLayout satisfies |layout|::FixedLayout<InterruptTable> {{
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none
     {{
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {{ key: schema.fields[0].key, representation: |layout|::FieldPlan::At {{ offset: 0 }} }};
         let base: |layout|::LayoutPlan = |layout|::LayoutPlan {{
             entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8

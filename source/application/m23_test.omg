@@ -162,7 +162,7 @@ machine test_g2_network_host_maps_and_hostnames() -> bool terminates? {
     let p_unk: bool = |pnet|::posix_errno_to_kind(-999) in |net|::NetworkErrorKind::Other;
     let h_empty: [u8; 0] = "";
     let h_space: [u8; 8] = "bad host";
-    let mutable h_nul: [u8; 5] = "a.com";
+    mutable h_nul: [u8; 5] = "a.com";
     h_nul[1] = 0;
     let h_neg: bool = !|net|::is_valid_hostname(@h_empty[..])
         && !|net|::is_valid_hostname(@h_space[..])
@@ -181,7 +181,7 @@ machine test_g3_program_launch_grants() -> bool terminates? {
         && (z_cap.outcome in |plaunch|::RunResult::NotRun)
         && !(exited0 in |plaunch|::RunResult::NotRun);
 
-    let mutable tbl: |plaunch|::LaunchTable;
+    mutable tbl: |plaunch|::LaunchTable;
     let lp1: [u8; 13] = "/tools/packer";
     let ex1: [u8; 15] = "/usr/bin/packer";
     let lp2: [u8; 13] = "/tools/shader";
@@ -211,7 +211,7 @@ machine test_g3_program_launch_grants() -> bool terminates? {
     let ztmo_rej: bool = !|plaunch|::register_grant(@mutable tbl, @lp3[..], @ex1[..], 0);
     let miss_p: [u8; 14] = "/tools/missing";
     let miss_ok: bool = |plaunch|::lookup_grant(@tbl, @miss_p[..]) == |plaunch|::LAUNCH_NOT_FOUND;
-    let mutable arg_nul: [u8; 4] = "ab!d";
+    mutable arg_nul: [u8; 4] = "ab!d";
     arg_nul[2] = 0;
     let arg_neg: bool = !|plaunch|::validate_launch_arg(@arg_nul[..]);
 
@@ -224,8 +224,8 @@ machine test_g3_program_launch_grants() -> bool terminates? {
 // --- G4: Program Launch subset delegation & directory remapping ---
 
 machine test_g4_program_launch_delegation_remap() -> bool terminates? {
-    let mutable parent: |plaunch|::LaunchTable;
-    let mutable child: |plaunch|::LaunchTable;
+    mutable parent: |plaunch|::LaunchTable;
+    mutable child: |plaunch|::LaunchTable;
 
     let lp1: [u8; 13] = "/tools/packer";
     let ex1: [u8; 15] = "/usr/bin/packer";
@@ -268,7 +268,7 @@ machine test_g4_program_launch_delegation_remap() -> bool terminates? {
 // --- G5: Live Git fetch pre-launch validation ---
 
 machine test_g5_git_prelaunch_validation() -> bool terminates? {
-    let mutable req: |fgit|::GitAcquireRequest;
+    mutable req: |fgit|::GitAcquireRequest;
     let url_https: [u8; 33] = "https://github.com/omega/core.git";
     let url_ssh: [u8; 35]   = "ssh://git@github.com/omega/core.git";
     let url_scp: [u8; 29]   = "git@github.com:omega/core.git";
@@ -345,7 +345,7 @@ machine test_g5_git_prelaunch_validation() -> bool terminates? {
 // --- G6: Hardened `-c` flag array builder ---
 
 machine test_g6_git_hardened_args() -> bool terminates? {
-    let mutable args: |fgit|::HardenedGitArgs;
+    mutable args: |fgit|::HardenedGitArgs;
     let built: bool = |fgit|::build_hardened_git_args(@mutable args);
 
     let dc: [u8; 2]  = "-c";
@@ -396,7 +396,7 @@ machine test_g7_git_ls_tree_parser_and_member_isolation() -> bool terminates? {
     let z_res: |fgit|::ResolvedGitSource;
 
     // Case 1: Clean whole-tree
-    let mutable buf1: [u8; 512];
+    mutable buf1: [u8; 512];
     let p_a: [u8; 9]  = "build.omg";
     let p_b: [u8; 12] = "src/main.omg";
     let l1a: u64 = append_ls_tree_rec(@mutable buf1, 0, @m_blob[..], @t_blob[..], @oid1[..], @p_a[..]);
@@ -409,7 +409,7 @@ machine test_g7_git_ls_tree_parser_and_member_isolation() -> bool terminates? {
     let pos_clean: bool = r_clean.ok && r_clean.entry_count == 2 && r_clean.selected_count == 2 && r_clean.max_depth_seen == 2 && r_clean.inert_gitlink_count == 0;
 
     // Case 2: Tree with sibling `.gitmodules` + `160000` gitlink outside `pkgs/a`
-    let mutable buf2: [u8; 512];
+    mutable buf2: [u8; 512];
     let pm1: [u8; 16] = "pkgs/a/build.omg";
     let pm2: [u8; 18] = "pkgs/a/src/lib.omg";
     let p_gm: [u8; 11] = ".gitmodules";
@@ -443,7 +443,7 @@ machine test_g7_git_ls_tree_parser_and_member_isolation() -> bool terminates? {
     let neg_sub: bool = !r_sub_rej.ok && r_sub_rej.err_code == |fgit|::GIT_ACQ_ERR_TREE_SECURITY;
 
     // Negative 3: path escape `../evil.omg` rejected even outside member
-    let mutable buf3: [u8; 512];
+    mutable buf3: [u8; 512];
     let p_esc: [u8; 11] = "../evil.omg";
     let l3: u64 = append_ls_tree_rec(@mutable buf3, 0, @m_blob[..], @t_blob[..], @oid1[..], @p_esc[..]);
     let r_esc: |fgit|::ResolvedGitSource = match l3 <= 512 {
@@ -484,14 +484,14 @@ machine test_g8_git_canonical_content_hash() -> bool terminates? {
     let b2: [u8; 14] = "machine main{}";
     let b2_mod: [u8; 14] = "machine maiN{}";
 
-    let mutable ctx1: |pkey|::Blake3Ctx;
+    mutable ctx1: |pkey|::Blake3Ctx;
     |fgit|::content_hash_init(@mutable ctx1);
     |fgit|::content_hash_add_entry(@mutable ctx1, @p1[..], 33188, @b1[..]);
     |fgit|::content_hash_add_entry(@mutable ctx1, @p2[..], 33188, @b2[..]);
     let d1: |pkey|::Digest32 = |fgit|::content_hash_finish(@mutable ctx1);
 
     // Positive: identical inputs produce identical non-zero digest
-    let mutable ctx2: |pkey|::Blake3Ctx;
+    mutable ctx2: |pkey|::Blake3Ctx;
     |fgit|::content_hash_init(@mutable ctx2);
     |fgit|::content_hash_add_entry(@mutable ctx2, @p1[..], 33188, @b1[..]);
     |fgit|::content_hash_add_entry(@mutable ctx2, @p2[..], 33188, @b2[..]);
@@ -500,14 +500,14 @@ machine test_g8_git_canonical_content_hash() -> bool terminates? {
     let pos_ok: bool = |pkey|::digest_eq(d1, d2) && !|pkey|::digest_eq(d1, zero_d);
 
     // Negative 1: changing mode (0100644 -> 0100755 = 33261) changes digest
-    let mutable ctx3: |pkey|::Blake3Ctx;
+    mutable ctx3: |pkey|::Blake3Ctx;
     |fgit|::content_hash_init(@mutable ctx3);
     |fgit|::content_hash_add_entry(@mutable ctx3, @p1[..], 33188, @b1[..]);
     |fgit|::content_hash_add_entry(@mutable ctx3, @p2[..], 33261, @b2[..]);
     let d3: |pkey|::Digest32 = |fgit|::content_hash_finish(@mutable ctx3);
 
     // Negative 2: changing 1 payload byte changes digest
-    let mutable ctx4: |pkey|::Blake3Ctx;
+    mutable ctx4: |pkey|::Blake3Ctx;
     |fgit|::content_hash_init(@mutable ctx4);
     |fgit|::content_hash_add_entry(@mutable ctx4, @p1[..], 33188, @b1[..]);
     |fgit|::content_hash_add_entry(@mutable ctx4, @p2[..], 33188, @b2_mod[..]);

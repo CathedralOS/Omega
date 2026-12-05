@@ -30,7 +30,7 @@ machine nested(a: u32, b: u32) -> u32 {
     }
 }
 machine borrow_then_write(code: u32) -> u32 {
-    let mutable counter: Counter = Counter { value: 5 };
+    mutable counter: Counter = Counter { value: 5 };
     let seen: u32 = match code { 0 -> { let view: @Counter = @counter; counter.value = 9; read(view) }, _ -> 0 };
     seen
 }

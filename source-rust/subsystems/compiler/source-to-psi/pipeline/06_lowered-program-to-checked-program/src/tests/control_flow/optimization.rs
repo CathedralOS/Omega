@@ -77,25 +77,32 @@ fn selected_constants_bind_the_rechecked_code_and_its_own_seals() {
 
 #[test]
 fn selection_cannot_hide_invalid_source_or_claim_an_unimplemented_pass() {
-    let unsupported =
-        PsiOptimizationSelections::new([PsiOptimization::StateSpecialization]).unwrap();
-    let refusal = |source, selections| {
-        publish(source, selections)
-            .err()
-            .unwrap()
-            .into_iter()
-            .map(|row| row.message)
-            .collect::<Vec<_>>()
-    };
+    let refusal = |source, selections| publish(source, selections).err().unwrap();
     let invalid = "machine entry(value: u64) -> u64 { value + 1u64 }";
     let original = refusal(invalid, Default::default());
-    assert_eq!(refusal(invalid, unsupported.clone()), original);
-    assert_eq!(
-        refusal("machine entry() {}", unsupported),
-        [
-            "not supported yet: source Psi optimization `StateSpecialization` has no implemented pass"
-        ],
-    );
+    for pass in [
+        PsiOptimization::StateSpecialization,
+        PsiOptimization::RepresentationSpecialization,
+    ] {
+        let selection = PsiOptimizationSelections::new([pass]).unwrap();
+        assert_eq!(refusal(invalid, selection.clone()), original);
+
+        let findings = refusal("machine entry() {}", selection);
+        let [diagnostic] = findings.as_slice() else {
+            panic!("expected one selection diagnostic, got {findings:?}");
+        };
+        assert_eq!(
+            diagnostic.refusal_kind,
+            Some(diagnostics::CheckingRefusalKind::UnsupportedOptimizationPass.into())
+        );
+        assert_eq!(
+            diagnostic.message,
+            format!(
+                "the Build selected Psi optimization `{}`, which this compiler does not implement",
+                pass.name()
+            )
+        );
+    }
 }
 
 #[test]

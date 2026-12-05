@@ -34,7 +34,7 @@ fn a_computed_store_in_a_match_arm_keeps_its_checked_selector() {
         }
     }
     machine main() crashes? Trap {
-        let mutable row: [u32; 3] = [0u32,0u32,0u32];
+        mutable row: [u32; 3] = [0u32,0u32,0u32];
         let changed: u32 = overwrite(@mutable row[..], 0u64);
         match changed == 47u32 && row[1u64] == 47u32 {
             true -> {}, false -> { crash Trap; },

@@ -191,7 +191,7 @@ mod tests {
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "probe" };
     let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../library/system" }));
-    let mutable kit_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "kit" });
+    mutable kit_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "kit" });
     |dependency|::with_alias(@mutable kit_dependency, "kit");
     let kit_registration: DependencyRegistration = Build::dependency(builder, kit_dependency);
 }
@@ -331,7 +331,7 @@ machine build(builder: @mutable BuildPlan) {
         );
         assert!(
             edited.contains(
-                "    let mutable other_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../other\" });\n    |dependency|::with_alias(@mutable other_dependency, \"other\");\n    let other_registration: DependencyRegistration = Build::dependency(builder, other_dependency);\n}"
+                "    mutable other_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../other\" });\n    |dependency|::with_alias(@mutable other_dependency, \"other\");\n    let other_registration: DependencyRegistration = Build::dependency(builder, other_dependency);\n}"
             ),
             "{edited}"
         );
@@ -363,7 +363,7 @@ machine build(builder: @mutable BuildPlan) {
     fn repinning_changes_only_the_requested_revision_literal() {
         let original = r#"use {omega}/build/dependency.omg as dep;
 machine build(plan: @mutable BuildPlan) {
-    let mutable request: DependencyDescription = |dep|::from_source(Source::Git {
+    mutable request: DependencyDescription = |dep|::from_source(Source::Git {
         selection: PackageSelection::Root {},
         revision: /* provenance */ "old",
         repository: "ssh://git@test.invalid/old"

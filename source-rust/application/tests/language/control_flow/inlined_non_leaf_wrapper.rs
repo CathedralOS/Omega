@@ -245,7 +245,7 @@ public machine start() terminates? crashes? Trap {
     // i=2 (flag=1): a = cold_update(s, 2) -> (14+2+1=17, 6), b -> (19, 7), checksum += 17 + 19 = 73
     // i=1 (flag=0): a -> (20, 8), b -> (21, 9), checksum += 20 + 21 = 114
     // Final: 114 + 21 + 9 = 144
-    let mutable state: State = State { acc: 0u32, ticks: 0u32 };
+    mutable state: State = State { acc: 0u32, ticks: 0u32 };
     let total: u32 = run_state_loop(@mutable state, 4u32, 0u32);
     transition total == 144u32 {
         true -> ok(),

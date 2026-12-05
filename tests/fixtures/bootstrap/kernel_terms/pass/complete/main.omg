@@ -60,7 +60,7 @@ machine compare(arena: @mutable |term|::TermArena, levels: @mutable |levels|::Le
 }
 
 machine recursor() -> bool terminates? {
-    let mutable signature: |term|::SignatureArena;
+    mutable signature: |term|::SignatureArena;
     signature.count = 1;
     signature.rec_nparams[0] = 255;
     signature.rec_nmutual[0] = 255;
@@ -70,8 +70,8 @@ machine recursor() -> bool terminates? {
 }
 
 machine main() -> u8 terminates? {
-    let mutable arena: |term|::TermArena;
-    let mutable levels: |levels|::LevelArena;
+    mutable arena: |term|::TermArena;
+    mutable levels: |levels|::LevelArena;
     let clean: bool = reset(@mutable arena);
     let interned: bool = insert(@mutable arena);
     let constructed: bool = construct(@mutable arena, @mutable levels);

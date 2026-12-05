@@ -51,7 +51,7 @@ machine main(context: @mutable Main) blocks? terminates? reaches |process_exit|:
         }
     }
     machine windows(context: @mutable Main) terminates? blocks? {
-        let mutable coefficients: [i64 in |numeric_policy|::Wrapping; 4] = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
+        mutable coefficients: [i64 in |numeric_policy|::Wrapping; 4] = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
         let reactants_mut: @mutable [i64 in |numeric_policy|::Wrapping] = |balance|::mutable_reactant_window(@mutable coefficients, 0);
         |balance|::write_reactants(reactants_mut);
         let reactants: @[i64 in |numeric_policy|::Wrapping] = |balance|::reactant_window(@coefficients, 0);
@@ -64,7 +64,7 @@ machine main(context: @mutable Main) blocks? terminates? reaches |process_exit|:
         }
     }
     machine consume(context: @mutable Main) terminates? blocks? {
-        let mutable input: Input;
+        mutable input: Input;
         blocks? read(context, @mutable input);
         transition input.status == 0 && input.count == 19 {
             true -> declare(context, @input),
@@ -72,7 +72,7 @@ machine main(context: @mutable Main) blocks? terminates? reaches |process_exit|:
         }
     }
     machine declare(context: @mutable Main, input: @Input) terminates? {
-        let mutable reaction: |model|::Reaction;
+        mutable reaction: |model|::Reaction;
         reaction.species = input.values[0];
         reaction.bound = input.values[1];
         reaction.first[0] = input.values[2];
@@ -127,7 +127,7 @@ machine main(context: @mutable Main) blocks? terminates? reaches |process_exit|:
         }
     }
     machine balance(context: @mutable Main, reaction: @|model|::Reaction) terminates? {
-        let mutable result: |model|::Balance;
+        mutable result: |model|::Balance;
         |balance|::solve(reaction, @mutable result);
         transition result.solutions > 0 && result.coefficients[0] > 0 && result.coefficients[1] > 0 {
             true -> batch(context, reaction, @result),
@@ -136,7 +136,7 @@ machine main(context: @mutable Main) blocks? terminates? reaches |process_exit|:
     }
     machine batch(context: @mutable Main, reaction: @|model|::Reaction, balance: @|model|::Balance)
     terminates? requires balance.coefficients[0] > 0 && balance.coefficients[1] > 0 {
-        let mutable result: |model|::Batch;
+        mutable result: |model|::Batch;
         |inventory|::process(reaction, balance, @mutable result);
         transition result.overflow {
             true -> overflow(context, @result),
@@ -287,6 +287,6 @@ machine read(context: @mutable Main, input: @mutable Input) blocks? terminates? 
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
