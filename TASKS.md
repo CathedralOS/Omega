@@ -113,9 +113,9 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-TERMINATION.** Prove termination for the remaining recursive calls.
   - 14 samples: "recursive machine-call cycle has no ordinary termination proof: machine … guarantees termination and reaches the cycle through …; give each machine on". Families: `descriptor_walk` 1, `framed_payload` 1, `fused_count_residual` 1, `generic_element_amplitude` 1, and 10 more.
 
-- **SAMPLE-SECTOR-ERASED-COORDINATES.** 52 failing samples. A session claimed this sector (erased fields / captured erased coordinates) on 2026-12-04.
+- **SAMPLE-SECTOR-ERASED-COORDINATES.** The December 4 sweep recorded 52 failures across the families below.
   - 27 samples: "not supported yet: machine captured storage address has erased runtime coordinates". Families: `computed_record_window` 15, `matched_field_windows` 8, `complex_amplitude_window` 1, `float_scan_filter` 1, `micrograph_row_windows` 1, `selected_repeat_filter` 1.
-  - 19 samples: "not supported yet: parameter erased reference parameter". Families: `erased_reference_contract` 19.
+  - The sweep counted 19 `erased_reference_contract` cases. The three maintained cases now reach the shared-reference contracts. Both the [erased-only root](samples/spec/verification/erased_reference_contract/main.omg) and [mixed local](samples/spec/verification/erased_reference_contract/local/main.omg) run on native Linux x86-64 and Psi. Changing only `record.value` from 7 to 8 in the [invalid local](samples/spec/verification/erased_reference_contract/invalid_local/main.omg) fails the named `keep` precondition. Checked calls omit proof-only inputs from their runtime arguments, storage and cleanup.
   - 2 samples: "not supported yet: call executable borrowed-storage closure cannot be reconstructed: captured storage address has erased runtime coordinates for machi". Families: `match_loan_last_use` 2.
   - 2 samples: "not supported yet: type data with an erased field that is not a plain scalar while reading the record application …". Families: `erased_member_proven` 1, `zero_value_membership` 1.
   - 1 samples: "not supported yet: parameter erased parameter of a data type". Families: `erased_array_evidence` 1.
