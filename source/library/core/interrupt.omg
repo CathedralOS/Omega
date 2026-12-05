@@ -55,6 +55,5 @@ public boundary trait InterruptMaskRestore {
 
 public boundary trait InterruptAcknowledgementCompletion {
     machine complete(acknowledgement: InterruptAcknowledgement in Pending)
-    reaches <= |assembly|::MachineControl + |assembly|::PortIo
-    crashes? Trap;
+    reaches <= |assembly|::MachineControl + |assembly|::PortIo;
 }

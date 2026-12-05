@@ -802,6 +802,47 @@ crashes? Trap
     );
     let module = &accepted.elaboration.module;
     assert_eq!(module.proofs.assembly_linear_disposals.len(), 1);
+    let completion_machine = module
+        .machines
+        .iter()
+        .find(|machine| {
+            machine
+                .declaration
+                .as_ref()
+                .and_then(|decl| module.identities.text(decl.state.identity()))
+                .is_some_and(|name| name.contains("PicTimerAcknowledgement::complete"))
+        })
+        .expect("PicTimerAcknowledgement::complete machine must be lowered");
+    assert!(
+        completion_machine.contract.crash_routes.is_empty(),
+        "InterruptAcknowledgementCompletion::complete must lower without recoverable crash routes so native provider admission accepts it: {:?}",
+        completion_machine.contract.crash_routes
+    );
+    let completion_wrapper = module
+        .machines
+        .iter()
+        .find(|machine| {
+            machine
+                .declaration
+                .as_ref()
+                .and_then(|decl| module.identities.text(decl.state.identity()))
+                .is_some_and(|name| name.contains("complete_installed_interrupt"))
+        })
+        .expect("complete_installed_interrupt machine must be lowered");
+    assert!(
+        completion_wrapper.contract.crash_routes.is_empty(),
+        "complete_installed_interrupt must lower without recoverable crash routes: {:?}",
+        completion_wrapper.contract.crash_routes
+    );
+    assert!(
+        completion_wrapper.blocks.iter().any(|block| {
+            block.module_invocations().any(|invocation| {
+                invocation.inputs.callee == completion_machine.id
+                    && invocation.inputs.crash_continuations.is_empty()
+            })
+        }),
+        "complete_installed_interrupt must invoke the completion controller without crash continuations"
+    );
     let encoded =
         terminal_codec::encode_module(module).expect("PIC EOI module must encode cleanly");
     let decoded = terminal_codec::decode_module(&encoded)
@@ -958,6 +999,48 @@ reaches |assembly|::PortIo
                 .iter()
                 .any(|v| matches!(v, Ok(RouteVerdict::Rejected { .. }) | Err(_)))),
         "ordinary machine must not dispose linear acknowledgement via raw port write: {non_provider_result:?}"
+    );
+
+    // Negative twin 6: an InterruptAcknowledgementCompletion conformer that
+    // declares `crashes? Trap` exceeds the crash-free trait contract and must
+    // be rejected before native provider admission.
+    let crashing_ack = r#"use {omega}/language/core/assembly.omg;
+use {omega}/language/core/interrupt.omg;
+use {omega}/language/core/static_interrupt.omg;
+
+public CrashingAck satisfies |interrupt|::InterruptAcknowledgementCompletion {
+    machine complete(
+        acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+    )
+    reaches |assembly|::PortIo
+    crashes? Trap
+    {
+        asm { out 0x20, 0x20 }
+    }
+}
+
+machine main(
+    acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
+)
+reaches |assembly|::MachineControl + |assembly|::PortIo
+crashes? Trap
+{
+    |static_interrupt|::complete_installed_interrupt::<CrashingAck::complete>(acknowledgement);
+}
+"#;
+    let crashing_result = std::panic::catch_unwind(|| run(crashing_ack));
+    assert!(
+        match &crashing_result {
+            Err(_) => true,
+            Ok(Err(_)) => true,
+            Ok(Ok(verdicts)) => verdicts.iter().any(|v| {
+                matches!(
+                    v,
+                    Ok(RouteVerdict::Rejected { .. } | RouteVerdict::FallBack(_)) | Err(_)
+                )
+            }),
+        },
+        "crashing InterruptAcknowledgementCompletion conformer must be rejected: {crashing_result:?}"
     );
 }
 
