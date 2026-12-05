@@ -404,6 +404,7 @@ fn operation_reach(
 pub(crate) fn publish(
     entry: Option<MachineId>,
     services: &ServiceMap,
+    install_work_machines: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
     elaboration: &mut Elaboration,
 ) -> Checked<()> {
     // A declaration module has no executable root. Its diagnostic coordinate
@@ -459,27 +460,9 @@ pub(crate) fn publish(
     // Identify the selected StaticInterruptWork machine for each
     // X86StaticInterruptScope::run boundary so its checked reach propagates
     // through the installer without adding InterruptControl when Work stays masked.
-    let install_work: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> = elaboration
-        .module
-        .interfaces
-        .boundary_machines
+    let install_work: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> = install_work_machines
         .iter()
-        .filter_map(|boundary| {
-            let decl = boundary.declaration.as_ref()?;
-            if decl.execution.static_interrupt_operation()
-                != Some(language_core::static_interrupts::StaticInterruptOperation::Install)
-            {
-                return None;
-            }
-            let work_arg = decl.method_arguments.get(2)?;
-            let work_machine = elaboration
-                .module
-                .machines
-                .iter()
-                .find(|m| work_arg.checked_body(&elaboration.module, m.id).is_some())?;
-            let work_pos = position(work_machine.id).ok()?;
-            Some((boundary.id, work_pos))
-        })
+        .filter_map(|&(boundary_id, work_id)| Some((boundary_id, position(work_id).ok()?)))
         .collect();
     let has_callable_calls = elaboration
         .module

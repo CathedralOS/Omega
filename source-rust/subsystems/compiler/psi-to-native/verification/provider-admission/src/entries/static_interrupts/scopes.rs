@@ -779,10 +779,7 @@ fn require_authorized_post_publication_enablement(
                     .as_ref()
                     .and_then(|d| d.execution.static_interrupt_operation())
                     .is_some()
-                && decl
-                    .published_service_ceiling
-                    .binary_search(&scope_service)
-                    .is_err()
+                && !decl.published_service_ceiling.contains(&scope_service)
             {
                 return Err(format!(
                     "post-publication interrupt operation in machine {:?} operation {:?} uses authority for another CPU/scope service (missing {:?})",
@@ -801,18 +798,19 @@ fn require_authorized_post_publication_enablement(
     let Some((enabling_machine, enabling_operation)) = enabling_site else {
         return Ok(());
     };
+    let canonical_interrupt_control =
+        terminal_psi::core_marker_service_application("InterruptControl");
     let interrupt_control = module
         .interfaces
         .services
         .iter()
         .find(|svc| {
-            module.identities.text(svc.identity).is_some_and(|name| {
-                name == "{omega}/language/core/assembly.omg::InterruptControl"
-                    || name.ends_with("/core/assembly.omg::InterruptControl")
-                    || name == "omega::assembly::InterruptControl"
-                    || name == "core::assembly::InterruptControl"
-                    || name == "InterruptControl"
-            })
+            module
+                .identities
+                .text(svc.identity)
+                .is_some_and(|name| {
+                    is_interrupt_control_service_identity(name, &canonical_interrupt_control)
+                })
         })
         .map(|svc| svc.id)
         .ok_or_else(|| {
@@ -824,14 +822,12 @@ fn require_authorized_post_publication_enablement(
     let work_machine = module
         .machine(work)
         .ok_or("installed work machine body is missing")?;
-    if work_machine
+    if !work_machine
         .published_service_ceiling
-        .binary_search(&interrupt_control)
-        .is_err()
-        || installer_boundary
+        .contains(&interrupt_control)
+        || !installer_boundary
             .published_service_ceiling
-            .binary_search(&interrupt_control)
-            .is_err()
+            .contains(&interrupt_control)
     {
         return Err(format!(
             "post-publication interrupt enablement in machine {:?} operation {:?} lacks propagated InterruptControl authority on Work/installer",
@@ -839,6 +835,17 @@ fn require_authorized_post_publication_enablement(
         ));
     }
     Ok(())
+}
+
+fn is_interrupt_control_service_identity(name: &str, canonical: &str) -> bool {
+    name == canonical
+        || name == r"nominal\(toolchain-owner\,path\(InterruptControl\)\)"
+        || name == "toolchain::InterruptControl"
+        || name == "{omega}/language/core/assembly.omg::InterruptControl"
+        || name.ends_with("/core/assembly.omg::InterruptControl")
+        || name == "omega::assembly::InterruptControl"
+        || name == "core::assembly::InterruptControl"
+        || name == "InterruptControl"
 }
 
 fn changes_configuration(operation: RegisterOperation) -> bool {
