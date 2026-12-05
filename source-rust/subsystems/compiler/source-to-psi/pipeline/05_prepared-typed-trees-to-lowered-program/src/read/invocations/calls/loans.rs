@@ -67,7 +67,7 @@ impl<'t> Program<'t> {
                 id,
                 slots,
                 argument,
-                expected,
+                Some(expected),
                 source,
                 Some(formal.access),
             )?

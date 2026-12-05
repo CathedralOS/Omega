@@ -641,9 +641,8 @@ impl<'t> Program<'t> {
             }
             ExpressionNode::UndeterminedNaN(_) => return unserved("undetermined NaN"),
             ExpressionNode::Indexed(indexed) => {
-                if let Some(expected) = expected
-                    && let Some(view) =
-                        self.borrowed_array_range(id, slots, handle, expected, source, None)?
+                if let Some(view) =
+                    self.borrowed_array_range(id, slots, handle, expected, source, None)?
                 {
                     return Ok(view);
                 }

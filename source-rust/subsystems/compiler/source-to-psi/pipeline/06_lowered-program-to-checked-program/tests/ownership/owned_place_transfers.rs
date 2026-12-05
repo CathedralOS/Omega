@@ -581,3 +581,157 @@ fn a_runtime_indexed_borrowed_element_store_discharges_only_a_proved_equal_index
         "mutating store index to unrelated k must not be accepted: {verdict:?}"
     );
 }
+
+#[test]
+fn mutable_array_shared_subslice_positive_and_negative_twins() {
+    let accepted_cases = [
+        (
+            "explicit_at_let",
+            "machine first(data: @[u8]) -> u8 requires data.length > 0 { data[0] }
+             machine run(buf: @mutable [u8; 16], len: u64) -> u8 requires len > 0 && len <= 16 {
+                 let view: @[u8] = @buf[0..len];
+                 first(view)
+             }",
+        ),
+        (
+            "explicit_at_call_then_write",
+            "machine first(data: @[u8]) -> u8 requires data.length > 0 { data[0] }
+             machine run(buf: @mutable [u8; 16], len: u64) -> u8 requires len > 0 && len <= 16 {
+                 let v: u8 = first(@buf[0..len]);
+                 buf[0] = v;
+                 buf[0]
+             }",
+        ),
+        (
+            "bare_range_length",
+            "machine run(buf: @mutable [u8; 16], len: u64) -> u64 requires len <= 16 {
+                 let n: u64 = buf[0..len].length;
+                 buf[0] = 1u8;
+                 n
+             }",
+        ),
+        (
+            "bare_range_index",
+            "machine run(buf: @mutable [u8; 16], len: u64) -> u8 requires len > 0 && len <= 16 {
+                 let b: u8 = buf[0..len][0];
+                 buf[0] = b;
+                 b
+             }",
+        ),
+        (
+            "bare_range_byte_eq",
+            "machine run(buf: @mutable [u8; 16], len: u64) -> bool requires len <= 16 {
+                 let same: bool = buf[0..len] == \"hi\";
+                 buf[0] = 1u8;
+                 same
+             }",
+        ),
+        (
+            "bare_range_domain_cast",
+            "domain [u8]::NonEmpty requires self.length > 0;
+             machine run(buf: @mutable [u8; 16], len: u64) -> u64 requires len > 0 && len <= 16 {
+                 let view: @[u8] in NonEmpty = buf[0..len] as +NonEmpty;
+                 view.length
+             }",
+        ),
+        (
+            "bare_full_range_length",
+            "machine run(buf: @mutable [u8; 16]) -> u64 {
+                 buf[..].length
+             }",
+        ),
+        (
+            "bare_range_u32_array_length",
+            "machine run(buf: @mutable [u32; 16], len: u64) -> u64 requires len <= 16 {
+                 buf[0..len].length
+             }",
+        ),
+        (
+            "bare_range_u32_mut_slice_length",
+            "machine run(buf: @mutable [u32], len: u64) -> u64 requires len <= buf.length {
+                 buf[0..len].length
+             }",
+        ),
+        (
+            "bare_range_u32_shared_slice_length",
+            "machine run(buf: @[u32], len: u64) -> u64 requires len <= buf.length {
+                 buf[0..len].length
+             }",
+        ),
+        (
+            "disjoint_write_while_shared_subslice_live",
+            "machine run(buf: @mutable [u8; 16], len: u64) -> u8 requires len > 0 && len < 16 {
+                 let view: @[u8] = @buf[0..len];
+                 buf[len] = 7u8;
+                 view[0]
+             }",
+        ),
+    ];
+    for (name, src) in accepted_cases {
+        let program = Program::of(src);
+        assert!(
+            matches!(program.judged(|_| {}), Verdict::Accepted),
+            "{name} should be accepted, got {:?}",
+            program.judged(|_| {})
+        );
+    }
+
+    // Negative twin: aliasing write to backing while `@buf[0..len]` is live.
+    for (name, expr) in [("explicit_at", "@buf[0..len]"), ("bare", "buf[0..len]")] {
+        let src = format!(
+            "machine run(buf: @mutable [u8; 16], len: u64) -> u8 requires len > 0 && len <= 16 {{
+                 let view: @[u8] = {expr};
+                 buf[0] = 7u8;
+                 view[0]
+             }}"
+        );
+        let program = Program::of(&src);
+        let verdict = program.judged(|_| {});
+        match verdict {
+            Verdict::Rejected(ref rejection)
+                if rejection.conflicts.iter().any(|c| {
+                    c.contains("storage is changed while a conflicting reference remains live")
+                }) => {}
+            other => panic!("{name}: expected conflicting-reference rejection, got {other:?}"),
+        }
+    }
+
+    // Negative twin: bare range cannot upgrade to a mutable view.
+    let err = match Program::try_of(&[(
+        "product/main.omg",
+        "machine run(buf: @mutable [u8; 16], len: u64) -> u64 requires len <= 16 {
+             let view: @mutable [u8] = buf[0..len];
+             view.length
+         }",
+    )]) {
+        Err(err) => err,
+        Ok(_) => panic!("bare range into @mutable [u8] must be rejected"),
+    };
+    assert!(
+        err.message.contains("immutable access"),
+        "expected immutable access rejection, got {err:?}"
+    );
+
+    // Negative twin: bare range still checks endpoints (`len <= 16`).
+    let unproved = Program::of(
+        "machine run(buf: @mutable [u8; 16], len: u64) -> u64 {
+             buf[0..len].length
+         }",
+    );
+    assert!(
+        !matches!(unproved.judged(|_| {}), Verdict::Accepted),
+        "bare range without len <= 16 bound must be rejected"
+    );
+
+    // Negative twin: cannot take a shared range of a `@write` array.
+    let write_only = Program::try_of(&[(
+        "product/main.omg",
+        "machine run(buf: @write [u8; 16], len: u64) -> u64 requires len <= 16 {
+             buf[0..len].length
+         }",
+    )]);
+    assert!(
+        write_only.is_err(),
+        "shared range of @write array must be rejected"
+    );
+}

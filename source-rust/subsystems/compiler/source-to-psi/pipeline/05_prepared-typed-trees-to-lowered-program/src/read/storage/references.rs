@@ -279,7 +279,7 @@ impl Program<'_> {
         source: crate::SourceOrigin,
     ) -> Checked<crate::Expression> {
         if let Some(view) =
-            self.borrowed_array_range(machine, slots, argument, expected, source, None)?
+            self.borrowed_array_range(machine, slots, argument, Some(expected), source, None)?
         {
             return Ok(view);
         }

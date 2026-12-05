@@ -152,7 +152,7 @@ impl Program<'_> {
         machine: MachineId,
         slots: &[Slot],
         argument: ExpressionHandle,
-        expected: ValueType,
+        expected: Option<ValueType>,
         source: SourceOrigin,
         formal_access: Option<language_core::ReferenceAccess>,
     ) -> Checked<Option<Expression>> {
@@ -173,6 +173,26 @@ impl Program<'_> {
         };
         let Some(range) = self.typed.expression_table.range_node(indexed.index) else {
             return Ok(None);
+        };
+        let expected = match expected {
+            Some(expected) => expected,
+            None => {
+                let reference = self
+                    .typed
+                    .expression_table
+                    .constructed_value_type_reference(argument);
+                if !self
+                    .typed
+                    .type_reference_table
+                    .contains_type_reference(reference)
+                {
+                    return Ok(None);
+                }
+                let Some(view) = self.view_type(machine, reference)? else {
+                    return Ok(None);
+                };
+                view
+            }
         };
         let ValueType::Record(mut view, expected_qualification, _) = expected else {
             return Ok(None);
@@ -818,11 +838,17 @@ impl Program<'_> {
         let Some(extent) = length.literal() else {
             return Err(unavailable("fixed-array reference to a symbolic extent"));
         };
-        let base =
-            match self.borrowed_array_range(machine, slots, cast.value, view, source, None)? {
-                Some(range) => range,
-                None => self.expression(machine, slots, cast.value, Some(view))?,
-            };
+        let base = match self.borrowed_array_range(
+            machine,
+            slots,
+            cast.value,
+            Some(view),
+            source,
+            None,
+        )? {
+            Some(range) => range,
+            None => self.expression(machine, slots, cast.value, Some(view))?,
+        };
         let Some(viewed @ ValueType::Record(backing, Qualification::NONE, _)) = base.result else {
             return Err(unavailable("fixed-array reference without a plain view"));
         };
