@@ -65,4 +65,10 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-None currently recorded.
+### 1. What should a portable argument reader return for native arguments outside Unicode?
+
+Cathedral’s [ELF trimmer](https://github.com/CathedralOS/Cathedral/blob/main/tools/elf-trim/cli.omg) needs to distinguish one path containing a space from two arguments. POSIX already provides separate byte strings, which may contain invalid UTF-8. Windows supplies one UTF-16 command line, which may contain an unpaired surrogate. The current [portable reader](source/library/system/arguments.omg) returns one flat byte string.
+
+**Proposal.** Read one argument by index, including the program name at index zero. Preserve empty arguments and embedded spaces. Return POSIX bytes unchanged. On Windows, split the wide command line using Microsoft C argument rules and encode each argument as UTF-8. Report an encoding error for an unpaired surrogate in the requested argument. This follows the [directory-entry name policy](wiki/spec/build/platform_services.md#filesystem-values-and-partial-results). If every native argument must round-trip, Windows callers instead need access to the original UTF-16 units.
+
+The [entry contract](wiki/spec/build/entry_roots.md#entry-shape-and-arrival-bridge) assigns decoding to libraries. The [launcher’s UTF-8 restriction](wiki/spec/build/program_launch.md#source-interface) covers arguments Omega sends. The [hosted entry proposal](wiki/drafts/designs/structured_program_entry.md#who-supplies-arguments-to-an-omega-program) leaves invalid input open for arguments Omega receives.
