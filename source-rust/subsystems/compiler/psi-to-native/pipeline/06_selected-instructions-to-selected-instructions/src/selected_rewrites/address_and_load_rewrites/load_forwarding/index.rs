@@ -6,7 +6,7 @@ use crate::selected_rewrites::rewrites::block_edges::{block_instructions, termin
 use crate::selected_rewrites::rewrites::condition_state::materialized_literal;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
-    SelectedBlockId, SelectedCasePayloadTransport, SelectedFunction, SelectedInstructionId,
+    SelectedCasePayloadTransport, SelectedFunction, SelectedInstructionId,
     SelectedMemoryAccessRole, SelectedValueTransport, VirtualRegisterOrigin,
 };
 use semantic_vocabulary::ValueId;
@@ -16,13 +16,28 @@ use semantic_vocabulary::ValueId;
 #[derive(Default)]
 pub(crate) struct ForwardingIndex {
     pub(super) rows_by_instruction: HashMap<SelectedInstructionId, Vec<usize>>,
-    pub(super) predecessors: HashMap<SelectedBlockId, Vec<usize>>,
-    constants: HashMap<ValueId, Option<u64>>,
+    pub(super) predecessors: Vec<Vec<usize>>,
+    constants: Vec<(ValueId, Option<u64>)>,
 }
 
 impl ForwardingIndex {
     pub(super) fn constant(&self, value: ValueId) -> Option<u64> {
-        self.constants.get(&value).copied().flatten()
+        let first = self.constants.partition_point(|(id, _)| *id < value);
+        let (id, literal) = self.constants.get(first)?;
+        if *id != value
+            || self
+                .constants
+                .get(first + 1)
+                .is_some_and(|(next, _)| *next == value)
+        {
+            return None;
+        }
+        *literal
+    }
+
+    pub(super) fn constant_lookup_steps(&self) -> usize {
+        // One binary search followed by checking the first row and its neighbor.
+        (usize::BITS - self.constants.len().leading_zeros()) as usize + 2
     }
 
     pub(super) fn build(
@@ -50,8 +65,16 @@ impl ForwardingIndex {
 
         // A constant index must have one instruction-result carrier, one
         // literal producer and no incoming transport defining that register.
-        let mut definitions = HashMap::new();
+        let mut definitions = if indexed {
+            work.scan(function.virtual_registers.len())?;
+            vec![None; function.virtual_registers.len()]
+        } else {
+            Vec::new()
+        };
         work.scan(function.blocks.len())?;
+        index
+            .predecessors
+            .resize_with(function.blocks.len(), Vec::new);
         for (block_index, block) in function.blocks.iter().enumerate() {
             if indexed {
                 work.scan(block.instructions.len())?;
@@ -61,12 +84,14 @@ impl ForwardingIndex {
                     for operand in &instruction.operands {
                         if operand.access != RegisterOperandAccess::Use {
                             let register = operand.virtual_register;
-                            definitions
-                                .entry(register)
-                                .and_modify(|v| *v = None)
-                                .or_insert_with(|| {
-                                    materialized_literal(instruction, register).ok()
-                                });
+                            let slot = definitions
+                                .get_mut(register.0 as usize)
+                                .ok_or(StoredLoadForwardingError::SourceMismatch)?;
+                            *slot = Some(if slot.is_none() {
+                                materialized_literal(instruction, register).ok()
+                            } else {
+                                None
+                            });
                         }
                     }
                 }
@@ -74,7 +99,10 @@ impl ForwardingIndex {
             let successors = terminator_successors(&block.terminator);
             work.scan(successors.len())?;
             for edge in successors {
-                let incoming = index.predecessors.entry(edge.block).or_default();
+                let target = function
+                    .block_index(edge.block)
+                    .ok_or(StoredLoadForwardingError::SourceMismatch)?;
+                let incoming = &mut index.predecessors[target];
                 if incoming.last() != Some(&block_index) {
                     incoming.push(block_index);
                 }
@@ -84,7 +112,9 @@ impl ForwardingIndex {
                         if let SelectedValueTransport::Registers { parameter, .. } =
                             binding.transport
                         {
-                            definitions.insert(parameter, None);
+                            *definitions
+                                .get_mut(parameter.0 as usize)
+                                .ok_or(StoredLoadForwardingError::SourceMismatch)? = Some(None);
                         }
                     }
                     if let Some(case) = &edge.structural_case {
@@ -94,7 +124,9 @@ impl ForwardingIndex {
                             | SelectedCasePayloadTransport::Registers { parameter, .. } =
                                 payload.transport
                             {
-                                definitions.insert(parameter, None);
+                                *definitions
+                                    .get_mut(parameter.0 as usize)
+                                    .ok_or(StoredLoadForwardingError::SourceMismatch)? = Some(None);
                             }
                         }
                     }
@@ -107,13 +139,21 @@ impl ForwardingIndex {
                 if let VirtualRegisterOrigin::InstructionResult { source_value, .. } =
                     register.origin
                 {
-                    index
-                        .constants
-                        .entry(source_value)
-                        .and_modify(|bits| *bits = None)
-                        .or_insert_with(|| definitions.get(&register.id).copied().flatten());
+                    let literal = definitions
+                        .get(register.id.0 as usize)
+                        .ok_or(StoredLoadForwardingError::SourceMismatch)?
+                        .flatten();
+                    index.constants.push((source_value, literal));
                 }
             }
+            // Selected functions can carry sparse source value IDs after inlining.
+            // Sort only their actual carriers; keep duplicates to reject ambiguity.
+            let mut comparisons = 0usize;
+            index.constants.sort_unstable_by(|(a, _), (b, _)| {
+                comparisons = comparisons.saturating_add(1);
+                a.cmp(b)
+            });
+            work.scan(comparisons)?;
         }
         Ok(index)
     }

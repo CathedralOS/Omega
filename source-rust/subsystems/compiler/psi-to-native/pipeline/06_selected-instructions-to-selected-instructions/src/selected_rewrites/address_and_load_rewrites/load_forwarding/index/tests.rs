@@ -31,11 +31,19 @@ fn indexed_subscript_requires_one_unchanged_literal_carrier() {
         source_value: value,
     };
     let load_id = SelectedInstructionId(10);
+    let output = VirtualRegisterId(function.virtual_registers.len() as u32);
+    let mut register = function.virtual_registers[1].clone();
+    register.id = output;
+    register.origin = VirtualRegisterOrigin::InstructionResult {
+        instruction: load_id,
+        source_value: ValueId::new(10).unwrap(),
+    };
+    function.virtual_registers.push(register);
     let load = instruction(
         load_id,
         SelectedInstructionKind::Load8Indexed,
         environment.constraint(keys.load8_indexed.unwrap()).unwrap(),
-        &[VirtualRegisterId(0), carrier, VirtualRegisterId(2)],
+        &[VirtualRegisterId(0), carrier, output],
     );
     function.blocks[0].instructions = vec![literal.clone(), load];
     function.memory_accesses.push(SelectedMemoryAccess {

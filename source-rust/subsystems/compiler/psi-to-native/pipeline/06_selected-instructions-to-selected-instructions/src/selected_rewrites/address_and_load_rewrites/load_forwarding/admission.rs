@@ -129,7 +129,7 @@ pub(crate) fn admit<'source>(
         sequence_index,
     };
     if forwarded.sequence_index.is_some() {
-        work.scan(1)?;
+        work.scan(index.constant_lookup_steps())?;
     }
     if let Some(subscript) = forwarded.sequence_index
         && let Some(landed) = index.constant(subscript)
@@ -226,7 +226,7 @@ pub(crate) fn admit<'source>(
             if let Some(row) = accesses.single {
                 work.scan(candidate.operands.len())?;
                 if matches!(candidate.kind, SelectedInstructionKind::Load8Indexed) {
-                    work.scan(1)?;
+                    work.scan(index.constant_lookup_steps())?;
                 }
                 if let Some(reused) =
                     load_reuse_source(candidate, row, &forwarded, function, environment, index)
@@ -249,10 +249,10 @@ pub(crate) fn admit<'source>(
             return Err(StoredLoadForwardingError::UnsupportedPair);
         }
         work.scan(1)?;
-        let incoming = index
-            .predecessors
-            .get(&current.id)
-            .ok_or(StoredLoadForwardingError::UnsupportedPair)?;
+        let incoming = &index.predecessors[cursor];
+        if incoming.is_empty() {
+            return Err(StoredLoadForwardingError::UnsupportedPair);
+        }
         work.scan(incoming.len())?;
         for &predecessor_index in incoming {
             let predecessor = &function.blocks[predecessor_index];
@@ -697,9 +697,9 @@ fn forwarding_source(
     }
     if let SelectedMemoryAccessRole::WriteByteSequence { index, .. } = row.role {
         if forwarded.sequence_index != Some(index) {
-            work.scan(1)?;
+            work.scan(facts.constant_lookup_steps())?;
             if forwarded.sequence_index.is_some() {
-                work.scan(1)?;
+                work.scan(facts.constant_lookup_steps())?;
             }
         }
         return sequence_source(instruction, forwarded, row, index, facts, environment);
@@ -1005,7 +1005,7 @@ fn candidate_accesses<'function>(
             SelectedMemoryAccessRole::WriteByteSequence { .. }
                 if access.place == forwarded.place =>
             {
-                work.scan(1)?;
+                work.scan(index.constant_lookup_steps())?;
             }
             SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
             | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
@@ -1014,7 +1014,12 @@ fn candidate_accesses<'function>(
                 // Resolving the position visits these rows and looks up at
                 // most one constant subscript per row.
                 work.scan(positions.len())?;
-                work.scan(positions.len())?;
+                work.scan(
+                    positions
+                        .len()
+                        .checked_mul(index.constant_lookup_steps())
+                        .ok_or(StoredLoadForwardingError::IdentityOverflow)?,
+                )?;
             }
             _ => {}
         }
