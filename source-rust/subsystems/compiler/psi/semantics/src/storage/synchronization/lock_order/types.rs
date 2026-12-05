@@ -498,6 +498,10 @@ pub struct LockOrderSummary {
     /// First `WaitSignal` on a non-formal resource (e.g. `Local` or `ProviderResult`)
     /// that cannot be projected into `protocol_events`.
     pub(in crate::storage::synchronization) nonformal_wait: Option<(MachineId, OperationId)>,
+    /// First non-inert opaque boundary call encountered anywhere in this machine
+    /// (e.g. `OwnedActivation::Step` or host service call); promotes to
+    /// `unknown_while_holding` if invoked by a caller holding an exclusive lock.
+    pub(in crate::storage::synchronization) opaque_boundary_call: Option<(MachineId, OperationId)>,
 }
 
 impl LockOrderSummary {
@@ -523,6 +527,7 @@ impl LockOrderSummary {
             || self.may_diverge
             || self.prepares_workers
             || self.nonformal_wait.is_some()
+            || self.opaque_boundary_call.is_some()
     }
 
     pub(in crate::storage::synchronization) fn map_subjects(
