@@ -1329,3 +1329,7 @@ fn attempt_receipt(
         declined: attempt.declined,
     }
 }
+
+#[cfg(test)]
+#[path = "address_fold_tests.rs"]
+mod address_fold_tests;
