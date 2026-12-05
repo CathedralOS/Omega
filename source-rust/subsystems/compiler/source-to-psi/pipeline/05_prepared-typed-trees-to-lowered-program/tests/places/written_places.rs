@@ -530,6 +530,11 @@ machine return_same_lifetime<'a>(first: @'a [u8], second: @'a [u8]) -> @'a [u8] 
         .err()
         .expect("returning a view rebound to 'b under 'a must be refused");
     assert_eq!(err.stage, "lowering", "{err:?}");
+    assert!(
+        err.message
+            .contains("this view may borrow from an input with a different lifetime than the one declared for the machine's result"),
+        "{err:?}"
+    );
 
     // Negative 2: storing an elided mutable local into `@mutable @'a [u8]`
     // rejects when a reaching assignment carries `'b`.
@@ -543,6 +548,11 @@ machine return_same_lifetime<'a>(first: @'a [u8], second: @'a [u8]) -> @'a [u8] 
         .err()
         .expect("storing a view rebound to 'b into @'a [u8] must be refused");
     assert_eq!(err.stage, "lowering", "{err:?}");
+    assert!(
+        err.message
+            .contains("this view may borrow from an input with a different lifetime than the one declared for the place it is assigned to"),
+        "{err:?}"
+    );
 
     // Negative 3: an explicitly annotated mutable local stays pinned to `'a`.
     let bad_explicit = "machine pinned<'a, 'b>(first: @'a [u8], second: @'b [u8]) -> u8

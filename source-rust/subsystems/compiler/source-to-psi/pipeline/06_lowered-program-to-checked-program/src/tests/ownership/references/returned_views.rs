@@ -45,6 +45,55 @@ fn verdict(text: &str) -> String {
 }
 
 #[test]
+fn a_saved_case_test_through_a_returned_borrow_guards_the_original_payload() {
+    let source = r#"
+data Choice [copy] { case Full(amount: u32); case Empty; }
+machine clear(destination: @mutable Choice) { $destination = Choice::Empty; }
+machine capture<'storage>(choice: @'storage mutable Choice, other: @mutable Choice)
+    -> @'storage mutable Choice { clear(other); choice }
+machine entry(full: bool) -> u32 {
+    mutable choice: Choice = match full { true -> Choice::Full { amount: 7 }, false -> Choice::Empty };
+    mutable other: Choice = Choice::Full { amount: 11 };
+    let saved: bool = capture(@mutable choice, @mutable other) in Choice::Full;
+    clear(@mutable other);
+    match saved { true -> choice.amount, false -> 0 }
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+    // If the selected borrow can come from either argument, testing it cannot
+    // establish that the first argument holds a payload.
+    let either_source = r#"
+data Choice [copy] { case Full(amount: u32); case Empty; }
+machine choose<'storage>(left: @'storage mutable Choice, right: @'storage mutable Choice, left_first: bool)
+    -> @'storage mutable Choice {
+    transition left_first { true -> left, false -> right }
+}
+machine entry(full: bool, left_first: bool) -> u32 {
+    mutable choice: Choice = match full { true -> Choice::Full { amount: 7 }, false -> Choice::Empty };
+    mutable other: Choice = Choice::Full { amount: 11 };
+    let saved: bool = choose(@mutable choice, @mutable other, left_first) in Choice::Full;
+    match saved { true -> choice.amount, false -> 0 }
+}
+"#;
+    for invalid in [
+        either_source.to_owned(),
+        source.replace("clear(@mutable other);", "clear(@mutable choice);"),
+        source.replace(
+            "capture(@mutable choice, @mutable other)",
+            "capture(@mutable other, @mutable choice)",
+        ),
+    ] {
+        let result = crate::judge(elaborate(&invalid));
+        assert!(
+            matches!(&result, Ok(RouteVerdict::Rejected { unestablished, .. }) if
+                unestablished.iter().any(|failure|
+                    failure.detail.contains("cannot prove selected case for payload access"))),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
 fn returning_a_child_keeps_its_earlier_parent_disposal() {
     let source = r#"
 data Tag [copy] { case A; case B; }

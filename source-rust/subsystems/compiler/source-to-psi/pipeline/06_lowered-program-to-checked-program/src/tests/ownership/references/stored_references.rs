@@ -70,6 +70,42 @@ machine build_entry(cell: @mutable Cell) {{
     );
 }
 
+#[test]
+fn writing_through_a_stored_write_only_reference_keeps_its_access_and_backing() {
+    let source = r#"
+data Cell { value: u32; neighbor: u32; }
+data Output<'view> { cell: @'view write Cell; }
+machine update(cell: @write Cell) {
+    let output: Output = Output { cell: cell };
+    output.cell.value = 42;
+}
+machine entry() crashes? Trap {
+    mutable cell: Cell = Cell { value: 7, neighbor: 19 };
+    update(@write cell);
+    transition cell.value == 42 && cell.neighbor == 19 {
+        true -> done(), false -> fail()
+    }
+    machine done() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+"#;
+    assert_eq!(
+        run(source),
+        Ok(terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Unit
+        ))
+    );
+    let reads_previous_value = source.replace(
+        "output.cell.value = 42",
+        "output.cell.value = output.cell.neighbor",
+    );
+    let failure = run(&reads_previous_value).unwrap_err();
+    assert!(
+        failure.contains("cannot read stored contents through write-only access"),
+        "{failure}"
+    );
+}
+
 /// The twin: the stored reference is shared, so nothing is stored through
 /// it. ownership.md, "Borrows and aliases": `@T` grants "Shared observation
 /// under its loan contract."

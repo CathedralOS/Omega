@@ -2913,10 +2913,7 @@ fn the_verdict_rejects_a_program_with_an_unestablished_use() {
     assert!(used.message().starts_with("unestablished storage: "));
 }
 
-/// Elaboration refuses a dispatch with no arm for a declared case as
-/// `Unestablished`. The verdict takes that as a rejection of the program, not
-/// as a defect of the route and not as a hand-back, and invents no source
-/// position for a closure that has no source correspondence.
+/// Preserve the storage refusal and its block when elaboration has no source span.
 #[test]
 fn the_verdict_rejects_a_closure_elaboration_refused_as_unestablished() {
     let refused = terminal_check_tables::Refusal {
@@ -2926,7 +2923,7 @@ fn the_verdict_rejects_a_closure_elaboration_refused_as_unestablished() {
             terminal_check_tables::Construct::Block(id(2)),
         ),
         source_span: None,
-        detail: String::from("a dispatch selects no arm for a declared case"),
+        detail: String::from("the source place has no established value"),
         obligation: None,
     };
     let RouteVerdict::Rejected {
