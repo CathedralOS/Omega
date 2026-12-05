@@ -69,11 +69,11 @@ impl AdmittedComponentProvider {
                 if effects.requires_progress()
                     || lock_order
                         .as_ref()
-                        .is_some_and(|s| s.has_nontrivial_summary()) =>
+                        .is_some_and(|s| s.has_progress_obligation()) =>
             {
                 ProgressScope::OpenInterface
             }
-            ImportProgress::LockOrder(ref summary) if summary.has_nontrivial_summary() => {
+            ImportProgress::LockOrder(ref summary) if summary.has_progress_obligation() => {
                 ProgressScope::OpenInterface
             }
             _ => ProgressScope::Executable,
@@ -228,7 +228,21 @@ pub fn admit_component_provider<'receiver>(
             provider.module(),
             selected.candidate,
         ) {
-            ImportProgress::LockOrder(std::sync::Arc::new(summary))
+            // A summary without a caller-side progress obligation still relies
+            // on the supplier body itself having no unproved local waits.
+            if !summary.has_progress_obligation()
+                && private_wait_failure(
+                    provider.module(),
+                    selected.candidate,
+                    ProgressScope::Executable,
+                    |_| None,
+                )
+                .is_some()
+            {
+                ImportProgress::Unresolved
+            } else {
+                ImportProgress::LockOrder(std::sync::Arc::new(summary))
+            }
         } else if private_wait_failure(
             provider.module(),
             selected.candidate,

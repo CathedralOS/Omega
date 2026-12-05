@@ -989,3 +989,71 @@ fn runtime_index_wildcard_normalizes_to_all_elements_and_overlaps_fixed_index() 
     assert!(fixed_res.conflicts_with(&wild_res));
     assert!(!wild_res.conflicts_with(&disjoint_res));
 }
+
+#[test]
+fn opaque_boundary_call_keeps_nontrivial_summary_without_import_progress_obligation() {
+    let (m1, o1) = id(1);
+
+    // Pure lock-context hazards must stay in the exported lock-order summary
+    // so callers holding a lock across the import still reject, while callers
+    // holding no lock do not owe a synchronization progress discharge.
+    for summary in [
+        LockOrderSummary {
+            opaque_boundary_call: Some((m1, o1)),
+            ..LockOrderSummary::default()
+        },
+        LockOrderSummary {
+            enables_interrupts: true,
+            ..LockOrderSummary::default()
+        },
+        LockOrderSummary {
+            may_crash: true,
+            ..LockOrderSummary::default()
+        },
+    ] {
+        assert!(summary.has_nontrivial_summary());
+        assert!(!summary.has_progress_obligation());
+        assert!(
+            !SelectedCall::ImportedLockOrder(std::sync::Arc::new(summary)).owes_import_progress()
+        );
+    }
+
+    // Negative twin: lock acquisitions, unresolved callbacks, divergence,
+    // worker preparation, non-formal waits, and atomic spin cycles keep both.
+    let lock_a = LockSubject {
+        parameter: 0,
+        path: vec![],
+    };
+    for summary in [
+        LockOrderSummary {
+            acquires: vec![lock_a],
+            ..LockOrderSummary::default()
+        },
+        LockOrderSummary {
+            unknown_call: Some((m1, o1)),
+            ..LockOrderSummary::default()
+        },
+        LockOrderSummary {
+            may_diverge: true,
+            ..LockOrderSummary::default()
+        },
+        LockOrderSummary {
+            prepares_workers: true,
+            ..LockOrderSummary::default()
+        },
+        LockOrderSummary {
+            nonformal_wait: Some((m1, o1)),
+            ..LockOrderSummary::default()
+        },
+        LockOrderSummary {
+            cycle_wait_formals: vec![0],
+            ..LockOrderSummary::default()
+        },
+    ] {
+        assert!(summary.has_nontrivial_summary());
+        assert!(summary.has_progress_obligation());
+        assert!(
+            SelectedCall::ImportedLockOrder(std::sync::Arc::new(summary)).owes_import_progress()
+        );
+    }
+}

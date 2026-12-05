@@ -28,9 +28,9 @@ impl SelectedCall {
                 effects.requires_progress()
                     || lock_order
                         .as_ref()
-                        .is_some_and(|s| s.has_nontrivial_summary())
+                        .is_some_and(|s| s.has_progress_obligation())
             }
-            Self::ImportedLockOrder(summary) => summary.has_nontrivial_summary(),
+            Self::ImportedLockOrder(summary) => summary.has_progress_obligation(),
             Self::ImportedWait(_) | Self::UnresolvedImport => true,
             Self::Local(_) | Self::PendingProvider => false,
         }
