@@ -195,6 +195,7 @@ pub(super) struct Frame<'m> {
     pub(super) arrival: Option<Arrival<'m>>,
     visited: BranchFacts<BlockId, usize>,
     pub(super) bindings: Bindings<'m>,
+    pub(super) async_shared_places: Vec<PlaceId>,
     scalar_types: Rc<OnceCell<crate::MachineScalarIndex<'m>>>,
     pub(super) return_to: Destination,
 }
@@ -217,11 +218,19 @@ impl<'m> Frame<'m> {
             arrival: None,
             visited,
             bindings,
+            async_shared_places: Vec::new(),
             return_to,
             scalar_types: Rc::default(),
         })
     }
-    pub(super) fn forget_storage(&mut self) {
+    pub(super) fn forget_storage(&mut self, async_shared_allocations: &[usize]) {
+        for (place, loc) in self.bindings.places.entries() {
+            if loc.is_async_shared(async_shared_allocations)
+                && !self.async_shared_places.contains(place)
+            {
+                self.async_shared_places.push(*place);
+            }
+        }
         self.bindings.places = BranchFacts::default();
         if let Some(arrival) = &mut self.arrival {
             arrival.bindings.places = BranchFacts::default();
@@ -541,7 +550,8 @@ impl<'m> Frame<'m> {
         Some(())
     }
 
-    pub(super) fn arrive(&mut self) -> Option<()> {
+    pub(super) fn arrive(&mut self, certain: bool) -> Option<()> {
+        const MAX_CERTAIN_BLOCK_REVISITS: usize = 256;
         let Arrival {
             block,
             bindings: binding,
@@ -549,7 +559,14 @@ impl<'m> Frame<'m> {
         } = self.arrival.take()?;
         let visits = self.visited.get(&block.id).copied().unwrap_or(0);
         const MAX_FRAME_BLOCK_VISITS: usize = 4;
-        if visits >= MAX_FRAME_BLOCK_VISITS {
+        let max_visits = if certain
+            || self.machine.contract.termination == semantic_vocabulary::Termination::Terminates
+        {
+            MAX_CERTAIN_BLOCK_REVISITS
+        } else {
+            MAX_FRAME_BLOCK_VISITS
+        };
+        if visits >= max_visits {
             return None;
         }
         self.visited.insert(block.id, visits + 1);

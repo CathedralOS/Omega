@@ -152,7 +152,7 @@ impl<'m, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analysis<'m, '_, B> {
             if frame.arrival.is_none() {
                 return Some(frame);
             }
-            frame.arrive()?;
+            frame.arrive(false)?;
         }
     }
 }

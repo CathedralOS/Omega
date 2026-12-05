@@ -356,3 +356,112 @@ machine build_entry() reaches ExternalGate terminates? {
 "#;
     expect_unproved_progress_at(multi_block_atomic_spin, "spin_wait");
 }
+
+#[test]
+fn shared_parameter_retry_wait_defers_pending_provider_and_rejects_unstarted_wait() {
+    let make_program = |body: &str| {
+        format!(
+            r#"
+public data Pool {{ active: AtomicU64; }}
+public boundary trait Park {{
+    machine wait(cell: @AtomicU64, seen: u64) reaches none blocks?;
+}}
+public boundary trait Host {{
+    machine spawn(pool: @Pool) reaches none;
+}}
+machine wait_idle(pool: @Pool)
+reaches Park
+blocks?
+terminates? {{
+    let active: u64 = pool.active.load(Receive);
+    transition active == 0u64 {{
+        true -> done(),
+        false -> blocks? park_idle(pool, active)
+    }}
+
+    machine park_idle(pool: @Pool, active: u64)
+    reaches Park
+    blocks?
+    terminates? {{
+        blocks? Park::wait(@pool.active, active);
+        blocks? wait_idle(pool)
+    }}
+
+    machine done() reaches none {{}}
+}}
+machine start_and_wait(pool: @Pool)
+reaches Host + Park
+blocks?
+terminates? {{
+    Host::spawn(pool);
+    blocks? wait_idle(pool);
+}}
+machine build_entry()
+reaches Host + Park
+blocks?
+terminates? {{
+    mutable pool: Pool;
+    {body}
+}}
+"#
+        )
+    };
+
+    // Positive executable (empty / idle pool): `active == 0` exits immediately
+    // even without starting workers.
+    let idle = make_program("pool.active.store(0u64, Publish); blocks? wait_idle(@pool);");
+    let verdict =
+        judge_build_published(&idle, &[], terminal_codec::TerminalPublication::Portable).unwrap();
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("idle pool wait must pass Stage 06: {verdict:?}");
+    };
+
+    // Open-interface library check: both `wait_idle(pool: @Pool)` and
+    // `start_and_wait(pool: @Pool)` (which passes `@pool` through a
+    // `PendingProvider` boundary before waiting) must pass `OpenInterface` when
+    // checked with pending providers.
+    let artifact = accepted.publish().unwrap().artifact;
+    let bytes =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&artifact.to_bytes()).unwrap();
+    let module = bytes.semantic_module();
+    let pending_boundary = |slot| {
+        module
+            .boundary_machine(slot)
+            .and_then(|row| row.declaration.as_ref())
+            .is_some_and(|decl| decl.execution == terminal_psi::CheckedBoundaryExecution::Provider)
+            .then_some(terminal_semantics::synchronization::SelectedCall::PendingProvider)
+    };
+    let open_shared_machines: Vec<_> = module
+        .machines
+        .iter()
+        .filter(|m| m.structural_parameters.len() == 1)
+        .map(|m| m.id)
+        .collect();
+    assert!(
+        !open_shared_machines.is_empty(),
+        "expected shared-parameter helper machines in compiled module"
+    );
+    for id in open_shared_machines {
+        assert_eq!(
+            private_wait_failure(module, id, ProgressScope::OpenInterface, pending_boundary,),
+            None,
+            "shared-parameter library machine {id:?} must pass OpenInterface with pending providers"
+        );
+    }
+
+    // Negative twin 1: calling `wait_idle(@pool)` in `Executable` with
+    // non-zero `active` and no async worker must be rejected.
+    let unstarted = make_program("pool.active.store(1u64, Publish); blocks? wait_idle(@pool);");
+    let v_unstarted = crate::tests::build_purpose::judge_build(&unstarted).unwrap();
+    assert!(
+        matches!(v_unstarted, RouteVerdict::Rejected { .. }),
+        "unstarted wait_idle must reject: {v_unstarted:?}"
+    );
+    expect_unproved_progress_at(&unstarted, "wait_idle");
+
+    // Negative twin 2: a synchronous `PendingProvider` call (`Host::spawn`)
+    // before `wait_idle(@pool)` does not establish concurrent mutation in Stage 06.
+    let unproved_pending =
+        make_program("pool.active.store(1u64, Publish); blocks? start_and_wait(@pool);");
+    expect_unproved_progress_at(&unproved_pending, "start_and_wait");
+}

@@ -83,6 +83,14 @@ impl<K: PageKey, V: Clone> BranchFacts<K, V> {
         }
     }
 
+    pub fn entries(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.first.iter().flat_map(|page| page.entries()).chain(
+            self.later
+                .iter()
+                .flat_map(|outer| outer.entries().flat_map(|(_, page)| page.entries())),
+        )
+    }
+
     pub fn extend(&mut self, other: Self) {
         self.join(&other, Membership::Either, |left, right| {
             left.clone_from(right);

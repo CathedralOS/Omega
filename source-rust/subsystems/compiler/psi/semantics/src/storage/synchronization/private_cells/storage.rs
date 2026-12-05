@@ -35,6 +35,9 @@ pub(super) struct Storage {
     // Until the caller observes the step result, a rejected step has the old
     // storage and a returned step has the worker's writes.
     pub(super) step_alternatives: Rc<Vec<usize>>,
+    /// Local allocations shared with an asynchronous native worker thread whose
+    /// body mutates atomics on that allocation. Preserved across opaque returns.
+    pub(super) async_shared_allocations: Rc<Vec<usize>>,
 }
 
 #[derive(Clone)]
@@ -58,8 +61,20 @@ impl Storage {
         self.conditions.assume(condition);
     }
 
+    pub(super) fn mark_async_shared(&mut self, location: &Location) {
+        let shared = Rc::make_mut(&mut self.async_shared_allocations);
+        location.collect_local_ids(shared);
+    }
+
     pub(super) fn join(&mut self, other: &Self, mut arrivals: Arrivals<'_>) {
         self.after_opaque_return |= other.after_opaque_return;
+        if !Rc::ptr_eq(
+            &self.async_shared_allocations,
+            &other.async_shared_allocations,
+        ) {
+            Rc::make_mut(&mut self.async_shared_allocations)
+                .retain(|id| other.async_shared_allocations.contains(id));
+        }
         if !Rc::ptr_eq(&self.selected, &other.selected) {
             Rc::make_mut(&mut self.selected).retain_mut(|(place, value)| {
                 if let Some((_, incoming)) = other.selected.iter().find(|(home, _)| home == place) {
@@ -124,7 +139,7 @@ impl Storage {
         })
     }
 
-    fn fresh_identity(&self) -> usize {
+    pub(super) fn fresh_identity(&self) -> usize {
         let id = self.next_identity.get();
         self.next_identity.set(id + 1);
         id

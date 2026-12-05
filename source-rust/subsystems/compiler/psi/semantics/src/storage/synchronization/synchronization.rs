@@ -2,6 +2,7 @@
 //! Follow definite execution from the selected entry. Stop where another
 //! operation might publish an alias, change the storage, or divert execution.
 
+mod async_workers;
 mod component;
 mod composition;
 mod facts;

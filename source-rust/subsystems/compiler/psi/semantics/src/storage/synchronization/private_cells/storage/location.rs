@@ -96,6 +96,31 @@ impl Location {
         shared
     }
 
+    pub(in super::super) fn is_async_shared(&self, shared_allocations: &[usize]) -> bool {
+        if shared_allocations.is_empty() {
+            return false;
+        }
+        let mut any = false;
+        let mut all_shared = true;
+        self.each_home(|home, _| {
+            any = true;
+            all_shared &= home
+                .local_id()
+                .is_some_and(|id| shared_allocations.contains(&id));
+        });
+        any && all_shared
+    }
+
+    pub(in super::super) fn collect_local_ids(&self, out: &mut Vec<usize>) {
+        self.each_home(|home, _| {
+            if let Some(id) = home.local_id()
+                && !out.contains(&id)
+            {
+                out.push(id);
+            }
+        });
+    }
+
     pub(super) fn select(
         &mut self,
         window: std::ops::Range<u64>,
