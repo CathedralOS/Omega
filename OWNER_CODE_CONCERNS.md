@@ -74,11 +74,3 @@ framework or a list of unimplemented features.
 10. **Verifying costs more than writing.** You waited longer than you worked.
 
 ## Entries
-
-### The proof search reports nesting as a spent step budget
-
-- Category: A verdict with nothing behind it.
-- Where: [`Prover::enter_search`](source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/proofs/prove/prove.rs#L1450) and the [zero-step depth test](source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/proofs/prove/tests.rs#L30).
-- Saw: With `level >= n` established, a call checks the nested goal `G(0)` where `G(n) = level >= n` and `G(i) = level >= i && (level < -(i + 1) || G(i + 1))`. At 63 pairs it checks. At 64 the public request reports code 37, `proof_search_goal_steps`, at the call. The 128-level stack guard sets the same exhaustion flag as the step counter. The existing depth test sets the guard on a fresh prover and receives that flag before the first goal runs.
-- Cost: The request reports 100,001 steps requested against a grant of 100,000 without measuring that work. Callers cannot tell why checking stopped. An explicit work stack could handle nesting within the specified step budget. [Proof-work provisions](wiki/spec/build/compiler_request.md#unproved-goal-form-publication)
-- Reported: 2026-12-04, Codex, while qualifying public incomplete proof outcomes.

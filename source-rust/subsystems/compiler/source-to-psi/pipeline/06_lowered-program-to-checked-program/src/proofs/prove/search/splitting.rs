@@ -717,7 +717,6 @@ impl<'a> Prover<'a> {
         branch.case_combinations_exhausted = self.case_combinations_exhausted;
         branch.remaining_steps = self.remaining_steps;
         branch.steps_exhausted = self.steps_exhausted;
-        branch.search_depth = self.search_depth;
         // The parent resumes after this branch. Nested cuts are popped by
         // split on both a successful proof and a failed alternative.
         branch.active_cuts = std::mem::take(&mut self.active_cuts);
