@@ -3321,7 +3321,10 @@ machine entry() -> u64 reaches none {{
             );
         }
     }
+}
 
+#[test]
+fn selecting_a_conformer_checks_its_evaluated_const_index() {
     for (owner_index, accepts) in [("2 + 2", true), ("2 + 3", false)] {
         let text = format!(
             r#"
