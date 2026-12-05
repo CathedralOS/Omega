@@ -12,7 +12,8 @@ pub(crate) use selection::FailedDomain;
 #[cfg(test)]
 use selection::candidate_position;
 use selection::{
-    FunctionRoster, admissible_split_indexed, select_roster_candidate, step_dominance,
+    FunctionRoster, admissible_rematerialization_indexed, admissible_split_indexed,
+    select_roster_candidate, step_dominance,
 };
 use single_function::SingleFunctionRecovered;
 #[cfg(test)]
@@ -31,7 +32,10 @@ use crate::allocation::{
     spill_selected_runtime_value, spill_selected_runtime_value_with_crossing_status,
     split_selected_runtime_value,
 };
-use crate::allocation::{ValidatedRuntimeSpill, ValidatedRuntimeSplit, ValidatedSelectedAnalysis};
+use crate::allocation::{
+    ValidatedRuntimeRematerialization, ValidatedRuntimeSpill, ValidatedRuntimeSplit,
+    ValidatedSelectedAnalysis,
+};
 use optimization_core::OptimizationWorkBudget;
 use register_homes::PostAllocationSelectedTransformation;
 use selected_instruction_analyses::SelectedProgramView;

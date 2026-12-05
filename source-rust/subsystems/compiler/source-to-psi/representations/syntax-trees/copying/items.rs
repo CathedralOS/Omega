@@ -578,9 +578,6 @@ impl SyntaxCopy<'_> {
                 transparent_formula_source_span: proposition.transparent_formula_source_span,
                 body: match proposition.body {
                     PropositionBody::Primitive => PropositionBody::Primitive,
-                    PropositionBody::Witness { evidence } => PropositionBody::Witness {
-                        evidence: self.copy_type_reference_handle(other, evidence),
-                    },
                     PropositionBody::Transparent { proposition } => PropositionBody::Transparent {
                         proposition: self.copy_expression_handle(other, proposition),
                     },

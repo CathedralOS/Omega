@@ -25,19 +25,57 @@ use typed_trees::static_operand_binding::{Served, Stop, named_type, unserved};
 
 mod active_cases;
 
+/// Cached target symbols (machine and entry state) for the core reflection
+/// visitor declarations present in the program, avoiding per-call symbol and
+/// vocabulary lookups in `elaborate`.
+pub(super) struct ReflectionTargets {
+    entries: Vec<(SymbolHandle, ReflectionOperation)>,
+}
+
+impl ReflectionTargets {
+    pub(super) fn collect(program: &TypedTrees) -> Self {
+        let mut entries = Vec::new();
+        for machine in program.machines() {
+            let Some(operation) = reflection_operation_for_machine(program, machine.symbol) else {
+                continue;
+            };
+            entries.push((machine.symbol, operation));
+            for state in program.machine_states(machine) {
+                entries.push((state.symbol, operation));
+            }
+        }
+        Self { entries }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn lookup(&self, target: SymbolHandle) -> Option<ReflectionOperation> {
+        self.entries
+            .iter()
+            .find_map(|&(symbol, operation)| (symbol == target).then_some(operation))
+    }
+}
+
 /// Expand reflection visitors into checked calls. A refusal belongs to the
 /// machine that names the visitor, so an unused generic body can remain open.
 pub(super) fn elaborate(
     program: &mut TypedTrees,
     position: usize,
+    targets: &ReflectionTargets,
 ) -> Result<(), (Stop, source_text::SourceSpan)> {
+    if targets.is_empty() {
+        return Ok(());
+    }
     // Almost no state calls a visitor, so the scan borrows the program and
     // clones the machine, state and call only once it has found one.
     let state_count = program.machine_states(&program.machines()[position]).len();
     for state_index in 0..state_count {
         // Rewriting a state replaces its statement span, so each pass over
         // the state starts again from the new span.
-        while let Some((site, operation)) = reflection_site(program, position, state_index) {
+        while let Some((site, operation)) = reflection_site(program, position, state_index, targets)
+        {
             let machine = program.machines()[position].clone();
             let state = program.machine_states(&machine)[state_index].clone();
             let StatementNode::Call(call) = program.statement_table.statement(site) else {
@@ -68,13 +106,14 @@ fn reflection_site(
     program: &TypedTrees,
     position: usize,
     state_index: usize,
+    targets: &ReflectionTargets,
 ) -> Option<(StatementHandle, ReflectionOperation)> {
     let state = &program.machine_states(&program.machines()[position])[state_index];
     state.statement_nodes.handles().find_map(|handle| {
         let StatementNode::Call(call) = program.statement_table.statement(handle) else {
             return None;
         };
-        Some((handle, reflection_operation(program, call.target_symbol)?))
+        Some((handle, targets.lookup(call.target_symbol)?))
     })
 }
 
@@ -90,10 +129,12 @@ enum ReflectionOperation {
     ActiveCases(ReferenceAccess),
 }
 
-fn reflection_operation(program: &TypedTrees, target: SymbolHandle) -> Option<ReflectionOperation> {
+fn reflection_operation_for_machine(
+    program: &TypedTrees,
+    machine: SymbolHandle,
+) -> Option<ReflectionOperation> {
     use ReflectionOperation::{ActiveCases, Record};
-    let machine = declaration(program, target)?;
-    match program.core_vocabulary(machine.symbol)? {
+    match program.core_vocabulary(machine)? {
         CoreVocabulary::Reflection(ReflectionDeclaration::InspectRecordFields) => {
             Some(Record(RecordQuery::Inspect))
         }

@@ -217,7 +217,9 @@ fn applied(
 fn applying_plans_shares_one_round_until_an_application_edits_a_machine() {
     // In order on one worker, the left walk replays the middle machine into
     // the table, and the right walk, against the same module, finds it there.
-    // The left edit starts a fresh round for the module it leaves.
+    // Editing LEFT invalidates only LEFT's slot in the carried bundle, so
+    // unaffected callee summaries (MIDDLE) stay warm across the edit, while
+    // editing MIDDLE invalidates MIDDLE's summary for subsequent walks.
     let (unedited, module) = applied(1, 0);
     let held = |walked: &[(MachineId, String, bool)]| {
         walked
@@ -233,9 +235,15 @@ fn applying_plans_shares_one_round_until_an_application_edits_a_machine() {
     let (edited, module) = applied(1, LEFT);
     assert_eq!(
         held(&edited),
-        [(LEFT, false), (RIGHT, false), (MIDDLE, true), (LEAF, true)]
+        [(LEFT, false), (RIGHT, true), (MIDDLE, true), (LEAF, true)]
     );
     assert_eq!(module.machines[0].attachment, Some(id(LEFT)));
+    let (edited_middle, middle_module) = applied(1, MIDDLE);
+    assert_eq!(
+        held(&edited_middle),
+        [(LEFT, false), (RIGHT, true), (MIDDLE, true), (LEAF, false)]
+    );
+    assert_eq!(middle_module.machines[2].attachment, Some(id(LEFT)));
     // Each walk asserted it planned what it plans alone. On several workers
     // static callee-first waves plan and apply LEAF and MIDDLE before LEFT's
     // edit, so only RIGHT needs re-planning after LEFT mutates (5 walks total).

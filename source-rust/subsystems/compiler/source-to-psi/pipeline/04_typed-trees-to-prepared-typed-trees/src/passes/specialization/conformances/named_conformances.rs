@@ -15,20 +15,35 @@ pub(super) fn serve(
     site: Site,
     captures: &mut NamedConformanceCaptureIndex,
     generated: &mut super::GeneratedMachines,
+    index: &mut super::SpecializationIndex,
+    holder_in_generic_conformance: bool,
 ) -> Served<bool> {
     let Some(call) = site.call(program) else {
         return Ok(false);
     };
-    // A named implementation over static record arguments is prepared at
-    // the identity its application has now.
-    let receiver = match call {
+    let receiver_symbol = match call {
         StaticArgumentCall::Expression(_, written) => program
             .expression_table
             .name_path_node(written.receiver)
             .map(|name| name.symbol),
-        StaticArgumentCall::Statement(statement) => Some(statement.receiver_symbol),
+        StaticArgumentCall::Statement(statement) => statement
+            .receiver_symbol
+            .is_valid()
+            .then_some(statement.receiver_symbol),
+    };
+    let receiver_may_be_conformance = receiver_symbol.is_some_and(|symbol| {
+        symbol.is_valid()
+            && (!program.symbols.symbols().nodes().is_valid(symbol)
+                || program.symbols.get(symbol).kind == symbols::SymbolKind::Conformance)
+    });
+    if !receiver_may_be_conformance && !holder_in_generic_conformance {
+        return Ok(false);
     }
-    .filter(|symbol| program.conformance_by_symbol(*symbol).is_some());
+    // A named implementation over static record arguments is prepared at
+    // the identity its application has now.
+    let receiver = receiver_symbol.filter(|symbol| {
+        receiver_may_be_conformance && program.conformance_by_symbol(*symbol).is_some()
+    });
     if let Some(receiver) = receiver {
         program
             .prepare_static_record_implementation_signatures(Some(receiver))
@@ -58,6 +73,7 @@ pub(super) fn serve(
         program
             .prepare_applied_callable_signatures_for_application(supplier, qualifier)
             .map_err(unserved)?;
+        index.mark_closed_requirements_dirty();
         !crate::source_state::domain::index_argument_is_closed_with_substitutions(
             program,
             qualifier,
@@ -103,6 +119,7 @@ pub(super) fn serve(
         if group.declaration(declared).map_err(Stop::Defect)?.is_none() {
             let declarations =
                 copy_member(program, declared, &parameters, group.binding_application())?;
+            index.mark_closed_requirements_dirty();
             program
                 .captured_machine_applications
                 .get_mut(handle)
@@ -126,6 +143,7 @@ pub(super) fn serve(
             &parameters,
             application.callable_application,
         )?;
+        index.mark_closed_requirements_dirty();
         let handle = program
             .captured_machine_applications
             .insert(CapturedMachineApplication {
@@ -142,9 +160,10 @@ pub(super) fn serve(
         return Ok(false);
     };
     if specialize_own_arguments(program, site, declared, handle, generated)? {
+        index.mark_closed_requirements_dirty();
         // The requirement's own parameters close at the same arguments, as
         // for a call to a closed implementation's member.
-        super::serve(program, site, generated)?;
+        super::serve(program, site, generated, index)?;
     }
     Ok(true)
 }

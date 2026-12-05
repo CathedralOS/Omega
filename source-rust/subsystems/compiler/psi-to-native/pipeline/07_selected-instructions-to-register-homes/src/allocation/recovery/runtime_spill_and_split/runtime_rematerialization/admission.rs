@@ -94,15 +94,22 @@ pub(crate) fn admit<'source>(
                     !integer.is_address() && matches!(integer.bits(), Some(1..=64))
                 }
             };
-            if !matches!(lineage, Lineage::Value(_))
-                || !scalar_payload
-                || !matches!(
+            let valid_lineage = match lineage {
+                Lineage::Value(_) => matches!(
                     victim.definition_site,
                     Some(ValueDefinitionSite::FunctionParameter(_))
                         | Some(ValueDefinitionSite::BlockParameter { .. })
                         | Some(ValueDefinitionSite::Node { .. })
-                )
+                ),
+                Lineage::AbiTransport { .. } | Lineage::Scratch => victim.definition_site.is_none(),
+            };
+            if !valid_lineage
+                || !scalar_payload
                 || !function.blocks.has_materialize_definition(register)
+                || function
+                    .memory_accesses
+                    .iter()
+                    .any(|access| access.instruction == definition)
             {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }

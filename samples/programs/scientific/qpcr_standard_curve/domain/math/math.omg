@@ -3,24 +3,29 @@
 // Exponential reduces by 128, takes 32 Taylor terms, then squares seven times.
 // Callers establish finite arguments; representability is checked separately.
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-public machine logarithm(value: f64) -> f64 {
+use {omega}/language/core/nat.omg;
+public machine logarithm(value: f64) -> f64 terminates? {
     transition { _ -> reduce(value, 0.0) }
-    machine reduce(value: f64, offset: f64) -> f64 {
+    machine reduce(value: f64, offset: f64) -> f64 terminates? {
         transition value >= 2.0 { true -> reduce(value / 2.0, offset + 0.6931471805599453094), _ -> series(value, offset) }
     }
     machine series(value: f64, offset: f64) -> f64 {
         let ratio: f64 = (value - 1.0) / (value + 1.0);
-        transition { _ -> term(ratio * ratio, ratio, 1.0, 0.0, offset, 0 as + |numeric_policy|::Wrapping) }
+        transition { _ -> term(ratio * ratio, ratio, 1.0, 0.0, offset, 0) }
     }
-    machine term(square: f64, power: f64, denominator: f64, sum: f64, offset: f64, count: i32 in |numeric_policy|::Wrapping) -> f64 {
+    machine term(square: f64, power: f64, denominator: f64, sum: f64, offset: f64, count: u64) -> f64
+    requires count <= 39
+    terminates by count -> |nat|::Nat::IncreasingTo(39) {
         let total: f64 = sum + power / denominator;
         transition count < 39 { true -> term(square, power * square, denominator + 2.0, total, offset, count + 1), _ -> (offset + 2.0 * total) / 2.3025850929940456840 }
     }
 }
 public machine exponential(value: f64) -> f64 {
     let reduced: f64 = value / 128.0;
-    transition { _ -> term(reduced, 1.0, 1.0, 1.0, 1 as + |numeric_policy|::Wrapping) }
-    machine term(reduced: f64, sum: f64, previous: f64, denominator: f64, count: i32 in |numeric_policy|::Wrapping) -> f64 {
+    transition { _ -> term(reduced, 1.0, 1.0, 1.0, 1) }
+    machine term(reduced: f64, sum: f64, previous: f64, denominator: f64, count: u64) -> f64
+    requires count <= 32
+    terminates by count -> |nat|::Nat::IncreasingTo(32) {
         let next: f64 = previous * reduced / denominator;
         let total: f64 = sum + next;
         transition count < 32 { true -> term(reduced, total, next, denominator + 1.0, count + 1), _ -> square(total) }
@@ -36,10 +41,11 @@ public machine exponential(value: f64) -> f64 {
 // Array windows carry the validated standard prefix. The loops retain signed
 // indexes and exact element extents; no helper receives the unused array tail.
 public machine residual_sum(logarithms: @[f64], cycles: @[f64], residuals: @mutable [f64], slope: f64, intercept: f64) -> f64
-crashes? Trap terminates?
+crashes? Trap logarithms.length != cycles.length || cycles.length != residuals.length
+terminates?
 {
     transition logarithms.length == cycles.length && cycles.length == residuals.length { true -> scan(logarithms, cycles, residuals, slope, intercept, 0 as + |numeric_policy|::Wrapping, 0.0), _ -> bad() }
-    machine bad() -> f64 { crash Trap; }
+    machine bad() -> f64 crashes Trap { crash Trap; }
     machine scan(logarithms: @[f64], cycles: @[f64], residuals: @mutable [f64], slope: f64, intercept: f64, index: i32 in |numeric_policy|::Wrapping, sum: f64) -> f64
     requires logarithms.length == cycles.length && cycles.length == residuals.length terminates?
     {

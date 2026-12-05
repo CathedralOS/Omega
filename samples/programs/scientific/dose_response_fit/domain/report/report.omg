@@ -1,3 +1,4 @@
+use {omega}/language/core/nat.omg;
 use domain/mathematics/mathematics.omg;
 use domain/model/model.omg;
 use {omega}/language/core/float_operations.omg;
@@ -6,7 +7,7 @@ use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
-// Fixed six-decimal reporting; bounded input makes all scaled values fit i64.
+// Fixed six-decimal reporting; bounded input makes all scaled values fit u64.
 // Round magnitude half upward and retain the sign separately.
 machine number(value: f64) reaches |process_authority|::StandardOutput {
     let mutable bytes: [u8; 21] = "+0000000000000.000000";
@@ -16,38 +17,42 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
     }
     machine negative(bytes: @mutable [u8; 21], value: f64) {
         bytes[0] = 45;
-        let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64((0.0 - value) * 1000000.0 + 0.5);
-        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 20 as + |numeric_policy|::Wrapping) }
+        let scaled: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64((0.0 - value) * 1000000.0 + 0.5);
+        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating, 20) }
     }
     machine positive(bytes: @mutable [u8; 21], value: f64) {
-        let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000.0 + 0.5);
-        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 20 as + |numeric_policy|::Wrapping) }
+        let scaled: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(value * 1000000.0 + 0.5);
+        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating, 20) }
     }
     machine digits(bytes: @mutable [u8; 21],
-                 remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
+                 remaining: u64, position: u64)
+    requires position <= 20
+    terminates by position {
         transition position > 0 && position < 21 {
             true -> separator(bytes, remaining, position),
             _ -> emit(bytes)
         }
     }
     machine separator(bytes: @mutable [u8; 21],
-                    remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
+                    remaining: u64, position: u64)
+    requires position > 0 && position <= 20
+    terminates by position {
         transition position == 14 {
             true -> digits(bytes, remaining, position - 1),
             _ -> store(bytes, remaining, position)
         }
     }
     machine store(bytes: @mutable [u8; 21],
-                remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
-        let digit: i32 = |numeric_conversion|::narrow_i64_to_i32_trapping((remaining % 10 + 48) as - |numeric_policy|::Wrapping);
-        bytes[position as - |numeric_policy|::Wrapping] = |numeric_conversion|::narrow_i32_to_u8_trapping(digit);
+                remaining: u64, position: u64)
+    requires position > 0 && position <= 20
+    terminates by position {
+        bytes[position] = |numeric_conversion|::narrow_u64_to_u8_exact(remaining % 10 + 48);
         transition { _ -> digits(bytes, remaining / 10, position - 1) }
     }
     machine emit(bytes: @[u8; 21]) { |console|::Console::write_line(@bytes[..]); }
 }
 public machine report(observations: @|model|::Observations, fit: @|model|::Fit) reaches |process_authority|::StandardOutput
 invokes |console|::Console
-crashes? Trap
 {
     |console|::Console::write_line("dose_response_fit synthetic bounded 4PL");
     |console|::Console::write_line("converged=true"); |console|::Console::write_line("identifiable=true");
@@ -74,7 +79,7 @@ crashes? Trap
         |console|::Console::write("sse="); number(fit.candidate.sse);
         |console|::Console::write("sigma="); number(observations.sigma);
         |console|::Console::write("profile_cutoff="); number(fit.cutoff);
-        |console|::Console::write("iterations="); number(|float_operations|::F64::from_i32(fit.candidate.iterations as - |numeric_policy|::Wrapping as i32));
+        |console|::Console::write("iterations="); number(|float_operations|::F64::from_u64(fit.candidate.iterations));
         |console|::Console::write("lowdose_asymptote_lower="); number(fit.lower[0]);
         |console|::Console::write("lowdose_asymptote_upper="); number(fit.upper[0]);
         |console|::Console::write("highdose_asymptote_lower="); number(fit.lower[1]);
@@ -85,33 +90,40 @@ crashes? Trap
         |console|::Console::write("slope_upper="); number(fit.upper[3]);
         |console|::Console::write("half_dose_lower="); number(|mathematics|::exponential(fit.lower[2]));
         |console|::Console::write("half_dose_upper="); number(|mathematics|::exponential(fit.upper[2]));
-        transition { _ -> endpoints(observations, fit, 0 as + |numeric_policy|::Wrapping) }
+        transition { _ -> endpoints(observations, fit, 0) }
     }
-    machine endpoints(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
-        transition position >= 0 && position < 8 {
+    machine endpoints(observations: @|model|::Observations, fit: @|model|::Fit, position: u64)
+    requires position <= 8
+    terminates by position -> |nat|::Nat::IncreasingTo(8) {
+        transition position < 8 {
             true -> endpoint(observations, fit, position),
-            _ -> samples(observations, fit, 0 as + |numeric_policy|::Wrapping)
+            _ -> samples(observations, fit, 0)
         }
     }
-    machine endpoint(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write("profile_endpoint_sse_"); |console|::Console::write_byte((position + 48) as - |numeric_policy|::Wrapping); |console|::Console::write("=");
-        number(fit.endpoint_sse[position as - |numeric_policy|::Wrapping]);
+    machine endpoint(observations: @|model|::Observations, fit: @|model|::Fit, position: u64)
+    requires position < 8
+    terminates by position -> |nat|::Nat::IncreasingTo(8) {
+        |console|::Console::write("profile_endpoint_sse_"); |console|::Console::write_byte((position + 48) as i32); |console|::Console::write("=");
+        number(fit.endpoint_sse[position]);
         transition { _ -> endpoints(observations, fit, position + 1) }
     }
-    machine samples(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
-        transition position >= 0 && position < 32 && position < observations.count {
+    machine samples(observations: @|model|::Observations, fit: @|model|::Fit, position: u64)
+    requires position <= 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        transition position < 32 && position < observations.count {
             true -> sample(observations, fit, position),
             _ -> done()
         }
     }
-    machine sample(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
-        let row_index: i32 = position as - |numeric_policy|::Wrapping;
-        |console|::Console::write("prediction_"); |console|::Console::write_byte((position / 10 + 48) as - |numeric_policy|::Wrapping);
-        |console|::Console::write_byte((position % 10 + 48) as - |numeric_policy|::Wrapping); |console|::Console::write("=");
-        number(fit.reconstruction[row_index]);
-        |console|::Console::write("residual_"); |console|::Console::write_byte((position / 10 + 48) as - |numeric_policy|::Wrapping);
-        |console|::Console::write_byte((position % 10 + 48) as - |numeric_policy|::Wrapping); |console|::Console::write("=");
-        number(fit.residual[row_index]);
+    machine sample(observations: @|model|::Observations, fit: @|model|::Fit, position: u64)
+    requires position < 32
+    terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        |console|::Console::write("prediction_"); |console|::Console::write_byte((position / 10 + 48) as i32);
+        |console|::Console::write_byte((position % 10 + 48) as i32); |console|::Console::write("=");
+        number(fit.reconstruction[position]);
+        |console|::Console::write("residual_"); |console|::Console::write_byte((position / 10 + 48) as i32);
+        |console|::Console::write_byte((position % 10 + 48) as i32); |console|::Console::write("=");
+        number(fit.residual[position]);
         transition { _ -> samples(observations, fit, position + 1) }
     }
     machine done() { |console|::Console::write_line("status=ok"); }
