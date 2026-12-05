@@ -390,10 +390,7 @@ machine make() -> Gate<2> { let value: Gate<2>; value }
 machine start() -> u8 { let value: Gate<2> = make(); value.code }
 ",
     );
-    let make = lowered.machine("make").id;
-    let rejection = lowered
-        .judged(|elaboration| elaboration.local_results = vec![make])
-        .rejected();
+    let rejection = lowered.judged(|_| {}).rejected();
     assert_eq!(
         rejection.unestablished,
         [

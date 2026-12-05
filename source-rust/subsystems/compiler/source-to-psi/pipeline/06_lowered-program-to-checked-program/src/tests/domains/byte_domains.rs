@@ -72,7 +72,9 @@ data Outcome<'reason> {{
     case Accepted(value: u64);
     case Rejected(reason: Rejection<'reason>);
 }}
-machine refuse() -> Outcome {{
+machine refuse() -> Outcome
+ensures result in Outcome::Rejected
+{{
     Outcome::Rejected {{ reason: Rejection {{ reason: "{bytes}" as +Text }} }}
 }}
 machine build_entry() {{
@@ -163,7 +165,7 @@ data Outcome<'reason> {
     case Accepted(value: @'reason [u8]);
     case Rejected(reason: Rejection<'reason>);
 }
-machine accept() -> Outcome { Outcome::Accepted { value: "plan" } }
+machine accept() -> Outcome ensures result in Outcome::Accepted { Outcome::Accepted { value: "plan" } }
 machine build_entry() { let outcome: Outcome = accept(); }
 "#;
     let accepted = match judge_build(source) {
@@ -1356,7 +1358,9 @@ domain u64::Positive::Even
 requires
     is_even_positive(self);
 
-machine keep(a: u64 in PositiveEven, b: u64 in Positive::Even) -> u64 {
+machine keep(a: u64 in PositiveEven, b: u64 in Positive::Even) -> u64
+requires (a as -PositiveEven) <= 100 && (b as -Positive::Even -Positive) <= 100
+{
     (a as -PositiveEven) + (b as -Positive::Even -Positive)
 }
 
@@ -1466,8 +1470,8 @@ domain u64::Positive
 requires
     identity::<u64>(self) > 0;
 
-machine take_bytes(bytes: @[u8] in NonEmptyBytes) -> u64 { bytes.length }
-machine take_pos(n: u64 in Positive) -> u64 { n as -Positive }
+machine take_bytes(bytes: @[u8] in NonEmptyBytes) -> u64 requires bytes.length <= 100 ensures result == bytes.length { bytes.length }
+machine take_pos(n: u64 in Positive) -> u64 requires (n as -Positive) <= 100 ensures result == (n as -Positive) { n as -Positive }
 
 machine build_entry() -> u64 {
     let v: @[u8] in NonEmptyBytes = "omega" as +NonEmptyBytes;
@@ -1531,8 +1535,8 @@ domain [u8; 4]::AsciiTag
 requires
     is_nonempty_ascii(@self[..]);
 
-machine len_ascii(v: @[u8] in NonEmptyAscii) -> u64 { v.length }
-machine len_a(v: @[u8] in StartsWithA) -> u64 { v.length }
+machine len_ascii(v: @[u8] in NonEmptyAscii) -> u64 requires v.length <= 100 ensures result == v.length { v.length }
+machine len_a(v: @[u8] in StartsWithA) -> u64 requires v.length <= 100 ensures result == v.length { v.length }
 
 machine take_tag(tag: [u8; 4] in AsciiTag) -> u8 { (tag as -AsciiTag)[0] }
 

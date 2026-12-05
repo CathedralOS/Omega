@@ -60,7 +60,7 @@ checking into a shared crate does not make it right.
 Facts cannot pick another operator, rename a type, or alter a specialization
 key; canonical identity and proved compatibility stay separate. Extra private
 body facts apply only under the fixed verification unit's
-[local call-summary rules](../../spec/language/state_contracts.md#local-call-summaries).
+[explicit call-contract rules](../../spec/language/state_contracts.md#explicit-call-contracts).
 Abstract requirements stay abstract even when an implementation is visible.
 Written preconditions stand alone; allowed private-entry inference covers every
 call site and callable conversion.

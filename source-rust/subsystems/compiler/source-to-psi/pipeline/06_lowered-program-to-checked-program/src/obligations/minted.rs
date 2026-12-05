@@ -999,16 +999,14 @@ pub(crate) enum ClaimRows<'s, 'r, 'm> {
     /// Walk claims for a single standalone machine (`crate::prepare`).
     #[cfg(any(test, feature = "test-support"))]
     Alone,
-    /// Skip claim walks during inference replay while the module is still
-    /// changing; `finish_discharge` re-checks all claims on the final module.
-    Deferred,
 }
 
 impl<'s, 'r, 'm> ClaimRows<'s, 'r, 'm> {
     pub(crate) fn replays(self) -> Option<&'s crate::ModuleReplays<'r, 'm>> {
         match self {
             Self::Module(replays) => Some(replays),
-            _ => None,
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Alone => None,
         }
     }
 }
@@ -1089,10 +1087,9 @@ pub(crate) fn follow_the_lowered_form(
     })?;
     let own_claims;
     let received = replays.and_then(|replays| replays.received_claims(module, id));
-    let claims = match (rows, received) {
-        (ClaimRows::Deferred, _) => None,
-        (_, Some(received)) => Some(received.as_ref().map_err(Clone::clone)?),
-        (_, None) => {
+    let claims = match received {
+        Some(received) => Some(received.as_ref().map_err(Clone::clone)?),
+        None => {
             // Reuse shared module analyses when available; build locally otherwise.
             let walks = match replays.and_then(|replays| replays.analyses(module)) {
                 Some(analyses) => analyses.affine(id),

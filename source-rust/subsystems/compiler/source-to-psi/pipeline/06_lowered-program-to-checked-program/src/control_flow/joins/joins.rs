@@ -88,9 +88,10 @@ use terminal_check_tables::{
 use terminal_psi::TerminalMachine;
 
 pub(crate) use checking::check;
-pub(crate) use inference::{arrival_goal, fit_inferred_predicate};
+pub(crate) use inference::arrival_goal;
 use scope::arrival;
-pub(crate) use scope::{connective, joined_predicate, project};
+#[cfg(test)]
+use scope::connective;
 
 use crate::graph::Graph;
 use crate::{Discharged, refusal};

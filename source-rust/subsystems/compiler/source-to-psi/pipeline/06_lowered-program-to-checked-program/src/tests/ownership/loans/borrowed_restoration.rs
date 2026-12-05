@@ -1637,11 +1637,11 @@ fn runtime_indexed_borrowed_array_element_move_and_restore() {
              true -> same(p, i, j),\n\
              false -> diff(p, i)\n\
          }\n\
-         machine same(p: @mutable [Inner; 4], i: u64, j: u64) {\n\
+         machine same(p: @mutable [Inner; 4], i: u64, j: u64) requires i < 4 && j < 4 && i == j {\n\
              let old: Inner = move p[i];\n\
              p[j] = move old;\n\
          }\n\
-         machine diff(p: @mutable [Inner; 4], i: u64) {\n\
+         machine diff(p: @mutable [Inner; 4], i: u64) requires i < 4 {\n\
              let old: Inner = move p[i];\n\
              p[i] = move old;\n\
          }\n\

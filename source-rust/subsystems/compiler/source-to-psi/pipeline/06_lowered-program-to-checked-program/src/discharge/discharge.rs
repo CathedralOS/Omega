@@ -17,8 +17,8 @@ mod verification;
 
 pub(crate) use goals::{
     ArrivalDisposition, ArrivalOutcome, VerifiedArrivalEvidence,
-    contains_non_integer_declaration_identity, decide, decide_identity, decide_indexed,
-    decide_indexed_with_arrivals, goal, split_mixed_identity_conjunction, unproved_conservation,
+    contains_non_integer_declaration_identity, decide_identity, decide_indexed_with_arrivals, goal,
+    split_mixed_identity_conjunction, unproved_conservation,
 };
 #[cfg(test)]
 pub(crate) use knowledge_index::NarrowedKnowledge;
@@ -32,22 +32,22 @@ use machine::machine;
 pub(crate) use preparation::prepare;
 pub(crate) use preparation::{
     FormedMachine, InferenceAnalyses, MachineStructure, MachineStructures, ModuleReplays,
-    PreparedMachine, prepare_inhabitation, with_prepared_machine,
+    prepare_inhabitation,
 };
 #[cfg(test)]
 pub(crate) use substitution::published;
 pub(crate) use substitution::{
-    Bindings, CaseAnswer, ErasedTerms, Unbound, at_call_actuals, bound, entry_goal,
+    Bindings, CaseAnswer, ErasedTerms, Unbound, at_call_actuals, entry_goal,
     entry_snapshot_conjuncts, erased_actuals, operation_result, position, push_knowledge,
-    result_equation, returned_for_result, scalar_actual, scalar_actuals, semantics_refusal,
-    storage_conjuncts, substitute, substitute_goal, substitute_observed_premise,
+    result_equation, scalar_actual, scalar_actuals, semantics_refusal, storage_conjuncts,
+    substitute, substitute_goal, substitute_observed_premise,
 };
 pub use verification::derive_contract_obligation;
 pub(crate) use verification::{
     Hypotheses, derive_theorem_obligation, hypotheses, verify, verify_certificate,
 };
 
-use crate::calls::{entry_inputs, result_summaries, static_contracts};
+use crate::calls::static_contracts;
 use crate::control_flow::rankings;
 use crate::control_flow::rankings::FiniteIntegerRanking;
 use crate::effects::operational;
@@ -285,8 +285,6 @@ impl MachineDischarge {
 
 #[derive(Debug, Default)]
 pub struct Discharge {
-    pub(crate) inferred_calls: entry_inputs::InferredCalls,
-    pub(crate) inferred_results: Vec<(MachineId, u32, terminal_psi::ContractClause)>,
     pub machines: IdTable<MachineId, MachineDischarge>,
 }
 
@@ -295,8 +293,6 @@ impl Discharge {
     /// counterexamples after acceptance and seal extraction. Keeps only
     /// deferred branch-warning inputs for `AcceptedAdvisories`.
     pub(crate) fn release_accepted_proofs(&mut self) {
-        self.inferred_calls = entry_inputs::InferredCalls::default();
-        self.inferred_results = Vec::new();
         for (_, machine) in self.machines.iter_mut() {
             machine.verdicts = IdTable::default();
             machine.uses = Vec::new();
@@ -671,10 +667,7 @@ pub(crate) struct ElaborationView<'a> {
 }
 
 pub(crate) struct PreparedDischarge<'l> {
-    private_call_sites: Option<std::sync::Arc<entry_inputs::CallSites>>,
     structures: Option<MachineStructures>,
-    reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
-    invalidated_analyses: Vec<usize>,
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     unreached: Unreached,
     law_instances: Vec<MachineId>,
@@ -682,21 +675,15 @@ pub(crate) struct PreparedDischarge<'l> {
     /// parameters, checked once; `None` for any other module.
     identities: Option<equality::IdentityTables>,
     theorems: Vec<(MachineId, &'l laws::LawJudgment)>,
-    inferred_calls: entry_inputs::InferredCalls,
-    inferred_results: Vec<(MachineId, u32, terminal_psi::ContractClause)>,
 }
 
 impl PreparedDischarge<'_> {
-    /// Rebinds analyses from inference to the finalized module, invalidating
-    /// only slots whose contracts or citations changed after the last wave.
     pub(crate) fn take_analyses<'m>(
         &mut self,
         module: &'m TerminalModule,
         nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
     ) -> InferenceAnalyses<'m> {
-        let reusable = self.reusable_analyses.take();
-        let invalidated = std::mem::take(&mut self.invalidated_analyses);
-        ReplayScope::build_analyses(module, nominal_calls, reusable, &invalidated)
+        ReplayScope::build_analyses(module, nominal_calls)
     }
 }
 
@@ -765,10 +752,6 @@ pub(crate) fn prepare_discharge<'l>(
             )
         },
     )?;
-    // Infer results before inputs so a caller can pass helper return facts
-    // into the next private helper's inferred preconditions. Run result
-    // summaries again after inputs so helpers without `requires` pick up
-    // clauses enabled by their inferred preconditions (duplicates are skipped).
     let diagnostic = elaboration
         .module
         .machines
@@ -776,11 +759,7 @@ pub(crate) fn prepare_discharge<'l>(
         .map(|machine| machine.id)
         .unwrap_or_else(|| MachineId::new(1).expect("one is a machine identity"));
     let inhabitation = prepare_inhabitation(&elaboration.module, diagnostic)?;
-    let mut unreached = Unreached::new(elaboration);
-    scope.infer_results(&mut unreached, &inhabitation, activity)?;
-    scope.infer_inputs(&mut unreached, &inhabitation, activity)?;
-    result_summaries::infer(&mut scope, &mut unreached, &inhabitation, activity, true)?;
-    scope.infer_crash_routes(&mut unreached, &inhabitation, activity)?;
+    let unreached = Unreached::new(elaboration);
     scope.finalize_callable_refinements(activity)?;
     let mut law_instances = scope
         .source()
@@ -808,23 +787,14 @@ pub(crate) fn prepare_discharge<'l>(
         .collect();
     let identities =
         identities.map(|table| equality::check_identity_table(&scope.source().module, table));
-    let private_call_sites = scope.private_call_sites.take();
-    let (inferred_calls, inferred_results, structures, reusable_analyses, mut invalidated_analyses) =
-        scope.into_inferred();
-    invalidated_analyses.sort_unstable();
-    invalidated_analyses.dedup();
+    let structures = scope.into_structures();
     Ok(PreparedDischarge {
-        private_call_sites,
         structures,
-        reusable_analyses,
-        invalidated_analyses,
         inhabitation,
         unreached,
         law_instances,
         identities,
         theorems,
-        inferred_calls,
-        inferred_results,
     })
 }
 
@@ -839,17 +809,12 @@ pub(crate) fn finish_discharge<'m>(
     activity: &mut ProofSearchActivity,
 ) -> Checked<Discharge> {
     let PreparedDischarge {
-        private_call_sites,
         structures,
-        reusable_analyses: _,
-        invalidated_analyses: _,
         inhabitation,
         unreached,
         law_instances,
         identities,
         theorems,
-        inferred_calls,
-        inferred_results,
     } = prepared;
     let module = view.module;
     analyses.package_sites().map_err(|detail| Refusal {
@@ -860,7 +825,6 @@ pub(crate) fn finish_discharge<'m>(
         obligation: None,
     })?;
     let mut formed = formation::FormedModule::new(module, view.nominal_calls, view.schemas);
-    formed.private_call_sites = private_call_sites.as_deref();
     formed.structures = structures.as_ref();
     let inputs = machine_inputs::PreparedMachineInputs::new(
         module,
@@ -954,11 +918,7 @@ pub(crate) fn finish_discharge<'m>(
                 activity,
             )
         })?;
-    Ok(Discharge {
-        machines,
-        inferred_calls,
-        inferred_results,
-    })
+    Ok(Discharge { machines })
 }
 
 pub(crate) fn publish_rankings(
@@ -1087,30 +1047,6 @@ impl Unreached {
         }
         out
     }
-
-    pub(crate) fn mark_formal(&mut self, machine: MachineId, formal: ValueId) {
-        if let Some(formals) = self.formals.get_mut(machine)
-            && !formals.contains(&formal)
-        {
-            formals.push(formal);
-        }
-    }
-
-    pub(crate) fn set_result(&mut self, machine: MachineId, unreached: bool) -> bool {
-        self.results
-            .get_mut(machine)
-            .is_some_and(|result| std::mem::replace(result, unreached) != unreached)
-    }
-
-    pub(crate) fn set_witnesses(
-        &mut self,
-        machine: MachineId,
-        witnesses: Vec<prove::ResultWitness>,
-    ) {
-        if let Some(slot) = self.witnesses.get_mut(machine) {
-            *slot = witnesses;
-        }
-    }
 }
 
 pub(crate) fn refusal(
@@ -1145,115 +1081,4 @@ pub(crate) fn terminal_machine(
                 "machine is not at its position in the module",
             )
         })
-}
-
-#[cfg(test)]
-mod reuse_tests {
-    use super::*;
-
-    fn elaborate_program(source: &str) -> Elaboration {
-        let mut sources = crate::source_inputs::SourceMap::default();
-        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x7a; 32]).unwrap();
-        let file = sources
-            .add_checked_instance(
-                "reuse_tests/main.omg".into(),
-                source,
-                "reuse_tests".into(),
-                Some(package),
-                source_admission::SourceOrigin::User,
-                source_admission::SourceResolutionStratum::Base,
-                source_provenance::DependencyScope::Product,
-            )
-            .source_id;
-        let tokens = crate::frontend_fixture::Lexer::new(source)
-            .tokenize()
-            .unwrap();
-        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(file, &tokens).unwrap();
-        let resolved = crate::resolution::test_support::resolve_complete(
-            crate::resolution::ResolutionRequest {
-                syntax,
-                sources: Some(std::sync::Arc::new(sources)),
-                top_level_bindings: Vec::new(),
-                retained_base: None,
-            },
-        )
-        .unwrap();
-        let typed = crate::typing::lower_symbol_resolved_trees(&resolved).unwrap();
-        let entry = typed
-            .machines()
-            .iter()
-            .find(|machine| machine.name.as_str() == "entry")
-            .unwrap()
-            .symbol;
-        let prepared = crate::prepare_fixture(typed);
-        crate::lowering::elaborate(
-            prepared.trees(),
-            crate::lowering::Compilation {
-                declaration_metadata: &[],
-                entries: &[entry],
-                subjects: &[Some(package)],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                calling: None,
-                providers: None,
-                supplies: &[],
-            },
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn inference_passes_preserve_reusable_analyses_through_crash_narrowing_into_verdict() {
-        let source = r"
-            public data Pair { first: u8; second: u8; }
-            machine read_pair(p: @Pair) -> u8 { p.first }
-            machine bump(x: u8) -> u8 { x + 1u8 }
-            machine fail() -> u8 crashes Trap { crash Trap; }
-            machine guarded(p: @Pair, x: u8) -> u8 {
-                transition x == 0u8 {
-                    true -> fail(),
-                    false -> proceed(p, x)
-                }
-                machine proceed(p: @Pair, x: u8) -> u8 {
-                    let value: u8 = read_pair(p);
-                    let next: u8 = bump(x);
-                    transition next > 1u8 {
-                        true -> (value),
-                        false -> (0u8)
-                    }
-                }
-            }
-            public machine entry(p: @Pair, x: u8) -> u8
-            requires x >= 1u8 && x <= 10u8
-            {
-                guarded(p, x)
-            }
-        ";
-        let mut for_prepare = elaborate_program(source);
-        let mut activity = ProofSearchActivity::default();
-        let mut prepared = prepare_discharge(&mut for_prepare, &[], None, &mut activity).unwrap();
-        assert!(
-            prepared.reusable_analyses.is_some(),
-            "result, input, and crash inference must carry reusable analyses into discharge"
-        );
-        let analyses = prepared
-            .take_analyses(&for_prepare.module, &for_prepare.nominal_calls)
-            .unwrap();
-        assert!(prepared.reusable_analyses.is_none());
-        drop(analyses);
-
-        let verdict = crate::judge(Ok(elaborate_program(source))).unwrap();
-        assert!(
-            matches!(verdict, crate::RouteVerdict::Accepted(_)),
-            "expected positive twin acceptance, got {verdict:?}"
-        );
-
-        let negative = source.replace("requires x >= 1u8 && x <= 10u8", "requires x <= 10u8");
-        let rejected = crate::judge(Ok(elaborate_program(&negative))).unwrap();
-        assert!(
-            !matches!(rejected, crate::RouteVerdict::Accepted(_)),
-            "expected negative twin rejection when x == 0 can trigger Trap"
-        );
-    }
 }

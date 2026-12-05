@@ -114,7 +114,7 @@ mod views;
 use reads::read_selectors::{index_literal, index_segment, indexed_place};
 use views::Backing;
 
-pub(crate) use bindings::{AtCall, CallObservations, InputPlaces, clause_input};
+pub(crate) use bindings::{AtCall, InputPlaces, clause_input};
 use bindings::{Held, Observed, extended, position_of};
 pub(crate) use lineage::overlap;
 use lineage::{

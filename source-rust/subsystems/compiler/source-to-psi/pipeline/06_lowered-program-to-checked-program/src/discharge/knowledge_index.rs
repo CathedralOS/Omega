@@ -907,110 +907,6 @@ impl<'a> KnowledgeIndex<'a> {
         self.collect_narrowed_for_values(graph, point, values)?;
         Ok(self.shared.materialize(&self.kept_rows))
     }
-
-    /// Dominating `(assumptions, axioms)` connected to `values` without
-    /// rejecting rigid-value rows, used by `entry_inputs::derived`.
-    pub(crate) fn narrowed_raw_for_values(
-        &mut self,
-        graph: &Graph,
-        tables: &MachineTables,
-        id: MachineId,
-        point: ProgramPoint,
-        values: &[ValueId],
-    ) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
-        self.collect_narrowed_for_values(graph, point, values)?;
-        let shared = &*self.shared;
-        let mut assumptions = Vec::new();
-        let mut axioms = Vec::new();
-        for &row_idx in &self.kept_rows {
-            let idx = row_idx as usize;
-            let row = tables
-                .knowledge
-                .get(shared.row_ids[idx])
-                .expect("indexed knowledge row");
-            let proposition =
-                tables
-                    .propositions
-                    .checked(row.proposition, id, Construct::Machine)?;
-            if shared.row_is_axiom[idx] {
-                axioms.push(proposition);
-            } else {
-                assumptions.push(proposition);
-            }
-        }
-        for &(row_id, available_from) in &shared.bad_rows {
-            if !graph.dominates(available_from, point)? {
-                continue;
-            }
-            let row = tables.knowledge.get(row_id).expect("indexed bad row");
-            let proposition =
-                tables
-                    .propositions
-                    .checked(row.proposition, id, Construct::Machine)?;
-            if is_definition(tables, row) {
-                axioms.push(proposition);
-            } else {
-                assumptions.push(proposition);
-            }
-        }
-        Ok((assumptions, axioms))
-    }
-
-    /// Dominating leaf conjuncts `(assumptions, axioms)` connected to `values`
-    /// for `entry_inputs::known_at_indexed`.
-    pub(crate) fn narrowed_leaves_for_values(
-        &mut self,
-        graph: &Graph,
-        tables: &MachineTables,
-        id: MachineId,
-        point: ProgramPoint,
-        values: &[ValueId],
-    ) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
-        self.collect_narrowed_for_values(graph, point, values)?;
-        let shared = &*self.shared;
-        let mut assumptions = Vec::new();
-        let mut axioms = Vec::new();
-        for &row_idx in &self.kept_rows {
-            let idx = row_idx as usize;
-            let row = tables
-                .knowledge
-                .get(shared.row_ids[idx])
-                .expect("indexed knowledge row");
-            let premises = if shared.row_is_axiom[idx] {
-                &mut axioms
-            } else {
-                &mut assumptions
-            };
-            if !tables.propositions.conjuncts(row.proposition, premises) {
-                return Err(refusal(
-                    RefusalReason::ForeignIdentity,
-                    id,
-                    Construct::Machine,
-                    "identity is past the end of this machine's table",
-                ));
-            }
-        }
-        for &(row_id, available_from) in &shared.bad_rows {
-            if !graph.dominates(available_from, point)? {
-                continue;
-            }
-            let row = tables.knowledge.get(row_id).expect("indexed bad row");
-            let premises = if is_definition(tables, row) {
-                &mut axioms
-            } else {
-                &mut assumptions
-            };
-            if !tables.propositions.conjuncts(row.proposition, premises) {
-                return Err(refusal(
-                    RefusalReason::ForeignIdentity,
-                    id,
-                    Construct::Machine,
-                    "identity is past the end of this machine's table",
-                ));
-            }
-        }
-        Ok((assumptions, axioms))
-    }
 }
 
 /// The hypotheses that share a value with `goal`, directly or through a
@@ -1025,6 +921,7 @@ impl<'a> KnowledgeIndex<'a> {
 /// component can only matter by contradicting the others; the caller keeps
 /// that case by retrying with the full set. Dropping premises cannot make
 /// the kernel accept more, and the evidence records exactly the rows used.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn connected(goal: &Proposition, hypotheses: &Hypotheses) -> Option<Hypotheses> {
     let premises = || hypotheses.assumptions.iter().chain(&hypotheses.axioms);
     // Dense indices for every value named anywhere, then one union-find

@@ -103,16 +103,12 @@ zero, one, or several state arguments. Parentheses around the callee are
 optional: `(record.operation)(args)` invokes the same callable. Reading the
 field from the record passes no implicit receiver argument.
 
-Body-derived semantic facts follow the
-[local-summary boundary](state_contracts.md#local-call-summaries). A known exact
-checked selection may use its local summary within the same fixed verification
-unit; an unknown callable or abstract requirement uses its declared contract.
+Every call — whether through a direct name, a known callable selection, an
+unknown callable, or an abstract requirement — uses only its declared contract
+under [explicit call contracts](state_contracts.md#explicit-call-contracts).
 Optimizer target prediction or the existence of a single implementation never
-counts as an exact selection. Callable construction and conversion check
-inferred private entry conditions as part of the effective input contract, so a
-helper requiring a positive argument cannot inhabit a callable that permits
-zero. The compiler never silently narrows an originating interface from a
-selected body's requirements.
+grants extra proof premises. The compiler never silently narrows an originating
+interface from a selected body's requirements.
 
 A member extracted from the record returned by
 [`Provider::get`](../build/component_publication.md#owned-runtime-providers)

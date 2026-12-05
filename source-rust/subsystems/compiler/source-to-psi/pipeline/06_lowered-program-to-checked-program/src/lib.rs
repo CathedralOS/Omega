@@ -71,13 +71,9 @@ mod verdict;
 mod calls {
     pub(crate) mod call_contracts;
     pub(crate) mod callable_arrivals;
-    pub(crate) mod content_summaries;
-    #[path = "entry_inputs/entry_inputs.rs"]
-    pub(crate) mod entry_inputs;
     pub(crate) mod external_providers;
     pub(crate) mod nominal_calls;
     pub(crate) mod refinement;
-    pub(crate) mod result_summaries;
     #[path = "static_contracts/static_contracts.rs"]
     pub(crate) mod static_contracts;
 }
@@ -127,13 +123,13 @@ mod reports {
 }
 
 use calls::{
-    call_contracts, callable_arrivals, entry_inputs, external_providers, nominal_calls, refinement,
-    result_summaries, static_contracts,
+    call_contracts, callable_arrivals, external_providers, nominal_calls, refinement,
+    static_contracts,
 };
-use control_flow::{arrivals, graph, joins, rankings};
+use control_flow::{arrivals, graph, rankings};
 #[cfg(test)]
 use effects::operational;
-use effects::{ceilings, crashes, static_reach};
+use effects::{ceilings, static_reach};
 use graph::Graph;
 #[cfg(test)]
 use obligations::machine_inputs;
@@ -157,19 +153,16 @@ use terminal_check_tables::{
 pub(crate) use discharge::{
     ArrivalDisposition, ArrivalOutcome, Bindings, CaseAnswer, ElaborationView, FormedMachine,
     Hypotheses, InferenceAnalyses, KnowledgeIndex, KnowledgeIndexPool, MachineStructure,
-    MachineStructures, ModuleReplays, PreparedMachine, Unbound, Unreached, VerifiedAffine,
-    VerifiedArrivalEvidence, at_call_actuals, bound, decide, decide_identity, decide_indexed,
-    decide_indexed_with_arrivals, derive_theorem_obligation, entry_goal, entry_snapshot_conjuncts,
-    erased_actuals, finish_discharge, goal, hypotheses, operation_result, position,
-    prepare_discharge, publish_rankings, push_knowledge, refusal, result_equation,
-    returned_for_result, scalar_actual, scalar_actuals, search_certificate, semantics_refusal,
+    MachineStructures, ModuleReplays, Unbound, VerifiedAffine, VerifiedArrivalEvidence,
+    at_call_actuals, decide_identity, decide_indexed_with_arrivals, derive_theorem_obligation,
+    entry_goal, entry_snapshot_conjuncts, erased_actuals, finish_discharge, goal, hypotheses,
+    operation_result, position, prepare_discharge, publish_rankings, push_knowledge, refusal,
+    result_equation, scalar_actual, scalar_actuals, search_certificate, semantics_refusal,
     storage_conjuncts, substitute, substitute_goal, substitute_observed_premise, terminal_machine,
-    unproved, unproved_conservation, verify, verify_certificate, with_prepared_machine,
+    unproved, unproved_conservation, verify, verify_certificate,
 };
 #[cfg(test)]
-pub(crate) use discharge::{
-    NarrowedKnowledge, formed_observation_axioms, prepare_inhabitation, published,
-};
+pub(crate) use discharge::{NarrowedKnowledge, formed_observation_axioms, published};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use discharge::{connected, prepare};
 
@@ -240,8 +233,6 @@ pub(crate) use discharge::{
     derive_contract_obligation, discharge,
 };
 
-#[cfg(not(any(test, feature = "test-support")))]
-pub(crate) use formation::ReplayScope;
 #[cfg(any(test, feature = "test-support"))]
 pub use formation::{ReplayScope, prepare_replay};
 

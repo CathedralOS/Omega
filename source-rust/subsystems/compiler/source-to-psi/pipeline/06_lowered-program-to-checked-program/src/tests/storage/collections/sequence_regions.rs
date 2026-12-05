@@ -411,7 +411,7 @@ fn a_later_argument_cannot_retarget_a_borrowed_slice_element() {
             19u64
         }
         machine write(cell: @mutable Cell, value: u64) { cell.value = value; }
-        machine fill(row: @mutable Row, cursor: @mutable Cursor) {
+        machine fill(row: @mutable Row, cursor: @mutable Cursor) requires cursor.index < 2u64 {
             let cells: @mutable [Cell] = @mutable row.cells[..];
             write(@mutable cells[cursor.index], advance(cursor));
         }

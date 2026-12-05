@@ -12,10 +12,6 @@ pub(super) mod callable_contracts;
 pub(super) mod calling_policies;
 #[path = "calls/boundaries/compiler_primitive_headers.rs"]
 pub(super) mod compiler_primitive_headers;
-#[path = "calls/contracts/crash_identity.rs"]
-pub(super) mod crash_identity;
-#[path = "calls/inputs/entry_inputs.rs"]
-pub(super) mod entry_inputs;
 #[path = "calls/inputs/entryless.rs"]
 pub(super) mod entryless;
 pub(super) mod handoffs;
@@ -29,5 +25,5 @@ pub(super) mod outcome_guarantees;
 pub(super) mod provider_supplies;
 #[path = "calls/contracts/published_no_return.rs"]
 pub(super) mod published_no_return;
-#[path = "calls/contracts/result_summaries.rs"]
-pub(super) mod result_summaries;
+#[path = "calls/contracts/written_contracts_only.rs"]
+pub(super) mod written_contracts_only;

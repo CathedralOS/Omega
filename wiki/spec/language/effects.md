@@ -951,8 +951,10 @@ published routes. Wrappers admitting crashing callbacks declare `crashes? Trap`
 or `crashes? Abort` (or bare `crashes Cause` with no normal return), while the
 composed term determines which applications carry a route.
 
-Only a body in the same fingerprinted verification unit may supply a local
-summary; otherwise use the published ceiling, with reuse governed by
+Calls always use the callee's declared crash ceiling and route guards — never
+narrower routes inferred from a private body
+([explicit call contracts](state_contracts.md#explicit-call-contracts)), with
+reuse governed by
 [Psi admission](../terminal-psi/product.md#publication-and-separate-consumption).
 During interpretation, actual operation checks and host permissions still run
 regardless of a guest's ceiling, and a physical check may remain after its

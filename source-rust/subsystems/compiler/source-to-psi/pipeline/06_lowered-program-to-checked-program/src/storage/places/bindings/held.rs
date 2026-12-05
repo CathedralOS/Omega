@@ -263,79 +263,6 @@ impl Held<'_, '_> {
         Ok(held)
     }
 
-    /// A returned worker slice keeps its supplied bounds across private calls.
-    /// Each incoming owner must lead to the same length; an open input or a
-    /// recursive arrival needs its own contract.
-    pub(in crate::storage::places) fn returned_byte_view_extent(
-        &mut self,
-        place: &Lineage,
-    ) -> Option<u64> {
-        use terminal_semantics::descriptor_results::DescriptorSourceOrigin;
-        let storage = self.storage;
-        let formed = storage.formed?;
-        let calls = formed.private_call_sites?;
-        let at = storage.descriptor_position((self.block, self.up_to))?;
-        let origins = self.references.symbolic_source_origins(
-            storage.machine,
-            at,
-            &place.descriptor_location()?,
-        )?;
-        if origins.is_empty()
-            || !origins
-                .iter()
-                .any(|origin| matches!(origin, DescriptorSourceOrigin::OwnerBacking(_)))
-        {
-            return None;
-        }
-        let mut caller_references = calls.caller_borrowed_storage(formed, storage.machine)?;
-        let mut work = vec![(storage.machine, Some(origins))];
-        let mut expanding = arena::IdSet::new();
-        let mut visited = std::collections::BTreeSet::new();
-        let mut length = None;
-        while let Some((machine, origins)) = work.pop() {
-            let Some(origins) = origins else {
-                expanding.remove(machine);
-                continue;
-            };
-            if !expanding.insert(machine) {
-                return None;
-            }
-            work.push((machine, None));
-            let body = storage.module.machine(machine)?;
-            for origin in origins {
-                if !visited.insert((machine, origin.clone())) {
-                    continue;
-                }
-                if let Some(found) = caller_references.fixed_byte_view_extent(machine, &origin) {
-                    if length.replace(found).is_some_and(|prior| prior != found) {
-                        return None;
-                    }
-                    continue;
-                }
-                terminal_semantics::incoming_view_occurrence(
-                    storage.module,
-                    body,
-                    std::slice::from_ref(&origin),
-                )
-                .ok()?;
-                calls.for_each_private_arrival(
-                    storage.module,
-                    machine,
-                    |caller, position, owner| {
-                        let actuals = caller_references
-                            .substitute_call_source_at(caller, position, owner, &origin)?;
-                        if actuals.is_empty() {
-                            return None;
-                        }
-                        work.push((caller, Some(actuals)));
-                        Some(())
-                    },
-                )?;
-            }
-        }
-        length
-    }
-
     pub(in crate::storage::places) fn extent_of(
         &mut self,
         place: &Lineage,
@@ -381,27 +308,7 @@ impl Held<'_, '_> {
         }
         let mut leaf = place.clone();
         leaf.segments.push(Segment::Extent);
-        let observed = self.observation(&leaf, ScalarType::Integer(scalar_type));
-        if !matches!(
-            &observed,
-            Ok(ScalarTerm::Value { .. }) | Err(crate::Unbound::Unproved(_))
-        ) || ScalarType::Integer(scalar_type) != views::byte_views::count_type()
-        {
-            return observed;
-        }
-        let Some(length) = self.returned_byte_view_extent(place) else {
-            return observed;
-        };
-        ScalarTerm::integer(
-            scalar_type,
-            semantic_vocabulary::IntegerValue::Unsigned(u128::from(length)),
-        )
-        .map_err(|error| {
-            crate::Unbound::Refused(self.storage.foreign(
-                self.concerns,
-                &format!("invalid returned byte view extent: {error:?}"),
-            ))
-        })
+        self.observation(&leaf, ScalarType::Integer(scalar_type))
     }
 }
 
