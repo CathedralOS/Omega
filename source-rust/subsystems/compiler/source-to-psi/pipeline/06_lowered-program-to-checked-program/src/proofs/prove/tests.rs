@@ -4171,3 +4171,276 @@ fn mutual_open_sum_cycle_terminates_cleanly_at_landing_limit() {
     let proof = prover.prove(&unprovable).unwrap();
     proof_admission::accept_certificate(&context, &unprovable, &assumptions, &[], &proof).unwrap();
 }
+
+#[test]
+fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(ty);
+    // 1: x, 2: y, 3: base (24 | 54 | 84), 4: delta (0 | 62),
+    // 5: x_low (x & 1), 6: scaled_x (40 * x_low), 7: base_plus (base + scaled_x),
+    // 8: value (base_plus + delta), 9: y_low (y & 1), 10: scaled_value (4 * value),
+    // 11: sample (scaled_value + y_low), 12..=13: irrelevant flag / aux
+    let mut rows: Vec<(ValueId, ValueRow)> = (0..11u32)
+        .map(|position| {
+            (
+                ValueId::new(u64::from(position) + 1).unwrap(),
+                ValueRow {
+                    scalar_type,
+                    origin: ValueOrigin::MachineParameter { position },
+                    rigid: None,
+                },
+            )
+        })
+        .collect();
+    rows.push((
+        ValueId::new(12).unwrap(),
+        ValueRow {
+            scalar_type: ScalarType::Boolean,
+            origin: ValueOrigin::MachineParameter { position: 11 },
+            rigid: None,
+        },
+    ));
+    let values = IdTable::from_rows(rows).unwrap();
+    let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
+    let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
+    let lit =
+        |value: u64| ScalarTerm::integer(ty, IntegerValue::Unsigned(u128::from(value))).unwrap();
+    let flag = ScalarTerm::value(vid(12), ScalarType::Boolean);
+
+    let x_low_expr = ScalarTerm::IntegerBitwiseAnd {
+        scalar_type: ty,
+        left: Box::new(scalar(1)),
+        right: Box::new(lit(1)),
+    };
+    let y_low_expr = ScalarTerm::IntegerBitwiseAnd {
+        scalar_type: ty,
+        left: Box::new(scalar(2)),
+        right: Box::new(lit(1)),
+    };
+    let base_disjunction = Proposition::Disjunction(vec![
+        Proposition::Conjunction(vec![
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
+            Proposition::Equal(scalar(3), lit(84)),
+            Proposition::Disjunction(vec![
+                Proposition::LessThan(scalar(1), lit(10)),
+                Proposition::LessOrEqual(lit(10), scalar(1)),
+            ]),
+        ]),
+        Proposition::Conjunction(vec![
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+            Proposition::Equal(scalar(3), lit(54)),
+        ]),
+        Proposition::Equal(scalar(3), lit(24)),
+    ]);
+    let delta_disjunction = Proposition::Disjunction(vec![
+        Proposition::Conjunction(vec![
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+            Proposition::Equal(scalar(4), lit(62)),
+        ]),
+        Proposition::Conjunction(vec![
+            Proposition::Equal(scalar(4), lit(0)),
+            Proposition::Disjunction(vec![
+                Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
+                Proposition::Equal(flag, ScalarTerm::Boolean(true)),
+            ]),
+        ]),
+    ]);
+    let assumptions = vec![
+        base_disjunction,
+        delta_disjunction,
+        Proposition::Equal(scalar(5), x_low_expr),
+        Proposition::Equal(
+            scalar(6),
+            ScalarTerm::exact_integer_multiply(ty, lit(40), scalar(5)).unwrap(),
+        ),
+        Proposition::Equal(
+            scalar(7),
+            ScalarTerm::exact_integer_add(ty, scalar(3), scalar(6)).unwrap(),
+        ),
+        Proposition::Equal(
+            scalar(8),
+            ScalarTerm::exact_integer_add(ty, scalar(7), scalar(4)).unwrap(),
+        ),
+        Proposition::Equal(scalar(9), y_low_expr),
+        Proposition::Equal(
+            scalar(10),
+            ScalarTerm::exact_integer_multiply(ty, lit(4), scalar(8)).unwrap(),
+        ),
+        Proposition::Equal(
+            scalar(11),
+            ScalarTerm::exact_integer_add(ty, scalar(10), scalar(9)).unwrap(),
+        ),
+    ];
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+
+    // Positive twin: 4 * (84 + 40*1 + 62) + 1 = 745, proved with zero disjunction splits.
+    let valid_goal = Proposition::LessOrEqual(scalar(11), lit(745));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover.prove(&valid_goal).unwrap();
+    assert_eq!(prover.activity.disjunction_materializations, 0);
+    proof_admission::accept_certificate(&context, &valid_goal, &assumptions, &[], &proof).unwrap();
+
+    // Negative twin: 744 is 1 below the worst-case arm sum and must be rejected.
+    let too_tight = Proposition::LessOrEqual(scalar(11), lit(744));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    assert!(prover.prove(&too_tight).is_err());
+}
+
+#[test]
+fn linear_order_proves_multi_stride_sum_and_subtract_headroom() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(ty);
+    // 1: stride, 2: len, 3: length, 4..=9: s2..=s7, 10: end2 (s2 + len), 11: end7 (s7 + len)
+    let values = IdTable::from_rows((0..11u32).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
+    let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
+    let lit =
+        |value: u64| ScalarTerm::integer(ty, IntegerValue::Unsigned(u128::from(value))).unwrap();
+
+    let s2_def = ScalarTerm::exact_integer_add(ty, scalar(1), scalar(1)).unwrap();
+    let s3_def = ScalarTerm::exact_integer_add(ty, scalar(4), scalar(1)).unwrap();
+    let s4_def = ScalarTerm::exact_integer_add(ty, scalar(5), scalar(1)).unwrap();
+    let s5_def = ScalarTerm::exact_integer_add(ty, scalar(6), scalar(1)).unwrap();
+    let s6_def = ScalarTerm::exact_integer_add(ty, scalar(7), scalar(1)).unwrap();
+    let s7_def = ScalarTerm::exact_integer_add(ty, scalar(8), scalar(1)).unwrap();
+    let end2_def = ScalarTerm::exact_integer_add(ty, scalar(4), scalar(2)).unwrap();
+    let end7_def = ScalarTerm::exact_integer_add(ty, scalar(9), scalar(2)).unwrap();
+    let seven_stride_plus_len = ScalarTerm::exact_integer_add(
+        ty,
+        ScalarTerm::exact_integer_multiply(ty, lit(7), scalar(1)).unwrap(),
+        scalar(2),
+    )
+    .unwrap();
+
+    let base_defs = vec![
+        Proposition::Equal(scalar(4), s2_def.clone()),
+        Proposition::Equal(scalar(5), s3_def),
+        Proposition::Equal(scalar(6), s4_def),
+        Proposition::Equal(scalar(7), s5_def),
+        Proposition::Equal(scalar(8), s6_def),
+        Proposition::Equal(scalar(9), s7_def),
+        Proposition::Equal(scalar(10), end2_def),
+        Proposition::Equal(scalar(11), end7_def),
+    ];
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+
+    // Positive twin 1: `7 * stride + len <= length` proves both `s2 + len <= length`
+    // and `s7 + len <= length`.
+    let mut req_assumptions = base_defs.clone();
+    req_assumptions.push(Proposition::LessOrEqual(seven_stride_plus_len, scalar(3)));
+    let goal2 = Proposition::LessOrEqual(scalar(10), scalar(3));
+    let goal7 = Proposition::LessOrEqual(scalar(11), scalar(3));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &req_assumptions, &[], &values, &mut activity);
+    let proof2 = prover.prove(&goal2).unwrap();
+    let proof7 = prover.prove(&goal7).unwrap();
+    proof_admission::accept_certificate(&context, &goal2, &req_assumptions, &[], &proof2).unwrap();
+    proof_admission::accept_certificate(&context, &goal7, &req_assumptions, &[], &proof7).unwrap();
+
+    // Negative twin 1: `6 * stride + len <= length` does NOT prove `s7 + len <= length`.
+    let six_stride_plus_len = ScalarTerm::exact_integer_add(
+        ty,
+        ScalarTerm::exact_integer_multiply(ty, lit(6), scalar(1)).unwrap(),
+        scalar(2),
+    )
+    .unwrap();
+    let mut short_req = base_defs.clone();
+    short_req.push(Proposition::LessOrEqual(six_stride_plus_len, scalar(3)));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &short_req, &[], &values, &mut activity);
+    assert!(prover.prove(&goal7).is_err());
+
+    // Positive twin 2: explicit subtraction headroom `(stride + stride) <= length - len`
+    // proves `s2 + len <= length` without splitting.
+    let mut guard_assumptions = base_defs.clone();
+    guard_assumptions.push(Proposition::LessOrEqual(
+        s2_def,
+        ScalarTerm::exact_integer_subtract(ty, scalar(3), scalar(2)).unwrap(),
+    ));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &guard_assumptions, &[], &values, &mut activity);
+    let proof_guard = prover.prove(&goal2).unwrap();
+    proof_admission::accept_certificate(&context, &goal2, &guard_assumptions, &[], &proof_guard)
+        .unwrap();
+
+    // Negative twin 2: `stride <= length - len` only covers `s1`, not `s2`.
+    let mut short_guard = base_defs;
+    short_guard.push(Proposition::LessOrEqual(
+        scalar(1),
+        ScalarTerm::exact_integer_subtract(ty, scalar(3), scalar(2)).unwrap(),
+    ));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &short_guard, &[], &values, &mut activity);
+    assert!(prover.prove(&goal2).is_err());
+}
+
+#[test]
+fn signed_multi_stride_requires_nonnegative_stride_proof() {
+    let ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let scalar_type = ScalarType::Integer(ty);
+    // 1: stride (i64, possibly negative), 2: len, 3: length, 4: s2 (= stride + stride), 5: s2 + len
+    let values = IdTable::from_rows((0..5u32).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let vid = |index: u32| ValueId::new(u64::from(index)).unwrap();
+    let scalar = |index: u32| ScalarTerm::value(vid(index), scalar_type);
+    let lit = |value: i128| ScalarTerm::integer(ty, IntegerValue::Signed(value)).unwrap();
+    let five_stride_plus_len = ScalarTerm::exact_integer_add(
+        ty,
+        ScalarTerm::exact_integer_multiply(ty, lit(5), scalar(1)).unwrap(),
+        scalar(2),
+    )
+    .unwrap();
+    let assumptions = vec![
+        Proposition::Equal(
+            scalar(4),
+            ScalarTerm::exact_integer_add(ty, scalar(1), scalar(1)).unwrap(),
+        ),
+        Proposition::Equal(
+            scalar(5),
+            ScalarTerm::exact_integer_add(ty, scalar(4), scalar(2)).unwrap(),
+        ),
+        Proposition::LessOrEqual(five_stride_plus_len, scalar(3)),
+    ];
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let goal = Proposition::LessOrEqual(scalar(5), scalar(3));
+
+    // Negative twin: without `0 <= stride`, `5 * (-1) + len < 2 * (-1) + len`.
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    assert!(prover.prove(&goal).is_err());
+
+    // Positive twin: once `0 <= stride` is known, `s2 + len <= 5 * stride + len <= length`.
+    let mut positive = assumptions;
+    positive.push(Proposition::LessOrEqual(lit(0), scalar(1)));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &positive, &[], &values, &mut activity);
+    let proof = prover.prove(&goal).unwrap();
+    proof_admission::accept_certificate(&context, &goal, &positive, &[], &proof).unwrap();
+}

@@ -1087,40 +1087,44 @@ impl Prover<'_> {
                 None => None,
             }
         })() else {
-            if !strict && let Proposition::IntegerMathLessOrEqual(goal_left, goal_right) = goal {
-                let candidates: Vec<(usize, IntegerMathTerm, usize)> = self
-                    .facts
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, fact)| match fact.proposition() {
-                        Proposition::IntegerMathLessOrEqual(prem_left, prem_right)
-                            if prem_right == goal_right && prem_left != goal_left =>
-                        {
-                            Some((index, prem_left.clone(), 0))
+            if !strict {
+                if let Proposition::IntegerMathLessOrEqual(goal_left, goal_right) = goal {
+                    let candidates: Vec<(usize, IntegerMathTerm, usize)> = self
+                        .facts
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, fact)| match fact.proposition() {
+                            Proposition::IntegerMathLessOrEqual(prem_left, prem_right)
+                                if prem_right == goal_right && prem_left != goal_left =>
+                            {
+                                Some((index, prem_left.clone(), 0))
+                            }
+                            Proposition::IntegerMathLessOrEqual(prem_left, prem_right)
+                                if prem_left == goal_left && prem_right != goal_right =>
+                            {
+                                Some((index, prem_right.clone(), 1))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    for (index, prem_term, endpoint) in candidates {
+                        let target_term = if endpoint == 0 { goal_left } else { goal_right };
+                        if let Some(equality) = self.linear_equality(
+                            &Proposition::IntegerMathEqual(prem_term, target_term.clone()),
+                        ) {
+                            return Some(node(
+                                goal.clone(),
+                                ProofRule::IntegerOrderSubstitution {
+                                    relation: Box::new(self.facts[index].proof(&self.facts)),
+                                    equality: Box::new(equality),
+                                    endpoint,
+                                },
+                            ));
                         }
-                        Proposition::IntegerMathLessOrEqual(prem_left, prem_right)
-                            if prem_left == goal_left && prem_right != goal_right =>
-                        {
-                            Some((index, prem_right.clone(), 1))
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                for (index, prem_term, endpoint) in candidates {
-                    let target_term = if endpoint == 0 { goal_left } else { goal_right };
-                    if let Some(equality) = self.linear_equality(&Proposition::IntegerMathEqual(
-                        prem_term,
-                        target_term.clone(),
-                    )) {
-                        return Some(node(
-                            goal.clone(),
-                            ProofRule::IntegerOrderSubstitution {
-                                relation: Box::new(self.facts[index].proof(&self.facts)),
-                                equality: Box::new(equality),
-                                endpoint,
-                            },
-                        ));
                     }
+                }
+                if let Some(proof) = self.linear_order_from_premise(goal) {
+                    return Some(proof);
                 }
             }
             return None;
@@ -1326,6 +1330,307 @@ impl Prover<'_> {
         };
         chain_math(chain, closing)
     }
+
+    /// Prove `goal` (`a <= b`) from a single order premise `pl <= pr` (or
+    /// `pl <= end - off`, read as `pl + off <= end`) when both `pl - a` and
+    /// `b - pr` reduce to nonnegative linear combinations of nonnegative atoms
+    /// after substituting acyclic value definitions.
+    fn linear_order_from_premise(&mut self, goal: &Proposition) -> Option<ProofNode> {
+        let is_scalar = matches!(goal, Proposition::LessOrEqual(..));
+        if !matches!(
+            goal,
+            Proposition::LessOrEqual(..) | Proposition::IntegerMathLessOrEqual(..)
+        ) {
+            return None;
+        }
+        let equation_count = self
+            .facts
+            .iter()
+            .filter(|fact| {
+                matches!(
+                    fact.proposition(),
+                    Proposition::IntegerMathEqual(..) | Proposition::Equal(..)
+                )
+            })
+            .take(MAX_EQUATIONS + 1)
+            .count();
+        if equation_count > MAX_EQUATIONS {
+            return None;
+        }
+        let values = self.acyclic_value_equalities(true);
+        let equalities: Vec<Proposition> = values
+            .iter()
+            .map(|&index| self.facts[index].proposition().clone())
+            .collect();
+        let checked = (!equalities.is_empty())
+            .then(|| OwnedCheckedValueEquations::check(self.context, equalities).ok())
+            .flatten();
+        if !values.is_empty() && checked.is_none() {
+            return None;
+        }
+        let denoted = |context: &PropositionContext, prop: &Proposition| -> Option<Proposition> {
+            match &checked {
+                None => Some(prop.clone()),
+                Some(checked) => checked.denotation(context, prop).ok(),
+            }
+        };
+        let transported_goal = denoted(self.context, goal)?;
+        let goal_math = match &transported_goal {
+            Proposition::LessOrEqual(left, right)
+                if left.scalar_type() == right.scalar_type()
+                    && left
+                        .scalar_type()
+                        .as_integer()
+                        .is_some_and(|ty| ty.is_computational() || ty.is_address()) =>
+            {
+                proof_admission::lift_fixed_integer_relation(&transported_goal)?
+            }
+            Proposition::IntegerMathLessOrEqual(..) => transported_goal.clone(),
+            _ => return None,
+        };
+        let Proposition::IntegerMathLessOrEqual(goal_l, goal_r) = &goal_math else {
+            return None;
+        };
+        let goal_l_form = Form::of(goal_l)?;
+        let goal_r_form = Form::of(goal_r)?;
+
+        for index in 0..self.facts.len() {
+            let prop = self.facts[index].proposition();
+            let (prem_math, subtract_offset) = match prop {
+                Proposition::LessOrEqual(
+                    pl,
+                    ScalarTerm::ExactIntegerSubtract {
+                        scalar_type,
+                        left: end,
+                        right: off,
+                    },
+                ) if scalar_type.is_computational()
+                    && pl.scalar_type().as_integer() == Some(*scalar_type) =>
+                {
+                    let pl_m = IntegerMathTerm::embed(pl.clone())?;
+                    let end_m = IntegerMathTerm::embed(end.as_ref().clone())?;
+                    let off_m = IntegerMathTerm::embed(off.as_ref().clone())?;
+                    let shifted = Proposition::IntegerMathLessOrEqual(
+                        IntegerMathTerm::Add(Box::new(pl_m), Box::new(off_m.clone())),
+                        end_m,
+                    );
+                    (shifted, Some(off_m))
+                }
+                Proposition::LessOrEqual(pl, pr)
+                    if pl.scalar_type() == pr.scalar_type()
+                        && pl
+                            .scalar_type()
+                            .as_integer()
+                            .is_some_and(|ty| ty.is_computational() || ty.is_address()) =>
+                {
+                    let Some(lifted) = proof_admission::lift_fixed_integer_relation(prop) else {
+                        continue;
+                    };
+                    (lifted, None)
+                }
+                Proposition::IntegerMathLessOrEqual(..) => (prop.clone(), None),
+                _ => continue,
+            };
+            let Some(prem_den) = denoted(self.context, &prem_math) else {
+                continue;
+            };
+            let Proposition::IntegerMathLessOrEqual(prem_l, prem_r) = &prem_den else {
+                continue;
+            };
+            let Some(prem_l_form) = Form::of(prem_l) else {
+                continue;
+            };
+            let Some(prem_r_form) = Form::of(prem_r) else {
+                continue;
+            };
+            let Some(diff_left) = prem_l_form.plus(&goal_l_form, -1) else {
+                continue;
+            };
+            let Some(diff_right) = goal_r_form.clone().plus(&prem_r_form, -1) else {
+                continue;
+            };
+            if !is_nonnegative_form(&diff_left) || !is_nonnegative_form(&diff_right) {
+                continue;
+            }
+            let Some(left_bridge) = self.prove_nonneg_form_order(goal_l, prem_l, &diff_left) else {
+                continue;
+            };
+            let Some(right_bridge) = self.prove_nonneg_form_order(prem_r, goal_r, &diff_right)
+            else {
+                continue;
+            };
+            let raw_prem = self.compound_order_fact(index);
+            let mut prem_math_proof = if matches!(raw_prem.conclusion, Proposition::LessOrEqual(..))
+            {
+                let lifted = proof_admission::lift_fixed_integer_relation(&raw_prem.conclusion)?;
+                proof_admission::restate_integer_relation(lifted, raw_prem, self.assumptions.len())
+            } else {
+                raw_prem
+            };
+            if let Some(off_m) = subtract_offset {
+                let shifted = translate(prem_math_proof, off_m)?;
+                let (_, shifted_high) = ends(&shifted)?;
+                let Proposition::IntegerMathLessOrEqual(_, end_m) = &prem_math else {
+                    return None;
+                };
+                let into_end = self.closed(Proposition::IntegerMathLessOrEqual(
+                    shifted_high.clone(),
+                    end_m.clone(),
+                ))?;
+                prem_math_proof = chain_math(shifted, into_end)?;
+            }
+            let prem_den_proof = if prem_math_proof.conclusion == prem_den {
+                prem_math_proof
+            } else {
+                let eqs = values
+                    .iter()
+                    .map(|&idx| self.compound_order_fact_arc(idx))
+                    .collect();
+                node(
+                    prem_den.clone(),
+                    ProofRule::ValueEqualityTransport {
+                        premise: Arc::new(prem_math_proof),
+                        equalities: eqs,
+                    },
+                )
+            };
+            let Some(chained) = chain_math(chain_math(left_bridge, prem_den_proof)?, right_bridge)
+            else {
+                continue;
+            };
+            let transported_proof = if is_scalar {
+                proof_admission::restate_integer_relation(
+                    transported_goal.clone(),
+                    chained,
+                    self.assumptions.len(),
+                )
+            } else {
+                chained
+            };
+            if &transported_proof.conclusion == goal {
+                return Some(transported_proof);
+            }
+            let eqs = values
+                .iter()
+                .map(|&idx| self.compound_order_fact_arc(idx))
+                .collect();
+            return Some(node(
+                goal.clone(),
+                ProofRule::ValueEqualityTransport {
+                    premise: Arc::new(transported_proof),
+                    equalities: eqs,
+                },
+            ));
+        }
+        None
+    }
+
+    fn nonnegative_math_atom(&mut self, atom: &IntegerMathTerm) -> Option<ProofNode> {
+        let zero = literal_term(0)?;
+        let goal = Proposition::IntegerMathLessOrEqual(zero, atom.clone());
+        if let Some(proof) = self.closed(goal.clone()) {
+            return Some(proof);
+        }
+        if let Some(proof) = self.carrier_order(&goal) {
+            return Some(proof);
+        }
+        if let Some(index) = self.exact_fact(&goal) {
+            return Some(self.facts[index].proof(&self.facts));
+        }
+        if let IntegerMathTerm::MathValue { source_type, value } = atom
+            && let Some(bound) = self.bound(*value, Direction::Lower)
+            && bound
+                .literal
+                .compare(*source_type, &source_type.zero().into())
+                != Some(Ordering::Less)
+        {
+            let zero_scalar = ScalarTerm::integer(*source_type, source_type.zero()).ok()?;
+            let bound_scalar = bound.literal.scalar(*source_type)?;
+            let bridge = self.closed(Proposition::LessOrEqual(zero_scalar, bound_scalar))?;
+            let zero_le = chain(bridge, bound.proof).ok()?;
+            return Some(proof_admission::restate_integer_relation(
+                goal,
+                zero_le,
+                self.assumptions.len(),
+            ));
+        }
+        None
+    }
+
+    fn prove_nonneg_form_order(
+        &mut self,
+        base: &IntegerMathTerm,
+        target: &IntegerMathTerm,
+        form: &Form,
+    ) -> Option<ProofNode> {
+        if form.is_zero() {
+            return self.closed(Proposition::IntegerMathLessOrEqual(
+                base.clone(),
+                target.clone(),
+            ));
+        }
+        let zero = literal_term(0)?;
+        let mut cur_term = literal_term(form.constant)?;
+        let mut nonneg_proof = self.closed(Proposition::IntegerMathLessOrEqual(
+            zero.clone(),
+            cur_term.clone(),
+        ))?;
+        for (atom, coefficient) in &form.atoms {
+            if *coefficient <= 0 {
+                return None;
+            }
+            let atom_nonneg = self.nonnegative_math_atom(atom)?;
+            let (scaled, term_nonneg) = if *coefficient == 1 {
+                (atom.clone(), atom_nonneg)
+            } else {
+                let coeff_lit = literal_term(*coefficient)?;
+                let coeff_nonneg = self.closed(Proposition::IntegerMathLessOrEqual(
+                    zero.clone(),
+                    coeff_lit.clone(),
+                ))?;
+                let scaled_prod =
+                    IntegerMathTerm::Multiply(Box::new(coeff_lit.clone()), Box::new(atom.clone()));
+                let mul_zero =
+                    IntegerMathTerm::Multiply(Box::new(coeff_lit), Box::new(zero.clone()));
+                let step = node(
+                    Proposition::IntegerMathLessOrEqual(mul_zero.clone(), scaled_prod.clone()),
+                    ProofRule::IntegerMultiplyOrder {
+                        nonnegative: Box::new(coeff_nonneg),
+                        relation: Box::new(atom_nonneg),
+                    },
+                );
+                let into =
+                    self.closed(Proposition::IntegerMathLessOrEqual(zero.clone(), mul_zero))?;
+                (scaled_prod, chain_math(into, step)?)
+            };
+            let shifted = translate(term_nonneg, cur_term.clone())?;
+            let (s_lo, s_hi) = ends(&shifted)?;
+            let next_term = IntegerMathTerm::Add(Box::new(cur_term.clone()), Box::new(scaled));
+            let into = self.closed(Proposition::IntegerMathLessOrEqual(cur_term, s_lo.clone()))?;
+            let out = self.closed(Proposition::IntegerMathLessOrEqual(
+                s_hi.clone(),
+                next_term.clone(),
+            ))?;
+            let step = chain_math(chain_math(into, shifted)?, out)?;
+            nonneg_proof = chain_math(nonneg_proof, step)?;
+            cur_term = next_term;
+        }
+        let shifted = translate(nonneg_proof, base.clone())?;
+        let (s_lo, s_hi) = ends(&shifted)?;
+        let into = self.closed(Proposition::IntegerMathLessOrEqual(
+            base.clone(),
+            s_lo.clone(),
+        ))?;
+        let out = self.closed(Proposition::IntegerMathLessOrEqual(
+            s_hi.clone(),
+            target.clone(),
+        ))?;
+        chain_math(chain_math(into, shifted)?, out)
+    }
+}
+
+fn is_nonnegative_form(form: &Form) -> bool {
+    form.constant >= 0 && form.atoms.len() <= 16 && form.atoms.values().all(|&c| c > 0)
 }
 
 #[cfg(test)]

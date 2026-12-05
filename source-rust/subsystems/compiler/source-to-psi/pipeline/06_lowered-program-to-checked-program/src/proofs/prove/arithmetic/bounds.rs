@@ -520,6 +520,19 @@ impl<'a> Prover<'a> {
                 }
             }
         }
+        for index in 0..self.bound_facts.disjunctions(value).len() {
+            let fact_index = self.bound_facts.disjunctions(value)[index];
+            if let Some(next) = self.disjunction_bound_from_fact(
+                fact_index,
+                &subject,
+                integer,
+                direction,
+                best.as_ref().map(|bound| &bound.literal),
+            ) && direction.improves(integer, &next, best.as_ref())
+            {
+                best = Some(next);
+            }
+        }
         if (best.is_none() || integer.maximum_value().is_none())
             && !self.order_neighbors_are_settled(value, &subject, direction)
             && let Some((endpoint, proof)) = self.order_endpoint(&subject, direction)
@@ -676,35 +689,15 @@ impl<'a> Prover<'a> {
         direction: Direction,
         current: Option<&BoundLiteral>,
     ) -> Option<Bound> {
+        if let Proposition::IntegerMathEqual(left, right) = self.facts[index].proposition()
+            && (matches!(left, IntegerMathTerm::IntegerLiteral(_))
+                || matches!(right, IntegerMathTerm::IntegerLiteral(_)))
+        {
+            // The closed endpoint needs no neighboring value's bound.
+            return self.bound_from_fact(index, subject, integer, direction, current);
+        }
         let (term, strict, equality, flip_equality) =
-            match (self.facts[index].proposition(), direction) {
-                (Proposition::LessOrEqual(left, literal), Direction::Upper)
-                | (Proposition::LessOrEqual(literal, left), Direction::Lower)
-                    if left == subject =>
-                {
-                    (literal, false, false, false)
-                }
-                (Proposition::LessThan(left, literal), Direction::Upper)
-                | (Proposition::LessThan(literal, left), Direction::Lower)
-                    if left == subject =>
-                {
-                    (literal, true, false, false)
-                }
-                (Proposition::Equal(left, right), _) if left == subject => {
-                    (right, false, true, direction == Direction::Lower)
-                }
-                (Proposition::Equal(left, right), _) if right == subject => {
-                    (left, false, true, direction == Direction::Upper)
-                }
-                (Proposition::IntegerMathEqual(left, right), _)
-                    if matches!(left, IntegerMathTerm::IntegerLiteral(_))
-                        || matches!(right, IntegerMathTerm::IntegerLiteral(_)) =>
-                {
-                    // The closed endpoint needs no neighboring value's bound.
-                    return self.bound_from_fact(index, subject, integer, direction, current);
-                }
-                _ => return None,
-            };
+            direct_literal_bound_match(self.facts[index].proposition(), subject, direction)?;
         let literal = BoundLiteral::from_scalar(term)?;
         let adjacent = if strict {
             Some(literal.stepped(integer, direction)?)
@@ -717,7 +710,33 @@ impl<'a> Prover<'a> {
         {
             return None;
         }
-        let mut proof = fact_proof_for_literal_bound(&self.facts, index, self.activity);
+        let proof = fact_proof_for_literal_bound(&self.facts, index, self.activity);
+        self.build_direct_order_bound(
+            proof,
+            term,
+            subject,
+            integer,
+            direction,
+            literal,
+            adjacent,
+            equality,
+            flip_equality,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_direct_order_bound(
+        &self,
+        mut proof: ProofNode,
+        term: &ScalarTerm,
+        subject: &ScalarTerm,
+        integer: IntegerType,
+        direction: Direction,
+        literal: BoundLiteral,
+        adjacent: Option<BoundLiteral>,
+        equality: bool,
+        flip_equality: bool,
+    ) -> Option<Bound> {
         if flip_equality {
             proof = flip(proof).ok()?;
         }
@@ -726,6 +745,156 @@ impl<'a> Prover<'a> {
         }
         let proof = self.literal_endpoint(proof, term, &literal, direction)?;
         finish_order_bound(subject, integer, direction, proof, literal, adjacent)
+    }
+
+    /// Extract a literal bound on `subject` when every arm of a disjunctive fact
+    /// directly supplies a literal bound in `direction`. No case split is started:
+    /// `DisjunctionElimination` discharges the widest arm endpoint in one step.
+    fn disjunction_bound_from_fact(
+        &self,
+        index: usize,
+        subject: &ScalarTerm,
+        integer: IntegerType,
+        direction: Direction,
+        current: Option<&BoundLiteral>,
+    ) -> Option<Bound> {
+        let Proposition::Disjunction(arms) = self.facts[index].proposition() else {
+            return None;
+        };
+        if arms.is_empty() {
+            return None;
+        }
+        struct ArmMatch<'b> {
+            arm: &'b Proposition,
+            path: Vec<(usize, &'b Proposition)>,
+            term: &'b ScalarTerm,
+            literal: BoundLiteral,
+            adjacent: Option<BoundLiteral>,
+            endpoint: BoundLiteral,
+            equality: bool,
+            flip_equality: bool,
+        }
+        let mut selected = Vec::with_capacity(arms.len());
+        let mut worst: Option<BoundLiteral> = None;
+        for arm in arms {
+            let mut best_arm: Option<ArmMatch<'_>> = None;
+            let mut stack: Vec<(&Proposition, Vec<(usize, &Proposition)>)> =
+                vec![(arm, Vec::new())];
+            while let Some((node_prop, path)) = stack.pop() {
+                if let Proposition::Conjunction(parts) = node_prop {
+                    for (idx, part) in parts.iter().enumerate() {
+                        let mut next_path = path.clone();
+                        next_path.push((idx, part));
+                        stack.push((part, next_path));
+                    }
+                    continue;
+                }
+                let Some((term, strict, equality, flip_equality)) =
+                    direct_literal_bound_match(node_prop, subject, direction)
+                else {
+                    continue;
+                };
+                let Some(literal) = BoundLiteral::from_scalar(term) else {
+                    continue;
+                };
+                let adjacent = if strict {
+                    let Some(stepped) = literal.stepped(integer, direction) else {
+                        continue;
+                    };
+                    Some(stepped)
+                } else {
+                    None
+                };
+                let endpoint = adjacent.as_ref().unwrap_or(&literal).clone();
+                if best_arm
+                    .as_ref()
+                    .is_none_or(|prev| direction.prefers(endpoint.compare(integer, &prev.endpoint)))
+                {
+                    best_arm = Some(ArmMatch {
+                        arm,
+                        path,
+                        term,
+                        literal,
+                        adjacent,
+                        endpoint,
+                        equality,
+                        flip_equality,
+                    });
+                }
+            }
+            let arm_match = best_arm?;
+            if worst
+                .as_ref()
+                .is_none_or(|w| direction.prefers(w.compare(integer, &arm_match.endpoint)))
+            {
+                worst = Some(arm_match.endpoint.clone());
+            }
+            selected.push(arm_match);
+        }
+        let worst = worst?;
+        if current.is_some_and(|current| !direction.prefers(worst.compare(integer, current))) {
+            return None;
+        }
+        let worst_scalar = worst.scalar(integer)?;
+        let goal = Self::oriented(subject, worst_scalar.clone(), direction);
+        let mut branches = Vec::with_capacity(selected.len());
+        for arm_match in selected {
+            let mut assumption = node(
+                arm_match.arm.clone(),
+                ProofRule::Assumption {
+                    index: self.assumptions.len(),
+                },
+            );
+            for (conjunct, sub_prop) in arm_match.path {
+                assumption = node(
+                    sub_prop.clone(),
+                    ProofRule::ConjunctionElimination {
+                        conjunction: Arc::new(assumption),
+                        conjunct,
+                    },
+                );
+            }
+            let branch = self.build_direct_order_bound(
+                assumption,
+                arm_match.term,
+                subject,
+                integer,
+                direction,
+                arm_match.literal,
+                arm_match.adjacent,
+                arm_match.equality,
+                arm_match.flip_equality,
+            )?;
+            let branch_proof = if branch.proof.conclusion == goal {
+                branch.proof
+            } else {
+                let arm_scalar = branch.literal.scalar(integer)?;
+                let bridge = match direction {
+                    Direction::Upper => {
+                        self.closed(Proposition::LessOrEqual(arm_scalar, worst_scalar.clone()))?
+                    }
+                    Direction::Lower => {
+                        self.closed(Proposition::LessOrEqual(worst_scalar.clone(), arm_scalar))?
+                    }
+                };
+                match direction {
+                    Direction::Upper => chain(branch.proof, bridge).ok()?,
+                    Direction::Lower => chain(bridge, branch.proof).ok()?,
+                }
+            };
+            branches.push(branch_proof);
+        }
+        let disjunction = Box::new(self.facts[index].proof(&self.facts));
+        Some(Bound {
+            literal: worst,
+            proof: node(
+                goal,
+                ProofRule::DisjunctionElimination {
+                    disjunction,
+                    branches,
+                },
+            ),
+        })
     }
 
     /// A bound on `subject` from one fact, or `None` when the fact says
@@ -1476,6 +1645,34 @@ impl<'a> Prover<'a> {
             literal: evaluated,
             proof,
         })
+    }
+}
+
+fn direct_literal_bound_match<'b>(
+    proposition: &'b Proposition,
+    subject: &ScalarTerm,
+    direction: Direction,
+) -> Option<(&'b ScalarTerm, bool, bool, bool)> {
+    match (proposition, direction) {
+        (Proposition::LessOrEqual(left, literal), Direction::Upper)
+        | (Proposition::LessOrEqual(literal, left), Direction::Lower)
+            if left == subject =>
+        {
+            Some((literal, false, false, false))
+        }
+        (Proposition::LessThan(left, literal), Direction::Upper)
+        | (Proposition::LessThan(literal, left), Direction::Lower)
+            if left == subject =>
+        {
+            Some((literal, true, false, false))
+        }
+        (Proposition::Equal(left, right), _) if left == subject => {
+            Some((right, false, true, direction == Direction::Lower))
+        }
+        (Proposition::Equal(left, right), _) if right == subject => {
+            Some((left, false, true, direction == Direction::Upper))
+        }
+        _ => None,
     }
 }
 
