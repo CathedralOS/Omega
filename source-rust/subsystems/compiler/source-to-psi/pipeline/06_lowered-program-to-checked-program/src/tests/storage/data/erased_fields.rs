@@ -184,6 +184,30 @@ fn erased_shared_formals_forward_without_reading_runtime_storage() {
     );
 }
 
+/// Even an unused proof-only shared reference must be formed from storage
+/// whose owner still has it. Giving the record away invalidates the supply.
+#[test]
+fn erased_shared_reference_cannot_reborrow_a_consumed_record() {
+    let source = "
+        data Pair { value: i32; }
+        machine consume(pair: Pair) {}
+        machine keep(pair [erased]: @Pair) {}
+        machine build_entry() {
+            let pair: Pair = Pair { value: 7 };
+            consume(pair); keep(@pair);
+        }";
+    let verdict = judge_build(source).unwrap();
+    let RouteVerdict::Rejected { unestablished, .. } = verdict else {
+        panic!("expected the consumed owner to be unavailable: {verdict:?}");
+    };
+    assert!(
+        unestablished.iter().any(|fault| fault
+            .detail
+            .contains("owned storage is used after its value was transferred or consumed")),
+        "{unestablished:?}"
+    );
+}
+
 /// The record's erased field is declared and supplied but has no storage,
 /// so a machine reading its relevant field is judged like any other.
 #[test]
