@@ -1884,7 +1884,7 @@ machine lower_predicate_membership(src: @[u8], prog: @|arena|::ProgramArena, de:
             },
             _ -> {
                 let mutable groups: ContractBooleanGroups;
-                let result: ExprResult = predicate_atoms(src, prog, @ts, 1, start, de.decl_id, 0, self_vid, true, pos, @mutable groups, ir);
+                let result: ExprResult = predicate_atoms(src, prog, @ts, 1, start, de.decl_id, 0, self_vid, pos, @mutable groups, ir);
                 match result.val_id > 0 && ts.count < 4096 && result.next_tok == ts.count + 1 {
                     true -> result,
                     _ -> err_expr_d(ir, 115, pos)
@@ -2004,12 +2004,28 @@ machine lower_predicate_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex
         match ok && tokens.count > 0 { true -> { tokens.count = tokens.count - 1; }, _ -> {} };
         let mutable groups: ContractBooleanGroups;
         let value: ExprResult = match ok && scalar_comparisons(@tokens, 2) {
-            true -> predicate_atoms(src, prog, @tokens, 2, start, did, args, 0, false, pos, @mutable groups, ir),
+            true -> helper_comparisons(src, prog, @tokens, 2, start, did, args, pos, @mutable groups, ir),
             _ -> err_expr_d(ir, 115, pos)
         };
         transition value.type_id == |fir|::TY_BOOL && value.val_id > 0 && tokens.count < 128 && value.next_tok == tokens.count + 1 {
             true -> ExprResult { val_id: value.val_id, type_id: value.type_id, next_tok: next },
             _ -> err_expr_d(ir, 115, pos)
+        }
+    }
+
+    // A helper body consumes scalar comparisons directly. It cannot recursively
+    // invoke itself through the clause or admit an effectful operation.
+    machine helper_comparisons(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, base: u64, did: u64, args: u64, pos: u64, groups: @mutable ContractBooleanGroups, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+        let atom: u64 = contract_boolean_atom(ts, i, groups);
+        let value: ExprResult = match atom > 0 {
+            true -> lower_contract_arith_cmp(src, prog, ts, atom, base, did, args, 0, ir),
+            _ -> err_expr_d(ir, 115, pos)
+        };
+        let next: u64 = accept_contract_boolean(ts, value, base, groups, ir);
+        transition {
+            next == 0 -> err_expr_d(ir, 115, pos),
+            groups.result > 0 -> ExprResult { val_id: groups.result, type_id: |fir|::TY_BOOL, next_tok: next },
+            _ -> helper_comparisons(src, prog, ts, next, base, did, args, pos, groups, ir)
         }
     }
 
@@ -2027,18 +2043,17 @@ machine lower_predicate_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex
     }
 }
 
-machine predicate_atoms(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, base: u64, owner: u64, actuals: u64, self_vid: u64, allow_calls: bool, pos: u64, groups: @mutable ContractBooleanGroups, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+machine predicate_atoms(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, base: u64, owner: u64, actuals: u64, self_vid: u64, pos: u64, groups: @mutable ContractBooleanGroups, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
     let atom: u64 = contract_boolean_atom(ts, i, groups);
-    let value: ExprResult = match {
-        atom > 0 && allow_calls -> lower_predicate_atom(src, prog, ts, atom, base, owner, actuals, self_vid, ir),
-        atom > 0 -> lower_contract_arith_cmp(src, prog, ts, atom, base, owner, actuals, self_vid, ir),
+    let value: ExprResult = match atom > 0 {
+        true -> lower_predicate_atom(src, prog, ts, atom, base, owner, actuals, self_vid, ir),
         _ -> err_expr_d(ir, 115, pos)
     };
     let next: u64 = accept_contract_boolean(ts, value, base, groups, ir);
     transition {
         next == 0 -> err_expr_d(ir, 115, pos),
         groups.result > 0 -> ExprResult { val_id: groups.result, type_id: |fir|::TY_BOOL, next_tok: next },
-        _ -> predicate_atoms(src, prog, ts, next, base, owner, actuals, self_vid, allow_calls, pos, groups, ir)
+        _ -> predicate_atoms(src, prog, ts, next, base, owner, actuals, self_vid, pos, groups, ir)
     }
 }
 
