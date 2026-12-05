@@ -402,31 +402,50 @@ impl PropositionContext {
     }
 
     fn validate_value_terms(&self, proposition: &Proposition) -> Result<(), PropositionError> {
+        enum Pending<'a> {
+            Proposition(&'a Proposition),
+            Restore(PlaceId, Option<StructuralPlaceKind>),
+        }
+        // A quantified input exists only inside its body. Restore the outer
+        // meaning before visiting a sibling, including when a binder shadows it.
+        let mut context = std::borrow::Cow::Borrowed(self);
         let mut pending = Vec::new();
-        let mut next = Some(proposition);
-        while let Some(proposition) = next.take().or_else(|| pending.pop()) {
+        let mut next = Some(Pending::Proposition(proposition));
+        while let Some(step) = next.take().or_else(|| pending.pop()) {
+            let proposition = match step {
+                Pending::Proposition(proposition) => proposition,
+                Pending::Restore(binder, previous) => {
+                    let places = &mut context.to_mut().structural_places;
+                    if let Some(previous) = previous {
+                        places.insert(binder, previous);
+                    } else {
+                        places.remove(&binder);
+                    }
+                    continue;
+                }
+            };
             match proposition {
                 Proposition::Truth | Proposition::Falsehood | Proposition::Atom(_) => {}
                 Proposition::DeclarationIdentity(clause) => {
                     clause.validate()?;
                     for source in clause.float_sources() {
-                        self.validate_term(source)?;
+                        context.validate_term(source)?;
                     }
                     for value in &clause.values {
                         match &value.operand {
-                            crate::ClauseOperand::Scalar(term) => self.validate_term(term)?,
+                            crate::ClauseOperand::Scalar(term) => context.validate_term(term)?,
                             crate::ClauseOperand::ProjectedInput(subject) => {
-                                if !self.structural_places.contains_key(&subject.root) {
+                                if !context.structural_places.contains_key(&subject.root) {
                                     return Err(PropositionError::UnknownStructuralPlace(
                                         subject.root,
                                     ));
                                 }
                                 for index in subject.indices() {
-                                    self.validate_term(index)?;
+                                    context.validate_term(index)?;
                                 }
                             }
                             crate::ClauseOperand::Input(subject)
-                                if !self.structural_places.contains_key(&subject.root()) =>
+                                if !context.structural_places.contains_key(&subject.root()) =>
                             {
                                 return Err(PropositionError::UnknownStructuralPlace(
                                     subject.root(),
@@ -438,63 +457,70 @@ impl PropositionContext {
                 }
                 Proposition::IsMere(inner)
                 | Proposition::Squash(inner)
-                | Proposition::Boxed(inner) => pending.push(inner.as_ref()),
-                Proposition::Universal { body, .. } => pending.push(body.as_ref()),
+                | Proposition::Boxed(inner) => pending.push(Pending::Proposition(inner.as_ref())),
+                Proposition::Universal { binder, body, .. } => {
+                    let previous = context
+                        .to_mut()
+                        .structural_places
+                        .insert(*binder, StructuralPlaceKind::Parameter { position: 0 });
+                    pending.push(Pending::Restore(*binder, previous));
+                    pending.push(Pending::Proposition(body));
+                }
                 Proposition::FloatIntegerConversion(clause) => {
-                    self.validate_term(&clause.source)?;
-                    self.validate_term(&clause.result)?;
+                    context.validate_term(&clause.source)?;
+                    context.validate_term(&clause.result)?;
                 }
                 Proposition::IeeeFloatIntegerExact { source, .. }
                 | Proposition::IntegerIeeeFloatExact { source, .. } => {
-                    self.validate_term(source)?
+                    context.validate_term(source)?
                 }
                 crate::ordered_comparison_operands!(left, right) => {
-                    self.validate_term(left)?;
-                    self.validate_term(right)?;
+                    context.validate_term(left)?;
+                    context.validate_term(right)?;
                 }
                 crate::integer_math_comparison_operands!(left, right) => {
-                    self.validate_integer_math_term(left)?;
-                    self.validate_integer_math_term(right)?;
+                    context.validate_integer_math_term(left)?;
+                    context.validate_integer_math_term(right)?;
                 }
                 Proposition::IeeeFloatComparison { left, right, .. } => {
                     for field in [left, right] {
-                        if !self.structural_places.contains_key(&field.root) {
+                        if !context.structural_places.contains_key(&field.root) {
                             return Err(PropositionError::UnknownStructuralPlace(field.root));
                         }
                     }
                 }
                 Proposition::ScalarIeeeFloatComparison { left, right, .. } => {
-                    self.validate_term(left)?;
-                    self.validate_term(right)?;
+                    context.validate_term(left)?;
+                    context.validate_term(right)?;
                 }
                 Proposition::StructuralCaseMembership { subject, .. } => {
-                    if !self.structural_places.contains_key(&subject.root) {
+                    if !context.structural_places.contains_key(&subject.root) {
                         return Err(PropositionError::UnknownStructuralPlace(subject.root));
                     }
                 }
                 Proposition::Conjunction(propositions) | Proposition::Disjunction(propositions) => {
                     for proposition in propositions.iter().rev() {
-                        pending.push(proposition);
+                        pending.push(Pending::Proposition(proposition));
                     }
                 }
                 Proposition::Implication {
                     premise,
                     conclusion,
                 } => {
-                    pending.push(conclusion);
-                    pending.push(premise);
+                    pending.push(Pending::Proposition(conclusion));
+                    pending.push(Pending::Proposition(premise));
                 }
                 Proposition::ContentConservation(conservation) => {
-                    self.validate_content_term(conservation.left())?;
-                    self.validate_content_term(conservation.right())?;
+                    context.validate_content_term(conservation.left())?;
+                    context.validate_content_term(conservation.right())?;
                 }
                 Proposition::PortWritten { port, byte } => {
-                    self.validate_term(port)?;
-                    self.validate_term(byte)?;
+                    context.validate_term(port)?;
+                    context.validate_term(byte)?;
                 }
                 Proposition::ModelSpecificWritten { index, value } => {
-                    self.validate_term(index)?;
-                    self.validate_term(value)?;
+                    context.validate_term(index)?;
+                    context.validate_term(value)?;
                 }
             }
         }

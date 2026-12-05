@@ -122,7 +122,7 @@ fn boxed_class(requires: &str) -> String {
     let source = proofs(CLASS)
         .replace(
             "SameSign satisfies",
-            "proposition close(a: Representative, b: Representative) =\n    \
+            "let close(a: Representative, b: Representative): |proof|::Type<0> =\n    \
              |proof|::Box::<|proof|::Squash::<same_sign(a, b)>>;\n\nSameSign satisfies",
         )
         .replace("ensures same_sign(", "ensures close(")
@@ -846,7 +846,7 @@ ensures bad_level::<i32>(|proof|::Identity::<i32>(x, x))
 fn quotient_refuses_conformance_proved_for_another_relation() {
     let source = format!(
         "{}\n\
-         proposition other_rel(a: Representative, b: Representative) =\n\
+         let other_rel(a: Representative, b: Representative): |proof|::Type<0> =\n\
              |proof|::Identity::<Representative>(a, b);\n\
          OtherRel satisfies |relation|::MereEquivalence<Representative, other_rel> {{\n\
              machine reflexive(value: Representative) ensures other_rel(value, value) {{ }}\n\
@@ -1020,7 +1020,7 @@ use {omega}/language/core/foundation.omg as proof;
 data Key [copy] { value: i32; }
 data Tagged [copy] { key: Key; tag: i32; }
 
-proposition same_value(a: Tagged, b: Tagged) = |proof|::Identity::<Key>(a.key, b.key);
+let same_value(a: Tagged, b: Tagged): |proof|::Type<0> = |proof|::Identity::<Key>(a.key, b.key);
 
 SameValue satisfies |relation|::Equivalence<Tagged, same_value> {
     machine reflexive(value: Tagged) ensures same_value(value, value) { }
@@ -1092,7 +1092,7 @@ terminates by t
     }}
 }}
 
-proposition same_count<T>(a: Tagged<T>, b: Tagged<T>) =
+let same_count<T>(a: Tagged<T>, b: Tagged<T>): |proof|::Type<0> =
     |proof|::Identity::<Count>(count::<T>(a), count::<T>(b));
 
 SameCount<T> satisfies |relation|::MereEquivalence<Tagged<T>, same_count<T> > {{
@@ -1180,7 +1180,7 @@ fn a_generic_quotient_whose_conformance_is_for_another_carrier_is_refused() {
 
 #[test]
 fn a_generic_quotient_whose_conformance_is_for_another_relation_is_refused() {
-    let other = "proposition any_count<T>(a: Tagged<T>, b: Tagged<T>) =
+    let other = "let any_count<T>(a: Tagged<T>, b: Tagged<T>): |proof|::Type<0> =
     |proof|::Identity::<Count>(Count::Zero, Count::Zero);
 
 AnyCount<T> satisfies |relation|::MereEquivalence<Tagged<T>, any_count<T> > {
@@ -1227,7 +1227,7 @@ terminates by a
 let pointwise(x: N, y: N): |proof|::Type<0> =
     (n: N) -> |proof|::Identity::<N>(plus(x, n), plus(y, n));
 
-proposition agree(x: N, y: N) = |proof|::Box::<|proof|::Squash::<pointwise(x, y)>>;
+let agree(x: N, y: N): |proof|::Type<0> = |proof|::Box::<|proof|::Squash::<pointwise(x, y)>>;
 
 Agree satisfies |relation|::MereEquivalence<N, agree> {
     machine reflexive(value: N, n: N) ensures |proof|::Identity::<N>(plus(value, n), plus(value, n)) { }
@@ -1257,7 +1257,7 @@ data Carrier { A: |proof|::Type<0>; state: A; tag: N; }
 machine tag(a: Carrier) -> N { a.tag }
 let tag_at(a: Carrier, b: Carrier): |proof|::Type<0> =
     (i: N) -> |proof|::Identity::<N>(tag(a), tag(b));
-proposition equal_tag(a: Carrier, b: Carrier) = |proof|::Box::<|proof|::Squash::<tag_at(a,b)>>;
+let equal_tag(a: Carrier, b: Carrier): |proof|::Type<0> = |proof|::Box::<|proof|::Squash::<tag_at(a,b)>>;
 Tag satisfies |relation|::MereEquivalence<Carrier, equal_tag> {
     machine reflexive(a: Carrier, i:N) ensures |proof|::Identity::<N>(tag(a), tag(a)) {}
     machine symmetric(a: Carrier, b: Carrier, i:N)
@@ -1339,7 +1339,7 @@ fn an_imported_quotient_brings_the_laws_selected_by_its_declaration() {
     let library = declarations
         .replace("data N {", "public data N {")
         .replace("data Q =", "public data Q =")
-        .replace("proposition agree(", "public proposition agree(");
+        .replace("let agree(", "public let agree(");
     let product = r"use {omega}/language/core/imported_quotient.omg as classes;
 use {omega}/language/core/foundation.omg as proof;
 machine same_class(a: |classes|::N, b: |classes|::N)
@@ -1398,7 +1398,7 @@ fn the_equivalence_of_a_quotient_can_use_its_carriers_arithmetic_laws() {
 use {omega}/language/core/relation.omg;
 use {omega}/language/core/foundation.omg as proof;
 
-proposition related(a: |nat|::Nat, b: |nat|::Nat) =
+let related(a: |nat|::Nat, b: |nat|::Nat): |proof|::Type<0> =
     |proof|::Box::<|proof|::Squash::<|proof|::Identity::<|nat|::Nat>(
         |nat|::add(a, b), |nat|::add(b, a))>>;
 

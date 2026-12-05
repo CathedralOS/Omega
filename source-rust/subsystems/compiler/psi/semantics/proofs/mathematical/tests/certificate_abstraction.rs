@@ -203,3 +203,150 @@ fn a_wrong_proof_is_not_repaired_by_quantifying_its_subject() {
         Err(CertificateAbstractionError::Kernel(_))
     ));
 }
+
+#[test]
+fn a_definition_can_abstract_its_carrier_through_a_type_alias() {
+    let mut arena = TermArena::new();
+    let universe = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    let carrier = constant(&mut arena, 0);
+    let alias = constant(&mut arena, 1);
+    let variable = arena.insert(Term::Variable(0));
+    let identity_type = arena.insert(Term::Pi {
+        domain: alias,
+        codomain: alias,
+    });
+    let identity = arena.insert(Term::Lambda {
+        domain: alias,
+        body: variable,
+    });
+    let mut signature = vec![
+        Declaration::assumption(0, universe),
+        Declaration::definition(0, universe, carrier),
+        Declaration::definition(0, identity_type, identity),
+    ];
+    let generic = mathematical_kernel::abstract_definition_parameters(
+        &mut arena,
+        &signature,
+        &[0],
+        2,
+        &mut Budget::default(),
+    )
+    .unwrap();
+    signature.push(generic);
+    let checked =
+        mathematical_kernel::check_signature(&mut arena, &signature, &mut Budget::default())
+            .unwrap();
+    let function = constant(&mut arena, 3);
+    let two = arena.insert(Term::Two);
+    let one = arena.insert(Term::TwoOne);
+    let applied = arena.apply_arguments(function, &[two, one]);
+    check_type(
+        &mut arena,
+        &Context::empty().with_signature(checked),
+        applied,
+        two,
+        &mut Budget::default(),
+    )
+    .unwrap();
+
+    // An independent value of the carrier cannot escape generalization as
+    // a global assumption; it would manufacture a value of every type.
+    let signature = [
+        Declaration::assumption(0, universe),
+        Declaration::assumption(0, carrier),
+        Declaration::definition(0, carrier, alias),
+    ];
+    assert!(matches!(
+        mathematical_kernel::abstract_definition_parameters(
+            &mut arena,
+            &signature,
+            &[0],
+            2,
+            &mut Budget::default()
+        ),
+        Err(CertificateAbstractionError::DependentAssumption(1))
+    ));
+}
+
+#[test]
+fn abstracting_a_carrier_preserves_a_nested_definitions_universe_arguments() {
+    let mut arena = TermArena::new();
+    let universe = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    let carrier = constant(&mut arena, 0);
+    let variable = arena.insert(Term::Variable(0));
+    let identity_type = arena.insert(Term::Pi {
+        domain: carrier,
+        codomain: carrier,
+    });
+    let identity = arena.insert(Term::Lambda {
+        domain: carrier,
+        body: variable,
+    });
+    let parameter_universe = arena.insert(Term::Sort(Sort::Type(Level::Parameter(0))));
+    let polymorphic_type = arena.insert(Term::Pi {
+        domain: parameter_universe,
+        codomain: identity_type,
+    });
+    let polymorphic = arena.insert(Term::Lambda {
+        domain: parameter_universe,
+        body: identity,
+    });
+    // The first argument is Type<0>, so the explicit universe must be 1.
+    let head = arena.insert(Term::Constant {
+        declaration: 1,
+        levels: vec![Level::Constant(1)],
+    });
+    let applied = arena.apply_arguments(head, &[universe, variable]);
+    let body = arena.insert(Term::Lambda {
+        domain: carrier,
+        body: applied,
+    });
+    let mut signature = vec![
+        Declaration::assumption(0, universe),
+        Declaration::definition(1, polymorphic_type, polymorphic),
+        Declaration::definition(0, identity_type, body),
+    ];
+    let generalized = mathematical_kernel::abstract_definition_parameters(
+        &mut arena,
+        &signature,
+        &[0],
+        2,
+        &mut Budget::default(),
+    )
+    .unwrap();
+    signature.push(generalized);
+    let checked =
+        mathematical_kernel::check_signature(&mut arena, &signature, &mut Budget::default())
+            .unwrap();
+    let function = constant(&mut arena, 3);
+    let two = arena.insert(Term::Two);
+    let one = arena.insert(Term::TwoOne);
+    let applied = arena.apply_arguments(function, &[two, one]);
+    check_type(
+        &mut arena,
+        &Context::empty().with_signature(checked),
+        applied,
+        two,
+        &mut Budget::default(),
+    )
+    .unwrap();
+
+    let missing_levels = constant(&mut arena, 1);
+    let malformed = arena.apply_arguments(missing_levels, &[universe, variable]);
+    signature[2].body = Some(arena.insert(Term::Lambda {
+        domain: carrier,
+        body: malformed,
+    }));
+    assert!(matches!(
+        mathematical_kernel::abstract_definition_parameters(
+            &mut arena,
+            &signature[..3],
+            &[0],
+            2,
+            &mut Budget::default()
+        ),
+        Err(CertificateAbstractionError::Kernel(
+            mathematical_kernel::CoreError::DeclarationArityMismatch { .. }
+        ))
+    ));
+}

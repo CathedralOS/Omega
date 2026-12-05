@@ -11,7 +11,6 @@ use crate::record::{
     PackageReviewPublicPropositionBody,
 };
 
-use super::contracts::encode_contract_fact;
 use super::identity::encode_nominal;
 use language_core::OperatorSpelling;
 
@@ -27,10 +26,6 @@ pub(crate) fn encode_proposition_shape(
     encoder.field("body", |encoder| {
         match &shape.body {
             PackageReviewPublicPropositionBody::Primitive => encoder.tag("primitive", 0),
-            PackageReviewPublicPropositionBody::Transparent(expansion) => {
-                encoder.tag("transparent", 2);
-                encoder.field_by("expansion", expansion, encode_contract_fact)?;
-            }
         };
         Ok(())
     })?;

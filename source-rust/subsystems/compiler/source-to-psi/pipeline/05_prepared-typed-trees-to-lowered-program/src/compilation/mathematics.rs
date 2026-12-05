@@ -36,8 +36,12 @@ pub(crate) fn read(
         .map_err(alone)?;
     let mut definitions = Vec::new();
     for definition in typed.mathematical_definitions() {
-        if (program.predicate_result(definition).is_none()
-            || program.kernel_term_proposition(definition))
+        // Authored definitions are checked under their own binders. Generated
+        // applications belong to their use's scope (which may still be open)
+        // and are read through that use, just like generated machines.
+        if definition.application.is_none()
+            && (program.predicate_result(definition).is_none()
+                || program.kernel_term_proposition(definition))
             && !program.returns_indexed_data(definition)
             && program
                 .owned_by_subject(first, definition.symbol, subjects, *purpose)

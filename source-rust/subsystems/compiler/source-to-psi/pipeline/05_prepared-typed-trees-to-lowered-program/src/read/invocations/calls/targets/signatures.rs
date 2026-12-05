@@ -131,6 +131,7 @@ impl<'t> Program<'t> {
             expected,
             &[],
             &[],
+            &[],
         )
     }
 
@@ -144,6 +145,10 @@ impl<'t> Program<'t> {
         expected: Option<ValueType>,
         const_values: &[Expression],
         const_sources: &[(SymbolHandle, TypeReferenceHandle)],
+        record_lifetimes: &[(
+            crate::source_state::type_identity::LifetimeParameterIdentity,
+            crate::source_state::type_identity::LifetimeParameterIdentity,
+        )],
     ) -> Checked<Expression> {
         let signature = self
             .source_call_signature(id, &callee, required_contract)?
@@ -158,6 +163,7 @@ impl<'t> Program<'t> {
             expected,
             const_values,
             const_sources,
+            record_lifetimes,
         )
     }
 
@@ -283,6 +289,7 @@ impl<'t> Program<'t> {
             expected,
             &[],
             &[],
+            &[],
         )
     }
 
@@ -371,6 +378,10 @@ impl<'t> Program<'t> {
         expected: Option<ValueType>,
         const_values: &[Expression],
         const_sources: &[(SymbolHandle, TypeReferenceHandle)],
+        record_lifetimes: &[(
+            crate::source_state::type_identity::LifetimeParameterIdentity,
+            crate::source_state::type_identity::LifetimeParameterIdentity,
+        )],
     ) -> Checked<Expression> {
         let (free, mut bound) = if let Some(required) = required_contract {
             let signature = self
@@ -412,6 +423,30 @@ impl<'t> Program<'t> {
                 }
             }
         };
+        // A record actual already fixed these callee lifetimes. They stay
+        // free, so each runtime argument's region is unified with the one
+        // the record fixed.
+        for (formal, actual) in record_lifetimes {
+            let actual = crate::read::regions::Region::Parameter(*actual);
+            match bound.iter().find(|(known, _)| known == formal) {
+                Some((_, known)) if !self.same_region(*known, actual) => {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Typing("call that gives one lifetime two regions"),
+                    ));
+                }
+                Some(_) => {}
+                None if free.contains(formal) => bound.push((*formal, actual)),
+                None => {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Typing(
+                            "record actual fixes a lifetime the callee does not declare",
+                        ),
+                    ));
+                }
+            }
+        }
         let formals: Vec<_> = signature
             .parameters
             .iter()

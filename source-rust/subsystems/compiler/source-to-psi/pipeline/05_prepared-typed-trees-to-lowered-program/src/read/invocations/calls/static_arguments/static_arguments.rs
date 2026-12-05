@@ -821,6 +821,7 @@ impl<'t> Program<'t> {
             None,
             &operands,
             &arguments.const_sources,
+            &arguments.lifetimes,
         )?;
         let ExpressionKind::Call {
             static_reach_arguments,

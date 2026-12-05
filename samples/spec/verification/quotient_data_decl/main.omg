@@ -24,7 +24,7 @@ data Representative {
     case Next(previous: Representative);
 }
 
-proposition equivalent(a: Representative, b: Representative) = |proof|::Identity::<Representative>(a, b);
+let equivalent(a: Representative, b: Representative): |proof|::Type<0> = |proof|::Identity::<Representative>(a, b);
 
 machine equivalent_reflexive(a: Representative)
 ensures |proof|::Identity::<Representative>(a, a)
