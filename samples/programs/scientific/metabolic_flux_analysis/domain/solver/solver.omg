@@ -15,42 +15,42 @@ public data Solver {
     maxima: [i64 in |numeric_policy|::Wrapping; 6]; maximum_denominators: [i64 in |numeric_policy|::Wrapping; 6];
     found: bool;
 }
-public machine read_six(values: @[i64 in |numeric_policy|::Wrapping; 6], index: i32 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping crashes? Trap {
+public machine read_six(values: @[i64 in |numeric_policy|::Wrapping; 6], index: i32 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping crashes? Trap index < 0 || index >= 6 {
     transition index >= 0 && index < 6 { true -> (values[index as - |numeric_policy|::Wrapping]), _ -> invalid() }
-    machine invalid() -> i64 in |numeric_policy|::Wrapping { crash Trap; }
+    machine invalid() -> i64 in |numeric_policy|::Wrapping crashes Trap { crash Trap; }
 }
-public machine write_six(values: @mutable [i64 in |numeric_policy|::Wrapping; 6], index: i32 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) crashes? Trap {
+public machine write_six(values: @mutable [i64 in |numeric_policy|::Wrapping; 6], index: i32 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) crashes? Trap index < 0 || index >= 6 {
     transition index >= 0 && index < 6 { true -> write(values, index, value), _ -> invalid() }
     machine write(values: @mutable [i64 in |numeric_policy|::Wrapping; 6], index: i32 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping)
     requires index >= 0 && index < 6 { values[index as - |numeric_policy|::Wrapping] = value; }
-    machine invalid() { crash Trap; }
+    machine invalid() crashes Trap { crash Trap; }
 }
-public machine read_matrix(values: @[i64 in |numeric_policy|::Wrapping; 24], index: i32 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping crashes? Trap {
+public machine read_matrix(values: @[i64 in |numeric_policy|::Wrapping; 24], index: i32 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping crashes? Trap index < 0 || index >= 24 {
     transition index >= 0 && index < 24 { true -> (values[index as - |numeric_policy|::Wrapping]), _ -> invalid() }
-    machine invalid() -> i64 in |numeric_policy|::Wrapping { crash Trap; }
+    machine invalid() -> i64 in |numeric_policy|::Wrapping crashes Trap { crash Trap; }
 }
-public machine write_matrix(values: @mutable [i64 in |numeric_policy|::Wrapping; 24], index: i32 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) crashes? Trap {
+public machine write_matrix(values: @mutable [i64 in |numeric_policy|::Wrapping; 24], index: i32 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) crashes? Trap index < 0 || index >= 24 {
     transition index >= 0 && index < 24 { true -> write(values, index, value), _ -> invalid() }
     machine write(values: @mutable [i64 in |numeric_policy|::Wrapping; 24], index: i32 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping)
     requires index >= 0 && index < 24 { values[index as - |numeric_policy|::Wrapping] = value; }
-    machine invalid() { crash Trap; }
+    machine invalid() crashes Trap { crash Trap; }
 }
-public machine read_work(values: @[i64 in |numeric_policy|::Wrapping; 28], index: i32 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping crashes? Trap {
+public machine read_work(values: @[i64 in |numeric_policy|::Wrapping; 28], index: i32 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping crashes? Trap index < 0 || index >= 28 {
     transition index >= 0 && index < 28 { true -> (values[index as - |numeric_policy|::Wrapping]), _ -> invalid() }
-    machine invalid() -> i64 in |numeric_policy|::Wrapping { crash Trap; }
+    machine invalid() -> i64 in |numeric_policy|::Wrapping crashes Trap { crash Trap; }
 }
-public machine write_work(values: @mutable [i64 in |numeric_policy|::Wrapping; 28], index: i32 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) crashes? Trap {
+public machine write_work(values: @mutable [i64 in |numeric_policy|::Wrapping; 28], index: i32 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) crashes? Trap index < 0 || index >= 28 {
     transition index >= 0 && index < 28 { true -> write(values, index, value), _ -> invalid() }
     machine write(values: @mutable [i64 in |numeric_policy|::Wrapping; 28], index: i32 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping)
     requires index >= 0 && index < 28 { values[index as - |numeric_policy|::Wrapping] = value; }
-    machine invalid() { crash Trap; }
+    machine invalid() crashes Trap { crash Trap; }
 }
 machine quotient(numerator: i64 in |numeric_policy|::Wrapping, denominator: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping crashes? Trap {
     transition denominator != 0 { true -> checked(numerator, denominator), _ -> invalid() }
-    machine checked(numerator: i64 in |numeric_policy|::Wrapping, denominator: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping requires denominator != 0 {
+    machine checked(numerator: i64 in |numeric_policy|::Wrapping, denominator: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping requires denominator != 0 crashes? Trap numerator % denominator != 0 {
         transition numerator % denominator == 0 { true -> (numerator / denominator), _ -> invalid() }
     }
-    machine invalid() -> i64 in |numeric_policy|::Wrapping { crash Trap; }
+    machine invalid() -> i64 in |numeric_policy|::Wrapping crashes Trap { crash Trap; }
 }
 public machine solve(solver: @mutable Solver) crashes? Trap terminates? {
     solver.found = false;
@@ -176,7 +176,8 @@ machine candidate(solver: @mutable Solver, code: i32 in |numeric_policy|::Wrappi
         transition { _ -> scale(solver, 0 as + |numeric_policy|::Wrapping) }
     }
     machine scale(solver: @mutable Solver, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        transition index < solver.reactions { true -> scaled(solver, index), _ -> backwards(solver, solver.free_count - 1) }
+        let last_column: i32 in |numeric_policy|::Wrapping = solver.free_count - 1;
+        transition index < solver.reactions { true -> scaled(solver, index), _ -> backwards(solver, last_column) }
     }
     machine scaled(solver: @mutable Solver, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         let value: i64 in |numeric_policy|::Wrapping = read_six(@solver.flux, index);
@@ -188,7 +189,8 @@ machine candidate(solver: @mutable Solver, code: i32 in |numeric_policy|::Wrappi
     }
     machine backward_start(solver: @mutable Solver, column: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         let right: i64 in |numeric_policy|::Wrapping = read_work(@solver.work, column * 7 + 6);
-        transition { _ -> subtract(solver, column, column + 1, right * solver.denominator) }
+        let numerator: i64 in |numeric_policy|::Wrapping = right * solver.denominator;
+        transition { _ -> subtract(solver, column, column + 1, numerator) }
     }
     machine subtract(solver: @mutable Solver, column: i32 in |numeric_policy|::Wrapping, entry: i32 in |numeric_policy|::Wrapping, numerator: i64 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition entry < solver.free_count { true -> subtracted(solver, column, entry, numerator), _ -> solved(solver, column, numerator) }
