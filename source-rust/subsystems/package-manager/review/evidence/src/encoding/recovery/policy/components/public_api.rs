@@ -166,7 +166,8 @@ pub(in crate::encoding::recovery) fn trait_requirement(
         blocks: reader.boolean()?,
         termination: termination(reader)?,
         admitted_same_stack_bytes: reader.u64()?,
-        returned_borrow_origins: reader.sequence(5, returned_borrow_origin)?,
+        returned_borrow_origins: reader
+            .sequence(5, |reader| returned_borrow_origin(reader, schema_version))?,
         parameter_qualification_preconditions: reader.sequence(5, parameter_qualification)?,
         native_callback_parameters: reader.sequence(6, |reader| {
             Ok(crate::record::PackageReviewNativeCallbackParameter {
@@ -180,13 +181,45 @@ pub(in crate::encoding::recovery) fn trait_requirement(
 
 pub(in crate::encoding::recovery::policy::components::public_api) fn returned_borrow_origin(
     reader: &mut Reader<'_>,
+    version: u16,
 ) -> Result<PackageReviewReturnedBorrowOrigin, Error> {
+    use terminal_psi::{BoundaryLifetimeDependency, DeclaredResultLifetime, StructuralAccess};
     Ok(PackageReviewReturnedBorrowOrigin {
         origin: super::tag!(reader => {
             1 => PackageReviewBorrowOrigin::Parameter { index: reader.u32()? },
             2 => PackageReviewBorrowOrigin::Invocation { carrier: type_identity(reader)? },
+            3 => {
+                if version < crate::encoding::BASELINE_WITH_PROJECTED_BORROWS {
+                    return Err(Error::InvalidTag);
+                }
+                PackageReviewBorrowOrigin::Projected(DeclaredResultLifetime {
+                    inputs: reader.sequence(6, |reader| {
+                        let path = super::tag!(reader => {
+                            0 => None, 1 => Some(reader.sequence(1, lifetime_member)?),
+                        });
+                        let argument_index = reader.u32()?;
+                        let access = super::tag!(reader => {
+                            0 => StructuralAccess::SharedBorrow, 1 => StructuralAccess::MutableBorrow,
+                            2 => StructuralAccess::WriteOnlyBorrow,
+                        });
+                        Ok(match path {
+                            None => BoundaryLifetimeDependency::Referent { argument_index, access },
+                            Some(path) => BoundaryLifetimeDependency::Stored { argument_index, path, access },
+                        })
+                    })?,
+                    results: reader.sequence(4, |reader| reader.sequence(1, lifetime_member))?,
+                })
+            },
         }),
     })
+}
+
+fn lifetime_member(reader: &mut Reader<'_>) -> Result<terminal_psi::LifetimeMember, Error> {
+    use terminal_psi::LifetimeMember::*;
+    Ok(super::tag!(reader => {
+        0 => Field(reader.string()?), 1 => Case(reader.string()?),
+        2 => AllElements, 3 => Referent, 4 => FixedIndex(reader.u64()?),
+    }))
 }
 
 pub(in crate::encoding::recovery::policy::components::public_api) fn parameter_qualification(

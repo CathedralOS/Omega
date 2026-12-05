@@ -1,6 +1,10 @@
-The independent reference was executed before the first Omega check, native or
-Terminal run. Its data/oracle.json SHA-256 is:
-4e637f25b6173b516e75fa860e89ef31d502f08cd545f04fbc95da390ab7bec3
+The independent reference and its predictions were frozen before the first
+Omega run. The original manifest has SHA-256
+`4e637f25b6173b516e75fa860e89ef31d502f08cd545f04fbc95da390ab7bec3`.
+When the reference script was archived, its digest was removed from the input
+list. The bundled `data/oracle.json` has SHA-256
+`aaf47336f0b2418500d42540d3c9ebd6348dc30cda3833b444e413d68e620275`.
+The case predictions and fixture digest match the original manifest. [Archived reference](https://github.com/CathedralOS/Omega/commit/4157a80df36)
 
 All result tolerances are exactly zero micrometres (relative tolerance zero).
 The physical and measurement model is explicitly an authored linear sample

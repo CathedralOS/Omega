@@ -1125,7 +1125,10 @@ impl Program<'_> {
             {
                 return Err(mistyped("domain cast entry that changes the carrier"));
             }
-            (operand.qualification(), result.qualification())
+            (
+                self.effective_qualification(operand),
+                self.effective_qualification(result),
+            )
         };
         if entry.kind == CastEntryKind::Keep {
             if before != after {

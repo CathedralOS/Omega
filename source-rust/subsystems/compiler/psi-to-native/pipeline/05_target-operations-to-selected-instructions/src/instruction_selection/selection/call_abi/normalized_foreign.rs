@@ -511,7 +511,8 @@ pub(crate) fn validate(
         };
         if (presentation.is_none()
             && argument.path.iter().any(|segment| match segment {
-                terminal_psi::StructuralPathSegment::Field(_)
+                terminal_psi::StructuralPathSegment::Case(_)
+                | terminal_psi::StructuralPathSegment::Field(_)
                 | terminal_psi::StructuralPathSegment::FixedIndex(_) => false,
                 terminal_psi::StructuralPathSegment::RuntimeIndex { .. } => false,
                 terminal_psi::StructuralPathSegment::Referent => {

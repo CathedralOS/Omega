@@ -72,6 +72,7 @@ fn chain_operands(expression: &ScalarTerm) -> Vec<(&ScalarTerm, &ScalarTerm)> {
     match expression {
         ScalarTerm::ExactIntegerDivide { left, right, .. }
         | ScalarTerm::WrappingIntegerDivide { left, right, .. }
+        | ScalarTerm::SaturatingIntegerDivide { left, right, .. }
         | ScalarTerm::ExactIntegerRemainder { left, right, .. }
         | ScalarTerm::WrappingIntegerRemainder { left, right, .. }
         | ScalarTerm::WrappingIntegerSubtract { left, right, .. }

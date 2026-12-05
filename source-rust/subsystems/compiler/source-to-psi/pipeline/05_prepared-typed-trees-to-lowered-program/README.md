@@ -837,6 +837,10 @@ are all of these kinds is read in two forms.
   with a type argument is still `call static application arguments`, and a
   member named through the implementation itself (`Double::apply(x)`) is
   still `call static requirement dispatch`.
+  For record index equalities, the lowered machine also identifies the scalar
+  arguments by their generic binders and the operations selected from each
+  closed named implementation by their requirement. The checker needs these
+  bindings even when specialization folds all the calls that formed an index.
 - **The generic check form**, by `elaborate_generic`. The declared machine
   is read with its parameters rigid. A call through an implementation
   parameter names the requirement, which becomes a machine with a

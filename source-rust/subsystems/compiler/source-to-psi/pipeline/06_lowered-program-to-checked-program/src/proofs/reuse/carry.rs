@@ -336,51 +336,6 @@ impl Carry<'_> {
         }
     }
 
-    /// Reuses an existing `DeclarationIdentity` proof (such as `RecordIndexCompatibility`)
-    /// from the generic form without re-searching.
-    pub(crate) fn carry_identity(
-        &self,
-        obligation: ObligationId,
-        kind: &ObligationKind,
-        goal: &semantic_vocabulary::ClauseIdentity,
-    ) -> Checked<crate::equality::Judgment> {
-        let concerns = Construct::Obligation(obligation);
-        let ObligationKind::RecordIndexCompatibility { .. } = *kind else {
-            return Err(self.refuse(
-                RefusalReason::Unsupported,
-                concerns,
-                "internal compiler error: unexpected identity proof check in proof reuse",
-            ));
-        };
-        let target_kind = *kind;
-        let mut picked = self
-            .template
-            .obligations
-            .iter()
-            .filter(|(_, row)| row.kind == target_kind)
-            .map(|(id, _)| id);
-        let (Some(generic_obligation), None) = (picked.next(), picked.next()) else {
-            return Err(self.refuse(
-                RefusalReason::Unsupported,
-                concerns,
-                "internal compiler error: expected a single generic identity proof check to reuse",
-            ));
-        };
-        match self.found.get(generic_obligation) {
-            Some(Ok(Discharged::Identity(judgment))) => Ok(crate::equality::Judgment {
-                goal: goal.clone(),
-                citations: Vec::new(),
-                decision: judgment.decision.clone(),
-                certificate: judgment.certificate.clone(),
-            }),
-            _ => Err(self.refuse(
-                RefusalReason::Unproved(UnprovedCause::NoDerivation),
-                concerns,
-                "no generic identity proof was found to carry",
-            )),
-        }
-    }
-
     /// Builds the reused proof for one specialization proof check.
     pub(super) fn proof(
         &self,

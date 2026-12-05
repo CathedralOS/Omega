@@ -87,13 +87,14 @@ pub(crate) fn publish_access_plans(
                 let ValueType::Record(carrier, _, _) = declared.carrier else {
                     return None;
                 };
-                let carrier_qualified = source.records.get(carrier).is_some_and(|record| {
-                    record.authored_layout.is_some()
-                        || matches!(
-                            record.shape,
-                            crate::StorageShape::ByteSequence(bytes) if bytes.is_shared_readable_view()
-                        )
-                });
+                let carrier_qualified = source.access_view_for_carrier(carrier).is_some()
+                    || source.records.get(carrier).is_some_and(|record| {
+                        record.authored_layout.is_some()
+                            || matches!(
+                                record.shape,
+                                crate::StorageShape::ByteSequence(bytes) if bytes.is_shared_readable_view()
+                            )
+                    });
                 Some((
                     declared.instance,
                     carrier,
@@ -167,9 +168,12 @@ pub(crate) fn publish_access_plans(
                     "access rules changed their subject query's original visibility",
                 ));
             }
+            let region_carrier = source
+                .access_view_for_carrier(carrier)
+                .map_or(carrier, |view| view.layout_record);
             let regions = source.access_plan_regions(
                 diagnostic,
-                carrier,
+                region_carrier,
                 definition.target_type,
                 &checked.normalized.schema,
                 &mut identities,
@@ -1147,13 +1151,14 @@ impl Qualifications {
             .ok_or_else(|| unavailable("record domain identity overflow"))?;
         let identity =
             domain_identity(typed, sources, symbol, &mut self.identities).map_err(unavailable)?;
-        let identity = if source.records.get(carrier).is_some_and(|record| {
-            record.authored_layout.is_some()
-                || matches!(
-                    record.shape,
-                    crate::StorageShape::ByteSequence(bytes) if bytes.is_shared_readable_view()
-                )
-        }) {
+        let identity = if source.access_view_for_carrier(carrier).is_some()
+            || source.records.get(carrier).is_some_and(|record| {
+                record.authored_layout.is_some()
+                    || matches!(
+                        record.shape,
+                        crate::StorageShape::ByteSequence(bytes) if bytes.is_shared_readable_view()
+                    )
+            }) {
             let carrier_identity = self.identities.intern(
                 &source
                     .records

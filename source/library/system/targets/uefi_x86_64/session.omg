@@ -1,0 +1,80 @@
+// Physical arrival and linear session phase carriers for `uefi_x86_64::PhysicalEntry`
+// (UEFI 2.11 §4.1, §7.4, §8.4).
+//
+// Physical arrival supplies `EfiBootSession in Active` (`RCX`) and
+// `@EfiSystemTable in FirmwareArrival` (`RDX`). Both domains use `Issuance::Only`
+// with no Omega establishment routes so ordinary code cannot forge them by
+// matching field values. Pre-exit return consumes `EfiBootSession in Active`
+// into `EfiReturn in PreExitReturn` (`RAX`).
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+use targets/uefi_x86_64/tables.omg as tables;
+
+public data EfiBootSession [linear] {
+    image_handle: u64;
+}
+
+public data BootServicesExited [linear] {
+    image_handle: u64;
+}
+
+// Linear physical-mode Runtime Services session surviving `ExitBootServices`
+// (UEFI 2.11 §4.3, §7.4, §8.4) until one-shot `SetVirtualAddressMap` consumes
+// it into `EfiRuntimeServicesVirtual in VirtualMapped`.
+public data EfiRuntimeServicesSession [linear] {
+    image_handle: u64;
+}
+
+public data EfiRuntimeServicesVirtual [linear] {
+    image_handle: u64;
+}
+
+public data EfiReturn {
+    status: u64;
+}
+
+public EfiBootSessionActiveAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })
+    }
+}
+
+public domain EfiBootSession::Active access EfiBootSessionActiveAccess;
+
+public EfiReturnPreExitAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Only {
+            routes: [|reflect|::callable(return_to_firmware)]
+        })
+    }
+}
+
+public domain EfiReturn::PreExitReturn access EfiReturnPreExitAccess;
+
+// Physical arrival establishes `FirmwareArrival` via the target entry contract;
+// ordinary code cannot forge it by constructing equal header/pointer fields.
+public EfiSystemTableFirmwareArrivalAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })
+    }
+}
+
+public domain |tables|::EfiSystemTableView::FirmwareArrival access EfiSystemTableFirmwareArrivalAccess;
+
+// Returning to UEFI firmware requires consuming `EfiBootSession in Active`
+// prior to any `ExitBootServices` attempt.
+public machine return_to_firmware(
+    session: EfiBootSession in EfiBootSession::Active,
+    status: u64
+) -> EfiReturn in EfiReturn::PreExitReturn
+reaches none
+{
+    let raw_session: EfiBootSession = session as - EfiBootSession::Active;
+    let { image_handle } = raw_session;
+    let _discard: u64 = image_handle;
+    EfiReturn { status: status } as + EfiReturn::PreExitReturn
+}

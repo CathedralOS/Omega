@@ -1,2 +1,2 @@
-emit
-requires
+requires contract for call emit from WriteFirst::try_from
+request.output.length >= 3

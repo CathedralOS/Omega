@@ -6,6 +6,8 @@ mod reload_spans;
 mod structural_uses;
 mod uses;
 
+pub(crate) use uses::is_foreign_call_return_transport;
+
 use super::{
     BitsConversion, BlockDominance, RuntimeSpillError, RuntimeSpillSpanPolicy, SpillWidth,
     StorageDefinition, StructuralArgumentUse, VictimLineage, next_instruction_id, next_register_id,

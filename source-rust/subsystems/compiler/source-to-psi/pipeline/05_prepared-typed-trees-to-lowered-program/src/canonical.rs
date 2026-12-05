@@ -17,6 +17,25 @@ fn refusal(id: MachineId, detail: String) -> Refusal {
     }
 }
 
+/// Convert a decoded static index to the same literal in a proof proposition.
+pub(crate) fn index_literal(
+    decoded: application_identity::const_value::DecodedCanonicalConstValue,
+) -> Option<ScalarTerm> {
+    use application_identity::const_value::DecodedCanonicalConstValue;
+    match decoded {
+        DecodedCanonicalConstValue::Boolean(value) => Some(ScalarTerm::Boolean(value)),
+        DecodedCanonicalConstValue::Integer {
+            integer_type,
+            value,
+        } => {
+            let carrier =
+                semantic_vocabulary::IntegerType::from_fixed(integer_type.fixed_value_carrier()?)?;
+            ScalarTerm::integer(carrier, carrier.compact_literal(&value)?).ok()
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn equal(left: ScalarTerm, right: ScalarTerm, id: MachineId) -> Checked<Proposition> {
     terminal_codec::contract_forms::equal(left, right).map_err(|detail| refusal(id, detail))
 }

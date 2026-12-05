@@ -53,12 +53,13 @@ field by value, storage analysis traces its copy to the original input and
 field path. The field's cited theorem can then supply that field's identity
 to the enclosing record proof.
 
-A sum with only payload-free cases keeps its own inductive type in the
-kernel. Each case test eliminates a value of that type to a Boolean.
-Induction proves that choosing a constructor from those answers recovers the
-original value. The checker uses this proof to establish field identity
-from matching cases. In the opposite direction, applying each case test to
-identical values gives identical Boolean answers.
+A sum without common fields, a quotient, or a scalar restriction has its own
+inductive type in the kernel. Each case test reads the constructor tag and
+ignores its payload. An identity with a known constructor therefore proves
+the corresponding tag, including for a call whose implementation is a
+generic parameter. From a tag alone the checker can recover the whole
+value when all cases are payload-free. Its reconstruction proof uses
+induction over the declared constructors.
 
 For a concrete record determined by its fields, the
 [automatic discharge rule](../../../../../../wiki/spec/proofs/contracts.md#record-identity-from-field-identities)
@@ -2034,6 +2035,13 @@ specialization's value that many identities earlier. A cited entry
 requirement is found by what it says once moved, not by its position. The
 kernel decides the result against the specialization's own goal and
 hypotheses; a literal that did not fit would yield a certificate it refuses.
+
+A record assignment can use an index equality already proved in its generic
+body even when its concrete indices take fewer calls to compute. The checker
+compares both sides of the equality after replacing each static scalar argument
+and operation with its selected value. A proof that cites local hypotheses
+requires fresh checking. A successful reuse keeps the original judgment and
+the concrete equality it proves.
 
 **A requirement with value parameters.** A call through an implementation
 parameter with a static argument, `Implementation::value::<7>(7)`, is held in

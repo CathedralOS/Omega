@@ -538,6 +538,10 @@ impl Program<'_> {
         if let Some(view) =
             self.try_placed_access_view(id, carrier, qualification, carrier.regions())?
         {
+            for domain in view.qualification().domains.members() {
+                let at = self.written_domain(constraints, domain);
+                self.declared_domain(id, domain, view, at)?;
+            }
             return Ok(view);
         }
         Ok(result)

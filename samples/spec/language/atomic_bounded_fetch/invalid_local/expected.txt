@@ -1,1 +1,2 @@
 cannot prove the value of this cast is in the domain it adds
+domain `u32::AtMost` requires `self <= 100`

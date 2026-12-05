@@ -45,16 +45,18 @@ pub(crate) struct Definitions(
 );
 
 impl Definitions {
-    /// A signature with no data: every body is an abbreviation.
+    /// An identity signature uses ordinary definitions and kernel-declared
+    /// inductive types. Compute their recursors on known constructors.
     pub(crate) fn plain(context: &Context) -> Self {
         Self(
             context
                 .signature()
                 .declarations()
                 .iter()
-                .map(|declaration| match declaration.body {
-                    Some(_) => Definition::Abbreviation,
-                    None => Definition::Opaque,
+                .map(|declaration| match declaration.kind {
+                    proof_admission::DeclarationKind::Recursor { .. } => Definition::KernelEncoding,
+                    _ if declaration.body.is_some() => Definition::Abbreviation,
+                    _ => Definition::Opaque,
                 })
                 .collect(),
             Vec::new(),

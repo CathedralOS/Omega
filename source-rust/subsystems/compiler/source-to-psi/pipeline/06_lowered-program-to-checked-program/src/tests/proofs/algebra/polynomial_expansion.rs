@@ -93,16 +93,15 @@ fn compile_with_policy(
         .collect()
 }
 
+const NAT_CORE: &[(&str, &str, &str)] = &[
+    ("nat.omg", "Nat", NAT),
+    ("nat.omg", "add", NAT),
+    ("nat.omg", "mul", NAT),
+    ("algebra.omg", "CommutativeSemiring", ALGEBRA),
+];
+
 fn over_nat(source: &str) -> Vec<RouteVerdict> {
-    compile(
-        source,
-        &[
-            ("nat.omg", "Nat", NAT),
-            ("nat.omg", "add", NAT),
-            ("nat.omg", "mul", NAT),
-            ("algebra.omg", "CommutativeSemiring", ALGEBRA),
-        ],
-    )
+    compile(source, NAT_CORE)
 }
 
 fn signature(verdicts: &[RouteVerdict]) -> &SignatureJudgment {
@@ -168,6 +167,34 @@ fn assumed_laws(
         })
         .collect();
     (receipt, law.conversion_steps, laws)
+}
+
+#[test]
+fn a_three_summand_grant_leaves_the_four_term_sample_law_incomplete() {
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../samples/spec/build/proof_expansion_terms/local/main.omg"
+    ));
+    let verdicts = compile_with_policy(
+        source,
+        NAT_CORE,
+        crate::ProofWorkPolicy::with_index_expansion_terms(3),
+    );
+    let law = unproved(&verdicts);
+    assert_eq!(law.machine, "four_term_expansion");
+    assert_eq!(law.cause, UnprovedCause::BudgetExhausted);
+    let diagnostic = law.reject_diagnostic();
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(diagnostics::CheckingRefusalKind::IncompleteLawProof.into())
+    );
+    assert!(
+        diagnostic.message.contains(
+            "product expansion requires 4 summands, exceeding `index_expansion_terms` limit 3"
+        ),
+        "{}",
+        diagnostic.message
+    );
 }
 
 #[test]

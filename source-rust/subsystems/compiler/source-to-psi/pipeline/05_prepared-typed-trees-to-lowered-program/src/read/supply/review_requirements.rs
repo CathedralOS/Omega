@@ -219,39 +219,47 @@ impl Program<'_> {
                 }
             }
         };
-        let mut returned_parameters = Vec::new();
+        let mut result_lifetimes = Vec::new();
         for group in groups {
-            // The scoped result type retains the binder on a caller-chosen
-            // borrow, including one carried inside a record or sum. Only a
-            // group tied to an input needs a returned-borrow origin.
+            // Caller-chosen lifetimes are bound by the scoped result type.
             if group.inputs.is_empty() {
                 continue;
             }
-            if group.results.iter().any(|path| !path.is_empty()) {
-                return Err(
-                    "public requirement review needs projected result lifetime paths".to_owned(),
-                );
-            }
+            let mut inputs = Vec::new();
             for input in group.inputs {
-                let position = match input {
-                    BoundaryLifetimeDependency::Referent { argument_index, .. } => argument_index,
+                inputs.push(match input {
+                    BoundaryLifetimeDependency::Referent {
+                        argument_index,
+                        access,
+                    } => BoundaryLifetimeDependency::Referent {
+                        argument_index,
+                        access,
+                    },
                     BoundaryLifetimeDependency::Stored {
                         argument_index,
                         path,
-                        ..
-                    } if path.is_empty() => argument_index,
-                    _ => {
-                        return Err(
-                            "public requirement review needs projected input lifetime paths"
-                                .to_owned(),
-                        );
-                    }
-                };
-                returned_parameters.push(position);
+                        access,
+                    } => BoundaryLifetimeDependency::Stored {
+                        argument_index,
+                        path: review_lifetime_path(module, &path)?,
+                        access,
+                    },
+                });
             }
+            let mut results = group
+                .results
+                .iter()
+                .map(|path| review_lifetime_path(module, path))
+                .collect::<Result<Vec<_>, _>>()?;
+            // Local field and case numbers need not sort like their published names.
+            inputs.sort_unstable();
+            inputs.dedup();
+            results.sort_unstable();
+            results.dedup();
+            result_lifetimes.push(terminal_psi::DeclaredResultLifetime { inputs, results });
         }
-        returned_parameters.sort_unstable();
-        returned_parameters.dedup();
+        result_lifetimes.sort_unstable();
+        result_lifetimes.dedup();
         // Both the abstract schema signature and a generic check form append
         // the method's rigid value binders after the runtime parameters.
         let (formals, rigid_values) = signature
@@ -331,7 +339,7 @@ impl Program<'_> {
             service_reach,
             synchronous_invocations,
             published_crash_routes: signature.declared_crash_routes().map(<[_]>::to_vec),
-            returned_parameters,
+            result_lifetimes,
             parameter_qualifications,
             parameter_policies,
             suspends: envelope.suspends,
@@ -370,4 +378,41 @@ impl Program<'_> {
                             == symbols::SymbolKind::TypeParameter
             )
     }
+}
+
+// Module-local table positions lose their meaning when this check form is released.
+// Keep the declaration names in the paths used for package comparison.
+fn review_lifetime_path(
+    module: &TerminalModule,
+    path: &[terminal_psi::StructuralPathSegment],
+) -> Result<Vec<terminal_psi::LifetimeMember>, &'static str> {
+    use terminal_psi::{LifetimeMember as M, StructuralPathSegment as S};
+    let name = |index| {
+        module
+            .identities
+            .text(index)
+            .map(str::to_owned)
+            .ok_or("public requirement lifetime path has no member identity")
+    };
+    path.iter()
+        .map(|segment| {
+            Ok(match segment {
+                S::Field(id) => M::Field(name(*id)?),
+                S::Case(id) => {
+                    let case = module
+                        .types
+                        .structural_types
+                        .iter()
+                        .flat_map(|ty| ty.shape.cases())
+                        .find(|case| case.id == *id)
+                        .ok_or("public requirement lifetime path has no declared case")?;
+                    M::Case(name(case.identity)?)
+                }
+                S::AllElements => M::AllElements,
+                S::Referent => M::Referent,
+                S::FixedIndex(index) => M::FixedIndex(*index),
+                _ => return Err("public requirement lifetime path is not declaration-relative"),
+            })
+        })
+        .collect()
 }

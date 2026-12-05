@@ -1,0 +1,8 @@
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": [
+    "Build.proof.index_expansion_terms must be a positive integer (got 0)",
+    "0 is rejected rather than unlimited"
+  ]
+}
