@@ -110,9 +110,32 @@ impl<'t> Program<'t> {
             && formal.referent == crate::body::BorrowedReferent::Value
             && self.reference_referent(id, expected)?.is_some()
             && !matches!(self.node(id, operand)?, ExpressionNode::Cast(cast) if cast.form.is_recast());
+        // Forwarding an erased formal keeps using its proof values. A runtime
+        // read of the same name would demand an address that does not exist.
+        let erased_forward = if !explicit
+            && !formal.proof_fields.is_empty()
+            && let ExpressionNode::Name(path) = self.node(id, operand)?
+        {
+            slots.iter().position(|slot| {
+                slot.symbol == path.symbol
+                    && slot.erased
+                    && slot.borrowed == Some(ReferenceAccess::Shared)
+            })
+        } else {
+            None
+        };
         // A recast forms its written reference presentation over the same
         // captured storage. Its source still runs once and keeps its type.
         let (mut place, presentation) = match self.node(id, operand)? {
+            _ if let Some(slot) = erased_forward => (
+                Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(slot),
+                    result: Some(slots[slot].value_type),
+                    source,
+                },
+                None,
+            ),
             // `view as @[T]` given to a slice formal is the re-view of an
             // existing view; it passes on like any other view value.
             ExpressionNode::Cast(cast)

@@ -151,6 +151,30 @@ fn erased_shared_reference_fields_keep_their_identity_and_have_no_executable_lan
     assert!(rejected.contains("runtime use of an erased"), "{rejected}");
 }
 
+/// A callee can pass its erased references on by using the same proof values
+/// that appear in its own preconditions.
+#[test]
+fn erased_shared_formals_forward_without_reading_runtime_storage() {
+    let source = "
+        data Proof { field: i32; }
+        machine keep(scalar [erased]: @i32, proof [erased]: @Proof)
+        requires $scalar == 3 requires proof.field == 7 {}
+        machine forward(scalar [erased]: @i32, proof [erased]: @Proof)
+        requires $scalar == 3 requires proof.field == 7 { keep(scalar, proof); }
+        machine main() {
+            let scalar: i32 = 3;
+            let proof: Proof = Proof { field: 7 };
+            forward(@scalar, @proof);
+        }";
+    assert_eq!(verdict(source), "accepted");
+    let wrong = source.replace("Proof { field: 7 }", "Proof { field: 8 }");
+    let refusal = verdict(&wrong);
+    assert!(
+        refusal.contains("cannot prove requires contract for call"),
+        "{refusal}"
+    );
+}
+
 /// The record's erased field is declared and supplied but has no storage,
 /// so a machine reading its relevant field is judged like any other.
 #[test]
