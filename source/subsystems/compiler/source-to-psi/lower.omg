@@ -16356,11 +16356,11 @@ requires at_i < 4088 terminates? {
     let bty: u16 = match ty_mut { true -> |fir|::TY_BORROW_MUT, _ -> match ty_write { true -> |fir|::TY_BORROW_WRITE, _ -> |fir|::TY_BORROW } };
     transition {
         ty_i < 4086 && tok_kind(ts, ty_i) == |lex|::TOK_LBRACKET
-            -> step_slice_local(src, prog, mono, prov, ts, ty_i, ty_mut, n_pos, n_len, base, ir),
+            -> step_slice_local(src, prog, mono, prov, ts, ty_i, ty_mut, mut_flag, n_pos, n_len, base, ir),
         ty_i < 4090 -> step_rhs(src, prog, mono, prov, ts, ty_i, bty, n_pos, n_len, mut_flag, base, ir),
         _ -> fail_zero_d(ir, 187, n_pos)
     }
-    machine step_slice_local(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, lb_i: u64, ty_mut: bool, n_pos: u64, n_len: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
+    machine step_slice_local(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, lb_i: u64, ty_mut: bool, mut_flag: u8, n_pos: u64, n_len: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
     requires lb_i < 4086 terminates? {
         let ety: u16 = resolve_builtin_type(src, tok_abs_start(ts, lb_i + 1, base), tok_len(ts, lb_i + 1));
         transition tok_kind(ts, lb_i + 1) == |lex|::TOK_IDENT
@@ -16368,11 +16368,11 @@ requires at_i < 4088 terminates? {
             && tok_kind(ts, lb_i + 3) == |lex|::TOK_EQ
             && ety != |fir|::TY_NONE
         {
-            true -> eval_slice_rhs(src, prog, mono, prov, ts, lb_i + 4, ety, ty_mut, n_pos, n_len, base, ir),
+            true -> eval_slice_rhs(src, prog, mono, prov, ts, lb_i + 4, ety, ty_mut, mut_flag, n_pos, n_len, base, ir),
             _ -> fail_zero_d(ir, 187, n_pos)
         }
     }
-    machine eval_slice_rhs(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, rhs_i: u64, ety: u16, is_mut: bool, n_pos: u64, n_len: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+    machine eval_slice_rhs(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, rhs_i: u64, ety: u16, is_mut: bool, mut_flag: u8, n_pos: u64, n_len: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         let is_at_fld: bool = rhs_i < 4090 && tok_kind(ts, rhs_i) == |lex|::TOK_AT
             && ((tok_kind(ts, rhs_i + 1) == |lex|::TOK_IDENT && tok_kind(ts, rhs_i + 2) == |lex|::TOK_DOT)
                 || (tok_kind(ts, rhs_i + 1) == |lex|::TOK_MUTABLE && tok_kind(ts, rhs_i + 2) == |lex|::TOK_IDENT && tok_kind(ts, rhs_i + 3) == |lex|::TOK_DOT));
@@ -16389,6 +16389,7 @@ requires at_i < 4088 terminates? {
             true -> push_named_place(src, ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: mflag, copy_kind: sck, lifetime_origin: 0, type_id: |fir|::TY_SLICE, elem_type: ety, name_start: n_pos, name_len: n_len, byte_offset: 0, check_slot: 0, field_count: 1 }, n_pos),
             _ -> 0
         };
+        |fir|::set_binding_mutability(ir, pid, mut_flag);
         let iid: u64 = match pid > 0 {
             true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_SLICE, dst: pid, arg0: res.val_id, arg1: 0, imm: 0, src_tok: n_pos }, n_pos),
             _ -> 0
@@ -16425,6 +16426,7 @@ requires at_i < 4088 terminates? {
             true -> push_named_place(src, ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: bmflag, copy_kind: bck, lifetime_origin: 0, type_id: bty, elem_type: elem_ty, name_start: n_pos, name_len: n_len, byte_offset: 0, check_slot: 0, field_count: 1 }, n_pos),
             _ -> 0
         };
+        |fir|::set_binding_mutability(ir, pid, mut_flag);
         let iid: u64 = match pid > 0 {
             true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: bty, dst: pid, arg0: res.val_id, arg1: 0, imm: 0, src_tok: n_pos }, n_pos),
             _ -> 0
@@ -16991,10 +16993,7 @@ requires let_idx < 4084 terminates? {
         let bal: u64 = match |fir|::is_simd_type(bty) { true -> 16, _ -> |fir|::scalar_align(bty) };
         let access: u8 = match writable_referent { true -> 1, _ -> mut_flag };
         let pid: u64 = push_named_place_sized(src, ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: access, copy_kind: ck, lifetime_origin: 0, type_id: ty, elem_type: elem_ty, name_start: n_pos, name_len: n_len, byte_offset: 0, check_slot: 0, field_count: 1 }, bsz, bal, n_pos);
-        match pid > 0 && pid < 128 && writable_referent && mut_flag == 0 {
-            true -> { ir.place_flags[pid] = ir.place_flags[pid] | |fir|::PLACE_FROZEN_BINDING; },
-            _ -> {}
-        };
+        |fir|::set_binding_mutability(ir, pid, mut_flag);
         transition pid > 0 {
             true -> emit_store(next_i, pid, val_id, ty, n_pos, ir),
             _ -> 0

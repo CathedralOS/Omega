@@ -751,7 +751,7 @@ public const PLACE_LOCAL: u8 = 2;
 
 public const PLACE_ERASED: u8 = 1;
 public const PLACE_COLLAPSE_SLOTS: u8 = 2;
-public const PLACE_FROZEN_BINDING: u8 = 4; // A let-bound descriptor grants writes through its referent.
+public const PLACE_WRITABLE_BINDING: u8 = 4; // Direct assignment may replace this local.
 
 public const VAL_NONE: u8 = 0;
 public const VAL_CONST_INT: u8 = 1;
@@ -1706,10 +1706,24 @@ public machine fail_ir_kind(ir: @mutable FlatIR, kind: u8, pos: u64) -> bool ter
     false
 }
 
+machine binding_flag(p: Place) -> u8 {
+    match p.kind == PLACE_LOCAL && p.mutable_flag == 1 { true -> PLACE_WRITABLE_BINDING, _ -> 0 }
+}
+
 public machine can_reassign_binding(ir: @FlatIR, pid: u64) -> bool
 requires pid < 128 terminates? {
-    ir.places[pid].kind == PLACE_LOCAL && ir.places[pid].mutable_flag == 1
-        && (ir.place_flags[pid] & PLACE_FROZEN_BINDING) == 0
+    (ir.place_flags[pid] & PLACE_WRITABLE_BINDING) != 0
+}
+
+// A descriptor's binding and its referent have independent write permissions.
+public machine set_binding_mutability(ir: @mutable FlatIR, pid: u64, writable: u8) terminates? {
+    match pid > 0 && pid < 128 {
+        true -> {
+            let other: u8 = ir.place_flags[pid] & (255u8 ^ PLACE_WRITABLE_BINDING);
+            ir.place_flags[pid] = match writable == 1 { true -> other | PLACE_WRITABLE_BINDING, _ -> other };
+        },
+        _ -> {}
+    }
 }
 
 public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, align: u64, err_pos: u64) -> u64 terminates? {
@@ -1750,7 +1764,7 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
             field_count: fc
         };
         ir.place_consumed[next] = 0;
-        ir.place_flags[next] = match collapse { true -> PLACE_COLLAPSE_SLOTS, _ -> 0 };
+        ir.place_flags[next] = match collapse { true -> PLACE_COLLAPSE_SLOTS | binding_flag(p), _ -> binding_flag(p) };
         ir.byte_obs_mask[next] = 0;
         ir.borrowed_array_params[next] = false;
         ir.place_count = next;
@@ -1800,7 +1814,7 @@ public machine push_place_sized_anon(ir: @mutable FlatIR, p: Place, byte_size: u
             field_count: fc
         };
         ir.place_consumed[next] = 0;
-        ir.place_flags[next] = PLACE_COLLAPSE_SLOTS;
+        ir.place_flags[next] = PLACE_COLLAPSE_SLOTS | binding_flag(p);
         ir.byte_obs_mask[next] = 0;
         ir.borrowed_array_params[next] = false;
         ir.place_count = next;
@@ -1840,7 +1854,7 @@ public machine push_place_erased(ir: @mutable FlatIR, p: Place, err_pos: u64) ->
             field_count: fc
         };
         ir.place_consumed[next] = 0;
-        ir.place_flags[next] = PLACE_ERASED;
+        ir.place_flags[next] = PLACE_ERASED | binding_flag(p);
         ir.byte_obs_mask[next] = 0;
         ir.borrowed_array_params[next] = false;
         ir.place_count = next;
