@@ -1,4 +1,4 @@
-// Expected exit: 0.
+// The move writes seven. The entry to done requires nine.
 // An admitted nominal length predicate fixes the selected value at seven and proves the assembly move stores seven.
 data Counted [copy] requires length == 7 { length: u64; }
 machine snapshot(start: u64, end: u64) -> Counted
