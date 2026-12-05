@@ -1695,7 +1695,18 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     unknown_call.get_or_insert((caller_machine, caller_operation));
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((caller_machine, caller_operation));
+                        for (held_lock, _) in held.iter() {
+                            insert_unmasked(
+                                all_unmasked,
+                                held_lock.clone(),
+                                caller_machine,
+                                caller_operation,
+                            );
+                        }
                     }
+                    def_stores.clear();
+                    *mask = MaskState::MayUnmasked;
+                    *enables_interrupts = true;
                 }
                 any_may_fail |= this_may_fail;
                 continue;
@@ -1760,7 +1771,18 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 unknown_call.get_or_insert((caller_machine, caller_operation));
                 if !held.is_empty() {
                     unknown_while_holding.get_or_insert((caller_machine, caller_operation));
+                    for (held_lock, _) in held.iter() {
+                        insert_unmasked(
+                            all_unmasked,
+                            held_lock.clone(),
+                            caller_machine,
+                            caller_operation,
+                        );
+                    }
                 }
+                def_stores.clear();
+                *mask = MaskState::MayUnmasked;
+                *enables_interrupts = true;
             }
             if any_may_fail {
                 for ev in &mut events[action_prev_len..] {
