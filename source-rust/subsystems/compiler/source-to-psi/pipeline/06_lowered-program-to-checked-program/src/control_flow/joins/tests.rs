@@ -507,3 +507,181 @@ fn conjunction_guard_keeps_each_decided_callee_guarantee_across_its_result_join(
         "a guard without the lower bound must not prove the callee's requirement: {negative:?}"
     );
 }
+
+fn judged_with_core(text: &str) -> Vec<crate::RouteVerdict> {
+    let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(text));
+    let prepared = crate::lowering::prepare_compilation(
+        &typed,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[],
+            subjects: &[None],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .expect("fixture must lower to checker input");
+    crate::judge_compilation(prepared.program)
+        .into_iter()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn nested_transitions_preserve_byte_view_length_in_ensures() {
+    let source = r#"
+        public machine scan_len(path: @[u8]) -> u64
+        ensures result <= path.length
+        terminates? {
+            transition { _ -> step(path, 0u64) }
+            machine step(path: @[u8], i: u64) -> u64
+            requires i <= path.length
+            ensures result <= path.length
+            terminates? {
+                transition i < path.length {
+                    true -> adv(path, i),
+                    _ -> i
+                }
+            }
+            machine adv(path: @[u8], i: u64) -> u64
+            requires i < path.length
+            ensures result <= path.length
+            terminates? {
+                transition { _ -> step(path, i + 1u64) }
+            }
+        }
+        public machine shrink_len(path: @[u8]) -> u64
+        ensures result <= path.length
+        terminates? {
+            transition { _ -> drop_one(path) }
+            machine drop_one(p: @[u8]) -> u64
+            ensures result <= p.length
+            terminates? {
+                transition p.length > 0u64 {
+                    true -> drop_one(@p[1u64..]),
+                    _ -> p.length
+                }
+            }
+        }
+    "#;
+    let positive = judged_with_core(source);
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "{positive:?}"
+    );
+    let strict = source.replace(
+        "ensures result <= path.length",
+        "ensures result < path.length",
+    );
+    assert_ne!(source, strict);
+    let negative = judged_with_core(&strict);
+    assert!(
+        negative.iter().any(|verdict| matches!(
+            verdict,
+            crate::RouteVerdict::Rejected { unproved, .. }
+                if unproved
+                    .iter()
+                    .any(|failure| matches!(failure.kind, ObligationKind::NormalGuarantee { .. }))
+        )),
+        "strictly tighter postcondition must reject at NormalGuarantee: {negative:?}"
+    );
+}
+
+#[test]
+fn nested_transitions_preserve_monotone_parameter_bounds_in_ensures() {
+    let source = r#"
+        public machine scan_forward(path: @[u8], s: u64, e: u64) -> u64
+        requires s <= e && e <= path.length
+        ensures result >= s && result <= e
+        terminates? {
+            transition { _ -> step(path, s, e) }
+            machine step(path: @[u8], s: u64, e: u64) -> u64
+            requires s <= e && e <= path.length
+            ensures result >= s && result <= e
+            terminates? {
+                transition s < e {
+                    true -> check_byte(path, s, e),
+                    _ -> s
+                }
+            }
+            machine check_byte(path: @[u8], s: u64, e: u64) -> u64
+            requires s < e && e <= path.length
+            ensures result >= s && result <= e
+            terminates? {
+                transition path[s] == 47u8 {
+                    true -> s,
+                    _ -> step(path, s + 1u64, e)
+                }
+            }
+        }
+        public machine scan_backward(path: @[u8], s: u64, e: u64) -> u64
+        requires s <= e && e <= path.length
+        ensures result >= s && result <= e
+        terminates? {
+            transition { _ -> step(path, s, e) }
+            machine step(path: @[u8], s: u64, e: u64) -> u64
+            requires s <= e && e <= path.length
+            ensures result >= s && result <= e
+            terminates? {
+                transition s < e {
+                    true -> check_byte(path, s, e - 1u64),
+                    _ -> e
+                }
+            }
+            machine check_byte(path: @[u8], s: u64, e: u64) -> u64
+            requires s <= e && e < path.length
+            ensures result >= s && result <= e
+            terminates? {
+                transition path[e] == 47u8 {
+                    true -> e,
+                    _ -> step(path, s, e)
+                }
+            }
+        }
+    "#;
+    let positive = judged_with_core(source);
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "{positive:?}"
+    );
+    let broken = r#"
+        public machine step(path: @[u8], s: u64, e: u64) -> u64
+        requires s <= e && e <= path.length
+        ensures result >= s && result <= e
+        terminates? {
+            transition s > 0u64 && s < e {
+                true -> check_byte(path, s, e),
+                _ -> s
+            }
+            machine check_byte(path: @[u8], s: u64, e: u64) -> u64
+            requires s > 0u64 && s < e && e <= path.length
+            ensures result >= s && result <= e
+            terminates? {
+                transition path[s] == 47u8 {
+                    true -> s,
+                    _ -> step(path, s - 1u64, e)
+                }
+            }
+        }
+    "#;
+    let negative = judged_with_core(broken);
+    assert!(
+        negative.iter().any(|verdict| matches!(
+            verdict,
+            crate::RouteVerdict::Rejected { unproved, .. }
+                if unproved
+                    .iter()
+                    .any(|failure| matches!(failure.kind, ObligationKind::NormalGuarantee { .. }))
+        )),
+        "decrementing s must not prove result >= s: {negative:?}"
+    );
+}

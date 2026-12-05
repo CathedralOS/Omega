@@ -95,16 +95,27 @@ fn infer<'a>(
 ) -> Checked<()> {
     let mut dom_index: Option<DominanceRowIndex> = None;
     let mut dominating_rows = Vec::new();
+    let view_roots = ForwardedViewRoots::compute(storage.module(), lowered);
+    let monotone_inputs = MonotoneInputBounds::compute(lowered, tables, graph, &view_roots)?;
     for candidate in &plan.candidates {
         let join = &lowered.blocks[candidate.position];
         let snapshots = &candidate.snapshots;
         let byte_predicates = storage.byte_arrival_predicates(join)?;
-        let view_extents =
-            forwarded_view_extents(storage.module(), lowered, tables, join, snapshots);
+        let view_extents = if candidate.all_arrivals_bound {
+            view_roots.extents_for(lowered, tables, join, snapshots)
+        } else {
+            Vec::new()
+        };
+        let monotone_bounds = if candidate.all_arrivals_bound {
+            monotone_inputs.bounds_for(join)
+        } else {
+            Vec::new()
+        };
         if join.parameters.is_empty()
             && snapshots.is_empty()
             && byte_predicates.is_empty()
             && view_extents.is_empty()
+            && monotone_bounds.is_empty()
         {
             continue;
         }
@@ -331,17 +342,25 @@ fn infer<'a>(
                 .recurrence
                 .then(|| recurrence_input_invariant(lowered, join))
                 .flatten();
-            if recurrence.is_none() && view_extents.is_empty() {
+            if recurrence.is_none() && view_extents.is_empty() && monotone_bounds.is_empty() {
                 continue;
             }
-            connective(recurrence.into_iter().chain(view_extents).collect(), true)
+            connective(
+                recurrence
+                    .into_iter()
+                    .chain(view_extents)
+                    .chain(monotone_bounds)
+                    .collect(),
+                true,
+            )
         } else {
-            // Append byte predicates and forwarded view lengths as destination
-            // conclusions checked on each arrival.
+            // Append byte predicates, forwarded view lengths, and monotone input
+            // bounds as destination conclusions checked on each arrival.
             connective(
                 std::iter::once(joined_predicate(disjuncts))
                     .chain(byte_predicates)
                     .chain(view_extents)
+                    .chain(monotone_bounds)
                     .collect(),
                 true,
             )
@@ -471,210 +490,670 @@ pub(crate) fn fit_inferred_predicate(
     Proposition::Truth
 }
 
-/// A borrowed slice that a loop passes along whole keeps the length it entered
-/// with. Each state of the loop receives the slice as its own block parameter,
-/// and a backedge may pass another state's parameter rather than its own, so
-/// trace every arrival back to the machine's formal. When all arrivals of a
-/// parameter lead to one formal, propose `len(parameter) == len(formal)`, so an
-/// exit `ensures` over the formal's length can use a bound stated over the
-/// parameter. Every arrival still proves the equation before the block may
-/// assume it.
-fn forwarded_view_extents(
-    module: &terminal_psi::TerminalModule,
-    machine: &TerminalMachine,
-    tables: &MachineTables,
-    join: &terminal_psi::Block,
-    snapshots: &[(ValueId, ScalarType)],
-) -> Vec<Proposition> {
-    use semantic_vocabulary::PlaceId;
-    // Places are dense per machine, so rows are indexed by place.
-    let slot = |place: PlaceId| {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ViewRoot {
+    Unknown,
+    /// Every arrival leads back to `formal`; `exact` holds when no subslice
+    /// shrank the view along the way (`len == len(formal)` vs `len <= len(formal)`).
+    Formal {
+        place: semantic_vocabulary::PlaceId,
+        exact: bool,
+    },
+    None,
+}
+
+/// Whole-machine ancestry of view-typed block parameters (`@[T]`, `@mutable [T]`,
+/// `@[u8]`, `@mutable [u8]`) back to a single machine formal.
+///
+/// Each state of a nested-machine loop receives the slice as its own block
+/// parameter and may forward it through whole copies, subslices, or sibling
+/// states. Tracing arrivals once per machine lets every join propose
+/// `len(parameter) == len(formal)` (or `<=` after subslicing), which every
+/// incoming edge still proves before the block may assume it.
+struct ForwardedViewRoots {
+    roots: Vec<Option<ViewRoot>>,
+}
+
+impl ForwardedViewRoots {
+    fn slot(machine: &TerminalMachine, place: semantic_vocabulary::PlaceId) -> Option<usize> {
         usize::try_from(place.get().checked_sub(1)?)
             .ok()
             .filter(|at| *at < machine.structural_places.len())
-    };
-    let is_view = |ty| {
+    }
+
+    fn is_view(
+        module: &terminal_psi::TerminalModule,
+        ty: semantic_vocabulary::StructuralTypeId,
+    ) -> bool {
         module.structural_type(ty).is_some_and(|ty| {
             matches!(
                 ty.shape,
                 terminal_psi::StructuralTypeShape::ElementView { .. }
+                    | terminal_psi::StructuralTypeShape::ByteSequence(_)
             )
         })
-    };
-    if !join
-        .structural_parameters
-        .iter()
-        .any(|param| is_view(param.structural_type))
-    {
-        return Vec::new();
     }
-    // Every view-typed block parameter, with the places its arrivals pass.
-    let mut arrivals: Vec<Option<Vec<Option<PlaceId>>>> =
-        vec![None; machine.structural_places.len()];
-    for block in &machine.blocks {
-        for param in &block.structural_parameters {
-            if is_view(param.structural_type)
-                && let Some(at) = slot(param.place)
-            {
-                arrivals[at] = Some(Vec::new());
+
+    fn compute(module: &terminal_psi::TerminalModule, machine: &TerminalMachine) -> Self {
+        use semantic_vocabulary::PlaceId;
+        let has_view_param = machine.blocks.iter().any(|block| {
+            block
+                .structural_parameters
+                .iter()
+                .any(|param| Self::is_view(module, param.structural_type))
+        });
+        if !has_view_param {
+            return Self { roots: Vec::new() };
+        }
+        // Every view-typed block parameter or descriptor result, with the
+        // `(source_place, exact)` pairs its arrivals pass.
+        let mut arrivals: Vec<Option<Vec<Option<(PlaceId, bool)>>>> =
+            vec![None; machine.structural_places.len()];
+        for block in &machine.blocks {
+            for param in &block.structural_parameters {
+                if Self::is_view(module, param.structural_type)
+                    && let Some(at) = Self::slot(machine, param.place)
+                {
+                    arrivals[at] = Some(Vec::new());
+                }
             }
         }
-    }
-    // A whole copy of a view descriptor names the same window, so it keeps
-    // the length of its source.
-    for block in &machine.blocks {
-        for operation in &block.operations {
-            if let terminal_psi::OperationKind::StructuralLeafCopy { source, path } =
-                &operation.kind
-                && let Some(result) = operation.result.as_structural()
-                && is_view(result.structural_type)
-                && let Some(at) = slot(result.place)
-            {
-                arrivals[at]
-                    .get_or_insert_with(Vec::new)
-                    .push(path.is_empty().then_some(*source));
+        // Whole copies preserve length; whole subslices keep `len <= source.len`.
+        for block in &machine.blocks {
+            for operation in &block.operations {
+                let incoming = match &operation.kind {
+                    terminal_psi::OperationKind::StructuralLeafCopy { source, path } => {
+                        Some(path.is_empty().then_some((*source, true)))
+                    }
+                    terminal_psi::OperationKind::ByteSequenceSubslice { source, .. }
+                    | terminal_psi::OperationKind::ElementViewSubslice { source, .. } => {
+                        Some(source.path.is_empty().then_some((source.place, false)))
+                    }
+                    _ => None,
+                };
+                if let Some(edge) = incoming
+                    && let Some(result) = operation.result.as_structural()
+                    && Self::is_view(module, result.structural_type)
+                    && let Some(at) = Self::slot(machine, result.place)
+                {
+                    arrivals[at].get_or_insert_with(Vec::new).push(edge);
+                }
             }
         }
-    }
-    for block in &machine.blocks {
-        let mut record = |target: semantic_vocabulary::BlockId,
-                          actuals: &[terminal_psi::StructuralArgument]| {
-            let Some(destination) = machine.block(&target) else {
-                return;
+        for block in &machine.blocks {
+            let mut record = |target: BlockId, actuals: &[terminal_psi::StructuralArgument]| {
+                let Some(destination) = machine.block(&target) else {
+                    return;
+                };
+                for (param, actual) in destination.structural_parameters.iter().zip(actuals) {
+                    if let Some(rows) =
+                        Self::slot(machine, param.place).and_then(|at| arrivals[at].as_mut())
+                    {
+                        rows.push(actual.path.is_empty().then_some((actual.place, true)));
+                    }
+                }
+                for param in destination.structural_parameters.iter().skip(actuals.len()) {
+                    if let Some(rows) =
+                        Self::slot(machine, param.place).and_then(|at| arrivals[at].as_mut())
+                    {
+                        rows.push(None);
+                    }
+                }
             };
-            for (param, actual) in destination.structural_parameters.iter().zip(actuals) {
-                if let Some(rows) = slot(param.place).and_then(|at| arrivals[at].as_mut()) {
-                    rows.push(actual.path.is_empty().then_some(actual.place));
+            match &block.terminator {
+                terminal_psi::Terminator::Jump {
+                    target,
+                    structural_arguments,
+                    ..
+                } => record(*target, structural_arguments),
+                terminal_psi::Terminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    record(when_true.target, &when_true.structural_arguments);
+                    record(when_false.target, &when_false.structural_arguments);
                 }
-            }
-            for param in destination.structural_parameters.iter().skip(actuals.len()) {
-                if let Some(rows) = slot(param.place).and_then(|at| arrivals[at].as_mut()) {
-                    rows.push(None);
+                terminal_psi::Terminator::StructuralCase { cases, .. } => {
+                    // Dispatch arms carry no arrival-invariant check, so mark their
+                    // structural parameters unknown rather than forwarding past them.
+                    for case in cases {
+                        record(case.target, &[]);
+                    }
                 }
+                _ => {}
             }
-        };
-        match &block.terminator {
-            terminal_psi::Terminator::Jump {
-                target,
-                structural_arguments,
-                ..
-            } => record(*target, structural_arguments),
-            terminal_psi::Terminator::Conditional {
-                when_true,
-                when_false,
-                ..
-            } => {
-                record(when_true.target, &when_true.structural_arguments);
-                record(when_false.target, &when_false.structural_arguments);
-            }
-            _ => {}
         }
+        // Optimistic fixpoint: a parameter keeps the one formal all of its
+        // arrivals lead to; any mismatch, projection or unknown source clears it.
+        let mut roots: Vec<Option<ViewRoot>> = arrivals
+            .iter()
+            .map(|rows| rows.as_ref().map(|_| ViewRoot::Unknown))
+            .collect();
+        loop {
+            let mut changed = false;
+            for (place, rows) in arrivals.iter().enumerate() {
+                let Some(rows) = rows else {
+                    continue;
+                };
+                let mut found = ViewRoot::Unknown;
+                for row in rows {
+                    let source = match row {
+                        None => ViewRoot::None,
+                        Some((actual, edge_exact)) => {
+                            match Self::slot(machine, *actual).and_then(|at| roots[at]) {
+                                Some(ViewRoot::Formal {
+                                    place: formal,
+                                    exact,
+                                }) => ViewRoot::Formal {
+                                    place: formal,
+                                    exact: exact && *edge_exact,
+                                },
+                                Some(other) => other,
+                                None if machine
+                                    .signature_structural_parameter(*actual)
+                                    .is_some() =>
+                                {
+                                    ViewRoot::Formal {
+                                        place: *actual,
+                                        exact: *edge_exact,
+                                    }
+                                }
+                                None => ViewRoot::None,
+                            }
+                        }
+                    };
+                    found = match (found, source) {
+                        (_, ViewRoot::None) | (ViewRoot::None, _) => ViewRoot::None,
+                        (current, ViewRoot::Unknown) => current,
+                        (ViewRoot::Unknown, formal) => formal,
+                        (
+                            ViewRoot::Formal {
+                                place: left,
+                                exact: left_exact,
+                            },
+                            ViewRoot::Formal {
+                                place: right,
+                                exact: right_exact,
+                            },
+                        ) if left == right => ViewRoot::Formal {
+                            place: left,
+                            exact: left_exact && right_exact,
+                        },
+                        _ => ViewRoot::None,
+                    };
+                }
+                if rows.is_empty() {
+                    found = ViewRoot::None;
+                }
+                if roots[place] != Some(found) {
+                    roots[place] = Some(found);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        Self { roots }
     }
-    // Optimistic fixpoint: a parameter keeps the one formal all of its known
-    // arrivals lead to; any whole-place mismatch, projection or unknown
-    // source removes it.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Root {
-        Unknown,
-        Formal(PlaceId),
-        None,
+
+    fn root(
+        &self,
+        machine: &TerminalMachine,
+        place: semantic_vocabulary::PlaceId,
+    ) -> Option<ViewRoot> {
+        if machine.signature_structural_parameter(place).is_some() {
+            return Some(ViewRoot::Formal { place, exact: true });
+        }
+        Self::slot(machine, place).and_then(|at| self.roots.get(at).copied().flatten())
     }
-    let mut roots: Vec<Option<Root>> = arrivals
-        .iter()
-        .map(|rows| rows.as_ref().map(|_| Root::Unknown))
-        .collect();
-    loop {
-        let mut changed = false;
-        for (place, rows) in arrivals.iter().enumerate() {
-            let Some(rows) = rows else {
+
+    fn extents_for(
+        &self,
+        machine: &TerminalMachine,
+        tables: &MachineTables,
+        join: &terminal_psi::Block,
+        snapshots: &[(ValueId, ScalarType)],
+    ) -> Vec<Proposition> {
+        if self.roots.is_empty() || join.structural_parameters.is_empty() {
+            return Vec::new();
+        }
+        // The parameter's length is named by its entry snapshot, the value its
+        // `requires` and its reads see; each arrival rebinds it to the length
+        // that edge passes.
+        let snapshot = |param: semantic_vocabulary::PlaceId| {
+            snapshots.iter().find_map(|(value, scalar_type)| {
+                let row = tables.values.get(*value)?;
+                let terminal_check_tables::values::ValueOrigin::StorageContent {
+                    place,
+                    after: None,
+                } = row.origin
+                else {
+                    return None;
+                };
+                use terminal_check_tables::bindings::{PlaceOrigin, Segment};
+                let PlaceOrigin::Projection {
+                    parent,
+                    segment: Segment::Extent,
+                } = tables.places.get(place)?.origin
+                else {
+                    return None;
+                };
+                matches!(tables.places.get(parent)?.origin, PlaceOrigin::Root(root) if root == param)
+                    .then(|| ScalarTerm::value(*value, *scalar_type))
+            })
+        };
+        // Prefer the formal's entry extent snapshot (which `ensures` observes
+        // directly even when the entry block never reads `.length`), falling
+        // back to an entry-block length read when no snapshot was demanded.
+        let formal_extent = |formal: semantic_vocabulary::PlaceId| {
+            formal_extent_snapshot(tables, formal)
+                .map(|(value, scalar_type)| ScalarTerm::value(value, scalar_type))
+                .or_else(|| {
+                    machine
+                        .block(&machine.entry)?
+                        .operations
+                        .iter()
+                        .find_map(|operation| match &operation.kind {
+                            terminal_psi::OperationKind::ElementViewLength { source }
+                            | terminal_psi::OperationKind::ByteSequenceLength { source }
+                                if source.place == formal && source.path.is_empty() =>
+                            {
+                                let result = operation.result.as_scalar()?;
+                                Some(ScalarTerm::value(result.id, result.scalar_type))
+                            }
+                            _ => None,
+                        })
+                })
+        };
+        join.structural_parameters
+            .iter()
+            .filter_map(|param| {
+                let root = Self::slot(machine, param.place)
+                    .and_then(|at| self.roots.get(at).copied().flatten())?;
+                match root {
+                    ViewRoot::Formal {
+                        place: formal_place,
+                        exact,
+                    } if formal_place != param.place => {
+                        let left = snapshot(param.place)?;
+                        let right = formal_extent(formal_place)?;
+                        Some(if exact {
+                            Proposition::Equal(left, right)
+                        } else {
+                            Proposition::LessOrEqual(left, right)
+                        })
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+}
+
+fn formal_extent_snapshot(
+    tables: &MachineTables,
+    formal: semantic_vocabulary::PlaceId,
+) -> Option<(ValueId, ScalarType)> {
+    use terminal_check_tables::bindings::{PlaceOrigin, Segment};
+    tables.values.iter().find_map(|(value, row)| {
+        let terminal_check_tables::values::ValueOrigin::StorageContent { place, after: None } =
+            row.origin
+        else {
+            return None;
+        };
+        let PlaceOrigin::Projection {
+            parent,
+            segment: Segment::Extent,
+        } = tables.places.get(place)?.origin
+        else {
+            return None;
+        };
+        matches!(tables.places.get(parent)?.origin, PlaceOrigin::Root(root) if root == formal)
+            .then_some((value, row.scalar_type))
+    })
+}
+
+/// Monotone bounds (`input <= param`, `param <= input`, or `param == input`)
+/// relating integer block parameters across nested-machine loops to integer
+/// machine inputs or formal view extents named in `ensures`.
+///
+/// Each proposed bound is still verified on entry and every backedge by the
+/// ordinary `ArrivalInvariant` check before the destination may assume it.
+struct MonotoneInputBounds {
+    /// For each tracked `(input_value, scalar_type)`, dense per-`ValueId`
+    /// `(lower: input <= v, upper: v <= input)` flags.
+    entries: Vec<(ValueId, ScalarType, Vec<bool>, Vec<bool>)>,
+}
+
+impl MonotoneInputBounds {
+    fn value_slot(tables: &MachineTables, value: ValueId) -> Option<usize> {
+        usize::try_from(value.get().checked_sub(1)?)
+            .ok()
+            .filter(|at| *at < tables.values.len())
+    }
+
+    fn compute(
+        machine: &TerminalMachine,
+        tables: &MachineTables,
+        graph: &Graph,
+        view_roots: &ForwardedViewRoots,
+    ) -> Checked<Self> {
+        use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+        use terminal_check_tables::values::ValueOrigin;
+
+        if machine.contract.ensures.is_empty()
+            || !machine.blocks.iter().any(|block| {
+                block
+                    .parameters
+                    .iter()
+                    .any(|param| matches!(param.scalar_type, ScalarType::Integer(_)))
+            })
+        {
+            return Ok(Self {
+                entries: Vec::new(),
+            });
+        }
+
+        // Collect integer machine parameters and formal view extents named in `ensures`.
+        let mut tracked: Vec<(ValueId, IntegerType, Option<semantic_vocabulary::PlaceId>)> =
+            Vec::new();
+        let mut push_tracked =
+            |value: ValueId,
+             integer: IntegerType,
+             formal_view: Option<semantic_vocabulary::PlaceId>| {
+                if !tracked.iter().any(|(existing, _, _)| *existing == value) {
+                    tracked.push((value, integer, formal_view));
+                }
+            };
+        for clause in &machine.contract.ensures {
+            clause.proposition.visit_value_ids(|value| {
+                if let Some(row) = tables.values.get(value)
+                    && row.rigid.is_none()
+                    && matches!(row.origin, ValueOrigin::MachineParameter { .. })
+                    && let ScalarType::Integer(integer) = row.scalar_type
+                {
+                    push_tracked(value, integer, None);
+                }
+            });
+            clause.proposition.visit_scalar_terms(|term| {
+                if let ScalarTerm::ViewExtent {
+                    root,
+                    path,
+                    scalar_type,
+                } = term
+                    && path.is_empty()
+                    && machine.signature_structural_parameter(*root).is_some()
+                    && let Some((value, ScalarType::Integer(integer))) =
+                        formal_extent_snapshot(tables, *root)
+                    && integer == *scalar_type
+                {
+                    push_tracked(value, integer, Some(*root));
+                }
+            });
+        }
+        if tracked.is_empty() {
+            return Ok(Self {
+                entries: Vec::new(),
+            });
+        }
+
+        let rpo = graph.reverse_postorder()?;
+        let mut reachable = vec![false; machine.blocks.len()];
+        for &block in rpo {
+            if let Some(pos) = usize::try_from(block.get().saturating_sub(1))
+                .ok()
+                .filter(|pos| *pos < reachable.len())
+            {
+                reachable[pos] = true;
+            }
+        }
+
+        let value_count = tables.values.len();
+        let mut const_int: Vec<Option<IntegerValue>> = vec![None; value_count];
+        for &block_id in rpo {
+            let block = &machine.blocks[usize::try_from(block_id.get() - 1).expect("dense block")];
+            for op in &block.operations {
+                if let terminal_psi::OperationKind::IntegerConstant { value } = &op.kind
+                    && let Some(res) = op.result.as_scalar()
+                    && let Some(at) = Self::value_slot(tables, res.id)
+                {
+                    const_int[at] = Some(*value);
+                }
+            }
+        }
+
+        // Incoming arguments per reachable integer block parameter.
+        let mut incoming: Vec<Option<(IntegerType, Vec<Option<ValueId>>)>> =
+            vec![None; value_count];
+        for &block_id in rpo {
+            let block = &machine.blocks[usize::try_from(block_id.get() - 1).expect("dense block")];
+            for param in &block.parameters {
+                if let ScalarType::Integer(integer) = param.scalar_type
+                    && let Some(at) = Self::value_slot(tables, param.id)
+                {
+                    incoming[at] = Some((integer, Vec::new()));
+                }
+            }
+        }
+        for &block_id in rpo {
+            let block = &machine.blocks[usize::try_from(block_id.get() - 1).expect("dense block")];
+            let mut record = |target: BlockId, args: &[ValueId]| {
+                let Some(dest_pos) = usize::try_from(target.get().saturating_sub(1))
+                    .ok()
+                    .filter(|pos| *pos < reachable.len() && reachable[*pos])
+                else {
+                    return;
+                };
+                let dest = &machine.blocks[dest_pos];
+                for (pos, param) in dest.parameters.iter().enumerate() {
+                    if let Some((_, rows)) =
+                        Self::value_slot(tables, param.id).and_then(|at| incoming[at].as_mut())
+                    {
+                        rows.push(args.get(pos).copied());
+                    }
+                }
+            };
+            match &block.terminator {
+                terminal_psi::Terminator::Jump {
+                    target, arguments, ..
+                } => record(*target, arguments),
+                terminal_psi::Terminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    record(when_true.target, &when_true.arguments);
+                    record(when_false.target, &when_false.arguments);
+                }
+                terminal_psi::Terminator::StructuralCase { cases, .. } => {
+                    for case in cases {
+                        record(case.target, &[]);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let is_zero = |value: ValueId| -> bool {
+            Self::value_slot(tables, value)
+                .and_then(|at| const_int[at])
+                .is_some_and(|v| matches!(v, IntegerValue::Unsigned(0) | IntegerValue::Signed(0)))
+        };
+        let is_nonneg_const = |value: ValueId| -> bool {
+            Self::value_slot(tables, value)
+                .and_then(|at| const_int[at])
+                .is_some_and(|v| match v {
+                    IntegerValue::Unsigned(_) => true,
+                    IntegerValue::Signed(n) => n >= 0,
+                })
+        };
+        let is_nonpos_const = |value: ValueId| -> bool {
+            Self::value_slot(tables, value)
+                .and_then(|at| const_int[at])
+                .is_some_and(|v| match v {
+                    IntegerValue::Unsigned(n) => n == 0,
+                    IntegerValue::Signed(n) => n <= 0,
+                })
+        };
+
+        let mut entries = Vec::with_capacity(tracked.len());
+        for (input_val, integer, formal_view) in tracked {
+            let Some(input_slot) = Self::value_slot(tables, input_val) else {
                 continue;
             };
-            let mut found = Root::Unknown;
-            for row in rows {
-                let source = match row {
-                    None => Root::None,
-                    Some(actual) => match slot(*actual).and_then(|at| roots[at]) {
-                        Some(root) => root,
-                        None if machine.signature_structural_parameter(*actual).is_some() => {
-                            Root::Formal(*actual)
-                        }
-                        None => Root::None,
-                    },
-                };
-                found = match (found, source) {
-                    (_, Root::None) | (Root::None, _) => Root::None,
-                    (current, Root::Unknown) => current,
-                    (Root::Unknown, formal) => formal,
-                    (Root::Formal(left), Root::Formal(right)) if left == right => found,
-                    _ => Root::None,
-                };
-            }
-            if rows.is_empty() {
-                found = Root::None;
-            }
-            if roots[place] != Some(found) {
-                roots[place] = Some(found);
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    // The parameter's length is named by its entry snapshot, the value its
-    // `requires` and its reads see; each arrival rebinds it to the length
-    // that edge passes.
-    let snapshot = |param: PlaceId| {
-        snapshots.iter().find_map(|(value, scalar_type)| {
-            let row = tables.values.get(*value)?;
-            let terminal_check_tables::values::ValueOrigin::StorageContent { place, after: None } =
-                row.origin
-            else {
-                return None;
-            };
-            use terminal_check_tables::bindings::{PlaceOrigin, Segment};
-            let PlaceOrigin::Projection {
-                parent,
-                segment: Segment::Extent,
-            } = tables.places.get(place)?.origin
-            else {
-                return None;
-            };
-            matches!(tables.places.get(parent)?.origin, PlaceOrigin::Root(root) if root == param)
-                .then(|| ScalarTerm::value(*value, *scalar_type))
-        })
-    };
-    // The formal's length is named by the value the entry block reads from
-    // it; an arrival can state the parameter's length, but not a raw formal
-    // extent, as a scalar.
-    let entry_length = |formal: PlaceId| {
-        machine
-            .block(&machine.entry)?
-            .operations
-            .iter()
-            .find_map(|operation| match &operation.kind {
-                terminal_psi::OperationKind::ElementViewLength { source }
-                    if source.place == formal && source.path.is_empty() =>
+            let mut lower = vec![false; value_count];
+            let mut upper = vec![false; value_count];
+            lower[input_slot] = true;
+            upper[input_slot] = true;
+
+            // Start block parameters of matching integer type optimistically.
+            let mut params = Vec::new();
+            for (slot, row) in incoming.iter().enumerate() {
+                if let Some((param_int, args)) = row
+                    && *param_int == integer
+                    && !args.is_empty()
                 {
-                    let result = operation.result.as_scalar()?;
-                    Some(ScalarTerm::value(result.id, result.scalar_type))
+                    lower[slot] = true;
+                    upper[slot] = true;
+                    params.push(slot);
                 }
-                _ => None,
-            })
-    };
-    join.structural_parameters
-        .iter()
-        .filter_map(|param| {
-            let root = slot(param.place).and_then(|at| roots[at])?;
-            match root {
-                Root::Formal(formal) if formal != param.place => Some(Proposition::Equal(
-                    snapshot(param.place)?,
-                    entry_length(formal)?,
-                )),
-                _ => None,
             }
-        })
-        .collect()
+            if params.is_empty() {
+                continue;
+            }
+
+            let target_scalar = ScalarType::Integer(integer);
+            loop {
+                // Evaluate arithmetic and view-length ops in RPO order so every
+                // defining operation precedes its uses within the pass.
+                for &block_id in rpo {
+                    let block =
+                        &machine.blocks[usize::try_from(block_id.get() - 1).expect("dense block")];
+                    for op in &block.operations {
+                        let Some(res) = op.result.as_scalar() else {
+                            continue;
+                        };
+                        if res.scalar_type != target_scalar {
+                            continue;
+                        }
+                        let Some(res_slot) = Self::value_slot(tables, res.id) else {
+                            continue;
+                        };
+                        let lo =
+                            |v: ValueId| Self::value_slot(tables, v).is_some_and(|at| lower[at]);
+                        let hi =
+                            |v: ValueId| Self::value_slot(tables, v).is_some_and(|at| upper[at]);
+                        let (new_lo, new_hi) = match &op.kind {
+                            terminal_psi::OperationKind::ExactIntegerAdd {
+                                left, right, ..
+                            } => match integer.sign() {
+                                IntegerSign::Unsigned => (
+                                    lo(*left) || lo(*right),
+                                    (hi(*left) && is_zero(*right))
+                                        || (hi(*right) && is_zero(*left)),
+                                ),
+                                IntegerSign::Signed => (
+                                    (lo(*left) && is_nonneg_const(*right))
+                                        || (lo(*right) && is_nonneg_const(*left)),
+                                    (hi(*left) && is_nonpos_const(*right))
+                                        || (hi(*right) && is_nonpos_const(*left)),
+                                ),
+                            },
+                            terminal_psi::OperationKind::ExactIntegerSubtract {
+                                left,
+                                right,
+                                ..
+                            } => match integer.sign() {
+                                IntegerSign::Unsigned => (lo(*left) && is_zero(*right), hi(*left)),
+                                IntegerSign::Signed => (
+                                    lo(*left) && is_nonpos_const(*right),
+                                    hi(*left) && is_nonneg_const(*right),
+                                ),
+                            },
+                            terminal_psi::OperationKind::ByteSequenceLength { source }
+                            | terminal_psi::OperationKind::ElementViewLength { source }
+                                if source.path.is_empty() && formal_view.is_some() =>
+                            {
+                                match view_roots.root(machine, source.place) {
+                                    Some(ViewRoot::Formal { place, exact })
+                                        if Some(place) == formal_view =>
+                                    {
+                                        (exact, true)
+                                    }
+                                    _ => (false, false),
+                                }
+                            }
+                            _ => (false, false),
+                        };
+                        lower[res_slot] = new_lo;
+                        upper[res_slot] = new_hi;
+                    }
+                }
+
+                // Meet incoming edges at each block parameter; parameters only
+                // move from `true` to `false`, guaranteeing termination.
+                let mut changed = false;
+                for &slot in &params {
+                    let Some((_, args)) = &incoming[slot] else {
+                        continue;
+                    };
+                    let new_lo = lower[slot]
+                        && args.iter().all(|arg| {
+                            arg.and_then(|v| Self::value_slot(tables, v))
+                                .is_some_and(|at| lower[at])
+                        });
+                    let new_hi = upper[slot]
+                        && args.iter().all(|arg| {
+                            arg.and_then(|v| Self::value_slot(tables, v))
+                                .is_some_and(|at| upper[at])
+                        });
+                    if new_lo != lower[slot] || new_hi != upper[slot] {
+                        lower[slot] = new_lo;
+                        upper[slot] = new_hi;
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+
+            if params.iter().any(|&slot| lower[slot] || upper[slot]) {
+                entries.push((input_val, target_scalar, lower, upper));
+            }
+        }
+        Ok(Self { entries })
+    }
+
+    fn bounds_for(&self, join: &terminal_psi::Block) -> Vec<Proposition> {
+        if self.entries.is_empty() || join.parameters.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for param in &join.parameters {
+            let Some(slot) = usize::try_from(param.id.get().saturating_sub(1)).ok() else {
+                continue;
+            };
+            for (input_val, scalar_type, lower, upper) in &self.entries {
+                if param.scalar_type != *scalar_type || param.id == *input_val {
+                    continue;
+                }
+                let lo = lower.get(slot).copied().unwrap_or(false);
+                let hi = upper.get(slot).copied().unwrap_or(false);
+                let param_term = ScalarTerm::value(param.id, *scalar_type);
+                let input_term = ScalarTerm::value(*input_val, *scalar_type);
+                match (lo, hi) {
+                    (true, true) => out.push(Proposition::Equal(param_term, input_term)),
+                    (true, false) => out.push(Proposition::LessOrEqual(input_term, param_term)),
+                    (false, true) => out.push(Proposition::LessOrEqual(param_term, input_term)),
+                    (false, false) => {}
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Proposes loop-head invariants preserved across tail calls (verified on entry and backedges).
