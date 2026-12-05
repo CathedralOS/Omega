@@ -268,6 +268,18 @@ pub struct ReadResidentReference {
     pub resident: DomainInstance,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum BorrowWindow {
+    Fixed {
+        start: u64,
+        end: u64,
+    },
+    Runtime {
+        start: Box<Expression>,
+        end: Box<Expression>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExpressionKind {
     /// Operand indices follow source evaluation order.
@@ -500,7 +512,7 @@ pub enum ExpressionKind {
         /// fixed-array `place` that a same-backing recast presents
         /// (recasts.md, "Slices and fixed-array references"). The loan
         /// captures `place`; the formed reference starts at `start`.
-        window: Option<(u64, u64)>,
+        window: Option<BorrowWindow>,
     },
     /// Borrows RAM or a resident extent into an `AccessView` without copying
     /// (`view`, `view_mut`, `view_resident_mut`).

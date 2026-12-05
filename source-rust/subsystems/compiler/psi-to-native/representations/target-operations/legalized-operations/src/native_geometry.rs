@@ -71,6 +71,16 @@ impl<'a> NativeGeometry<'a> {
         self.storage_geometry().region(root, path)
     }
 
+    pub fn byte_window_recast(
+        &self,
+        source: StructuralTypeId,
+        path: &[StructuralPathSegment],
+        reference: StructuralTypeId,
+    ) -> Option<terminal_semantics::ReferenceByteWindow> {
+        self.storage_geometry()
+            .byte_window_recast(source, path, reference)
+    }
+
     pub fn storage_view_source_compatible(
         &self,
         source: StructuralTypeId,

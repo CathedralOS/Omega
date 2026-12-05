@@ -396,9 +396,16 @@ impl FrameTypeMap {
                 committed: base, ..
             }
             | ExpressionKind::ReleaseActivationClaim { claim: base }
-            | ExpressionKind::Borrow { place: base, .. }
             | ExpressionKind::EstablishAccessReference { place: base, .. } => {
                 self.rebind_expression(base);
+            }
+
+            ExpressionKind::Borrow { place, window, .. } => {
+                self.rebind_expression(place);
+                if let Some(crate::body::BorrowWindow::Runtime { start, end }) = window {
+                    self.rebind_expression(start);
+                    self.rebind_expression(end);
+                }
             }
             ExpressionKind::PackedInteger { operands, .. } => {
                 for operand in operands {

@@ -131,12 +131,13 @@ pub use references::reference_origins::{
 };
 pub(crate) use references::reference_origins::{ReferenceInventory, reference_inventory};
 pub use references::reference_storage_geometry::{
-    RecordStorageResolver, ReferenceArrayWindow, ReferenceRecordField, ReferenceRepeatedField,
-    ReferenceScalarStorage, ReferenceStorageGeometry, ReferenceStorageProjection,
-    ReferenceStorageRegion, StorageGeometryError, UnselectedRecordStorage,
-    authored_field_storage_extent, layout_is_symbolic, reference_scalar_storage,
-    reference_storage_layout, reference_storage_projection, reference_storage_region,
-    reference_storage_size, scalar_field_storage_geometry, schema_field_layout_source,
+    RecordStorageResolver, ReferenceArrayWindow, ReferenceByteWindow, ReferenceRecordField,
+    ReferenceRepeatedField, ReferenceScalarStorage, ReferenceStorageGeometry,
+    ReferenceStorageProjection, ReferenceStorageRegion, StorageGeometryError,
+    UnselectedRecordStorage, authored_field_storage_extent, layout_is_symbolic,
+    reference_scalar_storage, reference_storage_layout, reference_storage_projection,
+    reference_storage_region, reference_storage_size, scalar_field_storage_geometry,
+    schema_field_layout_source,
 };
 pub use references::{DeclaredReferenceResult, selected_reference_result};
 pub use references::{
@@ -193,8 +194,9 @@ pub use references::reference_views::{
     successor_argument_carrier_matches,
 };
 pub use references::representation_geometry::{
-    all_bit_patterns_are_valid, is_proof_gated_boolean_view, reference_view_compatible,
-    reference_view_offset_is_zero, validate_reference_view_source, validate_reference_view_target,
+    all_bit_patterns_are_valid, is_proof_gated_boolean_view, reference_byte_window_goal,
+    reference_byte_window_layouts, reference_view_compatible, reference_view_offset_is_zero,
+    validate_reference_view_source, validate_reference_view_target,
 };
 pub(crate) use scalars::proof_bearing_scalar::ProofBearingScalarSemanticRow;
 pub use scalars::proof_bearing_scalar::{

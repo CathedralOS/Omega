@@ -313,6 +313,7 @@ fn byte_views_measure_the_original_field_and_keep_reference_crossings() {
                 access: StructuralAccess::SharedBorrow,
             },
             storage: Some(ReferenceStorageView {
+                window_end: None,
                 byte_offset: offset,
                 stored_scalar: None,
             }),

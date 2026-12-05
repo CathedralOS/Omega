@@ -84,18 +84,39 @@ impl<'a> StructuralTypeLookup<'a> {
         reference: StructuralTypeId,
         stored: Option<ScalarType>,
     ) -> bool {
+        self.storage_reference_compatible(source, path, reference, stored, false)
+    }
+
+    pub(crate) fn storage_reference_compatible(
+        &self,
+        source: StructuralTypeId,
+        path: &[StructuralPathSegment],
+        reference: StructuralTypeId,
+        stored: Option<ScalarType>,
+        byte_window: bool,
+    ) -> bool {
         // Current native carriers can differ from portable descriptors.
         // Reuse the shared region and validity checks with physical leaf
         // geometry, rather than reading an earlier module or trusting a
         // source-sized parent when calculating this field's byte offset.
-        terminal_semantics::ReferenceStorageGeometry::new(self.values().copied(), |application| {
-            Err(terminal_semantics::StorageGeometryError::UnresolvedExtent(
-                application,
-            ))
-        })
+        let mut geometry = terminal_semantics::ReferenceStorageGeometry::new(
+            self.values().copied(),
+            |application| {
+                Err(terminal_semantics::StorageGeometryError::UnresolvedExtent(
+                    application,
+                ))
+            },
+        )
         .with_target_carriers(Some(self.carriers))
-        .with_record_storage(self)
-        .view_source_compatible(source, path, reference, stored)
+        .with_record_storage(self);
+        if byte_window {
+            stored.is_none()
+                && geometry
+                    .byte_window_recast(source, path, reference)
+                    .is_some()
+        } else {
+            geometry.view_source_compatible(source, path, reference, stored)
+        }
     }
 
     pub(crate) fn subtree(

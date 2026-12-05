@@ -25,6 +25,45 @@ fn field(
 }
 
 #[test]
+fn a_target_window_must_admit_every_offset_allowed_by_the_proof() {
+    let proved = ReferenceByteWindow {
+        extent: 48,
+        target_size: 16,
+        target_alignment: 8,
+        start_residue: 7,
+    };
+    assert!(proved.accepts(7, 23));
+    assert!(proved.accepts(31, 47));
+    for (start, end) in [(0, 16), (7, 22), (23, 7), (39, 55)] {
+        assert!(!proved.accepts(start, end));
+    }
+    assert!(proved.covers(&proved));
+    let weaker = ReferenceByteWindow {
+        target_alignment: 4,
+        start_residue: 3,
+        ..proved
+    };
+    assert!(weaker.covers(&proved));
+    assert!(!proved.covers(&weaker));
+    for incompatible in [
+        ReferenceByteWindow {
+            start_residue: 0,
+            ..proved
+        },
+        ReferenceByteWindow {
+            target_size: 8,
+            ..proved
+        },
+        ReferenceByteWindow {
+            extent: 32,
+            ..proved
+        },
+    ] {
+        assert!(!incompatible.covers(&proved));
+    }
+}
+
+#[test]
 fn a_location_keeps_only_alignment_shared_by_its_base_and_offset() {
     let region = |offset| ReferenceStorageRegion {
         byte_offset: offset,

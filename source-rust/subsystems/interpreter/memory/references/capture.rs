@@ -221,6 +221,45 @@ impl TerminalExecution<'_> {
             &source.path,
         )
         .to_vec();
+        if let Some(terminal_psi::ReferenceStorageView {
+            byte_offset,
+            window_end: Some((end, _)),
+            ..
+        }) = storage
+        {
+            let endpoint = |id| {
+                let crate::boundary::values::TerminalScalarValue::Integer {
+                    scalar_type,
+                    value: semantic_vocabulary::IntegerValue::Unsigned(number),
+                } = self.scalar_value(id)?
+                else {
+                    return Err(malformed());
+                };
+                if scalar_type.bits() != Some(64)
+                    || scalar_type.is_address()
+                    || scalar_type.sign() != semantic_vocabulary::IntegerSign::Unsigned
+                {
+                    return Err(malformed());
+                }
+                u64::try_from(number).map_err(|_| malformed())
+            };
+            let start = endpoint(byte_offset)?;
+            let end = endpoint(end)?;
+            let geometry = crate::storage::provider_storage::value_image::geometry::ImageGeometry::for_execution(self);
+            if !geometry
+                .byte_window_recast(
+                    self.live_structural_type(source.place)?,
+                    &normalized_source.path,
+                    reference_type,
+                )
+                .is_some_and(|window| window.accepts(start, end))
+            {
+                return Err(malformed());
+            }
+            normalized_source
+                .path
+                .push(StructuralPathSegment::FixedRange { start, end });
+        }
         let source = &normalized_source;
         let mut byte_region = None;
         let mut region_referent = None;
@@ -605,7 +644,12 @@ impl TerminalExecution<'_> {
                         }
                     }
                 };
-                let relative_offset = usize::try_from(byte_offset).map_err(|_| malformed())?;
+                let relative_offset = if storage.window_end.is_some() {
+                    // The concrete range already includes its captured start.
+                    0
+                } else {
+                    usize::try_from(byte_offset).map_err(|_| malformed())?
+                };
                 let array_offset = array_window.map_or(0, |window| window.byte_offset);
                 let byte_offset = relative_offset
                     .checked_add(usize::try_from(array_offset).map_err(|_| malformed())?)

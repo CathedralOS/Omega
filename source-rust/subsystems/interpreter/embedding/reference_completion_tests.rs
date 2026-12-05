@@ -2249,6 +2249,7 @@ fn check_aggregate_reference_formation(control: AggregateReferenceControl) {
         .insert(offset, word(unsigned(64), 0))
         .unwrap();
     let storage = Some(ReferenceStorageView {
+        window_end: None,
         byte_offset: offset,
         stored_scalar: None,
     });

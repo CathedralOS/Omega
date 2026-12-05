@@ -90,6 +90,7 @@ use verified_optimization_input::VerifiedPsiOptimizationInput;
 /// plan paired with its lowering facts.
 pub(crate) fn admit_abstract_body(
     input: VerifiedPsiOptimizationInput,
+    target: target::NativeTarget,
     selections: &optimization_core::OptimizationSelections,
     budget_per_pass: optimization_core::OptimizationWorkBudget,
 ) -> Result<
@@ -104,7 +105,11 @@ pub(crate) fn admit_abstract_body(
         .authorization()
         .authorized()
         .map_err(|_| AbstractInputError::ProducerTrustRequired)?;
-    let unit = build_unit(&input, terminal_work::WorkSchedule::CURRENT.identity())?;
+    let unit = build_unit(
+        &input,
+        target,
+        terminal_work::WorkSchedule::CURRENT.identity(),
+    )?;
     let (plan, lowering_facts) = input.into_plan_and_lowering_facts();
     let program = optimization_unit::OptimizedAbstractProgram::unoptimized(
         std::sync::Arc::new(plan),
@@ -118,6 +123,7 @@ pub(crate) fn admit_abstract_body(
 
 fn build_unit(
     input: &VerifiedPsiOptimizationInput,
+    target: target::NativeTarget,
     work_schedule: semantic_vocabulary::WorkScheduleIdentity,
 ) -> Result<PsiOptimizationUnit, AbstractInputError> {
     let mut seed = input.reconstruct_unit(work_schedule)?;
@@ -125,7 +131,7 @@ fn build_unit(
     optimization_unit::attach_verified_module_context(&mut seed, context.module())
         .map_err(AbstractInputError::MissingStructuralCatalogMachine)?;
     let seals = input.evidence_seals();
-    let facts = source_checked_obligation_facts(&seed, context.module(), seals)?;
+    let facts = source_checked_obligation_facts(&seed, context.module(), seals, target)?;
     if std::env::var_os("OMEGA_PROOF_MEASUREMENTS").is_some() {
         eprint!(
             "{}",
@@ -214,6 +220,7 @@ fn source_checked_obligation_facts(
     unit: &PsiOptimizationUnit,
     module: &terminal_psi::TerminalModule,
     seals: &[terminal_codec::ObligationEvidenceSeal],
+    target: target::NativeTarget,
 ) -> Result<Vec<AcceptedObligationFact>, AbstractInputError> {
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -237,8 +244,54 @@ fn source_checked_obligation_facts(
             ),
             &abstract_operations::AbstractOperation,
         )> = Vec::new();
+        let mut window_goals = Vec::new();
+        let mut native_geometry = None;
         for node in function.block_nodes() {
             match &node.operation {
+                abstract_operations::AbstractOperation::EstablishReference {
+                    psi_operation,
+                    source,
+                    result,
+                    storage: Some(terminal_psi::ReferenceStorageView {
+                        window_end: Some((_, obligation)), ..
+                    }),
+                } => {
+                    let missing = || AbstractInputError::MissingReconstructedObligation {
+                        machine: function.machine,
+                        operation: *psi_operation,
+                        obligation: *obligation,
+                    };
+                    let machine = module.machine(function.machine).ok_or_else(missing)?;
+                    let root = machine.structural_place_type(source.place).ok_or_else(missing)?;
+                    let operation = machine.operation(*psi_operation).ok_or_else(missing)?;
+                    let physical = native_geometry.get_or_insert_with(|| {
+                        legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
+                            unit.structural_types.as_slice(),
+                            unit.structural_types.storage_inputs(),
+                            target,
+                        ).ok()
+                    }).as_ref().ok_or_else(missing)?;
+                    let target_window = physical
+                        .byte_window_recast(root, &source.path, result.structural_type)
+                        .ok_or_else(missing)?;
+                    // Native code uses the captured start directly. At least one
+                    // layout proved for these bytes must cover this target.
+                    let layouts = terminal_semantics::reference_byte_window_layouts(
+                        module, root, &source.path, result.structural_type,
+                    ).map_err(|_| missing())?;
+                    if !layouts.iter().any(|proved| target_window.covers(proved)) {
+                        return Err(missing());
+                    }
+                    let (_, goal) = terminal_semantics::reference_byte_window_goal(
+                        module, root, operation, |id| {
+                            machine.scalar_values().find(|row| row.id == id).map(|row| row.scalar_type)
+                        },
+                    ).map_err(|_| missing())?;
+                    window_goals.push((
+                        (*psi_operation, *obligation),
+                        terminal_codec::canonical_proposition_order_key(&goal)?,
+                    ));
+                }
                 abstract_operations::AbstractOperation::EstablishElementView {
                     psi_operation,
                     region:
@@ -270,6 +323,7 @@ fn source_checked_obligation_facts(
                 _ => {}
             }
         }
+        window_goals.sort_unstable_by_key(|(key, _)| *key);
         whole_reps.sort_by_key(|(key, _)| *key);
         receiving_nodes.sort_by_key(|(key, _)| *key);
 
@@ -286,7 +340,10 @@ fn source_checked_obligation_facts(
             let owner = optimization_unit::AcceptedObligationOwner::Operation(*support);
             if coordinates.insert((owner, *obligation)) {
                 let key = (*support, *obligation);
-                let proposition = if let Ok(pos) = whole_reps.binary_search_by_key(&key, |(k, _)| *k)
+                let window = window_goals.binary_search_by_key(&key, |(k, _)| *k).ok();
+                let proposition = if let Some(index) = window {
+                    window_goals[index].1.clone()
+                } else if let Ok(pos) = whole_reps.binary_search_by_key(&key, |(k, _)| *k)
                     && let abstract_operations::AbstractOperation::EstablishElementView {
                         source,
                         element,
@@ -344,6 +401,9 @@ fn source_checked_obligation_facts(
                     terminal_psi::ExecutionSite::Operation(*support),
                     *obligation,
                 )?;
+                if window.is_some() && fingerprint == [0; 32] {
+                    return Err(AbstractInputError::MissingAcceptedObligation { machine: function.machine, operation: *support, obligation: *obligation });
+                }
                 let fact = AcceptedObligationFact::new(
                     unit.psi,
                     fingerprint,

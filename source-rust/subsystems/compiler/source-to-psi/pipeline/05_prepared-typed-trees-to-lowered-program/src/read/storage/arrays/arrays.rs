@@ -625,36 +625,79 @@ impl Program<'_> {
         let Some(length) = length.literal() else {
             return Err(unavailable("window recast of a symbolic extent"));
         };
-        if !range.start.is_valid() || !range.end.is_valid() {
-            return Err(unavailable("window recast without both literal bounds"));
-        }
         let count = ValueType::plain(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"),
         ));
-        let bound = |reader: &mut Self, handle: ExpressionHandle| -> Checked<u64> {
-            match reader.expression(machine, slots, handle, Some(count))?.kind {
-                ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(value)) => {
-                    u64::try_from(value)
-                        .map_err(|_| unavailable("window recast whose bounds exceed u64"))
-                }
-                _ => Err(unavailable("window recast whose bounds are not literal")),
+        let literal = |value: u64| Expression {
+            call_context: None,
+            kind: ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                value,
+            ))),
+            result: Some(count),
+            source,
+        };
+        let mut endpoint = |handle: ExpressionHandle, default| -> Checked<Expression> {
+            if handle.is_valid() {
+                self.expression(machine, slots, handle, Some(count))
+            } else {
+                Ok(literal(default))
             }
         };
-        let start = bound(self, range.start)?;
-        let end = bound(self, range.end)?;
-        let end = if range.end_inclusive {
-            end.checked_add(1)
-                .ok_or_else(|| unavailable("window recast whose end overflows"))?
-        } else {
-            end
+        let start = endpoint(range.start, 0)?;
+        let end = endpoint(range.end, length)?;
+        let window = match (&start.kind, &end.kind) {
+            (
+                ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(first)),
+                ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(last)),
+            ) => {
+                let start = u64::try_from(*first)
+                    .map_err(|_| unavailable("window recast whose start exceeds u64"))?;
+                let end = u64::try_from(*last)
+                    .ok()
+                    .and_then(|end| end.checked_add(u64::from(range.end_inclusive)))
+                    .ok_or_else(|| unavailable("window recast whose end overflows"))?;
+                if start > end || end > length {
+                    return Err(crate::reject(
+                        machine,
+                        source,
+                        format!(
+                            "the window `{start}..{end}` is not inside the array's {length} elements"
+                        ),
+                    ));
+                }
+                crate::body::BorrowWindow::Fixed { start, end }
+            }
+            _ => {
+                if self.byte_array_element(base.result).is_none() {
+                    return Err(unavailable(
+                        "runtime storage recast requires a fixed byte array",
+                    ));
+                }
+                let start =
+                    self.exact_collection_count(machine, start, "noninteger byte window start")?;
+                let end =
+                    self.exact_collection_count(machine, end, "noninteger byte window end")?;
+                let end = if range.end_inclusive {
+                    Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Strict {
+                            operation: crate::body::Strict::Add,
+                            policy: None,
+                            left: Box::new(end),
+                            right: Box::new(literal(1)),
+                        },
+                        result: Some(count),
+                        source,
+                    }
+                } else {
+                    end
+                };
+                crate::body::BorrowWindow::Runtime {
+                    start: Box::new(start),
+                    end: Box::new(end),
+                }
+            }
         };
-        if start > end || end > length {
-            return Err(crate::reject(
-                machine,
-                source,
-                format!("the window `{start}..{end}` is not inside the array's {length} elements"),
-            ));
-        }
         self.authorize_array_borrow(machine, slots, &base, backing, borrow.access, true)?;
         self.representation_read_authorized(machine, &base)?;
         let value = Expression {
@@ -663,7 +706,7 @@ impl Program<'_> {
                 access: borrow.access,
                 place: Box::new(base),
                 home: None,
-                window: Some((start, end)),
+                window: Some(window),
             },
             result: None,
             source,

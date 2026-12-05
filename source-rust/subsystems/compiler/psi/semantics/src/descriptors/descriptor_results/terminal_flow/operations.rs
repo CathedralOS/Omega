@@ -666,6 +666,15 @@ impl FlowAdapter<'_> {
             // new presentation together. Dropping this
             // step would compare the record to its bytes
             // as though they were different allocations.
+            if let Some((end, _)) = storage.window_end {
+                let prefix = backing_projection.unwrap_or_else(|| Projection::new(&[]));
+                backing_projection = Some(prefix.with_presented_window(
+                    storage.byte_offset,
+                    end,
+                    position,
+                    Some(referent),
+                ));
+            }
             let view = Projection::new(&[StructuralPathSegment::RepresentationView {
                 structural_type: referent,
                 stored_scalar: storage.stored_scalar,

@@ -1285,6 +1285,14 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
                     static_field_slot(place).is_some_and(|slot| signature.borrowed(slot).is_some());
             }
             expression(place, false, sites);
+            if let ExpressionKind::Borrow {
+                window: Some(crate::body::BorrowWindow::Runtime { start, end }),
+                ..
+            } = &value.kind
+            {
+                expression(start, false, sites);
+                expression(end, false, sites);
+            }
         }
         ExpressionKind::PackedInteger {
             operands: elements, ..

@@ -101,6 +101,15 @@ impl<'execution, 'program> ImageGeometry<'execution, 'program> {
         self.map_geometry_err(query_geometry!(self, sum_layout(root)))
     }
 
+    pub(crate) fn byte_window_recast(
+        &self,
+        root: StructuralTypeId,
+        path: &[StructuralPathSegment],
+        reference: StructuralTypeId,
+    ) -> Option<terminal_semantics::ReferenceByteWindow> {
+        query_geometry!(self, byte_window_recast(root, path, reference))
+    }
+
     pub(crate) fn view_source_compatible(
         &self,
         root: StructuralTypeId,

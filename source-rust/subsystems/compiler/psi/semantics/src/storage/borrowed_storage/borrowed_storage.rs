@@ -602,7 +602,7 @@ pub fn precise_call_write_regions(
 pub struct CapturedArrayWindow {
     path: Vec<StructuralPathSegment>,
     depth: usize,
-    pub array: semantic_vocabulary::StructuralTypeId,
+    pub presentation: semantic_vocabulary::StructuralTypeId,
 }
 
 impl CapturedArrayWindow {
@@ -659,6 +659,8 @@ enum AddressStep {
         start: ValueId,
         end: ValueId,
         at: Position,
+        /// A byte-window recast records the type established by its layout proof.
+        referent: Option<semantic_vocabulary::StructuralTypeId>,
         /// The same instruction selected this window from a previous
         /// result of itself. Each selection stays inside its predecessor,
         /// but a single execution's offsets cannot identify the result.
@@ -971,21 +973,28 @@ impl Projection {
             return None;
         };
         let source = crate::runtime_structural_path_tip(types.clone(), root, backing)?;
-        let StructuralTypeShape::FixedArray {
-            element,
-            length: ArrayExtent::Literal(length),
-        } = crate::structural_shape(types.clone(), *structural_type)?
-        else {
-            return None;
+        let last_window = self.address.as_deref()?.iter().rev().find(|step| {
+            matches!(
+                step,
+                AddressStep::Window { .. } | AddressStep::ErasedWindow { .. }
+            )
+        });
+        let byte_recast = matches!(last_window, Some(AddressStep::Window { referent: Some(ty), .. }) if ty == structural_type);
+        let typed_window = if byte_recast {
+            matches!(source.shape, StructuralTypeShape::FixedArray { .. })
+                && crate::representation_byte_extent(types.clone(), source.id).is_some()
+        } else {
+            matches!(crate::structural_shape(types.clone(), *structural_type)?, StructuralTypeShape::FixedArray { element, length: ArrayExtent::Literal(length) }
+                if source.shape.fixed_range_element(0, *length) == Some(*element))
         };
-        if source.shape.fixed_range_element(0, *length)? != *element
+        if !typed_window
             || !crate::projection_stays_in_inline_storage(types.clone(), root, backing)
             || !crate::projection_stays_in_inline_storage(types, *structural_type, selection)
         {
             return None;
         }
         Some(CapturedArrayWindow {
-            array: *structural_type,
+            presentation: *structural_type,
             path,
             depth,
         })
@@ -1352,7 +1361,16 @@ impl Projection {
         Some(((*left_start, *left_end), (*right_start, *right_end)))
     }
 
-    pub fn with_window(mut self, start: ValueId, end: ValueId, position: Position) -> Self {
+    pub fn with_window(self, start: ValueId, end: ValueId, position: Position) -> Self {
+        self.with_presented_window(start, end, position, None)
+    }
+    pub(crate) fn with_presented_window(
+        mut self,
+        start: ValueId,
+        end: ValueId,
+        position: Position,
+        referent: Option<semantic_vocabulary::StructuralTypeId>,
+    ) -> Self {
         if self.original_descriptor_path().is_none() {
             self.descriptor = DescriptorPrefix::Unknown;
         }
@@ -1364,6 +1382,7 @@ impl Projection {
                 start,
                 end,
                 at: position,
+                referent,
                 repeated: false,
             });
         }
@@ -1442,6 +1461,7 @@ impl Projection {
                         end,
                         at,
                         repeated,
+                        ..
                     } => {
                         in_window = true;
                         let interval = (!repeated && producer_position(at))
@@ -1696,6 +1716,7 @@ impl Projection {
                     end,
                     at,
                     repeated,
+                    ..
                 } => {
                     let start = (!repeated).then(|| known_unsigned(*at, *start)).flatten();
                     let end = (!repeated).then(|| known_unsigned(*at, *end)).flatten();
@@ -1809,6 +1830,7 @@ impl Projection {
                                 end: previous_end,
                                 at: previous_at,
                                 repeated,
+                                ..
                             }) = steps.last_mut()
                                 && (*previous_start, *previous_end, *previous_at) == (*start, *end, *at)
                             {

@@ -283,6 +283,7 @@ fn storage_view_function(
                 access: StructuralAccess::SharedBorrow,
             },
             storage: Some(ReferenceStorageView {
+                window_end: None,
                 byte_offset: ValueId::new(2).unwrap(),
                 stored_scalar: None,
             }),

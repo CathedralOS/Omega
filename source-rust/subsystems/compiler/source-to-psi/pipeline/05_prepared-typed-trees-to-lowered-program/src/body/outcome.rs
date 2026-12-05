@@ -674,9 +674,17 @@ impl<'b> Walk<'b> {
             | ExpressionKind::ByteSequencePredicate { base, .. }
             | ExpressionKind::Payload { base, .. }
             | ExpressionKind::IsCase { subject: base, .. }
-            | ExpressionKind::Borrow { place: base, .. }
             | ExpressionKind::EstablishAccessReference { place: base, .. } => {
                 self.expression(machine, base)
+            }
+            ExpressionKind::Borrow { place, window, .. } => {
+                if !self.expression(machine, place)? {
+                    return Ok(false);
+                }
+                if let Some(crate::body::BorrowWindow::Runtime { start, end }) = window {
+                    return Ok(self.expression(machine, start)? && self.expression(machine, end)?);
+                }
+                Ok(true)
             }
             ExpressionKind::Block {
                 statements, value, ..

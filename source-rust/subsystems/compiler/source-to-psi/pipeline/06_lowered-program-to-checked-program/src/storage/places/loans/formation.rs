@@ -139,55 +139,71 @@ impl<'a> Storage<'a> {
                     source.place,
                 )
                 .map_err(|reason| self.unsupported(concerns, reason))?;
-                let offset = tables.values.get(storage.byte_offset).ok_or_else(|| {
-                    self.foreign(concerns, "reference view lost its offset value")
-                })?;
-                let terminal_check_tables::values::ValueOrigin::Operation(producer) = offset.origin
-                else {
-                    return Err(self.unsupported(
-                        concerns,
-                        "reference view offset without captured geometry evidence",
-                    ));
-                };
-                let (block, after) = self.graph.locate(ProgramPoint::AfterOperation(producer))?;
-                let producer = after
-                    .checked_sub(1)
-                    .and_then(|position| {
-                        self.lowered
-                            .blocks
-                            .get(index(block.get()))?
-                            .operations
-                            .get(position)
-                    })
-                    .ok_or_else(|| {
-                        self.foreign(concerns, "reference view offset has no producer")
-                    })?;
-                if offset.scalar_type
-                    != producer
-                        .result
-                        .as_scalar()
-                        .map(|row| row.scalar_type)
-                        .ok_or_else(|| {
-                            self.foreign(concerns, "reference view offset has no scalar producer")
-                        })?
-                    || !terminal_semantics::reference_view_offset_is_zero(
-                        producer,
-                        storage.byte_offset,
+                if storage.window_end.is_some() {
+                    terminal_semantics::reference_byte_window_layouts(
+                        self.module,
+                        self.root_type(source.place, concerns)?,
+                        &source.path,
+                        result.structural_type,
                     )
-                {
-                    return Err(self.unsupported(
-                        concerns,
-                        "reference view offset without captured geometry evidence",
-                    ));
+                    .map_err(|reason| self.unsupported(concerns, reason))?;
+                    storage.stored_scalar.is_none()
+                } else {
+                    let offset = tables.values.get(storage.byte_offset).ok_or_else(|| {
+                        self.foreign(concerns, "reference view lost its offset value")
+                    })?;
+                    let terminal_check_tables::values::ValueOrigin::Operation(producer) =
+                        offset.origin
+                    else {
+                        return Err(self.unsupported(
+                            concerns,
+                            "reference view offset without captured geometry evidence",
+                        ));
+                    };
+                    let (block, after) =
+                        self.graph.locate(ProgramPoint::AfterOperation(producer))?;
+                    let producer = after
+                        .checked_sub(1)
+                        .and_then(|position| {
+                            self.lowered
+                                .blocks
+                                .get(index(block.get()))?
+                                .operations
+                                .get(position)
+                        })
+                        .ok_or_else(|| {
+                            self.foreign(concerns, "reference view offset has no producer")
+                        })?;
+                    if offset.scalar_type
+                        != producer
+                            .result
+                            .as_scalar()
+                            .map(|row| row.scalar_type)
+                            .ok_or_else(|| {
+                                self.foreign(
+                                    concerns,
+                                    "reference view offset has no scalar producer",
+                                )
+                            })?
+                        || !terminal_semantics::reference_view_offset_is_zero(
+                            producer,
+                            storage.byte_offset,
+                        )
+                    {
+                        return Err(self.unsupported(
+                            concerns,
+                            "reference view offset without captured geometry evidence",
+                        ));
+                    }
+                    terminal_semantics::reference_view_compatible(
+                        self.module,
+                        self.root_type(source.place, concerns)?,
+                        &source.path,
+                        result.structural_type,
+                        storage.stored_scalar,
+                    )
+                    .map_err(|reason| self.unsupported(concerns, reason))?
                 }
-                terminal_semantics::reference_view_compatible(
-                    self.module,
-                    self.root_type(source.place, concerns)?,
-                    &source.path,
-                    result.structural_type,
-                    storage.stored_scalar,
-                )
-                .map_err(|reason| self.unsupported(concerns, reason))?
             } else {
                 match self.shape(&raw, concerns)? {
                     Shape::Scalar(scalar) => {

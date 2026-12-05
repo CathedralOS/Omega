@@ -461,6 +461,15 @@ fn operation_obligation(operation: &AbstractOperation) -> Option<(ObligationId, 
             obligation,
             ..
         }
+        | O::EstablishReference {
+            psi_operation,
+            storage:
+                Some(terminal_psi::ReferenceStorageView {
+                    window_end: Some((_, obligation)),
+                    ..
+                }),
+            ..
+        }
         | O::ElementViewFixedArray {
             psi_operation,
             obligation,
