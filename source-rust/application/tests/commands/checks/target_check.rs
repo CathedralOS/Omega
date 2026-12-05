@@ -15,6 +15,61 @@ fn check(entry: impl AsRef<Path>, target: &str) -> Output {
 }
 
 #[test]
+fn a_locked_product_verifies_the_bound_rows_at_their_own_targets() {
+    let project = project::stage(
+        "verify-reviewed-target-sections",
+        &[
+            ("main.omg", "machine main() {}"),
+            (
+                "build.omg",
+                r#"use main.omg as app;
+                machine build(builder: @mutable BuildPlan) {
+                    builder.product = BuildProduct::Application { name: "both" };
+                    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+                    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+                }"#,
+            ),
+        ],
+    );
+    let update = |targets: &[&str]| {
+        let mut arguments = vec!["packages", "update", "--offline"];
+        for target in targets {
+            arguments.extend(["--target", *target]);
+        }
+        let result = project::omega(project.path(), &arguments);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    let verify = |target| {
+        project::omega(
+            project.path(),
+            &["--check", "--verify", "--target", target, "build.omg"],
+        )
+    };
+    update(&["linux_arm64"]);
+    let missing = verify("linux_x86_64");
+    assert!(!missing.status.success());
+    let message = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        message.contains("no accepted section for exact target linux_x86_64"),
+        "{message}"
+    );
+
+    update(&["linux_arm64", "linux_x86_64"]);
+    for target in ["linux_x86_64", "linux_arm64"] {
+        let result = verify(target);
+        assert!(
+            result.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}
+
+#[test]
 fn a_data_predicate_keeps_its_own_carrier_beside_the_target_contract() {
     let scratch = project::stage(
         "predicate-carrier",
