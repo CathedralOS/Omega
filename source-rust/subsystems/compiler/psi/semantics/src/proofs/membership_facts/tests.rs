@@ -134,17 +134,17 @@ fn copying_a_value_keeps_its_actual_referent_dependency() {
     for (fact, dependencies) in original.transferred(&[(source.clone(), destination.clone())]) {
         copied.insert(fact, dependencies);
     }
-    copied.invalidate(Some(&[source]));
+    copied.invalidate(&[source]);
     assert!(
         copied.0.contains_key(&fact(destination.clone())),
         "the new value owns its image independently"
     );
-    copied.invalidate(Some(&[location(3, &[2])]));
+    copied.invalidate(&[location(3, &[2])]);
     assert!(
         copied.0.contains_key(&fact(destination.clone())),
         "a disjoint sibling is unchanged"
     );
-    copied.invalidate(Some(&[backing]));
+    copied.invalidate(&[backing]);
     assert!(
         copied.0.is_empty(),
         "the reference still depends on the original backing"
@@ -221,7 +221,7 @@ fn scalar_reads_capture_the_proven_value_and_stores_name_only_the_written_field(
     for (fact, dependencies) in facts.scalar_read(&field, scalar) {
         facts.insert(fact, dependencies);
     }
-    facts.invalidate(Some(&[field]));
+    facts.invalidate(&[field]);
     assert!(facts.0.contains_key(&Fact {
         subject: Subject::Value(scalar),
         domain
@@ -837,7 +837,7 @@ fn return_capture_freezes_the_image_but_keeps_live_referent_dependencies() {
             actual: image,
         },
     );
-    state.invalidate(None);
+    state.invalidate_unknown_writes(|_| false);
     assert!(state.0.contains_key(&plain));
     assert!(!state.0.contains_key(&borrowed));
 }
@@ -846,8 +846,32 @@ fn return_capture_freezes_the_image_but_keeps_live_referent_dependencies() {
 fn unknown_writes_invalidate_storage_membership() {
     let mut facts = Facts::default();
     facts.insert(fact(location(1, &[])), None);
-    facts.invalidate(Some(&[]));
+    facts.invalidate(&[]);
     assert_eq!(facts.0.len(), 1);
-    facts.invalidate(None);
+    facts.invalidate_unknown_writes(|_| false);
+    assert!(facts.0.is_empty());
+}
+
+#[test]
+fn an_opaque_call_preserves_only_facts_wholly_owned_by_private_images() {
+    let private = location(1, &[]);
+    let exposed = location(2, &[]);
+    let image = Dependency::ValueImage(private.clone());
+    let mut facts = Facts::default();
+    let dependencies = [
+        Some(BTreeSet::from([image.clone()])),
+        Some(BTreeSet::from([Dependency::ValueImage(exposed)])),
+        Some(BTreeSet::from([
+            image,
+            Dependency::Referent(private.clone()),
+        ])),
+        None,
+    ];
+    for (index, deps) in dependencies.into_iter().enumerate() {
+        facts.insert(fact(location(index as u64 + 1, &[])), deps);
+    }
+    facts.invalidate_unknown_writes(|location| location == &private);
+    assert_eq!(facts.0.keys().collect::<Vec<_>>(), [&fact(private.clone())]);
+    facts.invalidate(&[private]);
     assert!(facts.0.is_empty());
 }

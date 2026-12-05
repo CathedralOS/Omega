@@ -1,1 +1,3 @@
 cannot use `pending`
+owned storage is used after its value was transferred or consumed
+main.omg:52:71

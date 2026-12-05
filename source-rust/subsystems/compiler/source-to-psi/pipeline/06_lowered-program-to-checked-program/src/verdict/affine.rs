@@ -103,11 +103,33 @@ pub(super) fn check_affine(
                 }
                 terminal_semantics::plain_affine::Site::Edge(edge) => Construct::Edge(edge),
             };
+            let detail = if unavailable.reason
+                == terminal_semantics::plain_affine::UnavailableReason::Use
+                && let Some((home, _)) = analyses
+                    .machine(machine)
+                    .and_then(|body| body.producing_operation(unavailable.place))
+                && matches!(
+                    home.kind,
+                    terminal_psi::OperationKind::EstablishStructuralLocal {}
+                )
+                && let Some(span) = sources
+                    .operations
+                    .get(home.id)
+                    .and_then(|source| source.span())
+                && let Some(terminal_check_tables::names::Binder::Local(name)) = elaboration
+                    .names
+                    .get(machine)
+                    .and_then(|names| names.binder(span))
+            {
+                format!("cannot use `{name}`: {}", unavailable.message())
+            } else {
+                unavailable.message().to_owned()
+            };
             affine_unestablished.push(UnestablishedUse {
                 machine,
                 at,
                 site: Some(source_of(sources, machine, at).map_err(Err)?),
-                detail: unavailable.message().to_owned(),
+                detail,
                 declared: None,
             });
         }
