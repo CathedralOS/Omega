@@ -45,17 +45,36 @@ pub(super) fn check_affine(
     let mut unsupported = Unsupported::default();
     let reference_ends =
         terminal_semantics::reference_ends::candidates_in(analyses).map_err(|error| {
-            fall_back_or_defect(
-                Roster::of(elaboration).locate(refusal(
-                    RefusalReason::Unsupported,
-                    error.machine,
-                    error
-                        .operation
-                        .map(Construct::Operation)
-                        .unwrap_or(Construct::Machine),
-                    &error.detail,
-                )),
-            )
+            let concerns = error
+                .edge
+                .map(Construct::Edge)
+                .or_else(|| error.operation.map(Construct::Operation))
+                .or_else(|| error.block.map(Construct::Block))
+                .unwrap_or(Construct::Machine);
+            let mut located = Roster::of(elaboration).locate(refusal(
+                RefusalReason::Unsupported,
+                error.machine,
+                concerns,
+                &error.detail,
+            ));
+            // When a terminator edge has no authored span, prefer the cyclic
+            // loan-formation operation span before falling back to the machine.
+            if error.edge.is_some()
+                && let Some(operation) = error.operation
+                && let Some(sources) = elaboration.sources.get(error.machine)
+                && sources
+                    .edges
+                    .get(error.edge.expect("checked above"))
+                    .and_then(|origin| origin.authored_span())
+                    .is_none()
+                && let Some(span) = sources
+                    .operations
+                    .get(operation)
+                    .and_then(|origin| origin.authored_span())
+            {
+                located.source_span = Some(span);
+            }
+            fall_back_or_defect(located)
         })?;
     // Plans are computed on the workers, then read in machine order: the
     // first deciding refusal and the noted machines are those one pass meets.

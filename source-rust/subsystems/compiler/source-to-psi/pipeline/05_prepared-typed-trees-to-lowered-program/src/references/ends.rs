@@ -31,22 +31,32 @@ fn candidates_refusal(
     error: terminal_semantics::reference_ends::Error,
     sources: &IdTable<MachineId, MachineSources>,
 ) -> Refusal {
+    let machine_sources = sources.get(error.machine);
+    let source_span = machine_sources.and_then(|sources| {
+        error
+            .edge
+            .and_then(|edge| sources.edges.get(edge)?.authored_span())
+            .or_else(|| {
+                error
+                    .operation
+                    .and_then(|operation| sources.operations.get(operation)?.authored_span())
+            })
+            .or_else(|| {
+                error
+                    .block
+                    .and_then(|block| sources.blocks.get(block)?.authored_span())
+            })
+    });
+    let concerns = error
+        .edge
+        .map(Construct::Edge)
+        .or_else(|| error.operation.map(Construct::Operation))
+        .or_else(|| error.block.map(Construct::Block))
+        .unwrap_or(Construct::Machine);
     Refusal {
-        source_span: error.operation.and_then(|operation| {
-            sources
-                .get(error.machine)?
-                .operations
-                .get(operation)?
-                .authored_span()
-        }),
+        source_span,
         reason: RefusalReason::Unsupported,
-        site: terminal_check_tables::RefusalSite::Machine(
-            error.machine,
-            error
-                .operation
-                .map(Construct::Operation)
-                .unwrap_or(Construct::Machine),
-        ),
+        site: terminal_check_tables::RefusalSite::Machine(error.machine, concerns),
         detail: error.detail,
         obligation: None,
     }
@@ -392,5 +402,88 @@ mod tests {
             );
             assert_eq!(refusal.source_span, expected);
         }
+    }
+
+    #[test]
+    fn candidates_refusals_use_edge_operation_and_block_spans_in_order() {
+        let machine = MachineId::new(1).unwrap();
+        let source = source_text::SourceId(2);
+        let edge_span = source_text::SourceSpan::new(source, source_text::Span::new(10, 14));
+        let op_span = source_text::SourceSpan::new(source, source_text::Span::new(20, 26));
+        let block_span = source_text::SourceSpan::new(source, source_text::Span::new(30, 35));
+        let mut machine_sources = MachineSources::default();
+        let edge = machine_sources
+            .edges
+            .push(SourceOrigin::Authored(edge_span).into());
+        let synthetic_edge = machine_sources
+            .edges
+            .push(SourceOrigin::Unpositioned(Unpositioned::ReferenceLastUse).into());
+        let operation = machine_sources
+            .operations
+            .push(SourceOrigin::Authored(op_span).into());
+        let block = machine_sources
+            .blocks
+            .push(SourceOrigin::Authored(block_span).into());
+        let all_sources = IdTable::from_rows([(machine, machine_sources)]).unwrap();
+
+        let from_edge = candidates_refusal(
+            terminal_semantics::reference_ends::Error {
+                machine,
+                operation: Some(operation),
+                edge: Some(edge),
+                block: Some(block),
+                detail: "cyclic".into(),
+            },
+            &all_sources,
+        );
+        assert_eq!(from_edge.source_span, Some(edge_span));
+        assert_eq!(
+            from_edge.site,
+            terminal_check_tables::RefusalSite::Machine(machine, Construct::Edge(edge))
+        );
+
+        let from_fallback_op = candidates_refusal(
+            terminal_semantics::reference_ends::Error {
+                machine,
+                operation: Some(operation),
+                edge: Some(synthetic_edge),
+                block: Some(block),
+                detail: "cyclic".into(),
+            },
+            &all_sources,
+        );
+        assert_eq!(from_fallback_op.source_span, Some(op_span));
+
+        let from_operation = candidates_refusal(
+            terminal_semantics::reference_ends::Error {
+                machine,
+                operation: Some(operation),
+                edge: None,
+                block: Some(block),
+                detail: "cyclic".into(),
+            },
+            &all_sources,
+        );
+        assert_eq!(from_operation.source_span, Some(op_span));
+        assert_eq!(
+            from_operation.site,
+            terminal_check_tables::RefusalSite::Machine(machine, Construct::Operation(operation))
+        );
+
+        let from_block = candidates_refusal(
+            terminal_semantics::reference_ends::Error {
+                machine,
+                operation: None,
+                edge: None,
+                block: Some(block),
+                detail: "cyclic".into(),
+            },
+            &all_sources,
+        );
+        assert_eq!(from_block.source_span, Some(block_span));
+        assert_eq!(
+            from_block.site,
+            terminal_check_tables::RefusalSite::Machine(machine, Construct::Block(block))
+        );
     }
 }
