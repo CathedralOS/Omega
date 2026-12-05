@@ -1609,9 +1609,12 @@ machine main() -> u32 {
 "#;
     let verdicts = program(open_generic);
     assert!(
-        verdicts
-            .iter()
-            .any(|v| !matches!(v, Ok(RouteVerdict::Accepted(_)))),
-        "generic Outcome<T, E> must still require Err arm even when called with Empty: {verdicts:?}"
+        verdicts.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|violation| violation.site.is_some()
+                    && violation.statement == "this dispatch does not cover case `Err`")
+        )),
+        "the generic match still owes Err when its only caller supplies Empty: {verdicts:?}",
     );
 }
