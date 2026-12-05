@@ -125,7 +125,7 @@ machine main() -> i64 {{
 
     // Positive: trait declares distributivity; both domain and record transport
     // succeed generically and carry into the concrete specialization.
-    accepted(&program(
+    let licensed = program(
         "machine distribute(a: u64, b: u64, c: u64) reaches none
     ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c));",
         "machine distribute(a: u64, b: u64, c: u64) reaches none
@@ -136,7 +136,54 @@ machine main() -> i64 {{
         let ac: u64 = multiply(a, c);
         let _rhs: u64 = add(ab, ac);
     }",
-    ));
+    );
+
+    let lowered = Program::of(&licensed);
+    lowered.judged(|_| {}).accepted();
+
+    // Keeping the obligation in the same machine and row cannot license a
+    // different scalar argument or a different operation in the closed goal.
+    for change_operation in [false, true] {
+        use semantic_vocabulary::{ClauseOperand, Proposition};
+        let verdict = lowered.judged(|closure| {
+            let mut changed = false;
+            for (_, machine) in closure.tables.machines.iter_mut() {
+                for equality in &mut machine.record_index_equalities {
+                    let Proposition::DeclarationIdentity(goal) = equality else {
+                        continue;
+                    };
+                    let ClauseOperand::Application {
+                        declaration: sum, ..
+                    } = goal.values[goal.right as usize].operand
+                    else {
+                        panic!("expected the expanded sum")
+                    };
+                    let ClauseOperand::Application {
+                        declaration,
+                        arguments,
+                    } = &mut goal.values[goal.left as usize].operand
+                    else {
+                        panic!("expected the product")
+                    };
+                    if change_operation {
+                        *declaration = sum;
+                    } else {
+                        arguments.swap(0, 1);
+                    }
+                    changed = true;
+                }
+            }
+            assert!(changed);
+        });
+        let rejection = verdict.rejected();
+        assert!(
+            rejection
+                .unproved
+                .iter()
+                .any(|reason| reason.contains("RecordIndexCompatibility")),
+            "{rejection:?}"
+        );
+    }
 
     // Negative twin: omitting the distributivity law refuses the generic body
     // even though `Canonical` returns constant 3 for both operations.

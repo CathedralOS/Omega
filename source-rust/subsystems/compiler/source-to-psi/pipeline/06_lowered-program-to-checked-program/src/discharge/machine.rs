@@ -412,11 +412,12 @@ fn check_prepared_machine(
             if let Proposition::DeclarationIdentity(clause) = &goal
                 && !clause.is_float_meaning()
             {
-                if let Some(carry) = &carrier
+                if let Some(carried) = carried
                     && matches!(row.kind, ObligationKind::RecordIndexCompatibility { .. })
-                    && let Ok(judgment) = carry.carry_identity(obligation, &row.kind, clause)
+                    && let Some(judgment) =
+                        carried.index_identity(tables, &row.kind, clause, lowered, module)
                 {
-                    return Ok(Discharged::Identity(judgment));
+                    return Ok(judgment);
                 }
                 let auto_licenses =
                     matches!(row.kind, ObligationKind::RecordIndexCompatibility { .. })

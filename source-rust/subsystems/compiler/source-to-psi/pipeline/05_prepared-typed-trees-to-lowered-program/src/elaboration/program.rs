@@ -1056,6 +1056,14 @@ pub(super) fn lower_program_with_parallel<'source>(
                     Unserved::Type("too many record index compatibility obligations"),
                 )
             })?;
+            if minted.index_arguments.is_none()
+                && matches!(
+                    proposition,
+                    semantic_vocabulary::Proposition::DeclarationIdentity(_)
+                )
+            {
+                minted.index_arguments = Some(Box::new(program.index_arguments(*owner)));
+            }
             minted.record_index_equalities.push(proposition.clone());
             let obligation = minted
                 .obligations
