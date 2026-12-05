@@ -225,7 +225,7 @@ machine build_entry(session: @mutable Session) { let kept: @[u8] = helper(sessio
 machine helper(session: @Session) -> @[u8] { session.name }
 "#
         ),
-        "typing result without a lifetime of a signature with several input lifetimes while reading \
+        "the elided result lifetime is ambiguous because the inputs carry distinct lifetimes. Name the source lifetime in the input and the result while reading \
          the signature of `helper`"
     );
     assert_eq!(
@@ -236,7 +236,7 @@ machine build_entry(name: @[u8], other: @[u8]) { let made: Session = helper(name
 machine helper(name: @[u8], other: @[u8]) -> Session { Session { ready: true, name: name } }
 "#
         ),
-        "typing result without a lifetime of a signature with several input lifetimes while reading \
+        "the elided result lifetime is ambiguous because the inputs carry distinct lifetimes. Name the source lifetime in the input and the result while reading \
          the signature of `helper`"
     );
 }
@@ -246,18 +246,22 @@ machine helper(name: @[u8], other: @[u8]) -> Session { Session { ready: true, na
 /// view, an elided result is at its region, so the result may hold it.
 #[test]
 fn an_elided_result_is_at_the_region_of_the_one_input() {
-    let verdict = judge_build(
-        r#"
-data Session<'storage> { ready: bool; name: @'storage [u8]; }
-machine build_entry(name: @[u8]) { let made: Session = helper(name); }
-machine helper(name: @[u8]) -> Session { Session { ready: true, name: name } }
-"#,
-    )
-    .unwrap();
-    let RouteVerdict::Accepted(accepted) = verdict else {
-        panic!("{verdict:?}")
-    };
-    accepted.publish_invocation().unwrap();
+    for helper in [
+        "machine helper(name: @[u8]) -> Session",
+        "machine helper<'unused>(name: @[u8]) -> Session",
+        "machine helper<'unused, 'source>(name: @'source [u8]) -> Session",
+    ] {
+        let source = format!(
+            "data Session<'storage> {{ ready: bool; name: @'storage [u8]; }}\n\
+             machine build_entry(name: @[u8]) {{ let made: Session = helper(name); }}\n\
+             {helper} {{ Session {{ ready: true, name: name }} }}"
+        );
+        let verdict = judge_build(&source).unwrap();
+        let RouteVerdict::Accepted(accepted) = verdict else {
+            panic!("{helper}: {verdict:?}");
+        };
+        accepted.publish_invocation().unwrap();
+    }
 }
 
 /// The source record rows of an accepted Build program, by the name of the
@@ -497,6 +501,6 @@ machine build_entry(first: @Holder, second: @Holder) -> u32 {
 }
 "#
         )
-        .contains("typing result without a lifetime of a signature with several input lifetimes")
+        .contains("the elided result lifetime is ambiguous because the inputs carry distinct lifetimes. Name the source lifetime in the input and the result")
     );
 }

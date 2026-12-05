@@ -359,7 +359,7 @@ machine build_entry(name: @[u8], second: @[u8]) { let kept: @[u8] = pick(name, s
 machine pick(view: @[u8], other: @[u8]) -> @[u8] { other }
 "#
         ),
-        "typing result without a lifetime of a signature with several input lifetimes while reading \
+        "the elided result lifetime is ambiguous because the inputs carry distinct lifetimes. Name the source lifetime in the input and the result while reading \
          the signature of `pick`"
     );
     // Two regions among the views passed matter to nothing else.
@@ -802,7 +802,7 @@ fn an_ambiguous_elided_result_is_refused_without_a_caller() {
                 "machine build_entry() {{ }}\n\
                  machine pick(view: @[u8], other: @[u8]) -> @[u8] {{ {returned} }}\n"
             )),
-            "typing result without a lifetime of a signature with several input lifetimes while \
+            "the elided result lifetime is ambiguous because the inputs carry distinct lifetimes. Name the source lifetime in the input and the result while \
              reading the signature of `pick`",
             "{returned}"
         );
