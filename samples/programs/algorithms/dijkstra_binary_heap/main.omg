@@ -341,7 +341,10 @@ machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExi
             _ -> bad(main)
         }
     }
-    machine good(main: @mutable Main, code: u64) { |process_exit|::ProcessExit::exit_process(code as i32); }
+    machine good(main: @mutable Main, code: u64)
+    requires code <= 2147483647 {
+        |process_exit|::ProcessExit::exit_process(code as i32);
+    }
     machine bad(main: @mutable Main) crashes? Trap { crash Trap; }
 }
 

@@ -46,7 +46,8 @@ machine bignum_zero(out: @mutable Bignum) terminates? {
     }
 
     machine clear(out: @mutable Bignum, index: u64)
-    terminates by index -> Nat::IncreasingTo(8) {
+    terminates by index -> Nat::IncreasingTo(8)
+    requires index < 8 {
         out.limbs[index] = 0u32 as + |numeric_policy|::Wrapping;
         transition { _ -> loop_(out, index + 1) }
     }
@@ -66,7 +67,8 @@ machine bignum_copy(source: @Bignum, out: @mutable Bignum) terminates? {
     }
 
     machine copy_limb(source: @Bignum, out: @mutable Bignum, index: u64)
-    terminates by index -> Nat::IncreasingTo(8) {
+    terminates by index -> Nat::IncreasingTo(8)
+    requires index < 8 {
         out.limbs[index] = source.limbs[index];
         transition { _ -> loop_(source, out, index + 1) }
     }
@@ -86,7 +88,8 @@ machine bignum_equals(left: @Bignum, right: @Bignum) -> bool  terminates?{
     }
 
     machine check_limb(left: @Bignum, right: @Bignum, index: u64) -> bool
-    terminates by index -> Nat::IncreasingTo(8) {
+    terminates by index -> Nat::IncreasingTo(8)
+    requires index < 8 {
         let l: u32 = left.limbs[index] as - |numeric_policy|::Wrapping;
         let r: u32 = right.limbs[index] as - |numeric_policy|::Wrapping;
         transition l == r {
@@ -143,7 +146,8 @@ machine bignum_add(left: @Bignum, right: @Bignum, out: @mutable Bignum) -> u32  
     }
 
     machine step(left: @Bignum, right: @Bignum, out: @mutable Bignum, index: u64, carry: u32) -> u32
-    terminates by index -> Nat::IncreasingTo(8) {
+    terminates by index -> Nat::IncreasingTo(8)
+    requires index < 8 {
         let l_wrap: u32 in |numeric_policy|::Wrapping = left.limbs[index];
         let r_wrap: u32 in |numeric_policy|::Wrapping = right.limbs[index];
         let c_wrap: u32 in |numeric_policy|::Wrapping = carry as u32 + |numeric_policy|::Wrapping;
@@ -174,7 +178,8 @@ machine bignum_sub(left: @Bignum, right: @Bignum, out: @mutable Bignum) -> u32  
     }
 
     machine step(left: @Bignum, right: @Bignum, out: @mutable Bignum, index: u64, borrow: u32) -> u32
-    terminates by index -> Nat::IncreasingTo(8) {
+    terminates by index -> Nat::IncreasingTo(8)
+    requires index < 8 {
         let l_wrap: u32 in |numeric_policy|::Wrapping = left.limbs[index];
         let r_wrap: u32 in |numeric_policy|::Wrapping = right.limbs[index];
         let b_wrap: u32 in |numeric_policy|::Wrapping = borrow as + |numeric_policy|::Wrapping;
@@ -220,7 +225,8 @@ machine bignum_mul_schoolbook(left: @Bignum, right: @Bignum, out: @mutable Bignu
     }
 
     machine mul_step(left: @Bignum, right: @Bignum, out: @mutable Bignum, i: u64, j: u64, carry: u64) -> u64
-    terminates by j -> Nat::IncreasingTo(4) {
+    terminates by j -> Nat::IncreasingTo(4)
+    requires i < 4 && j < 4 && carry <= 4294967295 {
         let pos: u64 = i + j;
         let a64: u64 = (left.limbs[i] as - |numeric_policy|::Wrapping) as u64;
         let b64: u64 = (right.limbs[j] as - |numeric_policy|::Wrapping) as u64;
@@ -241,7 +247,8 @@ machine bignum_mul_schoolbook(left: @Bignum, right: @Bignum, out: @mutable Bignu
     }
 
     machine store_row_carry(left: @Bignum, right: @Bignum, out: @mutable Bignum, i: u64, carry: u64)
-    terminates by i -> Nat::IncreasingTo(4) {
+    terminates by i -> Nat::IncreasingTo(4)
+    requires i < 4 && carry <= 4294967295 {
         let tail: u64 = i + 4;
         let cur: u32 in |numeric_policy|::Wrapping = out.limbs[tail];
         let c32: u32 in |numeric_policy|::Wrapping = (carry as u32) as u32 + |numeric_policy|::Wrapping;
@@ -358,7 +365,8 @@ machine bytes40_equal(left: @[u8; 40], right: @[u8]) -> bool  terminates?{
     }
 
     machine check_byte(left: @[u8; 40], right: @[u8], index: u64) -> bool
-    terminates by index -> Nat::IncreasingTo(40) {
+    terminates by index -> Nat::IncreasingTo(40)
+    requires index < 40 && right.length == 40 {
         transition left[index] == right[index] {
             true -> loop_(left, right, index + 1),
             _ -> (false)
