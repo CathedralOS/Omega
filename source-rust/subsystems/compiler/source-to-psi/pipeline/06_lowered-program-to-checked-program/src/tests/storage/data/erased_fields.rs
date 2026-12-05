@@ -108,8 +108,8 @@ fn erased_shared_reference_fields_keep_their_identity_and_have_no_executable_lan
         .collect::<Vec<_>>();
     assert_eq!(calls, vec![(1, 3)]);
 
-    // The same authored locals and call without proof inputs have exactly
-    // the same executable operation kinds in both caller and callee.
+    // Removing the proof inputs must preserve the actual executable paths
+    // in the caller and callee, including homes, loans and edge cleanup.
     let ordinary = source
         .replace("proof [erased]: @Pair, ", "")
         .replace(", tag [erased]: @i32", "")
@@ -121,22 +121,31 @@ fn erased_shared_reference_fields_keep_their_identity_and_have_no_executable_lan
         panic!("the control with the same executable locals and call must check");
     };
     let control = ordinary.publish_invocation().unwrap();
-    let operations = |module: &terminal_psi::TerminalModule| {
-        module
-            .machines
-            .iter()
-            .map(|machine| {
-                machine
-                    .operations()
+    let control = control.artifact.view().module();
+    assert_eq!(module.machines.len(), control.machines.len());
+    for (machine, ordinary) in module.machines.iter().zip(&control.machines) {
+        assert_eq!(machine.structural_places, ordinary.structural_places);
+        assert_eq!(machine.loan_completions, ordinary.loan_completions);
+        assert_eq!(machine.blocks.len(), ordinary.blocks.len());
+        for (block, ordinary) in machine.blocks.iter().zip(&ordinary.blocks) {
+            assert!(
+                block
+                    .operations
+                    .iter()
                     .map(|op| std::mem::discriminant(&op.kind))
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        operations(module),
-        operations(control.artifact.view().module())
-    );
+                    .eq(ordinary
+                        .operations
+                        .iter()
+                        .map(|op| std::mem::discriminant(&op.kind)))
+            );
+            assert!(
+                block
+                    .terminator
+                    .cleanup_rosters()
+                    .eq(ordinary.terminator.cleanup_rosters())
+            );
+        }
+    }
 
     for (from, to) in [
         ("left: 3,", "left: 8,"),
