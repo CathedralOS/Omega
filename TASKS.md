@@ -107,7 +107,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 8 samples: "not supported yet: machine a named default has no complete storage predicate theory". Families: `foreign_retained_shared_borrow` 8.
   - 5 samples: "this value's type carries no domain and the local it initializes declares …: a type gains or loses a domain only through a cast that names the domain…". Families: `opaque_closed_carrier_exchange` 2, `probes/borrowed_ascii_array_param` 1, `probes/derived_content_partition` 1, `probes/derived_content_partition/repeated` 1.
   - 3 samples: "not supported yet: expression const". Families: `domain_carrier_identity` 2, `checked_asm_nominal_predicate` 1.
-  - Run the remaining C-backed `foreign_retained_shared_borrow` programs with their matching-host fixture: `borrowed_slot_swap`, `persistent_restore`, `persistent_retention`, `raw_same_carrier_borrow`, `raw_same_carrier_called` and `released_write`.
+  - Run the remaining C-backed `foreign_retained_shared_borrow` programs with their matching-host fixture: `borrowed_slot_swap`, `persistent_restore`, `persistent_retention`, `raw_same_carrier_borrow` and `released_write`.
   - Resolve [which fields an issuer endorses](OWNER_QUESTIONS.md#issued-membership-after-field-write) for the direct writes in `released_write` and `live_write`. Verify that completion observes 37 before the released write stores 91, and that the earlier write identifies `buffer.value` and `pending`.
   - 2 samples: "not supported yet: machine service is outside the retained canonical closure". Families: `guarded_call_entry` 2.
   - 3 smaller-group samples from families above: `foreign_retained_shared_borrow` 1, `fixed_layout_bit_observation` 1, `selected_crash_formal` 1.
