@@ -1938,8 +1938,10 @@ machine lower_predicate_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex
             true -> lookup_qualified_decl(src, prog, file, ctok_abs_start(ts, i + 1, base), ctok_len(ts, i + 1), pos, length, |arena|::DECL_MACHINE),
             _ -> lookup_machine_decl(src, prog, scope, pos, length)
         };
-        transition did > 0 && did < 512 && name < 127 {
-            true -> apply(src, prog, ts, name + 2, base, owner, actuals, result, did, pos, ir),
+        transition {
+            did > 0 && did < 512 && name < 127 -> apply(src, prog, ts, name + 2, base, owner, actuals, result, did, pos, ir),
+            // An arithmetic builtin such as embed has no source machine declaration.
+            did == 0 && !qualified -> lower_contract_arith_cmp(src, prog, ts, i, base, owner, actuals, result, ir),
             _ -> err_expr_d(ir, 115, pos)
         }
     }

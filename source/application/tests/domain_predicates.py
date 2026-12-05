@@ -138,6 +138,13 @@ machine main() crashes? Trap {
 
 
 def predicate_calls(compilers, directory):
+    for value, accepted in ((7, True), (11, False)):
+        (directory / "main.omg").write_text(
+            "machine inspect(x: u16) requires embed(x) <= embed(10u16) {} "
+            f"machine main() {{ inspect({value}u16); }}\n"
+        )
+        check(compilers, directory, "main.omg", f"embedded operand {value}", accepted)
+
     definition = "machine small(value: u16) -> bool { value <= 10 }\n"
     for value, accepted in ((7, True), (11, False)):
         for condition, domain in (("small(x)", ""), ("x in Small", "domain u16::Small requires small(self);\n")):
