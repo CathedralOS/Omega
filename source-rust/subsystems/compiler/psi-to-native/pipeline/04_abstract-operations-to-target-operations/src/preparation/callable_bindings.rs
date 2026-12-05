@@ -31,7 +31,9 @@ impl NativeCallableBindings {
             return Err("callable roots belong to another Terminal program or entry".into());
         }
         Ok(Self {
-            private_entries: lowering.private_entry_roots()?,
+            private_entries: lowering.private_entry_roots_for_machines(
+                target.functions.iter().map(|function| function.machine),
+            )?,
             checked_bodies: checked_boundary_bodies(lowering.module(), target)?,
         })
     }

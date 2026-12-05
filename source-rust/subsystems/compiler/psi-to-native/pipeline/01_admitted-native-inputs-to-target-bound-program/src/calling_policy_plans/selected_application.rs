@@ -82,19 +82,8 @@ pub(crate) fn callback_inbound_calling_application(
         }
         return Ok(row.clone());
     }
-    for request in &module.interfaces.calling_policy_requests {
-        let instances = request
-            .instances
-            .as_ref()
-            .map_err(|errors| errors.join("; "))?;
-        if instances.iter().any(|row| {
-            module.identities.text(row.declaring_application)
-                == Some(key.declaring_application.as_str())
-        }) {
-            return Err(
-                "callback inbound entry lost its selected custom calling application".into(),
-            );
-        }
+    if has_selected_calling_policy_for_owner(module, key.declaring_application.as_str(), owner)? {
+        return Err("callback inbound entry lost its selected custom calling application".into());
     }
     if !default_abi_eligible(declaration) {
         return Err("callback inbound entry needs an explicitly selected calling policy".into());
@@ -348,5 +337,77 @@ impl NativeCallingResults {
                 self.applications.len() - 1
             });
         self.by_binding.insert(origin, index);
+    }
+}
+
+fn has_selected_calling_policy_for_owner(
+    module: &terminal_psi::TerminalModule,
+    declaring_application: &str,
+    owner: &str,
+) -> Result<bool, String> {
+    for request in &module.interfaces.calling_policy_requests {
+        let instances = request
+            .instances
+            .as_ref()
+            .map_err(|errors| errors.join("; "))?;
+        if instances.iter().any(|row| {
+            let declaring = module.identities.text(row.declaring_application);
+            declaring == Some(declaring_application) || declaring == Some(owner)
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_selected_calling_policy_for_owner;
+
+    #[test]
+    fn custom_calling_policy_check_matches_receiving_owner_and_declaring_trait() {
+        let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
+        let declaration = identities.intern("CathedralTimerRoot");
+        let owner = identities.intern("trait-application(CathedralTimerRoot)");
+        let mut module = terminal_psi::TerminalModule::declarations();
+        module.identities = identities.build();
+        module
+            .interfaces
+            .calling_policy_requests
+            .push(terminal_psi::CallingPolicyRequest {
+                declaration: Ok(declaration),
+                display_name: "CathedralTimerRoot".into(),
+                instances: Ok(vec![terminal_psi::CallingPolicyInstance {
+                    declaring_application: owner,
+                    policy_declaration: Err("unused".into()),
+                    policy: Err("unused".into()),
+                    signatures: Ok(Vec::new()),
+                }]),
+            });
+
+        assert!(
+            has_selected_calling_policy_for_owner(
+                &module,
+                "trait-application(InterruptEntry)",
+                "trait-application(CathedralTimerRoot)",
+            )
+            .expect("receiving owner policy detected")
+        );
+        assert!(
+            has_selected_calling_policy_for_owner(
+                &module,
+                "trait-application(CathedralTimerRoot)",
+                "trait-application(Other)",
+            )
+            .expect("declaring trait policy detected")
+        );
+        assert!(
+            !has_selected_calling_policy_for_owner(
+                &module,
+                "trait-application(InterruptEntry)",
+                "trait-application(UnselectedBoundary)",
+            )
+            .expect("unrelated owner has no selected policy")
+        );
     }
 }
