@@ -13,9 +13,11 @@ impl<'a> DefaultRequirements<'a> {
         let mut result = self.declared_operation(operation)?;
         self.changed_storage(module, operation, before, references, &mut |changed| {
             match changed {
-                Changed::Containing { root, path } => {
-                    self.append_unique(&mut result, self.owners(root, &path)?)
-                }
+                Changed::Containing {
+                    root,
+                    path,
+                    changes_member,
+                } => self.append_unique(&mut result, self.owners(root, &path, changes_member)?),
                 Changed::Replaced {
                     displayed_root,
                     displayed_path,
@@ -103,7 +105,9 @@ impl<'a> DefaultRequirements<'a> {
         }
         self.changed_storage(module, operation, before, references, &mut |changed| {
             match changed {
-                Changed::Containing { root, path } => self.append_routed(&mut result, root, &path),
+                Changed::Containing { root, path, .. } => {
+                    self.append_routed(&mut result, root, &path)
+                }
                 Changed::Replaced {
                     displayed_root,
                     displayed_path,
@@ -220,11 +224,14 @@ impl<'a> DefaultRequirements<'a> {
             if !writes_default_storage(effect) {
                 continue;
             }
-            let (root, path, payload) = match used {
-                StructuralStorageUse::Projection(projection) => {
-                    (projection.root, projection.path.to_vec(), false)
-                }
-                StructuralStorageUse::Place(root) => (root, Vec::new(), true),
+            let (root, path, payload, selects_field) = match used {
+                StructuralStorageUse::Projection(projection) => (
+                    projection.root,
+                    projection.path.to_vec(),
+                    false,
+                    projection.field.is_some(),
+                ),
+                StructuralStorageUse::Place(root) => (root, Vec::new(), true, false),
                 StructuralStorageUse::Element { descriptor, path } => {
                     let selected = if descriptor.field.is_some() {
                         let ty = self.carrier(descriptor.root, &[])?;
@@ -266,8 +273,9 @@ impl<'a> DefaultRequirements<'a> {
                                 call_argument: None,
                             })?;
                         }
-                        selected.pop(); // Only the containing owner carries the default.
+                        let changes_member = selected.pop().is_some();
                         visit(Changed::Containing {
+                            changes_member,
                             root,
                             path: selected,
                         })?;
@@ -321,6 +329,7 @@ impl<'a> DefaultRequirements<'a> {
                     }
                 }
                 visit(Changed::Containing {
+                    changes_member: replaces_whole || (selects_field && !stripped_view),
                     root: owner,
                     path: selected,
                 })?;
@@ -369,7 +378,11 @@ impl<'a> DefaultRequirements<'a> {
                     })?;
                 }
                 if path.pop().is_some() {
-                    visit(Changed::Containing { root, path })?;
+                    visit(Changed::Containing {
+                        root,
+                        path,
+                        changes_member: true,
+                    })?;
                 }
             }
         }
@@ -885,7 +898,7 @@ impl<'a> DefaultRequirements<'a> {
             _ => {}
         }
         for (root, path) in self.displayed_containers(operation) {
-            result.extend(self.owners(root, &path)?);
+            result.extend(self.owners(root, &path, true)?);
         }
         Ok(result)
     }
@@ -968,6 +981,7 @@ impl<'a> DefaultRequirements<'a> {
         &self,
         root: PlaceId,
         path: &[StructuralPathSegment],
+        changes_member: bool,
     ) -> Judged<Vec<DefaultRequirement>> {
         let mut result = Vec::new();
         for length in (0..=path.len()).rev() {
@@ -990,7 +1004,20 @@ impl<'a> DefaultRequirements<'a> {
             ) {
                 return Err(self.error("a default store owner crosses a scalar leaf"));
             }
-            result.extend(self.at(root, prefix, carrier, DefaultDemand::Restoration)?);
+            let relative = &path[length..];
+            let demand = if (changes_member || !relative.is_empty())
+                && !relative.iter().any(|step| {
+                    matches!(
+                        step,
+                        StructuralPathSegment::Referent
+                            | StructuralPathSegment::RepresentationView { .. }
+                    )
+                }) {
+                DefaultDemand::PartialWrite
+            } else {
+                DefaultDemand::Restoration
+            };
+            result.extend(self.at(root, prefix, carrier, demand)?);
         }
         Ok(result)
     }

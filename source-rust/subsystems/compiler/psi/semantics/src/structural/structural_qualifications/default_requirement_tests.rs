@@ -122,7 +122,7 @@ fn store(path: Vec<StructuralPathSegment>) -> Operation {
 }
 
 #[test]
-fn inventory_keeps_a_content_domains_predicate_without_proving_a_changed_value() {
+fn a_partial_write_preserves_constant_content_and_still_owes_its_predicate() {
     use semantic_vocabulary::{
         ContentAlgebra, ContentAlgebraKind, ContentDomainId, ContentProjectionExpression,
         ContentProjectionIdentity, ContentProjectionScalar,
@@ -130,7 +130,6 @@ fn inventory_keeps_a_content_domains_predicate_without_proving_a_changed_value()
     let types = types(2);
     let mut machine = machine();
     let mut owner = domain(types[1].id);
-    owner.predicate.as_mut().unwrap().proposition = Proposition::Truth;
     let input = &mut machine.structural_parameters[0];
     input.qualifications.push(owner.id);
     let algebra = ContentAlgebra {
@@ -147,16 +146,32 @@ fn inventory_keeps_a_content_domains_predicate_without_proving_a_changed_value()
         algebra,
         expression: value,
     });
-    let domains = [owner];
+    let mut domains = [owner];
     let defaults = DefaultRequirements::new(&types, &domains, &machine).unwrap();
     let held = defaults.declared(|_, _, _| None).unwrap();
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].origin, DefaultClause::Domain(domains[0].id));
-    assert_eq!(defaults.clause(&held[0]).unwrap(), Proposition::Truth);
+    assert!(matches!(
+        defaults.clause(&held[0]).unwrap(),
+        Proposition::Equal(..)
+    ));
     let changed = store(vec![StructuralPathSegment::FixedIndex(0)]);
-    let error = defaults.declared_operation(&changed).unwrap_err();
+    assert_eq!(defaults.declared_operation(&changed).unwrap(), held);
+    assert!(
+        defaults
+            .storage(machine.structural_parameters[0].place, &[])
+            .is_err()
+    );
+    let projection = domains[0].content_projection.as_mut().unwrap();
+    projection.expression = ContentProjectionExpression::CountedQuantity(
+        ContentProjectionScalar::RuntimeScalarEmbedding(vec!["length".into()]),
+    );
+    projection.identity.projection_report_fingerprint = projection
+        .expression
+        .report_fingerprint(&projection.algebra);
+    let defaults = DefaultRequirements::new(&types, &domains, &machine).unwrap();
     assert_eq!(
-        error.detail,
+        defaults.declared_operation(&changed).unwrap_err().detail,
         "a named default has no complete storage predicate theory"
     );
 }
@@ -241,7 +256,7 @@ fn member_store_in_a_record_view_restores_the_record_and_its_underlying_scalar()
     let machine = machine();
     let defaults = DefaultRequirements::new(&types, &[], &machine).unwrap();
     let root = machine.structural_parameters[0].place;
-    let owners = defaults.owners(root, &path).unwrap();
+    let owners = defaults.owners(root, &path, true).unwrap();
     let paths = owners
         .iter()
         .map(|row| row.path.as_slice())

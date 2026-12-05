@@ -248,11 +248,22 @@ impl<'a> DefaultRequirements<'a> {
             if delivered.contains(&domain.id) {
                 continue;
             }
-            // Snapshot demand names predicate operands. Restoring storage additionally
-            // owes the value's content, which predicate clauses cannot establish.
+            // Replacing a value owes its content. Changing part of a live value
+            // preserves a projection that reads no storage, even while its
+            // predicate clauses still need to be proved.
             if !domain.complete_predicate_theory
-                || matches!(demand, DefaultDemand::Restoration)
-                    && domain.content_projection.is_some()
+                || domain
+                    .content_projection
+                    .as_ref()
+                    .is_some_and(|projection| match demand {
+                        DefaultDemand::Snapshot(_) => false,
+                        DefaultDemand::Restoration => true,
+                        DefaultDemand::PartialWrite => {
+                            !crate::domain_preservation::content_observes_no_storage(
+                                &projection.expression,
+                            )
+                        }
+                    })
             {
                 return Err(self.error("a named default has no complete storage predicate theory"));
             }

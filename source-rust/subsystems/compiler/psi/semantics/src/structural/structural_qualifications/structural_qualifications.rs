@@ -349,6 +349,9 @@ pub struct RoutedOwner {
 enum Changed<'path> {
     /// Every value that contains `path` beneath `root` changes with it.
     Containing {
+        /// The write selects a member below the final path. A write with an
+        /// unknown or whole extent cannot preserve content at that path.
+        changes_member: bool,
         root: PlaceId,
         path: Vec<StructuralPathSegment>,
     },
@@ -413,6 +416,7 @@ type SnapshotIndices<'a> = dyn Fn(PlaceId, &[StructuralPathSegment], u64) -> Opt
 enum DefaultDemand<'a> {
     Snapshot(&'a SnapshotIndices<'a>),
     Restoration,
+    PartialWrite,
 }
 
 mod access_policies;
