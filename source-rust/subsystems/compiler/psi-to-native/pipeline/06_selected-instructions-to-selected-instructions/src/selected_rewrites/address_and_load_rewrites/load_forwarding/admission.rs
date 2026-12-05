@@ -192,11 +192,14 @@ pub(crate) fn admit<'source>(
             let candidate = &current.instructions[candidate_index];
             work.scan(1)?;
             reject_barrier(candidate)?;
-            let (has_row, interfered) =
+            let accesses =
                 candidate_accesses(function, &forwarded, candidate, structural_places, work)?;
-            if interfered {
+            if accesses.interfered {
                 found = Some(forwarding_source(
                     candidate,
+                    accesses
+                        .single
+                        .ok_or(StoredLoadForwardingError::AliasingWrite)?,
                     &forwarded,
                     function,
                     environment,
@@ -205,22 +208,20 @@ pub(crate) fn admit<'source>(
                 between.push((cursor, candidate_index + 1, cursor_end));
                 break;
             }
-            if has_row {
-                work.scan(function.memory_accesses.len())?;
+            if let Some(row) = accesses.single {
                 work.scan(candidate.operands.len())?;
                 if matches!(candidate.kind, SelectedInstructionKind::Load8Indexed) {
                     work.constant_lookup(function)?;
                 }
+                if let Some(reused) =
+                    load_reuse_source(candidate, row, &forwarded, function, environment)
+                {
+                    found = Some(reused);
+                    between.push((cursor, candidate_index + 1, cursor_end));
+                    break;
+                }
             }
-            if has_row
-                && let Some(reused) =
-                    load_reuse_source(candidate, &forwarded, function, environment)
-            {
-                found = Some(reused);
-                between.push((cursor, candidate_index + 1, cursor_end));
-                break;
-            }
-            if !has_row {
+            if !accesses.has_row {
                 reject_unaccounted(candidate)?;
             }
         }
@@ -245,9 +246,9 @@ pub(crate) fn admit<'source>(
                 continue;
             }
             let terminator = terminator_instruction(&predecessor.terminator);
-            let (_, interfered) =
-                candidate_accesses(function, &forwarded, terminator, structural_places, work)?;
-            if interfered {
+            if candidate_accesses(function, &forwarded, terminator, structural_places, work)?
+                .interfered
+            {
                 return Err(StoredLoadForwardingError::AliasingWrite);
             }
             crossed.extend(edges.iter().map(|edge| (predecessor_index, cursor, *edge)));
@@ -289,6 +290,7 @@ pub(crate) fn admit<'source>(
         }
     }
     let mut open = vec![false; function.blocks.len()];
+    work.scan(deferred.len())?;
     for (block, _) in &deferred {
         open[*block] = resolved[*block].is_none();
     }
@@ -300,12 +302,13 @@ pub(crate) fn admit<'source>(
             if !open[*block] || conflicted[*block] {
                 continue;
             }
-            work.scan(predecessors.len())?;
+            // Check reachability, then compare or merge the incoming values.
             work.scan(predecessors.len())?;
             if predecessors
                 .iter()
                 .all(|predecessor| resolved[*predecessor].is_some())
             {
+                work.scan(predecessors.len())?;
                 let mut legs = predecessors
                     .iter()
                     .map(|predecessor| resolved[*predecessor].unwrap());
@@ -334,6 +337,7 @@ pub(crate) fn admit<'source>(
             }
             let mut candidate = None;
             let mut conflict = false;
+            work.scan(predecessors.len())?;
             for predecessor in predecessors {
                 if conflicted[*predecessor] {
                     conflict = true;
@@ -368,6 +372,7 @@ pub(crate) fn admit<'source>(
     let value = resolved[block_index].ok_or(StoredLoadForwardingError::UnsupportedPair)?;
     let head_looped = {
         let mut deferred_block = vec![false; function.blocks.len()];
+        work.scan(deferred.len())?;
         for (block, _) in &deferred {
             deferred_block[*block] = true;
         }
@@ -413,15 +418,20 @@ pub(crate) fn admit<'source>(
         for candidate in tail {
             work.scan(1)?;
             reject_barrier(candidate)?;
-            let (has_row, interfered) =
+            let accesses =
                 candidate_accesses(function, &forwarded, candidate, structural_places, work)?;
-            if interfered {
-                if forwarding_source(candidate, &forwarded, function, environment, work)? != value {
+            if accesses.interfered {
+                let row = accesses
+                    .single
+                    .ok_or(StoredLoadForwardingError::AliasingWrite)?;
+                if forwarding_source(candidate, row, &forwarded, function, environment, work)?
+                    != value
+                {
                     return Err(StoredLoadForwardingError::AliasingWrite);
                 }
                 continue;
             }
-            if !has_row {
+            if !accesses.has_row {
                 reject_unaccounted(candidate)?;
             }
         }
@@ -557,16 +567,12 @@ fn interferes(
 
 fn load_reuse_source(
     instruction: &SelectedInstruction,
+    row: &SelectedMemoryAccess,
     forwarded: &Forwarded,
     function: &SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Option<VirtualRegisterId> {
-    let mut rows = function
-        .memory_accesses
-        .iter()
-        .filter(|access| access.instruction == instruction.id);
-    let row = rows.next()?;
-    if rows.next().is_some() || row.place != forwarded.place {
+    if row.place != forwarded.place {
         return None;
     }
     let matches_read = match (instruction.kind, row.role) {
@@ -642,23 +648,16 @@ fn load_reuse_source(
 
 fn forwarding_source(
     instruction: &SelectedInstruction,
+    row: &SelectedMemoryAccess,
     forwarded: &Forwarded,
     function: &SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     work: &mut ForwardingWork,
 ) -> Result<VirtualRegisterId, StoredLoadForwardingError> {
-    work.scan(function.memory_accesses.len())?;
     work.scan(instruction.operands.len())?;
     let reject = || StoredLoadForwardingError::AliasingWrite;
     let structural_places = structural_place_declarations(function);
-    let mut rows = function
-        .memory_accesses
-        .iter()
-        .filter(|access| access.instruction == instruction.id);
-    let Some(row) = rows.next() else {
-        return Err(reject());
-    };
-    if rows.next().is_some() || row.place != forwarded.place {
+    if row.place != forwarded.place {
         return Err(reject());
     }
     if let SelectedMemoryAccessRole::WriteByteSequence { index, .. } = row.role {
@@ -934,25 +933,33 @@ fn merged_parameter(
     Ok(None)
 }
 
-fn candidate_accesses(
-    function: &SelectedFunction,
+#[derive(Default)]
+struct CandidateAccesses<'function> {
+    single: Option<&'function SelectedMemoryAccess>,
+    has_row: bool,
+    interfered: bool,
+}
+
+fn candidate_accesses<'function>(
+    function: &'function SelectedFunction,
     forwarded: &Forwarded,
     candidate: &SelectedInstruction,
     structural_places: &[StructuralPlaceDeclaration],
     work: &mut ForwardingWork,
-) -> Result<(bool, bool), StoredLoadForwardingError> {
+) -> Result<CandidateAccesses<'function>, StoredLoadForwardingError> {
     work.scan(function.memory_accesses.len())?;
-    let mut has_row = false;
-    let mut interfered = false;
+    let mut result = CandidateAccesses::default();
     for access in function
         .memory_accesses
         .iter()
         .filter(|access| access.instruction == candidate.id)
     {
-        has_row = true;
+        result.single = (!result.has_row).then_some(access);
+        result.has_row = true;
         match access.role {
-            SelectedMemoryAccessRole::WriteLocal { .. }
-            | SelectedMemoryAccessRole::AddressLocal { .. } => {
+            SelectedMemoryAccessRole::AddressLocal { .. } => work.scan(structural_places.len())?,
+            SelectedMemoryAccessRole::WriteLocal { .. } => {
+                // The store can touch either its authored place or the forwarded place.
                 work.scan(structural_places.len())?;
                 work.scan(structural_places.len())?;
             }
@@ -966,27 +973,20 @@ fn candidate_accesses(
                 if access.place == forwarded.place =>
             {
                 work.scan(function.memory_accesses.len())?;
-                for projection in function.memory_accesses.iter().filter(|row| {
+                // A projected write may need one constant-index search per dimension.
+                for _ in function.memory_accesses.iter().filter(|row| {
                     row.instruction == access.instruction
                         && row.origin == access.origin
                         && row.place == access.place
                 }) {
-                    if matches!(
-                        projection.role,
-                        SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
-                            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
-                            | SelectedMemoryAccessRole::ReadIndexedStructural { .. }
-                            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
-                    ) {
-                        work.constant_lookup(function)?;
-                    }
+                    work.constant_lookup(function)?;
                 }
             }
             _ => {}
         }
-        interfered |= interferes(forwarded, access, structural_places, function);
+        result.interfered |= interferes(forwarded, access, structural_places, function);
     }
-    Ok((has_row, interfered))
+    Ok(result)
 }
 
 fn reject_barrier(instruction: &SelectedInstruction) -> Result<(), StoredLoadForwardingError> {

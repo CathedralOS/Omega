@@ -889,6 +889,7 @@ pub(crate) fn stored_load_forwarding_candidate(
     context: &PreAllocationAdmissionContext<'_>,
 ) -> Result<CandidateAttempt, OptimizedPreAllocationCustodyError> {
     let function_index = site.function_index;
+    site.instruction(current.selected_plan())?;
     let CandidatePosition::Body(position) = site.position else {
         return Err(OptimizedPreAllocationCustodyError::CandidateFrontierMismatch);
     };

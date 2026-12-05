@@ -53,7 +53,7 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
         access(store, SelectedMemoryAccessRole::WritePlace),
         access(load, SelectedMemoryAccessRole::ReadPlace),
     ];
-    let attempt = |function: &SelectedFunction, others: u32, steps| {
+    let attempt = |function: &SelectedFunction, others: u64, steps| {
         let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
         plan.target = env.target();
         plan.entry = function.machine;
@@ -102,10 +102,7 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
             (input, result)
         );
         assert_eq!(transformation.instruction(), load);
-        assert_eq!(
-            transformed.memory_accesses,
-            function.memory_accesses[..1]
-        );
+        assert_eq!(transformed.memory_accesses, function.memory_accesses[..1]);
         validation_steps
     };
     let small = applied(&function, 0, 1000);
@@ -133,6 +130,14 @@ fn forwarding_budget_follows_the_load_in_a_large_program() {
     let alias_cost = declined(&function, 0);
     assert!(alias_cost > 1 && alias_cost < small);
     assert_eq!(declined(&function, 100), alias_cost);
+    function.memory_accesses[0].role = SelectedMemoryAccessRole::WritePlace;
+    let repeated_write = function.memory_accesses[0].clone();
+    function.memory_accesses.push(repeated_write);
+    assert!(declined(&function, 100) > 1);
+    function.memory_accesses.pop();
+    let repeated_read = function.memory_accesses[1].clone();
+    function.memory_accesses.push(repeated_read);
+    assert!(declined(&function, 100) < alias_cost);
     function.memory_accesses.clear();
     assert!(declined(&function, 100) < alias_cost);
 }
