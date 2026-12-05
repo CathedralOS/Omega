@@ -20,11 +20,8 @@
 //! parameter, so the edge into it proves them. No other operation produces
 //! a qualified value, except provisioning that adds only free domains.
 //!
-//! A value keeps a routed domain only while it is unchanged or while the
-//! machine changing it is one the domain's routes name. A store beneath such
-//! a value, or an exclusive loan of part of it, in any other machine is
-//! refused (`DefaultRequirements::unauthorized_routed_write`): otherwise a
-//! field write would keep evidence that only an issuer may establish.
+//! Establishment routes govern adding a domain. The access policy governs
+//! later writes, and mutations must preserve the declared predicates and content.
 
 use application_identity::type_identity::TypeIdentityPackageOwnerVisitor;
 use application_identity::type_identity::TypeIdentityVisitError;
@@ -64,11 +61,6 @@ pub enum QualificationViolation {
     /// domain is authority, so only an admitted provider or an installed
     /// entry parameter can introduce its content.
     FreshContent(DeniedEstablishment),
-    RoutedWrite {
-        machine: MachineId,
-        operation: OperationId,
-        domain: StructuralDomainId,
-    },
     Conservation {
         machine: MachineId,
         obligation: semantic_vocabulary::ObligationId,
@@ -333,18 +325,6 @@ impl DefaultRequirement {
     }
 }
 
-/// A routed domain declared on a value that an operation changes in part.
-/// The value at `path` beneath `root` keeps its declared domain across the
-/// operation, so the operation's machine must be one the domain's routes
-/// name (`wiki/spec/language/domains.md`: "Mutation invalidates
-/// subject-bound facts unless preserved or re-established").
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoutedOwner {
-    pub root: PlaceId,
-    pub path: Vec<StructuralPathSegment>,
-    pub domain: StructuralDomainId,
-}
-
 /// Existing storage one operation changes, as each possible lender holds it.
 enum Changed<'path> {
     /// Every value that contains `path` beneath `root` changes with it.
@@ -406,8 +386,6 @@ pub struct DefaultRequirements<'a> {
     machine: &'a TerminalMachine,
     declared: Declared<'a>,
     type_defaults: Vec<bool>,
-    /// Whether any domain restricts who may establish it.
-    routed: bool,
 }
 
 type SnapshotIndices<'a> = dyn Fn(PlaceId, &[StructuralPathSegment], u64) -> Option<Vec<u64>> + 'a;
@@ -441,7 +419,7 @@ use default_bindings::{
     Rerooted, displayed, domain, field_segments, judged_elsewhere, require_exact,
     type_has_defaults, validate_declared, zero_active_path, zero_admits, zero_defaults_supported,
 };
-use default_requirements::{call_restored_domains, push_routed};
+use default_requirements::call_restored_domains;
 use machine_validation::{byte_change_judgment, validate_machine};
 
 /// Check the exact membership transfers, domain theories and issuer routes.
@@ -501,8 +479,7 @@ pub fn validate_generic_shape_with_memberships(
     let module = memberships.module();
     validate_access_policies(module)?;
     let rows = DescriptorRowSource::new(module);
-    validate_shape_from_facts(&rows, memberships.facts(), static_parameters)?;
-    validate_routed_writes(&rows)
+    validate_shape_from_facts(&rows, memberships.facts(), static_parameters)
 }
 
 fn validate_shape_from_facts(
@@ -628,7 +605,7 @@ pub fn byte_qualification_change_judgments_in(
 
 /// The complete structural membership judgment required at artifact ingress.
 ///
-/// Its membership, cast, routed-write and access-rule checks read their
+/// Its membership, cast and access-rule checks read their
 /// descriptor closures from one bundle built for this call.
 pub fn validate(module: &TerminalModule) -> Judged<()> {
     validate_from(&DescriptorRowSource::new(module))
@@ -679,86 +656,8 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
             );
         }
     }
-    validate_routed_writes(rows)?;
     operation_permissions::validate(rows, &[])?;
     validate_change_owners(module)
-}
-
-/// A stored module gets the judgment the lowered-form checker gives a source
-/// program: no machine outside a domain's routes changes part of a value
-/// that carries the domain. The borrowed-storage graph is the one source
-/// lowering builds for default restoration, so a module this compiler
-/// published has it.
-fn validate_routed_writes(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
-    let module = rows.module();
-    if !module
-        .types
-        .structural_domains
-        .iter()
-        .any(|domain| domain.establishment_routes.is_some())
-    {
-        return Ok(());
-    }
-    let defaults = module
-        .machines
-        .iter()
-        .map(|machine| {
-            DefaultRequirements::new(
-                &module.types.structural_types,
-                &module.types.structural_domains,
-                machine,
-            )
-        })
-        .collect::<Judged<Vec<_>>>()?;
-    let roots = module
-        .machines
-        .iter()
-        .zip(&defaults)
-        .filter(|(_, required)| required.needs_borrowed_storage())
-        .map(|(machine, _)| machine.id);
-    let graph = rows
-        .closure(
-            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-            roots,
-        )
-        .map_err(|error| StructuralQualificationError {
-            violation: None,
-            machine: Some(error.machine()),
-            detail: "a routed write has no complete borrowed-storage graph",
-        })?;
-    let mut references = crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
-        &module.types.structural_types,
-        &graph,
-    );
-    for (machine, required) in module.machines.iter().zip(&defaults) {
-        for block in &machine.blocks {
-            for (position, operation) in block.operations.iter().enumerate() {
-                let position =
-                    u32::try_from(position).map_err(|_| StructuralQualificationError {
-                        violation: None,
-                        machine: Some(machine.id),
-                        detail: "a routed write position exceeds the descriptor graph",
-                    })?;
-                if let Some(owner) = required.unauthorized_routed_write(
-                    module,
-                    operation,
-                    (block.id, position),
-                    &mut references,
-                )? {
-                    return Err(StructuralQualificationError {
-                        machine: Some(machine.id),
-                        detail: "a write keeps a routed domain on a value its machine may not establish",
-                        violation: Some(QualificationViolation::RoutedWrite {
-                            machine: machine.id,
-                            operation: operation.id,
-                            domain: owner.domain,
-                        }),
-                    });
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

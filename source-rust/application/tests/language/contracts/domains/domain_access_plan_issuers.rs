@@ -10,6 +10,8 @@ mod project;
 #[path = "../../../support/mod.rs"]
 mod support;
 
+mod routed_domain_writes;
+
 fn invoke(route: &[&str], directory: &std::path::Path, arguments: &[&str]) -> (bool, String) {
     let output = project::observe(directory, &[route, arguments].concat());
     let report = format!(
