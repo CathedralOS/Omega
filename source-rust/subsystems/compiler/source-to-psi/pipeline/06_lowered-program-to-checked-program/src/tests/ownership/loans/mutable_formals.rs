@@ -352,12 +352,14 @@ data Holder<'owner> { slot: @'owner mutable i64; }
 machine build_entry() {
     mutable backing: i64 = 17;
     mutable holder: Holder = Holder { slot: @mutable backing };
+    mutable replacement: i64 = 19;
+    holder.slot = @mutable replacement;
     let value: i64 = 41;
     $holder.slot = value;
 }"#;
     let judge = crate::tests::build_purpose::judge_build;
     assert!(matches!(judge(source), Ok(RouteVerdict::Accepted(_))));
-    for scalar in ["41", "41i64", "value"] {
+    for scalar in ["41", "41i64", "41.0", "value"] {
         let assignment = format!("holder.slot = {scalar};");
         let invalid = source.replace("$holder.slot = value;", &assignment);
         let verdict = judge(&invalid);

@@ -110,6 +110,28 @@ impl Destination {
 }
 
 impl Program<'_> {
+    pub(in crate::read) fn scalar_in_reference_place(
+        &self,
+        id: MachineId,
+        at: SourceOrigin,
+        expected: ValueType,
+    ) -> Option<Refusal> {
+        let ValueType::Record(row, _, _) = expected else {
+            return None;
+        };
+        matches!(
+            self.records.get(row)?.shape,
+            crate::StorageShape::Reference { .. }
+        )
+        .then(|| {
+            reject(
+                id,
+                at,
+                "this destination requires a reference. The supplied value is a scalar",
+            )
+        })
+    }
+
     /// The refusal for a value of type `found` supplied at `at` to a
     /// destination of type `expected`, which differ: a rejection when one of
     /// this file's rules makes the difference an error, else the refusal
@@ -127,6 +149,11 @@ impl Program<'_> {
         let (Some(expected), Some(found)) = (expected, found) else {
             return refused;
         };
+        if found.scalar().is_some()
+            && let Some(rejection) = self.scalar_in_reference_place(id, at, expected)
+        {
+            return rejection;
+        }
         if destination != Destination::Parameter
             && let Some(rejection) = self.fixed_array_slice_rejection(id, at, expected, found, None)
         {
