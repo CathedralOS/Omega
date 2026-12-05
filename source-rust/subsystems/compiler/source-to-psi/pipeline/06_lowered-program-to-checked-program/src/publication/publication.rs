@@ -41,13 +41,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
     let mut accepted = accept_compilation(judge_compilation_with_policy(program, policy))?;
     let mut original_for_diagnostics = None;
     if let Some(candidate) = candidate {
-        let input = terminal_codec::terminal_psi_identity(&accepted.closure.elaboration.module)
-            .map_err(|error| {
-                vec![
-                    Diagnostic::error(error.to_string())
-                        .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
-                ]
-            })?;
+        let input = accepted_optimization_identity(&accepted.closure.elaboration.module)?;
         // Seals for the original closure are not published and advisories only
         // read deferred branch-warning inputs, so drop all proved certificates
         // before running optimization and the second checker pass.
@@ -56,32 +50,12 @@ pub fn judge_publication<Input: CompilationForPublication>(
         original_for_diagnostics = Some(accepted.closure);
         drop(accepted.additional);
         let optimized = optimization::apply(candidate, &selections)?;
-        accepted = accept_compilation(judge_compilation_with_policy(optimized, policy)).map_err(
-            |mut findings| {
-                for finding in &mut findings {
-                    finding.message = format!(
-                        "compiler defect: optimized Psi failed the lowered-form check: {}",
-                        finding.message
-                    );
-                }
-                findings
-            },
-        )?;
-        let output = terminal_codec::terminal_psi_identity(&accepted.closure.elaboration.module)
-            .map_err(|error| {
-                vec![
-                    Diagnostic::error(error.to_string())
-                        .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
-                ]
-            })?;
+        accepted = accept_compilation(judge_compilation_with_policy(optimized, policy))
+            .map_err(optimization_recheck_errors)?;
+        let output = accepted_optimization_identity(&accepted.closure.elaboration.module)?;
         accepted.closure.optimization = Some(
             terminal_codec::PsiOptimizationExecutionRecord::new(selections, input, output)
-                .map_err(|error| {
-                    vec![
-                        Diagnostic::error(error.to_string())
-                            .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
-                    ]
-                })?,
+                .map_err(optimization_publication_failure)?,
         );
     }
     let AcceptedCompilation {
@@ -326,6 +300,45 @@ fn goal_form_provision(
     }
 }
 
+fn accepted_optimization_identity(
+    module: &terminal_psi::TerminalModule,
+) -> Result<terminal_codec::TerminalPsiIdentity, Vec<Diagnostic>> {
+    terminal_codec::terminal_psi_identity(module).map_err(optimization_publication_failure)
+}
+
+fn optimization_publication_failure(error: impl std::fmt::Display) -> Vec<Diagnostic> {
+    vec![
+        Diagnostic::error(format!(
+            "compiler defect: could not publish accepted Psi optimization: {error}"
+        ))
+        .with_refusal_kind(CheckingRefusalKind::OptimizationPublicationFailed),
+    ]
+}
+
+/// The original program already passed. A failed check of the rewrite belongs
+/// to the compiler. An unfinished proof still reports its own search limit.
+fn optimization_recheck_errors(mut findings: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    for finding in &mut findings {
+        if !finding.is_error()
+            || finding.exceeded_provision.is_some()
+            || matches!(
+                finding.refusal_kind,
+                Some(diagnostics::RefusalKind::Checking(
+                    CheckingRefusalKind::IncompleteLawProof | CheckingRefusalKind::IncompleteProof
+                ))
+            )
+        {
+            continue;
+        }
+        finding.refusal_kind = Some(CheckingRefusalKind::CheckerDefect.into());
+        finding.message = format!(
+            "compiler defect: optimized Psi failed the lowered-form check: {}",
+            finding.message
+        );
+    }
+    findings
+}
+
 fn route_defect(detail: &str) -> Diagnostic {
     Diagnostic::error(format!(
         "internal compiler error: checker could not verify this program ({detail})"
@@ -387,6 +400,10 @@ mod tests {
             "{}",
             diagnostic.message
         );
+        assert_eq!(
+            optimization_recheck_errors(diagnostics.clone()),
+            diagnostics
+        );
     }
 
     /// A goal of a form the prover has rules for, left unproved, is a
@@ -423,6 +440,19 @@ mod tests {
         );
         assert_eq!(diagnostic.exceeded_provision, None);
         assert!(!diagnostic.message.contains("coverage_proof_goal_forms"));
+
+        let optimized = optimization_recheck_errors(diagnostics.clone());
+        assert_eq!(
+            optimized[0].refusal_kind,
+            Some(CheckingRefusalKind::CheckerDefect.into())
+        );
+        assert!(optimized[0].message.ends_with(&diagnostic.message));
+        assert!(
+            optimized[0]
+                .message
+                .starts_with("compiler defect: optimized Psi")
+        );
+        assert_eq!(optimized[0].source_span, diagnostic.source_span);
     }
 
     #[test]
@@ -518,6 +548,26 @@ mod tests {
             terminal_codec::TerminalPublication::Portable,
         )))
         .unwrap()
+    }
+
+    #[test]
+    fn duplicate_machine_in_accepted_psi_is_an_optimization_publication_defect() {
+        let mut accepted = accept_compilation(vec![Ok(accepted())]).unwrap().closure;
+        let module = &mut accepted.elaboration.module;
+        accepted_optimization_identity(module).unwrap();
+        module.machines.push(module.machines[0].clone());
+        let findings = accepted_optimization_identity(module).unwrap_err();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(
+            findings[0].refusal_kind,
+            Some(CheckingRefusalKind::OptimizationPublicationFailed.into())
+        );
+        assert!(findings[0].message.starts_with("compiler defect:"));
+        assert!(
+            findings[0].message.contains("machines by MachineId"),
+            "{}",
+            findings[0].message
+        );
     }
 
     #[test]
