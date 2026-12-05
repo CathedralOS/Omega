@@ -59,9 +59,11 @@ pub(super) enum Reached {
     /// Some path supplies nothing: no store reaches the use along it and the
     /// place held nothing at entry.
     Unestablished,
-    /// Asked of a window: some path arrives from the write that opened it
+    /// Asked of a window: every arriving path comes from the write that opened it
     /// with nothing since that closed it.
     Open,
+    /// The window is open on a possible arrival and closed or unknown on another.
+    PossiblyOpen,
     /// Asked of a window: every path closed it, or never passed its opening
     /// write.
     Closed,
@@ -78,8 +80,11 @@ impl Reached {
     pub(super) fn merge(self, other: Self) -> Self {
         match (self, other) {
             (Self::Cycle, supply) | (supply, Self::Cycle) => supply,
+            (Self::Open, Self::Open) => Self::Open,
+            (Self::Open | Self::PossiblyOpen, _) | (_, Self::Open | Self::PossiblyOpen) => {
+                Self::PossiblyOpen
+            }
             (Self::Unestablished, _) | (_, Self::Unestablished) => Self::Unestablished,
-            (Self::Open, _) | (_, Self::Open) => Self::Open,
             (Self::Established(left), Self::Established(right)) => {
                 Self::Established(left.min(right))
             }
@@ -444,6 +449,7 @@ pub(super) enum Asked<'q> {
         backing: &'q Backing,
         by: OperationId,
         restored: &'q [OperationId],
+        established_uses: &'q [(BlockId, usize)],
     },
 }
 
@@ -466,10 +472,12 @@ impl<'q> Asked<'q> {
                 backing,
                 by,
                 restored,
+                established_uses,
             } => Asked::Window {
                 backing,
                 by,
                 restored,
+                established_uses,
             },
         }
     }

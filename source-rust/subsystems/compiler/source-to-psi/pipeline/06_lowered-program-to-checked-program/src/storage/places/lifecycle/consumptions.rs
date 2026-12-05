@@ -410,80 +410,119 @@ impl<'a> Storage<'a> {
     ) -> Checked<bool> {
         let mut budget = self.budget();
         budget.used = Some(self.point(touch)?);
-        Ok(self.reaching(
-            references,
-            tables,
-            Asked::Window {
-                backing: place,
-                by,
-                restored,
-            },
-            (touch.block, touch.up_to),
-            &mut budget,
-            touch.at,
-        )? == Reached::Open)
+        Ok(matches!(
+            self.reaching(
+                references,
+                tables,
+                Asked::Window {
+                    backing: place,
+                    by,
+                    restored,
+                    established_uses: &[],
+                },
+                (touch.block, touch.up_to),
+                &mut budget,
+                touch.at,
+            )?,
+            Reached::Open | Reached::PossiblyOpen
+        ))
     }
 
-    /// Whether `window` is open just before `operation`.
-    pub(crate) fn open_before(
+    /// Coalesce a partial write with an earlier window only if that window
+    /// is open on every arrival and the write itself leaves it open.
+    fn write_within_window(
         &self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
         window: &Window,
-        operation: OperationId,
+        write: &Window,
+        established_uses: &[(BlockId, usize)],
     ) -> Checked<bool> {
+        if window.owner != write.owner
+            || !window.backing.definitely_contains(&write.backing)
+            || !write.backing.definitely_contains(&window.backing)
+        {
+            return Ok(false);
+        }
+        let operation = write.opened_by;
         let concerns = Construct::Operation(operation);
         let (block, after) = self.graph.locate(ProgramPoint::AfterOperation(operation))?;
         let before = after
             .checked_sub(1)
             .ok_or_else(|| self.foreign(concerns, "an operation has no point before it"))?;
-        let operations = &self.block(block)?.operations;
-        let mut budget = self.budget();
-        budget.used = Some(
-            before
-                .checked_sub(1)
-                .map_or(ProgramPoint::BlockEntry(block), |previous| {
-                    ProgramPoint::AfterOperation(operations[previous].id)
-                }),
-        );
-        Ok(self.reaching(
-            references,
-            tables,
-            Asked::Window {
-                backing: &window.backing,
-                by: window.opened_by,
-                restored: &window.restored,
-            },
-            (block, before),
-            &mut budget,
-            concerns,
-        )? == Reached::Open)
+        for position in [before, after] {
+            let mut budget = self.budget();
+            budget.used = Some(self.block_point(block, position)?);
+            if self.reaching(
+                references,
+                tables,
+                Asked::Window {
+                    backing: &window.backing,
+                    by: window.opened_by,
+                    restored: &window.restored,
+                    established_uses,
+                },
+                (block, position),
+                &mut budget,
+                concerns,
+            )? != Reached::Open
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
-    /// Whether `window` is still open just after `operation`.
-    pub(crate) fn open_after(
+    /// A field write inside a pending recast initializes the target. A later
+    /// write that breaks an established value starts an ordinary mutation window.
+    pub(crate) fn independent_windows<'w>(
         &self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
-        window: &Window,
-        operation: OperationId,
-    ) -> Checked<bool> {
-        let concerns = Construct::Operation(operation);
-        let (block, after) = self.graph.locate(ProgramPoint::AfterOperation(operation))?;
-        let mut budget = self.budget();
-        budget.used = Some(ProgramPoint::AfterOperation(operation));
-        Ok(self.reaching(
-            references,
-            tables,
-            Asked::Window {
-                backing: &window.backing,
-                by: window.opened_by,
-                restored: &window.restored,
-            },
-            (block, after),
-            &mut budget,
-            concerns,
-        )? == Reached::Open)
+        windows: &'w [Window],
+    ) -> Checked<Vec<&'w Window>> {
+        let recasts: Vec<_> = windows
+            .iter()
+            .filter(|initial| {
+                initial.origin == WindowOrigin::DeferredRecast
+                    && windows.iter().any(|written| {
+                        written.origin == WindowOrigin::Mutation && initial.owner == written.owner
+                    })
+            })
+            .collect();
+        let mut established_uses = vec![Vec::new(); recasts.len()];
+        self.visit_consumptions(references, tables, &recasts, |index, _, touch, _| {
+            let point = match touch.at {
+                Construct::Operation(operation) => ProgramPoint::AfterOperation(operation),
+                _ => self.point(touch)?,
+            };
+            established_uses[index].push(self.graph.locate(point)?);
+            Ok(())
+        })?;
+        for points in &mut established_uses {
+            points.sort_unstable();
+            points.dedup();
+        }
+
+        let mut independent: Vec<&Window> = Vec::with_capacity(windows.len());
+        'next: for window in windows {
+            if window.origin == WindowOrigin::Mutation {
+                for (initial, uses) in recasts.iter().zip(&established_uses) {
+                    if self.write_within_window(references, tables, initial, window, uses)? {
+                        continue 'next;
+                    }
+                }
+                for earlier in &independent {
+                    if earlier.origin == WindowOrigin::Mutation
+                        && self.write_within_window(references, tables, earlier, window, &[])?
+                    {
+                        continue 'next;
+                    }
+                }
+            }
+            independent.push(window);
+        }
+        Ok(independent)
     }
 
     /// Whether `touch` is a consumption point of `window` that the window
@@ -1006,11 +1045,44 @@ impl<'a> Storage<'a> {
         &self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
-        windows: &[Window],
+        windows: &[&Window],
     ) -> Checked<Vec<Consumption>> {
         let mut found = Vec::new();
+        self.visit_consumptions(
+            references,
+            tables,
+            windows,
+            |index, window, touch, references| {
+                let point = self.point(touch)?;
+                found.push(Consumption {
+                    window: index,
+                    at: touch.at,
+                    point,
+                    goal: self.stated(
+                        references,
+                        tables,
+                        &window.owner,
+                        touch.block,
+                        touch.up_to,
+                        point,
+                        Construct::Obligation(window.obligation),
+                    ),
+                });
+                Ok(())
+            },
+        )?;
+        Ok(found)
+    }
+
+    fn visit_consumptions(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        windows: &[&Window],
+        mut visit: impl FnMut(usize, &Window, &Touch<'_>, &mut DescriptorAnalysis<'a>) -> Checked<()>,
+    ) -> Checked<()> {
         if windows.is_empty() {
-            return Ok(found);
+            return Ok(());
         }
         for touch in self.touches(references, tables)? {
             let backings = TouchBackings {
@@ -1029,22 +1101,9 @@ impl<'a> Storage<'a> {
                 if !self.consumes(references, tables, &touch, &backings, window)? {
                     continue;
                 }
-                found.push(Consumption {
-                    window: position,
-                    at: touch.at,
-                    point: self.point(&touch)?,
-                    goal: self.stated(
-                        references,
-                        tables,
-                        &window.owner,
-                        touch.block,
-                        touch.up_to,
-                        self.point(&touch)?,
-                        Construct::Obligation(window.obligation),
-                    ),
-                });
+                visit(position, window, &touch, references)?;
             }
         }
-        Ok(found)
+        Ok(())
     }
 }
