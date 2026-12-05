@@ -17,7 +17,7 @@ machine write_read(bytes: @mutable [u8]) -> u8 {
 machine main() crashes? Trap {
     let observed: u8 = match |activation|::Activation::try_claim::<8>(3) {
         |activation|::ActivationClaimAttempt::Established { claim } -> {
-            let mutable live: |activation|::ActivationClaim = claim;
+            mutable live: |activation|::ActivationClaim = claim;
             let bytes: @mutable [u8] = |activation|::ActivationClaim::bytes(@mutable live);
             let length: u64 = bytes.length;
             let value: u8 = write_read(bytes);

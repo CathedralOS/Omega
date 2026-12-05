@@ -10,7 +10,7 @@ data Payload [copy] requires self.second >= 42u64 {
 }
 Spread satisfies |layout|::FixedLayout<Payload> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 16 } };
         entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 32 } };
@@ -26,14 +26,14 @@ machine initialize(backing: @mutable [u64; 7]) {
     view.last = 9u16;
 }
 machine copy_bytes(source: @[u8; 40], destination: @mutable [u8; 40]) {
-    destination = $source;
+    $destination = $source;
 }
 machine decode<'backing>(backing: @'backing mutable [u64; 7]) -> |option|::Optional<Decoded<'backing>> {
     let view: @'backing mutable |layout|::LayoutStorage<Payload, Spread> = @mutable backing[1..6] as @mutable |layout|::LayoutStorage<Payload, Spread>;
     // The scalar field itself admits every bit pattern. Its comparison must
     // establish the whole payload predicate before a valid view can escape.
     transition view.second >= 42u64 {
-        true -> |option|::Optional::Some { value: Decoded { value: @view } },
+        true -> |option|::Optional::Some { value: Decoded { value: @$view } },
         false -> |option|::Optional::None
     }
 }
@@ -44,20 +44,23 @@ machine consume(value: @|layout|::LayoutStorage<Payload, Spread>) -> u64 {
         false -> 0u64
     }
 }
+machine observe_payload<'backing>(backing: @'backing mutable [u64; 7]) -> u64 {
+    let saved: |option|::Optional<Decoded<'backing>> = decode(backing);
+    match saved {
+        |option|::Optional::Some { value as decoded } -> consume(decoded.value),
+        |option|::Optional::None -> 0u64
+    }
+}
 machine main() crashes? Trap {
     // Every word, including both padding regions, is initialized. Only the
     // five interior words belong to the representation footprint.
-    let mutable source: [u64; 7] = [17u64, 0u64, 0u64, 0u64, 0u64, 0u64, 53u64];
-    let mutable destination: [u64; 7] = [29u64, 0u64, 0u64, 0u64, 0u64, 0u64, 71u64];
+    mutable source: [u64; 7] = [17u64, 0u64, 0u64, 0u64, 0u64, 0u64, 53u64];
+    mutable destination: [u64; 7] = [29u64, 0u64, 0u64, 0u64, 0u64, 0u64, 71u64];
     initialize(@mutable source);
     let bytes: @[u8; 40] = @source[1..6] as @[u8; 40];
     let output: @mutable [u8; 40] = @mutable destination[1..6] as @mutable [u8; 40];
     copy_bytes(bytes, output);
-    let saved: |option|::Optional<Decoded> = decode(@mutable destination);
-    let observed: u64 = match saved {
-        |option|::Optional::Some { value as decoded } -> consume(decoded.value),
-        |option|::Optional::None -> 0u64
-    };
+    let observed: u64 = observe_payload(@mutable destination);
     transition observed == 1u64 && source[0] == 17u64 && source[6] == 53u64 && destination[0] == 29u64 && destination[6] == 71u64 {
         true -> done(),
         false -> bad()

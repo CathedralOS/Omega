@@ -16,7 +16,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Main { }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
-    let mutable input: |input|::Input;
+    mutable input: |input|::Input;
     let received: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable input.bytes[..]);
     transition received {
         |console|::LineReadResult::LineComplete { count } -> length(main, @input, count),
@@ -30,7 +30,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine parse_request(main: @mutable Main, input: @|input|::Input, count: i32 in |numeric_policy|::Wrapping) terminates? {
-        let mutable tokens: |input|::Tokens;
+        mutable tokens: |input|::Tokens;
         let accepted: bool = |input|::parse(input, count, @mutable tokens);
         transition accepted {
             true -> model(main, @tokens),
@@ -38,7 +38,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine model(main: @mutable Main, tokens: @|input|::Tokens) terminates? {
-        let mutable problem: |model|::Problem;
+        mutable problem: |model|::Problem;
         let valid: bool = |input|::decode(tokens, @mutable problem);
         transition valid {
             true -> schedule(main, @problem),
@@ -46,7 +46,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine schedule(main: @mutable Main, problem: @|model|::Problem) terminates? {
-        let mutable result: |model|::Schedule;
+        mutable result: |model|::Schedule;
         let possible: bool = |solver|::solve(problem, @mutable result);
         transition possible {
             true -> verify_result(main, problem, @result),
@@ -106,6 +106,6 @@ machine print_number(main: @mutable Main, value: i32 in |numeric_policy|::Wrappi
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

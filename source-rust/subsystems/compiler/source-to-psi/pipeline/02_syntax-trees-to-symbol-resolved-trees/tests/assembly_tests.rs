@@ -395,7 +395,7 @@ fn prepares_register_move_as_an_ordinary_checked_assignment() {
         }
 
         machine Main::main(main: @mutable Main) {
-            let mutable scratch: u64 = 0;
+            mutable scratch: u64 = 0;
             asm {
                 mov main.value, 3;
                 movq scratch, main.buffer[1]
@@ -427,7 +427,7 @@ fn prepares_register_move_as_an_ordinary_checked_assignment() {
 fn each_assembly_owns_its_register_bindings_and_preserves_adjacent_locals() {
     let source = r#"
         machine main() {
-            let mutable eax: u32 = 0;
+            mutable eax: u32 = 0;
             asm { mov eax, 1 }
             asm { mov eax, 2 }
             eax = 3;
@@ -732,7 +732,7 @@ fn prepares_asm_mnemonics_as_intrinsic_calls() {
         }
 
         machine Main::main(main: @mutable Main) {
-            let mutable status: u8 = 0;
+            mutable status: u8 = 0;
             asm { hlt }
             asm { out main.port, status }
             asm { in status, main.port }

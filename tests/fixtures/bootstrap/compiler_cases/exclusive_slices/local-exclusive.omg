@@ -1,1 +1,1 @@
-machine main()->u8{let mutable a:[u8;2];let view:@mutable [u8]=@mutable a[..];42}
+machine main()->u8{mutable a:[u8;2];let view:@mutable [u8]=@mutable a[..];42}

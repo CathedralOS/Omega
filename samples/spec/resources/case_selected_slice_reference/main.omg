@@ -14,7 +14,7 @@ machine select(storage: @mutable Storage, selection: Selection) -> @mutable Cell
 }
 
 machine select_rebound(storage: @mutable Storage, selection: Selection) -> @mutable Cell {
-    let mutable cells: @mutable [Cell] = @mutable storage.cells[..];
+    mutable cells: @mutable [Cell] = @mutable storage.cells[..];
     cells = @mutable storage.alternate[..];
     transition selection {
         Selection::First -> @mutable cells[0],
@@ -24,7 +24,7 @@ machine select_rebound(storage: @mutable Storage, selection: Selection) -> @muta
 }
 
 machine main() crashes? Trap {
-    let mutable storage: Storage = Storage { cells: [
+    mutable storage: Storage = Storage { cells: [
         Cell { value: 3 }, Cell { value: 5 }, Cell { value: 7 }
     ], alternate: [
         Cell { value: 11 }, Cell { value: 13 }, Cell { value: 17 }

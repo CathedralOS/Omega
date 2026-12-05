@@ -9,9 +9,9 @@ def kernel_frame_copy():
     start = source.index(b"    machine collect_rargs(")
     end = source.index(b"    machine do_focus(", start)
     entry = b"""machine main()->u8 terminates? {
-    let mutable terms: |tm|::TermArena;
-    let mutable scratch: WhnfScratch;
-    let mutable args: [u32;32];
+    mutable terms: |tm|::TermArena;
+    mutable scratch: WhnfScratch;
+    mutable args: [u32;32];
     scratch.parent[2]=12;scratch.parent[1]=8;
     terms.c1[12]=81;terms.c1[8]=19;
     copy(@terms,@scratch,3,2,@mutable args);

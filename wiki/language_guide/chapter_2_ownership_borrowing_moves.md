@@ -48,7 +48,7 @@ requires amount in 0..=100
 ```
 
   To modify an owned local or lend it as `@mutable`/`@write`, declare it
-  `let mutable`. A non-mutable local holding an `@mutable` reference can still
+  `mutable`. A non-mutable local holding an `@mutable` reference can still
   write through that reference
   ([owned-local mutability](../spec/language/ownership.md#owned-local-mutability)).
 

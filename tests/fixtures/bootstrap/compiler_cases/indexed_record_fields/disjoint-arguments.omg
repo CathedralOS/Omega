@@ -2,7 +2,7 @@ data Leaf [copy] { left: u32; right: u32; }
 data Record [copy] { before: u32; slots: [Leaf; 2]; after: u32; }
 machine use_two(a:@mutable [Leaf; 2], b:@[Leaf; 2]) { a[1] = Leaf { left: 42, right: 0 }; }
 machine main() -> u8 {
-    let mutable batch: [Record; 3];
+    mutable batch: [Record; 3];
     use_two(@mutable batch[0].slots, @batch[1].slots);
     match batch[0].slots[1].left == 42 {true -> 42, _ -> 1}
 }

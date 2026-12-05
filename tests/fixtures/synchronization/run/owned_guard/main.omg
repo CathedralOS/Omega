@@ -27,7 +27,7 @@ machine use_once<'storage>(flag: @'storage Flag) terminates? {
 }
 
 machine main() terminates? {
-    let mutable flag: Flag;
+    mutable flag: Flag;
     use_once(@flag);
     acquire(@flag);
 }

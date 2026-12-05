@@ -535,7 +535,7 @@ fn named_domain_cast_mutable_views_scalar_and_record() {
          machine reset(n: @mutable Trip) ensures n.v == 1 { n.v = 1; }
          machine measure(d: Trip in Km & Positive) -> i32 { d.v }
          machine run() -> i32 {
-             let mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
+             mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
              reset(@mutable trip as -Km -Positive);
              let view: @mutable Trip = @mutable trip as -Km -Positive;
              view.v = 0;
@@ -553,7 +553,7 @@ fn named_domain_cast_mutable_views_scalar_and_record() {
          machine scribble(n: @mutable Trip) { n.v = 0; }
          machine measure(d: Trip in Km & Positive) -> i32 { d.v }
          machine run() -> i32 {
-             let mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
+             mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
              scribble(@mutable trip as -Km -Positive);
              measure(trip)
          }",
@@ -571,7 +571,7 @@ fn named_domain_cast_mutable_views_scalar_and_record() {
              machine make() -> Token in Issued { Token { id: 1u32 } as +Issued }
              machine touch(t: @mutable Token) { t.id = 2u32; }
              machine run() -> u32 {
-                 let mutable tok: Token in Issued = make();
+                 mutable tok: Token in Issued = make();
                  touch(@mutable tok as -Issued);
                  tok.id
              }"
@@ -589,7 +589,7 @@ fn named_domain_cast_mutable_views_scalar_and_record() {
          machine bump_km(n: @mutable i32 in Km) ensures ($n as -Km) == 2 { $n = 2 as +Km; }
          machine measure(d: i32 in Km & Positive) -> i32 { d as -Km -Positive }
          machine run() -> i32 {
-             let mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
+             mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
              reset(@mutable trip as -Km -Positive);
              bump_km(@mutable trip as =Km -Positive);
              trip = 3 as +Km +Positive;
@@ -608,7 +608,7 @@ fn named_domain_cast_mutable_views_scalar_and_record() {
          machine scribble(n: @mutable i32) { $n = 0; }
          machine measure(d: i32 in Km & Positive) -> i32 { d as -Km -Positive }
          machine run() -> i32 {
-             let mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
+             mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
              scribble(@mutable trip as -Km -Positive);
              measure(trip)
          }",
@@ -625,7 +625,7 @@ fn named_domain_cast_mutable_views_scalar_and_record() {
              machine make() -> u32 in Issued { 1u32 as +Issued }
              machine touch(t: @mutable u32) { $t = 2u32; }
              machine run() -> u32 {
-                 let mutable tok: u32 in Issued = make();
+                 mutable tok: u32 in Issued = make();
                  touch(@mutable tok as -Issued);
                  tok as -Issued
              }"
@@ -687,7 +687,7 @@ fn named_domain_cast_edge_cases_and_custody_boundaries() {
              domain i32::Positive requires self > 0;
              machine scribble(n: @mutable i32) { $n = 0; }
              machine run() -> i32 {
-                 let mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
+                 mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
                  scribble(@mutable trip as -Km -Positive);
                  0
              }",
@@ -699,7 +699,7 @@ fn named_domain_cast_edge_cases_and_custody_boundaries() {
              domain Trip::Positive requires self.v > 0;
              machine scribble(n: @mutable Trip) { n.v = 0; }
              machine run() -> i32 {
-                 let mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
+                 mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
                  scribble(@mutable trip as -Km -Positive);
                  0
              }",
@@ -722,7 +722,7 @@ fn named_domain_cast_edge_cases_and_custody_boundaries() {
          }
          machine measure(d: i32 in Km & Positive) -> i32 { d as -Km -Positive }
          machine run() -> i32 {
-             let mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
+             mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
              mid(@mutable trip as -Km =Positive);
              measure(trip)
          }",
@@ -737,7 +737,7 @@ fn named_domain_cast_edge_cases_and_custody_boundaries() {
          domain u32::Issued access |layout|::IssuedBy<|reflect|::callable(make)>;
          machine touch(t: @mutable u32) ensures $t == 2u32 { $t = 2u32; }
          machine make() -> u32 in Issued {
-             let mutable tok: u32 in Issued = 1u32 as +Issued;
+             mutable tok: u32 in Issued = 1u32 as +Issued;
              touch(@mutable tok as -Issued);
              tok
          }",
@@ -757,7 +757,7 @@ fn named_domain_cast_edge_cases_and_custody_boundaries() {
         ),
         (
             "drop_mut_ref",
-            "let mutable g: Guard in Held = Guard { v: 1 } as +Held; let r: @mutable Guard = @mutable g as -Held; r.v",
+            "mutable g: Guard in Held = Guard { v: 1 } as +Held; let r: @mutable Guard = @mutable g as -Held; r.v",
         ),
     ] {
         let source = format!(
@@ -996,7 +996,7 @@ fn slice_element_domain_casts() {
              zero_first(s as [-Km]);
          }
          machine run() -> i32 {
-             let mutable arr: [i32 in Km; 2] = [1 as +Km, 2 as +Km];
+             mutable arr: [i32 in Km; 2] = [1 as +Km, 2 as +Km];
              zero_first(@mutable arr[0..2] as [-Km]);
              forward(@mutable arr[0..2]);
              arr[0] as -Km
@@ -1011,7 +1011,7 @@ fn slice_element_domain_casts() {
              s[0] = 0;
          }
          machine run() -> i32 {
-             let mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
+             mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
              scribble(@mutable arr[0..2] as [-Positive]);
              arr[0] = 3 as +Positive;
              arr[1] = 4 as +Positive;
@@ -1029,7 +1029,7 @@ fn slice_element_domain_casts() {
                  s[0] = 0;
              }
              machine run() -> i32 {
-                 let mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
+                 mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
                  scribble(@mutable arr[0..2] as [-Positive]);
                  arr[0] as -Positive
              }",
@@ -1048,7 +1048,7 @@ fn slice_element_domain_casts() {
             "mutable_slice_direct_store_unrepaired",
             "domain i32::Positive requires self > 0;
              machine run() -> i32 {
-                 let mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
+                 mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
                  let view: @mutable [i32] = @mutable arr[0..2] as [-Positive];
                  view[0] = 0;
                  arr[0] as -Positive

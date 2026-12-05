@@ -26,7 +26,8 @@ outside its carrier. A Wrapping, Saturating or Trapping carrier never
 repairs an out-of-range literal or peer.
 */
 use super::expression::{
-    BinaryOperator, ExpressionHandle, ExpressionNode, ExpressionTable, TableNamePath,
+    BinaryOperator, ExpressionHandle, ExpressionNode, ExpressionTable, TableBinaryExpression,
+    TableNamePath,
 };
 use bignum::BigInt;
 use numeric_literals::{IntegerLanding, IntegerLiteral, LandedIntegerType};
@@ -77,8 +78,12 @@ pub enum Operators {
 }
 
 impl Operators {
-    fn fold(self, operator: BinaryOperator) -> bool {
-        match operator {
+    /// Recognizes the bare integer operations served by this calculation.
+    pub fn accepts(self, binary: &TableBinaryExpression) -> bool {
+        if binary.policy != ArithmeticDomain::Exact {
+            return false;
+        }
+        match binary.operator {
             BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply => true,
             BinaryOperator::Divide | BinaryOperator::Modulo => self == Self::WithQuotients,
             _ => false,
@@ -101,9 +106,7 @@ pub fn exact_value(
         ExpressionNode::Name(path) => name(path)
             .as_ref()
             .map_or(ExactInteger::Undecided, literal_value),
-        ExpressionNode::Binary(binary)
-            if binary.policy == ArithmeticDomain::Exact && operators.fold(binary.operator) =>
-        {
+        ExpressionNode::Binary(binary) if operators.accepts(binary) => {
             let left = exact_value(expressions, binary.left, operators, name);
             let right = exact_value(expressions, binary.right, operators, name);
             match (left, right) {

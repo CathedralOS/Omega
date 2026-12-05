@@ -35,7 +35,7 @@ machine observe() -> bool reaches AddressParts {
 }
 
 machine observe_replacement() -> bool reaches AddressParts {
-    let mutable pair: AddressPair = AddressPair {
+    mutable pair: AddressPair = AddressPair {
         first: AddressParts::make(10, 66051),
         second: AddressParts::make(44048, 513),
     };
@@ -57,6 +57,6 @@ machine run_main(main: @mutable Main) reaches |process_exit|::ProcessExit + Addr
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + AddressParts {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     run_main(@mutable entry_storage);
 }

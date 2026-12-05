@@ -2,8 +2,9 @@
     machine checked(a:u32,b:u32,c:u32)->u8 requires a+b+c < 64 {42}
     machine route(a:u32,b:u32,c:u32)->u8 requires a<=16,b<=16,c<=16 {
         transition a+b+c < 64 {true -> forward(a,b,c), _ -> 7}
-        machine forward(mutable a:u32,b:u32,c:u32)->u8 requires a+b+c < 64 {
-            a=100;checked(a,b,c)
+        machine forward(a:u32,b:u32,c:u32)->u8 requires a+b+c < 64 {
+            mutable updated_a: u32 = a;
+            updated_a=100;checked(updated_a,b,c)
         }
     }
     machine main()->u8 {route(2,3,4)}

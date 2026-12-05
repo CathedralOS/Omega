@@ -11,9 +11,9 @@ requires $counter == 0
 }
 
 machine main() crashes? Trap {
-    let mutable chosen: Slot = Slot::Present { value: [17, 0] };
-    let mutable other: Slot = Slot::Present { value: [0, 0] };
-    let mutable visits: u64 = 0;
+    mutable chosen: Slot = Slot::Present { value: [17, 0] };
+    mutable other: Slot = Slot::Present { value: [0, 0] };
+    mutable visits: u64 = 0;
     let selected: @mutable [i64] = match choose(@mutable visits) {
         true -> @mutable chosen.value[..],
         false -> @mutable other.value[..]

@@ -10,7 +10,7 @@ requires cell.index < 2 {
     machine read(index: u64) -> u8 requires index < 2 { 42 }
 }
 machine main() -> u8 {
-    let mutable cell: Cell;
+    mutable cell: Cell;
     transition cell.index < 2 {
         true -> use_bound(@mutable cell, Action::Read),
         _ -> 7

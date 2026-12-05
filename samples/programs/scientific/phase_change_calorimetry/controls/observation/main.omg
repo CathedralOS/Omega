@@ -2,7 +2,7 @@
 data Application { observations: [f64; 8]; }
 
 machine entry_start() {
-    let mutable application: Application;
+    mutable application: Application;
     store_time(@mutable application, 1.0);
 }
 machine store_time(application: @mutable Application, value: f64) {

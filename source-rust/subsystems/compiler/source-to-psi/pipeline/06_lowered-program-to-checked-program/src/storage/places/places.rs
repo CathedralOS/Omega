@@ -271,6 +271,7 @@ impl Eq for Owner {}
 pub(crate) enum WindowOrigin {
     Mutation,
     RawStorage,
+    DeferredRecast,
     MutableLiteral,
     InitializationOperand(OperationId),
 }

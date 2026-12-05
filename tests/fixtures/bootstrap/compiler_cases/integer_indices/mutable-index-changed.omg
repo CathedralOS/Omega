@@ -1,1 +1,1 @@
-machine main()->u8 {let items:[u8;3]=[1,2,3];let mutable i:u32=1;i=3;items[i]}
+machine main()->u8 {let items:[u8;3]=[1,2,3];mutable i:u32=1;i=3;items[i]}

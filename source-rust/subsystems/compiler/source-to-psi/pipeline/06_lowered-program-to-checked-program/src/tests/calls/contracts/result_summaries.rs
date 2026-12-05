@@ -358,18 +358,87 @@ fn a_normal_return_preserves_the_condition_checked_by_a_private_helper() {
 }
 
 #[test]
+fn a_saved_write_only_result_summary_describes_only_the_stored_field_at_return() {
+    let source = r#"
+data Counter { value: u32; neighbor: u32; }
+data Storage { counter: Counter; }
+machine assign(counter: @write Counter, value: u32) { counter.value = value; }
+machine entry(storage: @mutable Storage, value: u32) -> u32 {
+    assign(@write storage.counter, value);
+    storage.counter.value
+}
+"#;
+    let prepared = crate::tests::calling_policies::prepared(
+        crate::tests::boundary_calls::typed(source),
+        &["entry"],
+        terminal_codec::TerminalPublication::Portable,
+    );
+    let routes = crate::judge_compilation(prepared);
+    let [Ok(RouteVerdict::Accepted(checked))] = routes.as_slice() else {
+        panic!("{routes:?}");
+    };
+    let bytes = terminal_codec::encode_module(&checked.elaboration.module).unwrap();
+    let mut module = terminal_codec::decode_module(&bytes).unwrap();
+    let helper = module
+        .machines
+        .iter()
+        .position(|machine| {
+            machine
+                .contract
+                .structural_parameters
+                .iter()
+                .any(|p| p.access == terminal_psi::StructuralAccess::WriteOnlyBorrow)
+        })
+        .unwrap();
+    let summary = module.machines[helper].contract.ensures[0]
+        .proposition
+        .clone();
+    let refuses_read = |module: &terminal_psi::TerminalModule| {
+        let bytes = terminal_codec::encode_module(module).unwrap();
+        assert!(matches!(
+            terminal_codec::decode_module(&bytes),
+            Err(terminal_codec::CodecError::MalformedStructuralFoundation(
+                "scalar field predicate has no readable declared root"
+            ))
+        ));
+    };
+
+    // Moving the same equality to invocation entry would read the old value.
+    module.machines[helper].contract.requires = vec![summary];
+    refuses_read(&module);
+
+    let mut module = terminal_codec::decode_module(&bytes).unwrap();
+    let contract = &mut module.machines[helper].contract;
+    let Proposition::Equal(left, right) = &mut contract.ensures[0].proposition else {
+        panic!("expected the stored field to equal the scalar argument");
+    };
+    let Some(ScalarTerm::IntegerField { version, .. }) = [left, right]
+        .into_iter()
+        .find(|term| matches!(term, ScalarTerm::IntegerField { .. }))
+    else {
+        panic!("expected a scalar field guarantee");
+    };
+    *version = semantic_vocabulary::ContentPlaceVersion::Entry;
+    refuses_read(&module);
+
+    let mut module = terminal_codec::decode_module(&bytes).unwrap();
+    module.machines[helper].contract.published_writes = Some(Vec::new());
+    refuses_read(&module);
+}
+
+#[test]
 fn private_helper_writes_through_mutable_record_formal_reach_same_unit_callers() {
     let positive = r#"
 data Counter { value: u32; }
 data Wrapper { inner: Counter; }
 
 machine entry(next: u32) -> u32 {
-    let mutable counter: Counter = Counter { value: 9 };
+    mutable counter: Counter = Counter { value: 9 };
     clear(@mutable counter);
     let a: u32 = require_zero(counter.value);
     assign(@mutable counter, next);
     let _b: u32 = require_equal(counter.value, next);
-    let mutable wrapped: Wrapper = Wrapper { inner: Counter { value: 5 } };
+    mutable wrapped: Wrapper = Wrapper { inner: Counter { value: 5 } };
     clear_nested(@mutable wrapped);
     let _c: u32 = require_zero(wrapped.inner.value);
     a
@@ -408,7 +477,7 @@ machine entry(next: u32) -> u32 {
 data Counter { value: u32; }
 
 machine entry(flag: bool) -> u32 {
-    let mutable counter: Counter = Counter { value: 9 };
+    mutable counter: Counter = Counter { value: 9 };
     maybe_clear(@mutable counter, flag);
     require_zero(counter.value)
 
@@ -432,7 +501,7 @@ public machine clear(target: @mutable Counter) {
 machine require_zero(v: u32) -> u32 requires v == 0 { v }
 
 machine entry() -> u32 {
-    let mutable counter: Counter = Counter { value: 9 };
+    mutable counter: Counter = Counter { value: 9 };
     clear(@mutable counter);
     require_zero(counter.value)
 }
@@ -456,7 +525,7 @@ machine entry() -> u32 {
 fn private_helper_summarizes_mutable_scalar_write_alongside_scalar_return() {
     let positive = r#"
 machine entry() -> u32 {
-    let mutable value: u32 = 9;
+    mutable value: u32 = 9;
     let ok: bool = reset_and_ok(@mutable value);
     require_both(ok, value)
 
@@ -544,7 +613,7 @@ requires all_pair(items)
 {}
 
 machine entry() {
-    let mutable data: [u32; 2] = [1u32, 2u32];
+    mutable data: [u32; 2] = [1u32, 2u32];
     for_each_pair::<clear_slot>(@mutable data);
     require_all_zero(@data);
 }

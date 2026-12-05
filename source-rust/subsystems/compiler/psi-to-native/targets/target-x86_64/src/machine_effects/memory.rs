@@ -65,6 +65,11 @@ macro_rules! declared_semantics {
             | Semantic::PackedDeinterleave4U8x16
             | Semantic::PackedInterleave4U8x16
             | Semantic::PackedInterleave4U8x8
+            | Semantic::PackedDeinterleave3U8x16MemToRegs
+            | Semantic::PackedInterleave3U8x16RegsToMem
+            | Semantic::PackedDeinterleave4U8x16MemToRegs
+            | Semantic::PackedInterleave4U8x16RegsToMem
+            | Semantic::PackedInterleave4U8x8RegsToMem
             | Semantic::PackedConcatU8x8
             | Semantic::PackedNarrowPairI16x8ToU8x16Saturating
             | Semantic::PackedWidenDupU8x4ToI16x8
@@ -196,6 +201,7 @@ pub(super) fn declaration(
                 semantic,
                 Semantic::PackedPackI32x4PairToI16x8Saturating
                     | Semantic::PackedNarrowPairI16x8ToU8x16Saturating
+                    | Semantic::PackedConcatU8x8
             ) {
                 crate::encoder_resolved(16, Some(22))
             } else {
@@ -328,6 +334,11 @@ pub(super) fn declaration(
                 Semantic::PackedRoundingShiftRightArithmeticI32x4 => {
                     crate::encoder_resolved(12, Some(31))
                 }
+                Semantic::PackedDeinterleave3U8x16 => crate::encoder_resolved(175, Some(205)),
+                Semantic::PackedInterleave3U8x16 => crate::encoder_resolved(175, Some(215)),
+                Semantic::PackedDeinterleave4U8x16 => crate::encoder_resolved(102, Some(128)),
+                Semantic::PackedInterleave4U8x16 => crate::encoder_resolved(70, Some(86)),
+                Semantic::PackedInterleave4U8x8 => crate::encoder_resolved(44, Some(56)),
                 _ => crate::encoder_resolved(13, Some(17)),
             },
         ),
@@ -493,6 +504,61 @@ pub(super) fn declaration(
                 byte_count: 4,
             },
             crate::encoder_resolved(4, Some(10)),
+        ),
+        Semantic::PackedDeinterleave3U8x16MemToRegs => (
+            MachineMemoryEffect::PackedVectorLoadBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![1, 2, 3],
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 48,
+            },
+            crate::encoder_resolved(160, Some(200)),
+        ),
+        Semantic::PackedDeinterleave4U8x16MemToRegs => (
+            MachineMemoryEffect::PackedVectorLoadBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![1, 2, 3, 4],
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 64,
+            },
+            crate::encoder_resolved(91, Some(117)),
+        ),
+        Semantic::PackedInterleave3U8x16RegsToMem => (
+            MachineMemoryEffect::PackedVectorStoreBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2, 3],
+            vec![],
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 48,
+            },
+            crate::encoder_resolved(160, Some(200)),
+        ),
+        Semantic::PackedInterleave4U8x16RegsToMem => (
+            MachineMemoryEffect::PackedVectorStoreBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2, 3, 4],
+            vec![],
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 64,
+            },
+            crate::encoder_resolved(51, Some(67)),
+        ),
+        Semantic::PackedInterleave4U8x8RegsToMem => (
+            MachineMemoryEffect::PackedVectorStoreBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2, 3, 4],
+            vec![],
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 32,
+            },
+            crate::encoder_resolved(25, Some(33)),
         ),
         Semantic::CopyBytes => (
             MachineMemoryEffect::CopyBytesV1,

@@ -2,4 +2,4 @@ data Cell{value:u8;}
         machine set(cell:@mutable Cell, value:u8) {
             match cell.value == 0 {true->{ cell.value = value; }, _->{}};
         }
-        machine main()->u8 {let mutable cell:Cell;set(@mutable cell,42);set(@mutable cell,1);cell.value}
+        machine main()->u8 {mutable cell:Cell;set(@mutable cell,42);set(@mutable cell,1);cell.value}

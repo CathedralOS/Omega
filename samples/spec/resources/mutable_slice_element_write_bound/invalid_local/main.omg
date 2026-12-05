@@ -21,7 +21,7 @@ machine mutate_local(view: @mutable [u64]) -> u64
 }
 
 machine main() crashes? Trap {
-    let mutable backing: Backing = Backing { guard: 18446744073709551615, items: [0, 0, 0] };
+    mutable backing: Backing = Backing { guard: 18446744073709551615, items: [0, 0, 0] };
     backing.items[0] = 10u64;
     backing.items[1] = 20u64;
     backing.items[2] = 30u64;

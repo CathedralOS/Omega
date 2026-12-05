@@ -43,7 +43,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
     }
     machine render(context: @mutable Main, milliseconds: u64) {
         let digits: [u8; 10] = "0123456789";
-        let mutable line: [u8; 27] = "elapsed milliseconds: 00000";
+        mutable line: [u8; 27] = "elapsed milliseconds: 00000";
         let ten_thousands: u64 = (milliseconds / 10000) % 10;
         let thousands: u64 = (milliseconds / 1000) % 10;
         let hundreds: u64 = (milliseconds / 100) % 10;
@@ -68,6 +68,6 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |time_host|::TimeHost blocks? terminates? {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

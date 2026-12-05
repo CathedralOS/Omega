@@ -1,7 +1,7 @@
 use {kernel}/levels.omg;
 
 machine main()->u8 {
-    let mutable arena:|levels|::LevelArena;
+    mutable arena:|levels|::LevelArena;
     let first:u16=|levels|::level_const(@mutable arena,3);
     let second:u16=|levels|::level_param(@mutable arena,3);
     let cached_const:u16=|levels|::level_const(@mutable arena,3);

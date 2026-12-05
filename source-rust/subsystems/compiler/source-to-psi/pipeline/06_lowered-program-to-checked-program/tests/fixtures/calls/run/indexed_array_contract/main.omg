@@ -29,7 +29,7 @@ machine repair(buffer: @mutable PathBuffer) {
 }
 
 machine main() crashes? Trap {
-    let mutable buffer: PathBuffer;
+    mutable buffer: PathBuffer;
     buffer.before = 17;
     buffer.units[0] = 19;
     buffer.units[4094] = 37;

@@ -5,8 +5,8 @@ machine wait(signal: @|signals|::Signal) terminates? {
     machine done() {}
 }
 public machine work(input: u32) reaches |signals|::SignalUpdate requires input != 1 terminates? {
-    let mutable left: |signals|::Signal;
-    let mutable right: |signals|::Signal;
+    mutable left: |signals|::Signal;
+    mutable right: |signals|::Signal;
     left.word.store(1, Publish);
     |signals|::SignalUpdate::apply(@left, @right, 1, input);
     wait(@left);

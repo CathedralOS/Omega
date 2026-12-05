@@ -1,61 +1,8 @@
 # May-write computed receiver
 
-Choosing one of two mutable inputs through a computed receiver and writing through that result preserves the disjoint index-bound fact on the other input.
+A write through a returned mutable view changes the selected cell. A caller can still use the index stored in a disjoint cell. [Invocation contracts](../../../../wiki/spec/language/state_contracts.md)
 
-`choose` returns one of two mutable placed views of a `Cell` (`CellStorage in Cell::Placed`, formed with `access::view_mut`). The call `layout::write` through `selected.held` records that chosen cell. The other cell's `held` field starts at `1` and stays there. Indexing `[4, 7, 8, 9]` with that preserved bound reads `7`. Exit is `0` only when the chosen cell's `held` field is `9` and the index reads `7`. The local and field places read the index before they test the chosen cell, because `&&` evaluates left to right and a twin whose first test is provably false would never run the index read. Each reject twin changes only `pick_chosen` from `true` to `false`, so the write overlaps the index bound.
+- In the [local program](local/main.omg), `choose` returns a view of `chosen`. The accessor writes 9 to `chosen.held`. The program reads `items[other.held]` with `other.held` still 1 and checks that it gets 7.
+- The [invalid twin](invalid_local/main.omg) changes the selection to `other`. The same write makes `other.held` equal to 9. Reading the four-element array must fail its index bound.
 
-The programs do not depend on `source/library/system`.
-
-This witnesses the computed-receiver row of **R5** in `TASKS.md`: caller-visible may-write summaries under [invocation contracts](../../../../../wiki/spec/language/state_contracts.md). It does not close finite write cycles or parameter-permutation write sets.
-
-| Place | Positive | Reject twin | Transport |
-| --- | --- | --- | --- |
-| local | [`local/main.omg`](local/main.omg) | [`invalid_local/main.omg`](invalid_local/main.omg) | the other input is a local |
-| field | [`field/main.omg`](field/main.omg) | [`invalid_field/main.omg`](invalid_field/main.omg) | the other input is a record field |
-| parameter | [`parameter/main.omg`](parameter/main.omg) | [`invalid_parameter/main.omg`](invalid_parameter/main.omg) | the other input arrives as a mutable parameter |
-| call result | [`call_result/main.omg`](call_result/main.omg) | [`invalid_call_result/main.omg`](invalid_call_result/main.omg) | a call returns the preserved index bound |
-| match join | [`match_join/main.omg`](match_join/main.omg) | [`invalid_match_join/main.omg`](invalid_match_join/main.omg) | both match arms yield the preserved index |
-| const name | [`const_name/main.omg`](const_name/main.omg) | [`invalid_const_name/main.omg`](invalid_const_name/main.omg) | `LIMIT` names the index bound |
-| a nested machine | [`other_state/main.omg`](other_state/main.omg) | [`invalid_other_state/main.omg`](invalid_other_state/main.omg) | a successor machine receives the index |
-| another machine | [`other_machine/main.omg`](other_machine/main.omg) | [`invalid_other_machine/main.omg`](invalid_other_machine/main.omg) | another machine receives the index |
-| another target body | [`target_body/main.omg`](target_body/main.omg) | [`invalid_target_body/main.omg`](invalid_target_body/main.omg) | each hosted target body reloads the index |
-
-## Execution
-
-Every positive place binds `ProgramEntry` for `windows_x86_64`, `linux_x86_64`, `macos_arm64`, and `linux_arm64`, and declares `Expected exit: 0`.
-
-## Reject twins
-
-Each `invalid/` project is `intended-invalid`. The source differs only by passing `false` to `choose`. The overlapping index bound is then stale.
-
-## Pinned fixtures
-
-The first native recording of the target-body place exposed a validation gap
-(production recorded the selected formation calls; artifact validation built its
-geometry from the portable catalog alone); that was repaired in `backend` commit
-`8128744a9d77` before these rows were recorded.
-
-## Requirements and evidence
-
-Parent outcome: **R5** (`TASKS.md`), the computed-receiver row.
-
-1. **Establishment.** `held` is initialized to `1`, or a parameter requires `held < 4`, before the write. The index uses that bound. No later equality guard re-establishes it.
-2. **Identity and lifetime.** The bound names the other mutable input. The placed write stores through the receiver's chosen cell. The reject twin writes the other input and retires the bound.
-3. **Composition.** `choose` returns one input, and that result is the receiver of `held.write`. The preserved bound is then used by a local, field, parameter, call result, match join, const bound, state arrival, forwarding machine, or target body.
-4. **Soundness boundaries.** The summary is a may-write footprint. It does not grant a loan, a move, or a linear claim. The overlapping candidate cannot keep the stale index bound.
-5. **Checked-to-Terminal Psi lowering (`Psi 06–08`).** The choice, the placed write, and the proved index lower into Terminal Psi and execute with the interpreter on the native/Psi comparison.
-6. **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`).** Each positive binds `ProgramEntry` on all four hosted targets. The selected view callee records the actual cell argument.
-7. **Instruction selection, register homes, and activation frame realization (`Omega 03–06`).** Native execution stores `9` through the chosen cell and reloads the other cell as the index.
-8. **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission).** the native/Psi comparison agrees on exit `0` for every positive place.
-
-## Build-owned target-body migration
-
-The `target_body` place and its twin carry no source target prefix.
-Build-owned target selection replaces the prefixed family with ordinary named
-implementations (`X86...` and `Arm...`) of a boundary-trait requirement, selected
-by explicit target-keyed Build rows. The operation, inputs, contracts and exit
-oracle are unchanged. The entry wrapper and each implementation check a tag
-(17 for x86-64, 29 for AArch64), so a wrong Build row traps. Observed evidence is
-Linux x86-64 native and Terminal Psi agreement for the positive and source
-rejection for the twin; the other hosted targets keep their authored rows,
-unexecuted here.
+Run both with `mbx xtask sample-gate --filter may_write_computed_receiver`.

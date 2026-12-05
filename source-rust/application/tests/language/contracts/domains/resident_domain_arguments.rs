@@ -546,7 +546,7 @@ fn an_unqualified_placement_is_invalid_even_when_the_element_is_still_open() {
 fn a_count_write_cannot_populate_an_empty_live_run() {
     let source = EMPTY_RUN.replace(
         "|run|::empty::<WordPlacement, Word>(storage)\n}",
-        "let mutable r: |run|::Run<WordPlacement,Word> in |run|::Run::Live<WordPlacement,Word> = |run|::empty::<WordPlacement,Word>(storage);\n    r.count = 1;\n    r\n}",
+        "mutable r: |run|::Run<WordPlacement,Word> in |run|::Run::Live<WordPlacement,Word> = |run|::empty::<WordPlacement,Word>(storage);\n    r.count = 1;\n    r\n}",
     );
     let (output, report) = inspect(&source);
     assert!(!output.status.success(), "{report}");
@@ -686,7 +686,7 @@ public data WordPlacement = Word in Word::Placed;
 public WordLayout satisfies |layout|::FixedLayout<Word> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
         entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 16 } };
@@ -697,7 +697,7 @@ public WordLayout satisfies |layout|::FixedLayout<Word> {
 public WordAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Word::prefix),
             |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
         |access|::observe(@mutable plan, |reflect|::field(Word::value),
@@ -711,7 +711,7 @@ public WordAccess satisfies |layout|::AccessPolicy {
 MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
     machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile {
         let services: [u64; 32];
-        let mutable regions: [|layout|::ResourceRegion; 32];
+        mutable regions: [|layout|::ResourceRegion; 32];
         regions[0] = |layout|::ResourceRegion {
             range: |layout|::RelativeRange { offset: 0, length: storage.length },
             peer: |layout|::PeerWritability::Exclusive,
@@ -805,7 +805,7 @@ machine main() crashes? Trap crashes? Abort {
         }
     }
     machine mutate_and_extract(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>) crashes? Trap {
-        let mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;
+        mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;
         let view: @mutable WordStorage in Word::Placed =
             |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
         let before: u64 = view.value;
@@ -855,8 +855,8 @@ machine main() crashes? Trap crashes? Abort {
         "move_out_owned::<Word in Word::Other, Word>(retained)",
     );
     let missing_resident_custody = source.replace(
-        "let mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;\n        let view: @mutable WordStorage in Word::Placed =\n            |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);",
-        "let mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;\n        let mutable bare_grant: |extent|::Extent in |extent|::Extent::Granted = retained as = |extent|::Extent::Granted - |extent|::Extent::Resident<WordPlacement, Word>;\n        let view: @mutable WordStorage in Word::Placed =\n            |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable bare_grant);",
+        "mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;\n        let view: @mutable WordStorage in Word::Placed =\n            |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);",
+        "mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;\n        mutable bare_grant: |extent|::Extent in |extent|::Extent::Granted = retained as = |extent|::Extent::Granted - |extent|::Extent::Resident<WordPlacement, Word>;\n        let view: @mutable WordStorage in Word::Placed =\n            |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable bare_grant);",
     );
     let missing_granted_custody = format!(
         "{DOMAINS}\nmachine carry(input: @mutable |extent|::Extent in |extent|::Extent::Resident<WordPlacement, Word>) -> @mutable Word in Word::Placed {{\n    |access|::view_resident_mut::<WordPlacement, Word, Word in Word::Placed>(input)\n}}\nmachine main() {{}}"

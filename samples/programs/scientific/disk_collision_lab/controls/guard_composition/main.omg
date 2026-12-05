@@ -21,7 +21,7 @@ machine main(probe:@mutable Probe) {
 
 // Expected exit: 0
 machine entry_start() crashes? Trap {
-    let mutable entry_storage: Probe;
+    mutable entry_storage: Probe;
     main(@mutable entry_storage);
     transition entry_storage.observed == 1 {
         true -> done(),

@@ -10,7 +10,7 @@ use {{omega}}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: \"deferred\" }};
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-    let mutable lib_request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: \"dep\" }});
+    mutable lib_request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: \"dep\" }});
     |dependency|::with_alias(@mutable lib_request, \"lib\");
     let lib_registered: DependencyRegistration = Build::dependency(builder, lib_request);
 {body}}}
@@ -170,7 +170,7 @@ fn staged_handoff_replaces_retired_build_dependency_and_post_prepare_imports() {
     // to a successor stage whose imports are fixed before entry.
     let preparing_build = r#"use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "../dep" });
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "../dep" });
     |dependency|::with_alias(@mutable request, "helper");
     _ = Build::dependency(builder, request);
     builder.product = BuildProduct::InterpretedBuild { entry: "stage.omg" };
@@ -238,7 +238,7 @@ use {helper}/main.omg as helper;
 use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "post_prepare" };
-    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "../dep" });
+    mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "../dep" });
     |dependency|::with_alias(@mutable request, "helper");
     let registered: DependencyRegistration = Build::dependency(builder, request);
     suspends? Build::prepare_dependency(builder, registered);

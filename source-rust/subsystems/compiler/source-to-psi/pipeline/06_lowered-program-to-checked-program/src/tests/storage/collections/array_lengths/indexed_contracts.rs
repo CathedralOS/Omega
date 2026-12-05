@@ -108,7 +108,7 @@ fn separate_literal_instructions_select_the_same_view_cell() {
              {{ view[i] }}
              machine entry(input: @mutable [{carrier}]) -> {carrier}
              requires 1u64 < input.length {{
-                 let mutable view: @mutable [{carrier}] = @mutable input[0u64..];
+                 mutable view: @mutable [{carrier}] = @mutable input[0u64..];
                  match 1u64 < view.length {{
                      true -> match view[0u64] == 47{carrier} {{
                          true -> {{ take(view, 0u64) }}, false -> 0{carrier},
@@ -276,7 +276,7 @@ fn a_write_through_a_borrowed_window_retires_its_preceding_read() {
                  requires view[i] == 47{carrier}
                  {{ view[i] }}
                  machine entry(left: @mutable [{carrier}], i: u64) -> {carrier} {{
-                     let mutable view: @mutable [{carrier}] = @mutable left[0u64..];
+                     mutable view: @mutable [{carrier}] = @mutable left[0u64..];
                      match i < view.length {{
                          true -> match view[i] == 47{carrier} {{
                              true -> {{ replace({written}, i); take(view, i) }},

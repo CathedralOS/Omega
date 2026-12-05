@@ -61,7 +61,7 @@ crashes? Trap crashes? Abort {
         |core_wait|::WaitOutcome::Woken -> false
     };
 
-    let mutable state: |pool_state|::WorkerPoolState;
+    mutable state: |pool_state|::WorkerPoolState;
     |worker_pool|::initialize(@mutable state);
     let handles: |pool_state|::WorkerPoolHandles = blocks? |worker_pool|::start(@state, 4u64);
     let started: u64 = handles.worker_count;

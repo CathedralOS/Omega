@@ -8,7 +8,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0 (input: 2 0\n).
 data Main { }
 machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable input: [u8; 8];
+    mutable input: [u8; 8];
     let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable input[..]);
     transition result {
         |console|::LineReadResult::LineComplete { count } -> length(main, input, count),
@@ -29,7 +29,7 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
         }
     }
     machine plan(main: @mutable Main, radius: i64 in |numeric_policy|::Wrapping, variant: i32 in |numeric_policy|::Wrapping) terminates? {
-        let mutable scene: |fixtures|::Scene;
+        mutable scene: |fixtures|::Scene;
         |fixtures|::load(@mutable scene, variant);
         |console|::Console::write_line("clearance_route_planner");
         |console|::Console::write("radius="); number(main, radius); |console|::Console::write_line("");
@@ -59,7 +59,7 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
         |process_exit|::ProcessExit::exit_process(2);
     }
     machine search(main: @mutable Main, scene: |fixtures|::Scene, radius: i64 in |numeric_policy|::Wrapping) terminates? {
-        let mutable planner: |graph|::Planner;
+        mutable planner: |graph|::Planner;
         |graph|::build(@mutable planner, @scene, radius);
         let found: bool = |graph|::solve(@mutable planner);
         transition found {
@@ -185,6 +185,6 @@ machine number(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping) te
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

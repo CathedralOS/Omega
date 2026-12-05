@@ -1,1 +1,1 @@
-use {records}/api.omg;machine main()->u8{let mutable p:|api|::Packet;p.length=2;checked(@mutable p,1)}machine checked(p:@mutable |api|::Packet,i:u32)->u8{transition i<p.length{true->|api|::consume(clear(p),p,i),_->7}}machine clear(p:@mutable |api|::Packet)->u8{p.length=0;0}
+use {records}/api.omg;machine main()->u8{mutable p:|api|::Packet;p.length=2;checked(@mutable p,1)}machine checked(p:@mutable |api|::Packet,i:u32)->u8{transition i<p.length{true->|api|::consume(clear(p),p,i),_->7}}machine clear(p:@mutable |api|::Packet)->u8{p.length=0;0}

@@ -109,7 +109,11 @@ pub(crate) fn parse_local_data<'tokens, 'source>(
     } else {
         input
     };
-    let (is_mutable, input) = input.take_binding_mutability()?;
+    let (is_mutable, after_modifier) = input.take_binding_mutability()?;
+    if declared_with_let && is_mutable {
+        return Err(input.error_here("declare a writable local with `mutable name: T`"));
+    }
+    let input = after_modifier;
     if !declared_with_let && !is_mutable {
         return Ok(None);
     }

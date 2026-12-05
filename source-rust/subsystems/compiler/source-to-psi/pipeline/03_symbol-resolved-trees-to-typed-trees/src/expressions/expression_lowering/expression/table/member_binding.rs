@@ -482,7 +482,10 @@ pub(crate) fn declared_type<'program>(
                 // callable's return type, not a captured local. This
                 // also keeps ordinary result fields ahead of builtin
                 // collection measurements in member selection.
-                declared_call_return(program, path.reserved_result_of)
+                declared_call_return(program, path.reserved_result_of).or_else(|| {
+                    refined_member_return(program, path.reserved_result_of)
+                        .map(|(returned, _)| returned)
+                })
             } else {
                 constant_use_type(program, expressions, expression)
                     .or_else(|| inferred_capture_type(program, expressions, path.symbol, depth))
@@ -531,7 +534,14 @@ pub(crate) fn declared_type<'program>(
                 .then(|| program.child_type_reference(element))
         }
         ExpressionNode::Member(member) => {
-            Some(&declared_receiver_field(program, expressions, member, depth + 1)?.type_reference)
+            let field = declared_receiver_field(program, expressions, member, depth + 1)?;
+            Some(applied_field_type(
+                program,
+                expressions,
+                member.receiver,
+                &field.type_reference,
+                depth + 1,
+            ))
         }
         // An arm that binds its whole subject, or decomposes it by
         // position, reads the subject the dispatch saved. A headed
@@ -549,6 +559,116 @@ pub(crate) fn declared_type<'program>(
         }
         _ => None,
     }
+}
+
+/// The return type of a transparent refinement's member, which it
+/// inherits from the requirement it refines (conformances.md, "Transparent
+/// refinements"), and the refining trait. A clause that does not carry the
+/// type has the requirement's, written in the refined trait's parameters.
+fn refined_member_return(
+    program: &resolved::SymbolResolvedTrees,
+    target: SymbolHandle,
+) -> Option<(&TypeReference, &resolved::trait_definition::TraitDefinition)> {
+    let (definition, clause) = program.traits.iter().find_map(|definition| {
+        definition
+            .refinement_clauses
+            .iter()
+            .find(|clause| clause.signature.symbol == target)
+            .map(|clause| (definition, clause))
+    })?;
+    if let Some(returned) = &clause.signature.return_type {
+        return Some((returned, definition));
+    }
+    let refined = program.trait_definition(definition.refines.as_ref()?.symbol)?;
+    let name = clause
+        .requirement
+        .as_ref()
+        .map_or(clause.signature.name.as_str(), |name| name.as_str());
+    let mut requirements = program
+        .trait_machine_signatures(refined.machines)
+        .iter()
+        .filter(|signature| signature.name.as_str() == name);
+    let requirement = requirements.next()?;
+    if requirements.next().is_some() {
+        return None;
+    }
+    Some((requirement.return_type.as_ref()?, definition))
+}
+
+/// A field whose declared type is a parameter of its data has, at a
+/// receiver of an applied type, that application's argument: the field of
+/// `Result<Destination, Error>`'s `Ok` case is a `Destination`. A parameter
+/// of the trait a refinement refines, reached from that refinement's
+/// result, is the refinement's argument for it. Any other type is kept.
+fn applied_field_type<'program>(
+    program: &'program resolved::SymbolResolvedTrees,
+    expressions: &resolved::expression::ExpressionTable,
+    receiver: ExpressionHandle,
+    declared: &'program TypeReference,
+    depth: usize,
+) -> &'program TypeReference {
+    let parameter = |reference: &TypeReference| match peel(program, reference) {
+        TypeReference::Named { symbol, .. }
+            if symbol.is_valid()
+                && program.symbols.get(*symbol).kind == SymbolKind::TypeParameter =>
+        {
+            Some(*symbol)
+        }
+        _ => None,
+    };
+    let Some(symbol) = parameter(declared) else {
+        return declared;
+    };
+    let owner = program.symbols.get(symbol).parent;
+    let applied = declared_type(program, expressions, receiver, depth)
+        .and_then(|receiver| match peel(program, receiver) {
+            TypeReference::Generic(generic) if generic.base_symbol == owner => Some(generic),
+            _ => None,
+        })
+        .and_then(|generic| {
+            let definition = program
+                .data_definitions
+                .iter()
+                .find(|definition| definition.symbol == owner)?;
+            let position = program
+                .data_type_parameters(definition.type_parameters)
+                .iter()
+                .position(|parameter| parameter.symbol == symbol)?;
+            program
+                .child_type_references(generic.arguments)
+                .get(position)
+        });
+    let Some(applied) = applied else {
+        return declared;
+    };
+    let Some(symbol) = parameter(applied) else {
+        return applied;
+    };
+    // The refinement whose result the receiver chain starts from.
+    let mut root = receiver;
+    let target = loop {
+        match expressions.expression(root) {
+            ExpressionNode::Member(member) => root = member.receiver,
+            ExpressionNode::Borrow(borrow) => root = borrow.target,
+            ExpressionNode::Name(path) if path.reserved_result_of.is_valid() => {
+                break path.reserved_result_of;
+            }
+            _ => return applied,
+        }
+    };
+    refined_member_return(program, target)
+        .and_then(|(_, definition)| {
+            let refines = definition.refines.as_ref()?;
+            let refined = program.trait_definition(refines.symbol)?;
+            let position = program
+                .data_type_parameters(refined.type_parameters)
+                .iter()
+                .position(|parameter| parameter.symbol == symbol)?;
+            program
+                .child_type_references(refines.arguments)
+                .get(position)
+        })
+        .unwrap_or(applied)
 }
 
 fn declared_field<'program>(
@@ -763,6 +883,29 @@ pub(crate) fn declared_symbol_type(
             .iter()
             .find_map(|(_, parameter)| {
                 (parameter.symbol == symbol).then_some(&parameter.type_reference)
+            })
+            .or_else(|| {
+                program
+                    .tables
+                    .declarations
+                    .mathematical_parameters
+                    .iter()
+                    .find_map(|(_, parameter)| {
+                        if parameter.symbol != symbol {
+                            return None;
+                        }
+                        match program
+                            .tables
+                            .declarations
+                            .mathematical_types
+                            .get(parameter.ty)
+                        {
+                            resolved::mathematical::MathematicalType::Ordinary(reference) => {
+                                Some(reference)
+                            }
+                            _ => None,
+                        }
+                    })
             }),
         SymbolKind::Local => {
             let state = program

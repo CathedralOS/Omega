@@ -25,7 +25,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 crashes? Trap
 blocks? terminates?
 {
-    let mutable application: Application;
+    mutable application: Application;
     let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition input {
         |console|::ByteRead::Byte { value } -> blocks? select(@mutable application, value),
@@ -165,6 +165,6 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
 crashes? Trap
 blocks? terminates?
 {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

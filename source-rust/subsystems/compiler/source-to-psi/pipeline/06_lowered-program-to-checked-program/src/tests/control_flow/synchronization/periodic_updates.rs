@@ -15,7 +15,7 @@ fn program(operation: &str, initial: &str, step: &str, predicate: &str, after: &
         }}
         machine forwarded(counter:@Counter, delta:u32) terminates? {{ await_change(counter,delta); }}
         machine build_entry(input:u32) terminates? {{
-            let mutable counter:Counter; counter.word.store({initial},Publish);
+            mutable counter:Counter; counter.word.store({initial},Publish);
             forwarded(@counter,{step}); {after}
         }}")
 }

@@ -695,6 +695,9 @@ impl<'a> Storage<'a> {
         for mut contents in inventory.unknown_contents {
             let mut path = prefix.path.clone();
             path.append(&mut contents.location.path);
+            if !may_upgrade && self.beneath_shared_reference(root, &path) {
+                continue;
+            }
             contents.location = DescriptorLocation {
                 root: region.root,
                 path,
@@ -714,6 +717,9 @@ impl<'a> Storage<'a> {
         for mut slot in inventory.slots {
             let mut path = prefix.path.clone();
             path.append(&mut slot.path);
+            if !may_upgrade && self.beneath_shared_reference(root, &path) {
+                continue;
+            }
             let path = descriptor_path(self.types, root, &path)
                 .ok_or_else(|| self.foreign(concerns, "payload descriptor lost its typed path"))?;
             let descriptor = self.stored_at(region.root, &path, concerns)?;
@@ -733,5 +739,33 @@ impl<'a> Storage<'a> {
             }
         }
         Ok(found)
+    }
+
+    /// Whether `path` crosses the referent of a shared reference. A shared
+    /// parent admits no mutable or write-only child (loans.md, "Reborrow
+    /// lineage and access"), so without a checked mutability upgrade a callee
+    /// cannot store through anything beneath it, even contents of a type
+    /// parameter. A path whose reference type is not known keeps its write.
+    fn beneath_shared_reference(
+        &self,
+        root: semantic_vocabulary::StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> bool {
+        path.iter().enumerate().any(|(index, segment)| {
+            *segment == DescriptorPathSegment::Referent
+                && self
+                    .type_index
+                    .descriptor_location_type(root, &path[..index])
+                    .and_then(|ty| self.type_index.find(ty))
+                    .is_some_and(|declaration| {
+                        matches!(
+                            declaration.shape,
+                            StructuralTypeShape::Reference {
+                                access: StructuralAccess::SharedBorrow,
+                                ..
+                            }
+                        )
+                    })
+        })
     }
 }

@@ -487,7 +487,18 @@ impl<'program> Program<'program> {
                     .any(|reference| {
                         self.schema_has_rigid_carrier(reference, &scope.source.rigid_parameters)
                     });
+            let has_own_const_parameters = typed
+                .state_signature_type_parameters(signature)
+                .iter()
+                .any(|parameter| {
+                    matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Const { .. }
+                            | crate::source_state::data::TypeParameterKind::Value { .. }
+                    )
+                });
             let template = if self.checked_as_template(signature)
+                || (has_own_const_parameters && has_clauses)
                 || (!declaration.lifetime_parameters.is_empty() && !has_const_parameters)
             {
                 Some(signature.symbol)
@@ -854,7 +865,7 @@ impl<'program> Program<'program> {
                         .all(|parameter| {
                             crate::read::type_parameters::can_check_implementation_parameter(
                                 typed, parameter,
-                            )
+                            ) || record_binder(typed, application.declaration.symbol, parameter)
                         })
             })
         else {
@@ -885,6 +896,8 @@ impl<'program> Program<'program> {
                 crate::source_state::data::TypeParameterKind::Type => {
                     self.template_type(context, declaration.symbol, parameters, *argument, 0)
                 }
+                _ if record_binder(typed, application.declaration.symbol, formal) => self
+                    .generic_record_argument(context, declaration, &application, formal, *argument),
                 kind => self.template_static_argument(
                     context,
                     declaration.symbol,
@@ -937,6 +950,93 @@ impl<'program> Program<'program> {
             if !self.conformance_witnesses.contains(&witness) {
                 self.conformance_witnesses.push(witness);
             }
+        }
+        Ok(())
+    }
+
+    /// A record argument of an implementation family's header, such as
+    /// `StandardWriteFirst<'value>` for `Representation`'s `Encode`, read
+    /// under the family's own lifetimes. Lifetimes are erased regions, so
+    /// one check holds at every application: the argument conforms to its
+    /// binder's bound, or to the base that bound refines, at the bound's
+    /// application, and a closed argument's own conformance is checked.
+    fn generic_record_argument(
+        &mut self,
+        context: MachineId,
+        declaration: &crate::source_state::trait_definition::Conformance,
+        application: &AppliedTraitScope<'_>,
+        formal: &crate::source_state::data::TypeParameter,
+        argument: crate::source_state::types::TypeReferenceHandle,
+    ) -> Checked<()> {
+        let typed = self.typed;
+        let unserved = |what| crate::read::unavailable(context, what);
+        let selected_symbol = match typed.type_reference_table.type_reference(argument) {
+            crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => *symbol,
+            crate::source_state::types::TypeReferenceNode::Generic { base_symbol, .. } => {
+                *base_symbol
+            }
+            _ => {
+                return Err(unserved(
+                    "implementation family argument is not a named record",
+                ));
+            }
+        };
+        let selected = typed
+            .conformance_by_symbol(selected_symbol)
+            .ok_or_else(|| unserved("implementation family argument is not a named record"))?;
+        let mut expected = application
+            .bound_scope(typed, formal.symbol)
+            .ok_or_else(|| unserved("implementation binder has no unique exact bound"))?;
+        let actual =
+            AppliedTraitScope::from_conformance_type_reference(typed, argument, declaration.symbol)
+                .ok_or_else(|| {
+                    unserved("implementation family argument has no complete application")
+                })?;
+        let fits = loop {
+            if let Some(supplied) = actual.declaring_scope(typed, expected.declaration.symbol) {
+                break supplied.same_application(typed, &expected);
+            }
+            let Some(base) = expected
+                .declaration
+                .refines
+                .as_ref()
+                .and_then(|base| expected.refined_base_scope(typed, base))
+            else {
+                break false;
+            };
+            expected = base;
+        };
+        if !fits {
+            return Err(crate::reject(
+                context,
+                crate::SourceOrigin::of(
+                    typed
+                        .symbols
+                        .symbol_provenance_source_span(declaration.symbol)
+                        .unwrap_or_default(),
+                ),
+                format!(
+                    "`{}` does not implement what `{}` requires",
+                    typed.symbols.name(selected.symbol),
+                    typed.symbols.name(formal.symbol),
+                ),
+            ));
+        }
+        // A family argument is itself checked: a closed one here, a
+        // lifetime family as a subject of its own.
+        if selected.lifetime_parameters.is_empty()
+            && selected.trait_lifetime_arguments.is_empty()
+            && typed.conformance_type_parameters(selected).is_empty()
+        {
+            if !self.conformance_declaration(context, selected.symbol)? {
+                return Err(unserved(
+                    "implementation argument lost its implementation declaration",
+                ));
+            }
+        } else if !typed.conformance_type_parameters(selected).is_empty() {
+            return Err(unserved(
+                "generic implementation argument needs closed source preparation",
+            ));
         }
         Ok(())
     }
@@ -1742,6 +1842,22 @@ fn validate_references(
     references.error.map_or(Ok(()), |reason| {
         Err(crate::read::unavailable(context, reason))
     })
+}
+
+/// A trait binder that holds a named record (`const Model:
+/// RepresentationModel<Value, Frame>` or an implementation binder).
+fn record_binder(
+    typed: &crate::source_state::TypedTrees,
+    trait_symbol: SymbolHandle,
+    parameter: &crate::source_state::data::TypeParameter,
+) -> bool {
+    match parameter.kind {
+        crate::source_state::data::TypeParameterKind::Implementation => true,
+        crate::source_state::data::TypeParameterKind::Const { type_reference } => typed
+            .static_record_schema(type_reference, trait_symbol)
+            .is_some(),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

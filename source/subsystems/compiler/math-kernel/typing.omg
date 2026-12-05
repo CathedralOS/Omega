@@ -464,7 +464,7 @@ machine infer_leaf(
     }
     machine chk_lvls(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ts: @TypingScratch, decl: u32, lstart: u32, llen: u32) -> |sub|::TermRes
     requires decl < 64, llen <= 8 terminates? {
-        let mutable buf: [u16; 8];
+        mutable buf: [u16; 8];
         let err: u8 = read_and_check_lvls(la, ta, ts.level_arity, lstart, 0, llen, @mutable buf);
         transition err == |lvl|::ERR_OK {
             true -> inst_decl_ty(la, ta, sa, rs, decl, llen, @buf),

@@ -1,1 +1,1 @@
-data Number{value:u8;} data Alias=Number;machine main()->u8{let mutable x:Alias;x.value=42;x.value}
+data Number{value:u8;} data Alias=Number;machine main()->u8{mutable x:Alias;x.value=42;x.value}

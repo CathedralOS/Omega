@@ -73,7 +73,7 @@ machine main() terminates? blocks? reaches |process_exit|::ProcessExit + |proces
     let result: i32 in |numeric_policy|::Wrapping = parse_decimal(@text);
     |console|::Console::write_line("result: the parsed value of the text 150 (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
-    let mutable pause: [u8; 256];
+    mutable pause: [u8; 256];
     _ = blocks? |console|::Console::read_line(@mutable pause[..]);
     |process_exit|::ProcessExit::exit_process(result as - |numeric_policy|::Wrapping);
 }

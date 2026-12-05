@@ -47,10 +47,10 @@ requires windows.length == 2
 
 machine exercise() crashes? Trap {
     let selected: i32 = first_slot();
-    let mutable original: [Cell; 1] = [Cell { value: 7, tag: 17 }];
-    let mutable neighbor: [Cell; 1] = [Cell { value: 31, tag: 41 }];
-    let mutable replacement: [Cell; 2] = [Cell { value: 42, tag: 7 }, Cell { value: 19, tag: 29 }];
-    let mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
+    mutable original: [Cell; 1] = [Cell { value: 7, tag: 17 }];
+    mutable neighbor: [Cell; 1] = [Cell { value: 31, tag: 41 }];
+    mutable replacement: [Cell; 2] = [Cell { value: 42, tag: 7 }, Cell { value: 19, tag: 29 }];
+    mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
     windows[selected].values = @mutable replacement[..];
     transition check(@mutable windows[..], @mutable original) {
         true -> done(),

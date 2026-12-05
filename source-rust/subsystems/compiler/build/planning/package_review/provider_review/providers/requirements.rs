@@ -180,7 +180,13 @@ impl PolicySource<'_> {
             // method. Each instance is checked above on its own closed types;
             // the method they share is the declared signature in the same
             // applied trait scope, with the method's own parameters left open.
-            let (published, types, result) = if shared_by_instances {
+            let (published, types, result) = if shared_by_instances
+                || self.typed().state_signature_parameters(signature).len()
+                    != self
+                        .typed()
+                        .state_signature_parameters(declared_signature)
+                        .len()
+            {
                 let (types, result, _) = self
                     .typed()
                     .exact_requirement_definition_types(

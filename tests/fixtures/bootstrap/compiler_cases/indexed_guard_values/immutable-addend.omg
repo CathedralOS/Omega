@@ -4,7 +4,7 @@ data Table {items:[u8;3];}
             i<2 && table.items[i+one]==42
         }
         machine main()->u8 {
-            let mutable table:Table;
+            mutable table:Table;
             table.items[2]=42;
             match f(@table,1) {true->42,_->7}
         }

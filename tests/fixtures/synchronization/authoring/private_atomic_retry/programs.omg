@@ -104,7 +104,7 @@ reaches |process|::StandardOutput terminates? {
     };
     let depth: u64 = levels(calls);
     helpers(0, depth, calls, release);
-    write("machine main() terminates? {\n    let mutable flag: Flag;\n");
+    write("machine main() terminates? {\n    mutable flag: Flag;\n");
     match calls {
         Calls::Repeated -> { repeat("    acquire(@flag);\n    flag.held.store(0, Publish);\n", 31); },
         Calls::ManyBorrows -> { repeat("    observe(@flag);\n", 260); },

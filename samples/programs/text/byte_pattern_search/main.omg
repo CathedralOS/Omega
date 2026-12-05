@@ -101,7 +101,7 @@ machine main() terminates? crashes? Trap {
     let empty: |option|::Optional<u64> = find("", "");
     let empty_pattern: |option|::Optional<u64> = find("abc", "");
     let empty_input: |option|::Optional<u64> = find("", "x");
-    let mutable positions: [u64; 4];
+    mutable positions: [u64; 4];
     positions[3] = 99;
     let count: u64 = collect_matches("aaaa", "aa", @mutable positions[..]);
     let all_matches: bool = count == 3 && positions[0] == 0 && positions[1] == 1

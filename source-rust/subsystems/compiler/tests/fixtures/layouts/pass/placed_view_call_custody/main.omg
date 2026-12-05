@@ -18,7 +18,7 @@ public domain Registers::Placed
 
 public RegisterLayout satisfies |layout|::FixedLayout<Registers> {
     public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 4 } };
         |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 8, size_is_dynamic: false, align: 4 }
@@ -27,7 +27,7 @@ public RegisterLayout satisfies |layout|::FixedLayout<Registers> {
 
 public RegisterAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Registers::status),
             |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: false, exposure: |layout|::Exposure::Exported });
         |access|::observe(@mutable plan, |reflect|::field(Registers::transmit),
@@ -99,14 +99,14 @@ machine unit_delegate(view: @mutable RegisterStorage in Registers::Placed) -> u3
 // Initialized ordinary RAM lends its source through the explicit factory.
 // Runtime acceptance is 41 with transmit changed to 9 in the same backing.
 machine ram_borrow() -> u32 {
-    let mutable registers: Registers = Registers { status: 41, transmit: 3 };
+    mutable registers: Registers = Registers { status: 41, transmit: 3 };
     let view: @mutable RegisterStorage in Registers::Placed = |access|::view_mut::<Registers, RegisterStorage in Registers::Placed>(@mutable registers);
     let observed: u32 = mutate(view);
     observed
 }
 
 machine ram_descriptor() -> u32 {
-    let mutable registers: Registers = Registers { status: 41, transmit: 3 };
+    mutable registers: Registers = Registers { status: 41, transmit: 3 };
     let source: @mutable Registers = @mutable registers;
     let view: @mutable RegisterStorage in Registers::Placed = |access|::view_mut::<Registers, RegisterStorage in Registers::Placed>(source);
     mutate(view)
@@ -124,11 +124,11 @@ ensures result == 0
 
 // The selector must execute once; the independent eventual runtime oracle is 4101.
 machine ram_indexed() -> u64 {
-    let mutable registers: [Registers; 2] = [
+    mutable registers: [Registers; 2] = [
         Registers { status: 41, transmit: 3 },
         Registers { status: 73, transmit: 5 }
     ];
-    let mutable counter: SelectionCounter = SelectionCounter { count: 0 };
+    mutable counter: SelectionCounter = SelectionCounter { count: 0 };
     let view: @mutable RegisterStorage in Registers::Placed = |access|::view_mut::<Registers, RegisterStorage in Registers::Placed>(@mutable registers[choose_register(@mutable counter)]);
     let observed: u32 = mutate(view);
     (observed as u64) * 100 + (counter.count as u64)
@@ -137,7 +137,7 @@ machine ram_indexed() -> u64 {
 // Capture and retire initialized RAM without granting a scalar field operation.
 // Frozen interpreter result: 41 from the original storage after retirement.
 machine ram_capture_only() -> u32 {
-    let mutable registers: Registers = Registers { status: 41, transmit: 3 };
+    mutable registers: Registers = Registers { status: 41, transmit: 3 };
     let view: @mutable RegisterStorage in Registers::Placed = |access|::view_mut::<Registers, RegisterStorage in Registers::Placed>(@mutable registers);
     registers.status
 }
@@ -159,16 +159,16 @@ ensures counter.count <= 1
 
 // Frozen results: 4101; the ordinary helper runs once and the RAM loan retires.
 machine ram_capture_helper() -> u64 {
-    let mutable registers: Registers = Registers { status: 41, transmit: 3 };
-    let mutable counter: SelectionCounter = SelectionCounter { count: 0 };
+    mutable registers: Registers = Registers { status: 41, transmit: 3 };
+    mutable counter: SelectionCounter = SelectionCounter { count: 0 };
     let view: @mutable RegisterStorage in Registers::Placed = |access|::view_mut::<Registers, RegisterStorage in Registers::Placed>(@mutable registers);
     retain_ram(view, @mutable counter);
     (registers.status as u64) * 100 + (counter.count as u64)
 }
 
 machine ram_capture_return() -> u64 {
-    let mutable registers: Registers = Registers { status: 41, transmit: 3 };
-    let mutable counter: SelectionCounter = SelectionCounter { count: 0 };
+    mutable registers: Registers = Registers { status: 41, transmit: 3 };
+    mutable counter: SelectionCounter = SelectionCounter { count: 0 };
     let view: @mutable RegisterStorage in Registers::Placed = |access|::view_mut::<Registers, RegisterStorage in Registers::Placed>(@mutable registers);
     let returned: @mutable RegisterStorage in Registers::Placed = return_ram(view, @mutable counter);
     (registers.status as u64) * 100 + (counter.count as u64)
@@ -176,7 +176,7 @@ machine ram_capture_return() -> u64 {
 
 // Frozen result4109 observes the original RAM after the write/read pair.
 machine ram_original_backing() -> u64 {
-    let mutable registers: Registers = Registers { status: 41, transmit: 3 };
+    mutable registers: Registers = Registers { status: 41, transmit: 3 };
     let view: @mutable RegisterStorage in Registers::Placed = |access|::view_mut::<Registers, RegisterStorage in Registers::Placed>(@mutable registers);
     let observed: u32 = mutate(view);
     (observed as u64) * 100 + (registers.transmit as u64)

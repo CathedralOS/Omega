@@ -21,8 +21,8 @@ requires Kind == u64
 }
 
 machine main() crashes? Trap {
-    let mutable outcome: Outcome<u64, |never|::Never> = Outcome::Value { value: 37u64 };
-    let mutable calls: u64 = 0u64;
+    mutable outcome: Outcome<u64, |never|::Never> = Outcome::Value { value: 37u64 };
+    mutable calls: u64 = 0u64;
     |reflect|::visit_active_fields_mut::<Outcome<u64, |never|::Never>, report_case, edit_field>(@mutable outcome, @mutable calls);
     transition outcome {
         Outcome::Value { value } -> verify(value, calls),

@@ -3,9 +3,9 @@ use {kernel}/term.omg;
 use {kernel}/subst.omg;
 
 machine main() -> u8 terminates? {
-    let mutable levels: |levels|::LevelArena;
-    let mutable terms: |term|::TermArena;
-    let mutable scratch: |subst|::RemapScratch;
+    mutable levels: |levels|::LevelArena;
+    mutable terms: |term|::TermArena;
+    mutable scratch: |subst|::RemapScratch;
     |levels|::level_arena_reset(@mutable levels);
     |term|::term_arena_reset(@mutable terms);
     |subst|::remap_scratch_reset(@mutable scratch);

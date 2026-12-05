@@ -195,23 +195,23 @@ fn fresh_subject_patterns_bind_the_value_without_testing_equality() {
 }
 
 #[test]
-fn a_proposition_resolves_each_tuple_patterns_field_against_its_own_record() {
+fn a_mathematical_definition_resolves_each_tuple_patterns_field_against_its_own_record() {
     use crate::source_resolved::expression::{ExpressionNode, MatchPattern};
 
     let program = resolve_result(
         "data Left { value: u8; } data Right { value: u8; }
-         proposition same(left: Left, right: Right) =
+         let same(left: Left, right: Right): bool =
              match (left, right) { (Left { value as a }, Right { value as b }) -> a == b };",
     )
     .expect("proposition with two destructured records");
     let expressions = &program.tables.bodies.expressions;
     let definition = program
         .roots
-        .propositions
+        .mathematical_definitions
         .iter()
         .find(|definition| program.symbols.name(definition.symbol) == "same")
         .unwrap();
-    let crate::source_resolved::proposition::PropositionBody::Transparent { proposition } =
+    let crate::source_resolved::mathematical::MathematicalBody::Definition(proposition) =
         definition.body
     else {
         panic!("expected the authored proposition");

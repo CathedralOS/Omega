@@ -17,7 +17,7 @@ trait Family<Input, Output> {
 }
 First<'counter> satisfies Family<Ticket<'counter>, Delivery<'counter>> {
     machine row<Width: u32>(ticket: Ticket<'counter>) -> Delivery<'counter> requires Width == 16 || Width == 32 {
-        let mutable local: [u64; 1] = [0];
+        mutable local: [u64; 1] = [0];
         transition Width == 16 {
             true -> Delivery::Narrow { ticket: Ticket { token: Token { drops: @mutable local }, marker: Width } },
             false -> Delivery::Wide { ticket: Ticket { token: Token { drops: @mutable local }, marker: Width } }
@@ -26,7 +26,7 @@ First<'counter> satisfies Family<Ticket<'counter>, Delivery<'counter>> {
 }
 Second<'counter> satisfies Family<Ticket<'counter>, Delivery<'counter>> {
     machine row<Width: u32>(ticket: Ticket<'counter>) -> Delivery<'counter> requires Width == 16 || Width == 32 {
-        let mutable local: [u64; 1] = [0];
+        mutable local: [u64; 1] = [0];
         transition Width == 16 {
             true -> Delivery::Narrow { ticket: Ticket { token: Token { drops: @mutable local }, marker: Width } },
             false -> Delivery::Wide { ticket: Ticket { token: Token { drops: @mutable local }, marker: Width } }
@@ -64,6 +64,6 @@ machine check<'counter>(drops: @'counter mutable [u64; 1]) crashes? Trap {
 }
 
 machine main() crashes? Trap {
-    let mutable counter: [u64; 1] = [0];
+    mutable counter: [u64; 1] = [0];
     check(@mutable counter);
 }

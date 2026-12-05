@@ -14,8 +14,8 @@ data Main {}
 
 // The explicit entry context is ordinary ZII-valid data; checked Console calls demand its static provider slot.
 machine main(context:@mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
- let mutable input:|input|::Input;
- let mutable field:|transport|::Field;
+ mutable input:|input|::Input;
+ mutable field:|transport|::Field;
  let parsed:bool=blocks? |input|::parse(@mutable input);
  transition parsed && input.count > 0 { true -> validate(@input,@mutable field), false -> bad_input() }
  machine validate(input:@|input|::Input,field:@mutable |transport|::Field) terminates? {
@@ -57,6 +57,6 @@ machine value(field:@|transport|::Field,index:u32 in |numeric_policy|::Saturatin
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

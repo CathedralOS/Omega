@@ -145,7 +145,7 @@ machine direct(row: @mutable [u8]) requires row.length >= 2 {
     lane[1] = 8u8;
 }
 public machine main() crashes? Trap {
-    let mutable data: [u8; 6] = [1u8, 2u8, 3u8, 40u8, 5u8, 60u8];
+    mutable data: [u8; 6] = [1u8, 2u8, 3u8, 40u8, 5u8, 60u8];
     window(@mutable data[..]);
     direct(@mutable data[..]);
     transition data[0] == 1u8 && data[1] == 8u8 && data[2] == 9u8 && data[3] == 40u8
@@ -184,7 +184,7 @@ fn a_mutable_fixed_array_reference_keeps_its_window_exclusive() {
         let main = format!(
             "machine window(row: @mutable [u8]) requires row.length >= 6 {{ {body} }}
 public machine main() {{
-    let mutable data: [u8; 6] = [1u8, 2u8, 3u8, 40u8, 5u8, 60u8];
+    mutable data: [u8; 6] = [1u8, 2u8, 3u8, 40u8, 5u8, 60u8];
     window(@mutable data[..]);
 }}
 "

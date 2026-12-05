@@ -151,7 +151,7 @@ public machine bi_overflow() -> BigInt terminates? {
 }
 
 public machine bi_from_u64(v: u64) -> BigInt terminates? {
-    let mutable r: BigInt = bi_zero();
+    mutable r: BigInt = bi_zero();
     match v != 0 {
         true -> {
             r.limbs[0] = v;
@@ -177,14 +177,14 @@ public machine bi_from_i64(v: i64) -> BigInt terminates? {
             true -> 9223372036854775808u64,
             _ -> (0 - v) as u64
         };
-        let mutable r: BigInt = bi_from_u64(mag);
+        mutable r: BigInt = bi_from_u64(mag);
         r.neg = 1;
         r
     }
 }
 
 public machine bi_from_u128_parts(lo: u64, hi: u64) -> BigInt terminates? {
-    let mutable r: BigInt = bi_zero();
+    mutable r: BigInt = bi_zero();
     match hi != 0 {
         true -> {
             r.limbs[0] = lo;
@@ -241,7 +241,7 @@ public machine bi_is_neg(a: BigInt) -> bool terminates? {
 }
 
 public machine bi_negate(a: BigInt) -> BigInt terminates? {
-    let mutable r: BigInt = a;
+    mutable r: BigInt = a;
     match r.len > 0 && r.overflow == 0 {
         true -> {
             r.neg = match r.neg != 0 { true -> 0, _ -> 1 };
@@ -252,7 +252,7 @@ public machine bi_negate(a: BigInt) -> BigInt terminates? {
 }
 
 public machine bi_abs(a: BigInt) -> BigInt terminates? {
-    let mutable r: BigInt = a;
+    mutable r: BigInt = a;
     r.neg = 0;
     r
 }
@@ -373,7 +373,7 @@ public machine bi_eq(a: BigInt, b: BigInt) -> bool terminates? {
 // --- BigInt magnitude add/sub ---
 
 machine bi_add_mag(a: BigInt, b: BigInt) -> BigInt terminates? {
-    let mutable r: BigInt = bi_zero();
+    mutable r: BigInt = bi_zero();
     let la: u64 = match (a.len as u64) <= 16 { true -> a.len as u64, _ -> 16 };
     let lb: u64 = match (b.len as u64) <= 16 { true -> b.len as u64, _ -> 16 };
     let max_l: u64 = match la >= lb { true -> la, _ -> lb };
@@ -417,7 +417,7 @@ machine bi_add_mag(a: BigInt, b: BigInt) -> BigInt terminates? {
 
 // Precondition: |a| >= |b|
 machine bi_sub_mag(a: BigInt, b: BigInt) -> BigInt terminates? {
-    let mutable r: BigInt = bi_zero();
+    mutable r: BigInt = bi_zero();
     let la: u64 = match (a.len as u64) <= 16 { true -> a.len as u64, _ -> 16 };
     walk(a, b, @mutable r, 0, la, 0);
     r.len = la as u16;
@@ -454,7 +454,7 @@ public machine bi_add(a: BigInt, b: BigInt) -> BigInt terminates? {
     machine dispatch(a: BigInt, b: BigInt) -> BigInt terminates? {
         transition a.neg == b.neg {
             true -> {
-                let mutable r: BigInt = bi_add_mag(a, b);
+                mutable r: BigInt = bi_add_mag(a, b);
                 match r.len > 0 && r.overflow == 0 {
                     true -> { r.neg = a.neg; },
                     _ -> {}
@@ -469,12 +469,12 @@ public machine bi_add(a: BigInt, b: BigInt) -> BigInt terminates? {
         transition c {
             1 -> bi_zero(),
             2 -> {
-                let mutable r: BigInt = bi_sub_mag(a, b);
+                mutable r: BigInt = bi_sub_mag(a, b);
                 match r.len > 0 { true -> { r.neg = a.neg; }, _ -> {} };
                 r
             },
             _ -> {
-                let mutable r: BigInt = bi_sub_mag(b, a);
+                mutable r: BigInt = bi_sub_mag(b, a);
                 match r.len > 0 { true -> { r.neg = b.neg; }, _ -> {} };
                 r
             }
@@ -498,7 +498,7 @@ public machine bi_mul(a: BigInt, b: BigInt) -> BigInt terminates? {
         }
     }
     machine mul_body(a: BigInt, b: BigInt) -> BigInt terminates? {
-        let mutable r: BigInt = bi_zero();
+        mutable r: BigInt = bi_zero();
         let la: u64 = match (a.len as u64) <= 16 { true -> a.len as u64, _ -> 16 };
         let lb: u64 = match (b.len as u64) <= 16 { true -> b.len as u64, _ -> 16 };
         let ov: bool = outer(a, b, @mutable r, 0, la, lb);
@@ -604,7 +604,7 @@ public machine bi_shl_bits(a: BigInt, bits: u64) -> BigInt terminates? {
     }
     machine do_shl(a: BigInt, bits: u64) -> BigInt
     requires bits <= 1024 terminates? {
-        let mutable r: BigInt = bi_zero();
+        mutable r: BigInt = bi_zero();
         let ws: u64 = bits / 64;
         let bs: u64 = bits % 64;
         let la: u64 = match (a.len as u64) <= 16 { true -> a.len as u64, _ -> 16 };
@@ -681,7 +681,7 @@ public machine bi_shr_bits_mag(a: BigInt, bits: u64) -> BigInt terminates? {
     }
     machine run_shr(a: BigInt, ws: u64, bs: u64, la: u64) -> BigInt
     requires la <= 16, ws < la, bs < 64 terminates? {
-        let mutable r: BigInt = bi_zero();
+        mutable r: BigInt = bi_zero();
         let cnt: u64 = la - ws;
         walk(a, @mutable r, 0, cnt, ws, bs, la);
         r.len = cnt as u16;
@@ -760,8 +760,8 @@ public machine bi_div_rem(a: BigInt, b: BigInt) -> BigDivRem terminates? {
         let abs_a: BigInt = bi_abs(a);
         let abs_b: BigInt = bi_abs(b);
         let bits: u64 = bi_bit_length(abs_a);
-        let mutable q: BigInt = bi_zero();
-        let mutable rem: BigInt = bi_zero();
+        mutable q: BigInt = bi_zero();
+        mutable rem: BigInt = bi_zero();
         match bits >= 1 && bits <= 1024 {
             true -> div_loop(abs_a, abs_b, @mutable q, @mutable rem, bits - 1),
             _ -> {}
@@ -980,7 +980,7 @@ machine rounded_scaled_quotient(num: BigInt, den: BigInt, bin_shift: i64, negati
         _ -> den
     };
     let dr: BigDivRem = bi_div_rem(s_num, s_den);
-    let mutable q: u64 = 0;
+    mutable q: u64 = 0;
     let _ok: bool = bi_to_u64(dr.q, @mutable q);
     let twice_r: BigInt = bi_add(dr.r, dr.r);
     let r_nz: bool = dr.r.len > 0;

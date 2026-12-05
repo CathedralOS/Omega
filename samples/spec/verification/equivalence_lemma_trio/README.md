@@ -5,7 +5,7 @@ Compile-scope probe. No standard-library dependency.
 - case_call_premises: `requires v in T::Case` call premises +
   ensures-position calls discharged on literals, gated symbolic
   subjects, and `requires v == alias` aliases.
-- equivalence_lemma_trio: `proposition equivalent(a,b) = |proof|::Identity(a, b)`
+- equivalence_lemma_trio: `let equivalent(a: Representative, b: Representative): |proof|::Type<0> = |proof|::Identity(a, b)`
   definitional body + refl/sym/trans lemma triple.
 - match_domain_results: every match arm `as`-grants into a bare
   domain; the match types `i64 in Km` and feeds a domain result.

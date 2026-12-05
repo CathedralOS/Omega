@@ -70,7 +70,7 @@ requires window.length >= 2 {
 }
 
 machine exercise_local() crashes? Trap {
-    let mutable samples: [f64; 4] = [9.0, 9.0, 9.0, 9.0];
+    mutable samples: [f64; 4] = [9.0, 9.0, 9.0, 9.0];
     let view: @mutable [f64] = window_local(@mutable samples, 0);
     let leading: Held = hold(view);
     write_pair(leading.values);
@@ -91,7 +91,7 @@ machine exercise_local() crashes? Trap {
 }
 
 machine exercise_field() crashes? Trap {
-    let mutable holder: Holder = Holder { which: 0, samples: [9.0, 9.0, 9.0, 9.0] };
+    mutable holder: Holder = Holder { which: 0, samples: [9.0, 9.0, 9.0, 9.0] };
     let view: @mutable [f64] = window_field(@mutable holder);
     let leading: Held = hold(view);
     write_pair(leading.values);
@@ -112,7 +112,7 @@ machine exercise_field() crashes? Trap {
 }
 
 machine exercise_call() crashes? Trap {
-    let mutable samples: [f64; 4] = [9.0, 9.0, 9.0, 9.0];
+    mutable samples: [f64; 4] = [9.0, 9.0, 9.0, 9.0];
     let view: @mutable [f64] = window_call(@mutable samples, 0);
     let leading: Held = hold(view);
     write_pair(leading.values);
@@ -136,7 +136,7 @@ machine main() crashes? Trap {
     exercise_local();
     exercise_field();
     exercise_call();
-    let mutable trace: [f64; 4] = [9.0, 9.0, 9.0, 9.0];
+    mutable trace: [f64; 4] = [9.0, 9.0, 9.0, 9.0];
     let view: @mutable [f64] = window(@mutable trace, 0);
     let leading: Held = hold(view);
     write_pair(leading.values);

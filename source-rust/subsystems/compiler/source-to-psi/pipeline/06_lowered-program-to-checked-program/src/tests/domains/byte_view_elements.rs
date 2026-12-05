@@ -531,7 +531,7 @@ fn mutable_windows_reborrow_the_same_backing_without_moving_the_parent() {
             requires end > 0 && end <= bytes.length
         { write(@mutable bytes[0..end]); }
         machine build_entry() {
-            let mutable bytes: [u8; 3] = [17, 42, 99];
+            mutable bytes: [u8; 3] = [17, 42, 99];
             window(@mutable bytes[..], 2);
             use_byte(bytes[0]);
         }
@@ -945,7 +945,7 @@ fn fixed_byte_arrays_can_supply_borrowed_view_parameters() {
                 transition bytes.length > 1 {{ true -> bytes[1], false -> 0 }}
             }}
             machine build_entry() {{
-                let mutable bytes: [u8; 3] = [17, 42, 99];
+                mutable bytes: [u8; 3] = [17, 42, 99];
                 use(count({access} bytes[..]), middle({access} bytes[..]));
                 use_byte(bytes[0]);
             }}
@@ -965,7 +965,7 @@ fn an_exclusive_array_view_lends_shared_access_after_its_cohort_ends() {
             machine demand(bytes: @[u8]) requires bytes.length == 3 {{}}
             machine use_byte(byte: u8) {{}}
             machine build_entry() {{
-                let mutable bytes: [u8; 3] = [17, 42, 99];
+                mutable bytes: [u8; 3] = [17, 42, 99];
                 let view: @[u8] = @bytes[..];
                 {uses}
                 use_byte(bytes[0]);
@@ -986,8 +986,8 @@ fn an_exclusive_array_view_lends_shared_access_after_its_cohort_ends() {
             if conflicts.iter().any(|row| row.conflict == crate::LoanConflict::ExclusiveAndShared)),
         "the written exclusive array formation overlaps the live shared view: {rejected:?}"
     );
-    let immutable = source("demand(view); demand(@mutable bytes[..]);")
-        .replace("let mutable bytes", "let bytes");
+    let immutable =
+        source("demand(view); demand(@mutable bytes[..]);").replace("mutable bytes:", "let bytes:");
     assert_eq!(
         verdict(&immutable),
         "expression mutable array view without exclusive backing access while reading the body of \
@@ -997,7 +997,7 @@ fn an_exclusive_array_view_lends_shared_access_after_its_cohort_ends() {
         r#"
         machine demand(bytes: @mutable [u8]) requires bytes.length == 3 {}
         machine build_entry() {
-            let mutable bytes: [u8; 3] = [17, 42, 99];
+            mutable bytes: [u8; 3] = [17, 42, 99];
             demand(@bytes[..]);
         }
     "#,
@@ -1018,7 +1018,7 @@ fn explicit_array_views_keep_exact_length_and_release_the_original_backing() {
             r#"
             machine demand(bytes: {access} [u8]) requires bytes.length == 3 {{}}
             machine build_entry() {{
-                let mutable bytes: [u8; 3] = [17, 42, 99];
+                mutable bytes: [u8; 3] = [17, 42, 99];
                 let view: {access} [u8] = {access} bytes[..];
                 demand(view);
                 use_byte(bytes[0]);
@@ -1084,7 +1084,7 @@ fn an_array_loan_keeps_its_element_type_and_requested_access() {
         verdict(
             r#"machine count(bytes: @mutable @mutable [u8]) -> u64 { bytes.length }
             machine build_entry() {
-                let mutable bytes: [u8; 3] = [17, 42, 99]; use(count(@mutable bytes));
+                mutable bytes: [u8; 3] = [17, 42, 99]; use(count(@mutable bytes));
             }
             machine use(extent: u64) {}"#
         ),
@@ -1095,7 +1095,7 @@ fn an_array_loan_keeps_its_element_type_and_requested_access() {
             r#"
         machine count(bytes: @mutable [u8]) -> u64 { bytes.length }
         machine build_entry() {
-            let mutable bytes: [u8; 0] = [];
+            mutable bytes: [u8; 0] = [];
             use(count(@mutable bytes));
         }
         machine use(extent: u64) {}
@@ -1121,7 +1121,7 @@ fn an_array_loan_keeps_its_element_type_and_requested_access() {
             r#"
         machine count(bytes: @mutable [u8]) -> u64 { bytes.length }
         machine build_entry() {
-            let mutable bytes: [u8; 3] = [17, 42, 99];
+            mutable bytes: [u8; 3] = [17, 42, 99];
             use(count(@bytes));
         }
         machine use(extent: u64) {}
@@ -1134,7 +1134,7 @@ fn an_array_loan_keeps_its_element_type_and_requested_access() {
             r#"
         machine count(bytes: @mutable [u8]) -> u64 { bytes.length }
         machine build_entry() {
-            let mutable words: [u16; 3] = [17, 42, 99];
+            mutable words: [u16; 3] = [17, 42, 99];
             use(count(@mutable words));
         }
         machine use(extent: u64) {}
@@ -1403,7 +1403,7 @@ fn writes_through_array_views_retire_old_backing_facts_not_saved_values() {
             machine demand(value: u8) requires value == 17 {{}}
             machine count(extent: u64) requires extent == 3 {{}}
             machine build_entry() {{
-                let mutable bytes: [u8; 3] = [17, 42, 99];
+                mutable bytes: [u8; 3] = [17, 42, 99];
                 let saved: u8 = bytes[0];
                 {write}
                 demand({observed});
@@ -1435,7 +1435,7 @@ fn a_view_write_keeps_facts_about_sibling_fields() {
         machine before(value: u8) requires value == 17 {}
         machine after(value: u8) requires value == 99 {}
         machine build_entry() {
-            let mutable packet: Packet = Packet { before: 17, bytes: [17, 42, 99], after: 99 };
+            mutable packet: Packet = Packet { before: 17, bytes: [17, 42, 99], after: 99 };
             mutate(@mutable packet.bytes[..]);
             before(packet.before);
             after(packet.after);
@@ -2149,7 +2149,7 @@ machine entry() -> u32 {
     );
     let writing = source
         .replace("cells: @[Cell]", "cells: @mutable [Cell]")
-        .replace("let cells: [Cell; 2]", "let mutable cells: [Cell; 2]")
+        .replace("let cells: [Cell; 2]", "mutable cells: [Cell; 2]")
         .replace("pick(@cells[..]", "pick(@mutable cells[..]")
         .replace("let cell: Cell = cells[index];", "let view: @mutable [Cell] = @mutable cells[..];\n    view[index].value = 9u32;\n    let cell: Cell = view[index];");
     let verdict = check(&writing);
@@ -2171,7 +2171,7 @@ requires index < cells.length && steps > 0u64
     }
 }
 machine entry() -> u32 {
-    let mutable cells: [Cell; 2] = [Cell { before: 11, value: 12, after: 13 }, Cell { before: 21, value: 22, after: 23 }];
+    mutable cells: [Cell; 2] = [Cell { before: 11, value: 12, after: 13 }, Cell { before: 21, value: 22, after: 23 }];
     write(@mutable cells[..], 1u64, 2u64)
 }
 "#;
@@ -2232,10 +2232,10 @@ requires windows.length == 2
     first == 3u32 && second == 2u32 && original[0].value == 9u32
 }
 machine entry() -> bool {
-    let mutable original: [Cell; 1] = [Cell { value: 1u32 }];
-    let mutable neighbor: [Cell; 1] = [Cell { value: 2u32 }];
-    let mutable replacement: [Cell; 1] = [Cell { value: 3u32 }];
-    let mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
+    mutable original: [Cell; 1] = [Cell { value: 1u32 }];
+    mutable neighbor: [Cell; 1] = [Cell { value: 2u32 }];
+    mutable replacement: [Cell; 1] = [Cell { value: 3u32 }];
+    mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
     windows[0].values = @mutable replacement[..];
     check(@mutable windows[..], @mutable original)
 }
@@ -2340,10 +2340,10 @@ requires windows.length == 2
 }
 machine entry() -> bool {
     let selected: i32 = first_slot();
-    let mutable original: [Cell; 1] = [Cell { value: 1u32 }];
-    let mutable neighbor: [Cell; 1] = [Cell { value: 2u32 }];
-    let mutable replacement: [Cell; 1] = [Cell { value: 3u32 }];
-    let mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
+    mutable original: [Cell; 1] = [Cell { value: 1u32 }];
+    mutable neighbor: [Cell; 1] = [Cell { value: 2u32 }];
+    mutable replacement: [Cell; 1] = [Cell { value: 3u32 }];
+    mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
     windows[selected].values = @mutable replacement[..];
     check(@mutable windows[..], @mutable original)
 }
@@ -2470,10 +2470,10 @@ requires windows.length == 2
     first == 3u32 && second == 2u32
 }
 machine entry() -> bool {
-    let mutable original: [Cell; 1] = [Cell { value: 1u32 }];
-    let mutable neighbor: [Cell; 1] = [Cell { value: 2u32 }];
-    let mutable replacement: [Cell; 1] = [Cell { value: 3u32 }];
-    let mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
+    mutable original: [Cell; 1] = [Cell { value: 1u32 }];
+    mutable neighbor: [Cell; 1] = [Cell { value: 2u32 }];
+    mutable replacement: [Cell; 1] = [Cell { value: 3u32 }];
+    mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
     replace(@mutable windows[..], 0, @mutable replacement[..]);
     inspect_windows(@mutable windows[..])
 }
@@ -2508,17 +2508,17 @@ machine entry() -> bool {
     // aliased by direct writes while `windows` still holds it.
     let incoming_alias = base.replace(
         r#"machine entry() -> bool {
-    let mutable original: [Cell; 1] = [Cell { value: 1u32 }];
-    let mutable neighbor: [Cell; 1] = [Cell { value: 2u32 }];
-    let mutable replacement: [Cell; 1] = [Cell { value: 3u32 }];
-    let mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
+    mutable original: [Cell; 1] = [Cell { value: 1u32 }];
+    mutable neighbor: [Cell; 1] = [Cell { value: 2u32 }];
+    mutable replacement: [Cell; 1] = [Cell { value: 3u32 }];
+    mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
     replace(@mutable windows[..], 0, @mutable replacement[..]);
     inspect_windows(@mutable windows[..])
 }"#,
         r#"machine entry<'a>(ext1: @'a mutable [Cell], ext2: @'a mutable [Cell], ext3: @'a mutable [Cell]) -> bool
 requires ext1.length == 1 && ext2.length == 1 && ext3.length == 1
 {
-    let mutable windows: [Window<'a>; 2] = [Window { values: ext1 }, Window { values: ext2 }];
+    mutable windows: [Window<'a>; 2] = [Window { values: ext1 }, Window { values: ext2 }];
     replace(@mutable windows[..], 0, ext3);
     ext3[0].value = 5u32;
     inspect_windows(@mutable windows[..])
@@ -2557,7 +2557,7 @@ machine bad_replace<'carrier, 'input>(
     windows: @'carrier mutable [Window<'input>],
     slot: i32
 ) requires windows.length == 2 && slot == 0 {
-    let mutable local_cells: [Cell; 1] = [Cell { value: 9u32 }];
+    mutable local_cells: [Cell; 1] = [Cell { value: 9u32 }];
     windows[slot].values = @mutable local_cells[..];
 }
 "#;

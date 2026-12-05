@@ -8,7 +8,7 @@ requires index < 3
     cells[index].value
 }
 machine main() crashes? Trap {
-    let mutable cells: [Cell; 2] = [Cell { value: 17 }, Cell { value: 29 }];
+    mutable cells: [Cell; 2] = [Cell { value: 17 }, Cell { value: 29 }];
     let observed: i64 = select(@mutable cells, 1);
     transition observed == 4294967339 && cells[0].value == 17 && cells[1].value == 4294967339 {
         true -> done(),

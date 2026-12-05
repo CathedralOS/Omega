@@ -11,7 +11,7 @@ machine trial(buffer: @mutable [u8], other: @[u8], count: u64) -> u64 {
     prefix.length
 }
 machine main() crashes? Trap {
-    let mutable bytes: [u8; 8];
+    mutable bytes: [u8; 8];
     let other: [u8; 16];
     let first: u64 = trial(@mutable bytes[..], @other[..], 13);
     let second: u64 = trial(@mutable bytes[..], @other[..], 0);

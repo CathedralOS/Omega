@@ -1,4 +1,4 @@
 data Buffer { exact:[u8;16]; saved:u32; mask:[u32;1]; }
-        machine main()->u8 { let mutable buf:Buffer; buf.saved = 99; buf.exact = [0,127,128,129,250,1,0,255,128,16,96,254,0,0,0,128];
+        machine main()->u8 { mutable buf:Buffer; buf.saved = 99; buf.exact = [0,127,128,129,250,1,0,255,128,16,96,254,0,0,0,128];
         asm { vpmovmskb buf.mask, buf.exact }
         match buf.mask[0] == 35228u32 && buf.saved == 99u32 {true -> 42, _ -> 7} }

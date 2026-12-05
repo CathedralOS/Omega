@@ -64,7 +64,7 @@ public data UnwindRes [copy] {
 }
 
 public machine unwind_app(ta: @|tm|::TermArena, root: u32, out_args: @mutable [u32; 32]) -> UnwindRes terminates? {
-    let mutable tmp: [u32; 32];
+    mutable tmp: [u32; 32];
     let r: UnwindRes = collect(ta, root, @mutable tmp, 0);
     rev_copy(@tmp, out_args, 0, r.argc);
     r
@@ -122,7 +122,7 @@ machine match_constructor(
     }
     machine run(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, rec_decl: u32, major_whnf: u32, out_fields: @mutable [u32; 16]) -> MatchCtorRes
     requires rec_decl < 64 terminates? {
-        let mutable args: [u32; 32];
+        mutable args: [u32; 32];
         let uw: UnwindRes = unwind_app(ta, major_whnf, @mutable args);
         let head: u32 = uw.head;
         transition head < |tm|::MAX_TERMS {
@@ -243,7 +243,7 @@ machine reduce_recursor(
         // Apply minor_k to all constructor fields.
         let res0: u32 = |tm|::term_apply_args(ta, rec_args[minor_pos], @ctor_fields[0..(nf as u64)]);
         // Extract rec_levels[0..rec_llen] into local buffer for inductive_levels & target recursor constants.
-        let mutable rlvls: [u16; 8];
+        mutable rlvls: [u16; 8];
         copy_lvls(ta, rec_lstart, rec_llen, @mutable rlvls, 0);
         let ind_larity: u32 = sa.rec_larity[rec_decl] as u32;
         let rf_start: u32 = sa.rule_rf_start[rule_idx] as u32;
@@ -415,7 +415,7 @@ machine reduce_recursor(
         let rec_c: u32 = |tm|::term_const(la, ta, target_rec, @rlvls[0..(rec_llen as u64)]);
         let base_prefix: u32 = |tm|::term_apply_args(ta, rec_c, @rec_args[0..(prefix_len as u64)]);
         // Build subst_args = [params[0..np], ctor_fields[0..j]]
-        let mutable sargs: [u32; 32];
+        mutable sargs: [u32; 32];
         copy_u32(rec_args, @mutable sargs, 0, 0, np);
         copy_u32_16(ctor_fields, @mutable sargs, 0, np, j);
         let slen: u32 = np + j;
@@ -965,7 +965,7 @@ machine whnf_from(
         llen: u32
     ) -> |sub|::TermRes
     requires fbase <= 256, fp >= fbase, fp <= 256, llen <= 8 terminates? {
-        let mutable buf: [u16; 8];
+        mutable buf: [u16; 8];
         cp_lvls(ta, lstart, llen, @mutable buf, 0);
         let ir: |sub|::TermRes = |sub|::instantiate_levels(la, ta, rs, body, @buf[0..(llen as u64)]);
         transition ir.err == |lvl|::ERR_OK {
@@ -1207,7 +1207,7 @@ machine whnf_from(
         major_whnf: u32
     ) -> |sub|::TermRes
     requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, start_f < 256, start_f + needed == fp terminates? {
-        let mutable cfields: [u32; 16];
+        mutable cfields: [u32; 16];
         let mc: MatchCtorRes = match_constructor(ta, sa, decl, major_whnf, @mutable cfields);
         transition mc.matched {
             true -> fire_iota(la, ta, sa, rs, ws, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, start_f, mc.ctor_index, cfields, mc.num_fields),
@@ -1261,7 +1261,7 @@ machine whnf_from(
     ) -> |sub|::TermRes
     requires fbase <= 256, fp >= fbase, fp <= 256, needed > 0, needed <= 32, start_f < 256, start_f + needed == fp terminates? {
         // Collect rec_args: frames[fp - 1] is first arg (param 0), ..., frames[start_f] is major.
-        let mutable rargs: [u32; 32];
+        mutable rargs: [u32; 32];
         collect_rargs(ta, ws, fp, 0, needed, @mutable rargs);
         let red: |sub|::TermRes = reduce_recursor(la, ta, sa, rs, decl, lstart, llen, @rargs, ctor_index, @cfields, nf);
         transition red.err == |lvl|::ERR_OK {

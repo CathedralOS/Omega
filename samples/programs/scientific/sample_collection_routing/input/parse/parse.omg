@@ -4,7 +4,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Eleven ASCII digits: C A B RA RB LA(2) LB(2) H(2).
 // Only complete eleven-digit records are admitted by the entrypoint.
 public machine parse(bytes: @[u8; 12], plan: @mutable |model|::Plan) -> bool terminates? {
-    let mutable digits: [i32 in |numeric_policy|::Saturating; 11];
+    mutable digits: [i32 in |numeric_policy|::Saturating; 11];
     transition { _ -> digit(bytes, plan, @mutable digits, 0) }
     machine digit(bytes: @[u8; 12], plan: @mutable |model|::Plan, digits: @mutable [i32 in |numeric_policy|::Saturating; 11], index: u64) -> bool terminates? {
         transition index < 11 {

@@ -46,7 +46,7 @@ machine settle_second(builder: @mutable BuildPlan, completion: OutputCompletion)
 
 // Copy a short handwritten file verbatim, including its line endings.
 machine copy(source_name: @[u8], destination_name: @[u8]) blocks? crashes? Trap {
-    let mutable buf: [u8; 4096];
+    mutable buf: [u8; 4096];
     let read: |fs|::IoResult = blocks? |fs|::read_all(source_name, @mutable buf[..], 4096u64);
     transition read {
         |fs|::IoResult::Ok { count } -> blocks? write_copy(destination_name, @buf, count),

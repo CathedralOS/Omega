@@ -10,7 +10,7 @@ fn wait(resident: &str, argument: &str) -> String {
         }}
         machine await_change(ignored: u32, flag: @Flag, blocked: u32) terminates? {{ wait(flag, blocked); }}
         machine build_entry(input: u32) terminates? {{
-            let mutable flag: Flag;
+            mutable flag: Flag;
             flag.word.store({resident}, Publish);
             await_change(17, @flag, {argument});
         }}"
@@ -81,7 +81,7 @@ fn swap(resident: &str, occupied: &str, proposal: &str, after: &str) -> String {
             machine done() {{}}
         }}
         machine build_entry(input: u32) terminates? {{
-            let mutable flag: Flag;
+            mutable flag: Flag;
             flag.word.store({resident}, Publish);
             await_change(@flag, {proposal}, {occupied});
             {after}

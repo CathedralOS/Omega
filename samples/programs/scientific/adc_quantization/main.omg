@@ -9,7 +9,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Main { }
 machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
-    let mutable configuration: |settings|::Settings;
+    mutable configuration: |settings|::Settings;
     let accepted: bool = blocks? |settings|::settings(@mutable configuration);
     transition accepted { true -> blocks? header(@configuration), _ -> invalid() }
     machine header(configuration: @|settings|::Settings) terminates? blocks? crashes? Trap {
@@ -24,7 +24,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         transition raw >= -1000 && raw <= 1000 { true -> blocks? convert(configuration, index, raw), _ -> invalid() }
     }
     machine convert(configuration: @|settings|::Settings, index: i64 in |numeric_policy|::Wrapping, raw: i64 in |numeric_policy|::Wrapping) terminates? blocks? crashes? Trap {
-        let mutable result: |adc|::Conversion;
+        mutable result: |adc|::Conversion;
         |adc|::quantize(configuration, raw, @mutable result);
         |output|::integer(raw); |console|::Console::write(",");
         |output|::integer(result.code); |console|::Console::write(",");
@@ -47,6 +47,6 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

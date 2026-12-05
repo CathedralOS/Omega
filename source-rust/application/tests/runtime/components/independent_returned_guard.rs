@@ -79,7 +79,7 @@ fn returned_borrow_keeps_its_input_lifetime_across_atomic_storage() {
 
     let bad = SOURCE.replace(
         "BorrowedCell { cell: cell }",
-        "let mutable local: Cell; BorrowedCell { cell: @local }",
+        "mutable local: Cell; BorrowedCell { cell: @local }",
     );
     let (built, report) = project::check(
         "invocation-local-atomic-storage",
@@ -99,7 +99,7 @@ machine acquire(cell: @|cells|::Cell) terminates? {
     machine done() {}
 }
 machine main() reaches |cells|::Loan terminates? {
-    let mutable first: |cells|::Cell;
+    mutable first: |cells|::Cell;
     let borrowed: |cells|::BorrowedCell = |cells|::Loan::lend(@first);
     acquire(borrowed.cell);
     first.word.store(0, Publish);
@@ -164,7 +164,7 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
     let two_inputs = retake_returned
         .replace(
             "    let borrowed:",
-            "    let mutable sibling: |cells|::Cell;\n    let borrowed:",
+            "    mutable sibling: |cells|::Cell;\n    let borrowed:",
         )
         .replace("lend(@first)", "lend(@first, @sibling)");
     let distinct_fields = choose_input

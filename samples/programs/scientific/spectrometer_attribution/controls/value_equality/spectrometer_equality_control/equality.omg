@@ -42,6 +42,6 @@ blocks?
 terminates?
 crashes? Trap
 {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

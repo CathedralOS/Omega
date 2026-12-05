@@ -171,7 +171,7 @@ fn shared_outer_storage_does_not_freeze_an_exclusive_reference_path() {
         "data Flags { flag: bool; } machine flip(flags: @mutable Flags) -> bool { flags.flag = true; false } machine uncovered(flags: @mutable Flags) { transition { flags.flag == true -> {}, flip(flags) == true -> {}, flags.flag == false -> {} } }",
         "data Flags { flag: bool; } data Outer { inner: @mutable Flags; } machine flip(flags: @Outer) -> bool { flags.inner.flag = true; false } machine uncovered(flags: @Outer) { transition { flags.inner.flag == true -> {}, flip(flags) == true -> {}, flags.inner.flag == false -> {} } }",
         "data Flags { flag: bool; } data Outer { inner: @Flags; } machine replace(flags: @mutable Outer, other: @Flags) -> bool { flags.inner = other; false } machine uncovered(flags: @mutable Outer, other: @Flags) { transition { flags.inner.flag == true -> {}, replace(flags, other) == true -> {}, flags.inner.flag == false -> {} } }",
-        "machine change(index: @mutable u64) -> bool { $index = 1u64; false } machine uncovered(flags: @[bool; 2]) { let mutable index: u64 = 0u64; transition { flags[index] == true -> {}, change(@mutable index) == true -> {}, flags[index] == false -> {} } }",
+        "machine change(index: @mutable u64) -> bool { $index = 1u64; false } machine uncovered(flags: @[bool; 2]) { mutable index: u64 = 0u64; transition { flags[index] == true -> {}, change(@mutable index) == true -> {}, flags[index] == false -> {} } }",
         "data Flags { flag: bool; } data Holder<T> { inner: T; } machine noise() -> bool { false } machine uncovered(flags: @Holder<@mutable Flags>) { transition { flags.inner.flag == true -> {}, noise() == true -> {}, flags.inner.flag == false -> {} } }",
     ] {
         let program = resolve(source);

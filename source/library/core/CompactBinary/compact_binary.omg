@@ -89,7 +89,7 @@ public machine encode<T, const Visit: EncodeVisitor<T>>(
     value: @T, out: @mutable [u8], scratch: @mutable [u8], fields: @mutable [|wire|::EncodedField], remaining_steps: u64
 ) -> |wire|::EncodeResult
 {
-    let mutable context: |wire|::EncodeContext = |wire|::EncodeContext {
+    mutable context: |wire|::EncodeContext = |wire|::EncodeContext {
         storage: scratch, fields: fields, used: 0u64, count: 0u64, valid: true, remaining_steps: remaining_steps
     };
     Visit(value, @mutable context);
@@ -611,7 +611,7 @@ public data ScalarPlanVisitor = machine(context: @mutable |wire|::ScalarPlanCont
 public machine read_record<const Plan: ScalarPlanVisitor>(bytes: @[u8], slots: @mutable [|wire|::ScalarSlot], remaining_steps: u64) -> |wire|::FrameRead
 requires remaining_steps > 0u64
 {
-    let mutable context: |wire|::ScalarPlanContext = |wire|::ScalarPlanContext { slots: slots, count: 0u64, valid: true };
+    mutable context: |wire|::ScalarPlanContext = |wire|::ScalarPlanContext { slots: slots, count: 0u64, valid: true };
     Plan(@mutable context);
     transition context.valid && context.count <= context.slots.length {
         true -> parse(bytes, @mutable context, remaining_steps),
@@ -630,7 +630,7 @@ public data RecordConstructor<'input, T> = machine(bytes: @'input [u8], fields: 
 public machine decode_record<'input, T, const Plan: ScalarPlanVisitor, const Construct: RecordConstructor<'input, T>>(bytes: @'input [u8], slots: @mutable [|wire|::ScalarSlot], next: @mutable u64, remaining_steps: u64) -> |wire|::DecodeResult<T>
 requires remaining_steps > 0u64
 {
-    let mutable context: |wire|::ScalarPlanContext = |wire|::ScalarPlanContext { slots: slots, count: 0u64, valid: true };
+    mutable context: |wire|::ScalarPlanContext = |wire|::ScalarPlanContext { slots: slots, count: 0u64, valid: true };
     Plan(@mutable context);
     transition context.valid && context.count <= context.slots.length {
         true -> parse(bytes, @mutable context, next, remaining_steps),
@@ -844,7 +844,7 @@ machine compact_write_blob(value: @[u8], out: @mutable [u8], cursor: u64, remain
 public data ScalarBoundInspector = machine(bound: @mutable |wire|::ScalarBound);
 public machine scalar_bound<const Inspect: ScalarBoundInspector>() -> |wire|::ScalarBound
 {
-    let mutable bound: |wire|::ScalarBound = |wire|::ScalarBound { bytes: 1u64, valid: true };
+    mutable bound: |wire|::ScalarBound = |wire|::ScalarBound { bytes: 1u64, valid: true };
     Inspect(@mutable bound);
     bound
 }

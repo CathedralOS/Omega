@@ -6,7 +6,7 @@ use {omega}/language/core/layout.omg;
 
 SignedByte satisfies |layout|::FixedLayout<PortableByte> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
-    let mutable entries: [|layout|::FieldEntry; 64];
+    mutable entries: [|layout|::FieldEntry; 64];
     entries[0] = |layout|::FieldEntry {
         key: schema.fields[0].key,
         representation: |layout|::FieldPlan::At { offset: 0 },
@@ -33,6 +33,6 @@ machine main(memory: @mutable Memory) crashes? Trap {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() crashes? Trap {
-    let mutable entry_storage: Memory;
+    mutable entry_storage: Memory;
     main(@mutable entry_storage);
 }

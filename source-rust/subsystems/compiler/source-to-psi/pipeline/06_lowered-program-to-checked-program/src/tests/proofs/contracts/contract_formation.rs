@@ -630,7 +630,7 @@ machine retain(value: @mutable Cell)
 requires value.value >= 1
 ensures old(value.value) - 1 <= 4294967295u32
 { value.value = 0; }
-machine build_entry() { let mutable value: Cell = Cell { value: 7 }; retain(@mutable value); }
+machine build_entry() { mutable value: Cell = Cell { value: 7 }; retain(@mutable value); }
 "#;
     executed_source(SOURCE);
     rejected_source(&SOURCE.replace("old(value.value) - 1", "value.value - 1"));
@@ -735,7 +735,7 @@ requires embed(value.number) + 1 <= 8
 { value as +Limited }
 machine build_entry() crashes? Trap {
     let first: u32 in Small = 3u32 as +Small;
-    let mutable cell: Cell = Cell {
+    mutable cell: Cell = Cell {
         before: 41u32, value: first,
         reading: tag(Reading { number: 3u32 }), after: 73u32
     };

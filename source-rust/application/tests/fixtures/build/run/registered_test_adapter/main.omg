@@ -23,7 +23,7 @@ data RegisterTest = machine(view: @mutable Registers) crashes? Trap;
 machine registers_fixture<const Test: RegisterTest>()
 crashes? Trap
 {
-    let mutable fixture: Registers = Registers { status: 41u32, transmit: 3u8 };
+    mutable fixture: Registers = Registers { status: 41u32, transmit: 3u8 };
     Test(@mutable fixture);
     transition fixture.transmit == 9u8 || fixture.transmit == 10u8 {
         true -> done(),

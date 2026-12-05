@@ -64,6 +64,7 @@ pub(crate) fn with_builder(
     let installations = bound_installations::BoundInstallations::empty(program.psi);
     let mut builder = Builder {
         installations: &installations,
+        publication: None,
         remainder_masks: Vec::new(),
         scaled_loads: false,
         backings: &backings,

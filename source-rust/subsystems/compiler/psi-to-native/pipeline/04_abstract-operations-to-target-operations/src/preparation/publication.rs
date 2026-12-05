@@ -2,15 +2,29 @@
 
 use std::sync::Arc;
 
-use abstract_operations::{AbstractOperation as Operation, AbstractOperationPlan};
+use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet};
+use abstract_operations::{
+    AbstractFunction, AbstractOperation as Operation, AbstractOperationPlan,
+};
+use calling_conventions::terminal_layout::StructuralLayouts;
 use operation_evidence::provenance::PsiProvenance;
+use semantic_vocabulary::{
+    ClosedScalarType, IeeeFloatFormat, IeeeFloatValue, IntegerCarrier, IntegerValue, OperationId,
+    PlaceId, StructuralTypeId, ValueId,
+};
 use target_vocabulary::{NativeByteLiteral, NativeFunctionPublication, NativePublicationFacts};
+use terminal_psi::{
+    ByteSequenceCarrier, StructuralAccess, StructuralTypeShape,
+    TerminalAffineCleanupAction as CleanupAction,
+};
 
 pub fn capture_source_publication(
     plan: &AbstractOperationPlan,
 ) -> Result<NativePublicationFacts, String> {
+    let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
     let mut functions = Vec::with_capacity(plan.functions.len());
     for function in &plan.functions {
+        let constants = scalar_constant_definitions(function);
         let count = function
             .blocks
             .iter()
@@ -54,8 +68,17 @@ pub fn capture_source_publication(
                 byte_literals.push(NativeByteLiteral {
                     operation: *psi_operation,
                     place: place.id,
+                    alignment: 1,
                     bytes: Arc::from(bytes.as_slice()),
                 });
+            } else if let Some(literal) = constant_scalar_array_literal(
+                plan,
+                function,
+                layouts.as_ref(),
+                constants.as_ref(),
+                operation,
+            ) {
+                byte_literals.push(literal);
             }
             if let Operation::CallStructural {
                 psi_operation,
@@ -95,7 +118,9 @@ pub(crate) fn verify_source_publication(
     if plan.functions.len() != facts.functions().len() {
         return Err("publication function roster differs from its source");
     }
+    let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
     for (source, current) in plan.functions.iter().zip(facts.functions()) {
+        let constants = scalar_constant_definitions(source);
         let operations = source.operations().collect::<Vec<_>>();
         if source.machine != current.machine
             || usize::try_from(current.operation_count).ok() != Some(operations.len())
@@ -166,7 +191,24 @@ pub(crate) fn verify_source_publication(
                 let row = current
                     .byte_literal(*psi_operation)
                     .ok_or("publication literal is missing from its source occurrence")?;
-                if row.place != place.id || row.bytes.as_ref() != bytes.as_slice() {
+                if row.place != place.id
+                    || row.alignment != 1
+                    || row.bytes.as_ref() != bytes.as_slice()
+                {
+                    return Err("publication literal differs from its source place or bytes");
+                }
+                expected_literal_count += 1;
+            } else if let Some(expected) = constant_scalar_array_literal(
+                plan,
+                source,
+                layouts.as_ref(),
+                constants.as_ref(),
+                operation,
+            ) {
+                let row = current
+                    .byte_literal(expected.operation)
+                    .ok_or("publication literal is missing from its source occurrence")?;
+                if row != &expected {
                     return Err("publication literal differs from its source place or bytes");
                 }
                 expected_literal_count += 1;
@@ -182,6 +224,650 @@ pub(crate) fn verify_source_publication(
         }
     }
     Ok(())
+}
+
+fn scalar_constant_definitions(
+    function: &AbstractFunction,
+) -> Option<DenseIdMap<ValueId, &Operation>> {
+    let mut definitions = DenseIdMap::new();
+    for operation in function.operations() {
+        let value = match operation {
+            Operation::IntegerConstant {
+                observed: None,
+                result,
+                ..
+            }
+            | Operation::BooleanConstant { result, .. }
+            | Operation::IeeeFloatConstant { result, .. } => *result,
+            _ => continue,
+        };
+        if definitions.insert(value, operation).is_some() {
+            return None;
+        }
+    }
+    Some(definitions)
+}
+
+fn constant_scalar_array_literal(
+    plan: &AbstractOperationPlan,
+    function: &AbstractFunction,
+    layouts: Option<&StructuralLayouts<'_>>,
+    constants: Option<&DenseIdMap<ValueId, &Operation>>,
+    operation: &Operation,
+) -> Option<NativeByteLiteral> {
+    let Operation::EstablishScalarArray {
+        psi_operation,
+        result,
+        elements,
+    } = operation
+    else {
+        return None;
+    };
+    if !result.is_unrestricted_plain() || elements.is_empty() {
+        return None;
+    }
+    let layouts = layouts?;
+    let constants = constants?;
+    let storage = layouts.scalar_array_storage(result.structural_type)?;
+    let shape = storage.shape();
+    if !storage.matches(result.structural_type, shape, elements.len())
+        || shape.byte_size == 0
+        || !shape.alignment.is_power_of_two()
+        || shape.alignment > 16
+    {
+        return None;
+    }
+    let alignment = u8::try_from(shape.alignment).ok()?;
+    let byte_size = usize::try_from(shape.byte_size).ok()?;
+    let mut bytes = vec![0u8; byte_size];
+    for (ordinal, value) in elements.iter().enumerate() {
+        let offset = usize::try_from(storage.element_byte_offset(ordinal)?).ok()?;
+        let (width, encoded) = encode_scalar_constant(constants.get(value)?, storage.element())?;
+        let end = offset.checked_add(width)?;
+        if end > bytes.len() {
+            return None;
+        }
+        bytes[offset..end].copy_from_slice(&encoded[..width]);
+    }
+    if !scalar_array_is_read_only(plan, function, *psi_operation, result.place) {
+        return None;
+    }
+    Some(NativeByteLiteral {
+        operation: *psi_operation,
+        place: result.place,
+        alignment,
+        bytes: Arc::from(bytes),
+    })
+}
+
+fn encode_scalar_constant(
+    operation: &Operation,
+    element: ClosedScalarType,
+) -> Option<(usize, [u8; 16])> {
+    let mut encoded = [0u8; 16];
+    match (operation, element) {
+        (
+            Operation::IntegerConstant {
+                observed: None,
+                scalar_type,
+                value,
+                ..
+            },
+            ClosedScalarType::Integer(int),
+        ) if *scalar_type == element.as_checking() && int.carrier() == IntegerCarrier::Fixed => {
+            let bits = usize::from(int.bits());
+            let width = bits.div_ceil(8);
+            if !(1..=16).contains(&width) || bits != width * 8 {
+                return None;
+            }
+            match *value {
+                IntegerValue::Signed(signed) => {
+                    let fits = if bits == 128 {
+                        true
+                    } else {
+                        let min = -(1i128 << (bits - 1));
+                        let max = (1i128 << (bits - 1)) - 1;
+                        signed >= min && signed <= max
+                    };
+                    if !fits {
+                        return None;
+                    }
+                    encoded = signed.to_le_bytes();
+                }
+                IntegerValue::Unsigned(unsigned) => {
+                    let max = if bits == 128 {
+                        u128::MAX
+                    } else {
+                        (1u128 << bits) - 1
+                    };
+                    if unsigned > max {
+                        return None;
+                    }
+                    encoded = unsigned.to_le_bytes();
+                }
+            }
+            Some((width, encoded))
+        }
+        (Operation::BooleanConstant { value, .. }, ClosedScalarType::Boolean) => {
+            encoded[0] = u8::from(*value);
+            Some((1, encoded))
+        }
+        (
+            Operation::IeeeFloatConstant {
+                value: IeeeFloatValue::Binary32(bits),
+                ..
+            },
+            ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32),
+        ) => {
+            encoded[..4].copy_from_slice(&bits.to_le_bytes());
+            Some((4, encoded))
+        }
+        (
+            Operation::IeeeFloatConstant {
+                value: IeeeFloatValue::Binary64(bits),
+                ..
+            },
+            ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+        ) => {
+            encoded[..8].copy_from_slice(&bits.to_le_bytes());
+            Some((8, encoded))
+        }
+        _ => None,
+    }
+}
+
+fn is_shared_borrow_type(plan: &AbstractOperationPlan, structural_type: StructuralTypeId) -> bool {
+    let Some(declaration) = plan.structural_type(structural_type) else {
+        return false;
+    };
+    matches!(
+        declaration.shape,
+        StructuralTypeShape::Reference {
+            access: StructuralAccess::SharedBorrow,
+            ..
+        } | StructuralTypeShape::ElementView {
+            access: Some(StructuralAccess::SharedBorrow),
+            ..
+        } | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+            access: None | Some(StructuralAccess::SharedBorrow),
+        })
+    )
+}
+
+fn scalar_array_is_read_only(
+    plan: &AbstractOperationPlan,
+    function: &AbstractFunction,
+    owner_operation: OperationId,
+    root_place: PlaceId,
+) -> bool {
+    if function.arrival_parameter(root_place).is_some() {
+        return false;
+    }
+    let mut aliases = DenseIdSet::new();
+    aliases.insert(root_place);
+    loop {
+        let mut changed = false;
+        for operation in function.operations() {
+            let check_shared =
+                |aliases: &DenseIdSet<PlaceId>, arg: &terminal_psi::StructuralArgument| {
+                    !aliases.contains(&arg.place) || arg.access == StructuralAccess::SharedBorrow
+                };
+            let check_cleanup = |aliases: &DenseIdSet<PlaceId>, actions: &[CleanupAction]| {
+                actions.iter().all(|action| match action {
+                    CleanupAction::DiscardRoot(_) | CleanupAction::RetireHome(_) => true,
+                    CleanupAction::DiscardResidual(discard) => !aliases.contains(&discard.place),
+                    CleanupAction::InvokeOwned(cleanup) => {
+                        !aliases.contains(&cleanup.subject.place)
+                    }
+                })
+            };
+            let mut check_binding =
+                |aliases: &mut DenseIdSet<PlaceId>,
+                 binding: &abstract_operations::AbstractStructuralBinding| {
+                    if !aliases.contains(&binding.argument.place) {
+                        return !aliases.contains(&binding.parameter);
+                    }
+                    if binding.argument.access != StructuralAccess::SharedBorrow {
+                        return false;
+                    }
+                    let Some(param) = function.arrival_parameter(binding.parameter) else {
+                        return false;
+                    };
+                    if param.access != StructuralAccess::SharedBorrow
+                        || !is_shared_borrow_type(plan, param.structural_type)
+                    {
+                        return false;
+                    }
+                    changed |= aliases.insert(binding.parameter);
+                    true
+                };
+            match operation {
+                Operation::EstablishScalarArray {
+                    psi_operation,
+                    result,
+                    ..
+                } => {
+                    if *psi_operation != owner_operation && aliases.contains(&result.place) {
+                        return false;
+                    }
+                }
+                Operation::PrimitiveScalarRead { .. }
+                | Operation::StructuralCaseMembership { .. }
+                | Operation::StructuralScalarFieldRead { .. }
+                | Operation::StructuralByteSequenceFieldLength { .. }
+                | Operation::StructuralByteSequenceFieldRead { .. }
+                | Operation::ObserveStorageLocation { .. }
+                | Operation::ReleaseReference { .. }
+                | Operation::EliminateEmpty { .. }
+                | Operation::StructuralCase { .. } => {}
+                Operation::IntegerConstant { observed, .. } => {
+                    if let Some(arg) = observed
+                        && !check_shared(&aliases, arg)
+                    {
+                        return false;
+                    }
+                }
+                Operation::ByteSequenceRead { source, .. }
+                | Operation::ByteSequenceLength { source, .. }
+                | Operation::ElementViewRead { source, .. }
+                | Operation::ElementViewLength { source, .. }
+                | Operation::PackedIntegerUnary { source, .. }
+                | Operation::PackedFloatUnary { source, .. } => {
+                    if !check_shared(&aliases, source) {
+                        return false;
+                    }
+                }
+                Operation::ByteSequencePredicate { operand, .. } => {
+                    if !check_shared(&aliases, operand.argument()) {
+                        return false;
+                    }
+                }
+                Operation::ByteSequenceEqual { left, right, .. } => {
+                    if !check_shared(&aliases, left.argument())
+                        || !check_shared(&aliases, right.argument())
+                    {
+                        return false;
+                    }
+                }
+                Operation::PackedIntegerBinary { left, right, .. }
+                | Operation::PackedFloatBinary { left, right, .. } => {
+                    if !check_shared(&aliases, left) || !check_shared(&aliases, right) {
+                        return false;
+                    }
+                }
+                Operation::PackedFloatTernary { a, b, c, .. } => {
+                    if !check_shared(&aliases, a)
+                        || !check_shared(&aliases, b)
+                        || !check_shared(&aliases, c)
+                    {
+                        return false;
+                    }
+                }
+                Operation::EstablishReference { result, source, .. }
+                | Operation::ByteSequenceSubslice { result, source, .. }
+                | Operation::ElementViewSubslice { result, source, .. }
+                | Operation::ElementViewFixedArray { result, source, .. } => {
+                    if aliases.contains(&source.place) {
+                        if source.access != StructuralAccess::SharedBorrow
+                            || !is_shared_borrow_type(plan, result.structural_type)
+                        {
+                            return false;
+                        }
+                        changed |= aliases.insert(result.place);
+                    } else if aliases.contains(&result.place) {
+                        return false;
+                    }
+                }
+                Operation::EstablishElementView {
+                    result,
+                    destination,
+                    source,
+                    ..
+                } => {
+                    if aliases.contains(destination) {
+                        return false;
+                    }
+                    if aliases.contains(&source.place) {
+                        if source.access != StructuralAccess::SharedBorrow
+                            || !is_shared_borrow_type(plan, result.structural_type)
+                        {
+                            return false;
+                        }
+                        changed |= aliases.insert(result.place);
+                    } else if aliases.contains(&result.place) {
+                        return false;
+                    }
+                }
+                Operation::StructuralLeafCopy { result, .. } => {
+                    if aliases.contains(&result.place) {
+                        return false;
+                    }
+                }
+                Operation::CallStructural {
+                    structural_arguments,
+                    result,
+                    ..
+                } => {
+                    if !structural_arguments
+                        .iter()
+                        .all(|arg| check_shared(&aliases, arg))
+                    {
+                        return false;
+                    }
+                    if let abstract_operations::AbstractStructuralCallResult::Structural {
+                        result,
+                        ..
+                    } = result
+                        && aliases.contains(&result.place)
+                    {
+                        return false;
+                    }
+                }
+                Operation::BoundaryCall {
+                    structural_arguments,
+                    result,
+                    ..
+                } => {
+                    if !structural_arguments
+                        .iter()
+                        .all(|arg| check_shared(&aliases, arg))
+                    {
+                        return false;
+                    }
+                    if let abstract_operations::AbstractBoundaryResult::Structural(result) = result
+                        && aliases.contains(&result.place)
+                    {
+                        return false;
+                    }
+                }
+                Operation::InvokeNoNormal {
+                    structural_arguments,
+                    ..
+                }
+                | Operation::ExternalCompletion {
+                    structural_arguments,
+                    ..
+                } => {
+                    if !structural_arguments
+                        .iter()
+                        .all(|arg| check_shared(&aliases, arg))
+                    {
+                        return false;
+                    }
+                }
+                Operation::Jump {
+                    structural_bindings,
+                    cleanup_actions,
+                    ..
+                } => {
+                    if !check_cleanup(&aliases, cleanup_actions) {
+                        return false;
+                    }
+                    for binding in structural_bindings {
+                        if !check_binding(&mut aliases, binding) {
+                            return false;
+                        }
+                    }
+                }
+                Operation::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    for successor in [when_true, when_false] {
+                        if !check_cleanup(&aliases, &successor.cleanup_actions) {
+                            return false;
+                        }
+                        for binding in &successor.structural_bindings {
+                            if !check_binding(&mut aliases, binding) {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                Operation::Return {
+                    cleanup_actions, ..
+                }
+                | Operation::ReturnUnit {
+                    cleanup_actions, ..
+                } => {
+                    if !check_cleanup(&aliases, cleanup_actions) {
+                        return false;
+                    }
+                }
+                Operation::ReturnStructural {
+                    source,
+                    trivial_affine_locals,
+                    cleanup_actions,
+                    ..
+                } => {
+                    if aliases.contains(source)
+                        || trivial_affine_locals
+                            .iter()
+                            .any(|(_, place, _)| aliases.contains(&place.id))
+                        || !check_cleanup(&aliases, cleanup_actions)
+                    {
+                        return false;
+                    }
+                }
+                Operation::EstablishActivationClaim { result, .. }
+                | Operation::EstablishNativeCodeLayout { result, .. }
+                | Operation::EstablishPrimitiveLocal { result, .. }
+                | Operation::EstablishZeroedStructural { result, .. }
+                | Operation::EstablishStructuralLocal { result, .. } => {
+                    if aliases.contains(&result.place) {
+                        return false;
+                    }
+                }
+                Operation::EstablishStructuralArray {
+                    result, elements, ..
+                } => {
+                    if aliases.contains(&result.place)
+                        || elements.iter().any(|arg| aliases.contains(&arg.place))
+                    {
+                        return false;
+                    }
+                }
+                Operation::EstablishByteSequenceConcatenation {
+                    result,
+                    left,
+                    right,
+                    ..
+                } => {
+                    if aliases.contains(&result.place)
+                        || aliases.contains(&left.source())
+                        || aliases.contains(&right.source())
+                    {
+                        return false;
+                    }
+                }
+                Operation::EstablishByteSequenceLiteral { place, .. }
+                | Operation::EstablishTrivialAffineLocal { place, .. } => {
+                    if aliases.contains(&place.id) {
+                        return false;
+                    }
+                }
+                Operation::EstablishRecord { result, fields, .. }
+                | Operation::EstablishCase { result, fields, .. } => {
+                    if aliases.contains(&result.place)
+                        || fields.iter().any(|field| match &field.value {
+                            terminal_psi::RecordFieldValue::Structural(arg) => {
+                                aliases.contains(&arg.place)
+                            }
+                            terminal_psi::RecordFieldValue::Uninitialized
+                            | terminal_psi::RecordFieldValue::Scalar { .. }
+                            | terminal_psi::RecordFieldValue::PendingScalar { .. } => false,
+                        })
+                    {
+                        return false;
+                    }
+                }
+                Operation::ReleaseActivationClaim { source, .. }
+                | Operation::GlobalDescriptorTable { source, .. }
+                | Operation::ByteSequenceWrite {
+                    destination: source,
+                    ..
+                }
+                | Operation::ElementViewWrite {
+                    destination: source,
+                    ..
+                }
+                | Operation::DecomposeStructuralValue {
+                    subject: source, ..
+                } => {
+                    if aliases.contains(&source.place) {
+                        return false;
+                    }
+                }
+                Operation::SplitActivationClaim { result, source, .. }
+                | Operation::MoveStructuralValue { result, source, .. }
+                | Operation::EstablishAccessReference { result, source, .. }
+                | Operation::UpgradeMutability { result, source, .. } => {
+                    if aliases.contains(&result.place) || aliases.contains(&source.place) {
+                        return false;
+                    }
+                }
+                Operation::MergeActivationClaim {
+                    result,
+                    lower,
+                    upper,
+                    ..
+                } => {
+                    if aliases.contains(&result.place)
+                        || aliases.contains(&lower.place)
+                        || aliases.contains(&upper.place)
+                    {
+                        return false;
+                    }
+                }
+                Operation::BorrowAt { result, .. } => {
+                    if aliases.contains(&result.place) {
+                        return false;
+                    }
+                }
+                Operation::ActivateTaskRegister {
+                    gdt,
+                    task_state,
+                    scratch,
+                    ..
+                } => {
+                    if aliases.contains(&gdt.place)
+                        || aliases.contains(&task_state.place)
+                        || aliases.contains(&scratch.place)
+                    {
+                        return false;
+                    }
+                }
+                Operation::ReloadSegmentDescriptors { gdt, scratch, .. } => {
+                    if aliases.contains(&gdt.place) || aliases.contains(&scratch.place) {
+                        return false;
+                    }
+                }
+                Operation::PrimitiveLocalStore { destination, .. }
+                | Operation::StructuralByteSequenceFieldByteStore { destination, .. } => {
+                    if aliases.contains(destination) {
+                        return false;
+                    }
+                }
+                Operation::ByteSequenceStore {
+                    destination,
+                    source,
+                    ..
+                }
+                | Operation::StructuralByteSequenceFieldStore {
+                    destination,
+                    source,
+                    ..
+                }
+                | Operation::StructuralByteViewFieldStore {
+                    destination,
+                    source,
+                    ..
+                } => {
+                    if aliases.contains(destination) || aliases.contains(source) {
+                        return false;
+                    }
+                }
+                Operation::WriteOnlyPrimitiveStore { destination, .. }
+                | Operation::StructuralScalarFieldStore { destination, .. } => {
+                    if aliases.contains(&destination.place()) {
+                        return false;
+                    }
+                }
+                Operation::MoveStructuralField { result, source, .. } => {
+                    if aliases.contains(&result.place) || aliases.contains(&source.place()) {
+                        return false;
+                    }
+                }
+                Operation::StoreStructuralField {
+                    destination, value, ..
+                } => {
+                    if aliases.contains(&destination.place()) || aliases.contains(&value.place) {
+                        return false;
+                    }
+                }
+                Operation::TransformContent {
+                    result,
+                    source,
+                    parents,
+                    ..
+                } => {
+                    if aliases.contains(&result.place)
+                        || aliases.contains(&source.place)
+                        || parents.iter().any(|parent| aliases.contains(&parent.place))
+                    {
+                        return false;
+                    }
+                }
+                Operation::AtomicEvent { event, .. } => {
+                    if let Some(place) = event.place()
+                        && aliases.contains(&place)
+                    {
+                        return false;
+                    }
+                    if let abstract_operations::AbstractAtomicEvent::CompareExchangeOnce {
+                        outcome,
+                        ..
+                    } = event
+                        && aliases.contains(&outcome.place)
+                    {
+                        return false;
+                    }
+                }
+                Operation::MachineAddress { .. }
+                | Operation::ReadSegmentSelector { .. }
+                | Operation::ReadTaskRegister { .. }
+                | Operation::SelectMachine { .. }
+                | Operation::PortWrite { .. }
+                | Operation::RegisterAccess { .. }
+                | Operation::Call { .. }
+                | Operation::IeeeFloatConstant { .. }
+                | Operation::FloatResultPolicy { .. }
+                | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | Operation::IeeeFloatCompare { .. }
+                | Operation::BooleanConstant { .. }
+                | Operation::BooleanNot { .. }
+                | Operation::BooleanEqual { .. }
+                | Operation::IntegerEqual { .. }
+                | Operation::IntegerLessThan { .. }
+                | Operation::IntegerLessOrEqual { .. }
+                | Operation::IntegerBitwiseNot { .. }
+                | Operation::IntegerWiden { .. }
+                | Operation::IntegerExactCast { .. }
+                | Operation::ScalarRepresentationView { .. }
+                | Operation::IntegerBitwiseAnd { .. }
+                | Operation::IntegerBitwiseOr { .. }
+                | Operation::IntegerBitwiseXor { .. }
+                | Operation::IntegerShift { .. }
+                | Operation::IntegerArithmetic { .. }
+                | Operation::TrappingInteger { .. }
+                | Operation::Crash { .. } => {}
+            }
+        }
+        if !changed {
+            return true;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -392,5 +1078,165 @@ mod tests {
             verify_source_publication(&source, &missing),
             Err("publication literal is missing from its source occurrence")
         );
+    }
+
+    fn scalar_array_plan(mutable: bool) -> (AbstractOperationPlan, OperationId) {
+        let mut source = source();
+        let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+        let u32_ty = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
+        let array_ty = semantic_vocabulary::StructuralTypeId::new(2).unwrap();
+        let ref_ty = semantic_vocabulary::StructuralTypeId::new(3).unwrap();
+        let scalar_decl = terminal_psi::StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: u32_ty,
+            identity: names.intern("u32"),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    32,
+                )
+                .unwrap(),
+            )),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let array_decl = terminal_psi::StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: array_ty,
+            identity: names.intern("[u32; 2]"),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::FixedArray {
+                element: u32_ty,
+                length: terminal_psi::ArrayExtent::Literal(2),
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let access = if mutable {
+            StructuralAccess::MutableBorrow
+        } else {
+            StructuralAccess::SharedBorrow
+        };
+        let ref_decl = terminal_psi::StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: ref_ty,
+            identity: names.intern("@[u32; 2]"),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Reference {
+                referent: array_ty,
+                access,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        source.identities = names.build();
+        source.structural_types = vec![scalar_decl, array_decl, ref_decl].into();
+        let u32_scalar = semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
+                .unwrap(),
+        );
+        let v0 = ValueId::new(2).unwrap();
+        let v1 = ValueId::new(3).unwrap();
+        let arr_place = PlaceId::new(1).unwrap();
+        let ref_place = PlaceId::new(2).unwrap();
+        let arr_op = OperationId::new(4).unwrap();
+        source.functions[0].blocks[0].operations = vec![
+            Operation::IntegerConstant {
+                psi_operation: OperationId::new(2).unwrap(),
+                observed: None,
+                result: v0,
+                scalar_type: u32_scalar,
+                value: IntegerValue::Unsigned(0x1122_3344),
+            },
+            Operation::IntegerConstant {
+                psi_operation: OperationId::new(3).unwrap(),
+                observed: None,
+                result: v1,
+                scalar_type: u32_scalar,
+                value: IntegerValue::Unsigned(0x5566_7788),
+            },
+            Operation::EstablishScalarArray {
+                psi_operation: arr_op,
+                result: terminal_psi::StructuralOperationResult {
+                    place: arr_place,
+                    structural_type: array_ty,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                    claims: Vec::new(),
+                },
+                elements: vec![v0, v1],
+            },
+            Operation::EstablishReference {
+                psi_operation: OperationId::new(5).unwrap(),
+                result: terminal_psi::StructuralOperationResult {
+                    place: ref_place,
+                    structural_type: ref_ty,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                    claims: Vec::new(),
+                },
+                source: terminal_psi::StructuralArgument::whole(arr_place, access),
+                storage: None,
+            },
+            Operation::ReturnUnit {
+                psi_edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        ];
+        (source, arr_op)
+    }
+
+    #[test]
+    fn read_only_constant_scalar_array_joins_publication_with_alignment_and_rejects_tampering() {
+        let (plan, operation) = scalar_array_plan(false);
+        let facts = capture_source_publication(&plan).unwrap();
+        verify_source_publication(&plan, &facts).unwrap();
+        let literal = facts.functions()[0].byte_literal(operation).unwrap();
+        assert_eq!(literal.alignment, 4);
+        assert_eq!(
+            literal.bytes.as_ref(),
+            [0x44, 0x33, 0x22, 0x11, 0x88, 0x77, 0x66, 0x55]
+        );
+        let mut wrong_align = facts.functions().to_vec();
+        wrong_align[0].byte_literals[0].alignment = 1;
+        let wrong_align =
+            NativePublicationFacts::seal(wrong_align, facts.code_catalogs().clone()).unwrap();
+        assert_eq!(
+            verify_source_publication(&plan, &wrong_align),
+            Err("publication literal differs from its source place or bytes")
+        );
+    }
+
+    #[test]
+    fn mutably_borrowed_constant_scalar_array_stays_off_literal_pool() {
+        let (plan, operation) = scalar_array_plan(true);
+        let facts = capture_source_publication(&plan).unwrap();
+        verify_source_publication(&plan, &facts).unwrap();
+        assert!(facts.functions()[0].byte_literal(operation).is_none());
     }
 }

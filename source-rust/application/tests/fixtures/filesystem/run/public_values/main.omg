@@ -40,7 +40,7 @@ terminates?
         transition count(written, 2) { true -> blocks? read_positioned(file), false -> bad() }
     }
     machine read_positioned(file: |filesystem|::File) blocks? crashes? Trap terminates? {
-        let mutable bytes: [u8; 5] = [91, 7, 8, 9, 92];
+        mutable bytes: [u8; 5] = [91, 7, 8, 9, 92];
         let read: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_at(file, @mutable bytes[1..4], 3, 0);
         transition count(read, 3) && bytes[0] == 91 && bytes[1] == 65
             && bytes[2] == 120 && bytes[3] == 121 && bytes[4] == 92 {
@@ -73,7 +73,7 @@ terminates?
         transition opened { |filesystem|::OpenResult::Ok { file } -> blocks? read(file), _ -> bad() }
     }
     machine read(file: |filesystem|::File) blocks? crashes? Trap terminates? {
-        let mutable bytes: [u8; 5] = [93, 7, 8, 9, 94];
+        mutable bytes: [u8; 5] = [93, 7, 8, 9, 94];
         let read: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable bytes[1..4], 3);
         transition count(read, 3) && bytes[0] == 93 && bytes[1] == 65
             && bytes[2] == 120 && bytes[3] == 121 && bytes[4] == 94 {
@@ -100,7 +100,7 @@ terminates?
         }
     }
     machine copy() blocks? crashes? Trap terminates? {
-        let mutable bytes: [u8; 5] = [95, 7, 8, 9, 96];
+        mutable bytes: [u8; 5] = [95, 7, 8, 9, 96];
         let copied: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::copy("portable_source.tmp" as + |paths|::Path, "portable_copy.tmp" as + |paths|::Path, @mutable bytes[1..4], 3);
         transition count(copied, 3) && bytes[0] == 95 && bytes[1] == 65
             && bytes[2] == 120 && bytes[3] == 121 && bytes[4] == 96 {
@@ -109,7 +109,7 @@ terminates?
         }
     }
     machine copy_readback() blocks? crashes? Trap terminates? {
-        let mutable bytes: [u8; 3];
+        mutable bytes: [u8; 3];
         let read: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_all("portable_copy.tmp" as + |paths|::Path, @mutable bytes[..], 3);
         transition count(read, 3) && bytes[0] == 65 && bytes[1] == 120 && bytes[2] == 121 {
             true -> blocks? cleanup(),

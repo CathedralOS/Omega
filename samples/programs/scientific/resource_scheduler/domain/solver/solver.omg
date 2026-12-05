@@ -25,7 +25,7 @@ public machine solve(problem: @|model|::Problem, best: @mutable |model|::Schedul
         }
     }
     machine candidate(problem: @|model|::Problem, best: @mutable |model|::Schedule, code: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
-        let mutable trial: |model|::Schedule;
+        mutable trial: |model|::Schedule;
         |model|::reset_schedule(@mutable trial);
         let feasible: bool = schedule_order(problem, @mutable trial, code);
         maybe_retain(best, @trial, feasible);

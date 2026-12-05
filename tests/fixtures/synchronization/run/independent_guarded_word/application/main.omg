@@ -7,7 +7,7 @@ machine wait(signal: @|signals|::Signal) terminates? {
 }
 
 public machine work(input: u32) reaches |signals|::Clear terminates? {
-    let mutable signal: |signals|::Signal;
+    mutable signal: |signals|::Signal;
     signal.word.store(input, Publish);
     |signals|::Clear::normalize(@signal, input);
     wait(@signal);

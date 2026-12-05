@@ -37,7 +37,7 @@ machine construct_observed_plan<'text>(
     machine_route: |reflect|::CallableInfo<'text>,
     required_route: |reflect|::CallableInfo<'text>
 ) -> |layout|::AccessPlan<'text> {
-    let mutable plan: |layout|::AccessPlan<'text> = |access|::new_plan(
+    mutable plan: |layout|::AccessPlan<'text> = |access|::new_plan(
         @schema, |layout|::Issuance::Only { routes: [machine_route, required_route] }
     );
     |access|::allow_readers(@mutable plan,

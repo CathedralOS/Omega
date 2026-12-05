@@ -489,7 +489,7 @@ machine route(source: Source) -> u32 {{
             r#"{SCALARS}
 machine build_entry(source: Source) {{ let n: u32 = route(source); }}
 machine route(source: Source) -> u32 {{
-    let mutable held: Source = source;
+    mutable held: Source = source;
     match held {{
         Source::Path {{ location }} -> {lent},
         Source::Git {{ repository, revision }} -> 2
@@ -516,7 +516,7 @@ fn a_transition_arm_does_not_lend_its_payload_exclusively() {
             r#"{SCALARS}
 machine build_entry(source: Source) {{ route(source); }}
 machine route(source: Source) {{
-    let mutable held: Source = source;
+    mutable held: Source = source;
     transition held {{
         Source::Path {{ location }} -> replace_scalar(@mutable location),
         Source::Git {{ repository, revision }} -> replace_scalar(@mutable repository)
@@ -561,7 +561,7 @@ machine route() -> u32 {{
             r#"{SCALARS}
 machine build_entry() {{ let n: u32 = route(); }}
 machine route() -> u32 {{
-    let mutable held: Source = Source::Path {{ location: 3 }};
+    mutable held: Source = Source::Path {{ location: 3 }};
     {before}
     bump(@mutable held.location)
 }}
@@ -647,7 +647,7 @@ machine route(source: Source, flag: bool) -> u32 {{ {tested} }}
     );
     // When every arrival passes Path, the excluding arm never runs.
     assert_eq!(entry("", tested), "accepted");
-    let replaced = "let mutable held: Source = source; \
+    let replaced = "mutable held: Source = source; \
                     held = Source::Git { repository: 1, revision: 2 }; held.location";
     assert_eq!(entry("requires source in Source::Path", replaced), NO_CASE);
 
@@ -657,7 +657,7 @@ machine route(source: Source, flag: bool) -> u32 {{ {tested} }}
             r#"{public_scalars}
 public machine pick() -> Source {ensures} {{ Source::Path {{ location: 3 }} }}
 machine build_entry() {{ let n: u32 = route(); }}
-machine route() -> u32 {{ let mutable held: Source = pick(); {before} held.location }}
+machine route() -> u32 {{ mutable held: Source = pick(); {before} held.location }}
 "#
         ))
     };
@@ -681,7 +681,7 @@ fn payload_fields_of_one_case_are_lent_as_sibling_places() {
             r#"{SCALARS}
 machine build_entry() {{ let n: u32 = route(); }}
 machine route() -> u32 {{
-    let mutable held: Source = Source::Git {{ repository: 1, revision: 2 }};
+    mutable held: Source = Source::Git {{ repository: 1, revision: 2 }};
     two(@mutable held.repository, @held.{other})
 }}
 "#
@@ -743,7 +743,7 @@ machine refill(held: @mutable Slot) -> u32 {{
     0
 }}
 machine build_entry() crashes? Trap {{
-    let mutable s: Slot = Slot::Full {{ n: 1 }};
+    mutable s: Slot = Slot::Full {{ n: 1 }};
     let got: u32 = match s {{
         Slot::Full {{ .. }} -> {arm},
         Slot::Empty -> 0
@@ -789,7 +789,7 @@ fn a_scalar_payload_loan_preserves_the_enclosing_case() {
             Slot::Empty->0
         } }
         machine build_entry() crashes? Trap {
-            let mutable held:Slot=Slot::Full {n:1};
+            mutable held:Slot=Slot::Full {n:1};
             transition read(@mutable held)==9 { true->done(), _->bad() }
             machine done() {}
             machine bad() crashes Trap { crash Trap; }
@@ -832,7 +832,7 @@ fn an_owned_payload_store_requires_its_exact_selected_case() {
 
 #[test]
 fn an_owned_payload_store_requires_mutability_of_the_existing_root() {
-    let source = owned_store_source().replace("let mutable choice:", "let choice:");
+    let source = owned_store_source().replace("mutable choice:", "let choice:");
     let verdict = judge_build(&source);
     let Ok(RouteVerdict::Rejected { violations, .. }) = verdict else {
         panic!("the immutable root cannot receive the payload: {verdict:?}");
@@ -860,8 +860,8 @@ fn a_payload_store_cannot_use_case_membership_invalidated_by_its_replacement() {
         .replace("machine item(value: u32) -> Item { Item { value: value } }",
             "data Holder { choice: Choice; }\nmachine item(value: u32, owner: @mutable Holder) -> Item { Item { value: value } }")
         .replace("machine consume(choice: Choice) { }", "machine consume(holder: Holder) { }")
-        .replace("let mutable choice: Choice = Choice::Left { item: Item { value: 3 } };",
-            "let mutable holder: Holder = Holder { choice: Choice::Left { item: Item { value: 3 } } };")
+        .replace("mutable choice: Choice = Choice::Left { item: Item { value: 3 } };",
+            "mutable holder: Holder = Holder { choice: Choice::Left { item: Item { value: 3 } } };")
         .replace("choice.item = item(7);", "holder.choice.item = item(7, @mutable holder);")
         .replace("choice.item.value", "holder.choice.item.value")
         .replace("consume(choice)", "consume(holder)");
@@ -895,7 +895,7 @@ machine pick(shelf: @mutable Shelf, slot: u64) -> u32 requires slot < 2 {{
     {body}
 }}
 machine build_entry() {{
-    let mutable shelf: Shelf;
+    mutable shelf: Shelf;
     let seen: u32 = pick(@mutable shelf, 0u64);
 }}
 "#
@@ -937,7 +937,7 @@ data Slot [copy] {{
     {cases}
 }}
 machine build_entry() -> u64 {{
-    let mutable slot: Slot;
+    mutable slot: Slot;
     transition slot {{
         Slot::Empty -> done(0u64),
         Slot::Held {{ value }} -> done(value as -NonZero),

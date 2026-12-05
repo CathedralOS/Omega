@@ -1258,6 +1258,9 @@ fn normalized_schema(
             ))
         })
         .collect::<Option<Vec<_>>>()?;
+    if let Some(elision) = &elision {
+        elision.enter_result();
+    }
     let contracts = contracts(
         program,
         entry,
@@ -1272,9 +1275,6 @@ fn normalized_schema(
         )?),
         &context,
     )?;
-    if let Some(elision) = elision.as_ref() {
-        elision.enter_result(lifetimes.len(), 0);
-    }
     let result = if !entry.return_type.is_valid() {
         normalize_type_reference(program, entry.return_type, &context)
     } else {

@@ -557,7 +557,7 @@ machine build(builder: @mutable BuildPlan) {
                 public ValueLayout satisfies |layout|::FixedLayout<Value> {{
                     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
                     reaches none {{
-                        let mutable entries: [|layout|::FieldEntry; 64];
+                        mutable entries: [|layout|::FieldEntry; 64];
                         entries[0] = |layout|::FieldEntry {{ key: schema.fields[0].key, representation: |layout|::FieldPlan::At {{ offset: 0 }} }};
                         entries[1] = |layout|::FieldEntry {{ key: schema.fields[1].key, representation: |layout|::FieldPlan::At {{ offset: 8 }} }};
                         |layout|::LayoutPlan {{ entries: entries, entry_count: 2, size_fixed: 16, size_is_dynamic: false, align: 8 }}
@@ -567,7 +567,7 @@ machine build(builder: @mutable BuildPlan) {
                 public ValueAccess satisfies |layout|::AccessPolicy {{
                     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
                     reaches none {{
-                        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+                        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
                         |access|::observe(@mutable plan, |reflect|::field(Value::number),
                             |layout|::FieldAccess::Stable {{ read: true, take: false, write: {write_allowed}, swap: false, exposure: |layout|::Exposure::Exported }});
                         |access|::observe(@mutable plan, |reflect|::field(Value::hidden),
@@ -587,8 +587,8 @@ machine build(builder: @mutable BuildPlan) {
                 }}
 
                 machine main() crashes? Trap {{
-                    let mutable left: Value = Value {{ number: 10, hidden: 1 }};
-                    let mutable right: Value = Value {{ number: 20, hidden: 2 }};
+                    mutable left: Value = Value {{ number: 10, hidden: 1 }};
+                    mutable right: Value = Value {{ number: 20, hidden: 2 }};
                     let left_view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable left);
                     let right_view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable right);
                     let observed: u64 = reordered(left_view, right_view);

@@ -67,7 +67,7 @@ const SCMD_LOCAL_SCAN: u8 = 250;
 // --- Leaf Console Number Printers ---
 
 machine write_u64(v: u64) reaches |process_authority|::StandardOutput terminates? {
-    let mutable buf: [u8; 24];
+    mutable buf: [u8; 24];
     transition v == 0 {
         true -> |console|::Console::write("0"),
         _ -> fill(@mutable buf, v, 24)
@@ -200,8 +200,8 @@ machine slice_eq(a: @[u8], b: @[u8]) -> bool terminates? {
             sb[0], sb[1], sb[2], sb[3], sb[4], sb[5], sb[6], sb[7],
             sb[8], sb[9], sb[10], sb[11], sb[12], sb[13], sb[14], sb[15]
         ];
-        let mutable eq: [u8; 16];
-        let mutable m: [u32; 1];
+        mutable eq: [u8; 16];
+        mutable m: [u32; 1];
         asm { vpcmpeqb eq, va, vb }
         asm { vpmovmskb m, eq }
         transition m[0] == 65535u32 {
@@ -332,7 +332,7 @@ machine handle_check(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) reaches |process_authority|::StandardOutput terminates? {
-    let mutable diag_buf: |diag|::DiagBuffer;
+    mutable diag_buf: |diag|::DiagBuffer;
     reset_err_state(ts, prog, ir, cs);
     let ok: bool = |cli|::cli_check_source_diag(path, src, ts, prog, ir, cs, @mutable diag_buf);
     transition ok {
@@ -353,9 +353,9 @@ machine handle_run(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) reaches |process_authority|::StandardOutput terminates? {
-    let mutable pm: |psi|::PsiModule;
-    let mutable psi_buf: |psi|::PsiBuffer;
-    let mutable exec_st: |psi|::PsiExecState;
+    mutable pm: |psi|::PsiModule;
+    mutable psi_buf: |psi|::PsiBuffer;
+    mutable exec_st: |psi|::PsiExecState;
     reset_err_state(ts, prog, ir, cs);
     let res: |psi|::PsiExecResult = |cli|::cli_run_source_psi(src, 100000, ts, prog, ir, cs, @mutable pm, @mutable psi_buf, @mutable exec_st);
     transition res.outcome {
@@ -387,8 +387,8 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    let mutable out: |emit|::OutputBuffer;
-    let mutable img: |pe64|::Pe64Image;
+    mutable out: |emit|::OutputBuffer;
+    mutable img: |pe64|::Pe64Image;
     reset_err_state(ts, prog, ir, cs);
     let main_id: u64 = |cli|::cli_build_emit_code(src, |cli|::TGT_WINDOWS_X86_64, ts, prog, ir, cs, @mutable out);
     transition main_id > 0 {
@@ -657,12 +657,12 @@ reaches |process_exit|::ProcessExit
       + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation {
-    let mutable ts: |lex|::TokenStream;
-    let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
-    let mutable src_buf: [u8; 65536];
-    let mutable line_buf: [u8; 512];
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |arena|::ProgramArena;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |chk|::CheckState;
+    mutable src_buf: [u8; 65536];
+    mutable line_buf: [u8; 512];
 
     blocks? process_line(first_line, first_len, @mutable src_buf, @mutable ts, @mutable prog, @mutable ir, @mutable cs);
     transition first_eof {
@@ -755,7 +755,7 @@ reaches |process_exit|::ProcessExit
 // --- Leaf Stderr Helpers ---
 
 machine write_err_u64(v: u64) reaches |process_authority|::StandardError terminates? {
-    let mutable buf: [u8; 24];
+    mutable buf: [u8; 24];
     transition v == 0 {
         true -> |stderr_svc|::ErrorConsole::write("0"),
         _ -> fill(@mutable buf, v, 24)
@@ -866,7 +866,7 @@ machine tokenize_os_cmdline(raw: @[u8], raw_len: u64, out_av: @mutable |cli_spec
 requires raw_len <= raw.length
 terminates? {
     |cli_spec|::argv_reset(out_av);
-    let mutable tok: [u8; 512];
+    mutable tok: [u8; 512];
     walk(raw, raw_len, 0, 0, @mutable tok, out_av);
 
     machine walk(
@@ -957,7 +957,7 @@ terminates? {
 public machine read_os_argv(out_av: @mutable |cli_spec|::CliArgv)
 reaches |process_authority|::ProcessArguments
 terminates? {
-    let mutable raw: [u8; 4096];
+    mutable raw: [u8; 4096];
     let len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw);
     tokenize_os_cmdline(@raw[..], len, out_av);
 }
@@ -986,8 +986,8 @@ public machine is_self_test_arg(av: @|cli_spec|::CliArgv) -> bool terminates? {
 
 machine report_load_fail(path: @[u8], stage: u8, ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena)
 reaches |process_authority|::StandardError terminates? {
-    let mutable ir_z: |fir|::FlatIR;
-    let mutable cs_z: |chk|::CheckState;
+    mutable ir_z: |fir|::FlatIR;
+    mutable cs_z: |chk|::CheckState;
     ir_z.ok = true;
     ir_z.err_kind = 0;
     ir_z.err_pos = 0;
@@ -997,7 +997,7 @@ reaches |process_authority|::StandardError terminates? {
     transition {
         stage == |loader|::LOAD_ERR_INDEX -> report_err_compiler_fail("load", path, "index", ts, prog, @ir_z, @cs_z),
         stage == |loader|::LOAD_ERR_IO_READ -> report_err_simple("io", path, "cannot read source file"),
-        stage == |loader|::LOAD_ERR_BUILD_PARSE -> report_err_simple("build", path, "cannot parse build.omg"),
+        stage == |loader|::LOAD_ERR_BUILD_PARSE -> report_err_simple("build", path, "cannot parse selected Build source"),
         stage == |loader|::LOAD_ERR_AMBIGUOUS_BUILD -> report_err_simple("build", path, "multiple free build machines"),
         stage == |loader|::LOAD_ERR_BUILD_RECEIVER -> report_err_simple("build", path, "Build activation requires its one original BuildPlan parameter and a machine body"),
         stage == |loader|::LOAD_ERR_MISSING_SUCCESSOR_ENTRY -> report_err_simple("build", path, "successor Build entry declares no free build machine"),
@@ -1012,7 +1012,7 @@ reaches |process_authority|::StandardError terminates? {
 
 machine write_hex_digest(d: |pkey|::Digest32)
 reaches |process_authority|::StandardOutput terminates? {
-    let mutable hex: [u8; 64];
+    mutable hex: [u8; 64];
     fill(d, @mutable hex, 0);
     |console|::Console::write(@hex[..]);
 
@@ -1178,7 +1178,7 @@ machine prog_has_math_decls(prog: @|arena|::ProgramArena) -> bool terminates? {
 // with `FlatIR` or `CheckState`). Fails closed on any ill-typed proof, missing body,
 // invalid quotient flags, or overflow beyond 64 math declarations.
 machine os_verify_math_certs_leaf(src: @[u8], prog: @|arena|::ProgramArena) -> bool terminates? {
-    let mutable decls: [|mcert|::MathDeclDesc; 64];
+    mutable decls: [|mcert|::MathDeclDesc; 64];
     let c1: u64 = collect_defs(prog, @mutable decls, 0, 1);
     let c2: u64 = match c1 <= 64 {
         true -> collect_quots(prog, @mutable decls, c1, 1),
@@ -1337,8 +1337,8 @@ machine os_handle_check_loaded(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> bool reaches |process_authority|::StandardError terminates? {
-        let mutable ir: |fir|::FlatIR;
-        let mutable cs: |chk|::CheckState;
+        mutable ir: |fir|::FlatIR;
+        mutable cs: |chk|::CheckState;
         ir.ok = true;
         ir.err_kind = 0;
         ir.err_pos = 0;
@@ -1395,7 +1395,7 @@ machine os_handle_source_parse_leaf(
 }
 
 // Shared leaf frame for Track 3 host-bridged Psi execution (`omega run`), supporting
-// `--entry-ram POS=HEX`, `--psi-work-budget`, host stdout/stderr/exit forwarding,
+// `--psi-work-budget`, host stdout/stderr/exit forwarding,
 // and `--inputs`/`--outputs` batch execution writing `results.tsv` & `termination.tsv`.
 machine os_exec_psi_module_with_host(
     path: @[u8],
@@ -1412,17 +1412,7 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
       + |time_host|::TimeHost terminates? {
-    let ram_sz: u64 = match plan.has_entry_ram && plan.entry_ram_pos >= 256 && plan.entry_ram_pos <= 4088 {
-        true -> plan.entry_ram_pos + 8,
-        _ -> 256
-    };
-    let cfg: |phost|::PsiHostRunConfig = |phost|::PsiHostRunConfig {
-        budget: budget,
-        has_entry_ram: plan.has_entry_ram,
-        entry_ram_size: ram_sz,
-        entry_ram_pos: plan.entry_ram_pos,
-        entry_ram_val: plan.entry_ram_val
-    };
+    let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(budget);
     let is_batch: bool = plan.batch_inputs_len > 0 || plan.batch_outputs_len > 0;
     transition is_batch {
         true -> blocks? run_batch_leaf(path, av, plan, cfg, pm),
@@ -1439,9 +1429,9 @@ reaches |process_authority|::StandardOutput
           + |process_authority|::StandardError
           + |time_host|::TimeHost terminates? {
         let t0: |sys_time|::Instant = |sys_time|::instant_now();
-        let mutable exec_st: |psi|::PsiExecState;
-        let mutable mem: |pmem|::PsiMemArena;
-        let mutable env: |phost|::PsiHostEnv;
+        mutable exec_st: |psi|::PsiExecState;
+        mutable mem: |pmem|::PsiMemArena;
+        mutable env: |phost|::PsiHostEnv;
         |pmem|::reset_psi_mem_arena(@mutable mem);
         |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_ALL);
         let res: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(pm, cfg, @mutable exec_st, @mutable mem, @mutable env);
@@ -1500,7 +1490,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost terminates? {
-        let mutable in_buf: [u8; 4096];
+        mutable in_buf: [u8; 4096];
         let bi_s: u64 = plan.batch_inputs_start as u64;
         let bi_l: u64 = plan.batch_inputs_len as u64;
         let bi_e: u64 = match bi_s <= 2048 && bi_l <= 2048 - bi_s { true -> bi_s + bi_l, _ -> 0 };
@@ -1605,10 +1595,10 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost terminates? {
         let t0: |sys_time|::Instant = |sys_time|::instant_now();
-        let mutable exec_st: |psi|::PsiExecState;
-        let mutable mem: |pmem|::PsiMemArena;
-        let mutable env: |phost|::PsiHostEnv;
-        let mutable tsv: |phost|::PsiBatchTsv;
+        mutable exec_st: |psi|::PsiExecState;
+        mutable mem: |pmem|::PsiMemArena;
+        mutable env: |phost|::PsiHostEnv;
+        mutable tsv: |phost|::PsiBatchTsv;
         let brc: u8 = |phost|::psi_host_run_batch_inputs(
             pm, inputs_raw, cfg, |phost|::HOST_CAP_ALL,
             @mutable exec_st, @mutable mem, @mutable env, @mutable tsv
@@ -1647,7 +1637,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable pbuf: [u8; 512];
+        mutable pbuf: [u8; 512];
         let rlen: u64 = join_dir_file(out_dir, "results.tsv", @mutable pbuf);
         let ok_r: bool = rlen > 0 && rlen <= 512 && tsv.results_len <= 2048
             && blocks? write_checked(@pbuf[0..rlen], @tsv.results_buf[0..tsv.results_len]);
@@ -1700,7 +1690,7 @@ reaches |process_authority|::StandardOutput + |process_authority|::StandardError
     }
     machine run_prof(plan: @|cli_spec|::SpecCliPlan, pm: @|psi|::PsiModule) -> i32
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
-        let mutable prof: |cli_spec|::TerminalTraceProfile;
+        mutable prof: |cli_spec|::TerminalTraceProfile;
         let rc: u8 = |cli_spec|::psi_inspect_emit_profile(pm, @mutable prof);
         let vrc: u8 = match rc == |cli_spec|::EXIT_COMPLETE && plan.verify_obs_profile {
             true -> |cli_spec|::psi_inspect_verify_profile(pm, @prof),
@@ -1755,7 +1745,7 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
       + |time_host|::TimeHost terminates? {
-    let mutable pm: |psi|::PsiModule;
+    mutable pm: |psi|::PsiModule;
     let disable_opt_mask: u64 = eff_disable_opt_mask(plan);
     let compiled: bool = compile_to_psi_leaf(
         path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, @mutable pm
@@ -1776,9 +1766,9 @@ reaches |process_authority|::StandardOutput
         prog: @mutable |arena|::ProgramArena,
         pm: @mutable |psi|::PsiModule
     ) -> bool reaches |process_authority|::StandardError terminates? {
-        let mutable ir: |fir|::FlatIR;
-        let mutable cs: |chk|::CheckState;
-        let mutable psi_buf: |psi|::PsiBuffer;
+        mutable ir: |fir|::FlatIR;
+        mutable cs: |chk|::CheckState;
+        mutable psi_buf: |psi|::PsiBuffer;
         ir.ok = true;
         ir.err_kind = 0;
         ir.err_pos = 0;
@@ -1818,10 +1808,10 @@ reaches |process_authority|::StandardError
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
-    let mutable pm: |psi|::PsiModule;
-    let mutable psi_buf: |psi|::PsiBuffer;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |chk|::CheckState;
+    mutable pm: |psi|::PsiModule;
+    mutable psi_buf: |psi|::PsiBuffer;
     ir.ok = true;
     ir.err_kind = 0;
     ir.err_pos = 0;
@@ -1909,9 +1899,9 @@ reaches |process_authority|::StandardOutput + |process_authority|::StandardError
         prog: @mutable |arena|::ProgramArena
     ) -> i32
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
-        let mutable ir: |fir|::FlatIR;
-        let mutable cs: |chk|::CheckState;
-        let mutable pm: |psi|::PsiModule;
+        mutable ir: |fir|::FlatIR;
+        mutable cs: |chk|::CheckState;
+        mutable pm: |psi|::PsiModule;
         ir.ok = true;
         ir.err_kind = 0;
         ir.err_pos = 0;
@@ -1971,9 +1961,9 @@ reaches |process_authority|::StandardError
         true -> |cli|::TGT_WINDOWS_X86_64,
         _ -> target
     };
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
-    let mutable out: |emit|::OutputBuffer;
+    mutable ir: |fir|::FlatIR;
+    mutable cs: |chk|::CheckState;
+    mutable out: |emit|::OutputBuffer;
     ir.ok = true;
     ir.err_kind = 0;
     ir.err_pos = 0;
@@ -2034,7 +2024,7 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable img: |elf64|::Elf64Image;
+        mutable img: |elf64|::Elf64Image;
         let ok: bool = |elf64|::emit_elf64(out, main_id, @mutable img);
         transition ok && img.ok && img.len <= 65792 {
             true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
@@ -2059,7 +2049,7 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable img: |elf64_arm64|::Elf64Arm64Image;
+        mutable img: |elf64_arm64|::Elf64Arm64Image;
         let ok: bool = |elf64_arm64|::emit_elf64_arm64(out, main_id, @mutable img);
         transition ok && img.ok && img.len <= 65792 {
             true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
@@ -2084,7 +2074,7 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable img: |macho64_arm64|::MachO64Arm64Image;
+        mutable img: |macho64_arm64|::MachO64Arm64Image;
         let ok: bool = |macho64_arm64|::emit_macho64_arm64(out, main_id, @mutable img);
         transition ok && img.ok && img.len <= 81920 {
             true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
@@ -2109,7 +2099,7 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable img: |macho64_arm64|::MachO64Arm64Image;
+        mutable img: |macho64_arm64|::MachO64Arm64Image;
         let ok: bool = |macho64_arm64|::emit_macho64_x86_64(out, main_id, @mutable img);
         transition ok && img.ok && img.len <= 81920 {
             true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
@@ -2134,7 +2124,7 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable img: |pe64|::Pe64Image;
+        mutable img: |pe64|::Pe64Image;
         transition out.has_dll_import != 0 {
             true -> blocks? emit_pe64_multi_dll(eff_target, validator_mask, path, out_path, main_id, out, @mutable img),
             _ -> blocks? emit_pe64_classic(eff_target, validator_mask, path, out_path, main_id, out, @mutable img)
@@ -2180,7 +2170,7 @@ reaches |process_authority|::StandardError
               + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 66560, 0);
+            mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 66560, 0);
             let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(out, main_id, @mutable view, @mutable img.bytes[..]);
             transition lay.ok && view.ok && view.len <= 66560 {
                 true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..view.len]),
@@ -2206,7 +2196,7 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable img: |pe64_arm64|::Pe64Arm64Image;
+        mutable img: |pe64_arm64|::Pe64Arm64Image;
         let pe_ok: bool = |pe64_arm64|::emit_pe64_arm64(out, main_id, @mutable img);
         transition pe_ok && img.ok && img.len <= 66560 {
             true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
@@ -2425,7 +2415,7 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable out_buf: [u8; 512];
+        mutable out_buf: [u8; 512];
         let olen: u64 = join_dir_file(build_dir, fname, @mutable out_buf);
         transition olen > 0 && olen <= 512 {
             true -> blocks? os_handle_build_loaded(path, @out_buf[0..olen], src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, validator_mask, ts, prog),
@@ -2491,7 +2481,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable hdr: [u8; 64];
+        mutable hdr: [u8; 64];
         let rr: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable hdr[..], 64);
         let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
         transition rr {
@@ -2546,7 +2536,7 @@ reaches |process_authority|::StandardOutput
         _ -> false
     };
     transition native_ok {
-        true -> run_psi_and_compare(path, plan, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog),
+        true -> run_psi_and_compare(path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog),
         _ -> {
             match native_rc == 0 {
                 true -> report_err_simple("build --compare-tests", out_path, "emitted native executable failed header verification"),
@@ -2566,9 +2556,9 @@ reaches |process_authority|::StandardOutput
         prog: @mutable |arena|::ProgramArena,
         pm: @mutable |psi|::PsiModule
     ) -> bool terminates? {
-        let mutable ir: |fir|::FlatIR;
-        let mutable cs: |chk|::CheckState;
-        let mutable psi_buf: |psi|::PsiBuffer;
+        mutable ir: |fir|::FlatIR;
+        mutable cs: |chk|::CheckState;
+        mutable psi_buf: |psi|::PsiBuffer;
         ir.ok = true;
         ir.err_kind = 0;
         ir.err_pos = 0;
@@ -2582,24 +2572,13 @@ reaches |process_authority|::StandardOutput
     }
 
     machine exec_host_psi_leaf(
-        plan: @|cli_spec|::SpecCliPlan,
         budget: u64,
         pm: @|psi|::PsiModule
     ) -> ComparePsiOutcome terminates? {
-        let ram_sz: u64 = match plan.has_entry_ram && plan.entry_ram_pos >= 256 && plan.entry_ram_pos <= 4088 {
-            true -> plan.entry_ram_pos + 8,
-            _ -> 256
-        };
-        let cfg: |phost|::PsiHostRunConfig = |phost|::PsiHostRunConfig {
-            budget: budget,
-            has_entry_ram: plan.has_entry_ram,
-            entry_ram_size: ram_sz,
-            entry_ram_pos: plan.entry_ram_pos,
-            entry_ram_val: plan.entry_ram_val
-        };
-        let mutable exec_st: |psi|::PsiExecState;
-        let mutable mem: |pmem|::PsiMemArena;
-        let mutable env: |phost|::PsiHostEnv;
+        let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(budget);
+        mutable exec_st: |psi|::PsiExecState;
+        mutable mem: |pmem|::PsiMemArena;
+        mutable env: |phost|::PsiHostEnv;
         |pmem|::reset_psi_mem_arena(@mutable mem);
         |phost|::reset_psi_host_env(@mutable env, |phost|::HOST_CAP_ALL);
         let res: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(pm, cfg, @mutable exec_st, @mutable mem, @mutable env);
@@ -2618,7 +2597,6 @@ reaches |process_authority|::StandardOutput
     }
 
     machine run_one_psi_mode(
-        plan: @|cli_spec|::SpecCliPlan,
         src: @[u8],
         entry_fid: u64,
         entry_name_s: u64,
@@ -2628,17 +2606,16 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> ComparePsiOutcome terminates? {
-        let mutable pm: |psi|::PsiModule;
+        mutable pm: |psi|::PsiModule;
         let compiled: bool = compile_psi_leaf(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, @mutable pm);
         transition compiled {
-            true -> exec_host_psi_leaf(plan, budget, @pm),
+            true -> exec_host_psi_leaf(budget, @pm),
             _ -> ComparePsiOutcome { completed: false, exit_code: 0, stdout_hash: 0, stderr_hash: 0, stdout_len: 0, stderr_len: 0 }
         }
     }
 
     machine run_psi_and_compare(
         path: @[u8],
-        plan: @|cli_spec|::SpecCliPlan,
         src: @[u8],
         entry_fid: u64,
         entry_name_s: u64,
@@ -2651,13 +2628,13 @@ reaches |process_authority|::StandardOutput
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
         // Leaf 2: encode + run host-bridged .psi (with current optimization setting).
         let psi_res: ComparePsiOutcome = run_one_psi_mode(
-            plan, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog
+            src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog
         );
         // Leaf 3: baseline unoptimized host-bridged .psi run to verify optimization/native agreement
         // across exit code, captured stdout FNV-1a digest, and captured stderr FNV-1a digest.
         let base_res: ComparePsiOutcome = match disable_opt_mask == |popt|::OPT_ALL_MASK {
             true -> psi_res,
-            _ -> run_one_psi_mode(plan, src, entry_fid, entry_name_s, entry_name_l, |popt|::OPT_ALL_MASK, budget, ts, prog)
+            _ -> run_one_psi_mode(src, entry_fid, entry_name_s, entry_name_l, |popt|::OPT_ALL_MASK, budget, ts, prog)
         };
         let native_run: |cli|::TestEngineRun = |cli|::TestEngineRun {
             completed: base_res.completed,
@@ -2707,8 +2684,8 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
       + |time_host|::TimeHost terminates? {
-    let mutable psi_buf: |psi|::PsiBuffer;
-    let mutable pm: |psi|::PsiModule;
+    mutable psi_buf: |psi|::PsiBuffer;
+    mutable pm: |psi|::PsiModule;
     transition |bytes|::no_nul(path) {
         true -> blocks? read_psi(path, av, plan, budget, @mutable psi_buf, @mutable pm),
         _ -> {
@@ -2785,7 +2762,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost terminates? {
-        let mutable dig: |pkey|::Digest32;
+        mutable dig: |pkey|::Digest32;
         let v_rc: u8 = |cli_spec|::cli_verify_saved_psi(@psi_buf.bytes[0..count], av, plan, @mutable dig);
         psi_buf.len = count;
         psi_buf.pos = 0;
@@ -2816,8 +2793,8 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    let mutable psi_buf: |psi|::PsiBuffer;
-    let mutable pm: |psi|::PsiModule;
+    mutable psi_buf: |psi|::PsiBuffer;
+    mutable pm: |psi|::PsiModule;
     transition |bytes|::no_nul(art_path) {
         true -> blocks? read_art(art_path, plan, @mutable psi_buf, @mutable pm),
         _ -> {
@@ -2877,7 +2854,7 @@ reaches |process_authority|::StandardOutput
     ) -> i32
     requires count <= |psi|::PSI_MAX_BYTES
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
-        let mutable hctx: |pkey|::Blake3Ctx;
+        mutable hctx: |pkey|::Blake3Ctx;
         |pkey|::blake3_init(@mutable hctx);
         |pkey|::blake3_update_bytes(@mutable hctx, @psi_buf.bytes[0..count]);
         let dig: |pkey|::Digest32 = |pkey|::blake3_final(@mutable hctx);
@@ -2930,14 +2907,14 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    let mutable buf: [u8; 65536];
-    let mutable ts: |lex|::TokenStream;
-    let mutable deps: |cli|::BuildDepList;
-    let mutable ls: |plock|::LockState;
-    let mutable graph: |pgraph|::DepGraph;
-    let mutable snap: |psnap|::SnapTree;
-    let mutable txn: |prev|::ReviewTxn;
-    let mutable pbuf: [u8; 512];
+    mutable buf: [u8; 65536];
+    mutable ts: |lex|::TokenStream;
+    mutable deps: |cli|::BuildDepList;
+    mutable ls: |plock|::LockState;
+    mutable graph: |pgraph|::DepGraph;
+    mutable snap: |psnap|::SnapTree;
+    mutable txn: |prev|::ReviewTxn;
+    mutable pbuf: [u8; 512];
     let in_s: u64 = plan.input_start as u64;
     let in_l: u64 = plan.input_len as u64;
     let loc_ok_span: bool = in_l > 0 && in_s <= 2048 && in_l <= 2048 - in_s;
@@ -3094,9 +3071,9 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable jbuf: [u8; 2560];
-        let mutable lbuf: [u8; 512];
-        let mutable res: |ptxn|::PmLiveTxnResult;
+        mutable jbuf: [u8; 2560];
+        mutable lbuf: [u8; 512];
+        mutable res: |ptxn|::PmLiveTxnResult;
         let jplen: u64 = join_dir_file(proj_dir, ".omega-package-txn.journal", pbuf);
         let jlen: u64 = match jplen > 0 && jplen <= 512 {
             true -> blocks? read_small_file(@pbuf[0..jplen], @mutable jbuf[..], 2560),
@@ -3191,8 +3168,8 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable jbuf: [u8; 2560];
-        let mutable lbuf: [u8; 512];
+        mutable jbuf: [u8; 2560];
+        mutable lbuf: [u8; 512];
         let jplen: u64 = join_dir_file(proj_dir, ".omega-package-txn.journal", pbuf);
         let jlen: u64 = match jplen > 0 && jplen <= 512 {
             true -> blocks? read_small_file(@pbuf[0..jplen], @mutable jbuf[..], 2560),
@@ -3256,9 +3233,9 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable lbuf: [u8; 512];
-        let mutable expr_buf: [u8; 256];
-        let mutable res: |ptxn|::PmLiveTxnResult;
+        mutable lbuf: [u8; 512];
+        mutable expr_buf: [u8; 256];
+        mutable res: |ptxn|::PmLiveTxnResult;
         let bplen: u64 = join_dir_file(proj_dir, "build.omg", pbuf);
         let blen: u64 = match bplen > 0 && bplen <= 512 {
             true -> blocks? read_file_checked(@pbuf[0..bplen], buf),
@@ -3349,7 +3326,7 @@ reaches |process_authority|::StandardOutput
         }
 
         machine build_src_expr(is_git: bool, loc: @[u8], dst: @mutable [u8; 256]) -> u64 terminates? {
-            let mutable pos: u64 = 0;
+            mutable pos: u64 = 0;
             let pref: @[u8] = match is_git {
                 true -> "Source::Git { location: \"",
                 _ -> "Source::Path { location: \""
@@ -3593,7 +3570,7 @@ reaches |process_authority|::StandardOutput
         snap.mtime_ns[0] = 0;
         snap.perms[0] = 33188;
         snap.content_hash[0] = chash;
-        let mutable snap_dig: |pkey|::Digest32;
+        mutable snap_dig: |pkey|::Digest32;
         let snap_rc: u8 = |psnap|::local_snap_capture(snap, @mutable snap_dig);
         match plan.pkg_details {
             true -> print_audit_details_leaf(src, count, txn),
@@ -3610,7 +3587,7 @@ reaches |process_authority|::StandardOutput
 
     machine print_audit_details_leaf(src: @[u8], count: u64, txn: @mutable |prev|::ReviewTxn)
     reaches |process_authority|::StandardOutput terminates? {
-        let mutable adet: |ptxn|::PmAuditDetailsOut;
+        mutable adet: |ptxn|::PmAuditDetailsOut;
         let rc: u8 = |ptxn|::pm_live_audit_details(src, count, false, "", 0, 0, 0, txn, @mutable adet);
         match rc == 0 && adet.ok && adet.text_len > 0 && adet.text_len <= 2048 {
             true -> |console|::Console::write(@adet.text[0..adet.text_len]),
@@ -3768,9 +3745,9 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
       + |time_host|::TimeHost terminates? {
-    let mutable pool: |loader|::ProjectPool;
-    let mutable ts: |lex|::TokenStream;
-    let mutable prog: |arena|::ProgramArena;
+    mutable pool: |loader|::ProjectPool;
+    mutable ts: |lex|::TokenStream;
+    mutable prog: |arena|::ProgramArena;
     transition {
         !|bytes|::no_nul(path) -> {
             report_err_simple("cli", path, "path contains NUL");
@@ -4077,16 +4054,16 @@ reaches |process_authority|::StandardOutput
                 true -> |loader|::STREAM_MODE_SCAN,
                 _ -> match is_build { true -> |loader|::STREAM_MODE_BUILD, _ -> |loader|::STREAM_MODE_CHECK }
             };
-            let mutable ir: |fir|::FlatIR;
-            let mutable cs: |chk|::CheckState;
-            let mutable out: |emit|::OutputBuffer;
-            let mutable st: |loader|::StreamPassStats;
-            let mutable link: |loader|::StreamLinkView;
+            mutable ir: |fir|::FlatIR;
+            mutable cs: |chk|::CheckState;
+            mutable out: |emit|::OutputBuffer;
+            mutable st: |loader|::StreamPassStats;
+            mutable link: |loader|::StreamLinkView;
             |loader|::stream_link_disabled(@mutable link);
 
-            let mutable dummy_k: [u8; 1];
-            let mutable dummy_p: [u32; 1];
-            let mutable dummy_t: [u32; 1];
+            mutable dummy_k: [u8; 1];
+            mutable dummy_p: [u32; 1];
+            mutable dummy_t: [u32; 1];
             let ok: bool = blocks? |loader|::stream_project_passes(
                 pool, sidx, mode, eff_target, plan.disable_optimization || plan.floor_only,
                 ts, prog, @mutable ir, @mutable cs, @mutable out, @mutable st,
@@ -4142,8 +4119,8 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let mutable image: |executable_output|::StagedImage;
-            let mutable scratch: |executable_output|::StagedImage;
+            mutable image: |executable_output|::StagedImage;
+            mutable scratch: |executable_output|::StagedImage;
             transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable image) {
                 true -> {
                     let opened: bool = blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable scratch);
@@ -4187,11 +4164,11 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let mutable st: |loader|::StreamPassStats;
-            let mutable link: |loader|::StreamLinkView;
-            let mutable fix_kind: [u8; 131072];
-            let mutable fix_pos: [u32; 131072];
-            let mutable fix_target: [u32; 131072];
+            mutable st: |loader|::StreamPassStats;
+            mutable link: |loader|::StreamLinkView;
+            mutable fix_kind: [u8; 131072];
+            mutable fix_pos: [u32; 131072];
+            mutable fix_target: [u32; 131072];
             |loader|::stream_link_init(@mutable link, code);
             let ok: bool = blocks? run_passes_build_leaf(
                 eff_target, plan.disable_optimization || plan.floor_only, pool, sidx, ts, prog, @mutable st,
@@ -4260,9 +4237,9 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemContentWrite
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let mutable ir: |fir|::FlatIR;
-            let mutable cs: |chk|::CheckState;
-            let mutable out: |emit|::OutputBuffer;
+            mutable ir: |fir|::FlatIR;
+            mutable cs: |chk|::CheckState;
+            mutable out: |emit|::OutputBuffer;
             blocks? |loader|::stream_project_passes(
                 pool, sidx, |loader|::STREAM_MODE_BUILD, eff_target, disable_opt,
                 ts, prog, @mutable ir, @mutable cs, @mutable out, st,
@@ -4292,8 +4269,8 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite terminates? {
             let clen: u64 = out_view.len;
-            let mutable hdr_buf: [u8; 256];
-            let mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 256, 0);
+            mutable hdr_buf: [u8; 256];
+            mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 256, 0);
             let hlen: u64 = match is_arm64 {
                 true -> |elf64_arm64|::write_elf64_arm64_stream_header(clen, main_off, @mutable hdr_v, @mutable hdr_buf[..]),
                 _ -> |elf64|::write_elf64_stream_header(clen, main_off, @mutable hdr_v, @mutable hdr_buf[..])
@@ -4319,27 +4296,27 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite terminates? {
             let clen: u64 = out_view.len;
-            let mutable spec: |pe64|::PeLinkSpec;
+            mutable spec: |pe64|::PeLinkSpec;
             |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, true, @mutable spec);
-            let mutable imp_map: [u8; 32];
+            mutable imp_map: [u8; 32];
             let pop_ok: bool = |pe64|::pe_link_populate_runtime_imports(@mutable spec, dll_imp_mask, @mutable imp_map);
             let lay: |pe64|::Pe64LinkedLayout = match pop_ok {
                 true -> |pe64|::compute_pe64_linked_layout(@spec, clen),
                 _ -> |pe64|::compute_pe64_linked_layout(@spec, 0)
             };
-            let mutable hdr_buf: [u8; 1024];
-            let mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 1024, 0);
+            mutable hdr_buf: [u8; 1024];
+            mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 1024, 0);
             let hdr_ok: bool = lay.ok && main_off < clen
                 && |slab|::img_view_zero_range(@mutable hdr_v, @mutable hdr_buf[..], 0, 1024)
                 && |pe64|::write_pe64_linked_headers(@spec, lay, @mutable hdr_v, @mutable hdr_buf[..]);
-            let mutable pref_buf: [u8; 512];
-            let mutable pref_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 512, 0);
+            mutable pref_buf: [u8; 512];
+            mutable pref_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 512, 0);
             let uc_rel: u64 = match hdr_ok {
                 true -> |pe64_arm64|::write_pe64_arm64_linked_text_prefix(@spec, lay, main_off, @mutable pref_v, @mutable pref_buf[..]),
                 _ -> 0
             };
-            let mutable idata_buf: [u8; 4096];
-            let mutable idata_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
+            mutable idata_buf: [u8; 4096];
+            mutable idata_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
             let idata_ok: bool = uc_rel >= 24 && uc_rel <= 512
                 && |pe64|::write_pe64_linked_idata_section(@spec, lay, @mutable idata_v, @mutable idata_buf[..]);
             let text_used: u64 = match uc_rel <= 512 && clen <= |pe64|::PE_MAX_LINKED_CODE { true -> uc_rel + clen, _ -> 0 };
@@ -4372,20 +4349,20 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemContentWrite terminates? {
             let clen: u64 = out_view.len;
             let lay: |macho64_arm64|::MachO64StreamLayout = |macho64_arm64|::compute_macho64_stream_layout(clen, is_x86_64);
-            let mutable hdr_buf: [u8; 4096];
-            let mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
+            mutable hdr_buf: [u8; 4096];
+            mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
             let hlen: u64 = match lay.ok {
                 true -> |macho64_arm64|::write_macho64_stream_header(lay, @mutable hdr_v, @mutable hdr_buf[..]),
                 _ -> 0
             };
-            let mutable pref_buf: [u8; 16];
-            let mutable pref_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16, 0);
+            mutable pref_buf: [u8; 16];
+            mutable pref_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16, 0);
             let plen: u64 = match hlen == 4096 {
                 true -> |macho64_arm64|::write_macho64_stream_entry_stub(lay, main_off, @mutable pref_v, @mutable pref_buf[..]),
                 _ -> 0
             };
-            let mutable sig_hdr: [u8; 120];
-            let mutable sig_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 120, 0);
+            mutable sig_hdr: [u8; 120];
+            mutable sig_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 120, 0);
             let slen: u64 = match plen == 16 {
                 true -> |macho64_arm64|::write_macho64_stream_codesig_header(lay, @mutable sig_v, @mutable sig_hdr[..]),
                 _ -> 0
@@ -4401,7 +4378,7 @@ reaches |process_authority|::StandardOutput
             hdr_page: @[u8; 4096], pref: @[u8; 16], code: |fs|::File, clen: u64, sig_hdr: @[u8; 120]
         ) -> bool
         blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
-            let mutable page: [u8; 4096];
+            mutable page: [u8; 4096];
             blocks? |executable_output|::write_bytes(file, @hdr_page[..])
                 && blocks? stream_write_zeros(file, @page, 12288)
                 && blocks? |executable_output|::write_bytes(file, @pref[..])
@@ -4434,7 +4411,7 @@ reaches |process_authority|::StandardOutput
         // Hash the exact text pages already written, including the entry stub and padding.
         machine stream_macho_hashes(file: |fs|::File, count: u64, page: @mutable [u8; 4096]) -> bool
         blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
-            let mutable digest: [u8; 32];
+            mutable digest: [u8; 32];
             blocks? walk(file, count, 0, page, @mutable digest)
 
             machine walk(file: |fs|::File, count: u64, index: u64,
@@ -4476,9 +4453,9 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemContentRead
               + |fsauth|::FilesystemContentWrite terminates? {
             let clen: u64 = out_view.len;
-            let mutable spec: |pe64|::PeLinkSpec;
+            mutable spec: |pe64|::PeLinkSpec;
             |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, false, @mutable spec);
-            let mutable imp_map: [u8; 32];
+            mutable imp_map: [u8; 32];
             let pop_ok: bool = |pe64|::pe_link_populate_runtime_imports(@mutable spec, dll_imp_mask, @mutable imp_map);
             let lay: |pe64|::Pe64LinkedLayout = match pop_ok {
                 true -> |pe64|::compute_pe64_linked_layout(@spec, clen),
@@ -4486,19 +4463,19 @@ reaches |process_authority|::StandardOutput
             };
             let dll_ok: bool = lay.ok && main_off < clen
                 && blocks? |stream_code|::patch_imports(code, out_view, @lay, @imp_map, fix_kind, fix_pos, fix_target);
-            let mutable hdr_buf: [u8; 1024];
-            let mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 1024, 0);
+            mutable hdr_buf: [u8; 1024];
+            mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 1024, 0);
             let hdr_ok: bool = dll_ok
                 && |slab|::img_view_zero_range(@mutable hdr_v, @mutable hdr_buf[..], 0, 1024)
                 && |pe64|::write_pe64_linked_headers(@spec, lay, @mutable hdr_v, @mutable hdr_buf[..]);
-            let mutable pref_buf: [u8; 512];
-            let mutable pref_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 512, 0);
+            mutable pref_buf: [u8; 512];
+            mutable pref_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 512, 0);
             let uc_rel: u64 = match hdr_ok {
                 true -> |pe64|::write_pe64_linked_text_prefix(@spec, lay, main_off, @mutable pref_v, @mutable pref_buf[..]),
                 _ -> 0
             };
-            let mutable idata_buf: [u8; 4096];
-            let mutable idata_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
+            mutable idata_buf: [u8; 4096];
+            mutable idata_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
             let idata_ok: bool = uc_rel >= 32 && uc_rel <= 512
                 && |pe64|::write_pe64_linked_idata_section(@spec, lay, @mutable idata_v, @mutable idata_buf[..]);
             let text_used: u64 = match uc_rel <= 512 && clen <= |pe64|::PE_MAX_LINKED_CODE { true -> uc_rel + clen, _ -> 0 };
@@ -4519,7 +4496,7 @@ reaches |process_authority|::StandardOutput
             code: |fs|::File, clen: u64, pad_len: u64, idata: @[u8]) -> bool
         requires pad_len < 512
         blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
-            let mutable pad_buf: [u8; 512];
+            mutable pad_buf: [u8; 512];
             blocks? |executable_output|::write_bytes(file, hdr)
                 && blocks? |executable_output|::write_bytes(file, prefix)
                 && blocks? |stream_code|::copy_to(file, code, clen)
@@ -4548,7 +4525,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost terminates? {
         let t_start: |sys_time|::Instant = |sys_time|::instant_now();
-        let mutable sidx: |arena|::StreamDeclIndex;
+        mutable sidx: |arena|::StreamDeclIndex;
         let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, prog, @mutable sidx);
         let load_us: u64 = elapsed_us_since(t_start);
         let use_stream_p2: bool = loaded && pool.streaming_mode
@@ -4758,8 +4735,8 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemContentWrite
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let mutable rbuf: [u8; 512];
-            let mutable rlen: u64 = 0;
+            mutable rbuf: [u8; 512];
+            mutable rlen: u64 = 0;
             rep_app(@mutable rbuf, @mutable rlen, "{\"status\":\"");
             match rc == 0 {
                 true -> rep_app(@mutable rbuf, @mutable rlen, "ok"),
@@ -4821,7 +4798,7 @@ reaches |process_authority|::StandardOutput
             }
         }
         machine rep_u64(dst: @mutable [u8; 512], pos: @mutable u64, val: u64) terminates? {
-            let mutable tmp: [u8; 20];
+            mutable tmp: [u8; 20];
             let cnt: u64 = fill_r(@mutable tmp, val, 0);
             emit_r(dst, pos, @tmp, cnt);
             machine fill_r(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
@@ -4954,7 +4931,7 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    let mutable sidx: |arena|::StreamDeclIndex;
+    mutable sidx: |arena|::StreamDeclIndex;
     let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, prog, @mutable sidx);
     let plen: u64 = pool.len;
     let ok: bool = match loaded && plen <= |loader|::POOL_CAP {
@@ -4987,8 +4964,8 @@ reaches |process_authority|::StandardOutput
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> bool reaches |process_authority|::StandardOutput terminates? {
-        let mutable ir: |fir|::FlatIR;
-        let mutable cs: |chk|::CheckState;
+        mutable ir: |fir|::FlatIR;
+        mutable cs: |chk|::CheckState;
         ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
         cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
         let ok: bool = |cli|::cli_check_loaded_prog(src, ts, prog, @mutable ir, @mutable cs);
@@ -5033,16 +5010,16 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let mutable ir: |fir|::FlatIR;
-        let mutable cs: |chk|::CheckState;
-        let mutable out: |emit|::OutputBuffer;
-        let mutable st: |loader|::StreamPassStats;
-        let mutable link: |loader|::StreamLinkView;
+        mutable ir: |fir|::FlatIR;
+        mutable cs: |chk|::CheckState;
+        mutable out: |emit|::OutputBuffer;
+        mutable st: |loader|::StreamPassStats;
+        mutable link: |loader|::StreamLinkView;
         |loader|::stream_link_disabled(@mutable link);
 
-        let mutable dummy_k: [u8; 1];
-        let mutable dummy_p: [u32; 1];
-        let mutable dummy_t: [u32; 1];
+        mutable dummy_k: [u8; 1];
+        mutable dummy_p: [u32; 1];
+        mutable dummy_t: [u32; 1];
         let ok: bool = blocks? |loader|::stream_project_passes(
             pool, sidx, |loader|::STREAM_MODE_CHECK, |cli|::TGT_WINDOWS_X86_64, false,
             ts, prog, @mutable ir, @mutable cs, @mutable out, @mutable st,
@@ -5080,7 +5057,7 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    let mutable pool: |loader|::ProjectPool;
+    mutable pool: |loader|::ProjectPool;
     let _ok: bool = blocks? batch_check_one_project(path, @mutable pool, ts, prog);
 }
 
@@ -5136,15 +5113,15 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost terminates? {
         let t0: |sys_time|::Instant = |sys_time|::instant_now();
-        let mutable pool: |loader|::ProjectPool;
-        let mutable ts: |lex|::TokenStream;
-        let mutable prog: |arena|::ProgramArena;
-        let mutable chunk: [u8; 4096];
-        let mutable line: [u8; 512];
-        let mutable line_len: u64 = 0;
-        let mutable total: u64 = 0;
-        let mutable ok_cnt: u64 = 0;
-        let mutable fail_cnt: u64 = 0;
+        mutable pool: |loader|::ProjectPool;
+        mutable ts: |lex|::TokenStream;
+        mutable prog: |arena|::ProgramArena;
+        mutable chunk: [u8; 4096];
+        mutable line: [u8; 512];
+        mutable line_len: u64 = 0;
+        mutable total: u64 = 0;
+        mutable ok_cnt: u64 = 0;
+        mutable fail_cnt: u64 = 0;
         blocks? read_loop(
             file, @mutable chunk, @mutable line, @mutable line_len,
             @mutable total, @mutable ok_cnt, @mutable fail_cnt,
@@ -5386,7 +5363,7 @@ reaches |process_exit|::ProcessExit
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation
       + |time_host|::TimeHost {
-    let mutable plan: |cli_spec|::SpecCliPlan;
+    mutable plan: |cli_spec|::SpecCliPlan;
     let is_sc: bool = is_scan_argv(av);
     match is_sc {
         true -> {
@@ -5525,7 +5502,6 @@ reaches |process_exit|::ProcessExit
         |console|::Console::write_line("  --emit-psi <out.psi>       Emit canonical Terminal Psi wire artifact");
         |console|::Console::write_line("  --inputs <file>            Run newline-delimited batch inputs via Psi host");
         |console|::Console::write_line("  --outputs <dir>            Write results.tsv and termination.tsv to <dir>");
-        |console|::Console::write_line("  --entry-ram POS=HEX        Seed initial entry RAM byte/word for Psi run");
         |console|::Console::write_line("  --psi-work-budget <N>      Maximum Psi interpreter step budget");
         |console|::Console::write_line("  --floor-only               Disable optimizations beyond proof floor");
         |console|::Console::write_line("  --disable-optimization [P] Disable all passes or one named pass (repeatable)");
@@ -5617,7 +5593,7 @@ reaches |process_exit|::ProcessExit
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost {
-        let mutable found: [u8; 512];
+        mutable found: [u8; 512];
         let flen: u64 = blocks? |loader|::find_enclosing_build(@mutable found);
         transition flen > 0 && flen <= 512 {
             true -> blocks? finish(blocks? os_exec_with_file(av, plan, @found[0..flen], "omega-out.exe", budget)),
@@ -5676,7 +5652,7 @@ reaches |process_exit|::ProcessExit
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost {
-        let mutable out_buf: [u8; 512];
+        mutable out_buf: [u8; 512];
         let is_win: bool = plan.target == |cli|::TGT_NONE
             || plan.target == |cli|::TGT_WINDOWS_X86_64
             || plan.target == |cli|::TGT_WINDOWS_ARM64;

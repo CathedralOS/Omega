@@ -245,8 +245,6 @@ impl TerminalExecution<'_> {
                 .projected_qualifications
                 .clone_from(&result.projected_qualifications);
         }
-        let whole = &value.qualifications;
-        let projected = &value.projected_qualifications;
         if matches!(operation.kind, OperationKind::TransformContent { .. }) {
             terminal_semantics::content_transformations::validate_memberships(
                 &self.program.catalogs.types.structural_types,
@@ -254,22 +252,30 @@ impl TerminalExecution<'_> {
                 &self.program.catalogs.identities,
                 result,
                 derivations,
-                whole,
-                projected,
+                &value.qualifications,
+                &value.projected_qualifications,
             )
             .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
-        }
-        if whole
-            .iter()
-            .any(|domain| !result.qualifications.contains(domain))
-            || projected
+            value.qualifications.clone_from(&result.qualifications);
+            value
+                .projected_qualifications
+                .clone_from(&result.projected_qualifications);
+        } else {
+            // A base-typed parameter can hold a more qualified value. An intact
+            // move carries its memberships along with its storage and claims.
+            if result
+                .qualifications
                 .iter()
-                .any(|row| !result.projected_qualifications.contains(row))
-        {
-            return Err(malformed());
+                .any(|domain| !value.qualifications.contains(domain))
+            {
+                return Err(malformed());
+            }
+            storage.validate_projected_memberships(
+                self,
+                &value,
+                &result.projected_qualifications,
+            )?;
         }
-        value.qualifications = result.qualifications.clone();
-        value.projected_qualifications = result.projected_qualifications.clone();
         let mut frontier = self.live_affine_frontier.clone();
         let mut consumed = Vec::new();
         let transfers_custody =

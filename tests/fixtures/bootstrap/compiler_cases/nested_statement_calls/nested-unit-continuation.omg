@@ -1,5 +1,5 @@
 data Cell {value:u8;}
-        machine main()->u8 {let mutable c:Cell;
+        machine main()->u8 {mutable c:Cell;
             write(@mutable c); c.value
             machine write(c:@mutable Cell) {c.value=42;}
         }

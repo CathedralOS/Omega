@@ -98,7 +98,7 @@ machine j_append_byte(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, b: 
 }
 
 machine j_append_dec(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, val: u64) -> bool terminates? {
-    let mutable tmp: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    mutable tmp: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let cnt: u64 = fill_rev(@mutable tmp, val, 0);
     emit_rev(dst, pos, lim, @tmp, cnt)
 
@@ -178,7 +178,7 @@ public machine txn_journal_encode(
 ) -> u8 terminates? {
     $out_len = 0;
     let lim: u64 = match max_journal_bytes <= 2560 { true -> max_journal_bytes, _ -> 2560 };
-    let mutable p: u64 = 0;
+    mutable p: u64 = 0;
     let ok_hdr: bool = j_append_bytes(out_buf, @mutable p, lim, "omega-package-transaction 2\n", 28);
     let ok_cmd: bool = match rec.cmd_kind {
         1 -> ok_hdr && j_append_bytes(out_buf, @mutable p, lim, "install ", 8),
@@ -357,7 +357,7 @@ public machine txn_journal_decode(
         _ -> parse(bytes, bytes_len, max_file_bytes, out_rec)
     }
     machine parse(bytes: @[u8], lim: u64, max_file: u64, rec: @mutable JournalRecord) -> u8 terminates? {
-        let mutable pos: u64 = 0;
+        mutable pos: u64 = 0;
         let ok_hdr: bool = j_consume(bytes, lim, @mutable pos, "omega-package-transaction 2\n");
         let is_inst: bool = ok_hdr && j_consume(bytes, lim, @mutable pos, "install ");
         let is_upd: bool  = ok_hdr && !is_inst && j_consume(bytes, lim, @mutable pos, "update ");
@@ -567,7 +567,7 @@ machine pm_validate_git_source(
         _ -> build_args(out_arg_count)
     }
     machine build_args(out_arg_count: @mutable u64) -> u8 terminates? {
-        let mutable hargs: |fgit|::HardenedGitArgs;
+        mutable hargs: |fgit|::HardenedGitArgs;
         let ok: bool = |fgit|::build_hardened_git_args(@mutable hargs);
         transition ok {
             true -> { $out_arg_count = hargs.count; |fgit|::GIT_ACQ_OK },
@@ -596,7 +596,7 @@ machine pm_live_mutate_build(
     out: @mutable PmLiveTxnResult
 ) -> u8 terminates? {
     reset_pm_live_txn_result(out);
-    let mutable git_arg_cnt: u64 = 0;
+    mutable git_arg_cnt: u64 = 0;
     let git_rc: u8 = match is_git {
         true -> pm_validate_git_source(git_locator, git_commit_hex, offline, @mutable git_arg_cnt),
         _ -> 0
@@ -652,7 +652,7 @@ machine pm_live_mutate_build(
         out: @mutable PmLiveTxnResult
     ) -> u8
     requires ab_len <= 2048 terminates? {
-        let mutable hctx: |pkey|::Blake3Ctx;
+        mutable hctx: |pkey|::Blake3Ctx;
         |pkey|::blake3_init(@mutable hctx);
         |pkey|::blake3_update_bytes(@mutable hctx, @out.after_build[0..ab_len]);
         out.proposal_digest = |pkey|::blake3_final(@mutable hctx);
@@ -690,7 +690,7 @@ machine pm_live_mutate_build(
         lock_len: u64,
         out: @mutable PmLiveTxnResult
     ) terminates? {
-        let mutable rec: JournalRecord;
+        mutable rec: JournalRecord;
         reset_journal_record(@mutable rec);
         rec.cmd_kind = cmd_kind;
         rec.proposal_digest = out.proposal_digest;
@@ -798,15 +798,15 @@ public machine pm_live_audit_details(
         txn: @mutable |rev|::ReviewTxn,
         out: @mutable PmAuditDetailsOut
     ) -> u8 terminates? {
-        let mutable view: |ebuild|::EditableBuildView;
+        mutable view: |ebuild|::EditableBuildView;
         let _prc: u8 = |ebuild|::editable_build_project(build_src, build_len, @mutable view);
         |rev|::begin_review_txn(txn, custom_audit_mask);
         |rev|::project_audit_findings(txn, reach_mask, restricted_reqs);
         out.dep_count = view.dep_count;
         out.critical_mask = txn.critical_findings_mask;
-        let mutable pos: u64 = 0;
-        let mutable rev_buf: [u8; 1024];
-        let mutable rev_len: u64 = 0;
+        mutable pos: u64 = 0;
+        mutable rev_buf: [u8; 1024];
+        mutable rev_len: u64 = 0;
         let _frc: u8 = |rev|::format_review_audit_details(txn, @mutable rev_buf, @mutable rev_len);
         match rev_len <= 1024 {
             true -> pm_append_2048(@mutable out.text, @mutable pos, @rev_buf[0..rev_len]),
@@ -872,7 +872,7 @@ public machine pm_live_resume(
     out: @mutable PmLiveTxnResult
 ) -> u8 terminates? {
     reset_pm_live_txn_result(out);
-    let mutable rec: JournalRecord;
+    mutable rec: JournalRecord;
     let drc: u8 = txn_journal_decode(journal_raw, journal_len, 512, 2560, @mutable rec);
     transition drc != 0 {
         true -> { out.err_code = drc; drc },
@@ -887,7 +887,7 @@ public machine pm_live_resume(
         live_lock_len: u64,
         out: @mutable PmLiveTxnResult
     ) -> u8 terminates? {
-        let mutable action: u8 = 0;
+        mutable action: u8 = 0;
         let rrc: u8 = txn_resume_forward(rec, live_build, live_build_len, live_has_lock, live_lock, live_lock_len, @mutable action);
         out.resume_action = action;
         out.proposal_digest = rec.proposal_digest;
@@ -918,7 +918,7 @@ public machine pm_live_discard_review(
     live_lock_len: u64,
     txn: @mutable |rev|::ReviewTxn
 ) -> u8 terminates? {
-    let mutable rec: JournalRecord;
+    mutable rec: JournalRecord;
     let drc: u8 = txn_journal_decode(journal_raw, journal_len, 512, 2560, @mutable rec);
     transition drc != 0 {
         true -> drc,

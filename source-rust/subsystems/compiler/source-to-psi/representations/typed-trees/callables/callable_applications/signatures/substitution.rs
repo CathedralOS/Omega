@@ -262,7 +262,7 @@ impl CallableApplication {
                     .map(|argument| self.type_reference(program, *argument))
                     .collect::<Result<Vec<_>, _>>()?;
             }
-            applied.parameters = self.parameters(program, (&parameters).into())?;
+            let mut runtime_parameters = Vec::new();
             for (declared, applied_parameter) in program
                 .state_signature_type_parameters(declared)
                 .iter()
@@ -282,17 +282,25 @@ impl CallableApplication {
                 else {
                     return Err("runtime requirement projection is not a Value binder");
                 };
-                program.state_parameters.append_to_span(
-                    &mut applied.parameters,
-                    signature::StateParameter {
-                        symbol: applied_parameter.symbol,
-                        name: applied_parameter.name,
-                        type_reference,
-                        is_const: false,
-                        is_mutable: false,
-                        relevance: language_core::BindingRelevance::Relevant,
-                    },
-                );
+                runtime_parameters.push(signature::StateParameter {
+                    symbol: applied_parameter.symbol,
+                    name: applied_parameter.name,
+                    type_reference,
+                    is_const: false,
+                    is_mutable: false,
+                    relevance: language_core::BindingRelevance::Relevant,
+                });
+            }
+            let ordinary_parameters = self.parameters(program, (&parameters).into())?;
+            if runtime_parameters.is_empty() {
+                applied.parameters = ordinary_parameters;
+            } else {
+                let ordinary = program
+                    .state_parameters
+                    .span_or_empty(ordinary_parameters)
+                    .to_vec();
+                runtime_parameters.extend(ordinary);
+                applied.parameters = program.state_parameters.insert_many(runtime_parameters);
             }
             applied.return_type = self.type_reference(program, declared.return_type)?;
             applied.contracts = HandleSpan::empty();
@@ -517,7 +525,7 @@ impl CallableApplication {
                                 && application.binder_arguments.is_empty()
                                 && program.symbols.symbols().nodes().is_valid(*base_symbol)
                                 && program.symbols.get(*base_symbol).kind
-                                    == symbols::SymbolKind::Proposition =>
+                                    == symbols::SymbolKind::MathematicalDefinition =>
                             {
                                 application.proposition = *base_symbol;
                                 application.name = base_name.clone();

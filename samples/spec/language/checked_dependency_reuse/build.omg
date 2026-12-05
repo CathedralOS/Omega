@@ -3,7 +3,7 @@ use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "checked_dependency_reuse" };
-    let mutable dependency_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../support/checked_dependency_reuse" });
+    mutable dependency_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../support/checked_dependency_reuse" });
     |dependency|::with_alias(@mutable dependency_dependency, "dependency");
     let dependency_registration: DependencyRegistration = Build::dependency(builder, dependency_dependency);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);

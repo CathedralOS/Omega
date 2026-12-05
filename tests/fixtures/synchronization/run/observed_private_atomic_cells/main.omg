@@ -17,7 +17,7 @@ machine expect(actual: u32, wanted: u32) crashes? Trap {
 }
 
 machine main() terminates? crashes? Trap {
-    let mutable flag: Flag;
+    mutable flag: Flag;
     flag.neighbor.store(11, Publish);
     acquire(@flag);
     let prior: u32 = flag.held.swap(0, ReceivePublish);

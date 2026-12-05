@@ -519,7 +519,7 @@ fn open_list_reversal_uses_its_tail_induction_hypothesis() {
 fn related_at_a_type(left: &str, right: &str) -> String {
     format!(
         "{}
-proposition same_count<T>(a: Tagged<T>, b: Tagged<T>) =
+let same_count<T>(a: Tagged<T>, b: Tagged<T>): |proof|::Type<0> =
     |proof|::Identity::<Nat>(count::<T>(a), count::<T>(b));
 
 machine same_count_more(x: u64, y: u64, t: Tagged<u64>)

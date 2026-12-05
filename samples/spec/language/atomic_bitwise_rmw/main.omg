@@ -37,6 +37,6 @@ machine exercise(main: @mutable Main) {
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
-    let mutable entry_storage: Main;
+    mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

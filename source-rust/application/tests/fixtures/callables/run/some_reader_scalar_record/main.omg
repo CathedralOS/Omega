@@ -15,9 +15,9 @@ machine read(reader: @mutable Reader) -> u8 {
 }
 
 machine main() crashes? Trap {
-    let mutable byte: u8 = 17u8;
-    let mutable socket: Socket = Socket { unused: 93u8, byte: 41u8 };
-    let mutable readers: [Reader; 2] = [
+    mutable byte: u8 = 17u8;
+    mutable socket: Socket = Socket { unused: 93u8, byte: 41u8 };
+    mutable readers: [Reader; 2] = [
         Reader { state: @mutable byte, read: read_byte },
         Reader { state: @mutable socket, read: read_socket }
     ];

@@ -16,7 +16,7 @@ ensures result == 0u64
 
 
 machine main() crashes? Trap {
-    let mutable counter: u64 = 0u64;
+    mutable counter: u64 = 0u64;
     let ready: bool = true;
     let first: bool = ready && bump(@mutable counter);
     let kept: u64 = untouched(counter);

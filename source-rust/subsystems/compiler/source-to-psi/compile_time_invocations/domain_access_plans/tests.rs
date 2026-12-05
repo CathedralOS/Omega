@@ -787,7 +787,7 @@ fn a_prepared_execution_owner_cannot_escape_its_backing() {
         }
         machine keep<'storage>(backing: @'storage mutable [u8]) -> MaybeOwner<'storage>
         reaches none {
-            let mutable scratch: [u8; 1] = [0u8];
+            mutable scratch: [u8; 1] = [0u8];
             match |activation|::prepare::<u8, u8, worker, |task|::ActivationStorage::Fixed>(7u8, BACKING) {
                 |activation|::ActivationPreparation::Ready { owner } -> MaybeOwner::Kept { owner: owner },
                 |activation|::ActivationPreparation::Rejected { arguments, retained } -> MaybeOwner::Empty,
@@ -857,7 +857,7 @@ fn stepping_keeps_the_original_backing_live_in_both_outcomes() {
         }
         machine advance<'storage>(backing: @'storage mutable [u8]) -> Outcome<'storage>
             blocks? crashes? Trap crashes? Abort terminates? {
-            let mutable scratch: [u8; 1] = [0u8];
+            mutable scratch: [u8; 1] = [0u8];
             match |activation|::prepare::<u8, u8, worker, |task|::ActivationStorage::Fixed>(7u8, BACKING) {
                 |activation|::ActivationPreparation::Ready { owner } ->
                     match blocks? |activation|::step_fixed::<u8, u8, worker>(move owner) {
@@ -1680,7 +1680,7 @@ fn a_selected_external_observation_survives_evaluation_before_supply() {
     const ORIGINAL: &str = include_str!("selected_access_plan_family.omg");
     let constructor = r"|access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(stamp)] })";
     let plan = format!(
-        r#"let mutable plan: |layout|::AccessPlan = {constructor};
+        r#"mutable plan: |layout|::AccessPlan = {constructor};
         |access|::observe(@mutable plan, |reflect|::field(Ticket::number),
             |layout|::FieldAccess::External {{
                 read: |layout|::ExternalRead::Read, write: false, exposure: |layout|::Exposure::Exported
@@ -1812,7 +1812,7 @@ fn a_selected_trait_reader_uses_only_its_authorized_ticket() {
     let original = include_str!("selected_access_plan_family.omg");
     let constructor = "|access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(stamp)] })";
     let policy = format!(
-        r"let mutable plan: |layout|::AccessPlan = {constructor};
+        r"mutable plan: |layout|::AccessPlan = {constructor};
         |access|::allow_readers(@mutable plan, |layout|::AccessRegion::Subject {{ schema: schema }}, READERS);
         plan"
     );
@@ -1869,7 +1869,7 @@ fn actual_governed_reads_and_delegated_writes_execute_and_refuse_denied_axes() {
     let original = include_str!("selected_access_plan_family.omg");
     // change lends write access. Its helper also needs issuance authority to
     // keep Stamped on the Ticket after changing its number.
-    let plan = r#"let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema,
+    let plan = r#"mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema,
             |layout|::Issuance::Only { routes: [|reflect|::callable(stamp), |reflect|::callable(write_number)] });
         |access|::allow_readers(@mutable plan,
             |layout|::AccessRegion::Subject { schema: schema },
@@ -1884,7 +1884,7 @@ fn actual_governed_reads_and_delegated_writes_execute_and_refuse_denied_axes() {
         1,
     ).replace(
         "let observed: i32 = number(stamped(Ticket { number: 4 }));",
-        "let mutable ticket: Ticket in Stamped = stamped(Ticket { number: 4 });\n    change(@mutable ticket);\n    let observed: i32 = number(ticket);",
+        "mutable ticket: Ticket in Stamped = stamped(Ticket { number: 4 });\n    change(@mutable ticket);\n    let observed: i32 = number(ticket);",
     ).replace("observed == 4", "observed == 41") + r#"
 
 machine change(ticket: @mutable Ticket in Stamped) { write_number(ticket); }
@@ -2432,7 +2432,7 @@ public data CellView = CellStorage in Cell::Mapped;
 public CellLayout satisfies |layout|::FixedLayout<Cell> {
     public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
-        let mutable entries: [|layout|::FieldEntry; 64];
+        mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,
             representation: |layout|::FieldPlan::At { offset: 0 },
@@ -2444,7 +2444,7 @@ public CellLayout satisfies |layout|::FixedLayout<Cell> {
 public CellPolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan
     reaches none {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(
             @mutable plan,
             |reflection|::field(Cell::value),
@@ -2596,7 +2596,7 @@ machine write_account(account: @mutable Account) { account.balance = 1; }
 
 WholePolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
-        let mutable plan: |layout|::AccessPlan =
+        mutable plan: |layout|::AccessPlan =
             |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(read_account)]);
         |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(write_account)]);
@@ -2606,7 +2606,7 @@ WholePolicy satisfies |layout|::AccessPolicy {
 
 EnumeratedPolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
-        let mutable plan: |layout|::AccessPlan =
+        mutable plan: |layout|::AccessPlan =
             |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::allow_readers(
             @mutable plan,
@@ -2624,7 +2624,7 @@ EnumeratedPolicy satisfies |layout|::AccessPolicy {
 
 NamedPolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
-        let mutable plan: |layout|::AccessPlan =
+        mutable plan: |layout|::AccessPlan =
             |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::allow_readers(
             @mutable plan,
@@ -2652,7 +2652,7 @@ NamedPolicy satisfies |layout|::AccessPolicy {
 
 SubsetPolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
-        let mutable plan: |layout|::AccessPlan =
+        mutable plan: |layout|::AccessPlan =
             |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::allow_readers(
             @mutable plan,
@@ -2666,7 +2666,7 @@ SubsetPolicy satisfies |layout|::AccessPolicy {
 
 ForeignSchemaPolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
-        let mutable plan: |layout|::AccessPlan =
+        mutable plan: |layout|::AccessPlan =
             |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::allow_writers(
             @mutable plan,
@@ -2679,7 +2679,7 @@ ForeignSchemaPolicy satisfies |layout|::AccessPolicy {
 
 ForeignFieldsPolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
-        let mutable plan: |layout|::AccessPlan =
+        mutable plan: |layout|::AccessPlan =
             |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::allow_readers(
             @mutable plan,
@@ -2692,7 +2692,7 @@ ForeignFieldsPolicy satisfies |layout|::AccessPolicy {
 
 ForeignSlicePolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
-        let mutable plan: |layout|::AccessPlan =
+        mutable plan: |layout|::AccessPlan =
             |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::allow_writers(
             @mutable plan,
@@ -2801,7 +2801,7 @@ public domain u32::WholeScalar access WholeScalarPolicy;
 
 EmptySelectionPolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
-        let mutable plan: |layout|::AccessPlan =
+        mutable plan: |layout|::AccessPlan =
             |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::allow_readers(@mutable plan, |reflect|::fields(u32), []);
         |access|::allow_writers(@mutable plan, |reflect|::fields_from_schema(@schema), []);
@@ -2811,7 +2811,7 @@ EmptySelectionPolicy satisfies |layout|::AccessPolicy {
 
 WholeScalarPolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
-        let mutable plan: |layout|::AccessPlan =
+        mutable plan: |layout|::AccessPlan =
             |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::allow_readers(@mutable plan, schema, []);
         |access|::allow_writers(@mutable plan, schema, []);
@@ -3170,7 +3170,7 @@ public CustomPolicy<
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
     reaches none
     {
-        let mutable plan: |layout|::AccessPlan = |access|::new_plan(
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
             @schema,
             |layout|::Issuance::Only { routes: [Issuer] }
         );
@@ -3361,7 +3361,7 @@ public data Choice {
 public domain Choice::WholeChoice access ChoicePolicy;
 ChoicePolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
-        let mutable plan: |layout|::AccessPlan =
+        mutable plan: |layout|::AccessPlan =
             |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(inspect_choice)]);
         |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(replace_choice)]);
@@ -3381,7 +3381,7 @@ public machine replace_choice(c: @mutable Choice in WholeChoice, next: Choice in
 }
 
 public machine main() -> u32 {
-    let mutable c: Choice in WholeChoice = Choice::Second as +WholeChoice;
+    mutable c: Choice in WholeChoice = Choice::Second as +WholeChoice;
     replace_choice(@mutable c, Choice::First { value: 19u32 } as +WholeChoice);
     inspect_choice(@c)
 }
@@ -3431,7 +3431,7 @@ use {omega}/language/core/reflect/reflect.omg as reflect;
 public domain u32::Protected access ProtectedPolicy;
 ProtectedPolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
-        let mutable plan: |layout|::AccessPlan =
+        mutable plan: |layout|::AccessPlan =
             |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(read_vault)]);
         |access|::allow_writers(
@@ -3452,14 +3452,14 @@ public machine write_vault(v: @mutable Vault, next: u32 in Protected) {
     write_helper(v, next);
 }
 public machine replace_local(a: u32 in Protected, b: u32 in Protected) {
-    let mutable x: u32 in Protected = a;
+    mutable x: u32 in Protected = a;
     x = b;
 }
 
 public machine main() -> u32 in Protected {
     let first: u32 in Protected = 7u32 as +Protected;
     let second: u32 in Protected = 42u32 as +Protected;
-    let mutable vault: Vault = Vault { secret: first };
+    mutable vault: Vault = Vault { secret: first };
     replace_local(first, second);
     write_vault(@mutable vault, second);
     read_vault(@vault)
@@ -3569,7 +3569,7 @@ public machine main() -> u32 in Protected {
     // Negative twin 2d: unauthorized overwrite of mutable scalar local rejects.
     let denied_local_write = scalar_whole.replace(
         "let second: u32 in Protected = 42u32 as +Protected;",
-        "let mutable second: u32 in Protected = 42u32 as +Protected;\n    second = first;",
+        "mutable second: u32 in Protected = 42u32 as +Protected;\n    second = first;",
     );
     let err = judge(&denied_local_write)
         .expect_err("unauthorized overwrite of governed scalar local must reject");
