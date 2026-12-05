@@ -234,15 +234,17 @@ pub(crate) fn validate_establish_scalar_array(
         return malformed("scalar array establishment has no structural result");
     };
     if !result.projected_qualifications.is_empty() {
-        let path = terminal_semantics::scalar_qualifications::array_leaf_membership_path(
+        let projection = terminal_semantics::scalar_qualifications::scalar_array_leaf_projection(
             module,
             result.structural_type,
         );
         if elements.is_empty()
-            || !result
-                .projected_qualifications
-                .iter()
-                .all(|row| Some(&row.path) == path.as_ref())
+            || !projection.is_some_and(|(_, path)| {
+                result
+                    .projected_qualifications
+                    .iter()
+                    .all(|row| row.path == path)
+            })
         {
             return malformed("scalar array membership must select every primitive leaf");
         }

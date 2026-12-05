@@ -1335,10 +1335,13 @@ fn primitive_result_domains(
 
 /// The projection common to every primitive leaf of a fixed array. Its shape
 /// depends on the nesting of the array, so a symbolic extent needs no value.
-pub fn array_leaf_membership_path(
+pub fn scalar_array_leaf_projection(
     module: &TerminalModule,
     mut carrier: semantic_vocabulary::StructuralTypeId,
-) -> Option<Vec<terminal_psi::StructuralPathSegment>> {
+) -> Option<(
+    semantic_vocabulary::StructuralTypeId,
+    Vec<terminal_psi::StructuralPathSegment>,
+)> {
     let mut path = Vec::new();
     for _ in 0..module.types.structural_types.len() {
         match module.structural_type(carrier)?.shape {
@@ -1347,7 +1350,7 @@ pub fn array_leaf_membership_path(
                 carrier = element;
             }
             terminal_psi::StructuralTypeShape::PrimitiveScalar(_) if !path.is_empty() => {
-                return Some(path);
+                return Some((carrier, path));
             }
             _ => return None,
         }
@@ -1360,7 +1363,7 @@ fn scalar_array_leaf_domains(
     result: &terminal_psi::StructuralOperationResult,
     leaf: &terminal_psi::StructuralTypeDeclaration,
 ) -> Result<Vec<ScalarDomainId>, ScalarQualificationError> {
-    let path = array_leaf_membership_path(module, result.structural_type).ok_or(
+    let (_, path) = scalar_array_leaf_projection(module, result.structural_type).ok_or(
         ScalarQualificationError::MalformedStructuralFoundation(
             "scalar array has no primitive leaf",
         ),
