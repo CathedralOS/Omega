@@ -350,6 +350,7 @@ impl Program<'_> {
             if is_placement_lifecycle {
                 self.record_access_lifecycle(context, id, target, &signature)?;
             }
+            self.validate_run_custody_placement(context, target)?;
             return Ok(Some((id, signature)));
         }
         if typed.symbols.sealed_intrinsic(target)
@@ -618,5 +619,278 @@ impl Program<'_> {
             self.record_native_callback_boundary(context, id, target)?;
         }
         Ok(Some((id, signature)))
+    }
+
+    fn validate_run_custody_placement(
+        &mut self,
+        context: MachineId,
+        target: SymbolHandle,
+    ) -> Checked<()> {
+        use crate::body::{Qualification, ValueType};
+        use crate::source_state::domain::{AccessPlanJudgment, ProofFact};
+        use crate::source_state::static_applications::StaticMachineBindingValue;
+        use access_vocabulary::{AccessExposure, ObservationDemand};
+        use language_core::sealed_intrinsics::{
+            ByteRunOperation, CompilerPrimitive, RunSliceOperation, SealedIntrinsic,
+        };
+        use semantic_vocabulary::{IntegerSign, ScalarType};
+
+        let Some(SealedIntrinsic::CompilerPrimitive(primitive)) =
+            self.typed.sealed_callable(target)
+        else {
+            return Ok(());
+        };
+        if !matches!(
+            primitive,
+            CompilerPrimitive::RunSlice(_) | CompilerPrimitive::ByteRun(_)
+        ) {
+            return Ok(());
+        }
+        let unavailable = |reason| crate::read::refuse_at(context, crate::Unserved::Call(reason));
+        let source = crate::SourceOrigin::of(
+            self.typed
+                .symbols
+                .symbol_source_span(target)
+                .unwrap_or_default(),
+        );
+        let instantiation = self
+            .typed
+            .machine_instantiation(target)
+            .map_err(unavailable)?
+            .ok_or_else(|| unavailable("run custody boundary lost its specialization receipt"))?;
+        let template_symbol = instantiation.template();
+        let template_machine = self
+            .typed
+            .machine(template_symbol)
+            .ok_or_else(|| unavailable("run custody boundary lost its template declaration"))?;
+        let type_params = self.typed.machine_type_parameters(template_machine);
+        let bindings = self
+            .typed
+            .expression_table
+            .static_machine_application_bindings(instantiation.binding_application());
+        let bound_type =
+            |param: SymbolHandle| -> Option<crate::source_state::types::TypeReferenceHandle> {
+                bindings.iter().find_map(|binding| match binding.value {
+                    StaticMachineBindingValue::Type(reference) if binding.parameter == param => {
+                        Some(reference)
+                    }
+                    _ => None,
+                })
+            };
+
+        let (p_ref, t_ref_opt) = match primitive {
+            CompilerPrimitive::RunSlice(_) => {
+                let Some([p_param, t_param]) = type_params.as_array() else {
+                    return Err(unavailable("run slice lost its P and T binders"));
+                };
+                let (Some(p_ref), Some(t_ref)) =
+                    (bound_type(p_param.symbol), bound_type(t_param.symbol))
+                else {
+                    return Err(unavailable("run slice needs concrete P and T arguments"));
+                };
+                (p_ref, Some(t_ref))
+            }
+            CompilerPrimitive::ByteRun(_) => {
+                let Some([p_param]) = type_params.as_array() else {
+                    return Err(unavailable("byte run custody lost its P binder"));
+                };
+                let Some(p_ref) = bound_type(p_param.symbol) else {
+                    return Err(unavailable("byte run custody needs a concrete P argument"));
+                };
+                (p_ref, None)
+            }
+            _ => return Ok(()),
+        };
+
+        let p_value = self.value_type(context, p_ref)?;
+        if matches!(p_value, ValueType::Rigid(_)) {
+            return Err(unavailable(
+                "run custody placement needs a closed placement index",
+            ));
+        }
+        let p_qual = p_value.qualification();
+        if p_qual.domains.is_empty() {
+            return Err(crate::reject(
+                context,
+                source,
+                format!(
+                    "storage placement index `{}` must name a domain-qualified type",
+                    self.typed.display_type_reference_with_constraints(p_ref)
+                ),
+            ));
+        }
+
+        if let Some(t_ref) = t_ref_opt {
+            let t_value = self.value_type(context, t_ref)?;
+            if matches!(t_value, ValueType::Rigid(_)) {
+                return Err(unavailable("run slice needs a closed element type"));
+            }
+            if p_value
+                .qualified(Qualification::NONE)
+                .map(ValueType::erased)
+                != t_value
+                    .qualified(Qualification::NONE)
+                    .map(ValueType::erased)
+            {
+                return Err(crate::reject(
+                    context,
+                    source,
+                    format!(
+                        "storage placement index `{}` does not qualify element type `{}`",
+                        self.typed.display_type_reference_with_constraints(p_ref),
+                        self.typed.display_type_reference_with_constraints(t_ref),
+                    ),
+                ));
+            }
+            if !t_value
+                .qualification()
+                .domains
+                .is_subset_of(&p_qual.domains)
+            {
+                return Err(crate::reject(
+                    context,
+                    source,
+                    format!(
+                        "storage placement index `{}` must retain every domain of `{}`",
+                        self.typed.display_type_reference_with_constraints(p_ref),
+                        self.typed.display_type_reference_with_constraints(t_ref),
+                    ),
+                ));
+            }
+        } else {
+            let is_u8 = matches!(
+                p_value.qualified(Qualification::NONE).map(ValueType::erased),
+                Some(ValueType::Scalar(ScalarType::Integer(int), _))
+                    if int.sign() == IntegerSign::Unsigned && int.bits() == Some(8)
+            );
+            if !is_u8 {
+                return Err(crate::reject(
+                    context,
+                    source,
+                    format!(
+                        "byte run custody requires placement index `{}` to qualify `u8`",
+                        self.typed.display_type_reference_with_constraints(p_ref),
+                    ),
+                ));
+            }
+        }
+
+        let requires_write = matches!(
+            primitive,
+            CompilerPrimitive::RunSlice(RunSliceOperation::Mutable)
+        );
+        let rejects_value_predicate = matches!(
+            primitive,
+            CompilerPrimitive::RunSlice(RunSliceOperation::Mutable)
+                | CompilerPrimitive::ByteRun(ByteRunOperation::InitializeZeroedBytes)
+        );
+
+        for domain in p_qual.domains.members() {
+            let definition = self.domain_theory(context, domain)?.clone();
+            if rejects_value_predicate {
+                let facts = self.typed.proof_facts.span_or_empty(definition.facts);
+                let has_predicate = facts.iter().any(|fact| {
+                    !matches!(fact, ProofFact::Expression(_))
+                        || self
+                            .typed
+                            .proof_facts
+                            .span_or_empty(definition.facts)
+                            .iter()
+                            .any(|row| match row {
+                                ProofFact::Expression(expr) => !matches!(
+                                    self.typed.expression_table.expression(*expr),
+                                    crate::source_state::expression::ExpressionNode::Boolean(true)
+                                ),
+                                _ => true,
+                            })
+                });
+                if has_predicate {
+                    return Err(crate::reject(
+                        context,
+                        source,
+                        "mutable or zeroed byte run custody cannot target a predicate-restricted domain",
+                    ));
+                }
+            }
+            if let Some(policy) = &definition.access_policy {
+                let AccessPlanJudgment::Checked(checked) = &policy.plan else {
+                    return Err(crate::reject(
+                        context,
+                        source,
+                        "run custody access policy has not produced a checked placement plan",
+                    ));
+                };
+                if matches!(primitive, CompilerPrimitive::RunSlice(_)) {
+                    if checked.normalized.reach.services().len() != 0
+                        || !checked.normalized.readers.is_empty()
+                        || !checked.normalized.writers.is_empty()
+                    {
+                        return Err(crate::reject(
+                            context,
+                            source,
+                            "Run::as_slice requires ordinary native Stable RAM placement without custom reach or caller restrictions",
+                        ));
+                    }
+                    let governed_count = checked
+                        .normalized
+                        .schema
+                        .governed_fields()
+                        .map_or(0, |fields| fields.len());
+                    if governed_count > 0 && checked.normalized.observations.len() != governed_count
+                    {
+                        return Err(crate::reject(
+                            context,
+                            source,
+                            "Run::as_slice requires every field to allow ordinary native Stable RAM access",
+                        ));
+                    }
+                    for (_, observation) in &checked.normalized.observations {
+                        let Some((demand, exposure)) = observation else {
+                            return Err(crate::reject(
+                                context,
+                                source,
+                                "Run::as_slice cannot view a placement with inaccessible fields",
+                            ));
+                        };
+                        if *exposure != AccessExposure::Exported {
+                            return Err(crate::reject(
+                                context,
+                                source,
+                                "Run::as_slice cannot expose binding-private fields",
+                            ));
+                        }
+                        match demand {
+                            ObservationDemand::Stable { read, write, .. } => {
+                                if !*read || (requires_write && !*write) {
+                                    return Err(crate::reject(
+                                        context,
+                                        source,
+                                        "Run::as_slice placement lacks required Stable read/write capability",
+                                    ));
+                                }
+                            }
+                            ObservationDemand::External { .. } | ObservationDemand::Atomic(_) => {
+                                return Err(crate::reject(
+                                    context,
+                                    source,
+                                    "Run::as_slice requires Stable RAM placement, not external or atomic storage",
+                                ));
+                            }
+                        }
+                    }
+                } else if matches!(
+                    primitive,
+                    CompilerPrimitive::ByteRun(ByteRunOperation::InitializeZeroedBytes)
+                ) && checked.normalized.reach.services().len() != 0
+                {
+                    return Err(crate::reject(
+                        context,
+                        source,
+                        "Run::initialize_zeroed_bytes requires ordinary native RAM placement",
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }

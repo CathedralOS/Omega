@@ -4,6 +4,7 @@ use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::ByteSequenceView;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::byte_sequences::storage::ByteSequenceStorage;
+use terminal_psi::StructuralAccess;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BoundaryByteWriteScope {
@@ -100,6 +101,22 @@ impl BoundaryByteBufferBinding {
                     },
                 )
             }
+            ByteSequenceBinding::Representation(view)
+                if view.access() == StructuralAccess::MutableBorrow =>
+            {
+                if scope != BoundaryByteWriteScope::View {
+                    return Err(malformed());
+                }
+                source.validate_presented_referent(execution)?;
+                let read = source.read_view(execution)?;
+                let mut bytes =
+                    ByteSequenceStorage::zeroed(read.len(), execution.account.as_ref())?;
+                for (index, slot) in bytes.bytes_mut().iter_mut().enumerate() {
+                    *slot = read.read(index)?;
+                }
+                let length = u64::try_from(view.len()).map_err(|_| malformed())?;
+                (bytes, length)
+            }
             ByteSequenceBinding::Immutable(_) | ByteSequenceBinding::Representation(_) => {
                 return Err(malformed());
             }
@@ -166,6 +183,16 @@ impl BoundaryByteBufferBinding {
                     capacity
                 }
             }
+            ByteSequenceBinding::Representation(view)
+                if view.access() == StructuralAccess::MutableBorrow =>
+            {
+                if self.scope != BoundaryByteWriteScope::View {
+                    return Err(malformed());
+                }
+                self.source.validate_presented_referent(execution)?;
+                let _ = view.provider_byte_window()?;
+                u64::try_from(view.len()).map_err(|_| malformed())?
+            }
             ByteSequenceBinding::Immutable(_) | ByteSequenceBinding::Representation(_) => {
                 return Err(malformed());
             }
@@ -201,6 +228,28 @@ impl BoundaryByteBufferBinding {
             }
             ByteSequenceBinding::MutableOwner { home, .. } => {
                 *execution.byte_owner_bytes_mut(&home)? = ByteSequenceView::new(buffer.bytes);
+            }
+            ByteSequenceBinding::Representation(view)
+                if view.access() == StructuralAccess::MutableBorrow =>
+            {
+                if let Some((allocation, offset, length)) = view.provider_byte_window()? {
+                    if length != buffer.bytes().len() {
+                        return Err(malformed());
+                    }
+                    let crate::storage_providers::ProviderStorageSlot::Live { allocation, .. } =
+                        execution.provider_storage.allocations.get_mut(allocation)
+                    else {
+                        return Err(malformed());
+                    };
+                    let mut guard = allocation
+                        .bytes_mut()
+                        .write()
+                        .map_err(TerminalInterpretError::ResidentStorage)?;
+                    let target = guard.get_mut(offset..offset + length).ok_or(malformed())?;
+                    target.copy_from_slice(buffer.bytes());
+                } else if !buffer.bytes().is_empty() {
+                    return Err(malformed());
+                }
             }
             ByteSequenceBinding::Immutable(_) | ByteSequenceBinding::Representation(_) => {
                 return Err(malformed());

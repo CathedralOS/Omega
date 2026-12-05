@@ -252,6 +252,52 @@ pub(crate) fn settle_empty_releases<'execution>(
                     target_vocabulary::BoundaryRealization::RunPartition(operation),
                 )
             }
+            Some(CheckedBoundaryExecution::RunSlice(operation)) => {
+                let fail = |reason: &str| {
+                    vec![
+                        Diagnostic::error(format!("run slice {:?}: {reason}", boundary.id,))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                            ),
+                    ]
+                };
+                terminal_semantics::run_slice_contract(&module.types.structural_types, boundary)
+                    .map_err(fail)?;
+                (
+                    CompilerIntrinsicExecutionIdentity::RunSlice(operation),
+                    target_vocabulary::BoundaryRealization::RunSlice(operation),
+                )
+            }
+            Some(CheckedBoundaryExecution::ByteRun(operation)) => {
+                let fail = |reason: &str| {
+                    vec![
+                        Diagnostic::error(format!("byte run {:?}: {reason}", boundary.id,))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                            ),
+                    ]
+                };
+                match operation {
+                    language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => {
+                        terminal_semantics::byte_run_initialize_contract(
+                            &module.types.structural_types,
+                            boundary,
+                        )
+                        .map_err(fail)?;
+                    }
+                    language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun => {
+                        terminal_semantics::byte_run_retire_contract(
+                            &module.types.structural_types,
+                            boundary,
+                        )
+                        .map_err(fail)?;
+                    }
+                }
+                (
+                    CompilerIntrinsicExecutionIdentity::ByteRun(operation),
+                    target_vocabulary::BoundaryRealization::ByteRun(operation),
+                )
+            }
             _ => continue,
         };
         let fail = |reason: &str| {

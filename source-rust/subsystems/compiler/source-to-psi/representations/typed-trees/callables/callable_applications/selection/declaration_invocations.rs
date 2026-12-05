@@ -649,6 +649,8 @@ impl TypedTrees {
                 Some(SealedIntrinsic::CompilerPrimitive(
                     CompilerPrimitive::NativeBorrow(_)
                         | CompilerPrimitive::RunPartition(_)
+                        | CompilerPrimitive::RunSlice(_)
+                        | CompilerPrimitive::ByteRun(_)
                         | CompilerPrimitive::Collection(_)
                 ))
             )

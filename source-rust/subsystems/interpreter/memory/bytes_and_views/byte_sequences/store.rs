@@ -62,7 +62,8 @@ impl TerminalExecution<'_> {
             MutableByteSequenceStorage::Owned(home) => {
                 *self.byte_owner_bytes_mut(&home)? = bytes.owned_snapshot();
             }
-            MutableByteSequenceStorage::Array { .. } => return Err(malformed()),
+            MutableByteSequenceStorage::Array { .. }
+            | MutableByteSequenceStorage::Representation(_) => return Err(malformed()),
         }
         Ok(())
     }

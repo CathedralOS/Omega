@@ -137,6 +137,12 @@ impl<'a> Reviewer<'a> {
             Some(terminal_psi::CheckedBoundaryExecution::RunPartition(operation)) => {
                 Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::RunPartition(operation))
             }
+            Some(terminal_psi::CheckedBoundaryExecution::RunSlice(operation)) => {
+                Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::RunSlice(operation))
+            }
+            Some(terminal_psi::CheckedBoundaryExecution::ByteRun(operation)) => {
+                Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::ByteRun(operation))
+            }
             _ => lifecycle.or(generated_accessor),
         };
         if let Some(intrinsic) = intrinsic {

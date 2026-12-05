@@ -137,7 +137,9 @@ impl Field<language_core::sealed_intrinsics::HostedOperation> for HostedOperatio
     }
 }
 
-use language_core::sealed_intrinsics::{ActivationOperation, RunPartitionOperation};
+use language_core::sealed_intrinsics::{
+    ActivationOperation, ByteRunOperation, RunPartitionOperation, RunSliceOperation,
+};
 wire_enum! {
     ActivationOp: ActivationOperation, "activation control operation" {
         0 => Park,
@@ -155,6 +157,11 @@ wire_enum! {
         13 => StepSplitProgress,
     }
     RunPartitionOp: RunPartitionOperation, "run partition operation" { 0 => Split, 1 => Merge }
+    RunSliceOp: RunSliceOperation, "run slice operation" { 0 => Shared, 1 => Mutable }
+    ByteRunOp: ByteRunOperation, "byte run operation" {
+        0 => InitializeZeroedBytes,
+        1 => RetireByteRun,
+    }
     Execution: CheckedBoundaryExecution, "checked boundary execution" {
         0 => Provider,
         1 => AccessInitialize,
@@ -171,6 +178,8 @@ wire_enum! {
         12 => LayoutTargetFacts,
         13 => OwnedActivation(operation: ActivationOp),
         14 => RunPartition(operation: RunPartitionOp),
+        15 => RunSlice(operation: RunSliceOp),
+        16 => ByteRun(operation: ByteRunOp),
     }
     Role: BoundaryDeclarationRole, "BoundaryDeclarationRole" { 0 => Callable, 1 => ContractEvidence }
     RequirementKind: BoundaryRequirementKind, "BoundaryRequirementKind" {
@@ -293,6 +302,22 @@ mod execution_tag_tests {
                 CheckedBoundaryExecution::RunPartition(RunPartitionOperation::Merge),
                 [14_u8, 1],
             ),
+            (
+                CheckedBoundaryExecution::RunSlice(RunSliceOperation::Shared),
+                [15_u8, 0],
+            ),
+            (
+                CheckedBoundaryExecution::RunSlice(RunSliceOperation::Mutable),
+                [15_u8, 1],
+            ),
+            (
+                CheckedBoundaryExecution::ByteRun(ByteRunOperation::InitializeZeroedBytes),
+                [16_u8, 0],
+            ),
+            (
+                CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetireByteRun),
+                [16_u8, 1],
+            ),
         ] {
             let mut writer = Writer::default();
             Execution::write(&mut writer, &value).unwrap();
@@ -305,6 +330,10 @@ mod execution_tag_tests {
         assert!(Execution::read(&mut Reader::new(&[])).is_err());
         assert!(Execution::read(&mut Reader::new(&[14])).is_err());
         assert!(Execution::read(&mut Reader::new(&[14, 2])).is_err());
+        assert!(Execution::read(&mut Reader::new(&[15])).is_err());
+        assert!(Execution::read(&mut Reader::new(&[15, 2])).is_err());
+        assert!(Execution::read(&mut Reader::new(&[16])).is_err());
+        assert!(Execution::read(&mut Reader::new(&[16, 2])).is_err());
         assert!(Execution::read(&mut Reader::new(&[255])).is_err());
     }
 }

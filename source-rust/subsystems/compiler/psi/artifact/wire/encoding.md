@@ -2023,6 +2023,14 @@ import. Its owned request and result share the same closed reply type.
 Tag 14 names RunPartition and carries a `u8` operation byte (0 for split, 1 for
 merge); other values reject. It partitions or merges existing live run ownership
 in constant time without accessing payloads or selecting a provider.
+Tag 15 names RunSlice and carries a `u8` operation byte (0 for shared, 1 for
+mutable); other values reject. It borrows a live contiguous run under ordinary
+native Stable RAM placement as an element slice of `run.count` elements.
+Tag 16 names ByteRun and carries a `u8` operation byte (0 for
+`initialize_zeroed_bytes`, 1 for `retire_byte_run`); other values reject. It
+adopts a zero-filled `Granted & Vacant` OS anonymous page extent as a live
+`u8` run or retires a live `u8` run directly back to its full `Granted & Vacant`
+backing extent.
 Other tags reject. Earlier formats reject at the header, before any table is
 decoded. Marker 275 retained the structural qualification rows and marker 273's
 machine-contract account of public result lifetimes. It refused formats 271,

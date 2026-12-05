@@ -608,6 +608,102 @@ fn provider_forwards_result_memberships(
     })
 }
 
+fn byte_run_returns_memberships(
+    module: &TerminalModule,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+) -> bool {
+    let Some(terminal_psi::CheckedBoundaryExecution::ByteRun(operation)) = boundary
+        .declaration
+        .as_ref()
+        .map(|declaration| declaration.execution)
+    else {
+        return false;
+    };
+    let Some(callable) = &boundary.declaration else {
+        return false;
+    };
+    let declaration = &callable.source;
+    let (issuer, identity) = declaration.specialization.as_ref().map_or(
+        (declaration.semantic_declaration, declaration.callable),
+        |applied| {
+            (
+                applied.template_semantic_declaration,
+                applied.template_callable,
+            )
+        },
+    );
+    let (result, carried): (&terminal_psi::BoundaryStructuralResultDeclaration, Vec<_>) =
+        match operation {
+            language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => {
+                let Ok(contract) = terminal_semantics::byte_run_initialize_contract(
+                    &module.types.structural_types,
+                    boundary,
+                ) else {
+                    return false;
+                };
+                let [storage] = boundary.structural_parameters.as_slice() else {
+                    return false;
+                };
+                if storage.qualifications.is_empty() {
+                    return false;
+                }
+                (contract.result, Vec::new())
+            }
+            language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun => {
+                let Ok(contract) = terminal_semantics::byte_run_retire_contract(
+                    &module.types.structural_types,
+                    boundary,
+                ) else {
+                    return false;
+                };
+                let [run] = boundary.structural_parameters.as_slice() else {
+                    return false;
+                };
+                let backing = [terminal_psi::StructuralPathSegment::Field(
+                    contract.run.storage,
+                )];
+                let carried = run
+                    .projected_qualifications
+                    .iter()
+                    .filter(|row| row.path == backing)
+                    .map(|row| row.domain)
+                    .collect();
+                (contract.result, carried)
+            }
+        };
+    result.qualifications.iter().all(|id| {
+        let Some(domain) = module.structural_domain(*id) else {
+            return false;
+        };
+        if domain.carrier != result.structural_type {
+            return false;
+        }
+        if carried.contains(id) {
+            return true;
+        }
+        let unconditional = domain.complete_predicate_theory
+            && domain
+                .predicate
+                .as_ref()
+                .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
+            && domain.byte_predicate.is_none();
+        let prerequisites =
+            domain.missing_membership_requirements(&module.types.structural_domains, &carried);
+        let authorized = domain.establishment_routes.as_ref().is_some_and(|routes| {
+            routes.iter().any(|route| match route {
+                terminal_psi::StructuralEstablishmentRoute::ExactMachine {
+                    declaration,
+                    machine_identity,
+                } => declaration.identity() == issuer && *machine_identity == identity,
+                _ => false,
+            })
+        });
+        unconditional
+            && authorized
+            && prerequisites.is_some_and(|missing| missing.iter().all(|row| row.id == *id))
+    })
+}
+
 /// Releasing an empty run returns the stored extent. Memberships on that exact
 /// field travel with it. Any new membership must name this release as an issuer.
 fn run_partition_returns_memberships(
@@ -843,6 +939,7 @@ pub(crate) fn invocation_with_inputs<'a>(
                 if !result.qualifications.is_empty()
                     && !empty_release_returns_memberships(module, boundary)
                     && !run_partition_returns_memberships(module, boundary)
+                    && !byte_run_returns_memberships(module, boundary)
                     && !provider_forwards_result_memberships(module, boundary, result))
             {
                 return Err(crate::refusal(

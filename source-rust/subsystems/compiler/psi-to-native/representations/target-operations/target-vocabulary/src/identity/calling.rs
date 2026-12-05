@@ -321,6 +321,22 @@ pub fn encode_boundary_execution_identity(
                 language_core::sealed_intrinsics::RunPartitionOperation::Merge => 1,
             });
         }
+        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::RunSlice(
+            operation,
+        )) => {
+            bytes.push(14);
+            bytes.push(match operation {
+                language_core::sealed_intrinsics::RunSliceOperation::Shared => 0,
+                language_core::sealed_intrinsics::RunSliceOperation::Mutable => 1,
+            });
+        }
+        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::ByteRun(operation)) => {
+            bytes.push(15);
+            bytes.push(match operation {
+                language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => 0,
+                language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun => 1,
+            });
+        }
         BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::StaticInterrupt {
             boundary,
             operation,
@@ -407,6 +423,20 @@ pub fn encode_binding(bytes: &mut Vec<u8>, binding: &BoundarySettlementBinding) 
                 bytes.push(match operation {
                     language_core::sealed_intrinsics::RunPartitionOperation::Split => 0,
                     language_core::sealed_intrinsics::RunPartitionOperation::Merge => 1,
+                });
+            }
+            BoundaryRealization::RunSlice(operation) => {
+                bytes.push(15);
+                bytes.push(match operation {
+                    language_core::sealed_intrinsics::RunSliceOperation::Shared => 0,
+                    language_core::sealed_intrinsics::RunSliceOperation::Mutable => 1,
+                });
+            }
+            BoundaryRealization::ByteRun(operation) => {
+                bytes.push(16);
+                bytes.push(match operation {
+                    language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => 0,
+                    language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun => 1,
                 });
             }
             BoundaryRealization::StaticInterrupt {

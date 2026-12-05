@@ -1,0 +1,385 @@
+use std::sync::{Arc, Mutex};
+
+use calling_conventions::{CallSignature, ValueShape};
+use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
+use target::TargetProfile;
+use target_vocabulary::NormalizedForeignCallBinding;
+use terminal_interpreter::{
+    TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
+    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
+    TerminalImportSignature, TerminalProgram, TerminalScalarValue,
+};
+use terminal_psi::{BoundaryMachineDeclaration, BoundaryParameterKind};
+
+use super::super::{TerminalRuntimeError, admit_exact_foreign_call, call_operands, refusal};
+use super::allocation::AllocationValues;
+
+#[derive(Clone, Copy)]
+enum VirtualMemoryOperation {
+    LinuxMmap,
+    LinuxMunmap,
+    DarwinMmap,
+    DarwinMunmap,
+    WindowsVirtualAlloc,
+    WindowsVirtualFree,
+}
+
+#[derive(Clone)]
+pub(in crate::execution::host_imports) struct VirtualMemoryImport {
+    signature: TerminalImportSignature,
+    operation: VirtualMemoryOperation,
+    values: Arc<Mutex<AllocationValues>>,
+}
+
+impl VirtualMemoryImport {
+    pub(in crate::execution::host_imports) fn admit(
+        program: &TerminalProgram,
+        declaration: &BoundaryMachineDeclaration,
+        binding: &NormalizedForeignCallBinding,
+        values: Arc<Mutex<AllocationValues>>,
+    ) -> Result<Option<Self>, TerminalRuntimeError> {
+        let Some(operation) = select_operation(binding)? else {
+            return Ok(None);
+        };
+        let signature = TerminalImportSignature::from(declaration);
+        validate_signature(&signature, declaration, binding, operation)?;
+        let _ = program;
+        Ok(Some(Self {
+            signature,
+            operation,
+            values,
+        }))
+    }
+}
+
+fn select_operation(
+    binding: &NormalizedForeignCallBinding,
+) -> Result<Option<VirtualMemoryOperation>, TerminalRuntimeError> {
+    if let Some(system_call) = binding.system_call() {
+        return Ok(match (system_call.target, system_call.number) {
+            (TargetProfile::LinuxX64, 9) | (TargetProfile::LinuxArm64, 222) => {
+                Some(VirtualMemoryOperation::LinuxMmap)
+            }
+            (TargetProfile::LinuxX64, 11) | (TargetProfile::LinuxArm64, 215) => {
+                Some(VirtualMemoryOperation::LinuxMunmap)
+            }
+            _ => None,
+        });
+    }
+    let Some(locator) = binding.foreign_import_locator() else {
+        return Ok(None);
+    };
+    let target = locator.target();
+    if target.imports_through_pe() {
+        for (export, operation) in [
+            (
+                b"VirtualAlloc".as_slice(),
+                VirtualMemoryOperation::WindowsVirtualAlloc,
+            ),
+            (
+                b"VirtualFree".as_slice(),
+                VirtualMemoryOperation::WindowsVirtualFree,
+            ),
+        ] {
+            let offered = target::normalize_foreign_locator(
+                target::ForeignLocatorCandidate::PeByName {
+                    library: b"kernel32.dll".to_vec(),
+                    export: export.to_vec(),
+                },
+                target,
+            )
+            .map_err(|_| {
+                TerminalRuntimeError::InvalidProvision(
+                    "virtual-memory implementation has an invalid locator",
+                )
+            })?;
+            if offered == *locator {
+                return Ok(Some(operation));
+            }
+        }
+        return Ok(None);
+    }
+    if matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64) {
+        for (symbol, operation) in [
+            (b"_mmap".as_slice(), VirtualMemoryOperation::DarwinMmap),
+            (b"_munmap".as_slice(), VirtualMemoryOperation::DarwinMunmap),
+        ] {
+            let offered = target::normalize_foreign_locator(
+                target::ForeignLocatorCandidate::MachODylibSymbol {
+                    install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                    symbol: symbol.to_vec(),
+                },
+                target,
+            )
+            .map_err(|_| {
+                TerminalRuntimeError::InvalidProvision(
+                    "virtual-memory implementation has an invalid locator",
+                )
+            })?;
+            if offered == *locator {
+                return Ok(Some(operation));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn int_type(sign: IntegerSign, bits: u16) -> Result<ScalarType, TerminalRuntimeError> {
+    Ok(ScalarType::Integer(IntegerType::new(sign, bits).map_err(
+        |_| TerminalRuntimeError::InvalidProvision("unsupported integer type"),
+    )?))
+}
+
+fn validate_signature(
+    signature: &TerminalImportSignature,
+    declaration: &BoundaryMachineDeclaration,
+    binding: &NormalizedForeignCallBinding,
+    operation: VirtualMemoryOperation,
+) -> Result<(), TerminalRuntimeError> {
+    let u64_t = int_type(IntegerSign::Unsigned, 64)?;
+    let i64_t = int_type(IntegerSign::Signed, 64)?;
+    let u32_t = int_type(IntegerSign::Unsigned, 32)?;
+    let i32_t = int_type(IntegerSign::Signed, 32)?;
+
+    let (expected_params, expected_result, native_signature) = match operation {
+        VirtualMemoryOperation::LinuxMmap => (
+            vec![u64_t, u64_t, u64_t, u64_t, i64_t, u64_t],
+            i64_t,
+            CallSignature {
+                parameters: vec![ValueShape::integer(8, 8); 6],
+                result: Some(ValueShape::integer(8, 8)),
+            },
+        ),
+        VirtualMemoryOperation::LinuxMunmap => (
+            vec![u64_t, u64_t],
+            i64_t,
+            CallSignature {
+                parameters: vec![ValueShape::integer(8, 8); 2],
+                result: Some(ValueShape::integer(8, 8)),
+            },
+        ),
+        VirtualMemoryOperation::DarwinMmap => (
+            vec![u64_t, u64_t, i32_t, i32_t, i32_t, i64_t],
+            u64_t,
+            CallSignature {
+                parameters: vec![
+                    ValueShape::integer(8, 8),
+                    ValueShape::integer(8, 8),
+                    ValueShape::integer(4, 4),
+                    ValueShape::integer(4, 4),
+                    ValueShape::integer(4, 4),
+                    ValueShape::integer(8, 8),
+                ],
+                result: Some(ValueShape::integer(8, 8)),
+            },
+        ),
+        VirtualMemoryOperation::DarwinMunmap => (
+            vec![u64_t, u64_t],
+            i32_t,
+            CallSignature {
+                parameters: vec![ValueShape::integer(8, 8), ValueShape::integer(8, 8)],
+                result: Some(ValueShape::integer(4, 4)),
+            },
+        ),
+        VirtualMemoryOperation::WindowsVirtualAlloc => (
+            vec![u64_t, u64_t, u32_t, u32_t],
+            u64_t,
+            CallSignature {
+                parameters: vec![
+                    ValueShape::integer(8, 8),
+                    ValueShape::integer(8, 8),
+                    ValueShape::integer(4, 4),
+                    ValueShape::integer(4, 4),
+                ],
+                result: Some(ValueShape::integer(8, 8)),
+            },
+        ),
+        VirtualMemoryOperation::WindowsVirtualFree => (
+            vec![u64_t, u64_t, u32_t],
+            i32_t,
+            CallSignature {
+                parameters: vec![
+                    ValueShape::integer(8, 8),
+                    ValueShape::integer(8, 8),
+                    ValueShape::integer(4, 4),
+                ],
+                result: Some(ValueShape::integer(4, 4)),
+            },
+        ),
+    };
+
+    if signature.scalar_parameters != expected_params
+        || !signature.structural_parameters.is_empty()
+        || declaration.parameter_order.len() != expected_params.len()
+        || declaration
+            .parameter_order
+            .iter()
+            .any(|kind| *kind != BoundaryParameterKind::Scalar)
+        || signature.result != terminal_psi::BoundaryMachineResult::Scalar(expected_result.into())
+    {
+        return Err(TerminalRuntimeError::InvalidProvision(
+            "virtual-memory import signature differs from OS ABI contract",
+        ));
+    }
+    admit_exact_foreign_call(signature, declaration, binding, &native_signature)
+}
+
+impl TerminalImportAdapter for VirtualMemoryImport {
+    fn implemented_signature(&self) -> TerminalImportSignature {
+        self.signature.clone()
+    }
+
+    fn serves_contained_execution(&self) -> bool {
+        self.values.lock().is_ok_and(|values| values.charged())
+    }
+}
+
+impl TerminalEffectHandler for VirtualMemoryImport {
+    handle_effect_requires_dispatch!("virtual-memory operation requires exact typed dispatch");
+
+    fn handle_effect_with_buffers(
+        &mut self,
+        effect: &TerminalEffect,
+        byte_buffers: &mut [TerminalBoundaryByteBuffer],
+        storage: &mut [TerminalBoundaryStorageBuffer],
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let invalid = refusal("virtual-memory arguments differ from OS ABI contract");
+        let call = call_operands(effect, invalid)?;
+        if *call.result != self.signature.result
+            || !byte_buffers.is_empty()
+            || !storage.is_empty()
+            || !call.structural_arguments.is_empty()
+        {
+            return Err(invalid());
+        }
+        let mut values = self
+            .values
+            .lock()
+            .map_err(|_| TerminalEffectRejection::new("virtual-memory ledger is poisoned"))?;
+        let scalar = |index: usize| -> Result<i128, TerminalEffectRejection> {
+            match call.arguments.get(index) {
+                Some(&TerminalScalarValue::Integer {
+                    value: IntegerValue::Unsigned(v),
+                    ..
+                }) => i128::try_from(v).map_err(|_| invalid()),
+                Some(&TerminalScalarValue::Integer {
+                    value: IntegerValue::Signed(v),
+                    ..
+                }) => Ok(v),
+                _ => Err(invalid()),
+            }
+        };
+        let u64_arg = |index: usize| -> Result<u64, TerminalEffectRejection> {
+            match call.arguments.get(index) {
+                Some(&TerminalScalarValue::Integer {
+                    value: IntegerValue::Unsigned(v),
+                    ..
+                }) => u64::try_from(v).map_err(|_| invalid()),
+                _ => Err(invalid()),
+            }
+        };
+        match self.operation {
+            VirtualMemoryOperation::LinuxMmap => {
+                let (addr, len, prot, flags, fd, offset) = (
+                    u64_arg(0)?,
+                    u64_arg(1)?,
+                    u64_arg(2)?,
+                    u64_arg(3)?,
+                    scalar(4)?,
+                    u64_arg(5)?,
+                );
+                let result_type =
+                    IntegerType::new(IntegerSign::Signed, 64).map_err(|_| invalid())?;
+                if addr != 0 || prot != 3 || flags != 34 || fd != -1 || offset != 0 || len == 0 {
+                    return Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                        scalar_type: result_type,
+                        value: IntegerValue::Signed(-22),
+                    }));
+                }
+                let base = values.allocate(len, 1, call.boundary.get())?;
+                let val = if base == 0 { -12 } else { i128::from(base) };
+                Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                    scalar_type: result_type,
+                    value: IntegerValue::Signed(val),
+                }))
+            }
+            VirtualMemoryOperation::DarwinMmap => {
+                let (addr, len, prot, flags, fd, offset) = (
+                    u64_arg(0)?,
+                    u64_arg(1)?,
+                    scalar(2)?,
+                    scalar(3)?,
+                    scalar(4)?,
+                    scalar(5)?,
+                );
+                let result_type =
+                    IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| invalid())?;
+                if addr != 0 || prot != 3 || flags != 4098 || fd != -1 || offset != 0 || len == 0 {
+                    return Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                        scalar_type: result_type,
+                        value: IntegerValue::Unsigned(u128::from(u64::MAX)),
+                    }));
+                }
+                let base = values.allocate(len, 1, call.boundary.get())?;
+                let val = if base == 0 { u64::MAX } else { base };
+                Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                    scalar_type: result_type,
+                    value: IntegerValue::Unsigned(u128::from(val)),
+                }))
+            }
+            VirtualMemoryOperation::WindowsVirtualAlloc => {
+                let (addr, size, alloc_type, protect) =
+                    (u64_arg(0)?, u64_arg(1)?, u64_arg(2)?, u64_arg(3)?);
+                let result_type =
+                    IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| invalid())?;
+                if addr != 0 || alloc_type != 0x3000 || protect != 0x04 || size == 0 {
+                    return Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                        scalar_type: result_type,
+                        value: IntegerValue::Unsigned(0),
+                    }));
+                }
+                let base = values.allocate(size, 1, call.boundary.get())?;
+                Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                    scalar_type: result_type,
+                    value: IntegerValue::Unsigned(u128::from(base)),
+                }))
+            }
+            VirtualMemoryOperation::LinuxMunmap => {
+                let (addr, _len) = (u64_arg(0)?, u64_arg(1)?);
+                values.release(addr)?;
+                let result_type =
+                    IntegerType::new(IntegerSign::Signed, 64).map_err(|_| invalid())?;
+                Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                    scalar_type: result_type,
+                    value: IntegerValue::Signed(0),
+                }))
+            }
+            VirtualMemoryOperation::DarwinMunmap => {
+                let (addr, _len) = (u64_arg(0)?, u64_arg(1)?);
+                values.release(addr)?;
+                let result_type =
+                    IntegerType::new(IntegerSign::Signed, 32).map_err(|_| invalid())?;
+                Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                    scalar_type: result_type,
+                    value: IntegerValue::Signed(0),
+                }))
+            }
+            VirtualMemoryOperation::WindowsVirtualFree => {
+                let (addr, size, free_type) = (u64_arg(0)?, u64_arg(1)?, u64_arg(2)?);
+                let result_type =
+                    IntegerType::new(IntegerSign::Signed, 32).map_err(|_| invalid())?;
+                if size != 0 || free_type != 0x8000 {
+                    return Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                        scalar_type: result_type,
+                        value: IntegerValue::Signed(0),
+                    }));
+                }
+                values.release(addr)?;
+                Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                    scalar_type: result_type,
+                    value: IntegerValue::Signed(1),
+                }))
+            }
+        }
+    }
+}

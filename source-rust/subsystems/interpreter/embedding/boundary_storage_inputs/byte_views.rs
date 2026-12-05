@@ -108,6 +108,14 @@ impl BoundaryStorageInputs {
                     execution.account.as_ref(),
                 )?
             }
+            ByteSequenceBinding::Representation(_) => {
+                let read = source.read_view(execution)?;
+                ByteSequenceStorage::from_values(
+                    read.len(),
+                    (0..read.len()).map(|index| read.read(index)),
+                    execution.account.as_ref(),
+                )?
+            }
             _ => {
                 return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                     "original byte-view capture does not support a replaceable bounded byte owner",
@@ -186,6 +194,18 @@ impl BoundaryStorageInputs {
                         execution.validate_scalar_loan_qualifications(&storage)?;
                     }
                 }
+            } else if binding.is_provider_representation()? {
+                if buffer.access == StructuralAccess::SharedBorrow {
+                    let read = binding.source.read_view(execution)?;
+                    if read.len() != binding.original.bytes().len() {
+                        return Err(malformed());
+                    }
+                    for (index, expected) in binding.original.bytes().iter().enumerate() {
+                        if read.read(index)? != *expected {
+                            return Err(malformed());
+                        }
+                    }
+                }
             } else {
                 if buffer.access != StructuralAccess::SharedBorrow
                     || binding.residents.len() != binding.original.bytes().len()
@@ -225,6 +245,12 @@ impl BoundaryStorageInputs {
             if binding.access != StructuralAccess::MutableBorrow {
                 continue;
             }
+            if binding.is_provider_representation()? {
+                if !buffer.acknowledged {
+                    return Err(malformed());
+                }
+                continue;
+            }
             let array = binding.array_window()?.ok_or(malformed())?;
             if !buffer.acknowledged {
                 return Err(malformed());
@@ -250,6 +276,15 @@ impl BoundaryByteViewBinding {
     pub(crate) fn view_type(&self) -> semantic_vocabulary::StructuralTypeId {
         self.referent.structural_type
     }
+    pub(crate) fn is_provider_representation(&self) -> Result<bool, TerminalInterpretError> {
+        Ok(match &self.source {
+            ByteSequenceBinding::Representation(view) => {
+                view.provider_byte_window()?.is_some() || view.len() == 0
+            }
+            _ => false,
+        })
+    }
+
     pub(crate) fn array_window(
         &self,
     ) -> Result<Option<OriginalByteArrayWindow>, TerminalInterpretError> {
@@ -267,6 +302,7 @@ impl BoundaryByteViewBinding {
                 offset: usize::try_from(*offset).map_err(|_| malformed())?,
                 length: usize::try_from(*length).map_err(|_| malformed())?,
             }),
+            ByteSequenceBinding::Representation(_) => None,
             _ => return Err(malformed()),
         })
     }

@@ -31,14 +31,16 @@ public data Extent [linear] {
 // backing or `Stable` access permissions.
 public domain Extent::Vacant
 access |layout|::IssuedByAny<
-    6,
+    8,
     [
         |reflect|::callable(VacantContentTransfer::transfer),
         |reflect|::callable(|layout|::AccessLifecycle::move_out),
         |reflect|::callable(|access|::extract_resident),
         |reflect|::callable(|run|::Run::extract_from_profile),
         |reflect|::callable(|run|::retire_empty),
-        |reflect|::callable(|run|::Run::relocate_from_profiles)
+        |reflect|::callable(|run|::Run::relocate_from_profiles),
+        |reflect|::callable(|run|::Run::retire_byte_run),
+        |reflect|::callable(OsPageExtentProvider::grant)
     ]
 >;
 public domain<P, T> Extent::Resident<P, T>
@@ -182,9 +184,10 @@ public domain Extent::Granted
 requires
     no_wrap(self.base, self.length)
 access |layout|::IssuedByAny<
-    4,
+    5,
     [
         |reflect|::callable(ExtentRootProvider::grant),
+        |reflect|::callable(OsPageExtentProvider::grant),
         |reflect|::callable(ProgramStorageEntry::enter),
         |reflect|::callable(|device|::DeviceLoanProvider::reserve),
         |reflect|::callable(|device|::DeviceLoanProvider::acquire)
@@ -231,6 +234,23 @@ public boundary trait ExtentRootProvider {
     reaches none
     ensures
         result in Extent::Granted
+    crashes? Trap crashes? Abort;
+}
+
+// System virtual-memory provider trait that wraps an OS page mapping as
+// `Extent::Granted & Extent::Vacant` without colliding with an application or
+// firmware `ExtentRootProvider` selection.
+public boundary trait OsPageExtentProvider {
+    machine grant(root: Extent) -> Extent
+    reaches none
+    requires
+        root.base != 0,
+        no_wrap(root.base, root.length)
+    ensures
+        result in Extent::Granted,
+        result in Extent::Vacant,
+        result.base == root.base,
+        result.length == root.length
     crashes? Trap crashes? Abort;
 }
 

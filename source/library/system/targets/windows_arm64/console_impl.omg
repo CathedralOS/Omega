@@ -1,5 +1,7 @@
 use calling.omg as abi;
+use filesystem.omg;
 use targets/windows_arm64/calling.omg as windows_arm64_abi;
+use targets/windows_x86_64/filesystem/errors.omg as win_errors;
 use windows_console_host.omg;
 use {omega}/language/core/process_authority.omg as process;
 
@@ -48,5 +50,186 @@ WindowsArm64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
     requires descriptor == 1 && mode == 32768
     reaches |process|::StandardOutput {
         WindowsArm64ConsoleIo::set_output_mode(descriptor, mode)
+    }
+    machine read_stdin_bytes(buffer: @mutable [u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardInput blocks? {
+        blocks? windows_arm64_read_stdin_bytes(buffer)
+    }
+    machine write_stdout_bytes(bytes: @[u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardOutput {
+        windows_arm64_write_stdout_bytes(bytes)
+    }
+}
+
+boundary trait WindowsArm64StdHandleIo: |abi|::Calling<|windows_arm64_abi|::WindowsArm64ByteViewCalling> {
+    machine get_std_input_handle(n_std_handle: i32) -> i64
+    requires n_std_handle == -10i32
+    reaches |process|::StandardInput;
+
+    machine get_std_output_handle(n_std_handle: i32) -> i64
+    requires n_std_handle == -11i32
+    reaches |process|::StandardOutput;
+
+    machine get_last_error() -> u32
+    reaches none;
+
+    machine read_file(handle: i64, bytes: @mutable [u8], transferred: @mutable u32, overlapped: u64) -> i32
+    requires bytes.length <= 4294967295 && overlapped == 0
+    reaches |process|::StandardInput
+    blocks?;
+
+    machine write_file(handle: i64, bytes: @[u8], transferred: @mutable u32, overlapped: u64) -> i32
+    requires bytes.length <= 4294967295 && overlapped == 0
+    reaches |process|::StandardOutput;
+}
+
+machine windows_arm64_read_stdin_bytes(buffer: @mutable [u8]) -> |filesystem|::IoResult
+reaches |process|::StandardInput blocks? {
+    let total: u64 = buffer.length;
+    transition total == 0 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> blocks? open_handle(buffer, total)
+    }
+
+    machine open_handle(buffer: @mutable [u8], total: u64) -> |filesystem|::IoResult
+    requires total > 0, total == buffer.length
+    reaches |process|::StandardInput blocks? {
+        let handle: i64 = WindowsArm64StdHandleIo::get_std_input_handle(-10i32);
+        transition handle != 0 && handle != -1 {
+            true -> blocks? slice_chunk(handle, buffer, total),
+            false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
+        }
+    }
+
+    machine slice_chunk(handle: i64, buffer: @mutable [u8], total: u64) -> |filesystem|::IoResult
+    requires total > 0, total == buffer.length
+    reaches |process|::StandardInput blocks? {
+        transition total <= 2147483647 {
+            true -> blocks? do_read(handle, @mutable buffer[0..total]),
+            false -> blocks? do_read(handle, @mutable buffer[0..2147483647])
+        }
+    }
+
+    machine do_read(handle: i64, chunk: @mutable [u8]) -> |filesystem|::IoResult
+    requires chunk.length <= 2147483647
+    reaches |process|::StandardInput blocks? {
+        mutable transferred: u32 = 0;
+        let ok: i32 = blocks? WindowsArm64StdHandleIo::read_file(handle, chunk, @mutable transferred, 0u64);
+        transition ok != 0 {
+            true -> (|filesystem|::IoResult::Ok { count: transferred as u64 }),
+            false -> read_error()
+        }
+    }
+
+    machine read_error() -> |filesystem|::IoResult reaches none {
+        let code: u32 = WindowsArm64StdHandleIo::get_last_error();
+        transition code == 109u32 {
+            true -> (|filesystem|::IoResult::Ok { count: 0 }),
+            false -> (|filesystem|::IoResult::Error { kind: |win_errors|::windows_filesystem_error(code) })
+        }
+    }
+}
+
+data WindowsArm64ChunkWrite {
+    ok: bool;
+    count: u64;
+    kind: |filesystem|::ErrorKind;
+}
+
+machine windows_arm64_write_stdout_bytes(bytes: @[u8]) -> |filesystem|::IoResult
+reaches |process|::StandardOutput {
+    let total: u64 = bytes.length;
+    transition total == 0 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> open_handle(bytes, total)
+    }
+
+    machine open_handle(bytes: @[u8], total: u64) -> |filesystem|::IoResult
+    requires total > 0, total == bytes.length
+    reaches |process|::StandardOutput {
+        let handle: i64 = WindowsArm64StdHandleIo::get_std_output_handle(-11i32);
+        transition handle != 0 && handle != -1 {
+            true -> write_loop(handle, bytes, 0, total, total),
+            false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
+        }
+    }
+
+    machine write_loop(handle: i64, bytes: @[u8], pos: u64, remaining: u64, total: u64) -> |filesystem|::IoResult
+    requires total == bytes.length, pos <= total, remaining <= total
+    reaches |process|::StandardOutput
+    terminates by remaining {
+        let step: WindowsArm64ChunkWrite = write_chunk_once(handle, bytes, pos, remaining, total);
+        let n: u64 = step.count;
+        transition step.ok && n > 0 && n <= remaining && n <= total - pos {
+            true -> write_loop(handle, bytes, pos + n, remaining - n, total),
+            false -> finish_write(step, total)
+        }
+    }
+
+    machine finish_write(step: WindowsArm64ChunkWrite, total: u64) -> |filesystem|::IoResult reaches none {
+        transition step.ok {
+            true -> (|filesystem|::IoResult::Ok { count: total }),
+            false -> (|filesystem|::IoResult::Error { kind: step.kind })
+        }
+    }
+
+    machine write_chunk_once(handle: i64, bytes: @[u8], pos: u64, remaining: u64, total: u64) -> WindowsArm64ChunkWrite
+    requires total == bytes.length, pos <= total, remaining <= total
+    reaches |process|::StandardOutput {
+        transition remaining > 0 && pos < total {
+            true -> pick_chunk(handle, bytes, pos, remaining, total),
+            false -> (WindowsArm64ChunkWrite { ok: true, count: 0, kind: |filesystem|::ErrorKind::Other })
+        }
+    }
+
+    machine pick_chunk(handle: i64, bytes: @[u8], pos: u64, remaining: u64, total: u64) -> WindowsArm64ChunkWrite
+    requires total == bytes.length, pos < total, remaining > 0, remaining <= total
+    reaches |process|::StandardOutput {
+        let max_slice: u64 = total - pos;
+        transition remaining <= max_slice {
+            true -> clamp_chunk(handle, bytes, pos, remaining, total),
+            false -> clamp_chunk(handle, bytes, pos, max_slice, total)
+        }
+    }
+
+    machine clamp_chunk(handle: i64, bytes: @[u8], pos: u64, room: u64, total: u64) -> WindowsArm64ChunkWrite
+    requires total == bytes.length, pos < total, room > 0, room <= total, room <= total - pos
+    reaches |process|::StandardOutput {
+        transition room <= 2147483647 {
+            true -> send_chunk(handle, bytes, pos, room, total),
+            false -> send_cap(handle, bytes, pos, total)
+        }
+    }
+
+    machine send_cap(handle: i64, bytes: @[u8], pos: u64, total: u64) -> WindowsArm64ChunkWrite
+    requires total == bytes.length, pos < total
+    reaches |process|::StandardOutput {
+        transition 2147483647 <= total - pos {
+            true -> send_chunk(handle, bytes, pos, 2147483647, total),
+            false -> (WindowsArm64ChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::InvalidInput })
+        }
+    }
+
+    machine send_chunk(handle: i64, bytes: @[u8], pos: u64, chunk_len: u64, total: u64) -> WindowsArm64ChunkWrite
+    requires total == bytes.length, pos < total, chunk_len > 0, chunk_len <= 2147483647, chunk_len <= total - pos
+    reaches |process|::StandardOutput {
+        mutable transferred: u32 = 0;
+        let ok: i32 = WindowsArm64StdHandleIo::write_file(handle, @bytes[pos..pos + chunk_len], @mutable transferred, 0u64);
+        transition ok != 0 {
+            true -> advance(transferred as u64),
+            false -> write_error()
+        }
+    }
+
+    machine advance(n: u64) -> WindowsArm64ChunkWrite reaches none {
+        transition n == 0 {
+            true -> (WindowsArm64ChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::WriteZero }),
+            false -> (WindowsArm64ChunkWrite { ok: true, count: n, kind: |filesystem|::ErrorKind::Other })
+        }
+    }
+
+    machine write_error() -> WindowsArm64ChunkWrite reaches none {
+        let code: u32 = WindowsArm64StdHandleIo::get_last_error();
+        WindowsArm64ChunkWrite { ok: false, count: 0, kind: |win_errors|::windows_filesystem_error(code) }
     }
 }

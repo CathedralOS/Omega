@@ -462,8 +462,13 @@ pub(crate) fn descriptor_home<'input>(
         .find(|row| row.operation == operation)?;
     matches!(
         &row.kind,
-        LegalizedScalarInstructionKind::EstablishStructuralLocal { result: established, .. }
-            if established == result
+        LegalizedScalarInstructionKind::EstablishStructuralLocal {
+            result: established,
+            ..
+        } | LegalizedScalarInstructionKind::EstablishRunSlice {
+            result: established,
+            ..
+        } if established == result
     )
     .then_some((operation, result))
 }

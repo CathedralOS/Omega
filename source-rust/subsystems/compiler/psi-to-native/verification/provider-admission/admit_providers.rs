@@ -503,6 +503,8 @@ fn require_reached_providers(
                     row.execution,
                     terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
                         | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
+                        | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                        | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
                         | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
                 )
             }) {

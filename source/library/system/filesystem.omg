@@ -23,6 +23,8 @@ public data ErrorKind [copy] {
     case Unsupported;
     case InvalidInput;
     case WriteZero;
+    case BrokenPipe;
+    case Interrupted;
 }
 
 machine error_kind_reconstruct(error_kind: @ErrorKind) -> ErrorKind {
@@ -36,7 +38,9 @@ machine error_kind_reconstruct(error_kind: @ErrorKind) -> ErrorKind {
         ErrorKind::WouldBlock -> ErrorKind::WouldBlock,
         ErrorKind::Unsupported -> ErrorKind::Unsupported,
         ErrorKind::InvalidInput -> ErrorKind::InvalidInput,
-        ErrorKind::WriteZero -> ErrorKind::WriteZero
+        ErrorKind::WriteZero -> ErrorKind::WriteZero,
+        ErrorKind::BrokenPipe -> ErrorKind::BrokenPipe,
+        ErrorKind::Interrupted -> ErrorKind::Interrupted
     }
 }
 

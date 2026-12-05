@@ -2,6 +2,7 @@ use {omega}/language/core/external_binding.omg as native;
 use {omega}/language/core/process_exit.omg as process;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 use {omega}/language/core/unsafe.omg as trust;
+use {omega}/language/core/extent.omg as extent;
 use {omega}/language/core/wait_wake.omg as core_wait;
 
 use arguments.omg;
@@ -77,7 +78,12 @@ use targets/windows_x86_64/filesystem/provider.omg as windows_filesystem_provide
 use targets/windows_x86_64/filesystem_removal/native.omg as windows_filesystem_removal;
 use targets/windows_x86_64/thread_impl.omg as windows_thread_impl;
 use targets/windows_x86_64/time_host_impl.omg as windows_x86_64_time_read;
+use targets/windows_x86_64/virtual_memory_impl.omg as windows_virtual_memory_impl;
 use targets/windows_x86_64/wait_wake_impl.omg as windows_wait_wake_impl;
+use targets/linux_x86_64/virtual_memory_impl.omg as linux_x86_64_virtual_memory_impl;
+use targets/linux_arm64/virtual_memory_impl.omg as linux_arm64_virtual_memory_impl;
+use targets/macos_arm64/virtual_memory_impl.omg as macos_virtual_memory_impl;
+use virtual_memory.omg as vm;
 use targets/windows_x86_64/windows_filesystem_directory_native.omg as windows_filesystem_directory;
 use targets/windows_x86_64/windows_filesystem_file_control_native.omg as windows_filesystem_file_control;
 use targets/windows_x86_64/windows_filesystem_impl.omg;
@@ -108,6 +114,7 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     configure_wait_wake(builder);
     configure_threads(builder);
     configure_cpu_topology(builder);
+    configure_virtual_memory(builder);
     configure_uefi_boot_services(builder);
     configure_windows_gui(builder);
     configure_macos_gui(builder);
@@ -1097,6 +1104,26 @@ machine configure_console(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
             library: "msvcrt.dll", export: "_setmode"
         } });
+    Build::bind_native::<|windows_x86_64_console_impl|::WindowsX64StdHandleIo::get_std_input_handle>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetStdHandle"
+        } });
+    Build::bind_native::<|windows_x86_64_console_impl|::WindowsX64StdHandleIo::get_std_output_handle>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetStdHandle"
+        } });
+    Build::bind_native::<|windows_x86_64_console_impl|::WindowsX64StdHandleIo::get_last_error>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetLastError"
+        } });
+    Build::bind_native::<|windows_x86_64_console_impl|::WindowsX64ConsoleTransferIo::read_file>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "ReadFile"
+        } });
+    Build::bind_native::<|windows_x86_64_console_impl|::WindowsX64ConsoleTransferIo::write_file>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "WriteFile"
+        } });
 
     Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64ConsoleIo::write>(builder, windows_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
@@ -1114,6 +1141,26 @@ machine configure_console(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
             library: "msvcrt.dll", export: "_setmode"
         } });
+    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64StdHandleIo::get_std_input_handle>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetStdHandle"
+        } });
+    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64StdHandleIo::get_std_output_handle>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetStdHandle"
+        } });
+    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64StdHandleIo::get_last_error>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetLastError"
+        } });
+    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64StdHandleIo::read_file>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "ReadFile"
+        } });
+    Build::bind_native::<|windows_arm64_console_impl|::WindowsArm64StdHandleIo::write_file>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "WriteFile"
+        } });
     // Both Windows targets share one Console adapter; each reaches MSVCRT
     // through its own placement of the same C calls.
     Build::select_provider::<|windows_console_host|::WindowsConsoleHost, |windows_x86_64_console_impl|::WindowsX64ConsoleHost>(builder, windows_x86_64);
@@ -1125,10 +1172,14 @@ machine configure_console(builder: @mutable BuildPlan) {
     Build::select_provider::<|console|::Console, |console|::LinuxX86Console>(builder, linux_x86_64);
     Build::bind_native::<|console|::LinuxX86ConsoleIo::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
     Build::bind_native::<|console|::LinuxX86ConsoleIo::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+    Build::bind_native::<|console|::LinuxX86ConsoleIo::read_slice>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
+    Build::bind_native::<|console|::LinuxX86ConsoleIo::write_slice>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
 
     Build::select_provider::<|console|::Console, |console|::LinuxArm64Console>(builder, linux_arm64);
     Build::bind_native::<|console|::LinuxArm64ConsoleIo::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
     Build::bind_native::<|console|::LinuxArm64ConsoleIo::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+    Build::bind_native::<|console|::LinuxArm64ConsoleIo::read_slice>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
+    Build::bind_native::<|console|::LinuxArm64ConsoleIo::write_slice>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
 
     Build::select_provider::<|console|::Console, |console|::DarwinArm64Console>(builder, macos_arm64);
     Build::bind_native::<|console|::DarwinArm64ConsoleIo::read>(builder, macos_arm64,
@@ -1139,6 +1190,14 @@ machine configure_console(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
         } });
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::read_slice>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read"
+        } });
+    Build::bind_native::<|console|::DarwinArm64ConsoleIo::write_slice>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
+        } });
 
     Build::select_provider::<|console|::Console, |console|::DarwinX86Console>(builder, macos_x86_64);
     Build::bind_native::<|console|::DarwinX86ConsoleIo::read>(builder, macos_x86_64,
@@ -1146,6 +1205,14 @@ machine configure_console(builder: @mutable BuildPlan) {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read"
         } });
     Build::bind_native::<|console|::DarwinX86ConsoleIo::write>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
+        } });
+    Build::bind_native::<|console|::DarwinX86ConsoleIo::read_slice>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read"
+        } });
+    Build::bind_native::<|console|::DarwinX86ConsoleIo::write_slice>(builder, macos_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
         } });
@@ -1162,6 +1229,18 @@ machine configure_stderr(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
             library: "msvcrt.dll", export: "_setmode"
         } });
+    Build::bind_native::<|stderr|::WindowsX64ErrorIo::get_std_handle>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetStdHandle"
+        } });
+    Build::bind_native::<|stderr|::WindowsX64ErrorIo::get_last_error>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetLastError"
+        } });
+    Build::bind_native::<|stderr|::WindowsX64ErrorTransferIo::write_file>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "WriteFile"
+        } });
     Build::select_provider::<|stderr|::ErrorConsole, |stderr|::WindowsX64ErrorConsole>(builder, windows_x86_64);
 
     Build::bind_native::<|stderr|::WindowsArm64ErrorIo::write>(builder, windows_arm64,
@@ -1172,22 +1251,44 @@ machine configure_stderr(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
             library: "msvcrt.dll", export: "_setmode"
         } });
+    Build::bind_native::<|stderr|::WindowsArm64ErrorIo::get_std_handle>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetStdHandle"
+        } });
+    Build::bind_native::<|stderr|::WindowsArm64ErrorIo::get_last_error>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetLastError"
+        } });
+    Build::bind_native::<|stderr|::WindowsArm64ErrorIo::write_file>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "WriteFile"
+        } });
     Build::select_provider::<|stderr|::ErrorConsole, |stderr|::WindowsArm64ErrorConsole>(builder, windows_arm64);
 
     Build::select_provider::<|stderr|::ErrorConsole, |stderr|::LinuxX86ErrorConsole>(builder, linux_x86_64);
     Build::bind_native::<|stderr|::LinuxX86ErrorIo::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+    Build::bind_native::<|stderr|::LinuxX86ErrorIo::write_slice>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
 
     Build::select_provider::<|stderr|::ErrorConsole, |stderr|::LinuxArm64ErrorConsole>(builder, linux_arm64);
     Build::bind_native::<|stderr|::LinuxArm64ErrorIo::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+    Build::bind_native::<|stderr|::LinuxArm64ErrorIo::write_slice>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
 
     Build::select_provider::<|stderr|::ErrorConsole, |stderr|::DarwinArm64ErrorConsole>(builder, macos_arm64);
     Build::bind_native::<|stderr|::DarwinArm64ErrorIo::write>(builder, macos_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
         } });
+    Build::bind_native::<|stderr|::DarwinArm64ErrorIo::write_slice>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
+        } });
 
     Build::select_provider::<|stderr|::ErrorConsole, |stderr|::DarwinX86ErrorConsole>(builder, macos_x86_64);
     Build::bind_native::<|stderr|::DarwinX86ErrorIo::write>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
+        } });
+    Build::bind_native::<|stderr|::DarwinX86ErrorIo::write_slice>(builder, macos_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
         } });
@@ -1952,5 +2053,65 @@ machine configure_cpu_topology(builder: @mutable BuildPlan) {
     Build::bind_native::<|macos_cpu_topology_impl|::DarwinCpuTopologyIo::sysconf>(builder, macos_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_sysconf"
+        } });
+}
+
+machine configure_virtual_memory(builder: @mutable BuildPlan) {
+    Build::select_provider::<|extent|::OsPageExtentProvider, |vm|::SystemOsPageExtentProvider>(builder, linux_x86_64);
+    Build::select_provider::<|extent|::OsPageExtentProvider, |vm|::SystemOsPageExtentProvider>(builder, linux_arm64);
+    Build::select_provider::<|extent|::OsPageExtentProvider, |vm|::SystemOsPageExtentProvider>(builder, macos_arm64);
+    Build::select_provider::<|extent|::OsPageExtentProvider, |vm|::SystemOsPageExtentProvider>(builder, macos_x86_64);
+    Build::select_provider::<|extent|::OsPageExtentProvider, |vm|::SystemOsPageExtentProvider>(builder, windows_x86_64);
+    Build::select_provider::<|extent|::OsPageExtentProvider, |vm|::SystemOsPageExtentProvider>(builder, windows_arm64);
+    Build::select_provider::<|extent|::OsPageExtentProvider, |vm|::SystemOsPageExtentProvider>(builder, alpha_bootstrap);
+
+    Build::select_provider::<|vm|::VirtualMemoryHost, |linux_x86_64_virtual_memory_impl|::LinuxX64VirtualMemory>(builder, linux_x86_64);
+    Build::bind_native::<|linux_x86_64_virtual_memory_impl|::LinuxX64VirtualMemoryIo::mmap>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 9 });
+    Build::bind_native::<|linux_x86_64_virtual_memory_impl|::LinuxX64VirtualMemoryIo::munmap>(builder, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 11 });
+
+    Build::select_provider::<|vm|::VirtualMemoryHost, |linux_arm64_virtual_memory_impl|::LinuxArm64VirtualMemory>(builder, linux_arm64);
+    Build::bind_native::<|linux_arm64_virtual_memory_impl|::LinuxArm64VirtualMemoryIo::mmap>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 222 });
+    Build::bind_native::<|linux_arm64_virtual_memory_impl|::LinuxArm64VirtualMemoryIo::munmap>(builder, linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 215 });
+
+    Build::select_provider::<|vm|::VirtualMemoryHost, |macos_virtual_memory_impl|::DarwinVirtualMemory>(builder, macos_arm64);
+    Build::select_provider::<|vm|::VirtualMemoryHost, |macos_virtual_memory_impl|::DarwinVirtualMemory>(builder, macos_x86_64);
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::mmap>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap"
+        } });
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::mmap>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_mmap"
+        } });
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::munmap>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_munmap"
+        } });
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::munmap>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_munmap"
+        } });
+
+    Build::select_provider::<|vm|::VirtualMemoryHost, |windows_virtual_memory_impl|::WindowsVirtualMemory>(builder, windows_x86_64);
+    Build::select_provider::<|vm|::VirtualMemoryHost, |windows_virtual_memory_impl|::WindowsVirtualMemory>(builder, windows_arm64);
+    Build::bind_native::<|windows_virtual_memory_impl|::WindowsVirtualMemoryIo::virtual_alloc>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "VirtualAlloc"
+        } });
+    Build::bind_native::<|windows_virtual_memory_impl|::WindowsVirtualMemoryIo::virtual_alloc>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "VirtualAlloc"
+        } });
+    Build::bind_native::<|windows_virtual_memory_impl|::WindowsVirtualMemoryIo::virtual_free>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "VirtualFree"
+        } });
+    Build::bind_native::<|windows_virtual_memory_impl|::WindowsVirtualMemoryIo::virtual_free>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "VirtualFree"
         } });
 }

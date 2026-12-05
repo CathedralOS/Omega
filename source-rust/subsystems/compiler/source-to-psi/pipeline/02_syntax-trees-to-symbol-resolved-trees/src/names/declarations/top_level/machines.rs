@@ -143,7 +143,7 @@ pub(in crate::names) fn assign_machine_symbols(
                     && definition.symbol == machine.attached_data_symbol
                     && !definition.type_parameters.is_empty()
             })
-            .map(|definition| {
+            .and_then(|definition| {
                 let arguments = data_type_parameters
                     .span_or_empty(definition.type_parameters)
                     .iter()
@@ -154,15 +154,15 @@ pub(in crate::names) fn assign_machine_symbols(
                             .find(|parameter| {
                                 parameter.name.as_str() == owner_parameter.name.as_str()
                                     && parameter.kind == owner_parameter.kind
-                            })
-                            .unwrap_or(owner_parameter);
-                        crate::source_resolved::types::TypeReference::Named {
+                            })?;
+                        Some(crate::source_resolved::types::TypeReference::Named {
  supplied_operand_owner: Default::default(),
                             symbol: parameter.symbol,
                             name: parameter.name.clone(),
-                        }
-                    });
-                crate::source_resolved::types::TypeReference::Generic(
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(crate::source_resolved::types::TypeReference::Generic(
                     crate::source_resolved::types::GenericTypeReference {
                         storage: crate::source_resolved::types::GenericTypeReferenceStorage {
  supplied_operand_owner: Default::default(),
@@ -176,7 +176,7 @@ pub(in crate::names) fn assign_machine_symbols(
                             ..Default::default()
                         },
                     },
-                )
+                ))
             });
         }
 

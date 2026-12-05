@@ -1,7 +1,9 @@
 use calling.omg as abi;
+use filesystem.omg;
 use posix_byte_view_calling.omg as byte_views;
 use targets/alpha_bootstrap/console.omg as alpha;
 use targets/windows_x86_64/console_impl.omg as windows;
+use windows_console_host.omg;
 use {omega}/language/core/numeric_conversion.omg as numeric;
 use {omega}/language/core/process_authority.omg as process;
 use {omega}/language/core/sandbox/streams.omg as sandbox;
@@ -58,6 +60,23 @@ public boundary trait Console {
     reaches
         |process|::StandardOutput
 ;
+
+    // `read_stdin_bytes` reads up to `buf.length` bytes from standard input
+    // into `buf`, returning the byte count transferred (`0` on end of stream).
+    machine read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult
+    reaches
+        |process|::StandardInput
+    blocks?
+    terminates?
+;
+
+    // `write_stdout_bytes` writes all bytes in `buf` to standard output,
+    // looping past POSIX/Win32 short writes and EINTR, or returns the failure.
+    machine write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult
+    reaches
+        |process|::StandardOutput
+    terminates?
+;
 }
 
 // Per-target single-byte console operations used by the shared text helpers.
@@ -87,6 +106,12 @@ boundary trait LinuxX86ConsoleIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewC
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 1 && count <= 4
     reaches |process|::StandardOutput;
+    machine read_slice(descriptor: i32, buffer: @mutable [u8]) -> i64
+    requires descriptor == 0 && buffer.length <= 2147479552
+    reaches |process|::StandardInput blocks?;
+    machine write_slice(descriptor: i32, buffer: @[u8]) -> i64
+    requires descriptor == 1 && buffer.length <= 2147479552
+    reaches |process|::StandardOutput;
 }
 
 // Raw count/status ABI for linux_arm64; read/write move one byte through a cell.
@@ -96,6 +121,12 @@ boundary trait LinuxArm64ConsoleIo: |abi|::Calling<|byte_views|::LinuxArm64ByteV
     reaches |process|::StandardInput blocks?;
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 1 && count <= 4
+    reaches |process|::StandardOutput;
+    machine read_slice(descriptor: i32, buffer: @mutable [u8]) -> i64
+    requires descriptor == 0 && buffer.length <= 2147479552
+    reaches |process|::StandardInput blocks?;
+    machine write_slice(descriptor: i32, buffer: @[u8]) -> i64
+    requires descriptor == 1 && buffer.length <= 2147479552
     reaches |process|::StandardOutput;
 }
 
@@ -107,6 +138,12 @@ boundary trait DarwinArm64ConsoleIo: |abi|::Calling<|byte_views|::DarwinArm64Byt
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 1 && count <= 4
     reaches |process|::StandardOutput;
+    machine read_slice(descriptor: i32, buffer: @mutable [u8]) -> i64
+    requires descriptor == 0 && buffer.length <= 2147479552
+    reaches |process|::StandardInput blocks?;
+    machine write_slice(descriptor: i32, buffer: @[u8]) -> i64
+    requires descriptor == 1 && buffer.length <= 2147479552
+    reaches |process|::StandardOutput;
 }
 
 // Raw count/status ABI for macos_x86_64; read/write move one byte through a cell.
@@ -116,6 +153,12 @@ boundary trait DarwinX86ConsoleIo: |abi|::Calling<|byte_views|::SystemVByteViewC
     reaches |process|::StandardInput blocks?;
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 1 && count <= 4
+    reaches |process|::StandardOutput;
+    machine read_slice(descriptor: i32, buffer: @mutable [u8]) -> i64
+    requires descriptor == 0 && buffer.length <= 2147479552
+    reaches |process|::StandardInput blocks?;
+    machine write_slice(descriptor: i32, buffer: @[u8]) -> i64
+    requires descriptor == 1 && buffer.length <= 2147479552
     reaches |process|::StandardOutput;
 }
 
@@ -137,6 +180,15 @@ public InterpreterConsole satisfies Console {
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         InterpreterBytes::write_byte(byte);
+    }
+    machine read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? console_read_stdin_bytes::<InterpreterBytes>(buf)
+    }
+    machine write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardOutput terminates? {
+        |sandbox|::SandboxOutput::write(buf);
+        |filesystem|::IoResult::Ok { count: buf.length }
     }
 }
 
@@ -178,6 +230,14 @@ public WindowsConsole satisfies Console {
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         |windows|::WindowsConsoleBytes::write_byte(byte);
     }
+    machine read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? |windows_console_host|::WindowsConsoleHost::read_stdin_bytes(buf)
+    }
+    machine write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardOutput terminates? {
+        |windows_console_host|::WindowsConsoleHost::write_stdout_bytes(buf)
+    }
 
 }
 
@@ -199,6 +259,15 @@ public AlphaConsole satisfies Console {
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         |alpha|::AlphaConsoleBytes::write_byte(byte);
     }
+    machine read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? console_read_stdin_bytes::<|alpha|::AlphaConsoleBytes>(buf)
+    }
+    machine write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardOutput terminates? {
+        console_write_bytes::<|alpha|::AlphaConsoleBytes>(buf, false);
+        |filesystem|::IoResult::Ok { count: buf.length }
+    }
 }
 
 public LinuxX86Console satisfies Console {
@@ -218,6 +287,14 @@ public LinuxX86Console satisfies Console {
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         LinuxX86ConsoleBytes::write_byte(byte);
+    }
+    machine read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? linux_x86_console_read_stdin_bytes(buf)
+    }
+    machine write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardOutput terminates? {
+        linux_x86_console_write_stdout_bytes(buf)
     }
 
 }
@@ -240,6 +317,14 @@ public LinuxArm64Console satisfies Console {
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         LinuxArm64ConsoleBytes::write_byte(byte);
     }
+    machine read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? linux_arm64_console_read_stdin_bytes(buf)
+    }
+    machine write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardOutput terminates? {
+        linux_arm64_console_write_stdout_bytes(buf)
+    }
 
 }
 
@@ -261,6 +346,14 @@ public DarwinArm64Console satisfies Console {
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         DarwinArm64ConsoleBytes::write_byte(byte);
     }
+    machine read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? darwin_arm64_console_read_stdin_bytes(buf)
+    }
+    machine write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardOutput terminates? {
+        darwin_arm64_console_write_stdout_bytes(buf)
+    }
 
 }
 
@@ -281,6 +374,14 @@ public DarwinX86Console satisfies Console {
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         DarwinX86ConsoleBytes::write_byte(byte);
+    }
+    machine read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? darwin_x86_console_read_stdin_bytes(buf)
+    }
+    machine write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardOutput terminates? {
+        darwin_x86_console_write_stdout_bytes(buf)
     }
 
 }
@@ -479,4 +580,405 @@ reaches
     }
 
     machine done() { }
+}
+
+machine console_read_stdin_bytes<const Bytes: ConsoleByteOperations>(buf: @mutable [u8]) -> |filesystem|::IoResult
+reaches |process|::StandardInput blocks? terminates? {
+    let total: u64 = buf.length;
+    transition total == 0 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> blocks? read_loop(buf, 0, total)
+    }
+
+    machine read_loop(buf: @mutable [u8], pos: u64, total: u64) -> |filesystem|::IoResult
+    requires pos <= total
+    reaches |process|::StandardInput blocks? terminates? {
+        transition pos < total && pos < buf.length {
+            true -> blocks? read_one(buf, pos, total),
+            false -> (|filesystem|::IoResult::Ok { count: pos })
+        }
+    }
+
+    machine read_one(buf: @mutable [u8], pos: u64, total: u64) -> |filesystem|::IoResult
+    requires pos < total, pos < buf.length
+    reaches |process|::StandardInput blocks? terminates? {
+        let observed: ByteRead = blocks? Bytes::read_byte();
+        transition observed {
+            ByteRead::Byte { value } -> blocks? store_byte(buf, pos, total, value),
+            ByteRead::Eof -> (|filesystem|::IoResult::Ok { count: pos }),
+            ByteRead::Error -> error_or_partial(pos)
+        }
+    }
+
+    machine store_byte(buf: @mutable [u8], pos: u64, total: u64, value: i32) -> |filesystem|::IoResult
+    requires pos < total, pos < buf.length
+    reaches |process|::StandardInput blocks? terminates? {
+        buf[pos] = |numeric|::narrow_i32_to_u8_wrapping(value);
+        blocks? read_loop(buf, pos + 1, total)
+    }
+
+    machine error_or_partial(pos: u64) -> |filesystem|::IoResult reaches none {
+        transition pos > 0 {
+            true -> (|filesystem|::IoResult::Ok { count: pos }),
+            false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other })
+        }
+    }
+}
+
+machine posix_console_error_kind(code: i64) -> |filesystem|::ErrorKind reaches none {
+    transition code {
+        -4 -> |filesystem|::ErrorKind::Interrupted,
+        -9 -> |filesystem|::ErrorKind::BadDescriptor,
+        -11 -> |filesystem|::ErrorKind::WouldBlock,
+        -22 -> |filesystem|::ErrorKind::InvalidInput,
+        -32 -> |filesystem|::ErrorKind::BrokenPipe,
+        _ -> |filesystem|::ErrorKind::Other
+    }
+}
+
+machine posix_console_fail_write(count: i64) -> |filesystem|::IoResult reaches none {
+    transition count == 0 {
+        true -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::WriteZero }),
+        false -> (|filesystem|::IoResult::Error { kind: posix_console_error_kind(count) })
+    }
+}
+
+machine linux_x86_console_read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult
+reaches |process|::StandardInput blocks? terminates? {
+    let total: u64 = buf.length;
+    transition total == 0 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> blocks? retry_read(buf, total)
+    }
+    machine retry_read(buf: @mutable [u8], total: u64) -> |filesystem|::IoResult
+    requires total > 0, total == buf.length
+    reaches |process|::StandardInput blocks? terminates? {
+        let count: i64 = blocks? read_once(buf, total);
+        transition count >= 0 {
+            true -> (|filesystem|::IoResult::Ok { count: count as u64 }),
+            false -> blocks? handle_err(buf, total, count)
+        }
+    }
+    machine read_once(buf: @mutable [u8], total: u64) -> i64
+    requires total > 0, total == buf.length
+    reaches |process|::StandardInput blocks? {
+        transition total <= 2147479552 {
+            true -> blocks? LinuxX86ConsoleIo::read_slice(0, buf),
+            false -> blocks? LinuxX86ConsoleIo::read_slice(0, @mutable buf[0..2147479552])
+        }
+    }
+    machine handle_err(buf: @mutable [u8], total: u64, count: i64) -> |filesystem|::IoResult
+    requires total > 0, count < 0
+    reaches |process|::StandardInput blocks? terminates? {
+        transition count == -4 && total == buf.length {
+            true -> blocks? retry_read(buf, total),
+            false -> (|filesystem|::IoResult::Error { kind: posix_console_error_kind(count) })
+        }
+    }
+}
+
+machine linux_arm64_console_read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult
+reaches |process|::StandardInput blocks? terminates? {
+    let total: u64 = buf.length;
+    transition total == 0 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> blocks? retry_read(buf, total)
+    }
+    machine retry_read(buf: @mutable [u8], total: u64) -> |filesystem|::IoResult
+    requires total > 0, total == buf.length
+    reaches |process|::StandardInput blocks? terminates? {
+        let count: i64 = blocks? read_once(buf, total);
+        transition count >= 0 {
+            true -> (|filesystem|::IoResult::Ok { count: count as u64 }),
+            false -> blocks? handle_err(buf, total, count)
+        }
+    }
+    machine read_once(buf: @mutable [u8], total: u64) -> i64
+    requires total > 0, total == buf.length
+    reaches |process|::StandardInput blocks? {
+        transition total <= 2147479552 {
+            true -> blocks? LinuxArm64ConsoleIo::read_slice(0, buf),
+            false -> blocks? LinuxArm64ConsoleIo::read_slice(0, @mutable buf[0..2147479552])
+        }
+    }
+    machine handle_err(buf: @mutable [u8], total: u64, count: i64) -> |filesystem|::IoResult
+    requires total > 0, count < 0
+    reaches |process|::StandardInput blocks? terminates? {
+        transition count == -4 && total == buf.length {
+            true -> blocks? retry_read(buf, total),
+            false -> (|filesystem|::IoResult::Error { kind: posix_console_error_kind(count) })
+        }
+    }
+}
+
+machine darwin_arm64_console_read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult
+reaches |process|::StandardInput blocks? terminates? {
+    let total: u64 = buf.length;
+    transition total == 0 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> blocks? retry_read(buf, total)
+    }
+    machine retry_read(buf: @mutable [u8], total: u64) -> |filesystem|::IoResult
+    requires total > 0, total == buf.length
+    reaches |process|::StandardInput blocks? terminates? {
+        let count: i64 = blocks? read_once(buf, total);
+        transition count >= 0 {
+            true -> (|filesystem|::IoResult::Ok { count: count as u64 }),
+            false -> blocks? handle_err(buf, total, count)
+        }
+    }
+    machine read_once(buf: @mutable [u8], total: u64) -> i64
+    requires total > 0, total == buf.length
+    reaches |process|::StandardInput blocks? {
+        transition total <= 2147479552 {
+            true -> blocks? DarwinArm64ConsoleIo::read_slice(0, buf),
+            false -> blocks? DarwinArm64ConsoleIo::read_slice(0, @mutable buf[0..2147479552])
+        }
+    }
+    machine handle_err(buf: @mutable [u8], total: u64, count: i64) -> |filesystem|::IoResult
+    requires total > 0, count < 0
+    reaches |process|::StandardInput blocks? terminates? {
+        transition count == -4 && total == buf.length {
+            true -> blocks? retry_read(buf, total),
+            false -> (|filesystem|::IoResult::Error { kind: posix_console_error_kind(count) })
+        }
+    }
+}
+
+machine darwin_x86_console_read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult
+reaches |process|::StandardInput blocks? terminates? {
+    let total: u64 = buf.length;
+    transition total == 0 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> blocks? retry_read(buf, total)
+    }
+    machine retry_read(buf: @mutable [u8], total: u64) -> |filesystem|::IoResult
+    requires total > 0, total == buf.length
+    reaches |process|::StandardInput blocks? terminates? {
+        let count: i64 = blocks? read_once(buf, total);
+        transition count >= 0 {
+            true -> (|filesystem|::IoResult::Ok { count: count as u64 }),
+            false -> blocks? handle_err(buf, total, count)
+        }
+    }
+    machine read_once(buf: @mutable [u8], total: u64) -> i64
+    requires total > 0, total == buf.length
+    reaches |process|::StandardInput blocks? {
+        transition total <= 2147479552 {
+            true -> blocks? DarwinX86ConsoleIo::read_slice(0, buf),
+            false -> blocks? DarwinX86ConsoleIo::read_slice(0, @mutable buf[0..2147479552])
+        }
+    }
+    machine handle_err(buf: @mutable [u8], total: u64, count: i64) -> |filesystem|::IoResult
+    requires total > 0, count < 0
+    reaches |process|::StandardInput blocks? terminates? {
+        transition count == -4 && total == buf.length {
+            true -> blocks? retry_read(buf, total),
+            false -> (|filesystem|::IoResult::Error { kind: posix_console_error_kind(count) })
+        }
+    }
+}
+
+machine linux_x86_console_write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult
+reaches |process|::StandardOutput terminates? {
+    let total: u64 = buf.length;
+    transition total == 0 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> write_loop(buf, 0, total)
+    }
+    machine write_loop(buf: @[u8], pos: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos <= total
+    reaches |process|::StandardOutput terminates? {
+        transition pos < total {
+            true -> pick_chunk(buf, pos, total),
+            false -> (|filesystem|::IoResult::Ok { count: total })
+        }
+    }
+    machine pick_chunk(buf: @[u8], pos: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total
+    reaches |process|::StandardOutput terminates? {
+        let rem: u64 = total - pos;
+        transition rem <= 2147479552 {
+            true -> do_write(buf, pos, rem, total),
+            false -> do_write(buf, pos, 2147479552, total)
+        }
+    }
+    machine do_write(buf: @[u8], pos: u64, chunk_len: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - pos
+    reaches |process|::StandardOutput terminates? {
+        let count: i64 = LinuxX86ConsoleIo::write_slice(1, @buf[pos..pos + chunk_len]);
+        transition count > 0 {
+            true -> step(buf, pos, count as u64, total),
+            false -> stalled(buf, pos, count, total)
+        }
+    }
+    machine step(buf: @[u8], pos: u64, n: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total, n > 0
+    reaches |process|::StandardOutput terminates? {
+        transition n <= total - pos {
+            true -> write_loop(buf, pos + n, total),
+            false -> (|filesystem|::IoResult::Ok { count: total })
+        }
+    }
+    machine stalled(buf: @[u8], pos: u64, count: i64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total, count <= 0
+    reaches |process|::StandardOutput terminates? {
+        transition count == -4 {
+            true -> write_loop(buf, pos, total),
+            false -> posix_console_fail_write(count)
+        }
+    }
+}
+
+machine linux_arm64_console_write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult
+reaches |process|::StandardOutput terminates? {
+    let total: u64 = buf.length;
+    transition total == 0 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> write_loop(buf, 0, total)
+    }
+    machine write_loop(buf: @[u8], pos: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos <= total
+    reaches |process|::StandardOutput terminates? {
+        transition pos < total {
+            true -> pick_chunk(buf, pos, total),
+            false -> (|filesystem|::IoResult::Ok { count: total })
+        }
+    }
+    machine pick_chunk(buf: @[u8], pos: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total
+    reaches |process|::StandardOutput terminates? {
+        let rem: u64 = total - pos;
+        transition rem <= 2147479552 {
+            true -> do_write(buf, pos, rem, total),
+            false -> do_write(buf, pos, 2147479552, total)
+        }
+    }
+    machine do_write(buf: @[u8], pos: u64, chunk_len: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - pos
+    reaches |process|::StandardOutput terminates? {
+        let count: i64 = LinuxArm64ConsoleIo::write_slice(1, @buf[pos..pos + chunk_len]);
+        transition count > 0 {
+            true -> step(buf, pos, count as u64, total),
+            false -> stalled(buf, pos, count, total)
+        }
+    }
+    machine step(buf: @[u8], pos: u64, n: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total, n > 0
+    reaches |process|::StandardOutput terminates? {
+        transition n <= total - pos {
+            true -> write_loop(buf, pos + n, total),
+            false -> (|filesystem|::IoResult::Ok { count: total })
+        }
+    }
+    machine stalled(buf: @[u8], pos: u64, count: i64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total, count <= 0
+    reaches |process|::StandardOutput terminates? {
+        transition count == -4 {
+            true -> write_loop(buf, pos, total),
+            false -> posix_console_fail_write(count)
+        }
+    }
+}
+
+machine darwin_arm64_console_write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult
+reaches |process|::StandardOutput terminates? {
+    let total: u64 = buf.length;
+    transition total == 0 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> write_loop(buf, 0, total)
+    }
+    machine write_loop(buf: @[u8], pos: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos <= total
+    reaches |process|::StandardOutput terminates? {
+        transition pos < total {
+            true -> pick_chunk(buf, pos, total),
+            false -> (|filesystem|::IoResult::Ok { count: total })
+        }
+    }
+    machine pick_chunk(buf: @[u8], pos: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total
+    reaches |process|::StandardOutput terminates? {
+        let rem: u64 = total - pos;
+        transition rem <= 2147479552 {
+            true -> do_write(buf, pos, rem, total),
+            false -> do_write(buf, pos, 2147479552, total)
+        }
+    }
+    machine do_write(buf: @[u8], pos: u64, chunk_len: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - pos
+    reaches |process|::StandardOutput terminates? {
+        let count: i64 = DarwinArm64ConsoleIo::write_slice(1, @buf[pos..pos + chunk_len]);
+        transition count > 0 {
+            true -> step(buf, pos, count as u64, total),
+            false -> stalled(buf, pos, count, total)
+        }
+    }
+    machine step(buf: @[u8], pos: u64, n: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total, n > 0
+    reaches |process|::StandardOutput terminates? {
+        transition n <= total - pos {
+            true -> write_loop(buf, pos + n, total),
+            false -> (|filesystem|::IoResult::Ok { count: total })
+        }
+    }
+    machine stalled(buf: @[u8], pos: u64, count: i64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total, count <= 0
+    reaches |process|::StandardOutput terminates? {
+        transition count == -4 {
+            true -> write_loop(buf, pos, total),
+            false -> posix_console_fail_write(count)
+        }
+    }
+}
+
+machine darwin_x86_console_write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult
+reaches |process|::StandardOutput terminates? {
+    let total: u64 = buf.length;
+    transition total == 0 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> write_loop(buf, 0, total)
+    }
+    machine write_loop(buf: @[u8], pos: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos <= total
+    reaches |process|::StandardOutput terminates? {
+        transition pos < total {
+            true -> pick_chunk(buf, pos, total),
+            false -> (|filesystem|::IoResult::Ok { count: total })
+        }
+    }
+    machine pick_chunk(buf: @[u8], pos: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total
+    reaches |process|::StandardOutput terminates? {
+        let rem: u64 = total - pos;
+        transition rem <= 2147479552 {
+            true -> do_write(buf, pos, rem, total),
+            false -> do_write(buf, pos, 2147479552, total)
+        }
+    }
+    machine do_write(buf: @[u8], pos: u64, chunk_len: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - pos
+    reaches |process|::StandardOutput terminates? {
+        let count: i64 = DarwinX86ConsoleIo::write_slice(1, @buf[pos..pos + chunk_len]);
+        transition count > 0 {
+            true -> step(buf, pos, count as u64, total),
+            false -> stalled(buf, pos, count, total)
+        }
+    }
+    machine step(buf: @[u8], pos: u64, n: u64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total, n > 0
+    reaches |process|::StandardOutput terminates? {
+        transition n <= total - pos {
+            true -> write_loop(buf, pos + n, total),
+            false -> (|filesystem|::IoResult::Ok { count: total })
+        }
+    }
+    machine stalled(buf: @[u8], pos: u64, count: i64, total: u64) -> |filesystem|::IoResult
+    requires total == buf.length, pos < total, count <= 0
+    reaches |process|::StandardOutput terminates? {
+        transition count == -4 {
+            true -> write_loop(buf, pos, total),
+            false -> posix_console_fail_write(count)
+        }
+    }
 }

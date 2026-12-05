@@ -282,6 +282,23 @@ impl ElementView {
         }
     }
 
+    pub(crate) fn representation(
+        representation: representation::RepresentationView,
+        descriptor: TerminalStructuralValue,
+        access: StructuralAccess,
+        diagnostic_source: semantic_vocabulary::PlaceId,
+    ) -> Self {
+        let length = representation.length;
+        Self {
+            diagnostic_source,
+            backing: ElementViewBacking::Representation(Arc::new(representation)),
+            window: 0..length,
+            home: None,
+            descriptor_home: Some(descriptor),
+            access,
+        }
+    }
+
     fn indexed_path<'path>(
         &self,
         path: &'path [StructuralPathSegment],
@@ -349,6 +366,24 @@ impl ElementView {
 
     pub(crate) fn is_representation(&self) -> bool {
         matches!(self.backing, ElementViewBacking::Representation(_))
+    }
+
+    pub(crate) fn provider_byte_window(
+        &self,
+    ) -> Result<
+        Option<(
+            arena::Handle<crate::storage_providers::ProviderStorageSlot>,
+            usize,
+            usize,
+        )>,
+        TerminalInterpretError,
+    > {
+        match &self.backing {
+            ElementViewBacking::Representation(rep) => {
+                rep.provider_byte_window(self.window.clone())
+            }
+            _ => Ok(None),
+        }
     }
 
     pub(crate) fn with_descriptor_home(mut self, home: TerminalStructuralValue) -> Self {

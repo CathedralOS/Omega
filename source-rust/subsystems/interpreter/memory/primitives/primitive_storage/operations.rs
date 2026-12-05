@@ -663,8 +663,10 @@ impl TerminalExecution<'_> {
                 let byte = u8::try_from(value).map_err(|_| malformed())?;
                 self.stored_byte_array_write(&array, index, byte)?;
             }
-            PrimitiveStorageEndpoint::RepresentationByte(_)
-            | PrimitiveStorageEndpoint::ViewByte { .. }
+            PrimitiveStorageEndpoint::RepresentationByte(byte) => {
+                self.write_representation_element(&byte.view, byte.index, &[], scalar)?;
+            }
+            PrimitiveStorageEndpoint::ViewByte { .. }
             | PrimitiveStorageEndpoint::CaseTagByte { .. }
             | PrimitiveStorageEndpoint::Projection { .. } => return Err(malformed()),
         }

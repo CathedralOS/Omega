@@ -962,6 +962,34 @@ pub(crate) fn lower_operation(
                     )
                 }
                 BoundarySettlementRealization::Builtin(
+                    BoundaryRealization::RunSlice(slice_op),
+                ) => {
+                    let declaration = boundary_machines
+                        .get(boundary)
+                        .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+                    super::run_custody::lower_slice(
+                        operation,
+                        site,
+                        declaration,
+                        settlement,
+                        *slice_op,
+                    )
+                }
+                BoundarySettlementRealization::Builtin(
+                    BoundaryRealization::ByteRun(byte_op),
+                ) => {
+                    let declaration = boundary_machines
+                        .get(boundary)
+                        .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+                    super::run_custody::lower_byte_run(
+                        operation,
+                        site,
+                        declaration,
+                        settlement,
+                        *byte_op,
+                    )
+                }
+                BoundarySettlementRealization::Builtin(
                     BoundaryRealization::StaticInterrupt {
                         operation:
                             language_core::static_interrupts::StaticInterruptOperation::Install,

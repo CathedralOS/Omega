@@ -986,6 +986,11 @@ fn compiler_owned_boundary(
         Some(
             language_core::sealed_intrinsics::SealedIntrinsic::StaticInterrupt(_)
                 | language_core::sealed_intrinsics::SealedIntrinsic::EmptyRunRelease
+                | language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
+                    language_core::sealed_intrinsics::CompilerPrimitive::RunPartition(_)
+                        | language_core::sealed_intrinsics::CompilerPrimitive::RunSlice(_)
+                        | language_core::sealed_intrinsics::CompilerPrimitive::ByteRun(_)
+                )
                 | language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
                     content: language_core::sealed_intrinsics::PlacementContent::Run,
                     ..

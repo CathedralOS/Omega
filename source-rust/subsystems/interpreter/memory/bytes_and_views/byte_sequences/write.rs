@@ -19,6 +19,7 @@ pub(crate) enum MutableByteSequenceStorage {
         backing: crate::boundary::structural_inputs::byte_arrays::storage::ArrayStorage,
         offset: u64,
     },
+    Representation(std::sync::Arc<crate::storage::element_views::ElementView>),
 }
 
 impl TerminalExecution<'_> {
@@ -123,6 +124,15 @@ impl TerminalExecution<'_> {
                     offset: *offset,
                 },
                 *window_length,
+            ));
+        }
+        if let ByteSequenceBinding::Representation(view) = binding {
+            if view.access() != StructuralAccess::MutableBorrow {
+                return Err(malformed());
+            }
+            return Ok((
+                MutableByteSequenceStorage::Representation(std::sync::Arc::clone(view)),
+                u64::try_from(view.len()).map_err(|_| malformed())?,
             ));
         }
         let storage = match binding {
@@ -348,6 +358,19 @@ impl TerminalExecution<'_> {
                     .map_err(|_| malformed())?;
                 return self.stored_byte_array_write(&backing, index, byte);
             }
+            MutableByteSequenceStorage::Representation(view) => {
+                let scalar = crate::TerminalScalarValue::Integer {
+                    scalar_type: IntegerType::new(IntegerSign::Unsigned, 8)
+                        .map_err(|_| malformed())?,
+                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(byte)),
+                };
+                return self.write_representation_element(
+                    &view,
+                    usize::try_from(byte_index).map_err(|_| malformed())?,
+                    &[],
+                    scalar,
+                );
+            }
         };
         bytes.ok_or(malformed())?.replace_byte(
             usize::try_from(backing_index).map_err(|_| malformed())?,
@@ -393,6 +416,16 @@ impl TerminalExecution<'_> {
                     .replace_byte(index, value)?;
                 self.invalidate_stored_provenance(&field.parent);
                 Ok(())
+            }
+            ByteSequenceBinding::Representation(view)
+                if view.access() == StructuralAccess::MutableBorrow =>
+            {
+                let scalar = crate::TerminalScalarValue::Integer {
+                    scalar_type: IntegerType::new(IntegerSign::Unsigned, 8)
+                        .map_err(|_| malformed())?,
+                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(value)),
+                };
+                self.write_representation_element(view, index, &[], scalar)
             }
             _ => Err(malformed()),
         }

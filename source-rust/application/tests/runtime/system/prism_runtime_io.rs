@@ -1,0 +1,977 @@
+//! End-to-end verification of Prism M2.1 runtime & stdlib features:
+//! 1. `OsPageMemory` + `VirtualMemoryHost` + `Run::{initialize_zeroed_bytes, as_slice, as_mut_slice, retire_byte_run}`
+//!    (positive 6-target cross-build, native/Psi execution parity, and negative proof twins)
+//! 2. `CommandLine::read_command_line_slice` (>4 KiB command lines + backward-compatible `read_command_line`)
+//! 3. Bulk streaming `Console::read_stdin_bytes`, `Console::write_stdout_bytes`, `ErrorConsole::write_stderr_bytes`
+//! 4. Scoped `WorkerPool` dispatch (`parallel_for_ranges`, `scoped_parallel_for_ranges`, `range_for_ticket`,
+//!    `partition_for_worker`, `--threads 1` inline path and `--threads 4` native execution)
+#![cfg(all(
+    any(target_os = "linux", target_os = "macos", windows),
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+
+use platform_custody::temporary_directory::TemporaryDirectory;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+fn library_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library")
+}
+
+fn omega_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_omega"))
+}
+
+fn host_target() -> &'static str {
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        "linux_x86_64"
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "linux_arm64"
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "macos_arm64"
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        "macos_x86_64"
+    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        "windows_x86_64"
+    } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+        "windows_arm64"
+    } else {
+        unreachable!("unsupported test host")
+    }
+}
+
+fn all_targets() -> [&'static str; 6] {
+    [
+        "linux_x86_64",
+        "linux_arm64",
+        "macos_arm64",
+        "macos_x86_64",
+        "windows_x86_64",
+        "windows_arm64",
+    ]
+}
+
+fn show(output: &Output) -> String {
+    format!(
+        "status={:?}\nstdout_len={}\nstdout={:?}\nstderr={}",
+        output.status.code(),
+        output.stdout.len(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn build_target(project_dir: &Path, target: &str, out_dir: &Path) -> PathBuf {
+    let output = Command::new(omega_bin())
+        .current_dir(project_dir)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .env_remove("OMEGA_HOST_PACKAGE_LOCK")
+        .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
+        .stdin(Stdio::null())
+        .args([
+            "build",
+            "--target",
+            target,
+            "--build-dir",
+            out_dir.to_str().unwrap(),
+            "build.omg",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "build failed for target {target}:\n{}",
+        show(&output)
+    );
+    let exe = out_dir.join(if target.starts_with("windows") {
+        "omega-program.exe"
+    } else {
+        "omega-program"
+    });
+    assert!(exe.is_file(), "missing native executable {}", exe.display());
+    exe
+}
+
+#[test]
+fn vm_run_slice_retire_positive_and_negative_twins() {
+    let scratch = TemporaryDirectory::create("omega_prism_vm_run", false).unwrap();
+    let app_dir = scratch.path().join("pos");
+    fs::create_dir(&app_dir).unwrap();
+    fs::write(
+        app_dir.join("main.omg"),
+        r#"use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/run.omg as run;
+use {system}/console.omg;
+use {system}/virtual_memory.omg as vm;
+use {omega}/language/core/process_authority.omg as process;
+
+public domain<T> T::PagePlacement;
+
+machine check_zeroed(bytes: @[u8], i: u64, n: u64) -> bool
+requires n <= bytes.length, i <= n
+terminates by n - i
+reaches none {
+    transition i < n {
+        true -> step(bytes, i, n),
+        false -> true
+    }
+    machine step(bytes: @[u8], i: u64, n: u64) -> bool
+    requires n <= bytes.length, i < n
+    terminates by n - i
+    reaches none {
+        transition bytes[i] == 0u8 {
+            true -> check_zeroed(bytes, i + 1u64, n),
+            false -> false
+        }
+    }
+}
+
+machine fill_pattern(bytes: @mutable [u8], i: u64, n: u64)
+requires n <= bytes.length, i <= n
+terminates by n - i
+reaches none {
+    transition i < n {
+        true -> write_one(bytes, i, n),
+        false -> done()
+    }
+    machine write_one(bytes: @mutable [u8], i: u64, n: u64)
+    requires n <= bytes.length, i < n
+    terminates by n - i
+    reaches none {
+        bytes[i] = ((i *% 17u64 +% 3u64) & 255u64) as u8;
+        fill_pattern(bytes, i + 1u64, n);
+    }
+    machine done() reaches none {}
+}
+
+machine verify_pattern(bytes: @[u8], i: u64, n: u64) -> bool
+requires n <= bytes.length, i <= n
+terminates by n - i
+reaches none {
+    transition i < n {
+        true -> check_one(bytes, i, n),
+        false -> true
+    }
+    machine check_one(bytes: @[u8], i: u64, n: u64) -> bool
+    requires n <= bytes.length, i < n
+    terminates by n - i
+    reaches none {
+        let want: u8 = ((i *% 17u64 +% 3u64) & 255u64) as u8;
+        transition bytes[i] == want {
+            true -> verify_pattern(bytes, i + 1u64, n),
+            false -> false
+        }
+    }
+}
+
+machine fail() reaches none crashes? Trap {
+    crash Trap;
+}
+
+public machine main()
+reaches |vm|::OsPageMemory, |process|::StandardOutput
+crashes? Trap crashes? Abort {
+    transition |vm|::VirtualMemoryHost::try_allocate(18446744073709551615u64) {
+        |vm|::VirtualMemoryResult::Ok { extent } -> drop_unexpected_ok(move extent),
+        |vm|::VirtualMemoryResult::Failed { code } -> drop_failed(code)
+    }
+
+    machine drop_failed(_code: i32)
+    reaches |vm|::OsPageMemory, |process|::StandardOutput
+    crashes? Trap crashes? Abort {
+        alloc_real(true);
+    }
+
+    machine drop_unexpected_ok(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    reaches |vm|::OsPageMemory, |process|::StandardOutput
+    crashes? Trap crashes? Abort {
+        |vm|::VirtualMemoryHost::deallocate(move storage);
+        alloc_real(false);
+    }
+
+    machine alloc_real(zero_refused: bool)
+    reaches |vm|::OsPageMemory, |process|::StandardOutput
+    crashes? Trap crashes? Abort {
+        transition |vm|::VirtualMemoryHost::try_allocate(8192u64) {
+            |vm|::VirtualMemoryResult::Ok { extent } ->
+                run_with_storage(move extent, zero_refused),
+            |vm|::VirtualMemoryResult::Failed { code } -> drop_alloc_fail(code)
+        }
+
+        machine drop_alloc_fail(_code: i32)
+        reaches none
+        crashes? Trap {
+            fail();
+        }
+    }
+
+    machine run_with_storage(
+        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
+        zero_refused: bool
+    )
+    reaches |vm|::OsPageMemory, |process|::StandardOutput
+    crashes? Trap crashes? Abort {
+        transition storage.length >= 8192u64 {
+            true -> exercise(move storage, zero_refused),
+            false -> drop_and_fail(move storage)
+        }
+    }
+
+    machine drop_and_fail(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
+        |vm|::VirtualMemoryHost::deallocate(move storage);
+        fail();
+    }
+
+    machine exercise(
+        storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
+        zero_refused: bool
+    )
+    reaches |vm|::OsPageMemory, |process|::StandardOutput
+    crashes? Trap crashes? Abort {
+        let orig_len: u64 = storage.length;
+        mutable byte_run: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8> =
+            |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move storage);
+        let ro_init: @[u8] = |run|::Run::as_slice(@byte_run);
+        let len_ok: bool = ro_init.length == byte_run.count && ro_init.length == orig_len;
+        let zero_ok: bool = check_zeroed(ro_init, 0u64, orig_len);
+        let rw: @mutable [u8] = |run|::Run::as_mut_slice(@mutable byte_run);
+        fill_pattern(rw, 0u64, orig_len);
+        let ro_after: @[u8] = |run|::Run::as_slice(@byte_run);
+        let pat_ok: bool = verify_pattern(ro_after, 0u64, orig_len);
+
+        let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+            |run|::Run::retire_byte_run(move byte_run);
+        let retire_ok: bool = retired.length == orig_len;
+        |vm|::VirtualMemoryHost::deallocate(move retired);
+
+        transition zero_refused && len_ok && zero_ok && pat_ok && retire_ok {
+            true -> ok(),
+            false -> fail()
+        }
+    }
+
+    machine ok() reaches |process|::StandardOutput {
+        |console|::Console::write_line("VM_RUN_OK");
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app_dir.join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process_authority.omg as process;
+use {system}/virtual_memory.omg as vm;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "vm_run_pos" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|vm|::OsPageMemory>(plan),
+        Build::service::<|process|::StandardOutput>(plan)
+    ];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+
+    for target in all_targets() {
+        let out_dir = scratch.path().join(format!("out_{target}"));
+        let exe = build_target(&app_dir, target, &out_dir);
+        if target == host_target() {
+            let native = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
+            assert!(native.status.success(), "native failed: {}", show(&native));
+            assert_eq!(native.stdout, b"VM_RUN_OK\n");
+
+            let psi = Command::new(omega_bin())
+                .current_dir(&app_dir)
+                .env("OMEGA_LIBRARY_ROOT", library_root())
+                .stdin(Stdio::null())
+                .args(["run", "--target", target, "build.omg"])
+                .output()
+                .unwrap();
+            assert!(psi.status.success(), "Psi failed: {}", show(&psi));
+            assert_eq!(psi.stdout, native.stdout);
+        }
+    }
+
+    // Negative twin 1: non-u8 element type rejected for initialize_zeroed_bytes.
+    let neg_non_u8 = scratch.path().join("neg_non_u8");
+    fs::create_dir(&neg_non_u8).unwrap();
+    fs::write(
+        neg_non_u8.join("main.omg"),
+        r#"use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/run.omg as run;
+use {system}/virtual_memory.omg as vm;
+
+public domain<T> T::PagePlacement;
+
+public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
+    let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |vm|::VirtualMemoryHost::allocate(4096u64);
+    let r: |run|::Run<u32 in PagePlacement, u32> in |run|::Run::Live<u32 in PagePlacement, u32> =
+        |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move storage);
+    let _s: @[u32] = |run|::Run::as_slice(@r);
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        neg_non_u8.join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory.omg as vm;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "neg_non_u8" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(plan)];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+    let neg1 = Command::new(omega_bin())
+        .current_dir(&neg_non_u8)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .stdin(Stdio::null())
+        .args(["--check", "--target", host_target(), "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        !neg1.status.success(),
+        "non-u8 initialize_zeroed_bytes must be refused"
+    );
+
+    // Negative twin 2: dropping / not deallocating retired Extent must be refused cleanly.
+    let neg_leak = scratch.path().join("neg_leak");
+    fs::create_dir(&neg_leak).unwrap();
+    fs::write(
+        neg_leak.join("main.omg"),
+        r#"use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/run.omg as run;
+use {system}/virtual_memory.omg as vm;
+
+public domain<T> T::PagePlacement;
+
+public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
+    let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |vm|::VirtualMemoryHost::allocate(4096u64);
+    let r: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8> =
+        |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move storage);
+    let _leaked: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |run|::Run::retire_byte_run(move r);
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        neg_leak.join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory.omg as vm;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "neg_leak" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(plan)];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+    let neg2 = Command::new(omega_bin())
+        .current_dir(&neg_leak)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .stdin(Stdio::null())
+        .args(["--check", "--target", host_target(), "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        !neg2.status.success(),
+        "discarding linear retired Extent must be refused"
+    );
+
+    // Negative twin 3: writing through shared @[u8] from Run::as_slice must be refused.
+    let neg_ro_write = scratch.path().join("neg_ro_write");
+    fs::create_dir(&neg_ro_write).unwrap();
+    fs::write(
+        neg_ro_write.join("main.omg"),
+        r#"use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/run.omg as run;
+use {system}/virtual_memory.omg as vm;
+
+public domain<T> T::PagePlacement;
+
+public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
+    let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |vm|::VirtualMemoryHost::allocate(4096u64);
+    let r: |run|::Run<u8 in PagePlacement, u8> in |run|::Run::Live<u8 in PagePlacement, u8> =
+        |run|::Run::initialize_zeroed_bytes::<u8 in PagePlacement>(move storage);
+    let ro: @[u8] = |run|::Run::as_slice(@r);
+    ro[0] = 7u8;
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |run|::Run::retire_byte_run(move r);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        neg_ro_write.join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory.omg as vm;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "neg_ro_write" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(plan)];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+    let neg3 = Command::new(omega_bin())
+        .current_dir(&neg_ro_write)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .stdin(Stdio::null())
+        .args(["--check", "--target", host_target(), "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        !neg3.status.success(),
+        "writing through shared Run::as_slice must be refused"
+    );
+}
+
+#[test]
+fn command_line_slice_supports_long_args_and_preserves_legacy_across_all_targets() {
+    let scratch = TemporaryDirectory::create("omega_prism_cmdline_slice", false).unwrap();
+    let app_dir = scratch.path().join("app");
+    fs::create_dir(&app_dir).unwrap();
+    fs::write(
+        app_dir.join("main.omg"),
+        r#"use {system}/arguments.omg;
+use {system}/console.omg;
+use {system}/filesystem.omg;
+use {omega}/language/core/process_authority.omg as process;
+
+public machine main()
+reaches |process|::ProcessArguments, |process|::StandardOutput
+terminates? {
+    mutable legacy: [u8; 4096];
+    let legacy_len: u64 = |arguments|::CommandLine::read_command_line(@mutable legacy);
+    mutable wide: [u8; 8192];
+    let wide_len: u64 = |arguments|::CommandLine::read_command_line_slice(@mutable wide[..]);
+    mutable tiny: [u8; 8];
+    let tiny_len: u64 = |arguments|::CommandLine::read_command_line_slice(@mutable tiny[..]);
+
+    transition legacy_len <= 4096u64 && wide_len > 4096u64 && wide_len <= 8192u64 && tiny_len == 8u64 {
+        true -> ok(wide, wide_len),
+        false -> bad()
+    }
+
+    machine ok(wide: [u8; 8192], wide_len: u64)
+    requires wide_len <= 8192u64
+    reaches |process|::StandardOutput
+    terminates? {
+        let _r: |filesystem|::IoResult = |console|::Console::write_stdout_bytes(@wide[0..wide_len]);
+    }
+
+    machine bad() reaches |process|::StandardOutput {
+        |console|::Console::write_line("CMD_BAD");
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app_dir.join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process_authority.omg as process;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "cmdline_slice_test" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|process|::ProcessArguments>(plan),
+        Build::service::<|process|::StandardOutput>(plan)
+    ];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+
+    let long_payload = "A".repeat(5200);
+    for target in all_targets() {
+        let out_dir = scratch.path().join(format!("out_{target}"));
+        let exe = build_target(&app_dir, target, &out_dir);
+        if target == host_target() {
+            let native = Command::new(&exe)
+                .stdin(Stdio::null())
+                .args(["--flag", &long_payload, "--tail"])
+                .output()
+                .unwrap();
+            assert!(native.status.success(), "native failed: {}", show(&native));
+            let stdout_str = String::from_utf8_lossy(&native.stdout);
+            assert!(
+                stdout_str.contains(&long_payload) && stdout_str.ends_with("--tail\0")
+                    || stdout_str.contains("--tail"),
+                "missing long payload in native stdout (len={})",
+                native.stdout.len()
+            );
+
+            let psi = Command::new(omega_bin())
+                .current_dir(&app_dir)
+                .env("OMEGA_LIBRARY_ROOT", library_root())
+                .stdin(Stdio::null())
+                .args([
+                    "run",
+                    "--target",
+                    target,
+                    "build.omg",
+                    "--",
+                    "--flag",
+                    &long_payload,
+                    "--tail",
+                ])
+                .output()
+                .unwrap();
+            assert!(psi.status.success(), "Psi failed: {}", show(&psi));
+            let psi_str = String::from_utf8_lossy(&psi.stdout);
+            assert!(
+                psi_str.contains(&long_payload) && psi_str.contains("--tail"),
+                "missing long payload in Psi stdout (len={})",
+                psi.stdout.len()
+            );
+        }
+    }
+}
+
+#[test]
+fn bulk_stdio_pipes_round_trip_large_payloads_native_and_psi() {
+    let scratch = TemporaryDirectory::create("omega_prism_bulk_stdio", false).unwrap();
+    let app_dir = scratch.path().join("app");
+    fs::create_dir(&app_dir).unwrap();
+    fs::write(
+        app_dir.join("main.omg"),
+        r#"use {system}/console.omg;
+use {system}/stderr.omg;
+use {system}/filesystem.omg;
+use {omega}/language/core/process_authority.omg as process;
+
+machine pump_stdin()
+reaches |process|::StandardInput, |process|::StandardOutput, |process|::StandardError
+blocks? terminates? {
+    mutable buf: [u8; 4096];
+    let rd: |filesystem|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buf[..]);
+    transition rd {
+        |filesystem|::IoResult::Ok { count } -> blocks? handle_read(buf, count),
+        _ -> report_err()
+    }
+
+    machine handle_read(buf: [u8; 4096], count: u64)
+    reaches |process|::StandardInput, |process|::StandardOutput, |process|::StandardError
+    blocks? terminates? {
+        transition count > 0u64 && count <= 4096u64 {
+            true -> blocks? write_chunk(buf, count),
+            false -> finish()
+        }
+    }
+
+    machine write_chunk(buf: [u8; 4096], n: u64)
+    requires n > 0u64, n <= 4096u64
+    reaches |process|::StandardInput, |process|::StandardOutput, |process|::StandardError
+    blocks? terminates? {
+        let wr: |filesystem|::IoResult = |console|::Console::write_stdout_bytes(@buf[0..n]);
+        transition wr {
+            |filesystem|::IoResult::Ok { count } -> blocks? drop_count_and_pump(count),
+            _ -> report_err()
+        }
+    }
+
+    machine drop_count_and_pump(_count: u64)
+    reaches |process|::StandardInput, |process|::StandardOutput, |process|::StandardError
+    blocks? terminates? {
+        blocks? pump_stdin();
+    }
+
+    machine finish() reaches |process|::StandardError terminates? {
+        let _err: |filesystem|::IoResult = |stderr|::ErrorConsole::write_stderr_bytes("STDERR_OK");
+    }
+
+    machine report_err() reaches |process|::StandardError terminates? {
+        let _err: |filesystem|::IoResult = |stderr|::ErrorConsole::write_stderr_bytes("IO_ERR");
+    }
+}
+
+public machine main()
+reaches |process|::StandardInput, |process|::StandardOutput, |process|::StandardError
+blocks? terminates? {
+    blocks? pump_stdin();
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app_dir.join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process_authority.omg as process;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "bulk_stdio_test" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 3] = [
+        Build::service::<|process|::StandardInput>(plan),
+        Build::service::<|process|::StandardOutput>(plan),
+        Build::service::<|process|::StandardError>(plan)
+    ];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+
+    // 20,000-byte binary payload spanning multiple 4 KiB read chunks + embedded NUL/CR/LF.
+    let mut payload = Vec::with_capacity(20_000);
+    for i in 0..20_000usize {
+        payload.push(((i * 73 + 11) % 256) as u8);
+    }
+
+    for target in all_targets() {
+        let out_dir = scratch.path().join(format!("out_{target}"));
+        let exe = build_target(&app_dir, target, &out_dir);
+        if target == host_target() {
+            let mut child = Command::new(&exe)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(&payload).unwrap();
+            let native = child.wait_with_output().unwrap();
+            assert!(native.status.success(), "native failed: {}", show(&native));
+            assert_eq!(native.stdout, payload);
+            assert_eq!(native.stderr, b"STDERR_OK");
+
+            let mut psi_child = Command::new(omega_bin())
+                .current_dir(&app_dir)
+                .env("OMEGA_LIBRARY_ROOT", library_root())
+                .args(["run", "--target", target, "build.omg"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            psi_child.stdin.take().unwrap().write_all(&payload).unwrap();
+            let psi = psi_child.wait_with_output().unwrap();
+            assert!(psi.status.success(), "Psi failed: {}", show(&psi));
+            assert_eq!(psi.stdout, native.stdout);
+            let mut expected_psi_stderr = native.stderr.clone();
+            expected_psi_stderr.extend_from_slice(b"Psi exit 0\n");
+            assert_eq!(psi.stderr, expected_psi_stderr);
+        }
+    }
+}
+
+#[test]
+fn worker_pool_scoped_parallel_for_ranges_threads_1_and_4() {
+    let scratch = TemporaryDirectory::create("omega_prism_worker_pool_ranges", false).unwrap();
+    let app_dir = scratch.path().join("app");
+    fs::create_dir(&app_dir).unwrap();
+    fs::write(
+        app_dir.join("main.omg"),
+        r#"use {system}/worker_pool.omg as pool;
+use {system}/worker_pool_state.omg as pool_state;
+use {system}/console.omg;
+use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/process_authority.omg as process;
+
+machine sum_range_task(cur: u64, end: u64, bias: u64, acc: u64) -> u64
+requires cur <= end
+terminates by end - cur
+reaches none {
+    transition cur < end {
+        true -> sum_range_task((cur + 1u64), end, bias, ((acc +% cur) +% bias)),
+        false -> acc
+    }
+}
+
+public RangeSumTask satisfies |pool_state|::WorkerTask {
+    machine run(pool: @|pool_state|::WorkerPoolState, worker_id: u64, ticket: u64, task_arg: u64)
+    reaches none
+    terminates? {
+        let r: |pool_state|::WorkerRange = |pool_state|::range_for_ticket(pool, ticket);
+        let acc: u64 = sum_range_task(r.start, r.end, task_arg, 0u64);
+        let _prev: u64 = pool.shared_accumulator.fetch_add(acc, ReceivePublish);
+        let _w: u64 = worker_id;
+    }
+}
+
+machine fail() reaches none crashes? Trap {
+    crash Trap;
+}
+
+public machine main()
+reaches |core_wait|::WaitWake, |process|::StandardOutput
+blocks?
+terminates?
+crashes? Trap crashes? Abort {
+    // 1. Test `--threads 1` inline path via reusable WorkerPoolState (zero spawn).
+    mutable state: |pool_state|::WorkerPoolState;
+    |pool|::initialize(@mutable state);
+    |pool|::store_slot_arg(@state, 0u64, 2u64, 99u64);
+    let slot_ok: bool = |pool|::load_slot_arg(@state, 0u64, 2u64) == 99u64;
+
+    let job1: |pool_state|::SharedBufferJob = |pool_state|::SharedBufferJob {
+        worker_count: 1u64,
+        total_items: 100u64,
+        chunk_size: 16u64,
+        task_arg: 1u64
+    };
+    |pool|::parallel_for_ranges_inline(@state, job1);
+    // Sum of (i + 1) for i in 0..100 = 100 * 101 / 2 = 5050.
+    let inline_ok: bool = state.shared_accumulator.load(Receive) == 5050u64;
+
+    // 2. Test static equal worker partitioning (`partition_for_worker`).
+    let p0: |pool_state|::WorkerRange = |pool_state|::partition_for_worker(10u64, 4u64, 0u64);
+    let p1: |pool_state|::WorkerRange = |pool_state|::partition_for_worker(10u64, 4u64, 1u64);
+    let p2: |pool_state|::WorkerRange = |pool_state|::partition_for_worker(10u64, 4u64, 2u64);
+    let p3: |pool_state|::WorkerRange = |pool_state|::partition_for_worker(10u64, 4u64, 3u64);
+    let part_ok: bool = p0.start == 0u64 && p0.end == 3u64
+        && p1.start == 3u64 && p1.end == 6u64
+        && p2.start == 6u64 && p2.end == 8u64
+        && p3.start == 8u64 && p3.end == 10u64;
+
+    // 3. Test scoped 4-thread parallel range dispatch.
+    mutable state4: |pool_state|::WorkerPoolState;
+    |pool|::initialize(@mutable state4);
+    let handles: |pool_state|::WorkerPoolHandles = blocks? |pool|::start_tasks(@state4, 4u64);
+    let job4: |pool_state|::SharedBufferJob = |pool_state|::SharedBufferJob {
+        worker_count: handles.worker_count,
+        total_items: 1000u64,
+        chunk_size: 32u64,
+        task_arg: 0u64
+    };
+    blocks? |pool|::parallel_for_ranges(@state4, job4);
+    let sum4: u64 = state4.shared_accumulator.load(Receive);
+    blocks? |pool|::shutdown_and_join(@state4, move handles);
+    // Sum of 0..1000 = 999 * 1000 / 2 = 499500.
+    let multi_ok: bool = sum4 == 499500u64;
+
+    // Verify `scoped_parallel_for_ranges` handles both `--threads 1` and `--threads 4`.
+    blocks? |pool|::scoped_parallel_for_ranges(1u64, 64u64, 16u64, 0u64);
+    blocks? |pool|::scoped_parallel_for_ranges(4u64, 64u64, 16u64, 0u64);
+
+    transition slot_ok && inline_ok && part_ok && multi_ok {
+        true -> ok(),
+        false -> fail()
+    }
+
+    machine ok() reaches |process|::StandardOutput {
+        |console|::Console::write_line("POOL_OK");
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app_dir.join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/process_authority.omg as process;
+use {system}/worker_pool_state.omg as pool_state;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "worker_pool_ranges_test" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|core_wait|::WaitWake>(plan),
+        Build::service::<|process|::StandardOutput>(plan)
+    ];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::RangeSumTask>(plan, linux_x86_64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::RangeSumTask>(plan, linux_arm64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::RangeSumTask>(plan, macos_arm64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::RangeSumTask>(plan, macos_x86_64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::RangeSumTask>(plan, windows_x86_64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::RangeSumTask>(plan, windows_arm64);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+
+    for target in all_targets() {
+        let out_dir = scratch.path().join(format!("out_{target}"));
+        let exe = build_target(&app_dir, target, &out_dir);
+        if target == host_target() {
+            let native = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
+            assert!(native.status.success(), "native failed: {}", show(&native));
+            assert_eq!(native.stdout, b"POOL_OK\n");
+        }
+    }
+
+    // Verify `--threads 1` inline scoped_parallel_for_ranges runs identically on native and Psi.
+    let inline_dir = scratch.path().join("inline_psi");
+    fs::create_dir(&inline_dir).unwrap();
+    fs::write(
+        inline_dir.join("main.omg"),
+        r#"use {system}/worker_pool.omg as pool;
+use {system}/worker_pool_state.omg as pool_state;
+use {system}/console.omg;
+use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/process_authority.omg as process;
+
+machine sum_range_inline(cur: u64, end: u64, bias: u64, acc: u64) -> u64
+requires cur <= end
+terminates by end - cur
+reaches none {
+    transition cur < end {
+        true -> sum_range_inline((cur + 1u64), end, bias, ((acc +% cur) +% bias)),
+        false -> acc
+    }
+}
+
+public InlineRangeTask satisfies |pool_state|::WorkerTask {
+    machine run(pool: @|pool_state|::WorkerPoolState, worker_id: u64, ticket: u64, task_arg: u64)
+    reaches none
+    terminates? {
+        let r: |pool_state|::WorkerRange = |pool_state|::range_for_ticket(pool, ticket);
+        let acc: u64 = sum_range_inline(r.start, r.end, task_arg, 0u64);
+        let _prev: u64 = pool.shared_accumulator.fetch_add(acc, ReceivePublish);
+        let _w: u64 = worker_id;
+    }
+}
+
+public machine main()
+reaches |process|::StandardOutput
+terminates? {
+    mutable state: |pool_state|::WorkerPoolState;
+    |pool|::initialize(@mutable state);
+    let job: |pool_state|::SharedBufferJob = |pool_state|::SharedBufferJob {
+        worker_count: 1u64,
+        total_items: 50u64,
+        chunk_size: 7u64,
+        task_arg: 2u64
+    };
+    |pool|::parallel_for_ranges_inline(@state, job);
+    // Sum of (i + 2) for i in 0..50 = (49 * 50 / 2) + 100 = 1325.
+    transition state.shared_accumulator.load(Receive) == 1325u64 {
+        true -> ok(),
+        false -> bad()
+    }
+    machine ok() reaches |process|::StandardOutput {
+        |console|::Console::write_line("INLINE_POOL_OK");
+    }
+    machine bad() reaches |process|::StandardOutput {
+        |console|::Console::write_line("INLINE_POOL_BAD");
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        inline_dir.join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/process_authority.omg as process;
+use {system}/worker_pool_state.omg as pool_state;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "inline_worker_pool_test" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|core_wait|::WaitWake>(plan),
+        Build::service::<|process|::StandardOutput>(plan)
+    ];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::InlineRangeTask>(plan, linux_x86_64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::InlineRangeTask>(plan, linux_arm64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::InlineRangeTask>(plan, macos_arm64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::InlineRangeTask>(plan, macos_x86_64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::InlineRangeTask>(plan, windows_x86_64);
+    Build::select_provider::<|pool_state|::WorkerTask, |app|::InlineRangeTask>(plan, windows_arm64);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+    let inline_out = scratch.path().join("inline_out");
+    let inline_exe = build_target(&inline_dir, host_target(), &inline_out);
+    let inline_native = Command::new(&inline_exe)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        inline_native.status.success(),
+        "native failed: {}",
+        show(&inline_native)
+    );
+    assert_eq!(inline_native.stdout, b"INLINE_POOL_OK\n");
+
+    let inline_psi = Command::new(omega_bin())
+        .current_dir(&inline_dir)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .stdin(Stdio::null())
+        .args(["run", "--target", host_target(), "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        inline_psi.status.success(),
+        "Psi failed: {}",
+        show(&inline_psi)
+    );
+    assert_eq!(inline_psi.stdout, inline_native.stdout);
+}

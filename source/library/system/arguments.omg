@@ -10,6 +10,12 @@ public boundary trait CommandLine {
     machine read_command_line(out_line: @mutable [u8; 4096]) -> u64
     ensures result <= 4096
     reaches |process|::ProcessArguments;
+
+    // Copy the process command line into `out_line` (stopping before the first
+    // NUL byte) and return the number of bytes written (`<= out_line.length`).
+    machine read_command_line_slice(out_line: @mutable [u8]) -> u64
+    ensures result <= out_line.length
+    reaches |process|::ProcessArguments;
 }
 
 // Default checked provider for targets that supply arguments through another
@@ -17,6 +23,12 @@ public boundary trait CommandLine {
 public EmptyCommandLine satisfies CommandLine {
     machine read_command_line(out_line: @mutable [u8; 4096]) -> u64
     ensures result <= 4096
+    reaches |process|::ProcessArguments {
+        0
+    }
+
+    machine read_command_line_slice(out_line: @mutable [u8]) -> u64
+    ensures result <= out_line.length
     reaches |process|::ProcessArguments {
         0
     }

@@ -286,3 +286,244 @@ pub(crate) fn lower_partition(
         }
     }
 }
+
+fn extent_field_offsets(
+    root_type: semantic_vocabulary::StructuralTypeId,
+    prefix: &[StructuralPathSegment],
+    run: terminal_semantics::RunDescriptorFields,
+    types: &calling_conventions::terminal_layout::StructuralLayouts<'_>,
+) -> Result<(u32, u32), LoweringError> {
+    let (_, _, extent_offset) = if prefix.is_empty() {
+        (
+            root_type,
+            crate::target_lowering::structural_layout::structural_shape(root_type, types)?,
+            0,
+        )
+    } else {
+        crate::target_lowering::structural_layout::resolve_structural_projection_path(
+            root_type, prefix, types,
+        )?
+    };
+    let u64_scalar = semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .map_err(|_| LoweringError::UnknownStructuralType(run.extent_type))?,
+    );
+    let addr_scalar = semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::address(64)
+            .map_err(|_| LoweringError::UnknownStructuralType(run.extent_type))?,
+    );
+    let base_rel = crate::target_lowering::structural_layout::direct_scalar_field_offset(
+        run.extent_type,
+        run.base,
+        addr_scalar,
+        types,
+    )?;
+    let length_rel = crate::target_lowering::structural_layout::direct_scalar_field_offset(
+        run.extent_type,
+        run.length,
+        u64_scalar,
+        types,
+    )?;
+    let base = extent_offset
+        .checked_add(base_rel)
+        .ok_or(LoweringError::UnknownStructuralType(run.extent_type))?;
+    let length = extent_offset
+        .checked_add(length_rel)
+        .ok_or(LoweringError::UnknownStructuralType(run.extent_type))?;
+    Ok((base, length))
+}
+
+pub(crate) fn lower_slice(
+    operation: &AbstractOperation,
+    site: &mut RowSite<'_>,
+    declaration: &BoundaryMachineDeclaration,
+    settlement: &BoundarySettlementBinding,
+    slice_op: language_core::sealed_intrinsics::RunSliceOperation,
+) -> Result<(), LoweringError> {
+    let AbstractOperation::BoundaryCall {
+        psi_operation,
+        boundary,
+        structural_arguments,
+        arguments,
+        result: AbstractBoundaryResult::Structural(result),
+        ..
+    } = operation
+    else {
+        return Err(LoweringError::unsupported_control_flow(
+            site.function.machine,
+        ));
+    };
+    let invalid = |reason| LoweringError::InvalidAccessLifecycle {
+        machine: site.function.machine,
+        operation: *psi_operation,
+        boundary: *boundary,
+        reason,
+    };
+    if settlement.execution
+        != BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::RunSlice(slice_op))
+    {
+        return Err(invalid("run slice changed its admitted execution"));
+    }
+    let contract =
+        terminal_semantics::run_slice_contract(site.types.catalog().as_slice(), declaration)
+            .map_err(invalid)?;
+    let [source] = structural_arguments.as_slice() else {
+        return Err(invalid("run slice requires one borrowed run"));
+    };
+    if !arguments.is_empty()
+        || source.access != contract.access
+        || result.structural_type != contract.result.structural_type
+        || result.multiplicity != contract.result.multiplicity
+    {
+        return Err(invalid("run slice changed its admitted invocation"));
+    }
+    let root_type = site
+        .live
+        .structural_observation_type(site.function, source.place)
+        .ok_or_else(|| invalid("run slice lost its source root"))?;
+    let (source_base_offset, _, source_count_offset) =
+        run_field_offsets(root_type, &source.path, contract.run, site.types)?;
+    let result_shape = crate::target_lowering::structural_layout::structural_shape(
+        result.structural_type,
+        site.types,
+    )?;
+    let result_home = site.establish_home(*psi_operation, result)?;
+    site.operations
+        .push(target_operations::TargetUnitOperation::EstablishRunSlice {
+            psi_operation: *psi_operation,
+            result_home,
+            source: source.clone(),
+            source_base_offset,
+            source_count_offset,
+            result_byte_size: result_shape.byte_size,
+            result_alignment: u32::from(result_shape.alignment),
+        });
+    site.provenance.operations.push(*psi_operation);
+    Ok(())
+}
+
+pub(crate) fn lower_byte_run(
+    operation: &AbstractOperation,
+    site: &mut RowSite<'_>,
+    declaration: &BoundaryMachineDeclaration,
+    settlement: &BoundarySettlementBinding,
+    byte_op: language_core::sealed_intrinsics::ByteRunOperation,
+) -> Result<(), LoweringError> {
+    use language_core::sealed_intrinsics::ByteRunOperation;
+    let AbstractOperation::BoundaryCall {
+        psi_operation,
+        boundary,
+        structural_arguments,
+        arguments,
+        result: AbstractBoundaryResult::Structural(result),
+        ..
+    } = operation
+    else {
+        return Err(LoweringError::unsupported_control_flow(
+            site.function.machine,
+        ));
+    };
+    let invalid = |reason| LoweringError::InvalidAccessLifecycle {
+        machine: site.function.machine,
+        operation: *psi_operation,
+        boundary: *boundary,
+        reason,
+    };
+    if settlement.execution
+        != BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::ByteRun(byte_op))
+    {
+        return Err(invalid("byte run custody changed its admitted execution"));
+    }
+    match byte_op {
+        ByteRunOperation::InitializeZeroedBytes => {
+            let contract = terminal_semantics::byte_run_initialize_contract(
+                site.types.catalog().as_slice(),
+                declaration,
+            )
+            .map_err(invalid)?;
+            let [source] = structural_arguments.as_slice() else {
+                return Err(invalid("byte-run initialization requires one owned extent"));
+            };
+            if !arguments.is_empty()
+                || source.access != StructuralAccess::Owned
+                || result.structural_type != contract.result.structural_type
+                || result.multiplicity != contract.result.multiplicity
+            {
+                return Err(invalid(
+                    "byte-run initialization changed its admitted invocation",
+                ));
+            }
+            let root_type = site
+                .live
+                .structural_observation_type(site.function, source.place)
+                .ok_or_else(|| invalid("byte-run initialization lost its source root"))?;
+            let (source_base_offset, source_length_offset) =
+                extent_field_offsets(root_type, &source.path, contract.run, site.types)?;
+            let (result_base_offset, result_length_offset, result_count_offset) =
+                run_field_offsets(result.structural_type, &[], contract.run, site.types)?;
+            let result_shape = crate::target_lowering::structural_layout::structural_shape(
+                result.structural_type,
+                site.types,
+            )?;
+            let result_home = site.establish_home(*psi_operation, result)?;
+            site.operations
+                .push(target_operations::TargetUnitOperation::InitializeByteRun {
+                    psi_operation: *psi_operation,
+                    result_home,
+                    source: source.clone(),
+                    source_base_offset,
+                    source_length_offset,
+                    result_base_offset,
+                    result_length_offset,
+                    result_count_offset,
+                    result_byte_size: result_shape.byte_size,
+                    result_alignment: u32::from(result_shape.alignment),
+                });
+            site.provenance.operations.push(*psi_operation);
+            Ok(())
+        }
+        ByteRunOperation::RetireByteRun => {
+            let contract = terminal_semantics::byte_run_retire_contract(
+                site.types.catalog().as_slice(),
+                declaration,
+            )
+            .map_err(invalid)?;
+            let [source] = structural_arguments.as_slice() else {
+                return Err(invalid("byte-run retirement requires one owned run"));
+            };
+            if !arguments.is_empty()
+                || source.access != StructuralAccess::Owned
+                || result.structural_type != contract.result.structural_type
+                || result.multiplicity != contract.result.multiplicity
+            {
+                return Err(invalid(
+                    "byte-run retirement changed its admitted invocation",
+                ));
+            }
+            let (source_type, _) = super::aggregate_results::value_input(
+                site.function,
+                site.types,
+                site.live,
+                source,
+            )?;
+            if source_type != declaration.structural_parameters[0].structural_type {
+                return Err(invalid("byte-run retirement changed its owned carrier"));
+            }
+            let root_type = site
+                .live
+                .structural_observation_type(site.function, source.place)
+                .ok_or_else(|| invalid("byte-run retirement lost its source root"))?;
+            let mut path = source.path.clone();
+            path.push(StructuralPathSegment::Field(contract.run.storage));
+            super::leaf_copy::copy_extent(
+                *psi_operation,
+                result,
+                source.place,
+                &path.into(),
+                root_type,
+                None,
+                site,
+            )
+        }
+    }
+}

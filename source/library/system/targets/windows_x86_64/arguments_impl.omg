@@ -17,6 +17,11 @@ boundary trait WindowsX64CommandLineIo: |abi|::Calling<|windows_abi|::WindowsX64
     reaches |process|::ProcessArguments;
 }
 
+data ChunkStep {
+    copied: u64;
+    more: bool;
+}
+
 public WindowsX64CommandLine satisfies |arguments|::CommandLine {
     machine read_command_line(out_line: @mutable [u8; 4096]) -> u64
     ensures result <= 4096
@@ -54,6 +59,150 @@ public WindowsX64CommandLine satisfies |arguments|::CommandLine {
             transition buf[pos] == 0 {
                 true -> pos,
                 false -> scan_nul(buf, pos + 1, remaining - 1)
+            }
+        }
+    }
+
+    machine read_command_line_slice(out_line: @mutable [u8]) -> u64
+    ensures result <= out_line.length
+    reaches |process|::ProcessArguments {
+        let cmd_ptr: u64 = WindowsX64CommandLineIo::get_command_line_a();
+        let cap: u64 = out_line.length;
+        transition cmd_ptr != 0 && cap > 0 {
+            true -> run_copy(out_line, cmd_ptr, cap),
+            false -> 0
+        }
+
+        machine run_copy(
+            out_line: @mutable [u8],
+            cmd_ptr: u64,
+            cap: u64
+        ) -> u64
+        requires cmd_ptr != 0, cap > 0, cap == out_line.length
+        ensures result <= out_line.length
+        reaches |process|::ProcessArguments {
+            let total: u64 = copy_loop(out_line, cmd_ptr, 0, cap, cap);
+            transition total <= out_line.length {
+                true -> total,
+                false -> out_line.length
+            }
+        }
+
+        machine copy_loop(
+            out_line: @mutable [u8],
+            cmd_ptr: u64,
+            written: u64,
+            remaining: u64,
+            cap: u64
+        ) -> u64
+        requires
+            written <= cap,
+            remaining <= cap
+        ensures result <= cap
+        reaches |process|::ProcessArguments
+        terminates by remaining {
+            let step: ChunkStep = read_chunk(out_line, cmd_ptr, written);
+            let n: u64 = step.copied;
+            transition step.more && n > 0 && n <= remaining && n <= cap - written {
+                true -> copy_loop(out_line, cmd_ptr, written + n, remaining - n, cap),
+                false -> finish_copy(written, n, cap)
+            }
+        }
+
+        machine finish_copy(written: u64, extra: u64, cap: u64) -> u64
+        ensures result <= cap {
+            transition written <= cap && extra <= cap - written {
+                true -> (written + extra),
+                false -> cap
+            }
+        }
+
+        machine read_chunk(
+            out_line: @mutable [u8],
+            cmd_ptr: u64,
+            written: u64
+        ) -> ChunkStep
+        reaches |process|::ProcessArguments {
+            transition written < out_line.length && written <= 18446744073709551615u64 - cmd_ptr {
+                true -> choose_limit(out_line, cmd_ptr, written),
+                false -> (ChunkStep { copied: 0, more: false })
+            }
+        }
+
+        machine choose_limit(
+            out_line: @mutable [u8],
+            cmd_ptr: u64,
+            written: u64
+        ) -> ChunkStep
+        requires written < out_line.length, written <= 18446744073709551615u64 - cmd_ptr
+        reaches |process|::ProcessArguments {
+            let rem: u64 = out_line.length - written;
+            transition rem >= 4095 {
+                true -> copy_at_limit(out_line, cmd_ptr, written, 4095),
+                false -> copy_at_limit(out_line, cmd_ptr, written, rem)
+            }
+        }
+
+        machine copy_at_limit(
+            out_line: @mutable [u8],
+            cmd_ptr: u64,
+            written: u64,
+            limit: u64
+        ) -> ChunkStep
+        requires limit > 0, limit <= 4095, written < out_line.length, limit <= out_line.length - written, written <= 18446744073709551615u64 - cmd_ptr
+        reaches |process|::ProcessArguments {
+            let max_len: i32 = (limit + 1) as i32;
+            mutable chunk: [u8; 4096];
+            let copied: u64 = WindowsX64CommandLineIo::copy_cstr_a(@mutable chunk, cmd_ptr + written, max_len);
+            transition copied != 0 {
+                true -> scan_chunk(@chunk, out_line, written, limit),
+                false -> (ChunkStep { copied: 0, more: false })
+            }
+        }
+
+        machine scan_chunk(
+            chunk: @[u8; 4096],
+            out_line: @mutable [u8],
+            written: u64,
+            limit: u64
+        ) -> ChunkStep
+        requires limit > 0, limit <= 4095, written < out_line.length, limit <= out_line.length - written {
+            let n: u64 = copy_bytes(chunk, out_line, written, 0, limit);
+            transition n == limit {
+                true -> (ChunkStep { copied: limit, more: true }),
+                false -> (ChunkStep { copied: n, more: false })
+            }
+        }
+
+        machine copy_bytes(
+            chunk: @[u8; 4096],
+            out_line: @mutable [u8],
+            written: u64,
+            idx: u64,
+            limit: u64
+        ) -> u64
+        requires
+            limit > 0,
+            limit <= 4095,
+            written <= out_line.length,
+            limit <= out_line.length - written,
+            idx <= limit
+        ensures result <= limit
+        reaches none
+        terminates by limit - idx {
+            match idx < limit {
+                false -> limit,
+                true -> {
+                    let b: u8 = chunk[idx];
+                    match b == 0 {
+                        true -> idx,
+                        false -> {
+                            let dst: u64 = written + idx;
+                            out_line[dst] = b;
+                            copy_bytes(chunk, out_line, written, idx + 1, limit)
+                        }
+                    }
+                }
             }
         }
     }

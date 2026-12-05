@@ -445,7 +445,11 @@ pub fn boundary_result_slots(
                 continue;
             }
             let is_access_view = boundary.declaration.as_ref().is_some_and(|decl| {
-                decl.execution == terminal_psi::CheckedBoundaryExecution::AccessView
+                matches!(
+                    decl.execution,
+                    terminal_psi::CheckedBoundaryExecution::AccessView
+                        | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                )
             });
             slots.push(DescriptorResultSlot {
                 path: descriptor.path,

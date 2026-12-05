@@ -408,8 +408,19 @@ pub(crate) fn provider_loan_access(
     if reference_access.is_some() {
         path.push(StructuralPathSegment::Referent);
     }
-    let access = reference_access.unwrap_or(StructuralAccess::SharedBorrow);
-    let view = borrowed_descriptor_shape(module, root, &descriptor.path).is_some();
+    let view_shape = borrowed_descriptor_shape(module, root, &descriptor.path);
+    let view_access = view_shape.as_ref().and_then(|shape| match shape {
+        StructuralTypeShape::ElementView { access, .. } => *access,
+        StructuralTypeShape::ByteSequence(
+            terminal_psi::ByteSequenceCarrier::BorrowedView { access }
+            | terminal_psi::ByteSequenceCarrier::BoundedView { access, .. },
+        ) => *access,
+        _ => None,
+    });
+    let access = reference_access
+        .or(view_access)
+        .unwrap_or(StructuralAccess::SharedBorrow);
+    let view = view_shape.is_some();
     if !(view || reference_access.is_some())
         || crate::structural_projection_authority(
             machine,
@@ -457,6 +468,7 @@ pub(crate) fn provider_loan_access(
                 matches!(
                     decl.execution,
                     terminal_psi::CheckedBoundaryExecution::AccessView
+                        | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
                         | terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                             language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
                         )
@@ -491,7 +503,14 @@ pub(crate) fn provider_loan_access(
                         StructuralTypeShape::Reference {
                             access: granted,
                             ..
-                        } if access.admits_referent(granted)
+                        } | StructuralTypeShape::ElementView {
+                            access: Some(granted),
+                            ..
+                        } | StructuralTypeShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                access: Some(granted)
+                            }
+                        ) if access.admits_referent(granted)
                     )
                 })
         })

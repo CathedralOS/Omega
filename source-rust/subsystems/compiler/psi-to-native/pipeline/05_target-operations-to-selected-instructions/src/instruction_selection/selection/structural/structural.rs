@@ -343,7 +343,10 @@ pub(crate) fn operation(
         | Kind::SplitActivationClaim { .. }
         | Kind::MergeActivationClaim { .. }
         | Kind::ReleaseActivationClaim { .. } => activation_storage::emit(source, builder, row)?,
-        Kind::SplitRun { .. } | Kind::MergeRun { .. } => run_partition::emit(builder, row)?,
+        Kind::SplitRun { .. }
+        | Kind::MergeRun { .. }
+        | Kind::InitializeByteRun { .. }
+        | Kind::EstablishRunSlice { .. } => run_partition::emit(builder, row)?,
         Kind::EstablishNativeCodeLayout { .. } => {
             native_code_layout::establish(source, builder, row)?
         }

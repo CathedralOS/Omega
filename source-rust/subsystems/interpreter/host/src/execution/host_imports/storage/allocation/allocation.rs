@@ -68,7 +68,7 @@ impl AllocationValues {
         self.account = Some(account);
     }
 
-    fn charged(&self) -> bool {
+    pub(in crate::execution::host_imports) fn charged(&self) -> bool {
         self.account.is_some()
     }
 
@@ -88,7 +88,7 @@ impl AllocationValues {
             .then_some(allocation)
     }
 
-    fn allocate(
+    pub(in crate::execution::host_imports) fn allocate(
         &mut self,
         count: u64,
         width: u64,
@@ -164,7 +164,10 @@ impl AllocationValues {
         address == 0 || self.host_addresses.contains(&address)
     }
 
-    fn release(&mut self, address: u64) -> Result<(), TerminalEffectRejection> {
+    pub(in crate::execution::host_imports) fn release(
+        &mut self,
+        address: u64,
+    ) -> Result<(), TerminalEffectRejection> {
         if address == 0 {
             return Ok(());
         }

@@ -1,0 +1,150 @@
+use calling.omg as abi;
+use posix_byte_view_calling.omg as byte_views;
+use virtual_memory.omg as vm;
+use {omega}/language/core/extent.omg as extent;
+
+// Linux x86-64 raw `mmap` (SYS 9) and `munmap` (SYS 11).
+// PROT_READ | PROT_WRITE = 3; MAP_PRIVATE | MAP_ANONYMOUS = 0x22 = 34; fd = -1.
+boundary trait LinuxX64VirtualMemoryIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: i64, offset: u64) -> i64
+    reaches |vm|::OsPageMemory;
+
+    machine munmap(addr: u64, len: u64) -> i64
+    reaches |vm|::OsPageMemory;
+}
+
+public LinuxX64VirtualMemory satisfies |vm|::VirtualMemoryHost {
+    machine try_allocate(byte_count: u64) -> |vm|::VirtualMemoryResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap crashes? Abort {
+        let aligned: u64 = |vm|::page_round_up_4k(byte_count);
+        transition aligned == 0u64 {
+            true -> |vm|::VirtualMemoryResult::Failed { code: -22i32 },
+            false -> do_map(aligned)
+        }
+
+        machine do_map(aligned: u64) -> |vm|::VirtualMemoryResult
+        requires aligned >= 4096u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap crashes? Abort {
+            let raw: i64 = LinuxX64VirtualMemoryIo::mmap(0u64, aligned, 3u64, 34u64, -1i64, 0u64);
+            transition raw > 0i64 {
+                true -> check_extent(raw as u64, aligned),
+                false -> fail_code(raw)
+            }
+        }
+
+        machine fail_code(raw: i64) -> |vm|::VirtualMemoryResult
+        reaches none {
+            transition raw >= -2147483648i64 && raw <= 2147483647i64 {
+                true -> (|vm|::VirtualMemoryResult::Failed { code: raw as i32 }),
+                false -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 })
+            }
+        }
+
+        machine check_extent(base: u64, aligned: u64) -> |vm|::VirtualMemoryResult
+        requires base != 0u64, aligned >= 4096u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap crashes? Abort {
+            transition base <= 18446744073709551615u64 - aligned {
+                true -> wrap_ok(base, aligned),
+                false -> unmap_fail(base, aligned)
+            }
+        }
+
+        machine wrap_ok(base: u64, aligned: u64) -> |vm|::VirtualMemoryResult
+        requires base != 0u64, base <= 18446744073709551615u64 - aligned
+        reaches |vm|::OsPageMemory
+        crashes? Trap crashes? Abort {
+            let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+                |extent|::OsPageExtentProvider::grant(|extent|::Extent { base: base as address, length: aligned })
+                    as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
+            |vm|::VirtualMemoryResult::Ok { extent: ext }
+        }
+
+        machine unmap_fail(base: u64, aligned: u64) -> |vm|::VirtualMemoryResult
+        reaches |vm|::OsPageMemory
+        crashes? Trap crashes? Abort {
+            let _rc: i64 = LinuxX64VirtualMemoryIo::munmap(base, aligned);
+            |vm|::VirtualMemoryResult::Failed { code: -12i32 }
+        }
+    }
+
+    machine allocate(byte_count: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    reaches |vm|::OsPageMemory
+    ensures result.length >= byte_count
+    crashes? Trap crashes? Abort {
+        let aligned: u64 = |vm|::page_round_up_4k(byte_count);
+        transition aligned == 0u64 || aligned < byte_count {
+            true -> trap_alloc(byte_count),
+            false -> alloc_mapped(byte_count, aligned)
+        }
+
+        machine trap_alloc(byte_count: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        reaches |vm|::OsPageMemory
+        ensures result.length >= byte_count
+        crashes? Trap crashes? Abort {
+            crash Trap;
+        }
+
+        machine alloc_mapped(byte_count: u64, aligned: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        requires aligned >= byte_count, aligned >= 4096u64
+        reaches |vm|::OsPageMemory
+        ensures result.length >= byte_count
+        crashes? Trap crashes? Abort {
+            let raw: i64 = LinuxX64VirtualMemoryIo::mmap(0u64, aligned, 3u64, 34u64, -1i64, 0u64);
+            transition raw > 0i64 {
+                true -> check_alloc(byte_count, raw as u64, aligned),
+                false -> trap_alloc(byte_count)
+            }
+        }
+
+        machine check_alloc(byte_count: u64, base: u64, aligned: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        requires base != 0u64, aligned >= byte_count, aligned >= 4096u64
+        reaches |vm|::OsPageMemory
+        ensures result.length >= byte_count
+        crashes? Trap crashes? Abort {
+            transition base <= 18446744073709551615u64 - aligned {
+                true -> grant_alloc(byte_count, base, aligned),
+                false -> fail_unmap(byte_count, base, aligned)
+            }
+        }
+
+        machine grant_alloc(byte_count: u64, base: u64, aligned: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        requires base != 0u64, base <= 18446744073709551615u64 - aligned, aligned >= byte_count
+        reaches |vm|::OsPageMemory
+        ensures result.length >= byte_count
+        crashes? Trap crashes? Abort {
+            |extent|::OsPageExtentProvider::grant(|extent|::Extent { base: base as address, length: aligned })
+                as + |extent|::Extent::Granted + |extent|::Extent::Vacant
+        }
+
+        machine fail_unmap(byte_count: u64, base: u64, aligned: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        reaches |vm|::OsPageMemory
+        ensures result.length >= byte_count
+        crashes? Trap crashes? Abort {
+            let _rc: i64 = LinuxX64VirtualMemoryIo::munmap(base, aligned);
+            crash Trap;
+        }
+    }
+
+    machine deallocate(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    reaches |vm|::OsPageMemory
+    crashes? Trap crashes? Abort {
+        let raw: |extent|::Extent = storage as - |extent|::Extent::Granted - |extent|::Extent::Vacant;
+        let { base, length } = raw;
+        let base_addr: u64 = base as u64;
+        transition base_addr != 0u64 && length > 0u64 {
+            true -> do_unmap(base_addr, length),
+            false -> noop()
+        }
+
+        machine do_unmap(base: u64, length: u64)
+        reaches |vm|::OsPageMemory
+        crashes? Trap crashes? Abort {
+            let _rc: i64 = LinuxX64VirtualMemoryIo::munmap(base, length);
+        }
+
+        machine noop() reaches none {}
+    }
+}

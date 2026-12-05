@@ -14,13 +14,14 @@ public data Run<P, T> [linear] {
 
 public domain<P, T> Run<P, T>::Live<P, T>
 access |layout|::IssuedByAny<
-    5,
+    6,
     [
         |reflect|::callable(empty),
         |reflect|::callable(Run::initialize_from_profile),
         |reflect|::callable(Run::relocate_from_profiles),
         |reflect|::callable(split),
-        |reflect|::callable(merge)
+        |reflect|::callable(merge),
+        |reflect|::callable(Run::initialize_zeroed_bytes)
     ]
 >;
 
@@ -51,6 +52,43 @@ boundary machine retire_empty<P, T>(run: Run<P, T> in Live<P, T>)
 reaches none
 requires run.count == 0, run.storage.length == 0
 ensures result.base == run.storage.base, result.length == run.storage.length;
+
+// Borrow a live contiguous run under ordinary native Stable RAM placement as an
+// immutable element slice of its populated cell count.
+public boundary machine Run::as_slice<'backing, P, T>(
+    run: @'backing Run<P, T> in Live<P, T>
+) -> @'backing [T]
+reaches none
+ensures result.length == run.count;
+
+// Borrow a live contiguous run under ordinary native Stable RAM placement as an
+// exclusive mutable element slice of its populated cell count.
+public boundary machine Run::as_mut_slice<'backing, P, T>(
+    run: @'backing mutable Run<P, T> in Live<P, T>
+) -> @'backing mutable [T]
+reaches none
+ensures result.length == run.count;
+
+// Adopt a zero-filled `Granted & Vacant` OS page extent as a live byte run
+// covering every byte of `storage`.
+public boundary machine Run::initialize_zeroed_bytes<P>(
+    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+) -> Run<P, u8> in Live<P, u8>
+reaches none
+ensures
+    result.storage.base == storage.base,
+    result.storage.length == storage.length,
+    result.count == storage.length;
+
+// Retire a live byte run directly into its full `Granted & Vacant` storage
+// extent without element-by-element extraction (`u8` carries no drop state).
+public boundary machine Run::retire_byte_run<P>(
+    run: Run<P, u8> in Live<P, u8>
+) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+reaches none
+ensures
+    result.base == run.storage.base,
+    result.length == run.storage.length;
 
 // Two disjoint `Live` runs returned by `split`, preserving their elements
 // and backing extents.
