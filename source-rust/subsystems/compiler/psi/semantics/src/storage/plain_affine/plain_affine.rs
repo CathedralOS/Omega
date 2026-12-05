@@ -409,8 +409,8 @@ enum ReferenceExit {
 struct State {
     regions: Vec<Option<Region>>,
     // A source owner can still supply a proof after its no-code home retired.
-    // Only roots actually observed by erased terms are tracked.
-    erased_sources: std::collections::BTreeMap<PlaceId, bool>,
+    // Empty without proof observations; an occupied row tracks that place.
+    erased_sources: Vec<Option<bool>>,
     // Allocation order of live owned homes; normal-edge disposal walks this frontier.
     active: Vec<PlaceId>,
     claims: claims::ClaimsState,

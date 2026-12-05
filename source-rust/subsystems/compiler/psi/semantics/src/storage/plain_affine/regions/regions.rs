@@ -624,11 +624,11 @@ impl State {
             ));
         }
         let mut erased_sources = self.erased_sources.clone();
-        for (place, retired) in &mut erased_sources {
-            let raw = index(place.get())?;
+        for (raw, source) in erased_sources.iter_mut().enumerate() {
+            let Some(retired) = source else { continue };
             let whole = |state: &State| {
                 state.regions[raw].as_ref().map_or_else(
-                    || state.erased_sources.get(place) == Some(&true),
+                    || state.erased_sources.get(raw) == Some(&Some(true)),
                     |region| region.available(&[]) && !region.initializing_at(&[]),
                 )
             };

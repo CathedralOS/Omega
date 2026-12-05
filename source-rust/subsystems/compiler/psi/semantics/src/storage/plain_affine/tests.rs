@@ -3556,10 +3556,9 @@ fn an_indexed_move_cannot_drop_a_live_logical_claim() {
 
 #[test]
 fn silent_retirement_preserves_an_erased_source_only_on_every_arrival() {
-    let place = PlaceId::new(1).unwrap();
     let arrival = |region, retired| State {
         regions: vec![region],
-        erased_sources: [(place, retired)].into(),
+        erased_sources: vec![Some(retired)],
         ..State::default()
     };
     let silently_retired = arrival(None, true);
@@ -3570,7 +3569,7 @@ fn silent_retirement_preserves_an_erased_source_only_on_every_arrival() {
         (arrival(Some(Region::new(false)), false), false),
     ] {
         let joined = silently_retired.meet(&other).unwrap();
-        assert_eq!(joined.erased_sources[&place], available);
+        assert_eq!(joined.erased_sources[0], Some(available));
         assert!(joined.regions[0].is_none());
     }
 }

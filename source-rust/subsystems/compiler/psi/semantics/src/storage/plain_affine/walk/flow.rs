@@ -884,7 +884,7 @@ impl<'a> Analysis<'a> {
                         if explicit || retired_at_join {
                             erased::retire(
                                 &mut outgoing.erased_sources,
-                                place,
+                                raw,
                                 region,
                                 self.types,
                                 structural_type,
@@ -984,7 +984,7 @@ impl<'a> Analysis<'a> {
                         {
                             erased::retire(
                                 &mut outgoing.erased_sources,
-                                place,
+                                raw,
                                 region,
                                 self.types,
                                 structural_type,
@@ -1108,7 +1108,7 @@ impl<'a> Analysis<'a> {
         let Some(root) = self.root(place)? else {
             return Ok(());
         };
-        if let Some(retired) = state.erased_sources.get_mut(&place) {
+        if let Some(Some(retired)) = state.erased_sources.get_mut(index(place.get())?) {
             *retired = false;
         }
         state.residents.handoff(place, &[], site)?;

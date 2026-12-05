@@ -31,10 +31,22 @@ fn observations(terms: &[ScalarTerm]) -> impl Iterator<Item = (PlaceId, &[Segmen
     })
 }
 
-pub(super) fn sources(machine: &TerminalMachine) -> std::collections::BTreeMap<PlaceId, bool> {
-    let mut tracked = std::collections::BTreeMap::new();
-    let mut add = |terms: &[ScalarTerm]| {
-        tracked.extend(observations(terms).map(|(root, _)| (root, false)));
+pub(super) fn sources(machine: &TerminalMachine) -> Result<Vec<Option<bool>>, Error> {
+    let mut tracked = Vec::new();
+    let mut add = |terms: &[ScalarTerm]| -> Result<(), Error> {
+        for (root, _) in observations(terms) {
+            let row = index(root.get())?;
+            if row >= machine.structural_places.len() {
+                return Err(Error::malformed(
+                    "erased observation names an undeclared place",
+                ));
+            }
+            if tracked.len() <= row {
+                tracked.resize(row + 1, None);
+            }
+            tracked[row] = Some(false);
+        }
+        Ok(())
     };
     for block in &machine.blocks {
         for op in &block.operations {
@@ -48,7 +60,7 @@ pub(super) fn sources(machine: &TerminalMachine) -> std::collections::BTreeMap<P
                         .map(|call| call.erased_arguments)
                 })
             {
-                add(terms);
+                add(terms)?;
             }
         }
         match &block.terminator {
@@ -57,31 +69,31 @@ pub(super) fn sources(machine: &TerminalMachine) -> std::collections::BTreeMap<P
             }
             | terminal_psi::Terminator::Jump {
                 erased_arguments, ..
-            } => add(erased_arguments),
+            } => add(erased_arguments)?,
             terminal_psi::Terminator::Conditional {
                 when_true,
                 when_false,
                 ..
             } => {
-                add(&when_true.erased_arguments);
-                add(&when_false.erased_arguments);
+                add(&when_true.erased_arguments)?;
+                add(&when_false.erased_arguments)?;
             }
             _ => {}
         }
     }
-    tracked
+    Ok(tracked)
 }
 
 /// A value silently retired by runtime last-use analysis can still supply a
 /// proof. An explicit move, destructor, or ended descriptor grants no such fact.
 pub(super) fn retire(
-    sources: &mut std::collections::BTreeMap<PlaceId, bool>,
-    place: PlaceId,
+    sources: &mut [Option<bool>],
+    row: usize,
     region: &Region,
     types: &[StructuralTypeDeclaration],
     declared: semantic_vocabulary::StructuralTypeId,
 ) {
-    if let Some(available) = sources.get_mut(&place) {
+    if let Some(Some(available)) = sources.get_mut(row) {
         *available = region.available(&[])
             && !region.initializing_at(&[])
             && !terminal_psi::structural_type_has_borrowed_storage_by(
@@ -120,9 +132,8 @@ impl Analysis<'_> {
             let (region, _) = self
                 .observed_field(place, &path, field)
                 .map_err(|e| e.at(site))?;
-            if state.regions[index(place.get())?].is_none()
-                && state.erased_sources.get(&place) == Some(&true)
-            {
+            let row = index(place.get())?;
+            if state.regions[row].is_none() && state.erased_sources.get(row) == Some(&Some(true)) {
                 continue;
             }
             self.read(state, place, &region, site)?;
