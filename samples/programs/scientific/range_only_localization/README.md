@@ -76,16 +76,15 @@ index and must reject its missing index bound.
 
 ## Commands
 
-From the repository root, use the Linux x86-64 compiler from this checkout. Build the project once, compare its native output for the unique solution, then replay all saved inputs in Psi:
+From the repository root, use the Linux x86-64 compiler from this checkout. Build the project once, run the saved inputs in Psi, then compare both execution modes with the frozen outputs and exit statuses:
 
 ```sh
 export OMEGA_LIBRARY_ROOT="$PWD/source/library"
 sample=samples/programs/scientific/range_only_localization
 out=$(mktemp -d)
 omega build --target linux_x86_64 --build-dir "$out/native" "$sample/build.omg"
-"$out/native/omega-program" < "$sample/data/unique.stdin" > "$out/unique.stdout"
-cmp "$sample/data/unique.stdout" "$out/unique.stdout"
 omega run --target linux_x86_64 --inputs "$sample/data" --outputs "$out/psi" "$sample/build.omg"
+python3 "$sample/validation/check_cases.py" "$out/native/omega-program" "$out/psi"
 omega --check --target linux_x86_64 "$sample/intended_invalid/build.omg"
 ```
 
