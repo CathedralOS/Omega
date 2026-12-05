@@ -529,6 +529,30 @@ pub(super) type IndexProof<'p> =
     dyn FnMut(ProgramPoint, IndexRelation, IndexSelector, IndexSelector) -> Checked<bool> + 'p;
 
 impl<'a> super::Storage<'a> {
+    /// Use the checked relation between the selected indices or between a
+    /// captured byte window and one element of its backing array.
+    pub(super) fn selected_cells_are_disjoint(
+        &self,
+        a: &Backing,
+        b: &Backing,
+        point: ProgramPoint,
+        concerns: Construct,
+        prove: &mut IndexProof<'_>,
+    ) -> Checked<bool> {
+        if let Some((left, right)) = a.competing_indices(b) {
+            return prove(point, IndexRelation::Distinct, left, right);
+        }
+        for (window, cell) in [(a, b), (b, a)] {
+            if let Some((start, end, index)) =
+                self.byte_window_and_element(window, cell, concerns)?
+            {
+                return Ok(prove(point, IndexRelation::LessThan, index, start)?
+                    || prove(point, IndexRelation::LessOrEqual, end, index)?);
+            }
+        }
+        Ok(false)
+    }
+
     fn proved_distinct_elements(
         &self,
         a: &LoanRegion,
@@ -540,9 +564,7 @@ impl<'a> super::Storage<'a> {
             return Ok(false);
         };
         let point = self.block_point(at.0, at.1 as usize)?;
-        if let Some((left, right)) = a.competing_indices(b)
-            && prove(point, IndexRelation::Distinct, left, right)?
-        {
+        if self.selected_cells_are_disjoint(a, b, point, Construct::Machine, prove)? {
             return Ok(true);
         }
         if let Some(((left_start, left_end), (right_start, right_end), captured)) =
