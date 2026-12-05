@@ -156,7 +156,6 @@ CLI_FLAG_SPECS: dict[str, tuple[int, bool, bool, bool]] = {
     "--run-program-timeout": (1, False, False, True),
     "--run-directories-readonly": (1, False, False, True),
     "--run-directories-readwrite": (1, False, False, True),
-    "--entry-ram": (1, False, False, True),
     "--keep": (0, False, False, True),
     "--verbose": (0, True, True, True),
 }
