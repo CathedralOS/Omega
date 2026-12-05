@@ -718,3 +718,32 @@ machine build(builder: @mutable BuildPlan) {
         "{stderr}"
     );
 }
+
+#[test]
+fn a_package_caller_needs_the_published_count_guarantee_for_subtraction() {
+    let samples = super::support::repository_root().join("samples/spec");
+    let app = Path::new("language/checked_dependency_reuse");
+    let dependency = Path::new("support/checked_dependency_reuse");
+    let scratch = project::stage("checked-count-contract", &[]);
+    for directory in [app, dependency] {
+        let staged = scratch.path().join(directory);
+        std::fs::create_dir_all(&staged).unwrap();
+        for file in ["build.omg", "main.omg"] {
+            std::fs::copy(samples.join(directory).join(file), staged.join(file)).unwrap();
+        }
+    }
+    let root = scratch.path().join(app);
+    assert_accepted(&root);
+
+    let provider = scratch.path().join(dependency).join("main.omg");
+    let source = std::fs::read_to_string(&provider).unwrap();
+    let (before, after) = source.split_once("ensures result == value").unwrap();
+    std::fs::write(provider, format!("{before}{after}")).unwrap();
+    let outcome = check(&root);
+    assert!(!outcome.success, "the caller used an unpublished result");
+    assert!(
+        outcome.stderr.contains("local `difference`") && outcome.stderr.contains(UNPROVED),
+        "{}",
+        outcome.stderr
+    );
+}

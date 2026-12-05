@@ -14,7 +14,6 @@ samples/spec/layouts/case_payload_layout_geometry/README.md LAYOUT-PLANS
 samples/spec/layouts/case_tag_discriminant_layout/README.md LAYOUT-PLANS
 samples/spec/language/case_type_equation_recovery/README.md DOMAIN-DEFAULT-PREDICATE-UNIFICATION
 samples/spec/language/checked_asm_register_contract_bound/README.md INSTRUCTION-SELECTION
-samples/spec/language/checked_dependency_reuse/README.md CHECKED-PACKAGE-REUSE
 samples/spec/language/copied_call_argument_snapshot/README.md CHECKED-PACKAGE-REUSE
 samples/spec/layouts/core_float_representation/README.md CORE-INTEGER-FLOAT-APIS
 samples/spec/language/core_integer_endpoint/README.md CORE-INTEGER-FLOAT-APIS
