@@ -33,7 +33,9 @@ pub use signatures::{
     Axis, Borrowed, BorrowedReferent, OperationalCeilings, RankRange, Ranking, RuntimeMembership,
     RuntimeMembershipSubject, Signature, Termination, formal_values,
 };
-pub(crate) use signatures::{FormalValueShape, Signatures, formal_value_ids};
+pub(crate) use signatures::{
+    FormalValueShape, Signatures, formal_reference_values, formal_value_ids,
+};
 pub use statements::{ArmGuard, AssemblyGraphBlock, AssemblyGraphExit, Body, Statement, Target};
 
 use semantic_vocabulary::{

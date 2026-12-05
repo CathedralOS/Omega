@@ -509,7 +509,13 @@ impl<'t> Program<'t> {
                 lent.result = self.borrowed_argument_type(id, slots, &lent, *formal, borrowed)?;
                 // Its position among the runtime actuals, as the invocation
                 // row counts them: erased arguments are not actuals.
-                if !*erased {
+                if *erased {
+                    if let ExpressionKind::Borrow { home, .. } = &mut lent.kind {
+                        // The type and lifetime of the source loan still check;
+                        // this observation does not take the scalar's address.
+                        *home = None;
+                    }
+                } else {
                     let actual = formals[..read.len()]
                         .iter()
                         .filter(|(_, erased, _)| !erased)

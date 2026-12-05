@@ -138,6 +138,8 @@ pub(super) enum Bound {
     /// An `[erased]` formal or local: the term it names. Nothing evaluates
     /// it and no runtime expression may read it.
     Erased(Witness),
+    /// The first scalar observation of a proof-only record in declaration order.
+    ErasedRecord(ValueId),
 }
 
 /// The term an erased binding names, with its operands already formed.

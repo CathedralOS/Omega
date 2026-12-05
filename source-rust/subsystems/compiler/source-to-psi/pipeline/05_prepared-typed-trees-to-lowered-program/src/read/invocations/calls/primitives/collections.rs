@@ -145,6 +145,7 @@ impl Program<'_> {
                 ));
             };
             let formal0 = crate::Borrowed {
+                proof_fields: Vec::new(),
                 position: 0,
                 access,
                 referent: crate::body::BorrowedReferent::Value,
@@ -169,6 +170,7 @@ impl Program<'_> {
                     unavailable("slice core indexing operation lost its slice formal")
                 })?;
             let formal0 = crate::Borrowed {
+                proof_fields: Vec::new(),
                 position: 0,
                 access,
                 referent: crate::body::BorrowedReferent::Slice,

@@ -261,6 +261,12 @@ pub enum BorrowedReferent {
 /// Metadata for one formal passed by reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Borrowed {
+    /// Scalar observations of a shared proof-only reference, in declaration order.
+    /// The primitive referent itself has no field selector.
+    pub proof_fields: Vec<(
+        Option<semantic_vocabulary::StructuralFieldId>,
+        semantic_vocabulary::ScalarType,
+    )>,
     /// Index of this formal in `Signature::parameters`.
     pub position: usize,
     /// `Shared` (`@T`) or `Mutable` (`@mutable T`); the reader refuses `@write T`.
@@ -382,20 +388,40 @@ impl Signature {
 
     /// Returns each formal's value ID (`None` for places). See `formal_values`.
     pub fn formal_values(&self) -> Vec<Option<ValueId>> {
-        formal_values(
+        formal_reference_values(
             self.parameters
                 .iter()
+                .copied()
                 .enumerate()
-                .map(|(position, value_type)| {
-                    (
-                        *value_type,
-                        self.is_erased(position),
-                        self.borrowed(position).is_some(),
-                    )
-                }),
+                .map(|(position, ty)| (ty, self.is_erased(position))),
+            &self.borrowed,
             self.result,
         )
     }
+}
+
+pub(crate) fn formal_reference_values(
+    parameters: impl Iterator<Item = (ValueType, bool)> + Clone,
+    borrowed: &[Borrowed],
+    result: Option<ValueType>,
+) -> Vec<Option<ValueId>> {
+    terminal_check_tables::contracts::formal_value_columns(
+        parameters.enumerate().map(|(position, (ty, erased))| {
+            let reference = borrowed
+                .binary_search_by_key(&position, |formal| formal.position)
+                .ok()
+                .map(|index| &borrowed[index]);
+            (
+                ty.declared().is_some(),
+                erased,
+                reference.is_some(),
+                reference.map_or(usize::from(ty.declared().is_some()), |formal| {
+                    formal.proof_fields.len()
+                }),
+            )
+        }),
+        result.and_then(ValueType::declared).is_some(),
+    )
 }
 
 /// Shared numbering for formal value IDs used by the reader and lowering: the `k`-th
@@ -476,6 +502,7 @@ impl Signature {
                 .borrowed
                 .iter()
                 .map(|borrowed| StaticBorrowed {
+                    proof_width: borrowed.proof_fields.len(),
                     position: borrowed.position,
                     access: borrowed.access,
                 })

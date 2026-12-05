@@ -242,6 +242,7 @@ impl Program<'_> {
             ));
         };
         let borrowed = crate::Borrowed {
+            proof_fields: Vec::new(),
             position: 0,
             access: ReferenceAccess::Mutable,
             referent: crate::body::BorrowedReferent::Value,

@@ -171,6 +171,7 @@ impl StaticValueType {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticBorrowed {
+    pub proof_width: usize,
     pub position: usize,
     pub access: language_core::ReferenceAccess,
 }
@@ -257,12 +258,17 @@ impl StaticSignature {
     }
 
     pub fn formal_values(&self) -> Vec<Option<ValueId>> {
-        formal_value_ids(
+        formal_value_columns(
             self.parameters.iter().enumerate().map(|(position, value)| {
+                let borrowed = self
+                    .borrowed
+                    .iter()
+                    .find(|formal| formal.position == position);
                 (
                     value.is_value(),
                     self.is_erased(position),
-                    self.borrowed(position).is_some(),
+                    borrowed.is_some(),
+                    borrowed.map_or(usize::from(value.is_value()), |formal| formal.proof_width),
                 )
             }),
             self.result.is_some_and(StaticValueType::is_value),
@@ -277,23 +283,40 @@ pub fn formal_value_ids(
     formals: impl Iterator<Item = (bool, bool, bool)> + Clone,
     value_result: bool,
 ) -> Vec<Option<ValueId>> {
+    formal_value_columns(
+        formals.map(|(value, erased, borrowed)| {
+            (value, erased, borrowed, usize::from(erased && value))
+        }),
+        value_result,
+    )
+}
+
+/// Each proof-only input owns a contiguous range of scalar observations. Return
+/// its first ID; no column contributes a runtime value or address.
+pub fn formal_value_columns(
+    formals: impl Iterator<Item = (bool, bool, bool, usize)> + Clone,
+    value_result: bool,
+) -> Vec<Option<ValueId>> {
     let relevant = formals
         .clone()
-        .filter(|(value, erased, borrowed)| *value && !erased && !borrowed)
+        .filter(|(value, erased, borrowed, _)| *value && !erased && !borrowed)
         .count() as u64;
     let (mut next_relevant, mut next_erased) = (0, relevant + u64::from(value_result));
     formals
-        .map(|(value, erased, borrowed)| {
-            if (borrowed && !erased) || !value {
-                return None;
-            }
-            let next = if erased {
-                &mut next_erased
+        .map(|(value, erased, borrowed, width)| {
+            if erased {
+                if width == 0 {
+                    return None;
+                }
+                let first = ValueId::new(next_erased + 1);
+                next_erased += width as u64;
+                first
+            } else if value && !borrowed {
+                next_relevant += 1;
+                ValueId::new(next_relevant)
             } else {
-                &mut next_relevant
-            };
-            *next += 1;
-            ValueId::new(*next)
+                None
+            }
         })
         .collect()
 }

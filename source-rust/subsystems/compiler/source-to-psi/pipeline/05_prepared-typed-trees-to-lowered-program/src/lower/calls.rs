@@ -545,12 +545,17 @@ impl Lowering<'_> {
             // supplies the erased term". The argument at an erased position
             // is that term; it is named, not run.
             if signature.is_erased(position) {
-                let term = if signature.borrowed(position).is_some() {
-                    self.erased_referent(argument)?
+                if let Some(reference) = signature.borrowed(position) {
+                    for &(field, scalar) in &reference.proof_fields {
+                        evaluated
+                            .erased
+                            .push(self.erased_referent(argument, field, scalar)?);
+                    }
                 } else {
-                    self.witness(argument)?.term(&self.erased_applications)
-                };
-                evaluated.erased.push(term);
+                    evaluated
+                        .erased
+                        .push(self.witness(argument)?.term(&self.erased_applications));
+                }
                 continue;
             }
             if observes_storage {
@@ -846,21 +851,33 @@ impl Lowering<'_> {
         let mut erased = arguments.erased.iter();
         let mut bindings = Vec::new();
         for (position, ty) in signature.parameters.iter().enumerate() {
-            let known = if signature.is_erased(position) {
-                let term = erased
-                    .next()
-                    .ok_or_else(|| self.internal("missing erased call actual"))?;
-                terminal_semantics::inhabitation::known_scalar_value_with(term, |id| {
-                    self.known_scalar(id)
-                })
-            } else {
-                let actual = relevant
-                    .next()
-                    .ok_or_else(|| self.internal("missing call actual"))?;
-                match actual {
-                    Actual::Value(value) => self.known_scalar(*value),
-                    Actual::Place(_) => None,
+            if signature.is_erased(position) {
+                let width = signature
+                    .borrowed(position)
+                    .map_or(1, |formal| formal.proof_fields.len());
+                for offset in 0..width {
+                    let supplied = erased
+                        .next()
+                        .ok_or_else(|| self.internal("missing erased call actual"))?;
+                    let id = ids[position]
+                        .and_then(|first| {
+                            semantic_vocabulary::ValueId::new(first.get() + offset as u64)
+                        })
+                        .ok_or_else(|| self.internal("erased call input has no scalar identity"))?;
+                    let known =
+                        terminal_semantics::inhabitation::known_scalar_value_with(supplied, |id| {
+                            self.known_scalar(id)
+                        });
+                    bindings.push((id, known));
                 }
+                continue;
+            }
+            let actual = relevant
+                .next()
+                .ok_or_else(|| self.internal("missing call actual"))?;
+            let known = match actual {
+                Actual::Value(value) => self.known_scalar(*value),
+                Actual::Place(_) => None,
             };
             if let ValueType::Scalar(expected, _) = ty
                 && signature.borrowed(position).is_none()

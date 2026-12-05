@@ -959,6 +959,7 @@ impl Program<'_> {
             parameters,
             erased: Vec::new(),
             borrowed: vec![Borrowed {
+                proof_fields: Vec::new(),
                 position: 0,
                 access,
                 referent: BorrowedReferent::Value,

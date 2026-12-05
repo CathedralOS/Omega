@@ -150,17 +150,18 @@ impl Lowering<'_> {
     pub(in crate::lower) fn erased_referent(
         &mut self,
         argument: &crate::body::Expression,
+        field: Option<semantic_vocabulary::StructuralFieldId>,
+        scalar: ScalarType,
     ) -> Checked<ScalarTerm> {
         use super::{Bound, Step};
         use crate::body::{ExpressionKind, ValueType};
         let ExpressionKind::Borrow { place, .. } = &argument.kind else {
             return Err(self.internal("erased reference argument lost its shared borrow"));
         };
-        let scalar = place
-            .result
-            .and_then(ValueType::scalar)
-            .ok_or_else(|| self.internal("erased reference observation has no scalar type"))?;
-        let mut prefix = Vec::new();
+        let mut prefix: Vec<_> = field
+            .map(CanonicalStructuralPathSegment::Field)
+            .into_iter()
+            .collect();
         let mut current = place.as_ref();
         let slot = loop {
             match &current.kind {
@@ -196,6 +197,19 @@ impl Lowering<'_> {
         let bound = *self.slot_mut(slot)?;
         if prefix.is_empty() && matches!(bound, Some(Bound::Scalar(_) | Bound::Erased(_))) {
             return Ok(self.witness(current)?.term(&self.erased_applications));
+        }
+        if let Some(Bound::ErasedRecord(first)) = bound
+            && let [CanonicalStructuralPathSegment::Field(field)] = prefix.as_slice()
+            && let ValueType::Record(owner, ..) = self.slot_type(slot)?
+            && let crate::StorageShape::Record(fields) = &self.record_type(owner)?.shape
+            && let Some(offset) = fields.iter().position(|declared| declared.id == *field)
+        {
+            let id = semantic_vocabulary::ValueId::new(first.get() + offset as u64)
+                .ok_or_else(|| self.internal("erased referent field identity overflow"))?;
+            return Ok(ScalarTerm::Value {
+                id,
+                scalar_type: scalar,
+            });
         }
         let (root, mut path) = match bound {
             Some(Bound::Home(root) | Bound::Record(root)) => (root, Vec::new()),

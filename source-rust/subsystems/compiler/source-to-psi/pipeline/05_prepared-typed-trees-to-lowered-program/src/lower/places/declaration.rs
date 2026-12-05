@@ -525,8 +525,9 @@ pub(crate) fn declare<'a, 'b>(
     let mut homes: Vec<ScalarHomeDemand<'_>> = Vec::new();
     for signature in signatures {
         for borrowed in &signature.borrowed {
-            if let Some(value_type @ ValueType::Scalar(..)) =
-                signature.parameters.get(borrowed.position).copied()
+            if !signature.is_erased(borrowed.position)
+                && let Some(value_type @ ValueType::Scalar(..)) =
+                    signature.parameters.get(borrowed.position).copied()
             {
                 homes.push(ScalarHomeDemand {
                     value_type,

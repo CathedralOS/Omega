@@ -184,7 +184,9 @@ impl<'t> Program<'t> {
                         Some(access) => access.is_exclusive(),
                         None => is_mutable,
                     },
-                    homed: borrowed.is_some() && value_type.scalar().is_some(),
+                    homed: !signature.is_erased(position)
+                        && borrowed.is_some()
+                        && value_type.scalar().is_some(),
                     // Case analysis in the kernel demands a term but never a runtime value.
                     erased: signature.is_erased(position)
                         && !(self.mathematical && self.in_named_law(machine)),
