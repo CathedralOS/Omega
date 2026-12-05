@@ -41,14 +41,14 @@ impl ResolvedIndexes {
         build: impl FnOnce(&mut GenericOriginIndex),
         run: impl FnOnce(&GenericOriginIndex) -> R,
     ) -> R {
-        self.generic_origins.with_mut(
+        self.generic_origins.with(
             revision,
             || {
                 let mut index = GenericOriginIndex::default();
                 build(&mut index);
                 index
             },
-            |index| run(index),
+            run,
         )
     }
 

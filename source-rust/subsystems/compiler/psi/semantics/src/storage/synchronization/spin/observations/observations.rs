@@ -115,7 +115,7 @@ impl Analysis<'_> {
                 place,
                 path,
                 event: AtomicAccessEvent::Load { .. },
-                resident_obligation: None,
+                resident_obligation: _,
             } = &operation.kind
             {
                 self.first_read.get_or_insert(operation.id);
@@ -139,7 +139,7 @@ impl Analysis<'_> {
                     place,
                     path,
                     event: AtomicAccessEvent::Load { .. },
-                    resident_obligation: None,
+                    resident_obligation: _,
                 } => {
                     self.first_read.get_or_insert(operation.id);
                     Word::Cell(self.subject(*place, path)?, None)

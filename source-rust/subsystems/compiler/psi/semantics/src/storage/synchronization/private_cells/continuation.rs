@@ -57,6 +57,15 @@ pub(super) fn unproved(
                     },
                 );
             }
+            if let Some(body) = module.machine(id)
+                && super::super::spin::has_atomic_dependent_same_arg_cycle(module, body)
+            {
+                return Some(PrivateWaitFailure {
+                    machine: machine_id,
+                    operation: site,
+                    cause: ProgressFailure::UnprovedContinuation,
+                });
+            }
             enter(id);
             None
         };
@@ -133,15 +142,35 @@ pub(super) fn unproved(
                 _ => {}
             }
         }
-        if let Some((_, call)) = block.terminator.declared_invocation()
-            && let TargetMachineCallable::Machine(id) = call.callee
-        {
-            enter(id);
+        let terminator_site = block.operations.last().map(|op| op.id).unwrap_or_else(|| {
+            semantic_vocabulary::OperationId::new(1).expect("non-zero operation id")
+        });
+        if let Some((_, call)) = block.terminator.declared_invocation() {
+            match SelectedCall::resolve(call.callee, boundary) {
+                Some(resolved) if resolved.owes_import_progress() => {
+                    return Some(PrivateWaitFailure {
+                        machine: machine.id,
+                        operation: terminator_site,
+                        cause: ProgressFailure::UnprovedImport,
+                    });
+                }
+                Some(SelectedCall::Local(id)) => {
+                    if let Some(failure) = visit(id, terminator_site) {
+                        return Some(failure);
+                    }
+                }
+                _ => {}
+            }
         }
         for (_, actions) in block.terminator.cleanup_rosters() {
             for action in actions {
                 if let TerminalAffineCleanupAction::InvokeOwned(invocation) = action {
-                    enter(invocation.cleanup_machine);
+                    let site = block.operations.last().map(|op| op.id).unwrap_or_else(|| {
+                        semantic_vocabulary::OperationId::new(1).expect("non-zero operation id")
+                    });
+                    if let Some(failure) = visit(invocation.cleanup_machine, site) {
+                        return Some(failure);
+                    }
                 }
             }
         }

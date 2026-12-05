@@ -459,18 +459,38 @@ pub(super) fn conclude(
             exceeded,
         });
     }
-    if let JudgmentSubject::SelectedClosure(purpose) = subject
-        && let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = elaboration.module.entry
-        && let Some(failure) = terminal_semantics::synchronization::private_wait_failure(
-            &elaboration.module,
-            entry,
-            match purpose {
-                RootPurpose::Execution => ProgressScope::Executable,
-                RootPurpose::Inspection => ProgressScope::OpenInterface,
-            },
-            |_| Some(terminal_semantics::synchronization::SelectedCall::PendingProvider),
-        )
-    {
+    let synchronization_failure = if let JudgmentSubject::SelectedClosure(purpose) = subject {
+        let boundary = |slot| {
+            elaboration
+                .module
+                .boundary_machine(slot)
+                .and_then(|row| row.declaration.as_ref())
+                .is_some_and(|decl| {
+                    decl.execution == terminal_psi::CheckedBoundaryExecution::Provider
+                })
+                .then_some(terminal_semantics::synchronization::SelectedCall::PendingProvider)
+        };
+        if let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = elaboration.module.entry
+        {
+            terminal_semantics::synchronization::private_wait_failure(
+                &elaboration.module,
+                entry,
+                match purpose {
+                    RootPurpose::Execution => ProgressScope::Executable,
+                    RootPurpose::Inspection => ProgressScope::OpenInterface,
+                },
+                boundary,
+            )
+        } else {
+            terminal_semantics::synchronization::check_installed_interrupts(
+                &elaboration.module,
+                boundary,
+            )
+        }
+    } else {
+        None
+    };
+    if let Some(failure) = synchronization_failure {
         use terminal_semantics::synchronization::ProgressFailure;
         let machine = failure.machine;
         let at = Construct::Operation(failure.operation);

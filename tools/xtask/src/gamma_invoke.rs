@@ -158,15 +158,19 @@ fn run_evaluator(
         .take()
         .ok_or_else(|| EvaluatorStop::Failed("evaluator stdout was not piped".into()))?;
     let request = request.to_vec();
-    let writer = thread::spawn(move || {
-        stdin.write_all(&request)?;
-        stdin.flush()
+    let (writer_tx, writer_rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let result = stdin.write_all(&request).and_then(|()| stdin.flush());
+        drop(stdin);
+        let _ = writer_tx.send(result);
     });
-    let reader = thread::spawn(move || {
+    let (reader_tx, reader_rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
         let mut output = Vec::new();
-        stdout.read_to_end(&mut output).map(|_| output)
+        let result = stdout.read_to_end(&mut output).map(|_| output);
+        let _ = reader_tx.send(result);
     });
-    let started = Instant::now();
+    let deadline = Instant::now() + timeout;
     let status = loop {
         if let Some(status) = child
             .try_wait()
@@ -174,21 +178,39 @@ fn run_evaluator(
         {
             break status;
         }
-        if started.elapsed() >= timeout {
+        if Instant::now() >= deadline {
             terminate(&mut child);
-            let _ = reader.join();
-            let _ = writer.join();
             return Err(EvaluatorStop::TimedOut);
         }
         thread::sleep(Duration::from_millis(10));
     };
-    let output = reader.join();
-    let delivery = writer.join();
-    let output = output
-        .map_err(|_| EvaluatorStop::Failed("evaluator stdout reader panicked".into()))?
-        .map_err(|error| EvaluatorStop::Failed(format!("read evaluator stdout: {error}")))?;
-    let delivery =
-        delivery.map_err(|_| EvaluatorStop::Failed("evaluator stdin writer panicked".into()))?;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let output = match reader_rx.recv_timeout(remaining) {
+        Ok(result) => result
+            .map_err(|error| EvaluatorStop::Failed(format!("read evaluator stdout: {error}")))?,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            terminate(&mut child);
+            return Err(EvaluatorStop::TimedOut);
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            return Err(EvaluatorStop::Failed(
+                "evaluator stdout reader panicked".into(),
+            ));
+        }
+    };
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let delivery = match writer_rx.recv_timeout(remaining) {
+        Ok(result) => result,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            terminate(&mut child);
+            return Err(EvaluatorStop::TimedOut);
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            return Err(EvaluatorStop::Failed(
+                "evaluator stdin writer panicked".into(),
+            ));
+        }
+    };
     // A rejecting evaluator can report its own diagnostic and close the pipe early.
     if let Err(error) = delivery
         && (status.success() || error.kind() != ErrorKind::BrokenPipe)

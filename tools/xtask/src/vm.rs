@@ -543,13 +543,24 @@ fn remote(host: &str, script: &str, capture: bool) -> Result<String, u8> {
         .spawn()
         .map_err(|error| fail(format!("cannot start ssh {host}: {error}")))?;
     let mut stdin = child.stdin.take().expect("stdin was piped");
-    stdin
-        .write_all(script.as_bytes())
-        .map_err(|error| fail(format!("{host}: cannot send the script: {error}")))?;
-    drop(stdin);
-    let output = child
-        .wait_with_output()
-        .map_err(|error| fail(format!("{host}: ssh failed: {error}")))?;
+    let (write_result, output_result) = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            let result = stdin.write_all(script.as_bytes());
+            drop(stdin);
+            result
+        });
+        let output = child.wait_with_output();
+        let write = writer
+            .join()
+            .unwrap_or_else(|_| Err(std::io::Error::other("ssh stdin writer thread panicked")));
+        (write, output)
+    });
+    let output = output_result.map_err(|error| fail(format!("{host}: ssh failed: {error}")))?;
+    if let Err(error) = write_result
+        && output.status.success()
+    {
+        return Err(fail(format!("{host}: cannot send the script: {error}")));
+    }
     match output.status.code() {
         Some(0) => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
         Some(255) => Err(fail(format!("ssh {host} failed (exit 255)"))),

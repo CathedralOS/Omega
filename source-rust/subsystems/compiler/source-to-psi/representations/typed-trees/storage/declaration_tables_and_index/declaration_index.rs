@@ -1838,14 +1838,14 @@ impl crate::source_state::TypedTrees {
         build: impl FnOnce(&mut DomainCandidateIndex),
         run: impl FnOnce(&DomainCandidateIndex) -> R,
     ) -> R {
-        self.declaration_indexes.domain_candidates.with_mut(
+        self.declaration_indexes.domain_candidates.with(
             self.domain_declaration_scope(),
             || {
                 let mut index = DomainCandidateIndex::default();
                 build(&mut index);
                 index
             },
-            |index| run(index),
+            run,
         )
     }
 }

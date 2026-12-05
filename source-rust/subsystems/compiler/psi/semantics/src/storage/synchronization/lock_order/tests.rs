@@ -871,3 +871,94 @@ fn a_join_keeps_every_possible_lock_per_record_field() {
         assert!(first.can_pair(&lock(2), &independent, &lock(2)));
     }
 }
+
+#[test]
+fn unheld_unlock_store_cannot_forge_lock_permit_in_adversarial_check() {
+    use super::super::spin::Comparison;
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let zero = Scalar::Integer {
+        scalar_type: u32_ty,
+        value: IntegerValue::Unsigned(0),
+    };
+    let one = Scalar::Integer {
+        scalar_type: u32_ty,
+        value: IntegerValue::Unsigned(1),
+    };
+    let eq_one = SpinCondition {
+        comparison: Comparison {
+            mask: None,
+            order: std::cmp::Ordering::Equal,
+            pivot: super::super::spin::Operand::Literal(one),
+        },
+        positive: true,
+    };
+    let eq_zero = SpinCondition {
+        comparison: Comparison {
+            mask: None,
+            order: std::cmp::Ordering::Equal,
+            pivot: super::super::spin::Operand::Literal(zero),
+        },
+        positive: true,
+    };
+
+    let lock_l = lock(1);
+    let sig_s = lock(2);
+    let (m1, op1) = id(1);
+    let (m2, op2) = id(2);
+    let (m3, op3) = id(3);
+
+    // W1 holds L while waiting for S.
+    let w1 = vec![
+        ProtocolEvent::AcquireLock {
+            subject: lock_l.clone(),
+            while_value: eq_one,
+            machine: m1,
+            operation: op1,
+        },
+        ProtocolEvent::WaitSignal {
+            subject: sig_s.clone(),
+            while_value: eq_zero,
+            held_locks: vec![lock_l.clone()],
+            machine: m2,
+            operation: op2,
+        },
+        ProtocolEvent::WriteSignal {
+            subject: lock_l.clone(),
+            value: zero,
+            guaranteed: true,
+        },
+    ];
+
+    // W2 writes L = 0 *before* acquiring L, then acquires L and enables S.
+    // That initial unheld L = 0 must not forge a ReleaseCapacity permit when
+    // W1 already holds L.
+    let w2 = vec![
+        ProtocolEvent::WriteSignal {
+            subject: lock_l.clone(),
+            value: zero,
+            guaranteed: true,
+        },
+        ProtocolEvent::AcquireLock {
+            subject: lock_l.clone(),
+            while_value: eq_one,
+            machine: m3,
+            operation: op3,
+        },
+        ProtocolEvent::WriteSignal {
+            subject: sig_s,
+            value: one,
+            guaranteed: true,
+        },
+        ProtocolEvent::WriteSignal {
+            subject: lock_l,
+            value: zero,
+            guaranteed: true,
+        },
+    ];
+
+    let failure = check_worker_protocols(&[w1, w2], &[])
+        .expect("deadlocking wait-while-holding-lock must be rejected");
+    assert_eq!(failure.cause, ProgressFailure::CapacityExhausted);
+}

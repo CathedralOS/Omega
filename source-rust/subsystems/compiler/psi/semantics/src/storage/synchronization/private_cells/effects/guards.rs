@@ -108,7 +108,7 @@ impl<'m, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analysis<'m, '_, B> {
                         place,
                         path,
                         event: AtomicAccessEvent::Store { value, .. },
-                        resident_obligation: None,
+                        resident_obligation: _,
                     } if cleanup => {
                         let target = self.storage.locate(&frame.bindings, *place, path)?;
                         let subject = self.subject(&target)?;

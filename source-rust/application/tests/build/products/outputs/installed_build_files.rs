@@ -228,10 +228,21 @@ fn run_with_stdin(command: &mut Command, stdin_bytes: &[u8]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(stdin_bytes).unwrap();
-    }
-    child.wait_with_output().unwrap()
+    let stdin = child.stdin.take();
+    std::thread::scope(|scope| {
+        let writer = stdin.map(|mut stdin| {
+            scope.spawn(move || {
+                let result = stdin.write_all(stdin_bytes);
+                drop(stdin);
+                result
+            })
+        });
+        let output = child.wait_with_output().unwrap();
+        if let Some(writer) = writer {
+            writer.join().unwrap().unwrap();
+        }
+        output
+    })
 }
 
 #[test]

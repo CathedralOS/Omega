@@ -74,6 +74,38 @@ pub fn prepare_callable<'a>(
     let scope = derive_native_scope(binding)?;
     let coverage =
         provider_bindings::callable_coverage(proposal, artifact, &scope, execution.selection())?;
+    if let terminal_psi::TargetMachineCallable::Machine(entry_machine) = entry {
+        let mut candidates = artifact
+            .semantic_module()
+            .interfaces
+            .provider_candidates
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| scope.reach().contains_candidate_position(*index))
+            .map(|(_, row)| (row.boundary, row.candidate))
+            .collect::<Vec<_>>();
+        candidates.sort_unstable_by_key(|(slot, _)| *slot);
+        if let Some(failure) = psi_provider_selections::invocation_progress_failure(
+            artifact.view(),
+            entry_machine,
+            psi_provider_selections::ProgressScope::OpenInterface,
+            proposal
+                .component_imports()
+                .iter()
+                .flat_map(|import| import.calls()),
+            |slot| {
+                candidates
+                    .binary_search_by_key(&slot, |(slot, _)| *slot)
+                    .ok()
+                    .map(|index| candidates[index].1)
+            },
+        ) {
+            return Err(vec![
+                Diagnostic::error(failure.to_string())
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+            ]);
+        }
+    }
     Ok(target_bound_program::BoundNativeCallable::from_binding(
         BINDER, proposal, execution, artifact, entry, scope, coverage,
     ))

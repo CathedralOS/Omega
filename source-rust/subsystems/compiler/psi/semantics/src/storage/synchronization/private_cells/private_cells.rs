@@ -107,19 +107,28 @@ pub fn private_wait_failure<'a>(
             root_bindings.places.insert(parameter.place, home);
         }
         if let Some((operation, wait)) = spin_observation(module, selected_entry) {
-            let cause = entry_wait(
+            if let Err(cause) = entry_wait(
                 &wait,
                 &root_bindings,
                 &mut memory,
                 &selected_entry.requires,
                 scope,
-            )
-            .err()?;
-            return Some(PrivateWaitFailure {
-                machine: entry,
-                operation,
-                cause,
-            });
+            ) {
+                return Some(PrivateWaitFailure {
+                    machine: entry,
+                    operation,
+                    cause,
+                });
+            }
+            return super::lock_order::check_execution_order(
+                module,
+                entry,
+                &boundary,
+                false,
+                false,
+                scope == ProgressScope::OpenInterface,
+                false,
+            );
         }
         let entry = Frame::enter(selected_entry, root_bindings, Destination::Unit)?;
         paths.queue(Execution {
@@ -139,9 +148,14 @@ pub fn private_wait_failure<'a>(
     let computed = computed::Invocations::new(selected_entry.id);
     let mut unproved = None;
     // A complete synchronous traversal has already checked each worker with the
-    // storage left by the preceding step. A scheduled task can overlap a step.
+    // storage left by the preceding step. A scheduled task or installed interrupt
+    // handler can overlap a step.
     let mut serial = scope == ProgressScope::Executable
         && paused.is_none()
+        && module
+            .interfaces
+            .installed_interrupt_registrations
+            .is_empty()
         && !module
             .execution
             .task_activation_demands
@@ -194,6 +208,7 @@ pub fn private_wait_failure<'a>(
                 let stack = path.stack.clone();
                 if !paths.queue(path) {
                     serial = false;
+                    bailed_out = true;
                     record_unmodeled_spin(&stack, &mut bailed_spin_site);
                 }
             }
@@ -201,6 +216,7 @@ pub fn private_wait_failure<'a>(
                 let stack = arm.stack.clone();
                 if !paths.queue(arm) {
                     serial = false;
+                    bailed_out = true;
                     record_unmodeled_spin(&stack, &mut bailed_spin_site);
                 }
             }),
@@ -211,12 +227,9 @@ pub fn private_wait_failure<'a>(
                 unproved.get_or_insert(failure);
             }
             Some(Advance::Terminated) => {}
-            outcome @ (Some(Advance::OpaqueReturn) | None) => {
+            Some(Advance::OpaqueReturn) | None => {
                 if !path.stack.is_empty() {
                     serial = false;
-                }
-                let opaque_return = matches!(outcome, Some(Advance::OpaqueReturn));
-                if !opaque_return && !path.stack.is_empty() {
                     bailed_out = true;
                     record_unmodeled_spin(&path.stack, &mut bailed_spin_site);
                 }
@@ -243,6 +256,8 @@ pub fn private_wait_failure<'a>(
             entry,
             &boundary,
             bailed_out || paused.is_some(),
+            bailed_out && paused.is_none(),
+            scope == ProgressScope::OpenInterface,
             serial,
         ) {
             return Some(failure);

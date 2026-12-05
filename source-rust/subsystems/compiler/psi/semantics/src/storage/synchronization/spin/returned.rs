@@ -17,18 +17,27 @@ pub(super) fn may_any_machine_spin(module: &TerminalModule) -> bool {
         return false;
     }
     let mut has_backedge = vec![false; count];
+    let mut has_callback = vec![false; count];
     let mut direct_atomic = vec![false; count];
     let mut any_atomic = false;
     for (slot, machine) in machines.iter().enumerate() {
         let backedge = super::has_control_cycle(machine);
         has_backedge[slot] = backedge;
-        let atomic = machine.operations().any(|op| {
-            matches!(
+        let mut atomic = false;
+        let mut callback = false;
+        for op in machine.operations() {
+            if matches!(
                 op.kind,
                 terminal_psi::OperationKind::AtomicAccess { event, .. }
                     if !matches!(event, terminal_psi::AtomicAccessEvent::Store { .. })
-            )
-        });
+            ) {
+                atomic = true;
+            }
+            if op.kind.callable_invocation().is_some() {
+                callback = true;
+            }
+        }
+        has_callback[slot] = callback;
         if atomic {
             if backedge {
                 return true;
@@ -39,6 +48,11 @@ pub(super) fn may_any_machine_spin(module: &TerminalModule) -> bool {
     }
     if !any_atomic {
         return false;
+    }
+    // A loop that calls a runtime callback in a module with atomic observers
+    // may spin through that callback.
+    if (0..count).any(|slot| has_backedge[slot] && has_callback[slot]) {
+        return true;
     }
     let mut by_id = Facts::default();
     let mut dense = true;
@@ -57,33 +71,75 @@ pub(super) fn may_any_machine_spin(module: &TerminalModule) -> bool {
         }
     };
     let mut callers: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut callees: Vec<Vec<usize>> = vec![Vec::new(); count];
     for (caller_slot, machine) in machines.iter().enumerate() {
         for block in &machine.blocks {
             for op in &block.operations {
                 if let Some(call) = op.declared_invocation()
-                    && !call.structural_arguments.is_empty()
                     && let TargetMachineCallable::Machine(callee_id) = call.callee
                     && let Some(callee_slot) = slot_of(callee_id)
                 {
                     callers[callee_slot].push(caller_slot);
+                    callees[caller_slot].push(callee_slot);
                 }
+            }
+            if let Terminator::InvokeNoNormal {
+                callee: callee_id, ..
+            } = block.terminator
+                && let Some(callee_slot) = slot_of(callee_id)
+            {
+                callers[callee_slot].push(caller_slot);
+                callees[caller_slot].push(callee_slot);
             }
         }
     }
-    let mut visited = direct_atomic.clone();
-    let mut queue: Vec<usize> = direct_atomic
-        .iter()
-        .enumerate()
-        .filter_map(|(slot, &is_atomic)| is_atomic.then_some(slot))
-        .collect();
+    let mut can_observe_or_callback = vec![false; count];
+    let mut queue: Vec<usize> = Vec::new();
+    for slot in 0..count {
+        if direct_atomic[slot] || has_callback[slot] {
+            can_observe_or_callback[slot] = true;
+            queue.push(slot);
+        }
+    }
     while let Some(callee_slot) = queue.pop() {
         for &caller_slot in &callers[callee_slot] {
             if has_backedge[caller_slot] {
                 return true;
             }
-            if !visited[caller_slot] {
-                visited[caller_slot] = true;
+            if !can_observe_or_callback[caller_slot] {
+                can_observe_or_callback[caller_slot] = true;
                 queue.push(caller_slot);
+            }
+        }
+    }
+    // Any call-graph cycle among machines that can observe an atomic (or invoke
+    // a runtime callback) can form a recursive spin wait without a CFG backedge.
+    let mut color = vec![0u8; count]; // 0 = unvisited, 1 = on stack, 2 = done
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    for start in 0..count {
+        if !can_observe_or_callback[start] || color[start] != 0 {
+            continue;
+        }
+        color[start] = 1;
+        stack.push((start, 0));
+        while let Some((node, edge_idx)) = stack.last_mut() {
+            let current = *node;
+            if *edge_idx < callees[current].len() {
+                let next = callees[current][*edge_idx];
+                *edge_idx += 1;
+                if !can_observe_or_callback[next] {
+                    continue;
+                }
+                if color[next] == 1 {
+                    return true;
+                }
+                if color[next] == 0 {
+                    color[next] = 1;
+                    stack.push((next, 0));
+                }
+            } else {
+                color[current] = 2;
+                stack.pop();
             }
         }
     }
@@ -97,7 +153,7 @@ pub(super) fn may_observe(module: &TerminalModule, entry: TargetMachineCallable)
     let mut seen = Facts::default();
     while let Some(call) = pending.pop() {
         let TargetMachineCallable::Machine(id) = call else {
-            continue;
+            return true;
         };
         if seen.insert(id, ()).is_some() {
             continue;
@@ -110,6 +166,7 @@ pub(super) fn may_observe(module: &TerminalModule, entry: TargetMachineCallable)
                 if matches!(op.kind,
                     terminal_psi::OperationKind::AtomicAccess { event, .. }
                     if !matches!(event, terminal_psi::AtomicAccessEvent::Store { .. }))
+                    || op.kind.callable_invocation().is_some()
                 {
                     return true;
                 }

@@ -135,7 +135,7 @@ impl Trace {
         if let OperationKind::AtomicAccess {
             place,
             path,
-            resident_obligation: None,
+            resident_obligation: _,
             event:
                 AtomicAccessEvent::CompareExchangeOnce {
                     expected,

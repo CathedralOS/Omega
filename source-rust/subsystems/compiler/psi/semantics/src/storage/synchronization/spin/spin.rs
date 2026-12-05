@@ -449,7 +449,7 @@ impl Trace {
                     place,
                     path,
                     event,
-                    resident_obligation: None,
+                    resident_obligation: _,
                 } => {
                     let update =
                         AtomicWordUpdate::from_observation(event, |id| self.scalar(id)?.operand())?;
@@ -850,9 +850,13 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                     OperationKind::AtomicAccess { event, .. } => {
                         !matches!(event, AtomicAccessEvent::Store { .. })
                     }
-                    _ => op.declared_invocation().is_some_and(|call| {
-                        !call.structural_arguments.is_empty() && callee_may_observe(call.callee)
-                    }),
+                    _ => {
+                        op.kind.callable_invocation().is_some()
+                            || op.declared_invocation().is_some_and(|call| {
+                                !call.structural_arguments.is_empty()
+                                    && callee_may_observe(call.callee)
+                            })
+                    }
                 };
                 let mut uses_tainted_scalar = false;
                 if let Some(call) = op.declared_invocation()
@@ -914,13 +918,10 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                 }
             }
             // Propagate taint across block arguments on outgoing edges.
-            match &block.terminator {
-                Terminator::Jump {
-                    target,
-                    arguments,
-                    structural_arguments,
-                    ..
-                } => {
+            let mut propagate_edge_args =
+                |target: &BlockId,
+                 arguments: &[ValueId],
+                 structural_arguments: &[StructuralArgument]| {
                     if let Some(dest) = machine.block(target) {
                         for (formal, arg) in dest.parameters.iter().zip(arguments) {
                             if tainted_values.get(arg).is_some()
@@ -939,15 +940,48 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                             }
                         }
                     }
+                };
+            match &block.terminator {
+                Terminator::Jump {
+                    target,
+                    arguments,
+                    structural_arguments,
+                    ..
+                } => {
+                    propagate_edge_args(target, arguments, structural_arguments);
                 }
-                Terminator::StructuralCase { source, cases, .. }
-                    if tainted_places.get(source).is_some() =>
-                {
+                Terminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    propagate_edge_args(
+                        &when_true.target,
+                        &when_true.arguments,
+                        &when_true.structural_arguments,
+                    );
+                    propagate_edge_args(
+                        &when_false.target,
+                        &when_false.arguments,
+                        &when_false.structural_arguments,
+                    );
+                }
+                Terminator::StructuralCase { source, cases, .. } => {
                     for edge in cases {
-                        if let Some(dest) = machine.block(&edge.target) {
-                            for formal in &dest.parameters {
-                                if tainted_values.insert(formal.id, ()).is_none() {
-                                    changed = true;
+                        propagate_edge_args(&edge.target, &[], &edge.structural_arguments);
+                    }
+                    if tainted_places.get(source).is_some() {
+                        for edge in cases {
+                            if let Some(dest) = machine.block(&edge.target) {
+                                for formal in &dest.parameters {
+                                    if tainted_values.insert(formal.id, ()).is_none() {
+                                        changed = true;
+                                    }
+                                }
+                                for formal in &dest.structural_parameters {
+                                    if tainted_places.insert(formal.place, ()).is_none() {
+                                        changed = true;
+                                    }
                                 }
                             }
                         }
@@ -1034,7 +1068,7 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                           arguments: &[ValueId],
                           structural_arguments: &[StructuralArgument]|
          -> bool {
-            if target > block.id || !block_reaches(machine, target, block.id) {
+            if !block_reaches(machine, target, block.id) {
                 return false;
             }
             let Some(dest) = machine.block(&target) else {
@@ -1071,6 +1105,13 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                 &when_false.arguments,
                 &when_false.structural_arguments,
             ) =>
+            {
+                return true;
+            }
+            Terminator::StructuralCase { cases, .. }
+                if cases
+                    .iter()
+                    .any(|edge| check_edge(edge.target, &[], &edge.structural_arguments)) =>
             {
                 return true;
             }
