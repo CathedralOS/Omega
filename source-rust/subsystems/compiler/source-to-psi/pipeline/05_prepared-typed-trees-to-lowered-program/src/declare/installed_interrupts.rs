@@ -339,6 +339,7 @@ fn publish_helper_callbacks<'a>(
             continue;
         };
         let MachineParameterContract::Nominal {
+            receiving_trait,
             trait_definition,
             requirement,
             ..
@@ -348,14 +349,22 @@ fn publish_helper_callbacks<'a>(
             // logical predicates, not nominal callback helpers.
             continue;
         };
-        let owner_trait = typed
+        let declaring_trait = typed
             .trait_definition_by_symbol(*trait_definition)
             .ok_or("static interrupt helper lost its declaring trait")?;
         let required_sig = typed
-            .trait_machine_signature_by_symbol(owner_trait, *requirement)
+            .trait_machine_signature_by_symbol(declaring_trait, *requirement)
             .ok_or("static interrupt helper lost its declared requirement")?;
         let requirement_identity =
-            typed.trait_requirement_callable_identity_text(owner_trait, required_sig);
+            typed.trait_requirement_callable_identity_text(declaring_trait, required_sig);
+        let owner_symbol = if receiving_trait.is_valid() {
+            *receiving_trait
+        } else {
+            *trait_definition
+        };
+        let owner_trait = typed
+            .trait_definition_by_symbol(owner_symbol)
+            .ok_or("static interrupt helper lost its receiving trait")?;
         let calling_owner_application = if owner_trait.type_parameters.is_empty()
             && owner_trait.lifetime_parameters.is_empty()
         {

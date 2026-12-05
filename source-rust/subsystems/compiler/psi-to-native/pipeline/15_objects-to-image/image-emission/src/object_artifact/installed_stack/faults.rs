@@ -88,6 +88,38 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
                 machine: function.machine,
                 source,
             })?;
+        let mut layouts = current
+            .layout
+            .functions
+            .iter()
+            .filter(|laid_out| laid_out.machine == function.machine);
+        let layout_function = layouts.next().ok_or(Error::Mismatch(
+            "installed fault analysis has no exact laid-out function",
+        ))?;
+        if layouts.next().is_some() {
+            return Err(Error::Mismatch(
+                "installed function has multiple layout placements",
+            ));
+        }
+        let mut layout_rows: Vec<_> = layout_function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .collect();
+        layout_rows.sort_unstable_by_key(|row| row.instruction);
+        if layout_rows
+            .windows(2)
+            .any(|pair| pair[0].instruction == pair[1].instruction)
+        {
+            return Err(Error::Mismatch(
+                "installed layout repeats a physical instruction identity",
+            ));
+        }
+        if layout_rows.len() != function.instructions.len() {
+            return Err(Error::Mismatch(
+                "installed physical closure differs from laid-out instruction count",
+            ));
+        }
         for instruction in &function.instructions {
             let machine = function.machine;
             let row = encoded
@@ -96,9 +128,14 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
                 .ok_or(Error::Mismatch(
                     "installed encoding differs from physical instruction order",
                 ))?;
-            let effects = row.effects().ok_or(Error::Mismatch(
-                "installed instruction lacks encoded effects",
-            ))?;
+            let layout_row = layout_rows
+                .binary_search_by_key(&instruction.instruction, |row| row.instruction)
+                .ok()
+                .map(|index| layout_rows[index])
+                .ok_or(Error::Mismatch(
+                    "installed layout lacks a physical instruction",
+                ))?;
+            let effects = resolve_instruction_effects(row.effects(), layout_row.branch.as_deref())?;
             let fail = |reason: &str| Error::InstalledFaultSurface {
                 machine,
                 instruction: instruction.instruction,
@@ -149,4 +186,107 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
     Ok(Some(InstalledBodyFaultPremises {
         physical_program_identity: origins.physical_identity,
     }))
+}
+
+fn resolve_instruction_effects<'a>(
+    encoded: Option<&'a selected_instructions::MachineEncodedEffects>,
+    branch: Option<&'a machine_code::ResolvedBranchEvidence>,
+) -> Result<&'a selected_instructions::MachineEncodedEffects, Error> {
+    match (encoded, branch) {
+        (Some(effects), None) => Ok(effects),
+        (None, Some(machine_code::ResolvedBranchEvidence::Conditional(branch))) => {
+            Ok(&branch.decoded_effects)
+        }
+        (None, Some(machine_code::ResolvedBranchEvidence::Jump(branch))) => {
+            Ok(&branch.decoded_effects)
+        }
+        (Some(_), Some(_)) => Err(Error::Mismatch(
+            "installed instruction has competing encoded and branch effects",
+        )),
+        (None, None) => Err(Error::Mismatch(
+            "installed instruction lacks encoded effects",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_instruction_effects;
+    use crate::FunctionFragmentObjectArtifactError as Error;
+    use machine_code::{
+        ResolvedBranchEvidence, ResolvedConditionalBranchEvidence,
+        ResolvedConditionalBranchPredicate, ResolvedJumpEvidence,
+    };
+    use selected_instructions::{
+        MachineEncodedControlEffect, MachineEncodedEffects, MachineEncodedMemoryEffect,
+        MachineEncodedStackEffect, MachineEncodedTrapBehavior, SelectedBlockId,
+    };
+
+    fn effects(control: MachineEncodedControlEffect) -> MachineEncodedEffects {
+        MachineEncodedEffects {
+            external_operand_reads: Vec::new(),
+            external_operand_writes: Vec::new(),
+            implicit_unit_uses: Vec::new(),
+            implicit_unit_defs: Vec::new(),
+            implicit_unit_clobbers: Vec::new(),
+            memory: MachineEncodedMemoryEffect::NoneV1,
+            control,
+            stack: MachineEncodedStackEffect::UnchangedV1,
+            trap: MachineEncodedTrapBehavior::NeverV1,
+        }
+    }
+
+    #[test]
+    fn resolves_encoded_and_deferred_branch_effects_and_refuses_missing_or_competing() {
+        let block = SelectedBlockId(1);
+        let ordinary = effects(MachineEncodedControlEffect::FallThroughV1);
+        let conditional_effects = effects(MachineEncodedControlEffect::ConditionalRelativeBranchV1);
+        let jump_effects = effects(MachineEncodedControlEffect::UnconditionalRelativeBranchV1);
+        let conditional = ResolvedBranchEvidence::Conditional(ResolvedConditionalBranchEvidence {
+            predicate: ResolvedConditionalBranchPredicate::NonZeroV1,
+            source_block: block,
+            when_taken_edge: None,
+            when_taken_block: block,
+            when_taken_offset: 0,
+            when_fallthrough_edge: None,
+            when_fallthrough_block: block,
+            when_fallthrough_offset: 0,
+            byte_displacement: 0,
+            decoded_register_reads: Vec::new(),
+            decoded_effects: conditional_effects.clone(),
+        });
+        let jump = ResolvedBranchEvidence::Jump(ResolvedJumpEvidence {
+            source_block: block,
+            target_edge: None,
+            target_block: block,
+            target_offset: 0,
+            byte_displacement: 0,
+            decoded_effects: jump_effects.clone(),
+        });
+
+        assert_eq!(
+            resolve_instruction_effects(Some(&ordinary), None).expect("ordinary effects"),
+            &ordinary
+        );
+        assert_eq!(
+            resolve_instruction_effects(None, Some(&conditional)).expect("conditional effects"),
+            &conditional_effects
+        );
+        assert_eq!(
+            resolve_instruction_effects(None, Some(&jump)).expect("jump effects"),
+            &jump_effects
+        );
+        assert!(matches!(
+            resolve_instruction_effects(None, None),
+            Err(Error::Mismatch(
+                "installed instruction lacks encoded effects"
+            ))
+        ));
+        assert!(matches!(
+            resolve_instruction_effects(Some(&ordinary), Some(&jump)),
+            Err(Error::Mismatch(
+                "installed instruction has competing encoded and branch effects"
+            ))
+        ));
+    }
 }
