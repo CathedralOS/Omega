@@ -1,6 +1,119 @@
 use super::super::*;
 
 impl<'a> Prover<'a> {
+    /// From `written <= length - position`, adding `position` to each side
+    /// proves `position + written <= length`. Either comparison may use a
+    /// value whose checked definition supplies the sum or difference.
+    pub(in crate::proofs::prove) fn translated_fact_order(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        if !matches!(
+            goal,
+            Proposition::LessOrEqual(..) | Proposition::IntegerMathLessOrEqual(..)
+        ) {
+            return None;
+        }
+        let arrivals = !self.arrival_equations.is_empty();
+        self.select_denotation_inputs(goal, arrivals);
+        let (denoted, goal_inputs) = self.selected_denotation(goal, arrivals)?;
+        let math_order = |p: &Proposition| match p {
+            Proposition::IntegerMathLessOrEqual(..) => Some(p.clone()),
+            Proposition::LessOrEqual(..) => proof_admission::lift_fixed_integer_relation(p),
+            _ => None,
+        };
+        let target = math_order(&denoted)?;
+        let Proposition::IntegerMathLessOrEqual(left, right) = &target else {
+            return None;
+        };
+        let atomic = |t: &IntegerMathTerm| {
+            matches!(
+                t,
+                IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_)
+            )
+        };
+        if atomic(left) && atomic(right) {
+            return None;
+        }
+        let difference = |high: &IntegerMathTerm, low: &IntegerMathTerm| {
+            IntegerMathTerm::Subtract(Box::new(high.clone()), Box::new(low.clone()))
+        };
+        let distance = difference(right, left);
+        for index in 0..self.facts.len() {
+            let fact = self.facts[index].proposition();
+            if !matches!(
+                fact,
+                Proposition::LessOrEqual(..) | Proposition::IntegerMathLessOrEqual(..)
+            ) {
+                continue;
+            }
+            let fact = fact.clone();
+            self.select_denotation_inputs(&fact, arrivals);
+            let Some((exposed, inputs)) = self.selected_denotation(&fact, arrivals) else {
+                continue;
+            };
+            let Some(order) = math_order(&exposed) else {
+                continue;
+            };
+            let Proposition::IntegerMathLessOrEqual(start, end) = &order else {
+                continue;
+            };
+            if compare_integer_math_terms(&distance, &difference(end, start))
+                .ok()
+                .flatten()
+                != Some(Ordering::Equal)
+            {
+                continue;
+            }
+            let Some(translation) = self.prepare_mathematical_order_translation(
+                &order,
+                difference(left, start),
+                &target,
+            ) else {
+                continue;
+            };
+            let premise = self.transport_order(
+                exposed.clone(),
+                self.facts[index].proof(&self.facts),
+                &inputs,
+            );
+            let premise = if order == exposed {
+                premise
+            } else {
+                proof_admission::restate_integer_relation(order, premise, self.assumptions.len())
+            };
+            let proof = translation.apply(premise);
+            let proof = if denoted == target {
+                proof
+            } else {
+                proof_admission::restate_integer_relation(denoted, proof, self.assumptions.len())
+            };
+            return Some(self.transport_order(goal.clone(), proof, &goal_inputs));
+        }
+        None
+    }
+
+    fn transport_order(
+        &self,
+        goal: Proposition,
+        premise: ProofNode,
+        inputs: &[usize],
+    ) -> ProofNode {
+        if goal == premise.conclusion {
+            return premise;
+        }
+        node(
+            goal,
+            ProofRule::ValueEqualityTransport {
+                premise: Arc::new(premise),
+                equalities: inputs
+                    .iter()
+                    .map(|&i| self.facts[i].proof_arc(&self.facts))
+                    .collect(),
+            },
+        )
+    }
+
     /// Translate a checked mathematical order, then independently check the
     /// endpoint equalities that restate it as the requested order.
     pub(in crate::proofs::prove) fn translate_mathematical_order(

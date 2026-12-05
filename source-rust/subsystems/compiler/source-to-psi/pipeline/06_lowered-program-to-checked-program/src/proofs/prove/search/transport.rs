@@ -189,21 +189,10 @@ impl<'a> Prover<'a> {
         if arrivals && self.arrival_equations.is_empty() {
             return None;
         }
-        let (equations, definitions) = if arrivals {
-            (&self.arrival_equations, &self.arrival_definitions)
-        } else {
-            (&self.equations, &self.definitions)
-        };
-        if equations.is_empty() {
+        if !arrivals && self.equations.is_empty() {
             return None;
         }
-        crate::known::Known::transport_inputs(
-            &self.facts,
-            equations,
-            goal,
-            definitions,
-            &mut self.transport,
-        );
+        self.select_denotation_inputs(goal, arrivals);
         if arrivals
             && !self.equations.is_empty()
             && !self
@@ -214,21 +203,7 @@ impl<'a> Prover<'a> {
         {
             return None;
         }
-        let target = check_value_equality_denotation(
-            self.context,
-            goal,
-            self.transport
-                .selected
-                .iter()
-                .map(|&index| self.facts[equations[index]].proposition()),
-        )
-        .ok()?;
-        let selected: Vec<usize> = self
-            .transport
-            .selected
-            .iter()
-            .map(|&index| equations[index])
-            .collect();
+        let (target, selected) = self.selected_denotation(goal, arrivals)?;
         let premise = if target == Proposition::Truth {
             Arc::new(primitive(Proposition::Truth, PrimitiveJudgment::Truth))
         } else if let Some(index) = self.exact_fact(&target) {
@@ -280,16 +255,52 @@ impl<'a> Prover<'a> {
         ))
     }
 
+    pub(super) fn select_denotation_inputs(&mut self, goal: &Proposition, arrivals: bool) {
+        let (equations, definitions) = if arrivals {
+            (&self.arrival_equations, &self.arrival_definitions)
+        } else {
+            (&self.equations, &self.definitions)
+        };
+        crate::known::Known::transport_inputs(
+            &self.facts,
+            equations,
+            goal,
+            definitions,
+            &mut self.transport,
+        );
+    }
+
+    /// Save just the equations needed to replay this denotation after the
+    /// next comparison reuses the selection scratch.
+    pub(super) fn selected_denotation(
+        &self,
+        goal: &Proposition,
+        arrivals: bool,
+    ) -> Option<(Proposition, Vec<usize>)> {
+        let equations = if arrivals {
+            &self.arrival_equations
+        } else {
+            &self.equations
+        };
+        let inputs: Vec<_> = self
+            .transport
+            .selected
+            .iter()
+            .map(|&index| equations[index])
+            .collect();
+        let denoted = check_value_equality_denotation(
+            self.context,
+            goal,
+            inputs.iter().map(|&index| self.facts[index].proposition()),
+        )
+        .ok()?;
+        Some((denoted, inputs))
+    }
+
     /// Reuse normalization's exact definition closure. Unrelated arithmetic
     /// must not consume this goal's transport budget or duplicate proof trees.
     pub(in crate::proofs::prove) fn select_transport_inputs(&mut self, proposition: &Proposition) {
-        crate::known::Known::transport_inputs(
-            &self.facts,
-            &self.equations,
-            proposition,
-            &self.definitions,
-            &mut self.transport,
-        );
+        self.select_denotation_inputs(proposition, false);
     }
 
     pub(in crate::proofs::prove) fn transported_goal(
