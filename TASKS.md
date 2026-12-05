@@ -87,7 +87,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 18 samples: "not supported yet: parameter mutable binding of a shared reference". Families: `shared_byte_view_rebinding` 18.
   - 18 samples: "this call has no visible declaration in its source scope: an unknown machine name is an error wherever it appears, in a statement that never executes ". Families: `may_write_computed_receiver` 18.
   - 18 samples: "type argument … has the wrong arity (expected N lifetime and N ordinary arguments, found N and N)". Families: `fixed_layout_byte_roundtrip` 18.
-  - 17 samples: "exact arithmetic". Families: `data_where_standing` 13, `nested_array_element_projection` 1, `checked_dependency_reuse` 1, `bounded_exact_bareiss_step` 1, `build_member_selection` 1.
+  - 16 samples: "exact arithmetic". Families: `data_where_standing` 13, `checked_dependency_reuse` 1, `bounded_exact_bareiss_step` 1, `build_member_selection` 1.
   - 17 samples: "the carrier does not satisfy admission requirement … of domain … at ([i32; N]): an ineligible carrier application is rejected, not an empty domain whi". Families: `compound_index_guard` 17.
   - 16 samples: "… does not satisfy the callback binder of reflect::visit_runtime_fields: it may crash, and the binder declares …". Families: `typed_reflection` 16.
   - 15 samples: "builtin operator … takes unqualified operands only, but … has type … and no operator … is declared for it; remove the domain with a cast first, such a". Families: `foreign_nested_record_backing` 10, `computed_owned_operands` 1, `corrected_mass_domain` 1, `operator_requires_effects` 1, `plan_bits_compact` 1, `mold_front_vent_analysis` 1.
@@ -104,8 +104,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 3 samples: "dependency … exceeds its reach ceiling with service …". Families: `principal_component_row` 1, `process_exit_binding` 1, `range_only_localization` 1.
   - 39 samples: "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set: declar". Families: `foreign_retained_shared_borrow` 9, `foreign_nested_record_backing` 8, `foreign_retained_mutable_borrow` 8, `selected_provider_issuance` 8, `case_store_shapes` 1, `const_extent_node_ordinal` 1, and 4 more.
 
-- **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 14 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
-  - 14 samples: "cannot prove requires contract for call ...". Families: `nested_array_element_projection` 8, and 5 more.
+- **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 6 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
+  - 6 samples across five families: "cannot prove requires contract for call ...".
 
 - **SAMPLE-SECTOR-BITWISE-DISPATCH-ENTRY.** 40 failing samples. A session claimed this sector (bitwise, dispatch and hosted entry) on 2026-12-04.
   - 10 samples: "not supported yet: cannot prove requires contract for call ...". Families: `signed_64bit_bitwise_and_mask_bound` 2, `unsigned_64bit_bitwise_or_bound` 2, `checked_asm_add_carry` 3, `checked_asm_flag_snapshot` 2, `runtime_count_index` 1. These are intended-invalid twins the checker refuses without a verdict. The bitwise four (`invalid_field`, `invalid_match_join`) read the operand through a record field or a join, where the input counterexample search does not reach, so it cannot show `masked` reaching a value below 40. The asm twins compare flag words (`snapshot ^ 1 & 2261 == 85`), which no rule decides.

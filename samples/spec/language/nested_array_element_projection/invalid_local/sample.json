@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "may overflow `u64`"
+    "exact arithmetic in machine `read_and_sub` state `entry` local `spare` may overflow `u64`"
   ]
 }
