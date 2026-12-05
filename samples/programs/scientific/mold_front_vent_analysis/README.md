@@ -39,7 +39,7 @@ them together. This deduplicates merging fronts without counting a cell twice.
 After each batch, filling a vent can disconnect and trap the remaining air.
 The process ends with an empty candidate set or an exhausted budget.
 
-`model/fill.omg` implements a private sixteen-bit four-neighbour closure and
+`model/fill/fill.omg` implements a private sixteen-bit four-neighbour closure and
 synchronous selection over a sixteen-entry arrival map. `input/parse.omg`
 validates the initialized input prefix. `report/output.omg` emits:
 
@@ -84,34 +84,23 @@ The private decimal writer uses bounded subtraction: each digit takes at most
 nine reductions. Its two-digit fields are at most 16, and its five-digit region
 masks are at most 65535. The fixed place-value sequence preserves leading zeroes.
 
-## Commands
+## Running the model
 
-From the repository root, with a compiler built from this checkout and its
-matching library selected:
+Run the merging-front fixture from the repository root on Linux x86-64.
+The program reports the arrival tick and final phase for each of the
+sixteen cells, then the trapped regions and final volume balance.
 
 ```sh
-export OMEGA_LIBRARY_ROOT="$PWD/source/library"
-omega packages update --project samples/cli/scientific/mold_front_vent_analysis --target linux_x86_64
-# Inspect the generated review and explicitly accept only its reviewed decisions,
-# then use omega packages update --resume --project <same-directory> when required.
-omega --check --target linux_x86_64 samples/cli/scientific/mold_front_vent_analysis/main.omg
-omega --target linux_x86_64 samples/cli/scientific/mold_front_vent_analysis/main.omg
-omega run --keep samples/cli/scientific/mold_front_vent_analysis/main.omg < samples/cli/scientific/mold_front_vent_analysis/data/merging.in
-omega --check --target linux_x86_64 samples/cli/scientific/mold_front_vent_analysis/controls/out_of_bounds/main.omg
+sample=samples/programs/scientific/mold_front_vent_analysis
+omega --target linux_x86_64 --build-dir build/mold-native "$sample/build.omg"
+build/mold-native/omega-program < "$sample/data/merging.in"
+omega run --target linux_x86_64 --outputs build/mold-merging "$sample/build.omg" < "$sample/data/merging.in"
+cmp "$sample/data/merging.expected" build/mold-merging/stdout
 ```
 
-Use the corresponding built executable on Windows and `python` if that is the
-Python 3 command. Build metadata binds Linux x86-64/ARM64, macOS x86-64/ARM64 and
-Windows x86-64, while execution evidence covers only the measured host. The native/Psi comparison
-compares termination and the exact stdout and stderr bytes from
-both engines.
+The source control writes index 16 of a sixteen-element arrival array. Its
+diagnostic must name both the out-of-range index and the extent.
 
-The separate intended-invalid control must reject for `cannot prove index` at
-`arrival[16]`, with no unrelated errors. Its bounds rule is documented in
-`wiki/spec/language/numeric_values.md#collection-bounds`. Package-review, entry or ownership rejection is not a pass.
-It is deliberately a complete compile-only source with its own build metadata,
-so it can validate bounds independently of the application's console dependency.
-
-Local generated output stays under ignored `build/`. The clean candidate and
-separate review bundle preserve source, frozen oracles and execution evidence
-without checking generated compiler artifacts into the sample.
+```sh
+omega --check --target linux_x86_64 "$sample/controls/out_of_bounds/build.omg"
+```
