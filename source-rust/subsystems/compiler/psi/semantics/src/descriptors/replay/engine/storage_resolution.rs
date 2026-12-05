@@ -437,6 +437,25 @@ impl<'a> Replay<'a> {
         }
     }
 
+    /// A checked view-to-array conversion preserves its captured window and
+    /// gives later projections a declared array type at the window's start.
+    fn window_reference_matches(
+        &self,
+        machine: &DescriptorMachine,
+        root: StructuralTypeId,
+        projection: &Projection,
+        reference: StructuralTypeId,
+    ) -> Option<bool> {
+        let window = projection
+            .captured_array_window(self.types.iter(), root, |at| machine.flow.contains_key(&at))?;
+        Some(crate::reference_source_projection_compatible(
+            self.types.iter(),
+            window.array,
+            window.selection(),
+            reference,
+        ))
+    }
+
     pub(super) fn storage_account_matches_reference(
         &self,
         machine: &DescriptorMachine,
@@ -449,13 +468,16 @@ impl<'a> Replay<'a> {
         let DescriptorCallOrigin::Argument { source, projection } = origin else {
             return None;
         };
-        let path = projection.captured_address_path().ok()?;
-        Some(crate::reference_source_projection_compatible(
-            self.types.iter(),
-            *machine.place_types.get(&source)?,
-            &path,
-            reference,
-        ))
+        let root = *machine.place_types.get(&source)?;
+        match projection.captured_address_path() {
+            Ok(path) => Some(crate::reference_source_projection_compatible(
+                self.types.iter(),
+                root,
+                &path,
+                reference,
+            )),
+            Err(_) => self.window_reference_matches(machine, root, &projection, reference),
+        }
     }
 
     /// An already captured account never consults a replacement pointer for
@@ -987,13 +1009,17 @@ impl<'a> Replay<'a> {
                                 continue;
                             }
                             let root_type = *machine.place_types.get(source)?;
-                            // A fixed-array reference to an incoming view's window
-                            // names that window of the view's payload, which
-                            // has no storage path in this machine.
-                            if crate::descriptor_results::is_descriptor(
+                            // A window may name an incoming view's payload or a
+                            // checked presentation of an inline array. Both retain
+                            // their original address when a reference is followed.
+                            let incoming_view = crate::descriptor_results::is_descriptor(
                                 self.types.iter(),
                                 root_type,
-                            ) && self.parameter(machine, *source).is_some()
+                            ) && self.parameter(machine, *source).is_some();
+                            if incoming_view
+                                || self.window_reference_matches(
+                                    machine, root_type, projection, reference,
+                                ) == Some(true)
                             {
                                 projected.push(self.append_storage_capture(
                                     machine,

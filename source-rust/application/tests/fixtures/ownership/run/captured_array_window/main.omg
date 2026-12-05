@@ -1,0 +1,15 @@
+data Main { buf: [u8; 4]; }
+machine read(main: @mutable Main, off: u64) -> u8 requires off <= 2 {
+    let bytes: @[u8; 2] = @main.buf[off..off + 2] as @[u8; 2];
+    bytes[1]
+}
+public machine main() crashes? Trap {
+    mutable main: Main;
+    main.buf[1] = 11;
+    main.buf[3] = 37;
+    let first: u8 = read(@mutable main, 0);
+    let last: u8 = read(@mutable main, 2);
+    transition first == 11 && last == 37 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

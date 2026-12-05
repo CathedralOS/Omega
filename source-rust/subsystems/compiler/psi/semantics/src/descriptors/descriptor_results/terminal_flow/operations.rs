@@ -237,14 +237,21 @@ impl FlowAdapter<'_> {
                 )?;
                 let source = query.observation();
                 step.replace_value_inputs([source.clone()]);
-                let destination = DescriptorLocation::whole(result?.place);
+                let result = result?;
+                let StructuralTypeShape::Reference { referent, .. } =
+                    self.module.structural_type(result.structural_type)?.shape
+                else {
+                    return None;
+                };
+                let destination = DescriptorLocation::whole(result.place);
                 step.derivations.push((source.clone(), destination.clone()));
                 self.graph
                     .contents_queries
                     .insert((position, source.clone(), destination.clone()), query);
-                self.graph
-                    .projections
-                    .insert((position, source, destination), Projection::new(&[]));
+                self.graph.projections.insert(
+                    (position, source, destination),
+                    Projection::fixed_array_presentation(referent),
+                );
             }
             terminal_psi::structural_leaf_copy_pair_pattern!()
             | OperationKind::MoveStructuralValue { .. }
