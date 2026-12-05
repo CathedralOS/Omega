@@ -677,7 +677,9 @@ impl FlowAdapter<'_> {
             }
             let view = Projection::new(&[StructuralPathSegment::RepresentationView {
                 structural_type: referent,
-                stored_scalar: storage.stored_scalar,
+                stored_scalar: storage.projection_scalar(
+                    &find_structural_type(&self.module.types.structural_types, referent)?.shape,
+                ),
             }]);
             backing_projection = Some(match backing_projection {
                 Some(prefix) => prefix.then(&view),

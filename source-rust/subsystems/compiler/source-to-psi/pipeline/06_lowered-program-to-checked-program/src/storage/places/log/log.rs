@@ -707,7 +707,8 @@ impl<'a> Storage<'a> {
                     let mut target = self.argument(source, concerns)?;
                     target.segments.push(Segment::RepresentationView {
                         structural_type: referent,
-                        stored_scalar: storage.stored_scalar,
+                        stored_scalar: storage
+                            .projection_scalar(&self.declaration(referent, concerns)?.shape),
                     });
                     rows.push((target, Stored::Established));
                 }

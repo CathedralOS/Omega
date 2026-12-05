@@ -98,3 +98,14 @@ pub struct ReferenceStorageView {
     pub window_end: Option<(ValueId, ObligationId)>,
     pub stored_scalar: Option<ScalarType>,
 }
+
+impl ReferenceStorageView {
+    /// Byte windows have no source scalar. Their scalar reference reads and
+    /// writes the selected bytes using the referent's own representation.
+    pub fn projection_scalar(self, referent: &crate::StructuralTypeShape) -> Option<ScalarType> {
+        self.stored_scalar.or(match referent {
+            crate::StructuralTypeShape::PrimitiveScalar(scalar) => Some(*scalar),
+            _ => None,
+        })
+    }
+}
