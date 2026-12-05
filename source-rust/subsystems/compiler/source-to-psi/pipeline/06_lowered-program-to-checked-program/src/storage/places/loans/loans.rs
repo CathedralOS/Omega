@@ -158,8 +158,8 @@ pub struct ConflictingLoan {
     pub position: usize,
     pub with: Option<usize>,
     pub earlier_loan: Option<ObligationId>,
-    /// The one whole place still carrying the loan when a move touched its backing.
-    pub(crate) move_borrow_holder: Option<PlaceId>,
+    /// The one whole place still carrying the loan when this operation changed its backing.
+    pub(crate) borrow_holder: Option<PlaceId>,
     pub conflict: LoanConflict,
     pub at: Construct,
 }
@@ -863,13 +863,13 @@ impl<'a> super::Storage<'a> {
                     }
                 }
             }
-            let mut move_borrow_holder = None;
+            let mut borrow_holder = None;
             let mut site = Construct::Obligation(loan.obligation);
             if found.is_none()
                 && let Some((at, conflict, holder)) = used
             {
                 site = at;
-                move_borrow_holder = holder;
+                borrow_holder = holder;
                 found = Some((None, conflict));
             }
             let verdict = match found {
@@ -881,7 +881,7 @@ impl<'a> super::Storage<'a> {
                         position: loan.position,
                         with,
                         earlier_loan,
-                        move_borrow_holder,
+                        borrow_holder,
                         conflict,
                         at: site,
                     });
