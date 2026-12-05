@@ -404,16 +404,22 @@ pub(crate) fn is_copy_i64(kind: SelectedInstructionKind) -> bool {
     kind == SelectedInstructionKind::CopyI64
 }
 
-pub(crate) fn is_load_candidate(kind: SelectedInstructionKind) -> bool {
+fn is_narrow_load(kind: SelectedInstructionKind) -> bool {
     matches!(
         kind,
-        SelectedInstructionKind::Load64 { .. }
-            | selected_instructions::load_width_triple_pattern!(..)
+        selected_instructions::load_width_triple_pattern!(..)
             | SelectedInstructionKind::Load8Indexed
             | SelectedInstructionKind::Load16Indexed
             | SelectedInstructionKind::Load32Indexed
-            | SelectedInstructionKind::Load64Indexed
     )
+}
+
+pub(crate) fn is_load_candidate(kind: SelectedInstructionKind) -> bool {
+    is_narrow_load(kind)
+        || matches!(
+            kind,
+            SelectedInstructionKind::Load64 { .. } | SelectedInstructionKind::Load64Indexed
+        )
 }
 
 pub(crate) fn is_extension_candidate(kind: SelectedInstructionKind) -> bool {
@@ -521,7 +527,9 @@ fn measure(
         add(function.memory_accesses.len())?;
         for block in &function.blocks {
             for (index, instruction) in block.instructions.iter().enumerate() {
-                if is_extension_candidate(instruction.kind) {
+                // A narrow load already extends its result. Forwarding makes that
+                // extension explicit while removing one memory access.
+                if is_narrow_load(instruction.kind) || is_extension_candidate(instruction.kind) {
                     add(1)?;
                 }
                 if is_fold_consumer(instruction.kind) {
