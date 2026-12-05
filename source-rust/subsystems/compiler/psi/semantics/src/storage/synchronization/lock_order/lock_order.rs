@@ -541,6 +541,65 @@ fn check_installed_interrupts_with_analyzer<
         let any_handler_acquires = handler_summaries
             .iter()
             .any(|handler| !handler.acquires.is_empty());
+        let any_handler_writes = handler_summaries.iter().any(|handler| {
+            handler.protocol_events.iter().any(|ev| {
+                matches!(
+                    ev,
+                    ProtocolEvent::WriteSignal { .. } | ProtocolEvent::MayResetSignal { .. }
+                )
+            })
+        });
+        // Even non-re-enabling handlers execute sequentially across interrupts:
+        // a raw blocking store or non-spin RMW in one handler wedges any lock
+        // acquired by another handler on the shared `@Context`.
+        for handler in &handler_summaries {
+            if any_unsummarized_handler
+                && let Some((machine, operation)) =
+                    handler.protocol_events.iter().find_map(|ev| match ev {
+                        ProtocolEvent::AcquireLock {
+                            machine, operation, ..
+                        }
+                        | ProtocolEvent::WaitSignal {
+                            machine, operation, ..
+                        } => Some((*machine, *operation)),
+                        _ => None,
+                    })
+            {
+                return Some(PrivateWaitFailure {
+                    machine,
+                    operation,
+                    cause: ProgressFailure::Unproved,
+                });
+            }
+            for ev in &handler.protocol_events {
+                if let ProtocolEvent::AcquireLock {
+                    subject,
+                    while_value,
+                    machine,
+                    operation,
+                } = ev
+                {
+                    for other in &handler_summaries {
+                        let blocks = other.protocol_events.iter().any(|oev| match oev {
+                            ProtocolEvent::WriteSignal {
+                                subject: osubj,
+                                value,
+                                ..
+                            } => osubj == subject && while_value.matches(*value) == Some(true),
+                            ProtocolEvent::MayResetSignal { subject: osubj } => osubj == subject,
+                            _ => false,
+                        });
+                        if blocks {
+                            return Some(PrivateWaitFailure {
+                                machine: *machine,
+                                operation: *operation,
+                                cause: ProgressFailure::Unproved,
+                            });
+                        }
+                    }
+                }
+            }
+        }
         let mut combined_interrupt_edges: Vec<LockOrderEdge<LockSubject>> = Vec::new();
         for handler in &handler_summaries {
             for edge in &handler.constraints {
@@ -854,13 +913,32 @@ fn check_installed_interrupts_with_analyzer<
                 }
                 substituted.constraints = formal_constraints;
                 substituted.protocol_events.clear();
+                let worker_fallback_site = || {
+                    let op = module
+                        .machine(work_id)
+                        .and_then(|m| m.operations().next())
+                        .map(|o| o.id)
+                        .unwrap_or_else(|| OperationId::new(1).expect("non-zero operation id"));
+                    (work_id, op)
+                };
                 let mut sub_events = Vec::new();
                 for event in &work.summary.protocol_events {
-                    let _ = event.bind_targets(
-                        |subject| substitute_in_bindings(subject, args),
-                        &[],
-                        &mut sub_events,
-                    );
+                    if event
+                        .bind_targets(
+                            |subject| substitute_in_bindings(subject, args),
+                            &[],
+                            &mut sub_events,
+                        )
+                        .is_none()
+                        && (any_handler_acquires || any_handler_writes || any_unsummarized_handler)
+                    {
+                        let (machine, operation) = worker_fallback_site();
+                        return Some(PrivateWaitFailure {
+                            machine,
+                            operation,
+                            cause: ProgressFailure::Unproved,
+                        });
+                    }
                 }
                 for ev in sub_events {
                     match ev {
@@ -881,6 +959,12 @@ fn check_installed_interrupts_with_analyzer<
                                         machine,
                                         operation,
                                     });
+                            } else if any_handler_writes || any_unsummarized_handler {
+                                return Some(PrivateWaitFailure {
+                                    machine,
+                                    operation,
+                                    cause: ProgressFailure::Unproved,
+                                });
                             }
                         }
                         ProtocolEvent::WriteSignal {
@@ -898,6 +982,23 @@ fn check_installed_interrupts_with_analyzer<
                                         value,
                                         guaranteed,
                                     });
+                            } else if any_unsummarized_handler
+                                || handler_summaries.iter().any(|h| {
+                                    h.protocol_events.iter().any(|hev| {
+                                        matches!(
+                                            hev,
+                                            ProtocolEvent::AcquireLock { while_value, .. }
+                                                if while_value.matches(value) == Some(true)
+                                        )
+                                    })
+                                })
+                            {
+                                let (machine, operation) = worker_fallback_site();
+                                return Some(PrivateWaitFailure {
+                                    machine,
+                                    operation,
+                                    cause: ProgressFailure::Unproved,
+                                });
                             }
                         }
                         ProtocolEvent::MayResetSignal { subject } => {
@@ -909,9 +1010,44 @@ fn check_installed_interrupts_with_analyzer<
                                     .push(ProtocolEvent::MayResetSignal {
                                         subject: formal.clone(),
                                     });
+                            } else if any_handler_acquires || any_unsummarized_handler {
+                                let (machine, operation) = worker_fallback_site();
+                                return Some(PrivateWaitFailure {
+                                    machine,
+                                    operation,
+                                    cause: ProgressFailure::Unproved,
+                                });
                             }
                         }
-                        ProtocolEvent::WaitSignal { .. } => {}
+                        ProtocolEvent::WaitSignal {
+                            subject,
+                            while_value,
+                            held_locks,
+                            machine,
+                            operation,
+                        } => {
+                            if let Some(formal) = subject.as_formal()
+                                && param_matches_context(formal.parameter)
+                            {
+                                let formal_held = held_locks
+                                    .into_iter()
+                                    .filter_map(|h| h.as_formal().cloned())
+                                    .collect();
+                                substituted.protocol_events.push(ProtocolEvent::WaitSignal {
+                                    subject: formal.clone(),
+                                    while_value,
+                                    held_locks: formal_held,
+                                    machine,
+                                    operation,
+                                });
+                            } else if any_handler_writes || any_unsummarized_handler {
+                                return Some(PrivateWaitFailure {
+                                    machine,
+                                    operation,
+                                    cause: ProgressFailure::Unproved,
+                                });
+                            }
+                        }
                     }
                 }
                 if let Some(failure) = check_summary_in_machine_coords(coord_machine, &substituted)
@@ -921,14 +1057,31 @@ fn check_installed_interrupts_with_analyzer<
             } else if let Some(failure) = check_summary_in_machine_coords(work_id, &work.summary) {
                 return Some(failure);
             }
-            if any_unsummarized_handler
-                && let Some((_, machine, operation)) = work.summary.held_while_unmasked.first()
-            {
-                return Some(PrivateWaitFailure {
-                    machine: *machine,
-                    operation: *operation,
-                    cause: ProgressFailure::Unproved,
-                });
+            if any_unsummarized_handler {
+                if let Some((_, machine, operation)) = work.summary.held_while_unmasked.first() {
+                    return Some(PrivateWaitFailure {
+                        machine: *machine,
+                        operation: *operation,
+                        cause: ProgressFailure::Unproved,
+                    });
+                }
+                if let Some((machine, operation)) =
+                    work.all_protocol_events.iter().find_map(|ev| match ev {
+                        ProtocolEvent::AcquireLock {
+                            machine, operation, ..
+                        }
+                        | ProtocolEvent::WaitSignal {
+                            machine, operation, ..
+                        } => Some((*machine, *operation)),
+                        _ => None,
+                    })
+                {
+                    return Some(PrivateWaitFailure {
+                        machine,
+                        operation,
+                        cause: ProgressFailure::Unproved,
+                    });
+                }
             }
             if let Some((machine, operation)) = work.summary.unknown_while_holding {
                 return Some(PrivateWaitFailure {
@@ -1068,8 +1221,8 @@ fn collect_interrupt_preemption_edges(
             }
         }
         // A raw blocking store (e.g. `ctx.L.store(1)`) or non-spin atomic RMW
-        // on a lock cell acquired by the other context can wedge the lock
-        // without appearing in `held_while_unmasked`; fail closed.
+        // on a lock/signal cell waited on by the other context can wedge the
+        // wait without appearing in `held_while_unmasked`; fail closed.
         let has_blocking_write = |events: &[ProtocolEvent<LockSubject>],
                                   lock: &LockSubject,
                                   while_value: SpinCondition| {
@@ -1103,6 +1256,13 @@ fn collect_interrupt_preemption_edges(
                 while_value,
                 machine,
                 operation,
+            }
+            | ProtocolEvent::WaitSignal {
+                subject,
+                while_value,
+                machine,
+                operation,
+                ..
             } = ev
                 && has_blocking_write(&handler.protocol_events, subject, *while_value)
             {

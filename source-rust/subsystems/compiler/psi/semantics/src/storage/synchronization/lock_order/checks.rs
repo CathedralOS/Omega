@@ -60,22 +60,61 @@ pub(super) fn check_worker_protocols(
                     while_value,
                     machine,
                     operation,
-                } if !locks.iter().any(|(r, _)| r == subject) => {
-                    locks.push((subject.clone(), *while_value));
-                    lock_sites.push((*machine, *operation));
+                } => {
+                    if let Some((_, existing_cond)) = locks.iter().find(|(r, _)| r == subject) {
+                        if existing_cond != while_value {
+                            return Some(PrivateWaitFailure {
+                                machine: *machine,
+                                operation: *operation,
+                                cause: ProgressFailure::Unproved,
+                            });
+                        }
+                    } else {
+                        locks.push((subject.clone(), *while_value));
+                        lock_sites.push((*machine, *operation));
+                    }
                 }
                 _ => {}
             }
         }
     }
-    // Reject any lock cell initialized to a blocking state or mutated by a raw
-    // blocking store / non-spin atomic RMW (which can wedge exclusive lock waits).
+    // Reject any lock cell initialized to a blocking state (including unmodified
+    // zero-initialized locals whose wait condition blocks on zero) or mutated by
+    // a raw blocking store / non-spin atomic RMW.
     for (idx, (lock_res, cond)) in locks.iter().enumerate() {
         let (machine, operation) = lock_sites[idx];
-        if initial_stores
-            .iter()
-            .any(|(r, val)| r == lock_res && cond.matches(*val) == Some(true))
-        {
+        let initially_blocked =
+            if let Some((_, val)) = initial_stores.iter().find(|(r, _)| r == lock_res) {
+                cond.matches(*val) == Some(true)
+            } else if matches!(lock_res, LockResource::Local { .. })
+                && cond.matches_zero() == Some(true)
+            {
+                // A zero-initialized local lock with a zero-blocking condition is
+                // initially blocked unless every participant that acquires it
+                // definitely initializes it to a non-blocking value first.
+                worker_protocols.iter().any(|events| {
+                    let mut initialized = false;
+                    for ev in events {
+                        match ev {
+                            ProtocolEvent::WriteSignal {
+                                subject,
+                                value,
+                                guaranteed: true,
+                            } if subject == lock_res && cond.matches(*value) == Some(false) => {
+                                initialized = true;
+                            }
+                            ProtocolEvent::AcquireLock { subject, .. } if subject == lock_res => {
+                                return !initialized;
+                            }
+                            _ => {}
+                        }
+                    }
+                    false
+                })
+            } else {
+                false
+            };
+        if initially_blocked {
             return Some(PrivateWaitFailure {
                 machine,
                 operation,

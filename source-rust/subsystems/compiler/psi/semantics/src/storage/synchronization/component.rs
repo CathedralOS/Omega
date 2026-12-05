@@ -90,6 +90,10 @@ pub fn component_lock_order(
     }
     summary
         .map_subjects(|subject| translate_subject(producer, body, receiver, receiving, subject))?;
+    // `ReturnedGuardLock.cleanup` is a producer-local `MachineId` that cannot be
+    // compared against receiver `MachineId`s; clearing it forces the receiver to
+    // summarize its own cleanup machine using `returned_references`.
+    summary.returned_guard = None;
     Some(summary)
 }
 
