@@ -751,6 +751,7 @@ public const PLACE_LOCAL: u8 = 2;
 
 public const PLACE_ERASED: u8 = 1;
 public const PLACE_COLLAPSE_SLOTS: u8 = 2;
+public const PLACE_WRITABLE_BINDING: u8 = 4; // Direct assignment may replace this local.
 
 public const VAL_NONE: u8 = 0;
 public const VAL_CONST_INT: u8 = 1;
@@ -1703,6 +1704,27 @@ public machine fail_ir_kind(ir: @mutable FlatIR, kind: u8, pos: u64) -> bool ter
     ir.err_kind = kind;
     ir.err_pos = pos;
     false
+}
+
+public machine is_reference_descriptor(ty: u16) -> bool terminates? {
+    is_borrow_type(ty) || ty == TY_SLICE
+}
+
+public machine can_reassign_binding(ir: @FlatIR, pid: u64) -> bool
+requires pid < MAX_PLACES terminates? {
+    match is_reference_descriptor(ir.places[pid].type_id) {
+        true -> (ir.place_flags[pid] & PLACE_WRITABLE_BINDING) != 0,
+        _ -> ir.places[pid].mutable_flag == 1
+    }
+}
+
+// Places start with the binding bit clear. A local descriptor records its declaration
+// separately because its ordinary access flag describes what it can lend or write through.
+public machine record_descriptor_binding(ir: @mutable FlatIR, pid: u64, writable: u8) terminates? {
+    match writable == 1 && pid > 0 && pid < MAX_PLACES && is_reference_descriptor(ir.places[pid].type_id) {
+        true -> { ir.place_flags[pid] = ir.place_flags[pid] | PLACE_WRITABLE_BINDING; },
+        _ -> {}
+    }
 }
 
 public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, align: u64, err_pos: u64) -> u64 terminates? {
