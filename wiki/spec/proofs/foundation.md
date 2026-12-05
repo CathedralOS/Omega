@@ -224,6 +224,15 @@ requirements:
    proof-rule classification and assumption closure rather than disguised as a
    derived theorem.
 
+**Freeze and retirement policy (owner ruling, 2026-12-05).** Do not add new
+provisional trusted integer certificate rules beyond the existing admitted set;
+new integer arithmetic capabilities enter as theorems checked by the
+mathematical core or as proved-sound reflected decision procedures. Every
+trusted rule-instance fallback in the certificate-to-core bridge—both rules
+explicitly marked provisional and older unmarked fallbacks—is temporary
+scaffolding that must be replaced by a checked core derivation or a
+proved-sound decision procedure before the kernel is claimed verified.
+
 Changing the mathematical core, or accepting evidence the kernel does not check
 itself (such as an external solver's verdict or a new class of assumption),
 alters the calculus and requires explicit specification admission.

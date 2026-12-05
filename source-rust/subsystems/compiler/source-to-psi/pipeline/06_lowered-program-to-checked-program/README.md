@@ -1380,12 +1380,16 @@ to the quotient. This too rests on a provisional kernel rule
 
 An exact remainder by a nonzero literal divisor (excluding signed `-1`) is
 zero when its dividend expands over exact add, subtract, multiply, widen and
-exact cast into a polynomial whose every coefficient is divisible by that
-divisor (`multiple_remainder_bound`), resting on the provisional kernel rule
-`IntegerMultipleRemainder`.
-This rule cannot use separate zero-remainder facts for the two addends of a
-sum. The [aligned-stride question](../../../../../../OWNER_QUESTIONS.md#divisibility-through-exact-addition)
-asks how the checker may certify that step for a runtime descriptor walk.
+exact cast into a polynomial where every term either has a coefficient
+divisible by that divisor or carries an independently checked zero-remainder
+premise for that same carrier and divisor (`multiple_remainder_bound`), resting
+on the provisional kernel rule `IntegerMultipleRemainder`
+([integer certificates](../../../../../../wiki/spec/terminal-psi/integer_certificates.md#integeraffinebound)).
+Under the [arithmetic rule freeze and retirement policy](../../../../../../wiki/spec/proofs/foundation.md#admitting-an-arithmetic-rule),
+no new provisional integer certificate rules may be added; wiring checked
+zero-remainder premises into `IntegerMultipleRemainder` and retiring all
+provisional and unmarked `rule_instance` fallbacks into checked core derivations
+are tracked under `RETIRE-PROVISIONAL-ARITHMETIC-RULES` in `TASKS.md`.
 
 A bitwise and or or with a nonnegative literal takes a bound from both bounds
 of its operand together (`bitwise_within_prefix`): values between two
