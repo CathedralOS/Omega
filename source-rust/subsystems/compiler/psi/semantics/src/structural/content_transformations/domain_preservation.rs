@@ -275,12 +275,9 @@ fn storage_path<'a>(
     }
 }
 
-fn content_paths<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
-    identities: &TerminalIdentityTable,
-    carrier: StructuralTypeId,
+fn visit_scalar_fields(
     scalar: &ContentProjectionScalar,
-    output: &mut Vec<Vec<Segment>>,
+    field: &mut impl FnMut(&[String]) -> Option<()>,
     depth: usize,
 ) -> Option<()> {
     if depth > 256 {
@@ -291,21 +288,15 @@ fn content_paths<'a>(
             && value.bytes().all(|byte| byte.is_ascii_digit())
             && (value == "0" || !value.starts_with('0')))
         .then_some(()),
-        ContentProjectionScalar::Successor(value) => {
-            content_paths(types, identities, carrier, value, output, depth + 1)
-        }
+        ContentProjectionScalar::Successor(value) => visit_scalar_fields(value, field, depth + 1),
         ContentProjectionScalar::Add(left, right)
         | ContentProjectionScalar::Subtract(left, right)
         | ContentProjectionScalar::Multiply(left, right) => {
-            content_paths(types.clone(), identities, carrier, left, output, depth + 1)?;
-            content_paths(types, identities, carrier, right, output, depth + 1)
+            visit_scalar_fields(left, field, depth + 1)?;
+            visit_scalar_fields(right, field, depth + 1)
         }
         ContentProjectionScalar::SubjectField(path)
-        | ContentProjectionScalar::RuntimeScalarEmbedding(path) => {
-            let (canonical, _) = content_scalar_path(types, identities, carrier, path)?;
-            output.push(canonical);
-            Some(())
-        }
+        | ContentProjectionScalar::RuntimeScalarEmbedding(path) => field(path),
     }
 }
 
@@ -370,20 +361,34 @@ fn content_dependencies<'a>(
     paths: &mut Vec<Vec<Segment>>,
 ) -> Option<()> {
     if let Some(projection) = &domain.content_projection {
-        let valid = match &projection.expression {
-            ContentProjectionExpression::CountedQuantity(scalar) => {
-                content_paths(types.clone(), identities, domain.carrier, scalar, paths, 0)
-            }
-            ContentProjectionExpression::IntervalSet(intervals) => {
-                intervals.iter().try_for_each(|(start, end)| {
-                    content_paths(types.clone(), identities, domain.carrier, start, paths, 0)?;
-                    content_paths(types.clone(), identities, domain.carrier, end, paths, 0)
-                })
-            }
-        };
-        valid?;
+        visit_projection_fields(&projection.expression, |path| {
+            let (path, _) = content_scalar_path(types.clone(), identities, domain.carrier, path)?;
+            paths.push(path);
+            Some(())
+        })?;
     }
     Some(())
+}
+
+fn visit_projection_fields(
+    expression: &ContentProjectionExpression,
+    mut field: impl FnMut(&[String]) -> Option<()>,
+) -> Option<()> {
+    match expression {
+        ContentProjectionExpression::CountedQuantity(scalar) => {
+            visit_scalar_fields(scalar, &mut field, 0)
+        }
+        ContentProjectionExpression::IntervalSet(intervals) => {
+            intervals.iter().try_for_each(|(start, end)| {
+                visit_scalar_fields(start, &mut field, 0)?;
+                visit_scalar_fields(end, &mut field, 0)
+            })
+        }
+    }
+}
+
+pub(crate) fn content_observes_no_storage(expression: &ContentProjectionExpression) -> bool {
+    visit_projection_fields(expression, |_| None).is_some()
 }
 
 fn domain_content_write_is_disjoint<'a>(

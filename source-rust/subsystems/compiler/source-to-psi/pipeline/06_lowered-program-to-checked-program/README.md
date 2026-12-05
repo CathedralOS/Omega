@@ -34,6 +34,8 @@ reachable private wait. Source compilation and publication happen before the tim
 
 Formation builds the control-flow graph and value-type context once for each machine. Return inference, entry inference and final checking share that structure. Each phase judges its obligations against the contracts available in that phase.
 
+The checker refuses a field write under an issuer-restricted domain when the writer is outside its issuance routes. Whether a driver can keep that membership when reusing a released buffer depends on [which fields the issuer endorses](../../../../../../OWNER_QUESTIONS.md#issued-membership-after-field-write).
+
 ## Find the code
 
 Start at [`judge_compilation`](src/verdict/verdict.rs) to follow the checks in order. [Publication](src/publication/publication.rs) issues the checked program after acceptance.
