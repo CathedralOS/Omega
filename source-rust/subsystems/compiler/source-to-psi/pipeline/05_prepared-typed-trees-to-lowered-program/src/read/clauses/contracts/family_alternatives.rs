@@ -588,24 +588,33 @@ impl Program<'_> {
                         pending_instances.push((next, true));
                     }
                 }
-                // An explicit body guard picks the partition axis first. The other
-                // binders stay rigid and retain their ordinary proof obligations.
-                let Some(position) = selected.or_else(|| guarded_types.first().map(|&(p, _)| p))
-                else {
-                    if let Some(carrier_alternatives) =
-                        self.carrier_family_alternatives(id, machine, parameters)?
-                    {
-                        return Ok(carrier_alternatives);
+                // Keep any partition the body already requires. Otherwise the
+                // entry clauses can supply a useful type to distinguish.
+                let position = match selected {
+                    Some(position) => position,
+                    None => {
+                        if let Some(alternatives) =
+                            self.carrier_family_alternatives(id, machine, parameters)?
+                        {
+                            return Ok(alternatives);
+                        }
+                        let Some(&(position, _)) = guarded_types.first() else {
+                            return unserved(
+                                "type parameter that has no complete static partition",
+                            );
+                        };
+                        position
                     }
-                    return unserved("type parameter that has no complete static partition");
                 };
                 let mut listed = Vec::new();
                 for (binder, reference) in guarded_types {
-                    if binder == position
-                        && !listed.iter().any(|&known| {
-                            self.typed.normalized_type_identity(known)
-                                == self.typed.normalized_type_identity(reference)
-                        })
+                    if binder != position {
+                        continue;
+                    }
+                    let identity = self.typed.normalized_type_identity(reference);
+                    if !listed
+                        .iter()
+                        .any(|&known| self.typed.normalized_type_identity(known) == identity)
                     {
                         listed.push(reference);
                     }
