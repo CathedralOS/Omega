@@ -145,7 +145,9 @@ impl Converter<'_, '_> {
         let mut levels = Vec::new();
         let mut scope = Vec::new();
         for binder in binders {
-            if binder.bounds != Default::default() {
+            // Multiplicity governs stored values. In the kernel a type parameter
+            // stays arbitrary, including when its source arguments must be copyable.
+            if binder.kind != TypeParameterKind::Type && binder.bounds != Default::default() {
                 return Err(unserved(
                     id,
                     "mathematical type binder with ownership bounds",
@@ -257,18 +259,14 @@ impl Converter<'_, '_> {
         } = typed.type_reference_table.type_reference(reference)
             && lifetime_arguments.is_empty()
         {
-            let arguments = typed
-                .type_reference_table
-                .type_reference_handles(*arguments)
-                .iter()
-                .map(|&reference| self.named_reference(id, scope, levels, reference))
-                .collect::<Checked<Vec<_>>>()?;
             return self.named_data_type(
                 id,
                 scope,
-                index(id, levels.len())?,
+                levels,
                 *base_symbol,
-                &arguments,
+                typed
+                    .type_reference_table
+                    .type_reference_handles(*arguments),
             );
         }
         let TypeReferenceNode::Named { symbol, .. } =
@@ -304,16 +302,15 @@ impl Converter<'_, '_> {
             .unique_data_definition_by_symbol(symbol)
             .is_some()
         {
-            if let Some((record, _)) = self
-                .program
-                .record_sources
-                .iter()
-                .find(|(_, source)| source.declaration == symbol)
+            if let Some((record, _)) =
+                self.program.record_sources.iter().find(|(_, source)| {
+                    source.declaration == symbol && source.application.is_none()
+                })
             {
                 let entry = self.data(id, record)?;
                 return Ok(self.constant(entry));
             }
-            return self.named_data_type(id, scope, 0, symbol, &[]);
+            return self.named_data_type(id, scope, &[], symbol, &[]);
         }
         if !scope.iter().any(|binder| binder.symbol == symbol)
             && let Some(position) = self
@@ -404,10 +401,14 @@ impl Converter<'_, '_> {
                     &mut Default::default(),
                 )
                 .map_err(|_| unserved(id, "mathematical field needs its receiver type"))?;
+                let mut head = ty;
+                while let Term::Apply { function, .. } = self.signature.arena.get(head) {
+                    head = function;
+                }
                 let Term::Constant {
                     declaration,
                     levels,
-                } = self.signature.arena.get(ty)
+                } = self.signature.arena.get(head)
                 else {
                     return Err(unserved(
                         id,
@@ -418,6 +419,27 @@ impl Converter<'_, '_> {
                     return Err(unserved(
                         id,
                         "mathematical record has unspent universe arguments",
+                    ));
+                }
+                if let Some((symbol, _)) = self
+                    .named_records
+                    .iter()
+                    .find(|(_, entry)| *entry == Some(declaration))
+                {
+                    let data =
+                        typed
+                            .unique_data_definition_by_symbol(*symbol)
+                            .ok_or_else(|| {
+                                unserved(id, "mathematical field has no record declaration")
+                            })?;
+                    let fields = typed.data_members(data);
+                    let position = fields.iter().position(|field| matches!(field,
+                        crate::source_state::data::DataMember::Field(field) if field.symbol == member.selection.field_symbol()))
+                        .ok_or_else(|| unserved(id, "mathematical field belongs to another record"))?;
+                    return Ok(self.signature.arena.tuple_component(
+                        receiver,
+                        position,
+                        fields.len(),
                     ));
                 }
                 let record = self
@@ -552,6 +574,32 @@ impl Converter<'_, '_> {
             return self.named_term(id, scope, levels, *expression, None);
         }
         self.named_type_argument(id, scope, levels, argument)
+    }
+
+    pub(super) fn named_argument_bounds(
+        &self,
+        id: MachineId,
+        binder: &crate::source_state::data::TypeParameter,
+        reference: TypeReferenceHandle,
+    ) -> Checked<()> {
+        use crate::source_state::static_operand_binding::{Stop, type_argument_meets_bounds};
+        let typed = self.program.typed;
+        if binder.bounds == Default::default() {
+            return Ok(());
+        }
+        if !typed.contains_type_reference(reference) {
+            return Err(unserved(
+                id,
+                "bounded mathematical parameter needs its source type argument",
+            ));
+        }
+        type_argument_meets_bounds(typed, binder, reference).map_err(|stop| match stop {
+            Stop::Rejected(detail) => {
+                crate::reject(id, self.program.declared_at(binder.symbol), detail)
+            }
+            Stop::Unserved(detail) => crate::read::unavailable(id, detail),
+            Stop::Defect(detail) => crate::read::unavailable(id, detail),
+        })
     }
 
     fn named_type_argument(
@@ -735,6 +783,22 @@ impl Converter<'_, '_> {
                     })?;
                 applied_levels[position] = Some(level);
             } else {
+                if binder.bounds != Default::default() {
+                    let reference = if argument.type_reference.is_valid() {
+                        argument.type_reference
+                    } else {
+                        typed
+                            .type_reference_table
+                            .find_named_type_reference(argument.symbol)
+                            .ok_or_else(|| {
+                                unserved(
+                                    id,
+                                    "bounded mathematical parameter needs its source type argument",
+                                )
+                            })?
+                    };
+                    self.named_argument_bounds(id, binder, reference)?;
+                }
                 let domain = self.named_type_argument(id, scope, levels, argument)?;
                 values.push(domain);
                 // Elided levels are fixed by the universe of each type argument.
