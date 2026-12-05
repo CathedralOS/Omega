@@ -7,7 +7,19 @@ use {omega}/language/core/reflect/reflect.omg as reflect;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
 machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }
-public domain Buffer::Owned;
+public domain Buffer::Owned access |layout|::IssuedBy<|reflect|::callable(BufferRoots::grant)>;
+// Fresh `Owned` content enters through this admitted provider, which the Build selects.
+public boundary trait BufferRoots {
+    machine grant(root: Buffer) -> Buffer
+    reaches none
+    ensures result in Buffer::Owned, result.value == root.value;
+}
+TestBufferRoots satisfies BufferRoots {
+    machine grant(root: Buffer) -> Buffer
+    reaches none
+    ensures result.value == root.value
+    { root }
+}
 machine Owned::content(buffer: @Buffer) -> |content|::CountedQuantity<ByteUnit>
 satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {
     |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
@@ -31,10 +43,10 @@ public boundary trait Reader {
     machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
 }
 
-machine raw<'a>(buffer: @'a Buffer) -> Pending<'a> { Pending { slot: 0 } }
+machine raw<'a>(buffer: @'a Buffer in Buffer::Owned) -> Pending<'a> { Pending { slot: 0 } }
 machine drop_pending<'source>(pending: Pending<'source>) { let Pending { slot as _ } = move pending; }
 data RawCell<'a> { pending: Pending<'a>; }
-machine reset_raw<'a>(cell: @mutable RawCell<'a>, unused: @'a Buffer) {
+machine reset_raw<'a>(cell: @mutable RawCell<'a>, unused: @'a Buffer in Buffer::Owned) {
     let prior: Pending<'a> = cell.pending;
     cell.pending = Pending { slot: 11 };
     |drop|::drop(prior);
@@ -42,7 +54,7 @@ machine reset_raw<'a>(cell: @mutable RawCell<'a>, unused: @'a Buffer) {
 data Main {}
 machine run_main(main: @mutable Main) reaches Reader crashes? Trap {
     let capacity: Capacity in Capacity::Available = Reader::acquire() as +Capacity::Available;
-    mutable buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
+    mutable buffer: Buffer in Buffer::Owned = BufferRoots::grant(Buffer { value: 37 }) as +Buffer::Owned;
     let raw_pending: Pending = raw(@buffer);
     mutable cell: RawCell = RawCell { pending: raw_pending };
     reset_raw(@mutable cell, @buffer);
