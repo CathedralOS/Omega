@@ -5,7 +5,9 @@ use crate::source_state::domain::ProofFact;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
 use crate::source_state::references::StaticArgumentCall;
 use crate::source_state::statement::{StatementHandle, StatementNode};
-use crate::source_state::static_applications::StaticMachineApplicationHandle;
+use crate::source_state::static_applications::{
+    StaticMachineApplicationHandle, StaticMachineBindingValue,
+};
 use crate::source_state::types::TypeReferenceHandle;
 use crate::source_state::{StaticRequirementDispatch, SubtreeEdges, TypedTrees};
 use source_text::SourceSpan;
@@ -163,14 +165,31 @@ impl Site {
         self,
         program: &mut TypedTrees,
         target: SymbolHandle,
-        runtime_subjects: &[SymbolHandle],
+        application: StaticMachineApplicationHandle,
     ) {
-        if runtime_subjects.is_empty() {
+        let runtime_arguments = program
+            .expression_table
+            .static_machine_application_bindings(application)
+            .iter()
+            .filter_map(|binding| match binding.value {
+                StaticMachineBindingValue::RuntimeValue {
+                    subject,
+                    expression,
+                    ..
+                } => Some((subject, expression)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if runtime_arguments.is_empty() {
             self.enter(program, target);
             return;
         }
-        let mut prefix = Vec::with_capacity(runtime_subjects.len());
-        for &subject in runtime_subjects {
+        let mut prefix = Vec::with_capacity(runtime_arguments.len());
+        for (subject, expression) in runtime_arguments {
+            if expression.is_valid() {
+                prefix.push(expression);
+                continue;
+            }
             let name =
                 crate::source_state::name::Identifier::generated(program.symbols.name(subject));
             let mut members = arena::HandleSpan::empty();

@@ -480,7 +480,9 @@ fn visit_static_machine_bindings_inner(
             } => {
                 visit_type_reference(program, retained, *type_reference);
                 if runtime_values == RuntimeValues::Operand {
-                    visit_symbol(retained, *subject);
+                    if subject.is_valid() || !expression.is_valid() {
+                        visit_symbol(retained, *subject);
+                    }
                     visit_expression(program, retained, *expression);
                 }
             }

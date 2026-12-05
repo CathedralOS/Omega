@@ -1,0 +1,7 @@
+{
+  "role": "intended-invalid",
+  "rejection_contains": [
+    "cannot prove requires contract for call read_at from indexed: held.count < items.length",
+    "counterexample: held.count = 4, items.length = 4"
+  ]
+}

@@ -172,21 +172,30 @@ pub(in crate::names) fn assign_call_symbol(
         target_symbol =
             nested_receiver_call_target_symbol(symbols, machine, &receiver_chain, &call.target);
     }
-    if let ExpressionNode::Call(call) = expression_table.expression_mut(expression) {
-        call.target_symbol = target_symbol;
+    if let ExpressionNode::Call(resolved) = expression_table.expression_mut(expression) {
+        resolved.target_symbol = target_symbol;
         if let Some(binder) = callback_relation {
-            call.callback_result_relation = binder;
+            resolved.callback_result_relation = binder;
         }
-        assign_call_machine_argument_symbols(
-            symbols,
-            machine,
-            state_symbol,
-            child_type_references,
-            &call.target,
-            target_symbol,
-            call.receiver.is_valid(),
-            &mut call.machine_arguments,
-        );
+        if !resolved.machine_arguments.is_empty() {
+            let mut arguments = std::mem::take(&mut resolved.machine_arguments);
+            let target = resolved.target.clone();
+            let has_receiver = resolved.receiver.is_valid();
+            assign_call_machine_argument_symbols(
+                symbols,
+                machine,
+                state_symbol,
+                expression_table,
+                child_type_references,
+                &target,
+                target_symbol,
+                has_receiver,
+                &mut arguments,
+            );
+            if let ExpressionNode::Call(resolved) = expression_table.expression_mut(expression) {
+                resolved.machine_arguments = arguments;
+            }
+        }
     }
     retain_unresolved_call(
         symbols,

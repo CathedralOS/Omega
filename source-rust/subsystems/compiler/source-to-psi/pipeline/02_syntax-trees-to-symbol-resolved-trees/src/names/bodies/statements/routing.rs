@@ -208,6 +208,7 @@ pub(in crate::names) fn assign_statement_symbols(
                 symbols,
                 machine,
                 state_symbol,
+                expression_table,
                 child_type_references,
                 &call.target,
                 call.target_symbol,
