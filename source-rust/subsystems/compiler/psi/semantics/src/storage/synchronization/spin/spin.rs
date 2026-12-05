@@ -859,27 +859,12 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                     }
                 };
                 let mut uses_tainted_scalar = false;
-                if let Some(call) = op.declared_invocation()
-                    && op.result.scalar().is_some()
-                {
-                    // For a direct call returning a scalar, only propagate taint from
-                    // arguments whose formal parameter actually influences the return.
-                    for (index, arg) in call.arguments.iter().enumerate() {
-                        if tainted_values.get(arg).is_some()
-                            && callee_return_uses_scalar_param(module, call.callee, index, 0)
-                        {
-                            uses_tainted_scalar = true;
-                            break;
-                        }
+                op.kind.clone().map_scalar_uses(&mut |v| {
+                    if tainted_values.get(&v).is_some() {
+                        uses_tainted_scalar = true;
                     }
-                } else {
-                    op.kind.clone().map_scalar_uses(&mut |v| {
-                        if tainted_values.get(&v).is_some() {
-                            uses_tainted_scalar = true;
-                        }
-                        v
-                    });
-                }
+                    v
+                });
                 let mut uses_tainted_place = false;
                 op.kind.clone().map_structural_uses(&mut |p| {
                     if tainted_places.get(&p).is_some() {
@@ -1012,87 +997,6 @@ pub(super) fn has_atomic_dependent_same_arg_cycle(
                 .into_iter()
                 .any(|(_, target)| block_reaches(machine, target, block.id))
     })
-}
-
-fn callee_return_uses_scalar_param(
-    module: &TerminalModule,
-    callable: TargetMachineCallable,
-    param_index: usize,
-    depth: usize,
-) -> bool {
-    if depth >= 8 {
-        return true;
-    }
-    let TargetMachineCallable::Machine(callee_id) = callable else {
-        return true;
-    };
-    let Some(callee) = module.machine(callee_id) else {
-        return true;
-    };
-    let Some(entry) = callee.block(&callee.entry) else {
-        return true;
-    };
-    let Some(formal) = entry.parameters.get(param_index) else {
-        return false;
-    };
-    let mut tainted = Facts::<ValueId, ()>::default();
-    tainted.insert(formal.id, ());
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for block in &callee.blocks {
-            for op in &block.operations {
-                let mut uses = false;
-                if let Some(call) = op.declared_invocation()
-                    && op.result.scalar().is_some()
-                {
-                    for (idx, arg) in call.arguments.iter().enumerate() {
-                        if tainted.get(arg).is_some()
-                            && callee_return_uses_scalar_param(module, call.callee, idx, depth + 1)
-                        {
-                            uses = true;
-                            break;
-                        }
-                    }
-                } else {
-                    op.kind.clone().map_scalar_uses(&mut |v| {
-                        if tainted.get(&v).is_some() {
-                            uses = true;
-                        }
-                        v
-                    });
-                }
-                if uses
-                    && let Some(res) = op.result.scalar()
-                    && tainted.insert(res.id, ()).is_none()
-                {
-                    changed = true;
-                }
-            }
-            match &block.terminator {
-                Terminator::Jump {
-                    target, arguments, ..
-                } => {
-                    if let Some(dest) = callee.block(target) {
-                        for (formal, arg) in dest.parameters.iter().zip(arguments) {
-                            if tainted.get(arg).is_some() && tainted.insert(formal.id, ()).is_none()
-                            {
-                                changed = true;
-                            }
-                        }
-                    }
-                }
-                Terminator::Conditional { condition, .. } if tainted.get(condition).is_some() => {
-                    return true;
-                }
-                Terminator::Return { value, .. } if tainted.get(value).is_some() => {
-                    return true;
-                }
-                _ => {}
-            }
-        }
-    }
-    false
 }
 
 /// The operation belongs to this defining body; only the resource predicate
