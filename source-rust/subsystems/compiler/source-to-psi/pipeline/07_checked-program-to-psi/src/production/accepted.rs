@@ -26,12 +26,114 @@ pub struct GenericCallableForm {
     declaration: symbols::SymbolHandle,
     pub module: terminal_psi::TerminalModule,
     pub entry_owner: Option<symbols::SymbolHandle>,
-    pub entry_has_static_reach_parameters: bool,
+    pub entry_reach: Result<Option<GenericServiceReach>, &'static str>,
     pub entry_value_parameters: Option<usize>,
 }
 
+/// The fixed services and selected record members in an accepted generic body.
+#[derive(Debug)]
+pub struct GenericServiceReach {
+    pub concrete: Vec<semantic_vocabulary::ServiceId>,
+    pub members: Vec<GenericReachMember>,
+}
+
+#[derive(Debug)]
+pub struct GenericReachMember {
+    pub parameter: u32,
+    pub declaring_trait: symbols::SymbolHandle,
+    pub requirement: symbols::SymbolHandle,
+    pub trait_application: String,
+    pub arguments: Vec<String>,
+}
+
+impl GenericServiceReach {
+    fn from_entry(
+        program: &Elaboration,
+        typed: &FrozenTypedTrees,
+        declaration: symbols::SymbolHandle,
+        entry: semantic_vocabulary::MachineId,
+    ) -> Result<Option<Self>, &'static str> {
+        let Some(row) = program
+            .static_reach_summaries
+            .iter()
+            .find(|row| row.machine == entry)
+        else {
+            return Ok(None);
+        };
+        let mut members = Vec::with_capacity(row.term.parameters.len());
+        let parameters = typed.declaration_type_parameters(declaration);
+        for &requirement in &row.term.parameters {
+            let mut origins = program
+                .static_reach_parameters
+                .iter()
+                .filter(|p| p.owner == entry && p.requirement == requirement);
+            let (Some(origin), None) = (origins.next(), origins.next()) else {
+                return Err("the selected requirement's unique static parameter");
+            };
+            let binder = parameters
+                .get(origin.parameter as usize)
+                .ok_or("the selected requirement's declared parameter")?;
+            let mut instances = program
+                .static_schemas
+                .iter()
+                .flat_map(|schema| &schema.bindings)
+                .filter(|binding| binding.parameter == binder.symbol)
+                .flat_map(|binding| &binding.members)
+                .flat_map(|member| {
+                    member
+                        .instances
+                        .iter()
+                        .map(move |instance| (member, instance))
+                })
+                .filter(|(_, instance)| instance.machine == requirement);
+            let (Some((member, instance)), None) = (instances.next(), instances.next()) else {
+                return Err("the static reach parameter's exact member instance");
+            };
+            if !instance.arguments.is_empty() {
+                return Err("the selected requirement's symbolic value arguments");
+            }
+            let mut arguments = Vec::new();
+            if let Some(applied) = typed.closed_requirement_application(instance.signature) {
+                if applied.template != member.requirement
+                    || applied.declaring_trait != member.declaring_trait
+                    || typed
+                        .type_identity_text(applied.portable_trait_application_identity)
+                        .as_ref()
+                        != Some(&member.application)
+                {
+                    return Err("the selected requirement's applied trait identity");
+                }
+                for argument in applied.portable_local_arguments.iter() {
+                    arguments.push(
+                        typed
+                            .type_identity_text(*argument)
+                            .ok_or("a selected requirement argument's portable identity")?,
+                    );
+                }
+            } else if instance.signature != member.signature {
+                return Err("the selected requirement's applied signature");
+            }
+            members.push(GenericReachMember {
+                parameter: origin.parameter,
+                declaring_trait: member.declaring_trait,
+                requirement: member.requirement,
+                trait_application: member.application.clone(),
+                arguments,
+            });
+        }
+        Ok(Some(Self {
+            concrete: row.term.concrete.clone(),
+            members,
+        }))
+    }
+}
+
 impl GenericCallableForm {
-    fn from_checked(declaration: symbols::SymbolHandle, program: Arc<Elaboration>) -> Self {
+    fn from_checked(
+        declaration: symbols::SymbolHandle,
+        program: Arc<Elaboration>,
+        typed: &FrozenTypedTrees,
+    ) -> Self {
         let entry = match program.module.entry {
             Some(terminal_psi::TargetMachineCallable::Machine(entry)) => Some(entry),
             _ => None,
@@ -39,11 +141,8 @@ impl GenericCallableForm {
         let entry_owner = entry.and_then(|entry| program.machines.get(entry).copied());
         let entry_value_parameters =
             entry.and_then(|entry| program.value_parameters.get(entry).copied());
-        let entry_has_static_reach_parameters = entry.is_some_and(|entry| {
-            program
-                .static_reach_summaries
-                .iter()
-                .any(|row| row.machine == entry && !row.term.parameters.is_empty())
+        let entry_reach = entry.map_or(Ok(None), |entry| {
+            GenericServiceReach::from_entry(&program, typed, declaration, entry)
         });
         let module = match Arc::try_unwrap(program) {
             Ok(program) => program.module,
@@ -53,7 +152,7 @@ impl GenericCallableForm {
             declaration,
             module,
             entry_owner,
-            entry_has_static_reach_parameters,
+            entry_reach,
             entry_value_parameters,
         }
     }
@@ -275,6 +374,7 @@ impl AcceptedTerminalSource {
                 Some(GenericCallableForm::from_checked(
                     form.as_ref()?.generic_callable?,
                     program,
+                    source.owner.trees(),
                 ))
             })
             .collect();

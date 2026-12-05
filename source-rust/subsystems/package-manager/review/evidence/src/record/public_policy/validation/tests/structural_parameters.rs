@@ -1012,23 +1012,14 @@ fn a_saved_domain_retains_evaluated_access_plan_rules_and_rejects_invalid_shapes
     assert!(unsorted.validate_canonical_structure().is_err());
 }
 
-#[test]
-fn native_image_load_and_foreign_code_execution_classes_round_trip_distinctly() {
-    let mut baseline = policy(Some(vec![]));
-    let image_load = PackageReviewServiceIdentity {
-        declaration: identity("core::NativeImageLoad"),
-        application: None,
-    };
-    let foreign_exec = PackageReviewServiceIdentity {
-        declaration: identity("core::ForeignCodeExecution"),
-        application: None,
-    };
-    let mut services = vec![image_load.clone(), foreign_exec.clone()];
-    services.sort();
-    baseline.callables.callables.push(PackagePolicyCallable {
+fn checked_callable(
+    path: &str,
+    services: Vec<PackageReviewServiceIdentity>,
+) -> PackagePolicyCallable {
+    PackagePolicyCallable {
         target_context: PackagePolicyTargetContext::TargetIndependent,
         role: PackagePolicyCallableRole::Public,
-        identity: identity("main.omg::load_and_init"),
+        identity: identity(path),
         supply: PackageReviewCallableSupply::CheckedBody,
         spelling: None,
         lifetime_parameter_count: 0,
@@ -1045,6 +1036,7 @@ fn native_image_load_and_foreign_code_execution_classes_round_trip_distinctly() 
         service_reach_dependency: PackagePolicyServiceReachDependency {
             concrete: services.clone(),
             parameters: vec![],
+            members: Vec::new(),
         },
         checked_service_reach: PackageReviewCheckedServiceReach::CheckedBody {
             realized: services.clone(),
@@ -1071,7 +1063,130 @@ fn native_image_load_and_foreign_code_execution_classes_round_trip_distinctly() 
             completeness: PackageReviewWriteFrameCompleteness::Complete,
             paths: vec![],
         },
-    });
+    }
+}
+
+#[test]
+fn generic_service_reach_keeps_the_binder_and_applied_member() {
+    let mut baseline = policy(Some(vec![1, 3]));
+    let mut callable = checked_callable("main.omg::invoke", Vec::new());
+    let application = format!(
+        r"trait-application(declaration(nominal\(package-owner\(32:{}\)\,path\(main.omg::Reader\)\)),arguments(integer(0)),lifetimes())",
+        "56".repeat(32)
+    );
+    callable.type_parameters = vec![
+        PackagePolicyTypeParameter {
+            kind: PackagePolicyTypeParameterKind::Const(type_identity(U64)),
+            bounds: PackageReviewDataProperties {
+                multiplicity: Default::default()
+            },
+        };
+        2
+    ];
+    baseline.callables.callables.push(callable);
+    let mut previous = baseline.clone();
+    previous.schema_version = crate::encoding::BASELINE_WITH_PROJECTED_BORROWS;
+    assert_eq!(recover(&previous), Ok(previous.clone()));
+    let rows = |policy: &PackagePolicyBaseline| {
+        policy
+            .canonical_rows_with_limits(Default::default())
+            .unwrap()
+            .0
+    };
+    assert_eq!(rows(&previous), rows(&baseline));
+
+    let member = PackagePolicyReachMember {
+        parameter: 0,
+        declaring_trait: identity("main.omg::Reader"),
+        trait_application: type_identity(&application),
+        requirement: identity("main.omg::Reader::read"),
+        arguments: vec![type_identity("integer(1)")],
+    };
+    baseline.callables.callables[0]
+        .service_reach_dependency
+        .members
+        .push(member.clone());
+    assert_eq!(recover(&baseline), Ok(baseline.clone()));
+    assert_eq!(
+        PackagePolicyCallables::recover_canonical(
+            &baseline.callables.canonical_bytes().unwrap(),
+            Default::default()
+        )
+        .unwrap(),
+        baseline.callables
+    );
+    let text = baseline.canonical_text().unwrap();
+    assert_eq!(
+        PackagePolicyBaseline::recover_text_with_usage(&text, Default::default())
+            .unwrap()
+            .0,
+        baseline
+    );
+    for other in [
+        PackagePolicyReachMember {
+            parameter: 1,
+            ..member.clone()
+        },
+        PackagePolicyReachMember {
+            requirement: identity("main.omg::Reader::write"),
+            ..member.clone()
+        },
+        PackagePolicyReachMember {
+            arguments: vec![type_identity("integer(2)")],
+            ..member.clone()
+        },
+    ] {
+        let mut changed = baseline.clone();
+        changed.callables.callables[0]
+            .service_reach_dependency
+            .members[0] = other;
+        assert_ne!(rows(&baseline), rows(&changed));
+    }
+    previous.callables = baseline.callables.clone();
+    assert!(previous.canonical_bytes().is_err());
+    assert!(
+        previous
+            .canonical_rows_with_limits(Default::default())
+            .is_err()
+    );
+    for invalid in [
+        PackagePolicyReachMember {
+            parameter: 2,
+            ..member.clone()
+        },
+        PackagePolicyReachMember {
+            declaring_trait: identity("Other"),
+            ..member.clone()
+        },
+        PackagePolicyReachMember {
+            arguments: vec![type_identity("garbled")],
+            ..member
+        },
+    ] {
+        baseline.callables.callables[0]
+            .service_reach_dependency
+            .members[0] = invalid;
+        assert!(baseline.validate_canonical_structure().is_err());
+    }
+}
+
+#[test]
+fn native_image_load_and_foreign_code_execution_classes_round_trip_distinctly() {
+    let mut baseline = policy(Some(vec![]));
+    let image_load = PackageReviewServiceIdentity {
+        declaration: identity("core::NativeImageLoad"),
+        application: None,
+    };
+    let foreign_exec = PackageReviewServiceIdentity {
+        declaration: identity("core::ForeignCodeExecution"),
+        application: None,
+    };
+    let mut services = vec![image_load.clone(), foreign_exec.clone()];
+    services.sort();
+    baseline
+        .callables
+        .callables
+        .push(checked_callable("main.omg::load_and_init", services));
     baseline.apply_service_classes(&[
         (
             image_load,

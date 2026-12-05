@@ -29,16 +29,17 @@ fn recover_component<Policy>(
     limits: PackagePolicyRecoveryLimits,
     magic: &[u8],
     supports_version: impl FnOnce(u16) -> bool,
-    decode: impl FnOnce(&mut reader::Reader<'_>) -> Result<Policy, Error>,
+    decode: impl FnOnce(&mut reader::Reader<'_>, u16) -> Result<Policy, Error>,
     validate: impl FnOnce(&Policy) -> Result<(), Error>,
     encode: impl FnOnce(&Policy) -> Result<Vec<u8>, crate::encoding::PackageReviewEncodingError>,
 ) -> Result<Policy, Error> {
     let mut reader = reader::Reader::new(bytes, limits)?;
     reader.literal(magic)?;
-    if !supports_version(reader.u16()?) {
+    let version = reader.u16()?;
+    if !supports_version(version) {
         return Err(Error::UnsupportedVersion);
     }
-    let policy = decode(&mut reader)?;
+    let policy = decode(&mut reader, version)?;
     reader.finish()?;
     validate(&policy)?;
     reader.canonical_scratch(bytes.len())?;
@@ -59,7 +60,7 @@ macro_rules! recover_canonical_component {
                 limits,
                 $magic,
                 |version| version == $version $(|| version == $earlier)*,
-                $decode,
+                |reader, _| $decode(reader),
                 |policy| {
                     policy
                         .validate_canonical_structure()
@@ -79,7 +80,7 @@ macro_rules! recover_canonical_component {
                 limits,
                 $magic,
                 |version| version == $version,
-                $decode,
+                |reader, _| $decode(reader),
                 |_| Ok(()),
                 Self::canonical_bytes,
             )

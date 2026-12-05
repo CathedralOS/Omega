@@ -23,26 +23,44 @@ use super::{
 use crate::encoding::{CALLABLE_POLICY_MAGIC, PACKAGE_CALLABLE_POLICY_VERSION};
 
 impl PackagePolicyCallables {
-    super::recover_canonical_component!(
-        CALLABLE_POLICY_MAGIC,
-        PACKAGE_CALLABLE_POLICY_VERSION,
-        policy,
-        validate, also crate::encoding::CALLABLE_POLICY_WITH_NOMINAL_SERVICES,
-    );
+    pub fn recover_canonical(
+        bytes: &[u8],
+        limits: PackagePolicyRecoveryLimits,
+    ) -> Result<Self, Error> {
+        super::recover_component(
+            bytes,
+            limits,
+            CALLABLE_POLICY_MAGIC,
+            |version| {
+                (crate::encoding::CALLABLE_POLICY_WITH_NOMINAL_SERVICES
+                    ..=PACKAGE_CALLABLE_POLICY_VERSION)
+                    .contains(&version)
+            },
+            |reader, version| policy(reader, version == PACKAGE_CALLABLE_POLICY_VERSION),
+            |policy| {
+                policy
+                    .validate_canonical_structure()
+                    .map_err(|_| Error::InvalidValue)
+            },
+            Self::canonical_bytes,
+        )
+    }
 }
 
 pub(in crate::encoding::recovery) fn policy(
     reader: &mut Reader<'_>,
+    with_members: bool,
 ) -> Result<PackagePolicyCallables, Error> {
     Ok(PackagePolicyCallables {
         package: package(reader)?,
         target: super::selected_providers::target(reader)?,
-        callables: reader.sequence(1, callable)?,
+        callables: reader.sequence(1, |reader| callable(reader, with_members))?,
     })
 }
 
 pub(in crate::encoding::recovery) fn callable(
     reader: &mut Reader<'_>,
+    with_members: bool,
 ) -> Result<PackagePolicyCallable, Error> {
     Ok(PackagePolicyCallable {
         role: super::tag!(reader => {
@@ -86,6 +104,19 @@ pub(in crate::encoding::recovery) fn callable(
         service_reach_dependency: PackagePolicyServiceReachDependency {
             concrete: reader.sequence(41, service)?,
             parameters: reader.sequence(4, |reader| reader.u32())?,
+            members: if with_members {
+                reader.sequence(102, |reader| {
+                    Ok(crate::record::PackagePolicyReachMember {
+                        parameter: reader.u32()?,
+                        declaring_trait: nominal(reader)?,
+                        trait_application: type_identity(reader)?,
+                        requirement: nominal(reader)?,
+                        arguments: reader.sequence(8, type_identity)?,
+                    })
+                })?
+            } else {
+                Vec::new()
+            },
         },
         checked_service_reach: super::tag!(reader => {
             0 => PackageReviewCheckedServiceReach::NoCheckedBody,

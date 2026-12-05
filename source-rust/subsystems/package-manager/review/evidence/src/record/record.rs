@@ -89,13 +89,13 @@ pub use package::{
     PackagePolicyBoundaryApplicationRealization, PackagePolicyBoundaryApplications,
     PackagePolicyBoundaryRealization, PackagePolicyCallable, PackagePolicyCallableRole,
     PackagePolicyCallables, PackagePolicyProviderBinding, PackagePolicyProviderEvaluatedSyscall,
-    PackagePolicyProviderPlan, PackagePolicyProviderRow, PackagePolicySelectedProviders,
-    PackagePolicyServiceAuthority, PackagePolicyServiceMethod, PackagePolicyServiceReachDependency,
-    PackagePolicyServiceSignature, PackagePolicyTerminalPermission,
-    PackagePolicyTerminalPermissions, PackagePolicyTerminalService,
-    PackageReviewBoundaryApplication, PackageReviewCheckedServiceReach,
-    PackageReviewCompilerIntrinsicExecution, PackageReviewProviderGrantSelectorKind,
-    PackageReviewSelectedInstallationReach,
+    PackagePolicyProviderPlan, PackagePolicyProviderRow, PackagePolicyReachMember,
+    PackagePolicySelectedProviders, PackagePolicyServiceAuthority, PackagePolicyServiceMethod,
+    PackagePolicyServiceReachDependency, PackagePolicyServiceSignature,
+    PackagePolicyTerminalPermission, PackagePolicyTerminalPermissions,
+    PackagePolicyTerminalService, PackageReviewBoundaryApplication,
+    PackageReviewCheckedServiceReach, PackageReviewCompilerIntrinsicExecution,
+    PackageReviewProviderGrantSelectorKind, PackageReviewSelectedInstallationReach,
 };
 #[cfg(any(test, feature = "full-policy-recovery"))]
 pub(crate) use package::{

@@ -106,13 +106,29 @@ impl PackagePolicyCallableConformance {
     }
 }
 
-// Normalized finite union of concrete services and static-telescope parameter
-// ordinals (`PackagePolicyServiceReachDependency`).
+/// The exact requirement invoked through a record in the static telescope.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PackagePolicyReachMember {
+    pub parameter: u32,
+    pub declaring_trait: PackageReviewNominalIdentity,
+    pub trait_application: PackageReviewTypeIdentity,
+    pub requirement: PackageReviewNominalIdentity,
+    pub arguments: Vec<PackageReviewTypeIdentity>,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PackagePolicyServiceReachDependency {
     pub concrete: Vec<PackageReviewServiceIdentity>,
     pub parameters: Vec<u32>,
+    pub members: Vec<PackagePolicyReachMember>,
+}
+
+impl PackagePolicyCallables {
+    pub(crate) fn has_reach_members(&self) -> bool {
+        self.callables
+            .iter()
+            .any(|row| !row.service_reach_dependency.members.is_empty())
+    }
 }
 
 impl PackagePolicyServiceReachDependency {

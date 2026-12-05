@@ -41,6 +41,11 @@ impl PackagePolicyBaseline {
             domain.uses_for_version(self.schema_version)?;
         }
         self.public_api.validate_canonical_structure(self.package)?;
+        if self.schema_version < crate::encoding::BASELINE_WITH_REACH_MEMBERS
+            && self.callables.has_reach_members()
+        {
+            return Err("this package policy version cannot record service reach through a member");
+        }
         self.callables.validate_canonical_structure()?;
         self.selected_providers.validate_canonical_structure()?;
         if self.schema_version < crate::encoding::BASELINE_WITH_PROVIDER_APPLICATION_GRANTS

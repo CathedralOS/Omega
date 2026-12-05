@@ -109,4 +109,4 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Run the remaining C-backed `foreign_retained_shared_borrow` programs with their matching-host fixture: `borrowed_slot_swap`, `persistent_restore`, `persistent_retention`, `raw_same_carrier_borrow` and `released_write`.
   - Resolve [which fields an issuer endorses](OWNER_QUESTIONS.md#issued-membership-after-field-write) for the direct writes in `released_write` and `live_write`. Verify that completion observes 37 before the released write stores 91, and that the earlier write identifies `buffer.value` and `pending`.
   - 2 samples: "not supported yet: machine service is outside the retained canonical closure". Families: `guarded_call_entry` 2.
-  - 3 smaller-group samples from families above: `foreign_retained_shared_borrow` 1, `fixed_layout_bit_observation` 1, `selected_crash_formal` 1.
+  - 2 smaller-group samples from families above: `foreign_retained_shared_borrow` 1, `fixed_layout_bit_observation` 1.
