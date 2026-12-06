@@ -106,7 +106,15 @@ impl<'t> Program<'t> {
             ));
         }
         if machine.is_public && !definition.is_public {
-            return Err(unserved("conformer is more visible than its requirement"));
+            return Err(self.read_failure_at(
+                crate::reject(
+                    id,
+                    self.declared_at(machine.symbol),
+                    "conformer is more visible than its requirement",
+                ),
+                machine.symbol,
+                "the requirement it satisfies",
+            ));
         }
         Ok(Some(context))
     }
@@ -134,10 +142,13 @@ impl<'t> Program<'t> {
                 "the requirement it satisfies",
             )
         };
-        let Some([edge]) = self.typed.machine_trait_conformances(machine).as_array() else {
-            return Err(unserved(
-                "conformer without exactly one declared requirement",
-            ));
+        let edges = self.typed.machine_trait_conformances(machine);
+        let Some([edge]) = edges.as_array() else {
+            return Err(if edges.is_empty() {
+                foreign_at("conformer with non-empty satisfies span lost its requirement edge")
+            } else {
+                unserved("conformer without exactly one declared requirement")
+            });
         };
         if edge.external_binding.is_some()
             || edge.external_binding_source_span.is_some()
@@ -146,15 +157,24 @@ impl<'t> Program<'t> {
             return Err(unserved("declared requirement with external supply"));
         }
         let typed = self.typed;
-        let Some(crate::source_state::machine::SatisfiedDeclaration::Trait {
-            definition,
-            requirement,
-        }) = crate::source_state::machine::resolve_satisfied_declaration(typed, machine, edge)
-        else {
-            return Err(unserved(
-                "declared edge without one exact trait requirement",
-            ));
-        };
+        let (definition, requirement) =
+            match crate::source_state::machine::resolve_satisfied_declaration(typed, machine, edge)
+            {
+                Some(crate::source_state::machine::SatisfiedDeclaration::Trait {
+                    definition,
+                    requirement,
+                }) => (definition, requirement),
+                Some(_) => {
+                    return Err(unserved(
+                        "declared edge without one exact trait requirement",
+                    ));
+                }
+                None => {
+                    return Err(foreign_at(
+                        "declared satisfies edge lost its target declaration",
+                    ));
+                }
+            };
         if edge.requirement_symbol != requirement.symbol || edge.symbol != definition.symbol {
             return Err(foreign_at(
                 "declared requirement identity differs from its resolved edge",
@@ -206,9 +226,10 @@ impl<'t> Program<'t> {
         // supplied signature after instantiating it in the requirement's
         // regions, for both inherited clauses and the advertised entry.
         if !self.same_signature(id, required, body, machine)? || body.erased != required.erased {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("member signature differs from its requirement's"),
+                self.declared_at(machine),
+                "member signature differs from its requirement's",
             ));
         }
         Ok(())
@@ -481,9 +502,11 @@ impl<'t> Program<'t> {
         required: &[(SymbolHandle, semantic_vocabulary::ScalarType)],
         parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
     ) -> Checked<Vec<(SymbolHandle, semantic_vocabulary::ScalarType)>> {
-        let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        let no_span = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         if parameters.len() != required.len() {
-            return Err(unserved(
+            return Err(crate::reject(
+                id,
+                no_span,
                 "member and requirement have different value telescopes",
             ));
         }
@@ -493,12 +516,18 @@ impl<'t> Program<'t> {
             | crate::source_state::data::TypeParameterKind::Value { type_reference }) =
                 parameter.kind
             else {
-                return Err(unserved(
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(parameter.symbol),
                     "member invocation parameter is not a static value",
                 ));
             };
             if self.scalar_type(id, type_reference)? != expected {
-                return Err(unserved("member value parameter has another carrier"));
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(parameter.symbol),
+                    "member value parameter has another carrier",
+                ));
             }
             binders.push((parameter.symbol, expected));
         }
@@ -563,7 +592,6 @@ impl<'t> Program<'t> {
         id: MachineId,
         requirement: &StateSignature,
     ) -> Checked<Vec<(SymbolHandle, TypeReferenceHandle)>> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Machine(what)));
         let parameters = self.requirement_parameters(id, requirement)?;
         let mut binders = Vec::with_capacity(parameters.len());
         for parameter in parameters {
@@ -599,7 +627,11 @@ impl<'t> Program<'t> {
                 continue;
             }
             if parameter.bounds != crate::source_state::data::DataProperties::default() {
-                return unserved("requirement value parameter eligibility");
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(requirement.symbol),
+                    "requirement value parameter cannot declare data property bounds",
+                ));
             }
             let (crate::source_state::data::TypeParameterKind::Const { type_reference }
             | crate::source_state::data::TypeParameterKind::Value { type_reference }) =
@@ -657,13 +689,55 @@ impl<'t> Program<'t> {
                     semantic_vocabulary::ScalarType::Integer(_)
                         | semantic_vocabulary::ScalarType::Boolean
                 ) {
-                    return Err(refuse_at(
+                    return Err(crate::reject(
                         id,
-                        Unserved::Parameter("value parameter that is not an integer or a Boolean"),
+                        self.declared_at(symbol),
+                        "value parameter must be an integer or a Boolean",
                     ));
                 }
                 Ok((symbol, scalar))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn value_binder_correspondence_rejects_mismatched_telescope_as_violation() {
+        let mut typed = TypedTrees::default();
+        let params_span =
+            typed
+                .data_type_parameters
+                .insert_many([crate::source_state::data::TypeParameter {
+                    symbol: SymbolHandle::invalid(),
+                    kind: crate::source_state::data::TypeParameterKind::Type,
+                    bounds: Default::default(),
+                    name: Default::default(),
+                }]);
+        let program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("1 is nonzero");
+        let rows = typed.data_type_parameters.span_or_empty(params_span);
+
+        let mismatch = program
+            .value_binder_correspondence(id, &[], rows)
+            .expect_err("different telescope length must reject");
+        assert_eq!(mismatch.reason, RefusalReason::Violation);
+
+        let non_value = program
+            .value_binder_correspondence(
+                id,
+                &[(
+                    SymbolHandle::invalid(),
+                    semantic_vocabulary::ScalarType::Boolean,
+                )],
+                rows,
+            )
+            .expect_err("non-value parameter must reject");
+        assert_eq!(non_value.reason, RefusalReason::Violation);
     }
 }
