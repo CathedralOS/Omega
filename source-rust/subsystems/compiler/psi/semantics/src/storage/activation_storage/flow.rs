@@ -1,7 +1,7 @@
 use semantic_vocabulary::{
     ClaimId, MachineId, OperationId, PlaceId, StructuralCaseId, StructuralTypeId,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use terminal_psi::StructuralResultClaimBinding;
 use terminal_psi::{
     OperationKind as O, StructuralAccess, StructuralArgument, StructuralPathSegment as P,
@@ -61,8 +61,8 @@ impl State {
     fn validate_paths(
         &self,
         types: &[terminal_psi::StructuralTypeDeclaration],
-        roots: &BTreeMap<PlaceId, StructuralTypeId>,
-        claim_types: &BTreeSet<StructuralTypeId>,
+        roots: &[(PlaceId, StructuralTypeId)],
+        claim_types: &[StructuralTypeId],
     ) -> Result<(), &'static str> {
         let tip = |place: &Place| -> Result<StructuralTypeId, &'static str> {
             if place.path.len() > types.len().saturating_mul(2)
@@ -74,19 +74,22 @@ impl State {
                 return Err("activation transport requires a finite inline carrier path");
             }
             let root = roots
-                .get(&place.root)
+                .binary_search_by_key(&place.root, |(id, _)| *id)
+                .ok()
+                .map(|index| roots[index].1)
                 .ok_or("activation carrier has no typed root declaration")?;
-            crate::runtime_structural_path_tip(types.iter(), *root, &place.path)
+            crate::runtime_structural_path_tip(types.iter(), root, &place.path)
                 .map(|row| row.id)
                 .ok_or("activation transport has an invalid typed carrier path")
         };
         for live in &self.live {
             let mut id = tip(&live.place)?;
-            let mut seen = BTreeSet::new();
-            while !claim_types.contains(&id) {
-                if !seen.insert(id) {
+            let mut seen = Vec::new();
+            while claim_types.binary_search(&id).is_err() {
+                if seen.contains(&id) {
                     return Err("activation carrier alias contains a cycle");
                 }
+                seen.push(id);
                 id = terminal_psi::find_structural_type(types, id)
                     .and_then(|row| row.quotient_carrier)
                     .ok_or("activation custody no longer names its exact claim carrier")?;
@@ -116,8 +119,9 @@ impl State {
             active
         });
     }
-    fn sites(&self, place: &Place) -> BTreeSet<OperationId> {
-        self.live
+    fn sites(&self, place: &Place) -> Vec<OperationId> {
+        let mut sites: Vec<_> = self
+            .live
             .iter()
             .filter(|live| live.place.under(place) || place.under(&live.place))
             .map(|live| live.site)
@@ -127,7 +131,10 @@ impl State {
                     .filter(|loan| loan.place.under(place) || place.under(&loan.place))
                     .map(|loan| loan.site),
             )
-            .collect()
+            .collect();
+        sites.sort_unstable();
+        sites.dedup();
+        sites
     }
     fn assemble(&mut self, source: &Place, destination: &Place) {
         let originals = self.loans.clone();
@@ -192,13 +199,15 @@ impl State {
         }
     }
     fn parents(&self, source: &Place) -> Vec<OperationId> {
-        self.loans
+        let mut parents: Vec<_> = self
+            .loans
             .iter()
             .filter(|loan| loan.place.under(source) || source.under(&loan.place))
             .flat_map(|loan| std::iter::once(loan.origin).chain(loan.parents.iter().copied()))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect()
+            .collect();
+        parents.sort_unstable();
+        parents.dedup();
+        parents
     }
     fn formation_is_live(&self, origin: OperationId) -> bool {
         self.loans
@@ -209,7 +218,7 @@ impl State {
         self.loans.retain(|loan| !loan.place.under(place));
     }
     fn close_loans(&mut self, place: &Place) -> Result<(), &'static str> {
-        let ended: BTreeSet<_> = self
+        let mut ended: Vec<_> = self
             .loans
             .iter()
             .filter(|loan| loan.place.under(place))
@@ -221,11 +230,17 @@ impl State {
                     .any(|loan| loan.origin == *origin && !loan.place.under(place))
             })
             .collect();
+        ended.sort_unstable();
+        ended.dedup();
         if self
             .loans
             .iter()
             .filter(|loan| !loan.place.under(place))
-            .any(|loan| loan.parents.iter().any(|parent| ended.contains(parent)))
+            .any(|loan| {
+                loan.parents
+                    .iter()
+                    .any(|parent| ended.binary_search(parent).is_ok())
+            })
         {
             return Err("activation parent loan cannot end before its derived child loan");
         }
@@ -248,7 +263,7 @@ impl State {
 fn contains_claim(
     types: &[terminal_psi::StructuralTypeDeclaration],
     ty: StructuralTypeId,
-    claim_types: &BTreeSet<StructuralTypeId>,
+    claim_types: &[StructuralTypeId],
     visiting: &mut Vec<StructuralTypeId>,
 ) -> bool {
     if visiting.contains(&ty) {
@@ -257,7 +272,7 @@ fn contains_claim(
     let Some(row) = terminal_psi::find_structural_type(types, ty) else {
         return false;
     };
-    if claim_types.contains(&ty) {
+    if claim_types.binary_search(&ty).is_ok() {
         return true;
     }
     visiting.push(ty);
@@ -373,27 +388,26 @@ pub fn validate_module(module: &TerminalModule) -> Result<(), &'static str> {
 
 struct ModuleActivation<'module> {
     module: &'module TerminalModule,
-    claim_types: BTreeSet<StructuralTypeId>,
-    known: BTreeSet<MachineId>,
-    suspending: BTreeSet<MachineId>,
+    claim_types: Vec<StructuralTypeId>,
+    known: Vec<MachineId>,
+    suspending: Vec<MachineId>,
 }
 
 fn may_suspend(
     operation: &terminal_psi::Operation,
-    known: &BTreeSet<MachineId>,
-    machines: &BTreeSet<MachineId>,
+    known: &[MachineId],
+    machines: &[MachineId],
 ) -> bool {
     operation.suspension_crossing.is_some()
         || matches!(operation.kind, O::BoundaryCall { .. })
-        || operation
-            .kind
-            .direct_callee()
-            .is_some_and(|callee| !known.contains(&callee) || machines.contains(&callee))
+        || operation.kind.direct_callee().is_some_and(|callee| {
+            known.binary_search(&callee).is_err() || machines.binary_search(&callee).is_ok()
+        })
 }
 
 impl<'module> ModuleActivation<'module> {
     fn new(module: &'module TerminalModule) -> Result<Self, &'static str> {
-        let claim_types = module
+        let mut claim_types = module
             .machines
             .iter()
             .flat_map(|machine| &machine.blocks)
@@ -402,9 +416,13 @@ impl<'module> ModuleActivation<'module> {
             .map(|operation| {
                 super::activation_claim_shape(module, operation).map(|shape| shape.claim_type)
             })
-            .collect::<Result<BTreeSet<_>, _>>()?;
-        let known: BTreeSet<_> = module.machines.iter().map(|machine| machine.id).collect();
-        let mut suspending = BTreeSet::new();
+            .collect::<Result<Vec<_>, _>>()?;
+        claim_types.sort_unstable();
+        claim_types.dedup();
+        let mut known: Vec<_> = module.machines.iter().map(|machine| machine.id).collect();
+        known.sort_unstable();
+        known.dedup();
+        let mut suspending: Vec<MachineId> = Vec::new();
         loop {
             let additions: Vec<_> = module
                 .machines
@@ -418,7 +436,8 @@ impl<'module> ModuleActivation<'module> {
                         || machine.blocks.iter().any(|block| {
                             block.terminator.cleanup_rosters().flat_map(|(_, actions)| actions).any(|action| {
                                 matches!(action, terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup)
-                                    if !known.contains(&cleanup.cleanup_machine) || suspending.contains(&cleanup.cleanup_machine))
+                                    if known.binary_search(&cleanup.cleanup_machine).is_err()
+                                        || suspending.binary_search(&cleanup.cleanup_machine).is_ok())
                             })
                         })
                 })
@@ -426,6 +445,8 @@ impl<'module> ModuleActivation<'module> {
                 .collect();
             let previous = suspending.len();
             suspending.extend(additions);
+            suspending.sort_unstable();
+            suspending.dedup();
             if previous == suspending.len() {
                 break;
             }
@@ -439,13 +460,15 @@ impl<'module> ModuleActivation<'module> {
     }
 
     fn validate_machine(&self, machine: &TerminalMachine) -> Result<u64, &'static str> {
-        let crossings: BTreeSet<_> = machine
+        let mut crossings: Vec<_> = machine
             .blocks
             .iter()
             .flat_map(|block| &block.operations)
             .filter(|operation| may_suspend(operation, &self.known, &self.suspending))
             .map(|operation| operation.id)
             .collect();
+        crossings.sort_unstable();
+        crossings.dedup();
         validate_flow(
             &self.module.types.structural_types,
             &machine.structural_parameters,
@@ -453,8 +476,11 @@ impl<'module> ModuleActivation<'module> {
             machine.entry,
             &machine.blocks,
             &self.claim_types,
-            &|operation| crossings.contains(&operation),
-            &|callee| !self.known.contains(&callee) || self.suspending.contains(&callee),
+            &|operation| crossings.binary_search(&operation).is_ok(),
+            &|callee| {
+                self.known.binary_search(&callee).is_err()
+                    || self.suspending.binary_search(&callee).is_ok()
+            },
         )
     }
 }
@@ -464,7 +490,7 @@ pub(crate) fn validate_flow(
     block_entry_claims: &[terminal_psi::EntryClaim],
     entry: semantic_vocabulary::BlockId,
     blocks: &[terminal_psi::Block],
-    claim_types: &BTreeSet<StructuralTypeId>,
+    claim_types: &[StructuralTypeId],
     may_suspend: &dyn Fn(OperationId) -> bool,
     machine_may_suspend: &dyn Fn(MachineId) -> bool,
 ) -> Result<u64, &'static str> {
@@ -479,7 +505,7 @@ pub(crate) fn validate_flow(
     }) {
         return Err("an owned activation claim cannot enter another activation");
     }
-    let mut roots = BTreeMap::new();
+    let mut roots: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
     for (place, ty) in structural_parameters
         .iter()
         .map(|parameter| (parameter.place, parameter.structural_type))
@@ -497,24 +523,27 @@ pub(crate) fn validate_flow(
                 .map(|result| (result.place, result.structural_type)),
         )
     {
-        if roots
-            .insert(place, ty)
-            .is_some_and(|previous| previous != ty)
-        {
-            return Err("activation carrier root has inconsistent structural types");
+        match roots.binary_search_by_key(&place, |(id, _)| *id) {
+            Ok(index) if roots[index].1 != ty => {
+                return Err("activation carrier root has inconsistent structural types");
+            }
+            Ok(_) => {}
+            Err(index) => roots.insert(index, (place, ty)),
         }
     }
-    let locals: BTreeSet<_> = blocks
+    let mut locals: Vec<_> = blocks
         .iter()
         .flat_map(|block| &block.operations)
         .filter(|operation| matches!(operation.kind, O::EstablishStructuralLocal { .. }))
         .filter_map(|operation| operation.result.structural())
         .map(|result| result.place)
         .collect();
+    locals.sort_unstable();
+    locals.dedup();
     let mut work = vec![(entry, State::default())];
     let mut seen = BTreeSet::new();
     let mut maximum = 0;
-    let observations: BTreeMap<_, _> = blocks
+    let mut observations: Vec<_> = blocks
         .iter()
         .flat_map(|block| &block.operations)
         .filter_map(|op| {
@@ -536,6 +565,7 @@ pub(crate) fn validate_flow(
             ))
         })
         .collect();
+    observations.sort_unstable_by_key(|(value, _)| *value);
     while let Some((block, mut state)) = work.pop() {
         state.validate_paths(types, &roots, claim_types)?;
         if !seen.insert((block, state.clone())) {
@@ -884,7 +914,7 @@ pub(crate) fn validate_flow(
                     // storage; a store through a referent may reach survivor
                     // or provider storage (activation_storage.md, "Custody").
                     if !state.sites(&Place::argument(value)).is_empty()
-                        && (!locals.contains(destination)
+                        && (locals.binary_search(destination).is_err()
                             || path.iter().any(|segment| matches!(segment, P::Referent)))
                     {
                         return Err(
@@ -908,8 +938,9 @@ pub(crate) fn validate_flow(
                         O::StructuralLeafCopy { path, .. } => path.clone(),
                         O::StructuralCaseLeafCopy { path, .. } => {
                             let root = roots
-                                .get(source)
-                                .copied()
+                                .binary_search_by_key(source, |(id, _)| *id)
+                                .ok()
+                                .map(|index| roots[index].1)
                                 .ok_or("activation copy has no typed source root")?;
                             crate::canonical_structural_storage_path(types.iter(), root, path)
                                 .ok_or("activation copy has an invalid canonical source path")?
@@ -1117,7 +1148,10 @@ pub(crate) fn validate_flow(
                     when_true,
                     ..
                 } => {
-                    if let Some((place, case)) = observations.get(condition) {
+                    if let Ok(index) =
+                        observations.binary_search_by_key(condition, |(value, _)| *value)
+                    {
+                        let (place, case) = &observations[index].1;
                         next.select(place, *case, when_true.edge == edge);
                     }
                 }
