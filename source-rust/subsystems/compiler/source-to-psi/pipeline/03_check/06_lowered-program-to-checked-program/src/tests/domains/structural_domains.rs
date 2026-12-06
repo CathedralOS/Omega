@@ -2198,6 +2198,46 @@ machine entry() -> u32 reaches TicketBridge {
     );
 }
 
+#[test]
+fn authorized_boundary_issuer_admits_unconditional_content_domain_result() {
+    let source = r#"
+use {omega}/language/core/content.omg as algebra;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/nat.omg as nat;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data ByteUnit {}
+data Buffer { value: u64; }
+domain Buffer::Owned access |layout|::IssuedBy<|reflect|::callable(Custody::acquire)>;
+machine Owned::measure(subject: @Buffer) -> |algebra|::CountedQuantity<ByteUnit>
+satisfies |algebra|::Content<Buffer, |algebra|::CountedQuantity<ByteUnit>>::project {
+    |algebra|::CountedQuantity { magnitude: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } }
+}
+boundary trait Custody {
+    machine acquire() -> Buffer in Buffer::Owned reaches none;
+    machine unissued() -> Buffer in Buffer::Owned reaches none;
+}
+machine entry() -> u64 reaches Custody {
+    let buffer: Buffer in Buffer::Owned = Custody::acquire();
+    buffer.value
+}
+"#;
+    assert!(
+        matches!(checked_invocation(source), Ok(RouteVerdict::Accepted(_))),
+        "directly authorized issuer of content-bearing domain must check: {:?}",
+        checked_invocation(source)
+    );
+    let unauthorized = source.replace("Custody::acquire()", "Custody::unissued()");
+    let RouteVerdict::FallBack(refusal) = checked_invocation(&unauthorized).unwrap() else {
+        panic!("unauthorized boundary returning a content-bearing domain must still refuse");
+    };
+    assert!(
+        refusal
+            .detail
+            .contains("boundary call needs its structural qualification proof"),
+        "{refusal:?}"
+    );
+}
+
 /// An exact-machine issuer establishes its own declared result provenance on a
 /// bare result (authority.md, "Requirement and exact-machine routes"), while an
 /// unlisted machine returning a bare result without a cast is rejected.
