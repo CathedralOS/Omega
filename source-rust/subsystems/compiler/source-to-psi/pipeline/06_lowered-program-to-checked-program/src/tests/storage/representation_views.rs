@@ -274,7 +274,7 @@ machine sample(x: Reading in {domains}) -> u32 {{ look(@x as @Reading in Reading
     );
     refused(
         &source("Reading::Sealed"),
-        "call shared storage view requires an established domain on the same carrier",
+        "shared storage view requires an established domain on the same carrier",
     );
 }
 

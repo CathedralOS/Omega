@@ -124,7 +124,10 @@ impl<'t> Program<'t> {
         }
         let installed_interrupt = if let Some(request) = &call.installed_interrupt_operation {
             if !self.is_static_interrupt_install(call.target_symbol) {
-                return unserved("installed interrupt operation");
+                return Err(identity(
+                    id,
+                    "installed interrupt operation targets another callable",
+                ));
             }
             if self.checking_generic_entry(id) && request.prepared.is_none() {
                 None
@@ -312,7 +315,10 @@ impl<'t> Program<'t> {
         }
         let installed_interrupt = if let Some(request) = &call.installed_interrupt_operation {
             if !self.is_static_interrupt_install(call.target_symbol) {
-                return unserved("installed interrupt operation");
+                return Err(identity(
+                    id,
+                    "installed interrupt operation targets another callable",
+                ));
             }
             if self.checking_generic_entry(id) && request.prepared.is_none() {
                 None
