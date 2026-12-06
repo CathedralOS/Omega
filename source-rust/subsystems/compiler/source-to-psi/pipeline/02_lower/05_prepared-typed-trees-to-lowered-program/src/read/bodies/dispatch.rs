@@ -364,6 +364,30 @@ impl Program<'_> {
             };
         }
         self.require_explicit_operand(id, slots, subject.authored, &subject.value)?;
+        if let MatchPattern::Destructure(pattern) = pattern
+            && self.names_domain(&pattern)
+        {
+            return match subject.value.result {
+                Some(ValueType::Scalar(ScalarType::Callable(_), _)) => Err(reject(
+                    id,
+                    at,
+                    "cannot match a callable value with a pattern",
+                )),
+                Some(ValueType::Rigid(_)) => {
+                    Err(reject(id, at, "match on a subject of a rigid type"))
+                }
+                Some(ValueType::Scalar(..)) => {
+                    let guard =
+                        self.scalar_domain_arm(id, slots, subject.value.result, &pattern, at)?;
+                    Ok(MatchComponent::Selected(Selector::Guard(guard)))
+                }
+                _ => Err(reject(
+                    id,
+                    at,
+                    "match on a subject that is neither data nor scalar",
+                )),
+            };
+        }
         let carrier = match subject.value.result {
             Some(ValueType::Scalar(
                 carrier @ (ScalarType::Integer(_) | ScalarType::Boolean),
@@ -394,11 +418,6 @@ impl Program<'_> {
             }
         };
         let MatchPattern::Value(head) = pattern else {
-            if let MatchPattern::Destructure(pattern) = pattern
-                && self.names_domain(&pattern)
-            {
-                return Err(unserved("domain pattern on a scalar subject"));
-            }
             return Err(reject(id, at, "destructuring pattern on a scalar subject"));
         };
         let literal = self.expression(id, slots, head, Some(ValueType::plain(carrier)))?;

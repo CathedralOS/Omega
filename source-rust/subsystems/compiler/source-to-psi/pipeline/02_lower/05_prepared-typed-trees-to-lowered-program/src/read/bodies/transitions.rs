@@ -183,14 +183,12 @@ impl Program<'_> {
         let subject = self.expression(id, slots, pattern.subject, None)?;
         let domain = self.names_domain(&pattern.pattern);
         let Some(record) = self.opened(id, subject.result, Access::Read)? else {
-            return Err(if domain {
-                refuse_at(
-                    id,
-                    Unserved::Transition("domain pattern on a scalar subject"),
-                )
+            return if domain {
+                self.scalar_domain_arm(id, slots, subject.result, &pattern.pattern, source)
+                    .map(Some)
             } else {
-                crate::reject(id, source, "destructuring pattern")
-            });
+                Err(crate::reject(id, source, "destructuring pattern"))
+            };
         };
         if !domain && self.names_case(pattern) {
             let selector =

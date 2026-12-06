@@ -2676,3 +2676,87 @@ machine entry() -> u32 {
         "requires a `copy` type argument for parameter `Value`",
     );
 }
+
+#[test]
+fn scalar_domain_patterns_work_in_transition_and_match_with_facts_and_psi_execution() {
+    // 1. `transition` with scalar domain patterns (`u32::Small` alias, `u32::Positive`) proves
+    //    `x > 0` on each matched arm so `20u32 / x` and `100u32 / x` are safe, and agrees under Terminal Psi.
+    let transition_positive = r#"
+domain u32::Positive requires self > 0;
+domain u32::AtMostTen requires self <= 10;
+domain u32::Small = u32::Positive & u32::AtMostTen;
+
+machine divide_or_zero(x: u32) -> u32 ensures result <= 100u32 {
+    transition x {
+        u32::Small -> 20u32 / x,
+        u32::Positive -> 100u32 / x,
+        _ -> 99u32
+    }
+}
+machine entry() -> u32 {
+    divide_or_zero(4u32) + divide_or_zero(20u32) + divide_or_zero(0u32)
+}
+"#;
+    // 20/4 = 5, 100/20 = 5, 0 -> 99 => total 109.
+    assert_unsigned_invocation(transition_positive, 109);
+
+    // Negative twin: dividing by `x` in the fallback `_` arm must be rejected as unproved.
+    let transition_negative_fallback = transition_positive.replace("_ -> 99u32", "_ -> 20u32 / x");
+    let rejected = checked_invocation(&transition_negative_fallback).unwrap();
+    assert!(
+        matches!(rejected, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "division in fallback arm without Positive proof must be rejected: {rejected:?}"
+    );
+
+    // 2. `match` with scalar domain patterns (plain subject, row guard, and already-qualified subject).
+    let match_positive = r#"
+domain u32::Positive requires self > 0;
+domain u32::AtMostTen requires self <= 10;
+
+machine score(x: u32) -> u32 ensures result <= 100u32 {
+    match x {
+        u32::Positive if x <= 5u32 -> 20u32 / x,
+        u32::Positive -> 40u32 / x,
+        _ -> 7u32
+    }
+}
+machine refine_positive(x: u32 in Positive) -> u32 ensures result <= 100u32 {
+    match x {
+        u32::AtMostTen -> (x as -Positive) + 1u32,
+        _ -> 50u32
+    }
+}
+machine entry() -> u32 {
+    let p: u32 in Positive = 6u32 as +Positive;
+    let q: u32 in Positive = 15u32 as +Positive;
+    score(4u32) + score(8u32) + score(0u32) + refine_positive(p) + refine_positive(q)
+}
+"#;
+    // score(4)=5, score(8)=5, score(0)=7, refine(6)=7, refine(15)=50 => total 74.
+    assert_unsigned_invocation(match_positive, 74);
+
+    // Negative twin: dividing by `x` in `match` fallback `_` arm must be rejected as unproved.
+    let match_negative_fallback = match_positive.replace("_ -> 7u32", "_ -> 20u32 / x");
+    let rejected_match = checked_invocation(&match_negative_fallback).unwrap();
+    assert!(
+        matches!(rejected_match, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "division in match fallback arm must be rejected: {rejected_match:?}"
+    );
+
+    // Negative twin: domain pattern declared on `i32` applied to a `u32` subject must be rejected.
+    let wrong_carrier = r#"
+domain i32::PosI32 requires self > 0;
+machine bad(x: u32) -> u32 {
+    match x {
+        i32::PosI32 -> 1u32,
+        _ -> 0u32
+    }
+}
+machine entry() -> u32 { bad(1u32) }
+"#;
+    let wrong_carrier_verdict = checked_invocation(wrong_carrier).unwrap();
+    assert!(
+        matches!(wrong_carrier_verdict, RouteVerdict::Rejected { ref violations, .. } if !violations.is_empty()),
+        "domain pattern declared on another scalar carrier must be rejected: {wrong_carrier_verdict:?}"
+    );
+}
