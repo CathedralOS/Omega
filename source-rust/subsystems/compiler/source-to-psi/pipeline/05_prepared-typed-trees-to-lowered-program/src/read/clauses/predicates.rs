@@ -144,7 +144,6 @@ impl<'t> Program<'t> {
         Option<crate::body::RuntimeMembership>,
         Option<(Proposition, ClauseText)>,
     )> {
-        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
         let typed = self.typed;
         let domain = crate::body::DomainInstance {
             declaration: membership.domain_symbol,
@@ -152,14 +151,16 @@ impl<'t> Program<'t> {
         };
         typed
             .validate_runtime_membership_application(membership, &[], &[])
-            .map_err(unavailable)?;
+            .map_err(|what| foreign_at(id, what))?;
         let definition = self.domain_theory(id, domain)?;
         let supplied = typed
             .type_reference_table
             .type_reference_handles(membership.domain_arguments);
         if definition.requires_access_retention() {
-            let mut refusal =
-                unavailable("runtime contract membership governed by an access policy");
+            let mut refusal = refuse_at(
+                id,
+                Unserved::Contract("runtime contract membership governed by an access policy"),
+            );
             // A plan the build could not judge says why, so a policy that
             // breaks a route rule names the rule it broke.
             if let Some(crate::source_state::domain::AccessPlanJudgment::Unjudged(reason)) =
@@ -283,7 +284,9 @@ impl<'t> Program<'t> {
                 _ => false,
             };
             if !result_subject && !formal_subject {
-                return Err(unavailable(
+                return Err(crate::reject(
+                    id,
+                    at,
                     "routed membership must name a declared input or the normal result",
                 ));
             }
@@ -461,7 +464,7 @@ impl<'t> Program<'t> {
                 }
                 self.typed
                     .validate_runtime_membership_application(member, &[], &[])
-                    .map_err(|what| refuse_at(id, Unserved::Contract(what)))?;
+                    .map_err(|what| foreign_at(id, what))?;
                 let required = crate::body::DomainInstance {
                     declaration: member.domain_symbol,
                     identity: member.semantic_domain,
@@ -742,10 +745,16 @@ impl<'t> Program<'t> {
                     self.storage_predicates(id, entry, slot.value_type, root, &[])?
                 } else {
                     let ValueType::Scalar(scalar_type, _) = slot.value_type else {
-                        return unserved("formal of a rigid type in a domain with predicates");
+                        unreachable!("Record handled above and Rigid has Qualification::NONE");
                     };
-                    let Some(value) = entry.values.get(position).copied().flatten() else {
+                    if slot.erased {
                         return unserved("erased formal in a domain with predicates");
+                    }
+                    let Some(value) = entry.values.get(position).copied().flatten() else {
+                        return Err(foreign_at(
+                            id,
+                            "scalar formal in a domain with predicates lost its value identity",
+                        ));
                     };
                     self.of_value(
                         id,
@@ -1006,7 +1015,6 @@ impl<'t> Program<'t> {
         added: Qualification,
         result: ValueType,
     ) -> Checked<(Vec<Proposition>, String)> {
-        let unserved = |what| refuse_at(id, Unserved::Contract(what));
         // Shared byte views can establish predicates since their bytes stay immutable.
         if let ValueType::Record(row, _, _) = result
             && matches!(
@@ -1014,14 +1022,15 @@ impl<'t> Program<'t> {
                 crate::StorageShape::ByteSequence(carrier) if !carrier.is_shared_readable_view()
             )
         {
-            return Err(unserved(
-                "cast that adds a domain with predicates to a byte sequence",
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("cast that adds a domain with predicates to a byte sequence"),
             ));
         }
         let root = crate::body::self_place().expect("self_place is nonzero");
         let plain = result
             .qualified(Qualification::NONE)
-            .ok_or_else(|| unserved("cast of a rigid value into a domain with predicates"))?;
+            .ok_or_else(|| foreign_at(id, "cast of a rigid value into a domain with predicates"))?;
         let value_type = result
             .qualified(added)
             .expect("non-rigid carrier already checked above");
@@ -1222,14 +1231,9 @@ impl<'t> Program<'t> {
         if predicates.is_empty() {
             return Ok(Vec::new());
         }
-        let Some(plain @ (ValueType::Scalar(..) | ValueType::Record(..))) =
-            value_type.qualified(Qualification::NONE)
-        else {
-            return Err(refuse_at(
-                id,
-                Unserved::Declaration("storage of a rigid type in a domain with predicates"),
-            ));
-        };
+        let plain = value_type
+            .qualified(Qualification::NONE)
+            .expect("non-empty predicates exclude Rigid");
         let ancestors = self.ancestor_domains(id, value_type.qualification())?;
         let ancestor_predicates = self.predicates(id, ancestors)?;
         let saved = self.enclosing_requires.len();
@@ -1432,5 +1436,176 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(mismatched.reason, ForeignIdentity);
+    }
+
+    #[test]
+    fn runtime_membership_and_rigid_predicates_classify_foreign_identity_and_unsupported() {
+        use crate::body::{DomainInstance, DomainSet};
+        use crate::source_state::domain::{DomainDefinition, ProofMembershipFact};
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::name::Identifier;
+        use crate::source_symbols::SymbolTableBuilder;
+        use semantic_vocabulary::{IntegerSign, IntegerType, SemanticDomainId};
+        use symbols::{SymbolKind, SymbolNameRef};
+        use terminal_check_tables::RefusalReason::Unsupported;
+        use terminal_check_tables::values::RigidType;
+
+        let id = MachineId::new(1).unwrap();
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let mut children = symbols
+            .insert_children(
+                root,
+                [
+                    (SymbolKind::Domain, SymbolNameRef::Static("Pos")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("self")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("x")),
+                ],
+            )
+            .handles();
+        let domain_sym = children.next().unwrap();
+        let self_sym = children.next().unwrap();
+        let x_sym = children.next().unwrap();
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let domain_id = typed.semantic_domains.intern("Pos");
+        let pred_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Boolean(false));
+        let facts = typed
+            .proof_facts
+            .insert_many([ProofFact::Expression(pred_expr)]);
+        typed.push_domain_definition(DomainDefinition {
+            symbol: domain_sym,
+            name: Identifier::generated("Pos"),
+            subject_name: Identifier::generated("self"),
+            subject_symbol: self_sym,
+            predicate_presence: language_core::DomainPredicatePresence::Present,
+            facts,
+            semantic_id: domain_id,
+            ..DomainDefinition::default()
+        });
+
+        let mut program = Program::new(&typed, false);
+        let empty_scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: root,
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+
+        // Invalid runtime membership application fails as ForeignIdentity.
+        let invalid_membership = ProofMembershipFact {
+            domain_symbol: SymbolHandle::invalid(),
+            semantic_domain: SemanticDomainId::NULL,
+            ..ProofMembershipFact::default()
+        };
+        assert_eq!(
+            program
+                .runtime_membership(id, &empty_scope, &invalid_membership)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // `record_cast_predicates` rejects a Rigid carrier as ForeignIdentity,
+        // while `storage_predicates` returns empty for Rigid (`Qualification::NONE`).
+        let rigid = ValueType::Rigid(RigidType(0));
+        assert_eq!(
+            program
+                .record_cast_predicates(id, Qualification::NONE, rigid)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert!(
+            program
+                .storage_predicates(id, &empty_scope, rigid, PlaceId::new(1).unwrap(), &[])
+                .unwrap()
+                .is_empty()
+        );
+
+        // `signature_predicates`: Rigid skips cleanly, non-erased scalar missing its
+        // value slot reports ForeignIdentity, and erased scalar stays Unsupported.
+        let qual = Qualification {
+            policy: None,
+            domains: DomainSet::EMPTY
+                .with(DomainInstance {
+                    declaration: domain_sym,
+                    identity: domain_id,
+                })
+                .unwrap(),
+        };
+        let u32_pos = ValueType::Scalar(
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
+            qual,
+        );
+        let rigid_slot = [Slot {
+            symbol: x_sym,
+            value_type: rigid,
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        }];
+        let rigid_scope = ClauseScope {
+            slots: &rigid_slot,
+            values: &[None],
+            ..empty_scope
+        };
+        assert!(
+            program
+                .signature_predicates(id, &rigid_scope, &rigid_scope, None)
+                .is_ok()
+        );
+
+        let missing_val_slot = [Slot {
+            symbol: x_sym,
+            value_type: u32_pos,
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        }];
+        let missing_val_scope = ClauseScope {
+            slots: &missing_val_slot,
+            values: &[None],
+            ..empty_scope
+        };
+        assert_eq!(
+            program
+                .signature_predicates(id, &missing_val_scope, &missing_val_scope, None)
+                .err()
+                .unwrap()
+                .reason,
+            ForeignIdentity
+        );
+
+        let erased_slot = [Slot {
+            erased: true,
+            ..missing_val_slot[0]
+        }];
+        let erased_scope = ClauseScope {
+            slots: &erased_slot,
+            values: &[None],
+            ..empty_scope
+        };
+        assert_eq!(
+            program
+                .signature_predicates(id, &erased_scope, &erased_scope, None)
+                .err()
+                .unwrap()
+                .reason,
+            Unsupported
+        );
     }
 }

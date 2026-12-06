@@ -531,6 +531,31 @@ fn type_refusal(text: &str) {
 }
 
 #[test]
+fn a_crashing_body_keeps_its_callers_obligations_until_it_publishes_no_return() {
+    let source = |postcondition: &str| {
+        format!(
+            "machine stop_now() -> u8 {postcondition} crashes? Trap {{ crash Trap; }}
+         machine require_one(x: u8) requires x == 1u8 {{}}
+         machine main() crashes? Trap {{
+             let value: u8 = stop_now();
+             require_one(0u8);
+         }}"
+        )
+    };
+    let verdicts = program(&source(""));
+    assert!(
+        verdicts.iter().any(|verdict| matches!(
+            verdict, Ok(RouteVerdict::Rejected { unproved, .. })
+                if unproved.iter().any(|obligation|
+                    matches!(obligation.kind, ObligationKind::CallRequirement { clause: 0, .. })
+                        && obligation.statement.contains("requires contract for call require_one from main"))
+        )),
+        "{verdicts:?}"
+    );
+    accepted(&source("ensures false"));
+}
+
+#[test]
 fn an_ordinary_empty_record_is_inhabited_despite_a_private_crash_body() {
     type_refusal(&river("public data Ordinary {}", "Ordinary"));
 }
@@ -775,7 +800,7 @@ fn a_conditional_public_postcondition_uses_the_actual_boolean_argument() {
         let source = format!(
             "public machine stop(fatal: bool) -> u32 ensures !fatal crashes? Trap {{ \
              transition fatal {{ true -> fail(), false -> 7u32 }} \
-             machine fail() -> u32 crashes Trap {{ crash Trap; }} }} \
+             machine fail() -> u32 ensures false crashes Trap {{ crash Trap; }} }} \
              machine main() -> u32 crashes? Trap {{ stop({actual}) }}"
         );
         scalar_postcondition_call(
@@ -795,7 +820,7 @@ fn a_conditional_public_postcondition_uses_the_actual_integer_argument() {
         let source = format!(
             "public machine stop(fatal: u32) -> u32 ensures fatal == 0 crashes? Trap {{ \
              transition fatal == 0 {{ true -> 7u32, false -> fail() }} \
-             machine fail() -> u32 crashes Trap {{ crash Trap; }} }} \
+             machine fail() -> u32 ensures false crashes Trap {{ crash Trap; }} }} \
              machine main() -> u32 crashes? Trap {{ stop({actual}) }}"
         );
         let judged = accepted(&source);
@@ -854,7 +879,7 @@ fn an_integer_postcondition_uses_the_requirement_instead_of_the_private_member()
                   Stops satisfies Answer { \
                     machine answer(fatal: u32) -> u32 crashes? Trap ensures fatal == 0 { \
                       transition fatal == 0 { true -> 7u32, false -> fail() } \
-                      machine fail() -> u32 crashes Trap { crash Trap; } \
+                      machine fail() -> u32 ensures false crashes Trap { crash Trap; } \
                     } \
                   } \
                   machine main() crashes? Trap { Stops::answer(1); }";
@@ -897,7 +922,7 @@ fn a_computed_integer_actual_uses_the_public_postcondition_and_receiving_source(
                   Stops satisfies Answer { \
                     machine answer(fatal: u32) -> u32 crashes? Trap ensures fatal == 0 { \
                       transition fatal == 0 { true -> 7u32, false -> fail() } \
-                      machine fail() -> u32 crashes Trap { crash Trap; } \
+                      machine fail() -> u32 ensures false crashes Trap { crash Trap; } \
                     } \
                   } \
                   machine main() crashes? Trap { Stops::answer(0u32 + 1); }";

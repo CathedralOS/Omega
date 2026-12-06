@@ -917,9 +917,8 @@ impl Lowering<'_> {
         terminal_check_tables::row(self.outcomes, callee, self.id, Construct::Machine)
     }
 
-    /// Whether the caller may retain a normal continuation. Checked body
-    /// outcomes stay within their source visibility; an abstract requirement
-    /// cannot inherit its implementation's private non-return fact.
+    /// A call loses its normal continuation only through its visible contract
+    /// or a boundary admission that excludes normal return.
     fn completes_normally(
         &mut self,
         callable: &CallTarget,
@@ -940,8 +939,7 @@ impl Lowering<'_> {
             return Ok(true);
         }
         Ok(match callable {
-            CallTarget::Selected { .. } => true,
-            CallTarget::Machine(callee) => self.outcome(*callee)?.completes_normally,
+            CallTarget::Selected { .. } | CallTarget::Machine(_) => true,
             CallTarget::Boundary { boundary, .. } => {
                 self.signatures.completion(*boundary, self.id)?
                     == semantic_vocabulary::BoundaryCompletion::NormalReturn

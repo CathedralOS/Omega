@@ -220,17 +220,17 @@ fn each_rewrite_checks_its_own_postconditions() {
         })
     );
 
-    // Promotion stays inside blocks, so it may not drop one.
-    let mut merged = input.clone();
-    let mut blocks: Vec<_> = input.functions[1].blocks.iter().cloned().collect();
-    blocks.truncate(1);
-    blocks[0].terminator = input.functions[1].blocks[1].terminator.clone();
-    merged.functions[1].blocks = blocks.into();
+    // Promotion keeps the function's entry block and call roster unchanged.
+    let mut changed_call = input.clone();
+    changed_call.functions[0].blocks[0].instructions[0].kind =
+        SelectedInstructionKind::CallScalar {
+            target: SelectedCallTarget::Machine(input.functions[0].machine),
+        };
     assert_eq!(
-        StructuralRewrite::PackedVectorPromotion.check_postconditions(input, &merged),
+        StructuralRewrite::PackedVectorPromotion.check_postconditions(input, &changed_call),
         Err(StructuralRewriteValidationError::PostconditionFailed {
             optimization: Optimization::SelectedPackedVectorPromotion,
-            machine: callee_machine,
+            machine: input.functions[0].machine,
         })
     );
 

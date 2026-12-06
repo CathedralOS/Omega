@@ -16,6 +16,9 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
     let (_, _, clamp) = theory
         .ensure_clamp_laws(&mut arena, &mut declarations)
         .expect("emit clamp integer theory");
+    let (_, _, compare_ops, compare) = theory
+        .ensure_compare_laws(&mut arena, &mut declarations)
+        .expect("emit compare integer theory");
 
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
     let signature = check_signature_with_attribution(&mut arena, &declarations, &mut budget)
@@ -84,6 +87,27 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         clamp.int_sub_lt_monotone_antitone_left,
         clamp.int_sub_lt_monotone_antitone_right,
         clamp.int_lt_to_sub_pos,
+        compare_ops.nat_eq_bool,
+        compare_ops.nat_eq_bool_refl,
+        compare_ops.nat_eq_bool_true_to_eq,
+        compare_ops.int_is_nonneg,
+        compare_ops.int_is_pos,
+        compare_ops.int_le_bool,
+        compare_ops.int_lt_bool,
+        compare_ops.int_eq_bool,
+        compare_ops.int_eq_bool_refl,
+        compare_ops.int_eq_bool_true_to_eq,
+        compare_ops.int_eq_to_eq_bool_true,
+        compare.int_le_bool_true_to_le,
+        compare.int_le_to_le_bool_true,
+        compare.int_le_bool_false_to_lt,
+        compare.int_lt_to_le_bool_false,
+        compare.int_lt_bool_true_to_lt,
+        compare.int_lt_to_lt_bool_true,
+        compare.int_lt_bool_false_to_le,
+        compare.int_le_to_lt_bool_false,
+        compare.int_eq_bool_false_to_ne,
+        compare.int_ne_to_eq_bool_false,
     ];
     for decl in key_theorems {
         let term = arena.insert(Term::Constant {
