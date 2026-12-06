@@ -1645,31 +1645,36 @@ machine lower_math_span(
 machine read_math_parameters(ks: @mutable MathKernelState, env: @mutable MathNameEnv, src: @[u8], parameters: @[MathParameter], i: u64, end: u64) -> u8 terminates? {
     transition {
         i == end -> |lvl|::ERR_OK,
-        i < end && i < parameters.length && env.bind_depth < 16 -> {
-            let param: MathParameter = parameters[i];
-            let domain: |sub|::TermRes = lower_math_span(ks, env, src, param.type_start, param.type_len, 0, true);
-            let depth: u32 = env.bind_depth;
-            transition {
-                domain.err != |lvl|::ERR_OK -> domain.err,
-                depth < 16 && env_push_bind(env, param.name_start, param.name_len) -> {
-                    env.parameter_domains[depth] = domain.handle;
-                    env.parameter_count = depth + 1;
-                    read_math_parameters(ks, env, src, parameters, i + 1, end)
-                },
-                _ -> |lvl|::ERR_CONTEXT_OVERFLOW
-            }
-        },
+        i < end && i < parameters.length && env.bind_depth < 16 -> step_param(ks, env, src, parameters, i, end),
         _ -> |lvl|::ERR_CONTEXT_OVERFLOW
+    }
+    machine step_param(ks: @mutable MathKernelState, env: @mutable MathNameEnv, src: @[u8], parameters: @[MathParameter], i: u64, end: u64) -> u8
+    requires i < parameters.length terminates? {
+        let p_ts: u32 = parameters[i].type_start;
+        let p_tl: u32 = parameters[i].type_len;
+        let p_ns: u32 = parameters[i].name_start;
+        let p_nl: u32 = parameters[i].name_len;
+        let dom: |sub|::TermRes = lower_math_span(ks, env, src, p_ts, p_tl, 0, true);
+        let depth: u32 = env.bind_depth;
+        transition {
+            dom.err != |lvl|::ERR_OK -> dom.err,
+            depth < 16 && env_push_bind(env, p_ns, p_nl) -> {
+                env.parameter_domains[depth] = dom.handle;
+                env.parameter_count = depth + 1;
+                read_math_parameters(ks, env, src, parameters, i + 1, end)
+            },
+            _ -> |lvl|::ERR_CONTEXT_OVERFLOW
+        }
     }
 }
 
 machine close_math_parameters(ks: @mutable MathKernelState, env: @MathNameEnv, body: u32, count: u32, definition: bool) -> u32 terminates? {
     transition count > 0 && count <= 16 {
         true -> {
-            let domain: u32 = env.parameter_domains[count - 1];
+            let dom: u32 = env.parameter_domains[count - 1];
             let closed: u32 = match definition {
-                true -> |tm|::term_lam(@mutable ks.ta, domain, body),
-                false -> |tm|::term_pi(@mutable ks.ta, domain, body)
+                true -> |tm|::term_lam(@mutable ks.ta, dom, body),
+                false -> |tm|::term_pi(@mutable ks.ta, dom, body)
             };
             close_math_parameters(ks, env, closed, count - 1, definition)
         },

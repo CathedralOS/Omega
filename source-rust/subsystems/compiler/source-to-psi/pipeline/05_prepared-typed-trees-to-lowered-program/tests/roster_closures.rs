@@ -81,23 +81,37 @@ fn completing_a_roster_closure_prepares_every_witness_the_roster_owes() {
 }
 
 #[test]
-fn modular_witness_stubs_procedure_calls_without_lowering_transitive_bodies() {
-    let build = |crash_body: &str| {
-        format!(
+fn modular_witness_uses_callee_headers_without_lowering_transitive_bodies() {
+    let procedure = "machine helper(x: u8) requires x < 100u8 { transitive(x); }";
+    let trapping_procedure =
+        "machine helper(x: u8) requires x < 100u8 crashes? Trap { transitive(x); }";
+    let scalar = "machine helper(x: u8) -> u8 requires x < 100u8 { transitive(x); x }";
+    let scalar_with_guarantee =
+        "machine helper(x: u8) -> u8 requires x < 100u8 ensures result == x { transitive(x); x }";
+    for (helper, call, crash_body, expects_trap, guarantees) in [
+        (
+            procedure,
+            "helper(x); x",
+            "let value: u8 = x + 1u8;",
+            false,
+            0,
+        ),
+        (trapping_procedure, "helper(x); x", "crash Trap;", true, 0),
+        (scalar, "helper(x)", "", false, 0),
+        (scalar_with_guarantee, "helper(x)", "", false, 1),
+    ] {
+        let crashes = if expects_trap { "crashes? Trap" } else { "" };
+        let program = Program::of(&format!(
             "trait Check {{
-    machine run(x: u8) -> u8 requires x > 0u8;
-}}
-machine transitive(x: u8) {{ {crash_body} }}
-machine helper(x: u8) requires x < 100u8 {{ transitive(x); }}
-Impl satisfies Check {{
-    machine run(x: u8) -> u8 requires x > 0u8, x < 100u8 {{ helper(x); x }}
-}}
-machine main() -> u8 {{ 1u8 }}
-"
-        )
-    };
-    for (body, expects_trap) in [("let value: u8 = x + 1u8;", false), ("crash Trap;", true)] {
-        let program = Program::of(&build(body));
+                 machine run(x: u8) -> u8 requires x > 0u8, x < 100u8 {crashes};
+             }}
+             machine transitive(x: u8) requires x < 100u8 {crashes} {{ {crash_body} }}
+             {helper}
+             Impl satisfies Check {{
+                 machine run(x: u8) -> u8 requires x > 0u8, x < 100u8 {crashes} {{ {call} }}
+             }}
+             machine main() -> u8 {{ 1u8 }}"
+        ));
         let closure = lower(RosterClosureLowering {
             owner: &program.prepared,
             roster: roster(&program),
@@ -142,6 +156,11 @@ machine main() -> u8 {{ 1u8 }}
         assert!(
             helper_machine.blocks.is_empty(),
             "stubbed helper must carry no lowered blocks"
+        );
+        assert_eq!(
+            helper_machine.contract.ensures.len(),
+            guarantees,
+            "a scalar callee's header keeps only its written guarantees"
         );
         let has_trap = helper_machine
             .declared_crash_routes

@@ -559,17 +559,17 @@ fn exact_cast_representability_proposition(
     ) {
         return Err(OperationSemanticError::UnresolvedIntegerWidth(source_type));
     }
-    if matches!(
-        target_type.width(),
-        Some(semantic_vocabulary::IntegerWidth::Parameter(_))
-    ) {
-        return exact_cast_to_parameter_width(source_type, target_type, operand);
-    }
     if !source_type.can_exact_cast_to(target_type) {
         return Err(OperationSemanticError::ExactCastUnsupportedCarriers {
             source: source_type,
             target: target_type,
         });
+    }
+    if matches!(
+        target_type.width(),
+        Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+    ) {
+        return exact_cast_to_parameter_width(source_type, target_type, operand);
     }
     if operand.scalar_type() != ScalarType::Integer(source_type) {
         return Err(OperationSemanticError::ExactCastOperandTypeMismatch {
@@ -645,12 +645,6 @@ fn exact_cast_to_parameter_width(
     target_type: IntegerType,
     operand: &ScalarTerm,
 ) -> Result<Proposition, OperationSemanticError> {
-    if !source_type.can_exact_cast_to(target_type) {
-        return Err(OperationSemanticError::ExactCastUnsupportedCarriers {
-            source: source_type,
-            target: target_type,
-        });
-    }
     if operand.scalar_type() != ScalarType::Integer(source_type) {
         return Err(OperationSemanticError::ExactCastOperandTypeMismatch {
             declared: source_type,
@@ -974,4 +968,61 @@ fn exact_division_defined_proposition(
         ),
         minus_one_case,
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{MachineId, ValueId, WidthParameter};
+
+    fn width_param() -> IntegerType {
+        IntegerType::parameterized(
+            IntegerSign::Unsigned,
+            WidthParameter {
+                owner: MachineId::new(1).unwrap(),
+                value: ValueId::new(1).unwrap(),
+            },
+        )
+    }
+
+    #[test]
+    fn exact_cast_to_parameter_width_accepts_fixed_unbounded_and_address_sources() {
+        let target = width_param();
+        for source in [
+            IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+            IntegerType::unbounded(IntegerSign::Signed),
+            IntegerType::address(64).unwrap(),
+        ] {
+            let goal = CanonicalScalarGoal::ExactCastRepresentable {
+                source_type: source,
+                target_type: target,
+                operand: ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(source)),
+            };
+            assert!(
+                goal.kernel_proposition().is_ok(),
+                "expected exact cast from {source:?} to {target:?} to form a goal"
+            );
+        }
+    }
+
+    #[test]
+    fn exact_cast_refuses_unsupported_address_and_unbounded_carrier_pairs() {
+        let address = IntegerType::address(64).unwrap();
+        let unbounded = IntegerType::unbounded(IntegerSign::Unsigned);
+        for (source, target) in [
+            (address, address),
+            (address, unbounded),
+            (unbounded, address),
+        ] {
+            let goal = CanonicalScalarGoal::ExactCastRepresentable {
+                source_type: source,
+                target_type: target,
+                operand: ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(source)),
+            };
+            assert_eq!(
+                goal.kernel_proposition(),
+                Err(OperationSemanticError::ExactCastUnsupportedCarriers { source, target })
+            );
+        }
+    }
 }

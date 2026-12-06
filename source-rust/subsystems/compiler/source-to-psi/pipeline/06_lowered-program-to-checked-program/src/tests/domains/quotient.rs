@@ -846,10 +846,16 @@ ensures bad_level::<i32>(|proof|::Identity::<i32>(x, x))
 "#;
     let verdicts = judged(bad);
     assert!(
-        verdicts
-            .iter()
-            .any(|verdict| matches!(verdict, RouteVerdict::FallBack(_))),
-        "expected refusal for non-Level binder in core\\Type<T>: {verdicts:?}"
+        verdicts.iter().any(|verdict| matches!(
+            verdict,
+            RouteVerdict::Rejected { violations, .. }
+                if violations.iter().any(|violation| {
+                    violation
+                        .statement
+                        .contains("unbound mathematical universe level")
+                })
+        )),
+        "expected rejection for non-Level binder in core\\Type<T>: {verdicts:?}"
     );
 }
 

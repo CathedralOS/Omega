@@ -191,10 +191,12 @@ fn core_integer_operator_types_follow_their_selected_signatures() {
             typed(operator, plain, wrapping, (true, false)),
             Ok(literal_result)
         );
+        let refusal = select(operator, wrapping, saturating).unwrap_err();
         assert_eq!(
-            select(operator, wrapping, saturating).unwrap_err().detail,
-            "typing operands under two arithmetic policies"
+            refusal.reason,
+            terminal_check_tables::RefusalReason::Violation
         );
+        assert_eq!(refusal.detail, "operands under two arithmetic policies");
     }
 
     // The count has a different sign and width. None of its four exact

@@ -263,11 +263,6 @@ pub struct Elaboration {
     /// inferred preconditions become call-site requirements before checking.
     /// Explicit `requires true`, entries, providers, and requirements are excluded.
     pub private_inputs: Vec<MachineId>,
-    /// Private subject machines whose callers may use inferred return facts
-    /// beyond written `ensures` (`read::Program::local_result_bodies`;
-    /// state_contracts.md, "Local call summaries"). Each summary is proved on
-    /// every normal return before callers use it. Empty outside `elaborate`.
-    pub local_results: Vec<MachineId>,
     /// Bodyless requirement entries for rigid machine parameters of a generic
     /// check form (`lower_generic`). Empty for concrete modules; modules with
     /// any entry here are never sealed, encoded, or run (generics.md: "Generic

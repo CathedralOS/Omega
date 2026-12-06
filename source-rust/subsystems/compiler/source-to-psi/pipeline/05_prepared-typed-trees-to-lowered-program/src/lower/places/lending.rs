@@ -129,10 +129,10 @@ impl<'a> Lowering<'a> {
             ));
         }
         if moving && window && !exclusive_path {
-            return Err(refuse(
+            return Err(crate::reject(
                 self.id,
-                Construct::Machine,
-                Unserved::Expression("owned extraction from borrowed storage"),
+                source,
+                "cannot move a non-copyable value out of non-mutable borrowed storage",
             ));
         }
         // A hidden field has one declared storage type. Each extraction
@@ -311,10 +311,9 @@ impl<'a> Lowering<'a> {
             // retains the original backing and its exact source version;
             // the call borrows this value, not the carrier's old home.
             if !self.record_type(record)?.is_copyable() {
-                return Err(refuse(
+                return Err(declaration::foreign_identity(
                     self.id,
-                    Construct::Machine,
-                    Unserved::Call("shared-view descriptor without copy permission"),
+                    "shared-view descriptor without copy permission",
                 ));
             }
             // The copy is the same view, in the same domains

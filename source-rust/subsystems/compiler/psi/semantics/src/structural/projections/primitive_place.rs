@@ -1462,4 +1462,132 @@ mod declaration_lookup_tests {
         );
         assert_eq!(runtime_structural_path_tip(&index, id(5), &[]), None);
     }
+
+    #[test]
+    fn runtime_index_goals_accept_valid_selectors_and_refuse_invalid_selectors() {
+        use semantic_vocabulary::{ObligationId, ValueId};
+
+        struct MapValues(Vec<(ValueId, ScalarType)>);
+        impl crate::ValueTypes for MapValues {
+            fn value_type(&self, id: ValueId) -> Option<ScalarType> {
+                self.0
+                    .iter()
+                    .find_map(|(known, ty)| (*known == id).then_some(*ty))
+            }
+        }
+
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let addr_ty = ScalarType::Integer(IntegerType::address(64).unwrap());
+        let v_u64 = ValueId::new(1).unwrap();
+        let v_u32 = ValueId::new(2).unwrap();
+        let v_bool = ValueId::new(3).unwrap();
+        let v_addr = ValueId::new(4).unwrap();
+        let v_len = ValueId::new(5).unwrap();
+        let values = MapValues(vec![
+            (v_u64, u64_ty),
+            (v_u32, u32_ty),
+            (v_bool, ScalarType::Boolean),
+            (v_addr, addr_ty),
+            (v_len, u64_ty),
+        ]);
+        let obligation = ObligationId::new(1).unwrap();
+
+        let types = [
+            declaration(1, StructuralTypeShape::PrimitiveScalar(byte())),
+            declaration(
+                2,
+                StructuralTypeShape::FixedArray {
+                    element: id(1),
+                    length: terminal_psi::ArrayExtent::Literal(8),
+                },
+            ),
+            declaration(
+                3,
+                StructuralTypeShape::ElementView {
+                    element: id(1),
+                    access: Some(StructuralAccess::SharedBorrow),
+                },
+            ),
+        ];
+        let lookup = |target| types.iter().find(|decl| decl.id == target);
+
+        let mut goals = Vec::new();
+        assert_eq!(
+            visit_runtime_index_goals(
+                types.iter(),
+                lookup,
+                id(2),
+                &[StructuralPathSegment::RuntimeIndex {
+                    index: v_u32,
+                    obligation,
+                }],
+                &values,
+                |_| None,
+                |_| None,
+                |id, goal| goals.push((id, goal)),
+            ),
+            Ok(())
+        );
+        assert_eq!(goals.len(), 1);
+
+        let mut view_goals = Vec::new();
+        assert_eq!(
+            visit_runtime_index_goals(
+                types.iter(),
+                lookup,
+                id(3),
+                &[StructuralPathSegment::RuntimeIndex {
+                    index: v_u64,
+                    obligation,
+                }],
+                &values,
+                |_| None,
+                |_| Some(v_len),
+                |id, goal| view_goals.push((id, goal)),
+            ),
+            Ok(())
+        );
+        assert_eq!(view_goals.len(), 1);
+
+        // Boolean or address selectors on fixed arrays, or non-u64 selectors on views, are refused.
+        for (root, selector, measured) in [
+            (id(2), v_bool, None),
+            (id(2), v_addr, None),
+            (id(3), v_u32, Some(v_len)),
+        ] {
+            assert_eq!(
+                visit_runtime_index_goals(
+                    types.iter(),
+                    lookup,
+                    root,
+                    &[StructuralPathSegment::RuntimeIndex {
+                        index: selector,
+                        obligation,
+                    }],
+                    &values,
+                    |_| None,
+                    |_| measured,
+                    |_, _| {},
+                ),
+                Err(RuntimeIndexGoalError::UnsupportedSelector)
+            );
+        }
+        assert_eq!(
+            visit_runtime_index_goals(
+                types.iter(),
+                lookup,
+                id(3),
+                &[StructuralPathSegment::RuntimeIndex {
+                    index: v_u64,
+                    obligation,
+                }],
+                &values,
+                |_| None,
+                |_| None,
+                |_, _| {},
+            ),
+            Err(RuntimeIndexGoalError::MissingExtent)
+        );
+    }
 }

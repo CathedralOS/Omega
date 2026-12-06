@@ -1158,13 +1158,9 @@ impl<'a> Elaboration<'a> {
                     self.denotation.denote(&relation.conclusion)?,
                     self.denotation.denote(&proof.conclusion)?,
                 );
-                let d = self.denotation.weakening_evidence(pt, ev, gt)?;
-                self.finish_or_instance(
-                    AcceptedProofRule::IntegerOrderWeakening,
-                    d,
-                    vec![relation.conclusion.clone()],
-                    vec![ev],
-                    &proof.conclusion,
+                self.rules.insert(AcceptedProofRule::IntegerOrderWeakening);
+                self.denotation.weakening_evidence(pt, ev, gt)?.ok_or(
+                    BoundedDenotationError::Unsupported("integer order weakening"),
                 )
             }
             ProofRule::IntegerLessOrEqualTransitivity {
@@ -1201,16 +1197,12 @@ impl<'a> Elaboration<'a> {
                     self.denotation.denote(&b.conclusion)?,
                     self.denotation.denote(&proof.conclusion)?,
                 );
-                let d = self
-                    .denotation
-                    .order_transitivity_evidence(ft, f, st, s, gt)?;
-                self.finish_or_instance(
-                    rule,
-                    d,
-                    vec![a.conclusion.clone(), b.conclusion.clone()],
-                    vec![f, s],
-                    &proof.conclusion,
-                )
+                self.rules.insert(rule);
+                self.denotation
+                    .order_transitivity_evidence(ft, f, st, s, gt)?
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "integer order transitivity",
+                    ))
             }
             ProofRule::IntegerOrderAntisymmetry { forward, backward } => {
                 let (fe, be) = (ops.take(forward), ops.take(backward));
@@ -1304,14 +1296,11 @@ impl<'a> Elaboration<'a> {
                     .ok_or(BoundedDenotationError::Unsupported(
                         "integer order substitution",
                     ))?;
-                // RETIRE-PROVISIONAL-ARITHMETIC-RULES: the remaining assumption only
-                // projects this proved order onto the source carrier's exact expressions.
-                self.rule_instance(
-                    AcceptedProofRule::IntegerOrderSubstitution,
-                    vec![lifted],
-                    vec![evidence],
-                    &proof.conclusion,
-                )
+                self.denotation
+                    .exact_order_correspondence(&lifted, evidence, &proof.conclusion)?
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "integer order substitution",
+                    ))
             }
             ProofRule::IntegerAffineBound {
                 root_bound,
@@ -1438,27 +1427,21 @@ impl<'a> Elaboration<'a> {
                 )
                 .map_err(BoundedDenotationError::Certificate)?;
                 let (def, var) = self.cited_axiom(*definition_axiom)?;
-                let d = self.denotation.exact_binary_definition_bound_evidence(
-                    spec,
-                    &left_bound.conclusion,
-                    l,
-                    &right_bound.conclusion,
-                    r,
-                    &def,
-                    var,
-                    &proof.conclusion,
-                )?;
-                self.finish_or_instance(
-                    rule,
-                    d,
-                    vec![
-                        left_bound.conclusion.clone(),
-                        right_bound.conclusion.clone(),
-                        def,
-                    ],
-                    vec![l, r, var],
-                    &proof.conclusion,
-                )
+                self.rules.insert(rule);
+                self.denotation
+                    .exact_binary_definition_bound_evidence(
+                        spec,
+                        &left_bound.conclusion,
+                        l,
+                        &right_bound.conclusion,
+                        r,
+                        &def,
+                        var,
+                        &proof.conclusion,
+                    )?
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "integer exact binary definition bound",
+                    ))
             }
             ProofRule::IntegerCastBound {
                 root_bound,
@@ -1473,27 +1456,22 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                 )
                 .map_err(BoundedDenotationError::Certificate)?;
-                let (mut ps, mut evs) = (vec![root_bound.conclusion.clone()], vec![root]);
+                let mut ax_evs = Vec::with_capacity(cits.len());
                 for &i in &cits {
-                    let (p, v) = self.cited_axiom(i)?;
-                    ps.push(p);
-                    evs.push(v);
+                    let (_, v) = self.cited_axiom(i)?;
+                    ax_evs.push(v);
                 }
-                let d = self.denotation.cast_bound_evidence(
-                    &root_bound.conclusion,
-                    evs[0],
-                    &chain,
-                    &evs[1..],
-                    self.axioms,
-                    &proof.conclusion,
-                )?;
-                self.finish_or_instance(
-                    AcceptedProofRule::IntegerCastBound,
-                    d,
-                    ps,
-                    evs,
-                    &proof.conclusion,
-                )
+                self.rules.insert(AcceptedProofRule::IntegerCastBound);
+                self.denotation
+                    .cast_bound_evidence(
+                        &root_bound.conclusion,
+                        root,
+                        &chain,
+                        &ax_evs,
+                        self.axioms,
+                        &proof.conclusion,
+                    )?
+                    .ok_or(BoundedDenotationError::Unsupported("integer cast bound"))
             }
             ProofRule::IntegerCorrelatedForbiddenRoots { witness } => {
                 let (cits, chk) = integer_bound_rules::correlated_forbidden_roots_relation(
