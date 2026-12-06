@@ -2487,49 +2487,39 @@ machine emit_make_slice(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64,
         let a_off: u64 = place_off(ir, arr_p);
         let h_off: u64 = place_off(ir, hdr_p);
         let ptr_op: u8 = match ir.places[arr_p].type_id == |fir|::TY_ARRAY { true -> 141, _ -> 139 };
-        let is_static_str: bool = ir.places[arr_p].lifetime_origin == 255 && ir.places[arr_p].type_id == |fir|::TY_ARRAY && arr_len > 0 && arr_len <= 256;
+        let is_static_str: bool = ir.places[arr_p].lifetime_origin == 255 && ir.places[arr_p].type_id == |fir|::TY_ARRAY;
         transition {
             h_off <= 8 -> false,
-            is_static_str -> do_static_str(ir, out, vb, dst_v, arr_p, a_off, h_off, ptr_op, arr_len),
+            is_static_str -> do_static_str(ir, out, vb, dst_v, arr_p, h_off, arr_len),
             _ -> {
                 let ok_p: bool = emit_rbp_byte(out, ptr_op, a_off);
                 finish_ms(ok_p, out, vb, dst_v, h_off, arr_len)
             }
         }
     }
-    machine do_static_str(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, arr_p: u64, a_off: u64, h_off: u64, ptr_op: u8, arr_len: u64) -> bool
-    requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, arr_p < |fir|::MAX_PLACES, h_off > 8, arr_len > 0, arr_len <= 256 terminates? {
-        mutable sbuf: [u8; 256];
+    machine do_static_str(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, arr_p: u64, h_off: u64, arr_len: u64) -> bool
+    requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, arr_p < |fir|::MAX_PLACES, h_off > 8 terminates? {
         let at: u64 = match dst_v < |fir|::MAX_VALS { true -> ir.vals[dst_v].def_inst, _ -> 0 };
-        transition |constant_bytes|::read_array(ir, arr_p, at, @mutable sbuf[..arr_len]) {
+        let ok: bool = arr_len <= OUT_BUF_CAP && push_u8(out, 233) && push_u32_le(out, arr_len as u32);
+        let start: u64 = out.len;
+        transition ok && arr_len <= OUT_BUF_CAP && start <= OUT_BUF_CAP && arr_len <= OUT_BUF_CAP - start {
             true -> {
-                let ok_p: bool = emit_inline_str(@sbuf, arr_len, out);
-                finish_ms(ok_p, out, vb, dst_v, h_off, arr_len)
+                let placed: bool = write_static_backing(ir, arr_p, at, start, arr_len, out);
+                finish_ms(placed, out, vb, dst_v, h_off, arr_len)
             },
-            _ -> {
-                let ok_p: bool = emit_rbp_byte(out, ptr_op, a_off);
-                finish_ms(ok_p, out, vb, dst_v, h_off, arr_len)
-            }
+            _ -> false
         }
     }
-    machine emit_inline_str(sbuf: @[u8; 256], arr_len: u64, out: @mutable OutputBuffer) -> bool
-    requires arr_len > 0, arr_len <= 256 terminates? {
-        let disp: u32 = (4294967296 - (arr_len + 7)) as u32;
-        push_u8(out, 233) && push_u32_le(out, arr_len as u32)               // jmp +arr_len
-            && emit_sb_loop(sbuf, 0, arr_len, out)                          // static string bytes in .text
-            && push_u8(out, 72) && push_u8(out, 141) && push_u8(out, 5) && push_u32_le(out, disp) // lea rax, [rip - (arr_len + 7)]
-    }
-    machine emit_sb_loop(sbuf: @[u8; 256], k: u64, arr_len: u64, out: @mutable OutputBuffer) -> bool
-    requires arr_len <= 256 terminates? {
-        transition k < arr_len && k < 256 {
-            true -> step_esb(sbuf, k, arr_len, out),
-            _ -> true
-        }
-    }
-    machine step_esb(sbuf: @[u8; 256], k: u64, arr_len: u64, out: @mutable OutputBuffer) -> bool
-    requires k < 256, arr_len <= 256 terminates? {
-        transition push_u8(out, sbuf[k]) {
-            true -> emit_sb_loop(sbuf, k + 1, arr_len, out),
+    // Jump over the immutable backing and form its address relative to the end of LEA.
+    machine write_static_backing(ir: @|fir|::FlatIR, place: u64, at: u64, start: u64, len: u64, out: @mutable OutputBuffer) -> bool
+    requires start <= OUT_BUF_CAP, len <= OUT_BUF_CAP, len <= OUT_BUF_CAP - start terminates? {
+        let end: u64 = start + len;
+        let disp: u32 = (4294967296 - (len + 7)) as u32;
+        transition |constant_bytes|::read_array(ir, place, at, @mutable out.bytes[start..end]) {
+            true -> {
+                out.len = end;
+                push_u8(out, 72) && push_u8(out, 141) && push_u8(out, 5) && push_u32_le(out, disp)
+            },
             _ -> false
         }
     }

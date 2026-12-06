@@ -303,6 +303,29 @@ def main():
             ("unknown replacement", 'mutable octets: [u8; 1] = "A"; octets[0] = value;', "@octets[..]", "ascii_only", None),
         ])
 
+    # Both returned literals remain live across the second call.
+    with scratch_dir() as tmp:
+        root = Path(tmp)
+        first = "A" * 257
+        second = "B" * 257
+        (root / "main.omg").write_text(
+            f'machine first() -> @[u8] {{ "{first}" }}\n'
+            f'machine second() -> @[u8] {{ "{second}" }}\n'
+            """machine main() crashes? Trap {
+    let a: @[u8] = first();
+    let b: @[u8] = second();
+    transition a.length == 257 && b.length == 257 {
+        true -> { transition a[0] == 65 && b[0] == 66 { true -> {}, _ -> fail() } },
+        _ -> fail()
+    }
+    machine fail() crashes Trap { crash Trap; }
+}
+"""
+        )
+        write_build(root, native_tgt)
+        for compiler in compilers:
+            run_native(compiler, root, native_tgt)
+
     # 3. Compile-time rejections: unknown member, unknown alias, unrelated module, wrong arg type.
     with scratch_dir() as tmp:
         root = Path(tmp)
