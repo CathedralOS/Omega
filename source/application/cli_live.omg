@@ -913,11 +913,15 @@ reaches |process_authority|::ProcessArguments terminates? {
 
     machine append(av: @mutable |cli_spec|::CliArgv, bytes: @mutable [u8; 2048], index: u64, length: u64) -> bool
     reaches |process_authority|::ProcessArguments terminates? {
-        transition index <= 32 && length <= 2048 {
-            true -> match |cli_spec|::argv_push(av, @bytes[0..length]) {
-                true -> read_next(av, bytes, index + 1),
-                _ -> false
-            },
+        transition index <= 32 && push_complete(av, bytes, length) {
+            true -> read_next(av, bytes, index + 1),
+            _ -> false
+        }
+    }
+
+    machine push_complete(av: @mutable |cli_spec|::CliArgv, bytes: @[u8; 2048], length: u64) -> bool terminates? {
+        transition length <= 2048 {
+            true -> |cli_spec|::argv_push(av, @bytes[0..length]),
             _ -> false
         }
     }
