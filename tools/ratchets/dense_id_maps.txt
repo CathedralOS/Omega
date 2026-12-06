@@ -11,9 +11,6 @@
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/traversal.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/synchronous_calls/synchronous_calls.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/scalars/leaf_operations/semantics.rs
-10 source-rust/subsystems/compiler/psi/semantics/src/storage/activation_storage/flow.rs
-4 source-rust/subsystems/compiler/psi/semantics/src/storage/arrival_storage.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/storage/borrowed_storage/borrowed_storage.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/storage/storage_dependencies.rs
 11 source-rust/subsystems/compiler/psi/semantics/src/structural/owned_structure/owned_structure.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/structural/projections/primitive_place.rs
