@@ -857,7 +857,7 @@ fn wholly_anonymous_arithmetic_lands_exactly_or_is_refused() {
     // The spec makes the first three errors in the program, so they are
     // rejected; a remainder is an operator the reader has no anonymous
     // meaning for.
-    use terminal_check_tables::RefusalReason::{Unsupported, Violation};
+    use terminal_check_tables::RefusalReason::Violation;
     for (handle, reason, expected) in [
         (
             half,
@@ -876,8 +876,8 @@ fn wholly_anonymous_arithmetic_lands_exactly_or_is_refused() {
         ),
         (
             remainder,
-            Unsupported,
-            "expression anonymous operation without an exact meaning",
+            Violation,
+            "anonymous operation has no exact rational meaning",
         ),
     ] {
         let refusal = read(&mut program, handle).unwrap_err();
@@ -2571,7 +2571,7 @@ fn scalar_types_come_from_builtin_slots_not_spellings() {
     );
     assert_eq!(typed.type_reference_symbol(builtin), u32_slot);
     assert_eq!(typed.type_reference_symbol(nominal), impostor);
-    let mut program = Program::new(&typed, false);
+    let program = Program::new(&typed, false);
     assert_eq!(
         program.scalar_type(machine(), f32_type),
         Ok(ScalarType::IeeeFloat(
@@ -2590,9 +2590,17 @@ fn scalar_types_come_from_builtin_slots_not_spellings() {
             IntegerType::new(IntegerSign::Unsigned, 32).unwrap()
         ))
     );
-    let detail = |handle| program.scalar_type(machine(), handle).unwrap_err().detail;
-    assert_eq!(detail(nominal), "type nominal type");
-    let unresolved_refusal = program.scalar_type(machine(), unresolved).unwrap_err();
+    let refusal_of = |handle| program.scalar_type(machine(), handle).unwrap_err();
+    let nominal_refusal = refusal_of(nominal);
+    assert_eq!(
+        nominal_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        nominal_refusal.detail,
+        "expected a scalar type, not a nominal type"
+    );
+    let unresolved_refusal = refusal_of(unresolved);
     assert_eq!(
         unresolved_refusal.reason,
         terminal_check_tables::RefusalReason::ForeignIdentity
@@ -2601,8 +2609,67 @@ fn scalar_types_come_from_builtin_slots_not_spellings() {
         unresolved_refusal.detail,
         "scalar type reference without a symbol"
     );
-    assert_eq!(detail(atomic), "type atomic");
-    assert_eq!(detail(reference), "type reference");
+    let atomic_refusal = refusal_of(atomic);
+    assert_eq!(
+        atomic_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        atomic_refusal.detail,
+        "atomic storage is not a scalar value type"
+    );
+    let reference_refusal = refusal_of(reference);
+    assert_eq!(
+        reference_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        reference_refusal.detail,
+        "expected a scalar type, not a reference type"
+    );
+    assert_eq!(
+        super::types::atom_type(symbols::BuiltinTypeAtom::SyscallResult, machine())
+            .unwrap_err()
+            .reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(
+        super::types::atom_type(symbols::BuiltinTypeAtom::UInt, machine())
+            .unwrap_err()
+            .reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(
+        super::types::atom_type(symbols::BuiltinTypeAtom::Slice, machine())
+            .unwrap_err()
+            .reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    let unit_ref = typed.type_reference_table.insert(TypeReferenceNode::Unit);
+    let mut program = Program::new(&typed, false);
+    assert_eq!(
+        program.scalar_type(machine(), unit_ref).unwrap_err().reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        program
+            .declared_value_shape(machine(), unit_ref, &[])
+            .unwrap_err()
+            .reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    let wrapping_lit = numeric_literals::IntegerLiteral::from_value(1).with_landing(
+        numeric_literals::IntegerLanding {
+            landed_type: numeric_literals::LandedIntegerType::U8,
+            domain: numerics::arithmetic::ArithmeticDomain::Wrapping,
+        },
+    );
+    assert_eq!(
+        Program::require_exact_integer_literal(machine(), &wrapping_lit)
+            .unwrap_err()
+            .reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
     assert_eq!(
         program.result_type(machine(), TypeReferenceHandle::invalid()),
         Ok(None)

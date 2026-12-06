@@ -117,12 +117,19 @@ pub(in crate::read) fn atom_type(atom: BuiltinTypeAtom, machine: MachineId) -> C
         BuiltinTypeAtom::F64 => Ok(ScalarType::IeeeFloat(
             semantic_vocabulary::IeeeFloatFormat::Binary64,
         )),
-        BuiltinTypeAtom::Slice => Err(refuse_at(machine, Unserved::Type("slice"))),
-        BuiltinTypeAtom::SyscallResult => Err(refuse_at(machine, Unserved::Type("syscall result"))),
-        BuiltinTypeAtom::Terminal => Err(refuse_at(machine, Unserved::Type("terminal"))),
-        BuiltinTypeAtom::UInt | BuiltinTypeAtom::Int => {
-            Err(refuse_at(machine, Unserved::Type("anonymous integer")))
-        }
+        BuiltinTypeAtom::Slice => Err(crate::reject(
+            machine,
+            crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            "slice is not a scalar value type",
+        )),
+        BuiltinTypeAtom::SyscallResult | BuiltinTypeAtom::Terminal => Err(foreign_at(
+            machine,
+            "non-value builtin atom in scalar type position",
+        )),
+        BuiltinTypeAtom::UInt | BuiltinTypeAtom::Int => Err(foreign_at(
+            machine,
+            "unresolved anonymous integer atom in scalar type position",
+        )),
         BuiltinTypeAtom::AtomicBool
         | BuiltinTypeAtom::AtomicI8
         | BuiltinTypeAtom::AtomicI16
@@ -132,7 +139,11 @@ pub(in crate::read) fn atom_type(atom: BuiltinTypeAtom, machine: MachineId) -> C
         | BuiltinTypeAtom::AtomicU16
         | BuiltinTypeAtom::AtomicU32
         | BuiltinTypeAtom::AtomicU64
-        | BuiltinTypeAtom::Atomic => Err(refuse_at(machine, Unserved::Type("atomic"))),
+        | BuiltinTypeAtom::Atomic => Err(crate::reject(
+            machine,
+            crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            "atomic storage is not a scalar value type",
+        )),
     }
 }
 
@@ -400,7 +411,7 @@ mod tests {
         };
         use numeric_literals::{FloatLiteral, IntegerLiteral};
         use semantic_vocabulary::IeeeFloatFormat;
-        use terminal_check_tables::RefusalReason::{Unsupported, Violation};
+        use terminal_check_tables::RefusalReason::Violation;
 
         let machine = MachineId::new(1).unwrap();
         let source = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
@@ -492,14 +503,14 @@ mod tests {
             Ok(semantic_vocabulary::IeeeFloatValue::Binary32(0x3fc0_0000))
         );
 
-        // Anonymous remainder remains honestly Unsupported.
+        // Wholly anonymous remainder is a language-rule Violation.
         assert_eq!(
             program
                 .anonymous_value(machine, rem, Some(i32_type), AnonymousLanding::Implicit)
                 .err()
                 .unwrap()
                 .reason,
-            Unsupported
+            Violation
         );
     }
 

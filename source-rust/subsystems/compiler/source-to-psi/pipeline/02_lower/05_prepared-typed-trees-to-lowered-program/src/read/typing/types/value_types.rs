@@ -42,6 +42,7 @@ impl Program<'_> {
         scope: &[(symbols::SymbolHandle, ValueType)],
     ) -> Checked<bool> {
         let unserved = || refuse_at(id, Unserved::Type("unresolved formal shape"));
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         let mut source_scope = self.source_scope.clone();
         for _ in 0..=self.typed.type_reference_table.type_reference_count() {
             if !handle.is_valid() {
@@ -73,10 +74,17 @@ impl Program<'_> {
                     if self.typed.symbols.builtin_type_atom(*symbol).is_some() {
                         return Ok(true);
                     }
-                    return self
-                        .data_declaration(*symbol)
-                        .map(|_| false)
-                        .ok_or_else(unserved);
+                    if self.data_declaration(*symbol).is_some() {
+                        return Ok(false);
+                    }
+                    if self.typed.symbols.get(*symbol).kind == symbols::SymbolKind::TypeParameter {
+                        return Err(unserved());
+                    }
+                    return Err(crate::reject(
+                        id,
+                        no_span,
+                        "formal type name does not refer to a declared value type",
+                    ));
                 }
                 TypeReferenceNode::Constrained { base_type, .. } => handle = *base_type,
                 TypeReferenceNode::Generic { base_symbol, .. } => {
@@ -88,7 +96,17 @@ impl Program<'_> {
                     {
                         return Ok(false);
                     }
-                    return Err(unserved());
+                    if self.typed.symbols.symbols().nodes().is_valid(*base_symbol)
+                        && self.typed.symbols.get(*base_symbol).kind
+                            == symbols::SymbolKind::TypeAlias
+                    {
+                        return Err(unserved());
+                    }
+                    return Err(crate::reject(
+                        id,
+                        no_span,
+                        "generic formal type does not refer to a declared value type",
+                    ));
                 }
                 TypeReferenceNode::Callable { contract } => {
                     if !self.typed.runtime_callable_contracts.is_valid(*contract) {
@@ -102,8 +120,19 @@ impl Program<'_> {
                 TypeReferenceNode::Reference { .. }
                 | TypeReferenceNode::FixedArray { .. }
                 | TypeReferenceNode::Slice { .. } => return Ok(false),
-                TypeReferenceNode::ConstExpression(_) | TypeReferenceNode::Unit => {
-                    return Err(unserved());
+                TypeReferenceNode::ConstExpression(_) => {
+                    return Err(crate::reject(
+                        id,
+                        no_span,
+                        "const expression cannot be used as a value type",
+                    ));
+                }
+                TypeReferenceNode::Unit => {
+                    return Err(crate::reject(
+                        id,
+                        no_span,
+                        "unit cannot be used as a value type",
+                    ));
                 }
             }
         }
@@ -131,13 +160,33 @@ impl Program<'_> {
                 }
                 match typed.symbols.builtin_type_atom(*symbol) {
                     Some(atom) => atom_type(atom, id),
-                    None => unserved("nominal type"),
+                    None => Err(crate::reject(
+                        id,
+                        no_span,
+                        "expected a scalar type, not a nominal type",
+                    )),
                 }
             }
-            TypeReferenceNode::Reference { .. } => unserved("reference"),
-            TypeReferenceNode::Constrained { .. } => unserved("constrained"),
-            TypeReferenceNode::FixedArray { .. } => unserved("fixed array"),
-            TypeReferenceNode::Slice { .. } => unserved("slice"),
+            TypeReferenceNode::Reference { .. } => Err(crate::reject(
+                id,
+                no_span,
+                "expected a scalar type, not a reference type",
+            )),
+            TypeReferenceNode::Constrained { .. } => Err(crate::reject(
+                id,
+                no_span,
+                "expected an unqualified scalar type, not a constrained type",
+            )),
+            TypeReferenceNode::FixedArray { .. } => Err(crate::reject(
+                id,
+                no_span,
+                "expected a scalar type, not a fixed array type",
+            )),
+            TypeReferenceNode::Slice { .. } => Err(crate::reject(
+                id,
+                no_span,
+                "expected a scalar type, not a slice type",
+            )),
             TypeReferenceNode::Generic {
                 base_symbol,
                 lifetime_arguments,
@@ -145,7 +194,11 @@ impl Program<'_> {
                 ..
             } => {
                 let Some(sign) = typed.symbols.integer_family(*base_symbol) else {
-                    return unserved("generic application");
+                    return Err(crate::reject(
+                        id,
+                        no_span,
+                        "expected a scalar type, not a generic nominal application",
+                    ));
                 };
                 if !lifetime_arguments.is_empty() {
                     return Err(crate::reject(
@@ -211,7 +264,11 @@ impl Program<'_> {
                 }
                 unserved("integer width without an owned const binder")
             }
-            TypeReferenceNode::ConstExpression(_) => unserved("const expression"),
+            TypeReferenceNode::ConstExpression(_) => Err(crate::reject(
+                id,
+                no_span,
+                "a const expression is not a scalar type",
+            )),
             TypeReferenceNode::Callable { contract } => {
                 if !typed.runtime_callable_contracts.is_valid(*contract) {
                     return Err(foreign_at(
@@ -225,7 +282,11 @@ impl Program<'_> {
                     .map(ScalarType::Callable)
                     .ok_or_else(|| refuse_at(id, Unserved::Type("unprepared runtime callable")))
             }
-            TypeReferenceNode::Unit => unserved("unit as a value"),
+            TypeReferenceNode::Unit => Err(crate::reject(
+                id,
+                no_span,
+                "unit cannot be used as a value type",
+            )),
         }
     }
 

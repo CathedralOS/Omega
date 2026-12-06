@@ -6,7 +6,8 @@
 
 use crate::tests::*;
 
-const ADDRESS_CAST: &str = "expression cast with no exact conversion";
+const ADDRESS_CAST: &str =
+    "this carrier cast has no exact conversion between its operand and target scalar types";
 
 /// Each helper casts an unbounded integer to `address`, which the reader
 /// refuses: an exact conversion reaches `address` only from a fixed-width
@@ -60,9 +61,22 @@ fn not_supported(verdicts: &[Result<RouteVerdict, crate::CompilationRefusal>]) -
         .collect()
 }
 
+/// The statement of each verdict that rejects a construct for a language rule violation.
+fn rule_violations(verdicts: &[Result<RouteVerdict, crate::CompilationRefusal>]) -> Vec<String> {
+    verdicts
+        .iter()
+        .filter_map(|verdict| match verdict {
+            Ok(RouteVerdict::Rejected { violations, .. }) if violations.len() == 1 => {
+                Some(violations[0].statement.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn every_refused_body_is_its_own_verdict() {
-    let refused = not_supported(&verdicts(THREE_HELPERS));
+    let refused = rule_violations(&verdicts(THREE_HELPERS));
     assert_eq!(refused.len(), 3, "{refused:#?}");
     for (detail, helper) in refused.iter().zip(["first", "second", "third"]) {
         assert!(
@@ -78,7 +92,7 @@ fn every_refused_body_is_its_own_verdict() {
 /// refusal of the program whose only problem is `second`.
 #[test]
 fn going_on_after_a_refusal_reports_what_each_machine_meets_alone() {
-    let together = not_supported(&verdicts(THREE_HELPERS));
+    let together = rule_violations(&verdicts(THREE_HELPERS));
     assert_eq!(together.len(), 3, "{together:#?}");
     for (number, expected) in together.iter().enumerate() {
         let mut alone = THREE_HELPERS.to_owned();
@@ -91,7 +105,7 @@ fn going_on_after_a_refusal_reports_what_each_machine_meets_alone() {
             }
         }
         assert_eq!(
-            not_supported(&verdicts(&alone)),
+            rule_violations(&verdicts(&alone)),
             std::slice::from_ref(expected)
         );
     }
