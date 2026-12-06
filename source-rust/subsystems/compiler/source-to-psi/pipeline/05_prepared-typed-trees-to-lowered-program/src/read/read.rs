@@ -620,7 +620,7 @@ fn span<T, Rows>(
     machine: MachineId,
     what: &'static str,
 ) -> Checked<Rows> {
-    read(span).ok_or_else(|| refuse(machine, Construct::Machine, Unserved::Machine(what)))
+    read(span).ok_or_else(|| crate::publication::identity(machine, what))
 }
 impl<'t> Program<'t> {
     /// Each alternative in a finite family still checks the generic contract.
@@ -635,10 +635,9 @@ impl<'t> Program<'t> {
         if self.type_purpose == storage_metadata::TypePurpose::StorageDescription
             || bodies != self.symbols.len()
         {
-            return Err(refuse(
+            return Err(crate::publication::identity(
                 entry,
-                Construct::Machine,
-                Unserved::Declaration("storage metadata before the complete body closure"),
+                "storage metadata before the complete body closure",
             ));
         }
         self.type_purpose = storage_metadata::TypePurpose::StorageDescription;
@@ -833,13 +832,7 @@ impl<'t> Program<'t> {
     /// Deduplicates call headers by sorting complete selected identities once,
     /// keeping distinct requirement applications separate.
     pub fn finish_declarations(&mut self, diagnostic: MachineId) -> Checked<()> {
-        let unavailable = |reason| {
-            refuse(
-                diagnostic,
-                Construct::Machine,
-                Unserved::Declaration(reason),
-            )
-        };
+        let unavailable = |reason| crate::publication::identity(diagnostic, reason);
         let mut ordered = Vec::with_capacity(self.declarations.len());
         for (coordinate, contract) in self.declarations.iter() {
             let source = contract.source;

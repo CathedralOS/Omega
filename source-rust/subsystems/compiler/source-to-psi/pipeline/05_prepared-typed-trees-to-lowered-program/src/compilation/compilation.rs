@@ -6,6 +6,7 @@ mod source_roster;
 
 pub use source_roster::LoweredRosterClosure;
 
+use crate::publication::identity as foreign;
 use crate::source_state::TypedTrees;
 use diagnostics::Diagnostic;
 use lowered_source_publication::source_roster::SourceCompilationRoster;
@@ -445,13 +446,10 @@ pub(crate) fn prepare_closure<'source>(
                 })?;
                 let (_, required) =
                     typed.trait_machine_signature(requirement).ok_or_else(|| {
-                        crate::refuse(
+                        foreign(
                             semantic_vocabulary::MachineId::new(1)
                                 .expect("nonzero diagnostic identity"),
-                            terminal_check_tables::Construct::Machine,
-                            crate::Unserved::Contract(
-                                "bound arrival lost its exact source signature",
-                            ),
+                            "bound arrival lost its exact source signature",
                         )
                     })?;
                 let source = binding.source_span.map_or(
@@ -590,12 +588,9 @@ pub(crate) fn prepare_closure<'source>(
                         .binary_search_by_key(&key, |row| row.key)
                         .map(|position| signatures[position].signature)
                         .map_err(|_| {
-                            crate::refuse(
+                            foreign(
                                 selected.caller,
-                                terminal_check_tables::Construct::Machine,
-                                crate::Unserved::Declaration(
-                                    "selected witness has no exact source call correspondence",
-                                ),
+                                "selected witness has no exact source call correspondence",
                             )
                         })
                 }) {
@@ -893,13 +888,9 @@ pub(crate) struct SelectedSourceCall<'source> {
 fn selected_signature_key(
     selected: &crate::Selected,
 ) -> terminal_check_tables::Checked<SelectedSignatureKey> {
-    let required = selected.required_contract.ok_or_else(|| {
-        crate::refuse(
-            selected.caller,
-            terminal_check_tables::Construct::Machine,
-            crate::Unserved::Declaration("selected witness has no public header"),
-        )
-    })?;
+    let required = selected
+        .required_contract
+        .ok_or_else(|| foreign(selected.caller, "selected witness has no public header"))?;
     Ok((selected.caller, required, selected.implementation))
 }
 
@@ -911,7 +902,6 @@ pub(crate) fn prepare_selected_signatures<'source>(
     source: &crate::SourceFormCorrespondence,
 ) -> terminal_check_tables::Checked<Vec<SelectedSourceCall<'source>>> {
     use crate::source_state::expression::ExpressionNode;
-    use terminal_check_tables::Construct;
     let mut demanded = closure
         .selections
         .iter()
@@ -941,10 +931,9 @@ pub(crate) fn prepare_selected_signatures<'source>(
         .collect::<Vec<_>>();
     invocations.sort_unstable_by_key(|(site, _, _)| *site);
     if let Some(pair) = invocations.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-        return Err(crate::refuse(
+        return Err(foreign(
             pair[0].0.0,
-            Construct::Machine,
-            crate::Unserved::Declaration("selected source call has duplicate emitted sites"),
+            "selected source call has duplicate emitted sites",
         ));
     }
     let mut signatures = Vec::new();
@@ -960,13 +949,7 @@ pub(crate) fn prepare_selected_signatures<'source>(
         if demanded.binary_search(&key).is_err() {
             continue;
         }
-        let unavailable = |reason| {
-            crate::refuse(
-                member,
-                Construct::Machine,
-                crate::Unserved::Declaration(reason),
-            )
-        };
+        let unavailable = |reason| foreign(member, reason);
         let declaration = closure
             .module
             .declaration_contract(required)
@@ -1055,12 +1038,9 @@ pub(crate) fn prepare_selected_signatures<'source>(
     for pair in signatures.windows(2) {
         if pair[0].key == pair[1].key && pair[0].signature != pair[1].signature {
             let (caller, _, _) = pair[0].key;
-            return Err(crate::refuse(
+            return Err(foreign(
                 caller,
-                Construct::Machine,
-                crate::Unserved::Declaration(
-                    "selected witness has different applied public signatures",
-                ),
+                "selected witness has different applied public signatures",
             ));
         }
     }
@@ -1071,12 +1051,9 @@ pub(crate) fn prepare_selected_signatures<'source>(
             .binary_search_by_key(&(caller, required, body), |row| row.key)
             .is_err()
         {
-            return Err(crate::refuse(
+            return Err(foreign(
                 caller,
-                Construct::Machine,
-                crate::Unserved::Declaration(
-                    "selected witness has no exact source call correspondence",
-                ),
+                "selected witness has no exact source call correspondence",
             ));
         }
     }
