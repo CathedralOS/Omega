@@ -74,17 +74,17 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine col_loop(main: @mutable Main) terminates? blocks? {
         transition main.x >= 0 && main.x < 24 { true -> blocks? cell(main), _ -> blocks? emit_row(main) }
     }
-    machine cell(main: @mutable Main) terminates? blocks? {
+    machine cell(main: @mutable Main) requires main.x < 24 terminates? blocks? {
         transition main.x == main.ball_x && main.y == main.ball_y {
             true -> blocks? ball_cell(main),
             _ -> blocks? space_cell(main)
         }
     }
-    machine ball_cell(main: @mutable Main) terminates? blocks? {
+    machine ball_cell(main: @mutable Main) requires main.x < 24 terminates? blocks? {
         main.line[main.x] = 79;
         transition { _ -> blocks? x_step(main) }
     }
-    machine space_cell(main: @mutable Main) terminates? blocks? {
+    machine space_cell(main: @mutable Main) requires main.x < 24 terminates? blocks? {
         main.line[main.x] = 32;
         transition { _ -> blocks? x_step(main) }
     }
@@ -93,7 +93,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine x_step(main: @mutable Main) terminates? blocks? {
         transition main.x >= 0 && main.x < 24 { true -> blocks? x_bump(main), _ -> blocks? emit_row(main) }
     }
-    machine x_bump(main: @mutable Main) terminates? blocks? {
+    machine x_bump(main: @mutable Main) requires main.x < 24 terminates? blocks? {
         main.x = main.x + 1;
         transition { _ -> blocks? col_loop(main) }
     }
@@ -101,7 +101,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         |console|::Console::write_line(@main.line[..]);
         transition main.y >= 0 && main.y < 12 { true -> blocks? y_bump(main), _ -> blocks? row_loop(main) }
     }
-    machine y_bump(main: @mutable Main) terminates? blocks? {
+    machine y_bump(main: @mutable Main) requires main.y < 12 terminates? blocks? {
         main.y = main.y + 1;
         transition { _ -> blocks? row_loop(main) }
     }
@@ -155,7 +155,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         blocks? |clock|::Clock::sleep(40);
         transition main.frame < 70 { true -> blocks? frame_bump(main), _ -> blocks? frame_loop(main) }
     }
-    machine frame_bump(main: @mutable Main) terminates? blocks? {
+    machine frame_bump(main: @mutable Main) requires main.frame < 70 terminates? blocks? {
         main.frame = main.frame + 1;
         transition { _ -> blocks? frame_loop(main) }
     }
