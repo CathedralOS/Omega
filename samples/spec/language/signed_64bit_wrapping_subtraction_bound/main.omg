@@ -2,7 +2,10 @@
 // Expected exit: 0
 
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-machine compute_wrap(lhs: i64 in |numeric_policy|::Wrapping, rhs: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping {
+machine compute_wrap(lhs: i64 in |numeric_policy|::Wrapping, rhs: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping
+    requires (lhs as - |numeric_policy|::Wrapping) >= 80 && (lhs as - |numeric_policy|::Wrapping) <= 120 && (rhs as - |numeric_policy|::Wrapping) >= 20 && (rhs as - |numeric_policy|::Wrapping) <= 40
+    ensures (result as - |numeric_policy|::Wrapping) >= 40 && (result as - |numeric_policy|::Wrapping) <= 100
+{
     lhs - rhs
 }
 

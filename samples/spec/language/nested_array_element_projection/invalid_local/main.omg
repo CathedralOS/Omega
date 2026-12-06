@@ -28,7 +28,7 @@ machine main() crashes? Trap {
         true -> run(row),
         _ -> bad()
     }
-    machine run(r: Row) crashes? Trap {
+    machine run(r: Row) requires r.cells[2] <= 80 crashes? Trap {
         let spare: u64 = probe(r, 2);
         transition spare == 30 {
             true -> done(),

@@ -17,7 +17,9 @@ machine verify_payload(value: u64) -> u64
     headroom + margin
 }
 
-machine extract(packet: Packet) -> u64 {
+machine extract(packet: Packet) -> u64
+    ensures result >= 39u64 && result <= 80u64
+{
     transition packet {
         Packet::Alpha { v } -> v,
         Packet::Beta { v } -> v,

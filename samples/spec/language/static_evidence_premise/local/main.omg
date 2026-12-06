@@ -22,6 +22,7 @@ NoKept satisfies Kept {
 machine project<const Proof: Kept>(kept: bool) -> bool
 requires kept == true
 requires Proof::holds(kept)
+ensures result == Proof::holds(kept)
 {
     Proof::holds(kept)
 }

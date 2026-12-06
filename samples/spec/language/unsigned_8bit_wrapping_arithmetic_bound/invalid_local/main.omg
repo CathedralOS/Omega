@@ -2,7 +2,10 @@
 // Invalid: widened inputs produce sum of 105u8, failing verify_sum requires contract.
 
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-machine compute_wrap(lhs: u8 in |numeric_policy|::Wrapping, rhs: u8 in |numeric_policy|::Wrapping) -> u8 in |numeric_policy|::Wrapping {
+machine compute_wrap(lhs: u8 in |numeric_policy|::Wrapping, rhs: u8 in |numeric_policy|::Wrapping) -> u8 in |numeric_policy|::Wrapping
+    requires (lhs as - |numeric_policy|::Wrapping) >= 40 && (lhs as - |numeric_policy|::Wrapping) <= 85 && (rhs as - |numeric_policy|::Wrapping) >= 10 && (rhs as - |numeric_policy|::Wrapping) <= 20
+    ensures (result as - |numeric_policy|::Wrapping) >= 50 && (result as - |numeric_policy|::Wrapping) <= 105
+{
     lhs + rhs
 }
 

@@ -3,7 +3,9 @@
 // builtin f64 equality: equal carriers compare true, so `direct == false` is unprovable.
 domain f64::Marked;
 
-machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool {
+machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool
+ensures result == false
+{
     false
 }
 

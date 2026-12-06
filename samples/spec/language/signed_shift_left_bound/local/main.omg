@@ -15,7 +15,10 @@ machine main() crashes? Trap {
         true -> shift_step(val),
         _ -> bad()
     }
-    machine shift_step(v: i64) {
+    machine shift_step(v: i64)
+        requires v >= 25i64 && v <= 25i64
+        crashes? Trap
+    {
         let loc: i64 = v;
         let shifted: i64 = shift_left(loc);
         transition shifted >= 100i64 && shifted <= 100i64 {
@@ -23,7 +26,9 @@ machine main() crashes? Trap {
             _ -> bad()
         }
     }
-    machine done(s: i64) {
+    machine done(s: i64)
+        requires s >= 100i64 && s <= 100i64
+    {
         let diff: i64 = s - 100i64;
     }
     machine bad() crashes Trap {

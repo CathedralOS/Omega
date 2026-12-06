@@ -6,7 +6,7 @@ requires scale <= 5
     scale
 }
 
-machine nine() -> u64 { 9u64 }
+machine nine() -> u64 ensures result == 9 { 9u64 }
 
 data Main { hits: i32 in |numeric_policy|::Wrapping; }
 

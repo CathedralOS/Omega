@@ -3,6 +3,7 @@
 
 machine compute_diff(lhs: i8, rhs: i8) -> i8
     requires lhs >= 60 && lhs <= 100, rhs >= 10 && rhs <= 20
+    ensures result >= 40 && result <= 90
 {
     lhs - rhs
 }
