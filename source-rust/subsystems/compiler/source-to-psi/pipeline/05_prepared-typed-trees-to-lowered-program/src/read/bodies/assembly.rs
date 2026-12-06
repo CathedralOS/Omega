@@ -22,7 +22,17 @@ use language_core::inline_assembly::{
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 use semantic_vocabulary::{MachineId, ServiceId, ServiceReachId, ValueId};
 use symbols::SymbolHandle;
-use terminal_check_tables::Checked;
+use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason, RefusalSite};
+
+fn foreign(id: MachineId, detail: impl Into<String>) -> Refusal {
+    Refusal {
+        reason: RefusalReason::ForeignIdentity,
+        site: RefusalSite::Machine(id, Construct::Machine),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
 
 impl Program<'_> {
     fn asm_intrinsic_name<'a>(
@@ -52,7 +62,6 @@ impl Program<'_> {
         label: &'static str,
         source: SourceOrigin,
     ) -> Checked<(ServiceReachId, ServiceId)> {
-        let unsupported = |what| refuse_at(id, Unserved::Statement(what));
         let typed = self.typed;
         let machine_symbol = self.machine_symbol(id)?;
         let machine_scope = typed
@@ -72,25 +81,30 @@ impl Program<'_> {
                 })
         });
         let owner = providers.next().ok_or_else(|| {
-            unsupported(match vocabulary {
-                CoreVocabulary::PortIoService => {
-                    "assembly operation requires the canonical PortIo service in scope"
-                }
-                CoreVocabulary::InterruptControlService => {
-                    "assembly operation requires the canonical InterruptControl service in scope"
-                }
-                _ => "assembly operation requires the canonical MachineControl service in scope",
-            })
+            reject(
+                id,
+                source,
+                match vocabulary {
+                    CoreVocabulary::PortIoService => {
+                        "assembly operation requires the canonical PortIo service in scope"
+                    }
+                    CoreVocabulary::InterruptControlService => {
+                        "assembly operation requires the canonical InterruptControl service in scope"
+                    }
+                    _ => "assembly operation requires the canonical MachineControl service in scope",
+                },
+            )
         })?;
         if providers.next().is_some() {
-            return Err(unsupported(
+            return Err(foreign(
+                id,
                 "assembly operation has ambiguous canonical service identities",
             ));
         }
         let source_service = typed
             .service_reaches
             .id_for_symbol(owner.symbol)
-            .ok_or_else(|| unsupported("assembly operation has no applied service identity"))?;
+            .ok_or_else(|| foreign(id, "assembly operation has no applied service identity"))?;
         if let Some(ceiling) =
             crate::publication::reach::written_ceiling(typed, id, self.machine_symbol(id)?)?
             && !ceiling.contains(&source_service)
@@ -150,23 +164,26 @@ impl Program<'_> {
         Option<ServiceId>,
         AsmInstructionContract,
     )> {
-        let unsupported = |what| refuse_at(id, Unserved::Statement(what));
         if !operation.is_admitted() {
-            return Err(unsupported(
-                "assembly register operation is not admitted by the catalog",
+            return Err(refuse_at(
+                id,
+                Unserved::Statement("assembly register operation is not admitted by the catalog"),
             ));
         }
         let Some(mnemonic) = asm_intrinsic_mnemonic(name) else {
-            return Err(unsupported("assembly intrinsic has no catalog mnemonic"));
+            return Err(foreign(id, "assembly intrinsic has no catalog mnemonic"));
         };
         let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(mnemonic) else {
-            return Err(unsupported(
+            return Err(foreign(
+                id,
                 "assembly register operation without an instruction contract",
             ));
         };
         let expected_carriers = operation.input_carriers();
         if raw_inputs.len() != expected_carriers.len() {
-            return Err(unsupported(
+            return Err(reject(
+                id,
+                source,
                 "assembly register operation operand count disagrees with its catalog signature",
             ));
         }
@@ -188,7 +205,8 @@ impl Program<'_> {
         let (source_service, service) =
             self.resolve_assembly_service(id, contract.required_authority, source)?;
         if service.is_some() != operation.requires_service_authority() {
-            return Err(unsupported(
+            return Err(foreign(
+                id,
                 "assembly register operation disagrees with its catalog service authority",
             ));
         }
@@ -203,20 +221,24 @@ impl Program<'_> {
         raw_inputs: &[ExpressionHandle],
         source: SourceOrigin,
     ) -> Checked<(Statement, &'static [&'static str])> {
-        let unsupported = |what| refuse_at(id, Unserved::Statement(what));
         let [operand_handle] = raw_inputs else {
-            return Err(unsupported(
+            return Err(reject(
+                id,
+                source,
                 "descriptor-table instruction requires one borrowed 10-byte buffer",
             ));
         };
         let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(operation.mnemonic())
         else {
-            return Err(unsupported(
+            return Err(foreign(
+                id,
                 "descriptor-table instruction without an instruction contract",
             ));
         };
         let ExpressionNode::Borrow(borrow) = self.node(id, *operand_handle)? else {
-            return Err(unsupported(
+            return Err(reject(
+                id,
+                source,
                 "descriptor-table instruction requires an explicit byte-array borrow",
             ));
         };
@@ -248,7 +270,9 @@ impl Program<'_> {
             ));
         };
         if !qualification.domains.is_empty() || qualification.policy.is_some() {
-            return Err(unsupported(
+            return Err(reject(
+                id,
+                operand.source,
                 "descriptor-table operand cannot carry a domain qualification",
             ));
         }
@@ -278,12 +302,16 @@ impl Program<'_> {
             ));
         }
         let Some(root) = crate::read::storage_path::root_slot(id, &operand, &self.captures)? else {
-            return Err(unsupported(
+            return Err(reject(
+                id,
+                operand.source,
                 "descriptor-table operand has no addressable storage root",
             ));
         };
         if slots[root].erased {
-            return Err(unsupported(
+            return Err(reject(
+                id,
+                operand.source,
                 "descriptor-table operand borrows erased storage",
             ));
         }
@@ -301,7 +329,8 @@ impl Program<'_> {
         let (Some(source_service), Some(service)) =
             self.resolve_assembly_service(id, contract.required_authority, source)?
         else {
-            return Err(unsupported(
+            return Err(foreign(
+                id,
                 "descriptor-table instruction requires MachineControl authority",
             ));
         };
@@ -326,15 +355,17 @@ impl Program<'_> {
         raw_inputs: &[ExpressionHandle],
         source: SourceOrigin,
     ) -> Checked<(Statement, &'static [&'static str])> {
-        let unsupported = |what| refuse_at(id, Unserved::Statement(what));
         let [operand_handle] = raw_inputs else {
-            return Err(unsupported(
+            return Err(reject(
+                id,
+                source,
                 "fxsave64/fxrstor64 requires one borrowed 512-byte buffer",
             ));
         };
         let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(operation.mnemonic())
         else {
-            return Err(unsupported(
+            return Err(foreign(
+                id,
                 "fxsave64/fxrstor64 without an instruction contract",
             ));
         };
@@ -368,9 +399,9 @@ impl Program<'_> {
         raw_inputs: &[ExpressionHandle],
         source: SourceOrigin,
     ) -> Checked<(Statement, &'static [&'static str])> {
-        let unsupported = |what| refuse_at(id, Unserved::Statement(what));
         let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(kind.mnemonic()) else {
-            return Err(unsupported(
+            return Err(foreign(
+                id,
                 "privilege exit without an instruction contract",
             ));
         };
@@ -553,7 +584,6 @@ impl Program<'_> {
         role: &'static str,
         source: SourceOrigin,
     ) -> Checked<(Expression, language_core::ReferenceAccess)> {
-        let unsupported = |what| refuse_at(id, Unserved::Call(what));
         let (operand, access, via_reference) = match self.node(id, raw)? {
             ExpressionNode::Borrow(borrow) => {
                 let operand = self.expression(id, slots, borrow.target, None)?;
@@ -632,7 +662,9 @@ impl Program<'_> {
             ));
         };
         if !qualification.domains.is_empty() || qualification.policy.is_some() {
-            return Err(unsupported(
+            return Err(reject(
+                id,
+                operand.source,
                 "descriptor operand cannot carry a domain qualification",
             ));
         }
@@ -669,12 +701,18 @@ impl Program<'_> {
             ));
         }
         let Some(root) = crate::read::storage_path::root_slot(id, &operand, &self.captures)? else {
-            return Err(unsupported(
+            return Err(reject(
+                id,
+                operand.source,
                 "descriptor operand has no addressable storage root",
             ));
         };
         if slots[root].erased {
-            return Err(unsupported("descriptor operand borrows erased storage"));
+            return Err(reject(
+                id,
+                operand.source,
+                "descriptor operand borrows erased storage",
+            ));
         }
         if require_mutable
             && !via_reference
@@ -697,26 +735,30 @@ impl Program<'_> {
         min_entries: u16,
         source: SourceOrigin,
     ) -> Checked<u16> {
-        let unavailable = |what| refuse_at(id, Unserved::Call(what));
         self.typed
             .bodyless_callable_signature(call.authored_machine_application, call.target_symbol)
-            .map_err(unavailable)?
+            .map_err(|reason| foreign(id, reason))?
             .ok_or_else(|| {
-                unavailable("descriptor control call has no prepared closed declaration contract")
+                foreign(
+                    id,
+                    "descriptor control call has no prepared closed declaration contract",
+                )
             })?;
         let [binding] = self
             .typed
             .expression_table
             .static_machine_application_bindings(call.authored_machine_application)
         else {
-            return Err(unavailable(
+            return Err(foreign(
+                id,
                 "descriptor control call requires one closed entry-count constant",
             ));
         };
         let crate::source_state::static_applications::StaticMachineBindingValue::Const(reference) =
             binding.value
         else {
-            return Err(unavailable(
+            return Err(foreign(
+                id,
                 "descriptor control entry-count operand must be a closed constant",
             ));
         };
@@ -724,7 +766,10 @@ impl Program<'_> {
             .typed
             .static_const_literal_from_type_reference(reference)
             .ok_or_else(|| {
-                unavailable("descriptor control entry-count operand has no integer value")
+                refuse_at(
+                    id,
+                    Unserved::Call("descriptor control entry-count operand has no integer value"),
+                )
             })?;
         let value = literal
             .value_bignum()
@@ -780,6 +825,15 @@ impl Program<'_> {
             .expression_table
             .name_path_node(call.receiver)
             .map_or_else(SymbolHandle::invalid, |path| path.symbol);
+        if call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(reject(
+                id,
+                source,
+                "synchronous descriptor control operation does not suspend or block",
+            ));
+        }
         if (call.receiver.is_valid() && !self.names_requirement(call.target_symbol, namespace))
             || call.build_selection.is_valid()
             || call.static_requirement_dispatch.is_some()
@@ -792,20 +846,17 @@ impl Program<'_> {
             || call.installed_interrupt_operation.is_some()
             || call.layout_query.is_some()
             || call.native_code_layout.is_some()
-            || call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
         {
             return Err(unavailable(
                 "descriptor control call has another call operation or value receiver",
             ));
         }
-        let (Some(source_service), Some(service)) =
-            self.resolve_assembly_service(id, AsmAuthorityRequirement::MachineOwner, source)?
-        else {
-            return Err(unavailable(
-                "descriptor control operation requires MachineControl authority",
-            ));
-        };
+        let (source_service, service) = self.resolve_service_vocabulary(
+            id,
+            CoreVocabulary::MachineControlService,
+            "MachineControl",
+            source,
+        )?;
         let raw_inputs = self
             .typed
             .expression_table
@@ -832,7 +883,7 @@ impl Program<'_> {
         let (operation, result_scalar) = match vocabulary {
             Some(CoreVocabulary::TaskRegister(TaskRegisterOperation::Read)) => {
                 if !raw_inputs.is_empty() {
-                    return Err(unavailable("read_task_register takes no arguments"));
+                    return Err(reject(id, source, "read_task_register takes no arguments"));
                 }
                 (
                     DescriptorControlOperation::ReadTaskRegister {
@@ -851,7 +902,11 @@ impl Program<'_> {
                 | SegmentSelectorOperation::ReadGs),
             )) => {
                 if !raw_inputs.is_empty() {
-                    return Err(unavailable("segment selector read takes no arguments"));
+                    return Err(reject(
+                        id,
+                        source,
+                        "segment selector read takes no arguments",
+                    ));
                 }
                 let register = match selector_op {
                     SegmentSelectorOperation::ReadCode => SegmentRegister::Code,
@@ -876,7 +931,9 @@ impl Program<'_> {
                 | SegmentSelectorOperation::ReloadData),
             )) => {
                 let [gdt_handle, selector_handle, scratch_handle] = raw_inputs.as_slice() else {
-                    return Err(unavailable(
+                    return Err(reject(
+                        id,
+                        source,
                         "segment reload requires GDT, selector and scratch arguments",
                     ));
                 };
@@ -928,7 +985,9 @@ impl Program<'_> {
                     scratch_handle,
                 ] = raw_inputs.as_slice()
                 else {
-                    return Err(unavailable(
+                    return Err(reject(
+                        id,
+                        source,
                         "activate_task_register requires GDT, task state, selector and scratch arguments",
                     ));
                 };
@@ -1031,11 +1090,11 @@ impl Program<'_> {
             .enumerate()
             .filter(|(_, value)| value.is_valid())
         {
-            let view = AsmRegisterView::from_scratch_slot(position).ok_or_else(|| {
-                unsupported("unmodeled working register at a checked assembly return")
-            })?;
+            let view = AsmRegisterView::from_scratch_slot(position).expect(
+                "straight-line assembly return verified every scratch slot has a register view",
+            );
             let ExpressionNode::Name(path) = self.node(id, *operand)? else {
-                return Err(unsupported("assembly register has no resolved slot"));
+                return Err(foreign(id, "assembly register has no resolved slot"));
             };
             registers.push((self.slot_of(id, slots, path)?, view));
         }
@@ -1052,14 +1111,14 @@ impl Program<'_> {
             let local = statements
                 .get(start..)
                 .and_then(|tail| tail.get(..block.count as usize))
-                .ok_or_else(|| unsupported("assembly block outside its instruction stream"))?;
+                .ok_or_else(|| foreign(id, "assembly block outside its instruction stream"))?;
             let Some((StatementNode::Assembly(AssemblyControlPoint::Label(label)), local)) =
                 local.split_first()
             else {
-                return Err(unsupported("assembly block has no local entry"));
+                return Err(foreign(id, "assembly block has no local entry"));
             };
             if *label != graph.blocks.handle_at(index as u32) {
-                return Err(unsupported("assembly block names another entry"));
+                return Err(foreign(id, "assembly block names another entry"));
             }
             let facts = local.iter().take_while(|row| matches!(row, StatementNode::AssemblyFact(fact) if fact.kind == AssemblyFactKind::Requires)).count();
             if index != 0 {
@@ -1130,7 +1189,9 @@ impl Program<'_> {
                     source,
                 });
             } else if facts > 0 {
-                return Err(unsupported(
+                return Err(reject(
+                    id,
+                    default_site,
                     "assembly entry requires an established incoming register state",
                 ));
             }
@@ -1264,13 +1325,14 @@ impl Program<'_> {
                     return Ok((body, true));
                 }
                 _ => {
-                    return Err(unsupported(
-                        "assembly machine needs a checked local successor or return",
+                    return Err(foreign(
+                        id,
+                        "straight-line assembly machine lost its verified exit",
                     ));
                 }
             }
         }
-        Err(unsupported("assembly instruction stream has no exit"))
+        Err(foreign(id, "assembly instruction stream has no exit"))
     }
 
     fn assembly_graph(
@@ -1294,7 +1356,7 @@ impl Program<'_> {
             .filter(|(_, value)| value.is_valid())
         {
             let ExpressionNode::Name(path) = self.node(id, *operand)? else {
-                return Err(unsupported("assembly register has no resolved slot"));
+                return Err(foreign(id, "assembly register has no resolved slot"));
             };
             let slot = self.slot_of(id, slots, path)?;
             scratch_slots.push(slot);
@@ -1315,7 +1377,7 @@ impl Program<'_> {
                 scalar_clause_slots.push(index);
                 clause_values[index] = Some(
                     ValueId::new(scalar_clause_slots.len() as u64)
-                        .ok_or_else(|| unsupported("assembly clause slot identity overflow"))?,
+                        .ok_or_else(|| foreign(id, "assembly clause slot identity overflow"))?,
                 );
             }
         }
@@ -1337,7 +1399,7 @@ impl Program<'_> {
             .unwrap_or(SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent));
         let blocks = typed.statement_table.assembly_blocks(graph.blocks);
         if blocks.is_empty() {
-            return Err(unsupported("assembly instruction stream has no blocks"));
+            return Err(foreign(id, "assembly instruction stream has no blocks"));
         }
         let mut lowered_blocks = Vec::with_capacity(blocks.len());
         for (index, block) in blocks.iter().enumerate() {
@@ -1345,14 +1407,14 @@ impl Program<'_> {
             let local = statements
                 .get(start..)
                 .and_then(|tail| tail.get(..block.count as usize))
-                .ok_or_else(|| unsupported("assembly block outside its instruction stream"))?;
+                .ok_or_else(|| foreign(id, "assembly block outside its instruction stream"))?;
             let Some((StatementNode::Assembly(AssemblyControlPoint::Label(label)), local)) =
                 local.split_first()
             else {
-                return Err(unsupported("assembly block has no local entry"));
+                return Err(foreign(id, "assembly block has no local entry"));
             };
             if *label != graph.blocks.handle_at(index as u32) {
-                return Err(unsupported("assembly block names another entry"));
+                return Err(foreign(id, "assembly block names another entry"));
             }
             let requires_count = local
                 .iter()
@@ -1400,7 +1462,11 @@ impl Program<'_> {
                 };
                 let fact = typed.proof_facts.get(fact.fact);
                 if matches!(fact, crate::source_state::domain::ProofFact::Proposition(_)) {
-                    return Err(unsupported("assembly loop rank that is not a register"));
+                    return Err(reject(
+                        id,
+                        default_site,
+                        "an assembly loop ranks by one register of its block, such as `terminates by eax -> |nat|::Nat::Descending`",
+                    ));
                 }
                 let expression = self.fact(id, fact)?;
                 let site = SourceOrigin::of(typed.expression_table.source_span(expression));
@@ -1521,7 +1587,9 @@ impl Program<'_> {
                 })
                 .count();
             if ensures_count != ensures_tail.len() {
-                return Err(unsupported(
+                return Err(reject(
+                    id,
+                    block_source,
                     "assembly instruction after block exit guarantee",
                 ));
             }
@@ -1558,7 +1626,7 @@ impl Program<'_> {
                             .blocks
                             .handles()
                             .position(|handle| handle == target)
-                            .ok_or_else(|| unsupported("assembly jump target outside its graph"))?;
+                            .ok_or_else(|| foreign(id, "assembly jump target outside its graph"))?;
                     AssemblyGraphExit::Jump(target_index)
                 }
                 AssemblyExit::ZeroFlag(target, when_set) => {
@@ -1567,10 +1635,10 @@ impl Program<'_> {
                         .handles()
                         .position(|handle| handle == target)
                         .ok_or_else(|| {
-                        unsupported("assembly branch target outside its graph")
+                        foreign(id, "assembly branch target outside its graph")
                     })?;
                     let zf_slot = zf_slot.ok_or_else(|| {
-                        unsupported("assembly zero-flag branch has no zero-flag slot")
+                        foreign(id, "assembly zero-flag branch has no zero-flag slot")
                     })?;
                     AssemblyGraphExit::ZeroFlag {
                         zf_slot,
@@ -1611,5 +1679,202 @@ impl Program<'_> {
             }],
             returns,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::name::Identifier;
+    use crate::source_state::statement::{AssemblyBlock, StatementNode, TableAssemblyFact};
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
+
+    fn empty_typed() -> (TypedTrees, SymbolHandle) {
+        let mut builder = SymbolTableBuilder::default();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let machine_sym = builder
+            .insert_children(
+                root,
+                [(SymbolKind::Machine, SymbolNameRef::Static("entry"))],
+            )
+            .handles()
+            .next()
+            .unwrap();
+        let typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        (typed, machine_sym)
+    }
+
+    fn single_block_graph(
+        typed: &mut TypedTrees,
+        count: u32,
+        exit: AssemblyExit,
+    ) -> (AssemblyControlFlow, arena::Handle<AssemblyBlock>) {
+        let blocks = typed
+            .statement_table
+            .insert_assembly_blocks([AssemblyBlock {
+                label: Identifier::generated("entry"),
+                start: 0,
+                count,
+                exit,
+            }]);
+        let label = blocks.handle_at(0);
+        (
+            AssemblyControlFlow {
+                blocks,
+                ..Default::default()
+            },
+            label,
+        )
+    }
+
+    #[test]
+    fn assembly_graph_classifies_handoff_violations_and_unsupported_exits() {
+        let machine = MachineId::new(1).unwrap();
+        let (mut typed, owner) = empty_typed();
+
+        let (valid_graph, return_label) = single_block_graph(&mut typed, 1, AssemblyExit::Return);
+        let valid_statements = [StatementNode::Assembly(AssemblyControlPoint::Label(
+            return_label,
+        ))];
+
+        // Positive twin: a well-formed single-block return lowers cleanly.
+        {
+            let mut program = Program::new(&typed, false);
+            let (lowered, returns) = program
+                .assembly_graph(machine, owner, &[], &valid_graph, &valid_statements, None)
+                .unwrap();
+            assert!(returns);
+            assert_eq!(lowered.len(), 1);
+        }
+
+        // Broken Stage 03 handoffs report ForeignIdentity rather than Unsupported.
+        let empty_graph = AssemblyControlFlow::default();
+        assert_eq!(
+            Program::new(&typed, false)
+                .assembly_graph(machine, owner, &[], &empty_graph, &[], None)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            Program::new(&typed, false)
+                .assembly_graph(machine, owner, &[], &valid_graph, &[], None)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        let wrong_label_statements = [StatementNode::Assembly(AssemblyControlPoint::Label(
+            arena::Handle::invalid(),
+        ))];
+        assert_eq!(
+            Program::new(&typed, false)
+                .assembly_graph(
+                    machine,
+                    owner,
+                    &[],
+                    &valid_graph,
+                    &wrong_label_statements,
+                    None
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        let (bad_jump_graph, bad_jump_label) =
+            single_block_graph(&mut typed, 1, AssemblyExit::Jump(arena::Handle::invalid()));
+        assert_eq!(
+            Program::new(&typed, false)
+                .assembly_graph(
+                    machine,
+                    owner,
+                    &[],
+                    &bad_jump_graph,
+                    &[StatementNode::Assembly(AssemblyControlPoint::Label(
+                        bad_jump_label
+                    ))],
+                    None,
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // ZeroFlag branch targeting its own valid block, but without a zero-flag scratch slot.
+        let (self_zf_graph, self_zf_label) =
+            single_block_graph(&mut typed, 1, AssemblyExit::Return);
+        typed.statement_table.assembly_block_mut(self_zf_label).exit =
+            AssemblyExit::ZeroFlag(self_zf_label, true);
+        assert_eq!(
+            Program::new(&typed, false)
+                .assembly_graph(
+                    machine,
+                    owner,
+                    &[],
+                    &self_zf_graph,
+                    &[StatementNode::Assembly(AssemblyControlPoint::Label(
+                        self_zf_label
+                    ))],
+                    None,
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // User-facing violation: instruction appearing after a block exit ensures guarantee.
+        let (ensures_graph, ensures_label) =
+            single_block_graph(&mut typed, 3, AssemblyExit::Return);
+        let ensures_statements = [
+            StatementNode::Assembly(AssemblyControlPoint::Label(ensures_label)),
+            StatementNode::AssemblyFact(TableAssemblyFact {
+                kind: AssemblyFactKind::Ensures,
+                fact: arena::Handle::invalid(),
+            }),
+            StatementNode::AssemblyFact(TableAssemblyFact {
+                kind: AssemblyFactKind::Requires,
+                fact: arena::Handle::invalid(),
+            }),
+        ];
+        assert_eq!(
+            Program::new(&typed, false)
+                .assembly_graph(
+                    machine,
+                    owner,
+                    &[],
+                    &ensures_graph,
+                    &ensures_statements,
+                    None
+                )
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Genuine unimplemented capability: transition from assembly to an enclosing Omega state.
+        let (enclosing_graph, enclosing_label) =
+            single_block_graph(&mut typed, 1, AssemblyExit::EnclosingTransition);
+        assert_eq!(
+            Program::new(&typed, false)
+                .assembly_graph(
+                    machine,
+                    owner,
+                    &[],
+                    &enclosing_graph,
+                    &[StatementNode::Assembly(AssemblyControlPoint::Label(
+                        enclosing_label
+                    ))],
+                    None,
+                )
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
     }
 }
