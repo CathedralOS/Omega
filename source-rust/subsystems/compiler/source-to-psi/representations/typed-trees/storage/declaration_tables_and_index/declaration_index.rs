@@ -1178,8 +1178,6 @@ pub(crate) mod tests {
     }
 }
 
-type StatePositionIndex = SymbolRows<(u32, u32)>;
-
 /// Frozen trees and their unchanged projections share each lookup table.
 /// Record the source identities at freeze and fill a table on its first read.
 struct PublishedConstantRows {
@@ -1206,7 +1204,6 @@ impl PublishedConstantRows {
 pub struct DeclarationIndexes {
     #[record(skip)]
     constants: Option<Arc<PublishedConstantRows>>,
-    states: OwnedIndex<StatePositionIndex, (u64, u64, HandleSpan<machine::Machine>)>,
     pub(crate) state_declarations: OwnedIndex<StateDeclarationIndex, BindingScope>,
     data_members: OwnedIndex<DataMemberIndex, DataMemberScope>,
 }
@@ -1228,8 +1225,6 @@ impl std::fmt::Debug for DeclarationIndexes {
 impl crate::source_state::TypedTrees {
     pub(crate) fn seal_declaration_indexes(&mut self) {
         self.declaration_indexes.state_declarations.unseal();
-        self.declaration_indexes.states.clear();
-        self.with_state_position_index(|_| ());
         self.prepare_root_state_declarations();
         self.with_data_members(|_| ());
         self.declaration_indexes.constants = (!self.roots.const_declarations.is_empty())
@@ -1238,14 +1233,12 @@ impl crate::source_state::TypedTrees {
         indexes
             .state_declarations
             .seal_with(StateDeclarationIndex::densify);
-        indexes.states.seal_with(SymbolRows::densify);
         indexes.data_members.seal_with(DataMemberIndex::densify);
     }
 
     pub(crate) fn unseal_declaration_indexes(&mut self) {
         let indexes = &mut self.declaration_indexes;
         indexes.state_declarations.unseal();
-        indexes.states.unseal();
         indexes.data_members.unseal();
         indexes.constants = None;
     }
@@ -1312,27 +1305,12 @@ impl crate::source_state::TypedTrees {
         if !machine.is_valid() || !state.is_valid() {
             return None;
         }
-        self.with_state_position_index(|index| {
-            index
-                .get(state)
-                .iter()
-                .find(|(machine_position, _)| {
-                    self.machines()[*machine_position as usize].symbol == machine
-                })
-                .map(|(_, state_position)| *state_position as usize)
-        })
-    }
-
-    fn with_state_position_index<R>(&self, run: impl FnOnce(&StatePositionIndex) -> R) -> R {
-        self.declaration_indexes.states.with(
-            (
-                self.tables.machines.revision(),
-                self.tables.machine_states.revision(),
-                self.roots.machines,
-            ),
-            || self.build_state_positions(),
-            run,
-        )
+        self.state_positions_for_symbol(state)
+            .into_iter()
+            .find(|(machine_position, _)| {
+                self.machines()[*machine_position as usize].symbol == machine
+            })
+            .map(|(_, state_position)| state_position as usize)
     }
 
     pub(crate) fn with_state_positions_for_symbol<R>(
@@ -1340,11 +1318,46 @@ impl crate::source_state::TypedTrees {
         symbol: SymbolHandle,
         read: impl FnOnce(&[(u32, u32)]) -> R,
     ) -> R {
-        self.with_state_position_index(|index| read(index.get(symbol)))
+        let positions = self.state_positions_for_symbol(symbol);
+        read(&positions)
     }
 
     pub(crate) fn state_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<(u32, u32)> {
-        self.with_state_positions_for_symbol(symbol, |positions| positions.to_vec())
+        use crate::source_state::spelled_declarations::roster_offset;
+        let candidates = self.tables.machine_states.handles_for_symbol(symbol);
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let machine_roster = self.roots.machines;
+        let live_machines = self.tables.machines.span_or_empty(machine_roster).len() as u32;
+        if live_machines == 0 {
+            return Vec::new();
+        }
+        let mut positions = Vec::with_capacity(candidates.len());
+        for &state_handle in candidates {
+            for &machine_handle in self.tables.machines.machines_owning_state(state_handle) {
+                let Some(machine_offset) =
+                    roster_offset(machine_roster, live_machines, machine_handle)
+                else {
+                    continue;
+                };
+                let machine = self.tables.machines.get(machine_handle);
+                let live_states = self
+                    .tables
+                    .machine_states
+                    .span_or_empty(machine.states)
+                    .len() as u32;
+                if let Some(state_offset) = roster_offset(machine.states, live_states, state_handle)
+                {
+                    positions.push((machine_offset, state_offset));
+                }
+            }
+        }
+        if positions.len() > 1 {
+            positions.sort_unstable();
+            positions.dedup();
+        }
+        positions
     }
 
     pub fn machine_by_own_or_state_symbol(
@@ -1355,11 +1368,10 @@ impl crate::source_state::TypedTrees {
             .tables
             .machines
             .first_position_for_symbol(self.roots.machines, symbol);
-        let containing = self.with_state_position_index(|index| {
-            index
-                .first(symbol)
-                .map(|(machine_position, _)| *machine_position)
-        });
+        let containing = self
+            .state_positions_for_symbol(symbol)
+            .first()
+            .map(|(machine_position, _)| *machine_position);
         let position = match (direct, containing) {
             (Some(direct), Some(containing)) => direct.min(containing),
             (direct, containing) => direct.or(containing)?,
@@ -1371,13 +1383,11 @@ impl crate::source_state::TypedTrees {
         &self,
         symbol: SymbolHandle,
     ) -> Option<(&machine::Machine, &crate::source_state::state::State)> {
-        let machine_position = self.with_state_position_index(|index| {
-            index
-                .get(symbol)
-                .iter()
-                .find(|(_, state_position)| *state_position == 0)
-                .map(|(machine_position, _)| *machine_position)
-        })?;
+        let machine_position = self
+            .state_positions_for_symbol(symbol)
+            .into_iter()
+            .find(|(_, state_position)| *state_position == 0)
+            .map(|(machine_position, _)| machine_position)?;
         let machine = self.machines().at(machine_position as usize);
         Some((machine, self.machine_states(machine).at(0)))
     }
@@ -1386,30 +1396,15 @@ impl crate::source_state::TypedTrees {
         &self,
         symbol: SymbolHandle,
     ) -> Option<(&machine::Machine, &crate::source_state::state::State)> {
-        let machine_position = self.with_state_position_index(|index| {
-            let mut entries = index
-                .get(symbol)
-                .iter()
-                .filter(|(_, state_position)| *state_position == 0)
-                .map(|(machine_position, _)| *machine_position);
-            let first = entries.next()?;
-            entries.next().is_none().then_some(first)
-        })?;
+        let positions = self.state_positions_for_symbol(symbol);
+        let mut entries = positions
+            .into_iter()
+            .filter(|(_, state_position)| *state_position == 0)
+            .map(|(machine_position, _)| machine_position);
+        let first = entries.next()?;
+        let machine_position = entries.next().is_none().then_some(first)?;
         let machine = self.machines().at(machine_position as usize);
         Some((machine, self.machine_states(machine).at(0)))
-    }
-
-    fn build_state_positions(&self) -> StatePositionIndex {
-        let mut rows = Vec::new();
-        for (machine_position, machine) in self.machines().iter().enumerate() {
-            for (state_position, state) in self.machine_states(machine).iter().enumerate() {
-                rows.push((
-                    state.symbol,
-                    (machine_position as u32, state_position as u32),
-                ));
-            }
-        }
-        SymbolRows::new(rows)
     }
 
     pub fn data_type_parameter_by_symbol(

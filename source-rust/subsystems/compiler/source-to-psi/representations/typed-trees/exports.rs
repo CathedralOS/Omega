@@ -49,7 +49,7 @@ pub(crate) use declaration_tables_and_index::{
 pub use evidence_and_inspection::evidence;
 pub use expressions::constant_values::*;
 pub use frozen::{FrozenTypedTrees, ProductSourceIdentity};
-pub use machine_declarations::{MachineDeclarationTable, MachineMut};
+pub use machine_declarations::{MachineDeclarationTable, MachineMut, MachineStateTable, StateMut};
 pub use machine_parameter_signatures::MachineParameterSignatureQueries;
 pub use machine_specializations::MachineSpecializations;
 pub use selection_exclusions::AuthoredSelectionExclusions;

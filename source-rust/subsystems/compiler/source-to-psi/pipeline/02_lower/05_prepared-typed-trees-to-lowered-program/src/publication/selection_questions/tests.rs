@@ -704,9 +704,11 @@ fn runtime_source(
         .handles()
         .next()
         .unwrap();
-    let state = typed.machine_states.get_mut(state);
-    state.parameters = parameters;
-    state.statement_nodes = body;
+    {
+        let mut state = typed.machine_states.get_mut(state);
+        state.parameters = parameters;
+        state.statement_nodes = body;
+    }
     (typed, a, node, binding)
 }
 
