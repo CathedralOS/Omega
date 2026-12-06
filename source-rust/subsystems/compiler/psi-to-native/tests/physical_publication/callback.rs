@@ -789,9 +789,9 @@ fn check_callback_publication(retain_body_source: bool) {
         Vec::new()
     };
     let physical_originals = native_artifact::NativePhysicalOriginals::new(originals).unwrap();
-    let entry = native_encoding::encode(entry_planning::plan(entry_planning::PrivateEntryBinding(
-        planned_entry.expect("complete callback entry plan"),
-    )))
+    let entry = placement::encoding::encode(entry_planning::plan(
+        entry_planning::PrivateEntryBinding(planned_entry.expect("complete callback entry plan")),
+    ))
     .expect("encode the closed callback entry plan");
     let entry = placement::publish(entry).unwrap();
     let private = image_emission::bind_private_function_entry(entry, Arc::new(body.into_object()))

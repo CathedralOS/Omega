@@ -71,7 +71,7 @@ pub(super) fn scoped_readers() -> Vec<Allowance> {
         (super::RETAINED_IMAGE_RUNTIME, NATIVE_ARTIFACT),
     ];
     // Published-object replay reconstructs precisely these witnesses.
-    for dependency in [stages[1], stages[3], stages[4], stages[6], IMAGE_EMISSION] {
+    for dependency in [stages[1], stages[3], stages[4], stages[5], IMAGE_EMISSION] {
         readers.push((OBJECT_REPLAY, dependency));
     }
     readers
@@ -174,7 +174,7 @@ pub(super) fn rules() -> Vec<Rule> {
         except_package: Some(PLACED_BODY),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[6],
+            owner: stages[5],
             dependency: PLACED_BODY_ISSUER,
         }],
     });
@@ -186,7 +186,7 @@ pub(super) fn rules() -> Vec<Rule> {
         except_package: Some(PUBLISHED_OBJECT),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[6],
+            owner: stages[5],
             dependency: PUBLISHED_OBJECT_ISSUER,
         }],
     });
@@ -423,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn layout_resolution_reads_the_encoded_product_without_its_producer_or_issuer() {
+    fn encoded_body_issuer_stays_confined_to_stage_12_and_encoded_body() {
         for (owner, dependency, permitted) in [
             (NATIVE_STAGES[6], ENCODED_BODY, true),
             (NATIVE_STAGES[6], NATIVE_STAGES[5], false),
@@ -449,9 +449,9 @@ mod tests {
     fn placed_body_issuer_stays_confined_to_stage_12_and_placed_body() {
         for (owner, dependency, permitted) in [
             (DRIVER, PLACED_BODY_ISSUER, false),
-            (OBJECT_REPLAY, NATIVE_STAGES[6], true),
+            (OBJECT_REPLAY, NATIVE_STAGES[5], true),
             (OBJECT_REPLAY, PLACED_BODY_ISSUER, false),
-            (NATIVE_STAGES[6], PLACED_BODY_ISSUER, true),
+            (NATIVE_STAGES[5], PLACED_BODY_ISSUER, true),
             (PLACED_BODY, PLACED_BODY_ISSUER, true),
         ] {
             let metadata = Metadata {
@@ -481,7 +481,7 @@ mod tests {
             for (dependency, permitted) in [
                 (native_object, true),
                 (PUBLISHED_OBJECT, true),
-                (NATIVE_STAGES[6], false),
+                (NATIVE_STAGES[5], false),
                 (PUBLISHED_OBJECT_ISSUER, false),
             ] {
                 let metadata = Metadata {
@@ -498,9 +498,9 @@ mod tests {
         }
         for (owner, dependency, permitted) in [
             (DRIVER, PUBLISHED_OBJECT_ISSUER, false),
-            (OBJECT_REPLAY, NATIVE_STAGES[6], true),
+            (OBJECT_REPLAY, NATIVE_STAGES[5], true),
             (OBJECT_REPLAY, PUBLISHED_OBJECT_ISSUER, false),
-            (NATIVE_STAGES[6], PUBLISHED_OBJECT_ISSUER, true),
+            (NATIVE_STAGES[5], PUBLISHED_OBJECT_ISSUER, true),
             (PUBLISHED_OBJECT, PUBLISHED_OBJECT_ISSUER, true),
         ] {
             let metadata = Metadata {

@@ -14,7 +14,7 @@
 //! Only a body or entry with bound installation resources can reach encoding:
 //! ```compile_fail,E0277
 //! fn skip_binding(body: entry_planning::PreparedFunctionBody) {
-//!     let _ = native_encoding::encode(body);
+//!     let _ = selected_form_encoding_to_resolved_layout::encoding::encode(body);
 //! }
 //! ```
 //! ```compile_fail,E0277
@@ -23,7 +23,7 @@
 //!         entry_planning::PhysicalRecipeOrigin,
 //!     >,
 //! ) {
-//!     let _ = native_encoding::encode(plan);
+//!     let _ = selected_form_encoding_to_resolved_layout::encoding::encode(plan);
 //! }
 //! ```
 //! Only stage 09's installation binding imports the issuer:
@@ -54,7 +54,7 @@
 //! fn change_request<F, I, A, P>(
 //!     body: bound_framed_machine::BoundFunctionBody<F, I, A, P>,
 //! ) {
-//!     let _ = native_encoding::encode(body, true);
+//!     let _ = selected_form_encoding_to_resolved_layout::encoding::encode(body, true);
 //! }
 //! ```
 //! The encoder carries any publication issued by binding without inspecting it:
@@ -68,13 +68,11 @@
 //! ```
 //! Internal entry and adapter encoders are not part of stage 11's public surface:
 //! ```compile_fail,E0432
-//! use native_encoding::hosted_entry::encode_hosted_entry;
+//! use selected_form_encoding_to_resolved_layout::encoding::hosted_entry::encode_hosted_entry;
 //! ```
 //! ```compile_fail,E0432
-//! use native_encoding::callable_entry::encode_private_function_entry;
+//! use selected_form_encoding_to_resolved_layout::encoding::callable_entry::encode_private_function_entry;
 //! ```
-
-#![forbid(unsafe_code)]
 
 #[path = "body/body.rs"]
 mod body;

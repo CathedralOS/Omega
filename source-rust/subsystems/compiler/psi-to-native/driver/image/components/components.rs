@@ -277,7 +277,7 @@ pub(crate) fn emit<'a>(
         })
         .map_err(|reason| realization_error("component entry ABI", reason))?;
         let entry = entry_planning::plan(entry_planning::CallableEntryBinding(entry));
-        let entry = native_encoding::encode(entry)
+        let entry = placement::encoding::encode(entry)
             .map_err(|reason| realization_error("component entry encoding", reason))?;
         let entry = placement::publish(entry)
             .map_err(|reason| realization_error("component entry layout", reason))?;

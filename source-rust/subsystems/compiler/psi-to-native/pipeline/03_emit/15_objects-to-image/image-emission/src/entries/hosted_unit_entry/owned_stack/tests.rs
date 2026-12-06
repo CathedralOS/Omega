@@ -29,7 +29,7 @@ fn stack_switch_replay_rejects_changed_backing_call_restore_and_completion() {
     ] {
         use entry_planning::test_support::hosted_entry::plan_hosted_entry;
         use machine_code::hosted_entry::{EntrySymbol, HostedEntryMode};
-        use native_encoding::test_support::encode_hosted_entry;
+        use placement::encoding::test_support::encode_hosted_entry;
         let plan = plan_hosted_entry(target, HostedEntryMode::OwnedStack, &[]).unwrap();
         let encoded = encode_hosted_entry(plan).unwrap();
         let mut bytes = encoded.bytes;

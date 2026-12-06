@@ -995,7 +995,6 @@ dependencies = [
  "installation-conditions",
  "isa-x86_64",
  "machine-code",
- "native-encoding",
  "native-execution-reach",
  "native-object",
  "operation-operands",
@@ -1009,6 +1008,7 @@ dependencies = [
  "published-object",
  "register-model",
  "runtime-abi",
+ "selected-form-encoding-to-resolved-layout",
  "selected-instructions",
  "selected-instructions-to-register-homes",
  "semantic-vocabulary",
@@ -1047,9 +1047,9 @@ dependencies = [
  "entry-planning",
  "image",
  "machine-code",
- "native-encoding",
  "native-object",
  "runtime-abi",
+ "selected-form-encoding-to-resolved-layout",
  "target",
  "wire",
 ]
@@ -1530,7 +1530,6 @@ dependencies = [
  "native-behavior-exclusions",
  "native-body-plan",
  "native-compiler",
- "native-encoding",
  "native-object",
  "native-scalar-inputs",
  "optimization-core",
@@ -1568,35 +1567,6 @@ dependencies = [
  "terminal-semantics",
  "verified-optimization-input",
  "wire",
- "worker-budget",
-]
-
-[[package]]
-name = "native-encoding"
-version = "0.1.0"
-dependencies = [
- "arena",
- "bound-framed-machine",
- "calling-conventions",
- "diagnostics",
- "encoded-body",
- "encoded-body-issuer",
- "encoding-admission",
- "entry-planning",
- "frame-admission",
- "isa-aarch64",
- "isa-x86_64",
- "machine-code",
- "native-encoding",
- "physical-recipes",
- "post-allocation-machine",
- "rayon",
- "register-environment",
- "register-model",
- "runtime-abi",
- "selected-instructions",
- "semantic-vocabulary",
- "target",
  "worker-budget",
 ]
 
@@ -2854,10 +2824,14 @@ version = "0.1.0"
 name = "selected-form-encoding-to-resolved-layout"
 version = "0.1.0"
 dependencies = [
+ "arena",
+ "bound-framed-machine",
  "calling-conventions",
  "diagnostics",
  "encoded-body",
+ "encoded-body-issuer",
  "encoding-admission",
+ "entry-planning",
  "frame-admission",
  "function-identity",
  "isa-aarch64",
@@ -2877,6 +2851,7 @@ dependencies = [
  "register-homes",
  "register-model",
  "runtime-abi",
+ "selected-form-encoding-to-resolved-layout",
  "selected-instructions",
  "semantic-vocabulary",
  "target",

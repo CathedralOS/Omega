@@ -5,7 +5,7 @@ mod frame_protocol;
 #[path = "row_encoding/row_encoding.rs"]
 mod row_encoding;
 
-use crate::{BoundForm, sealed::BoundFormSealed};
+use crate::encoding::{BoundForm, sealed::BoundFormSealed};
 use encoded_body::EncodedFunctionBody;
 use encoding_admission::{
     OptimizedSelectedFormEncodingError, counts_of, exit_requirements, frame_address,
@@ -58,7 +58,7 @@ fn encode_bound_function_body<FrameOrigin, ImportOrigin, Installations, Publicat
     let fixed_activations: Arc<[encoded_body::entries::IssuedFixedActivationCall]> =
         fixed_activation_plans
             .iter()
-            .map(crate::entries::fixed_activation::encode_call)
+            .map(crate::encoding::entries::fixed_activation::encode_call)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| {
                 FunctionBodyEncodingError::FixedActivation(

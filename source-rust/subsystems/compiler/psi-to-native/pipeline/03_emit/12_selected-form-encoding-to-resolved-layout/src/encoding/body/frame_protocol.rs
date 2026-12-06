@@ -119,10 +119,12 @@ pub(super) fn encode_function_frame<FrameOrigin, ImportOrigin>(
 ) -> Result<FramedMachineProgram, FunctionBodyEncodingError> {
     let bindings = machine_code::import_code::EncodedBodyBindings {
         private_references: body.private_references.into(),
-        imports: Arc::new(crate::entries::imports::encode_import_program(body.imports)),
+        imports: Arc::new(crate::encoding::entries::imports::encode_import_program(
+            body.imports,
+        )),
         windows_internet: body
             .windows_internet
-            .map(crate::entries::windows_internet::encode_windows_internet_provider)
+            .map(crate::encoding::entries::windows_internet::encode_windows_internet_provider)
             .transpose()
             .map_err(FunctionBodyEncodingError::WindowsInternet)?
             .map(Arc::new),
