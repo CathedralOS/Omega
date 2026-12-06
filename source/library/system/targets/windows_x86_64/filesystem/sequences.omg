@@ -30,38 +30,69 @@ machine windows_filesystem_finish_read(outcome: |filesystem|::IoResult, released
     }
 }
 
+data WindowsWriteChunk {
+    ok: bool;
+    written: u64;
+    error_code: i64;
+}
+
 machine windows_filesystem_write_complete(file: |filesystem|::File, bytes: @[u8]) -> |filesystem|::UnitResult
 reaches |authority|::FilesystemContentWrite
-blocks? terminates?
+blocks?
 {
-    transition { _ -> blocks? remaining(file, bytes, 0, bytes.length) }
-    machine remaining(file: |filesystem|::File, bytes: @[u8], position: u64, rem: u64) -> |filesystem|::UnitResult
-    requires position <= bytes.length && rem == bytes.length - position blocks? terminates? {
-        transition position < bytes.length { true -> blocks? window(file, bytes, position, rem), false -> |filesystem|::UnitResult::Ok }
+    let total: u64 = bytes.length;
+    transition total == 0 {
+        true -> (|filesystem|::UnitResult::Ok),
+        false -> blocks? remaining(file, bytes, 0, total)
     }
-    machine window(file: |filesystem|::File, bytes: @[u8], position: u64, rem: u64) -> |filesystem|::UnitResult
-    requires position < bytes.length && rem == bytes.length - position blocks? terminates? {
-        transition bytes.length - position > 4294967295 {
-            true -> blocks? write(file, bytes, position, position + 4294967295, rem),
-            false -> blocks? write(file, bytes, position, bytes.length, rem)
+    machine remaining(file: |filesystem|::File, bytes: @[u8], position: u64, rem: u64) -> |filesystem|::UnitResult
+    requires position <= bytes.length && rem == bytes.length - position
+    terminates by rem
+    blocks? {
+        let chunk: WindowsWriteChunk = blocks? write_step(file, bytes, position, rem);
+        let written: u64 = chunk.written;
+        transition chunk.ok && written > 0 && written <= rem && position + written <= bytes.length
+            && rem - written == bytes.length - (position + written) {
+            true -> blocks? remaining(file, bytes, position + written, rem - written),
+            false -> finish(chunk, rem)
         }
     }
-    machine write(file: |filesystem|::File, bytes: @[u8], position: u64, end: u64, rem: u64) -> |filesystem|::UnitResult
-    requires position < end && end <= bytes.length && rem == bytes.length - position blocks? terminates? {
+    machine finish(chunk: WindowsWriteChunk, rem: u64) -> |filesystem|::UnitResult {
+        transition {
+            rem == 0 -> |filesystem|::UnitResult::Ok,
+            chunk.ok -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
+            _ -> stopped(chunk.error_code)
+        }
+    }
+    machine write_step(file: |filesystem|::File, bytes: @[u8], position: u64, rem: u64) -> WindowsWriteChunk
+    requires position <= bytes.length && rem == bytes.length - position blocks? {
+        transition position < bytes.length {
+            true -> blocks? window(file, bytes, position, rem),
+            false -> (WindowsWriteChunk { ok: true, written: 0, error_code: 0 })
+        }
+    }
+    machine window(file: |filesystem|::File, bytes: @[u8], position: u64, rem: u64) -> WindowsWriteChunk
+    requires position < bytes.length && rem == bytes.length - position blocks? {
+        transition bytes.length - position > 4294967295 {
+            true -> blocks? write(file, bytes, position, position + 4294967295),
+            false -> blocks? write(file, bytes, position, bytes.length)
+        }
+    }
+    machine write(file: |filesystem|::File, bytes: @[u8], position: u64, end: u64) -> WindowsWriteChunk
+    requires position < end && end <= bytes.length blocks? {
         let window: @[u8] = @bytes[position..end];
         let count: i64 = blocks? |win_fs|::WindowsFilesystemHost::write_file(file.handle, window);
         transition count > 0 {
-            true -> blocks? progressed(file, bytes, position, end, rem, count),
-            false -> stopped(count)
+            true -> clamp_written(count, end - position),
+            false -> (WindowsWriteChunk { ok: false, written: 0, error_code: count })
         }
     }
-    machine progressed(file: |filesystem|::File, bytes: @[u8], position: u64, end: u64, rem: u64, count: i64) -> |filesystem|::UnitResult
-    requires position < end && end <= bytes.length && rem == bytes.length - position && count > 0 blocks? terminates? {
+    machine clamp_written(count: i64, max_len: u64) -> WindowsWriteChunk
+    requires count > 0 {
         let written: u64 = |numeric|::narrow_i64_to_u64_exact(count);
-        transition written <= end - position && written > 0 && written <= rem
-            && position + written <= bytes.length && rem - written == bytes.length - (position + written) {
-            true -> blocks? remaining(file, bytes, position + written, rem - written),
-            false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other })
+        transition written <= max_len {
+            true -> (WindowsWriteChunk { ok: true, written: written, error_code: 0 }),
+            false -> (WindowsWriteChunk { ok: true, written: 0, error_code: 0 })
         }
     }
     machine stopped(count: i64) -> |filesystem|::UnitResult {
@@ -74,13 +105,13 @@ blocks? terminates?
 
 machine windows_filesystem_write_all(path: @[u8] in |paths|::Path, bytes: @[u8]) -> |filesystem|::UnitResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-blocks? terminates? {
+blocks? {
     let acquired: |filesystem|::OpenResult = blocks? |handles|::windows_filesystem_create(path);
     transition acquired {
         |filesystem|::OpenResult::Error { kind } -> (|filesystem|::UnitResult::Error { kind: kind }),
         |filesystem|::OpenResult::Ok { file } -> blocks? write(file, bytes)
     }
-    machine write(file: |filesystem|::File, bytes: @[u8]) -> |filesystem|::UnitResult blocks? terminates? {
+    machine write(file: |filesystem|::File, bytes: @[u8]) -> |filesystem|::UnitResult blocks? {
         let outcome: |filesystem|::UnitResult = blocks? windows_filesystem_write_complete(file, bytes);
         let released: |filesystem|::UnitResult = blocks? |handles|::windows_filesystem_close(file);
         windows_filesystem_finish_unit(outcome, released)

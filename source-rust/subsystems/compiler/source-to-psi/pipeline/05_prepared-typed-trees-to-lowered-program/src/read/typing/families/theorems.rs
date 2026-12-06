@@ -46,6 +46,13 @@ impl Program<'_> {
     ) -> Checked<FamilyTheorem> {
         let typed = self.typed;
         let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        let reject = |what| {
+            crate::reject(
+                id,
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                what,
+            )
+        };
         let formals = typed
             .state_parameters
             .span(state.parameters)
@@ -53,11 +60,11 @@ impl Program<'_> {
         let evidence = formals
             .iter()
             .next()
-            .ok_or_else(|| unserved("theorem over indexed data without its evidence"))?;
+            .ok_or_else(|| reject("theorem over indexed data without its evidence"))?;
         let own = self.value_type(id, evidence.type_reference)?;
         let family = self
             .family_of(own)
-            .ok_or_else(|| unserved("theorem over data that is not indexed"))?
+            .ok_or_else(|| reject("theorem over data that is not indexed"))?
             .clone();
         // The evidence is at the theorem's own parameters, in order: a
         // value for each index and a type for each type of the family.
@@ -264,18 +271,20 @@ impl Program<'_> {
             {
                 return Err(unserved("theorem dispatch arm that is no plain case arm"));
             }
+            let arm_source = crate::SourceOrigin::of(transition.source_span);
+            let reject_arm = |what| crate::reject(id, arm_source, what);
             let ExpressionNode::Name(head) =
                 typed.expression_table.expression(pattern.pattern.head)
             else {
-                return Err(unserved("theorem dispatch arm that names no case"));
+                return Err(reject_arm("theorem dispatch arm that names no case"));
             };
             let position = family
                 .cases
                 .iter()
                 .position(|case| case.symbol == head.symbol)
-                .ok_or_else(|| unserved("theorem dispatch arm that names no case"))?;
+                .ok_or_else(|| reject_arm("theorem dispatch arm that names no case"))?;
             if cases[position].is_some() {
-                return Err(unserved("theorem dispatch with two arms for one case"));
+                return Err(reject_arm("theorem dispatch with two arms for one case"));
             }
             let case = &family.cases[position];
             let mut read = FamilyTheoremCase {
@@ -284,7 +293,7 @@ impl Program<'_> {
                 source: Some(transition.source_span),
             };
             if !transition.target.is_valid() {
-                return Err(unserved("theorem dispatch arm without a target"));
+                return Err(reject_arm("theorem dispatch arm without a target"));
             }
             match typed.statement_table.transition_target(transition.target) {
                 TransitionTargetNode::Terminal => {}
@@ -321,7 +330,13 @@ impl Program<'_> {
         let cases = cases
             .into_iter()
             .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| unserved("theorem dispatch without an arm for every case"))?;
+            .ok_or_else(|| {
+                crate::reject(
+                    id,
+                    crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "theorem dispatch without an arm for every case",
+                )
+            })?;
         // A citation of the theorem at a child rests on the theorem's rank
         // being smaller there: the evidence, of which the child is a part,
         // or one of its indices, which counts down to zero only if it
@@ -353,7 +368,9 @@ impl Program<'_> {
                 if family.indices[position].integer().is_none_or(|integer| {
                     integer.sign() != semantic_vocabulary::IntegerSign::Unsigned
                 }) {
-                    return Err(unserved(
+                    return Err(crate::reject(
+                        id,
+                        crate::SourceOrigin::of(typed.expression_table.source_span(*subject)),
                         "theorem over indexed data ranked on an index that is not an unsigned integer",
                     ));
                 }
@@ -397,6 +414,16 @@ impl Program<'_> {
     ) -> Checked<()> {
         let typed = self.typed;
         let unserved = |what| refuse_at(id, Unserved::Machine(what));
+        let reject_step = |what| {
+            crate::reject(
+                id,
+                read.source.map_or(
+                    crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    crate::SourceOrigin::of,
+                ),
+                what,
+            )
+        };
         let case = &family.cases[position];
         let step = self
             .entered_machine(target)
@@ -409,13 +436,13 @@ impl Program<'_> {
             .machine_states(step)
             .first()
             .filter(|entry| !entry.return_type.is_valid())
-            .ok_or_else(|| unserved("step of a theorem that returns a value"))?;
+            .ok_or_else(|| reject_step("step of a theorem that returns a value"))?;
         let formals = typed
             .state_parameters
             .span(entry.parameters)
             .ok_or_else(|| unserved("step of a theorem lost its parameters"))?;
         if formals.len() != arguments.len() {
-            return Err(unserved(
+            return Err(reject_step(
                 "step of a theorem called with the wrong number of arguments",
             ));
         }
@@ -446,13 +473,15 @@ impl Program<'_> {
                 case.payload.iter().position(|value| value.symbol == field)
             {
                 if self.family_domain(id, formal.type_reference)? != case.payload[payload].domain {
-                    return Err(unserved("step of a theorem with a formal of another type"));
+                    return Err(reject_step(
+                        "step of a theorem with a formal of another type",
+                    ));
                 }
                 Received::Payload(payload)
             } else if let Some(child) = case.children.iter().position(|child| child.symbol == field)
             {
                 if formal.relevance != language_core::BindingRelevance::Erased {
-                    return Err(unserved(
+                    return Err(reject_step(
                         "step of a theorem that takes a child in a formal that is not erased",
                     ));
                 }
@@ -491,7 +520,7 @@ impl Program<'_> {
             if let Received::Child(child) = what {
                 let at = resolve(self.family_arguments(id, family, &[], formal.type_reference)?)?;
                 if at != case.children[*child].at {
-                    return Err(unserved(
+                    return Err(reject_step(
                         "step of a theorem that takes a child at another index than the case declares",
                     ));
                 }
@@ -599,8 +628,13 @@ impl Program<'_> {
                 _ => None,
             }
             .ok_or_else(|| unserved("step of a theorem that cites it at other than a child"))?;
+            let call_source = crate::SourceOrigin::of(call.source_span);
             if call.machine_arguments.len() != family.arity() {
-                return Err(unserved("theorem cited without each of its parameters"));
+                return Err(crate::reject(
+                    id,
+                    call_source,
+                    "theorem cited without each of its parameters",
+                ));
             }
             let mut at = Vec::with_capacity(family.indices.len());
             for (position, argument) in call.machine_arguments.iter().enumerate() {
@@ -608,16 +642,30 @@ impl Program<'_> {
                     continue;
                 }
                 if argument.application.is_some() || argument.evidence_projection.is_some() {
-                    return Err(unserved("theorem cited at an index that is no value"));
+                    return Err(crate::reject(
+                        id,
+                        call_source,
+                        "theorem cited at an index that is no value",
+                    ));
                 }
                 at.push(match &argument.const_literal {
                     Some(literal) => {
                         FamilyTerm::Literal(literal.to_string().parse().map_err(|_| {
-                            unserved("theorem cited at an index that is no integer")
+                            crate::reject(
+                                id,
+                                call_source,
+                                "theorem cited at an index that is no integer",
+                            )
                         })?)
                     }
                     None if argument.symbol.is_valid() => FamilyTerm::Name(argument.symbol),
-                    None => return Err(unserved("theorem cited at an index that is no value")),
+                    None => {
+                        return Err(crate::reject(
+                            id,
+                            call_source,
+                            "theorem cited at an index that is no value",
+                        ));
+                    }
                 });
             }
             if resolve(at)? != case.children[child].at {

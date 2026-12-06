@@ -75,16 +75,30 @@ impl Storage<'_> {
                 continue;
             }
             at.segments.push(Segment::Field(field.id));
-            match field.field_type {
+            match &field.field_type {
                 StructuralFieldType::Atomic(_)
                 | StructuralFieldType::AtomicBoundedInteger(_)
                 | StructuralFieldType::Scalar(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
                 | StructuralFieldType::IeeeFloat(_) => visit(state, at),
                 StructuralFieldType::Structural(nested) => {
-                    self.leaves_of(nested, at, concerns, state, established_array, visit)?;
+                    self.leaves_of(*nested, at, concerns, state, established_array, visit)?;
                 }
-                ref stored if is_stored_view(stored) => visit(state, at),
-                _ => return Err(self.unsupported(concerns, "a field type outside plain data")),
+                stored if is_stored_view(stored) => visit(state, at),
+                StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. } => {
+                    return Err(self.foreign(
+                        concerns,
+                        "a stored byte sequence field must be a shared borrowed view",
+                    ));
+                }
+                StructuralFieldType::Erased { .. } => {
+                    return Err(self.foreign(
+                        concerns,
+                        "a relevant field cannot have an erased field type",
+                    ));
+                }
             }
             at.segments.pop();
         }
@@ -198,10 +212,13 @@ impl Storage<'_> {
             | StructuralTypeShape::Reference { .. } => {
                 visit(state, at);
             }
-            // Availability concerns the descriptor, not ownership of its
-            // backing. An exclusive descriptor is readable too; copying it
-            // still requires the separate unrestricted-copy judgment.
-            shape if shape.is_view_descriptor() => visit(state, at),
+            // Availability concerns the descriptor or bounded byte buffer, not
+            // ownership of hidden backing. An exclusive descriptor is readable
+            // too; copying it still requires the separate unrestricted-copy
+            // judgment.
+            StructuralTypeShape::ByteSequence(_) | StructuralTypeShape::ElementView { .. } => {
+                visit(state, at);
+            }
             // A symbolic array can be established whole without enumerating
             // N elements. Every selected read still owes its own index bound.
             StructuralTypeShape::FixedArray {
@@ -254,7 +271,6 @@ impl Storage<'_> {
                     at.segments.pop();
                 }
             }
-            _ => return Err(self.unsupported(concerns, "storage that is no plain data")),
         }
         Ok(())
     }

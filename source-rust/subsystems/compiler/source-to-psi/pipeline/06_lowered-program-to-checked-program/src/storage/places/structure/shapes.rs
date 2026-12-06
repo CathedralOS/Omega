@@ -102,10 +102,13 @@ impl<'a> Storage<'a> {
                 .filter(|parameter| parameter.position == position && parameter.place == root)
                 .map(|parameter| parameter.structural_type)
                 .ok_or_else(|| self.foreign(concerns, "a block formal's place has no declaration")),
-            StructuralPlaceKind::ProviderAttachment { .. }
-            | StructuralPlaceKind::TrivialAffineLocal { .. } => {
-                Err(self.unsupported(concerns, "a root place kind outside this route"))
-            }
+            StructuralPlaceKind::TrivialAffineLocal {
+                structural_type, ..
+            } => Ok(structural_type),
+            StructuralPlaceKind::ProviderAttachment { .. } => Err(self.foreign(
+                concerns,
+                "a provider attachment place has no machine storage type",
+            )),
         }
     }
 
@@ -119,21 +122,40 @@ impl<'a> Storage<'a> {
             .iter()
             .find(|declared| declared.id == field)
             .ok_or_else(|| self.foreign(concerns, "a field is not of the type it projects"))?;
-        match declared.field_type {
-            ref field if field.atomic_cell_type().is_some() => Ok(Shape::Atomic(
-                field.atomic_cell_type().expect("checked atomic field"),
-            )),
+        match &declared.field_type {
+            StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_) => {
+                declared
+                    .field_type
+                    .atomic_cell_type()
+                    .map(Shape::Atomic)
+                    .ok_or_else(|| {
+                        self.foreign(concerns, "an atomic field has an unsupported resident type")
+                    })
+            }
             StructuralFieldType::Scalar(scalar_type)
             | StructuralFieldType::Erased {
                 scalar: Some(scalar_type),
                 ..
-            } => Ok(Shape::Scalar(scalar_type)),
-            StructuralFieldType::IeeeFloat(format) => {
-                Ok(Shape::Scalar(ScalarType::IeeeFloat(format)))
+            } => Ok(Shape::Scalar(*scalar_type)),
+            StructuralFieldType::BoundedInteger(integer) => {
+                Ok(Shape::Scalar(ScalarType::Integer(integer.integer_type())))
             }
-            StructuralFieldType::Structural(nested) => Ok(Shape::Typed(nested)),
-            ref stored if is_stored_view(stored) => Ok(Shape::View),
-            _ => Err(self.unsupported(concerns, "a field type outside plain data")),
+            StructuralFieldType::RefinedScalar(refinement) => {
+                Ok(Shape::Scalar(refinement.carrier()))
+            }
+            StructuralFieldType::IeeeFloat(format) => {
+                Ok(Shape::Scalar(ScalarType::IeeeFloat(*format)))
+            }
+            StructuralFieldType::Structural(nested) => Ok(Shape::Typed(*nested)),
+            stored if is_stored_view(stored) => Ok(Shape::View),
+            StructuralFieldType::ByteSequence(_)
+            | StructuralFieldType::PredicateByteSequence { .. } => Err(self.foreign(
+                concerns,
+                "a stored byte sequence field must be a shared borrowed view",
+            )),
+            StructuralFieldType::Erased { scalar: None, .. } => {
+                Err(self.foreign(concerns, "an erased non-scalar field has no scalar shape"))
+            }
         }
     }
 
@@ -183,9 +205,12 @@ impl<'a> Storage<'a> {
                     path,
                 )
             })
-            .ok_or(crate::Unbound::Unsupported(
-                "a contract projection has no corresponding field on the actual storage",
-            ))?;
+            .ok_or_else(|| {
+                crate::Unbound::Refused(self.foreign(
+                    concerns,
+                    "a contract projection has no corresponding field on the actual storage",
+                ))
+            })?;
         extended(actual.clone(), &path)
     }
 
@@ -503,7 +528,7 @@ impl<'a> Storage<'a> {
                 self.root_type(root, concerns)?,
                 path,
             )
-            .map_err(|detail| self.unsupported(concerns, detail))?
+            .map_err(|detail| self.foreign(concerns, detail))?
         };
         segments.extend_from_slice(beneath);
         let place = Lineage { root, segments };
@@ -827,7 +852,13 @@ impl<'a> Storage<'a> {
                 |id| types.get(id).copied(),
             )
             .map(|(_, goal)| goal)
-            .map_err(|reason| self.unsupported(concerns, reason));
+            .map_err(|reason| {
+                if reason == "writable reference view cannot preserve the source's validity" {
+                    refusal(RefusalReason::Violation, self.machine, concerns, reason)
+                } else {
+                    self.foreign(concerns, reason)
+                }
+            });
         }
         if let OperationKind::ElementViewFixedArray {
             obligation: owned, ..
@@ -1146,10 +1177,9 @@ impl<'a> Storage<'a> {
                     }
                 }
                 _ => {
-                    return Err(self.unsupported(
-                        concerns,
-                        "index into storage without a closed array extent",
-                    ));
+                    return Err(
+                        self.foreign(concerns, "index into storage without a closed array extent")
+                    );
                 }
             }
             let mut duplicate = false;
@@ -1187,9 +1217,10 @@ impl<'a> Storage<'a> {
                     RuntimeIndexGoalError::InvalidPath => {
                         self.foreign(concerns, "an indexed path lost its actual array type")
                     }
-                    RuntimeIndexGoalError::OpenExtent => self
-                        .unsupported(concerns, "index into storage without a closed array extent"),
-                    RuntimeIndexGoalError::MissingExtent => self.unsupported(
+                    RuntimeIndexGoalError::OpenExtent => {
+                        self.foreign(concerns, "index into storage without a closed array extent")
+                    }
+                    RuntimeIndexGoalError::MissingExtent => self.foreign(
                         concerns,
                         "index into a view without its current descriptor length",
                     ),
@@ -1197,7 +1228,7 @@ impl<'a> Storage<'a> {
                         self.foreign(concerns, "an array selector has no scalar type")
                     }
                     RuntimeIndexGoalError::UnsupportedSelector => {
-                        self.unsupported(concerns, "array selector without integer bound semantics")
+                        self.foreign(concerns, "array selector without integer bound semantics")
                     }
                 }
             })?;
@@ -1340,7 +1371,7 @@ impl<'a> Storage<'a> {
             None => false,
         };
         if !measured {
-            return Err(self.unsupported(
+            return Err(self.foreign(
                 concerns,
                 if element_read {
                     "an element read whose length is not its view's measurement directly before it"

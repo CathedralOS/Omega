@@ -288,9 +288,17 @@ impl<'a> Storage<'a> {
         let record = self.declaration(application.record, concerns)?;
         for realization in &application.realizations {
             let mut groups = terminal_psi::layouts::overlay::OverlayFields::default();
-            groups
-                .add(record, realization)
-                .map_err(|reason| self.unsupported(concerns, reason))?;
+            groups.add(record, realization).map_err(|reason| {
+                if reason == "overlay writes need proof of the record requirements"
+                    || reason == "overlay access needs proof of the member's scalar validity"
+                {
+                    self.unsupported(concerns, reason)
+                } else if reason == "unsupported overlay integer width" {
+                    refusal(RefusalReason::Violation, self.machine, concerns, reason)
+                } else {
+                    self.foreign(concerns, reason)
+                }
+            })?;
             groups
                 .check_values(|field| {
                     let RecordFieldValue::Scalar { value, .. } =
@@ -312,7 +320,9 @@ impl<'a> Storage<'a> {
                         semantic_vocabulary::IntegerValue::Unsigned(value) => value,
                     })
                 })
-                .map_err(|reason| self.unsupported(concerns, reason))?;
+                .map_err(|reason| {
+                    refusal(RefusalReason::Violation, self.machine, concerns, reason)
+                })?;
         }
         Ok(())
     }
@@ -391,9 +401,9 @@ impl<'a> Storage<'a> {
                 };
                 if !cell.is_supported() || cell.bounds().is_some() || resident_obligation.is_some()
                 {
-                    return Err(self.unsupported(
+                    return Err(self.foreign(
                         concerns,
-                        "internal compiler error: atomic variable is missing its initialization proof check",
+                        "atomic variable has an unsupported or unchecked resident type",
                     ));
                 }
                 if !event.ordering_is_legal() {
@@ -497,7 +507,10 @@ impl<'a> Storage<'a> {
                     .shape;
                 if matches!(shape, StructuralTypeShape::ElementView { .. }) {
                     if !super::is_shared_view(shape) {
-                        return Err(self.unsupported(concerns, "mutable sequence construction"));
+                        return Err(self.foreign(
+                            concerns,
+                            "mutable sequence construction must borrow storage instead of forming an array literal",
+                        ));
                     }
                     // The operation's actual element arguments are required
                     // established by operation_uses. Its result is a descriptor,
@@ -1263,9 +1276,7 @@ impl<'a> Storage<'a> {
                     || crate::result_equation(self.module, self.lowered, operation, value_types)?
                         .is_none()
                 {
-                    return Err(
-                        self.unsupported(concerns, "an operation whose stores are not derived")
-                    );
+                    return Err(self.foreign(concerns, "an operation whose stores are not derived"));
                 }
             }
         }

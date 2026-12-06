@@ -478,10 +478,14 @@ impl<'t> Program<'t> {
             let actual = crate::read::regions::Region::Parameter(*actual);
             match bound.iter().find(|(known, _)| known == formal) {
                 Some((_, known)) if !self.same_region(*known, actual) => {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Typing("call that gives one lifetime two regions"),
-                    ));
+                    return Err(self
+                        .fixed_call_lifetime_rejection(id, source, *formal, *known, actual)
+                        .unwrap_or_else(|| {
+                            refuse_at(
+                                id,
+                                Unserved::Typing("call that gives one lifetime two regions"),
+                            )
+                        }));
                 }
                 Some(_) => {}
                 None if free.contains(formal) => bound.push((*formal, actual)),
@@ -516,6 +520,18 @@ impl<'t> Program<'t> {
         {
             self.unify(id, None, &free, result, expected, &mut bound)?;
         }
+        // A named expected result or static argument already fixes the lifetime.
+        // An undecided expectation from an enclosing call can still be shortened.
+        let mut fixed: Vec<_> = bound
+            .iter()
+            .filter_map(|(parameter, region)| {
+                matches!(
+                    self.resolved(*region),
+                    crate::read::regions::Region::Parameter(_)
+                )
+                .then_some(*parameter)
+            })
+            .collect();
         if let Some(span) = source.span() {
             let requires = match &callee {
                 CallTarget::Boundary { boundary, .. } => self
@@ -553,11 +569,25 @@ impl<'t> Program<'t> {
         let mut emitted_results = Vec::with_capacity(arguments.len());
         let mut lenders = Vec::new();
         for (argument, (declared, erased, borrowed)) in arguments.iter().zip(&formals) {
-            let formal = self.substitute(*declared, &bound);
+            // An earlier shared operand's inferred lifetime supplies no fixed
+            // result type for a nested call. The enclosing call still unifies
+            // all actuals after it reads them.
+            let contextual_bound: Vec<_> = bound
+                .iter()
+                .copied()
+                .filter(|(parameter, region)| {
+                    fixed.contains(parameter)
+                        || !matches!(
+                            self.resolved(*region),
+                            crate::read::regions::Region::Parameter(_)
+                        )
+                })
+                .collect();
+            let formal = self.substitute(*declared, &contextual_bound);
             let context = self
                 .instantiated_call_type(id, &callee, formal, const_sources)?
                 .unwrap_or(formal);
-            let formal = &self.argument_context(context, &free, &bound);
+            let formal = &self.argument_context(context, &free, &contextual_bound);
             // The argument for an erased formal is a term, not a
             // computation; the argument for a borrowed formal is a loan of
             // a place.
@@ -618,6 +648,30 @@ impl<'t> Program<'t> {
             let at = argument_source(&expr);
             read.push(expr);
             emitted_results.push(emitted_result);
+            if let Some(borrowed) = borrowed
+                && borrowed.access != language_core::ReferenceAccess::Shared
+            {
+                // The referent can be overwritten. Shortening its inner regions
+                // would let the callee store a short-lived view in the caller's slot.
+                // A slice's first region is the outer loan of the backing.
+                let skip_outer =
+                    usize::from(borrowed.referent == crate::body::BorrowedReferent::Slice);
+                for region in self
+                    .region_tuple(declared.regions())
+                    .iter()
+                    .skip(skip_outer)
+                {
+                    if let crate::read::regions::Region::Parameter(parameter) = region
+                        && !fixed.contains(parameter)
+                    {
+                        fixed.push(*parameter);
+                    }
+                }
+            }
+            let site = Some(crate::read::regions::CallRegionSite {
+                origin: at,
+                fixed: &fixed,
+            });
             if !free.is_empty()
                 && let Some(borrowed) = borrowed
                 && let Some(Expression {
@@ -626,38 +680,12 @@ impl<'t> Program<'t> {
                 }) = read.last()
             {
                 let actual = self.loan_regions(id, slots, place)?;
-                self.unify_regions(id, Some(at), &free, borrowed.regions, actual, &mut bound)?;
+                self.unify_regions(id, site, &free, borrowed.regions, actual, &mut bound)?;
             }
             if !free.is_empty()
                 && let Some(actual) = read.last().and_then(|argument| argument.result)
             {
-                // A by-value record argument: a borrowed formal's regions
-                // were already matched against the loan above.
-                if borrowed.is_none()
-                    && let Some((callee_lifetime, known, conflicting)) =
-                        self.conflicting_lifetime_parameters(&free, *declared, actual, &bound)
-                {
-                    let name = |parameter| {
-                        crate::source_state::type_identity::lifetime_parameter_name(
-                            self.typed, parameter,
-                        )
-                        .map_or_else(|| "_".to_owned(), |name| name.as_str().to_owned())
-                    };
-                    return Err(crate::reject(
-                        id,
-                        at,
-                        format!(
-                            "this call needs `{}`'s lifetime `'{}` to be both `'{}` and `'{}`, which are distinct lifetimes",
-                            self.typed
-                                .symbols
-                                .display_path(callee_lifetime.declaration, "::"),
-                            name(callee_lifetime).trim_start_matches('\''),
-                            name(known).trim_start_matches('\''),
-                            name(conflicting).trim_start_matches('\''),
-                        ),
-                    ));
-                }
-                self.unify(id, Some(at), &free, *declared, actual, &mut bound)?;
+                self.unify(id, site, &free, *declared, actual, &mut bound)?;
             }
         }
         read.extend_from_slice(const_values);

@@ -86,7 +86,7 @@ impl<'a> Storage<'a> {
         }
         .descriptor_location()
         .ok_or_else(|| {
-            self.unsupported(
+            self.foreign(
                 concerns,
                 "cleanup observation needs an exact captured storage path",
             )
