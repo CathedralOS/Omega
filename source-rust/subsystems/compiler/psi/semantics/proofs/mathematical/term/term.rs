@@ -293,6 +293,10 @@ term_layout! {
     BoxIntro { ty: 0, value: 0 }
     BoxElim { motive: 0, body: 0, scrutinee: 0 }
 }
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_PREFIX_ID: AtomicU64 = AtomicU64::new(1);
+
 const MAX_DIRECT_CONSTANTS: usize = 8192;
 
 #[derive(Clone, Copy)]
@@ -327,6 +331,10 @@ pub struct TermArena {
     /// the arena is acyclic, dummy-free, and canonically hash-consed.
     #[record(skip)]
     all_valid_and_interned: bool,
+    /// Kernel-internal tag authenticating that slots `0..prefix_len` came verbatim
+    /// from a sealed checked prefix arena (0 when unsealed or decoded).
+    #[record(skip)]
+    prefix_id: u64,
     /// Direct handles for the most common leaves, avoiding hashing on lookup and insert.
     #[record(skip)]
     cached_two: Option<TermHandle>,
@@ -371,6 +379,7 @@ impl TermArena {
             binding_requirements: Vec::new(),
             intern: FastHashMap::default(),
             all_valid_and_interned: true,
+            prefix_id: 0,
             cached_two: None,
             cached_two_zero: None,
             cached_two_one: None,
@@ -384,6 +393,19 @@ impl TermArena {
 
     pub(crate) fn is_all_valid_and_interned(&self) -> bool {
         self.all_valid_and_interned
+    }
+
+    pub(crate) fn prefix_id(&self) -> u64 {
+        self.prefix_id
+    }
+
+    pub(crate) fn seal_prefix_id(&mut self) -> u64 {
+        assert!(
+            self.all_valid_and_interned,
+            "only valid interned arenas may be sealed as checked prefixes"
+        );
+        self.prefix_id = NEXT_PREFIX_ID.fetch_add(1, Ordering::Relaxed);
+        self.prefix_id
     }
 
     #[inline]
@@ -489,6 +511,7 @@ impl TermArena {
                 }
                 Term::Dummy => {
                     self.all_valid_and_interned = false;
+                    self.prefix_id = 0;
                     let handle = self.terms.insert(term);
                     self.record_summary(handle, Some((handle.generation(), 0, false)));
                     return handle;
@@ -544,6 +567,7 @@ impl TermArena {
         }
         if !all_children_valid {
             self.all_valid_and_interned = false;
+            self.prefix_id = 0;
         }
         let handle = if self.all_valid_and_interned {
             let key = term.clone();

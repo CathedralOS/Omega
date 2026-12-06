@@ -116,6 +116,28 @@ impl Denotation {
         Self::new_in(TermArena::new(), Vec::new())
     }
 
+    pub(super) fn from_checked_integer_prefix(
+        prefix: &mathematical_kernel::arithmetic::CheckedIntegerPrefix,
+    ) -> Self {
+        let (arena, declarations, theory) = prefix.instantiate();
+        let mut denotation = Self::new_in(arena, declarations);
+        denotation.tables.integer_theory = theory;
+        if let Some(core) = theory.core() {
+            denotation.tables.integer = Some(core.int);
+            denotation.tables.integer_less_than = Some(core.int_lt);
+            denotation.tables.integer_less_or_equal = Some(core.int_le);
+            denotation.tables.binary_ops =
+                [Some(core.int_add), Some(core.int_sub), Some(core.int_mul)];
+            denotation.tables.numeral_zero = Some(core.int_zero);
+            denotation.tables.numeral_ctors = [
+                Some(core.int_double),
+                Some(core.int_odd),
+                Some(core.int_neg),
+            ];
+        }
+        denotation
+    }
+
     pub(super) fn new_in(mut arena: TermArena, declarations: Vec<Declaration>) -> Self {
         let type_zero = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
         let two = arena.insert(Term::Two);
