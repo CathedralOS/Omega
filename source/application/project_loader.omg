@@ -35,6 +35,7 @@ use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/emit_arm64.omg as arm64;
+use {compiler_psi_to_native}/regalloc.omg as ra;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use cli.omg as cli;
 use stream_code.omg as stream_code;
@@ -5606,6 +5607,7 @@ data BatchRetryState {
     err_pos: [u64; 512];
     pending_count: u64;
     round_passed: u64;
+    plan: |ra|::RegAllocPlan;
 }
 
 public machine reset_stream_pass_stats(stats: @mutable StreamPassStats) terminates? {
@@ -6422,7 +6424,7 @@ reaches |fsauth|::FilesystemContentRead
         prog.err_pos = 0;
         |mono|::reset_mono(mt);
         mutable retry: BatchRetryState;
-        clear_retry_state(@mutable retry, 0);
+        clear_retry_state(@mutable retry, 0, orig_decls);
         let walked: bool = blocks? run_retry_rounds(pool, src, sidx, fidx, pkg_id, fhash, orig_decls, 0, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, @mutable retry, fix_kind, fix_pos, fix_target);
         publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, orig_decls, 1, cs);
         let fl_ok: bool = match walked && link.enabled {
@@ -6478,20 +6480,20 @@ reaches |fsauth|::FilesystemContentRead
         }
     }
 
-    machine clear_retry_state(retry: @mutable BatchRetryState, i: u64) terminates? {
-        transition i < 512 {
-            true -> step_cr(retry, i),
+    machine clear_retry_state(retry: @mutable BatchRetryState, i: u64, lim: u64) terminates? {
+        transition i <= lim && i < 512 {
+            true -> step_cr(retry, i, lim),
             _ -> {
                 retry.pending_count = 0;
                 retry.round_passed = 0;
             }
         }
-        machine step_cr(retry: @mutable BatchRetryState, i: u64)
+        machine step_cr(retry: @mutable BatchRetryState, i: u64, lim: u64)
         requires i < 512 terminates? {
             retry.pending[i] = 0;
             retry.err_kind[i] = 0;
             retry.err_pos[i] = 0;
-            transition { _ -> clear_retry_state(retry, i + 1) }
+            transition { _ -> clear_retry_state(retry, i + 1, lim) }
         }
     }
 
@@ -6766,7 +6768,7 @@ reaches |fsauth|::FilesystemContentRead
                 retry.round_passed = match retry.round_passed < 512 { true -> retry.round_passed + 1, _ -> retry.round_passed };
                 stats.pass3_machines = match stats.pass3_machines < 1000000000 { true -> stats.pass3_machines + 1, _ -> stats.pass3_machines };
                 match do_emit {
-                    true -> blocks? run_pass4(pool, src, sidx, fidx, pkg_id, fhash, did, target, prog, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
+                    true -> blocks? run_pass4(pool, src, sidx, fidx, pkg_id, fhash, did, target, prog, ir, cs, out, stats, link, retry, fix_kind, fix_pos, fix_target),
                     _ -> {
                         stats.file_pass_cnt[fidx] = match stats.file_pass_cnt[fidx] < 65535 { true -> stats.file_pass_cnt[fidx] + 1, _ -> stats.file_pass_cnt[fidx] };
                         true
@@ -6791,6 +6793,7 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
+        retry: @mutable BatchRetryState,
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
         fix_target: @mutable [u32]
@@ -6813,7 +6816,7 @@ reaches |fsauth|::FilesystemContentRead
             },
             _ -> true
         };
-        let emitted: bool = mid_ok && |native|::emit_body(target, prog, ir, cs, out);
+        let emitted: bool = mid_ok && |native|::emit_body_with_plan(target, prog, ir, cs, @mutable retry.plan, out);
         transition emitted {
             true -> {
                 match stats.pass4_machines < 1000000000 {

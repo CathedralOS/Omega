@@ -3272,6 +3272,18 @@ machine lower_leaf_slice(src: @[u8], toks: @[|lex|::Token], tcnt: u64, i: u64, b
 
     machine do_rm(next_i: u64, pos: u64, pid: u64, ty: u16, do_move: bool, ir: @mutable |fir|::FlatIR) -> ExprResult
     requires pid < |fir|::MAX_PLACES, ir.inst_count < 1023, ir.val_count < 1023 terminates? {
+        let fwd_v: u64 = match !do_move && ir.erased_mode == 0 && ir.cur_blk > 0 && (ir.place_ssa_blk[pid] as u64) == ir.cur_blk {
+            true -> (ir.place_ssa_val[pid] as u64),
+            _ -> 0
+        };
+        transition fwd_v > 0 && fwd_v <= ir.val_count {
+            true -> ExprResult { val_id: fwd_v, type_id: ty, next_tok: next_i },
+            _ -> do_rm_emit(next_i, pos, pid, ty, do_move, ir)
+        }
+    }
+
+    machine do_rm_emit(next_i: u64, pos: u64, pid: u64, ty: u16, do_move: bool, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires pid < |fir|::MAX_PLACES, ir.inst_count < 1023, ir.val_count < 1023 terminates? {
         let ni: u64 = ir.inst_count + 1;
         let nv: u64 = ir.val_count + 1;
         let op: u8 = match do_move { true -> |fir|::OP_MOVE, _ -> |fir|::OP_READ };
@@ -3285,7 +3297,17 @@ machine lower_leaf_slice(src: @[u8], toks: @[|lex|::Token], tcnt: u64, i: u64, b
         ir.inst_count = ni;
         match do_move && pid > 0 {
             true -> { ir.place_consumed[pid] = 1; },
-            _ -> {}
+            _ -> match !do_move && ir.erased_mode == 0 && ir.cur_blk > 0 && ir.cur_blk < 512 && nv < 512
+                && ir.places[pid].mutable_flag == 0 && (ir.place_flags[pid] & |fir|::PLACE_ERASED) == 0
+                && (ty == |fir|::TY_BOOL || ty == |fir|::TY_U8 || ty == |fir|::TY_U16 || ty == |fir|::TY_U32 || ty == |fir|::TY_U64
+                    || ty == |fir|::TY_I8 || ty == |fir|::TY_I16 || ty == |fir|::TY_I32 || ty == |fir|::TY_I64
+                    || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP || ty == |fir|::TY_F32 || ty == |fir|::TY_F64) {
+                true -> {
+                    ir.place_ssa_val[pid] = (nv & 65535) as u16;
+                    ir.place_ssa_blk[pid] = (ir.cur_blk & 65535) as u16;
+                },
+                _ -> {}
+            }
         };
         ExprResult { val_id: nv, type_id: ty, next_tok: next_i }
     }
@@ -12327,17 +12349,17 @@ machine lower_pratt_expr(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
 }
 
 // Patch up to 32 arm jump instructions to `join_blk` (2-state loop).
-machine patch_jump_list(jmps: @[u64; 256], cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine patch_jump_list(jmps: @[u16; 256], cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     walk(jmps, 0, cnt, join_blk, ir)
-    machine walk(jmps: @[u64; 256], k: u64, cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+    machine walk(jmps: @[u16; 256], k: u64, cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
         transition k < cnt && k < 256 {
             true -> step(jmps, k, cnt, join_blk, ir),
             _ -> true
         }
     }
-    machine step(jmps: @[u64; 256], k: u64, cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool
+    machine step(jmps: @[u16; 256], k: u64, cnt: u64, join_blk: u64, ir: @mutable |fir|::FlatIR) -> bool
     requires k < 256 terminates? {
-        transition |fir|::patch_jump(ir, jmps[k], join_blk) {
+        transition |fir|::patch_jump(ir, jmps[k] as u64, join_blk) {
             true -> walk(jmps, k + 1, cnt, join_blk, ir),
             _ -> false
         }
@@ -15354,7 +15376,7 @@ requires i < 4088 terminates? {
     }
 
     machine walk_guard_match(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, first_arm: u64, init_rp: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
-        mutable arm_jmps: [u64; 256];
+        mutable arm_jmps: [u16; 256];
         let subj: ExprResult = ExprResult { val_id: 0, type_id: |fir|::TY_BOOL, next_tok: first_arm };
         walk_arms(src, prog, mono, prov, ts, first_arm, subj, 0, 0, 0, false, init_rp, expected_ty, @mutable arm_jmps, 0, 0, pos, base, ir)
     }
@@ -15374,7 +15396,7 @@ requires i < 4088 terminates? {
     }
 
     machine walk_scalar_field(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, first_arm: u64, subj: ExprResult, init_rp: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
-        mutable arm_jmps: [u64; 256];
+        mutable arm_jmps: [u16; 256];
         walk_arms(src, prog, mono, prov, ts, first_arm, subj, 0, 0, 0, false, init_rp, expected_ty, @mutable arm_jmps, 0, 0, pos, base, ir)
     }
 
@@ -15407,7 +15429,7 @@ requires i < 4088 terminates? {
         let is_sum: bool = is_sum_decl(prog, did);
         let d_imm: u64 = match is_deref { true -> 1, _ -> 0 };
         let tag_v: u64 = match is_sum { true -> emit_val_inst(|fir|::OP_GET_TAG, |fir|::TY_U8, pid, 0, d_imm, pos, ir), _ -> 1 };
-        mutable arm_jmps: [u64; 256];
+        mutable arm_jmps: [u16; 256];
         let subj: ExprResult = ExprResult { val_id: tag_v, type_id: |fir|::TY_U8, next_tok: first_arm };
         let sum_d: u64 = match is_sum { true -> did, _ -> 0 };
         let rec_d: u64 = match is_sum { true -> 0, _ -> did };
@@ -15420,7 +15442,7 @@ requires i < 4088 terminates? {
     machine lower_scalar_subj(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, init_rp: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
     requires i < 4088 terminates? {
         let subj: ExprResult = lower_pratt_expr(src, prog, mono, prov, ts, i + 1, base, |fir|::TY_NONE, ir);
-        mutable arm_jmps: [u64; 256];
+        mutable arm_jmps: [u16; 256];
         transition subj.val_id > 0 && subj.next_tok < 4090 && tok_kind(ts, subj.next_tok) == |lex|::TOK_LBRACE {
             true -> walk_arms(src, prog, mono, prov, ts, subj.next_tok + 1, subj, 0, 0, 0, false, init_rp, expected_ty, @mutable arm_jmps, 0, 0, pos, base, ir),
             _ -> err_expr_d(ir, 179, pos)
@@ -15430,7 +15452,7 @@ requires i < 4088 terminates? {
     machine walk_arms(
         src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream,
         cur: u64, subj: ExprResult, subj_pid: u64, sum_did: u64, rec_did: u64, is_deref: bool,
-        res_p: u64, res_ty: u16, arm_jmps: @mutable [u64; 256], arm_cnt: u64, closed_irref: u8,
+        res_p: u64, res_ty: u16, arm_jmps: @mutable [u16; 256], arm_cnt: u64, closed_irref: u8,
         pos: u64, base: u64, ir: @mutable |fir|::FlatIR
     ) -> ExprResult terminates? {
         transition {
@@ -15445,12 +15467,12 @@ requires i < 4088 terminates? {
     machine step_arm(
         src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream,
         cur: u64, subj: ExprResult, subj_pid: u64, sum_did: u64, rec_did: u64, is_deref: bool,
-        res_p: u64, res_ty: u16, arm_jmps: @mutable [u64; 256], arm_cnt: u64,
+        res_p: u64, res_ty: u16, arm_jmps: @mutable [u16; 256], arm_cnt: u64,
         pos: u64, base: u64, ir: @mutable |fir|::FlatIR
     ) -> ExprResult
     requires arm_cnt < 256 terminates? {
         let st: MatchArmStep = lower_one_match_arm(src, prog, mono, prov, ts, cur, subj, subj_pid, sum_did, rec_did, is_deref, res_p, res_ty, pos, base, ir);
-        arm_jmps[arm_cnt] = st.jmp_id;
+        arm_jmps[arm_cnt] = (st.jmp_id & 65535) as u16;
         let next_cnt: u64 = match st.jmp_id > 0 { true -> arm_cnt + 1, _ -> arm_cnt };
         transition st.ok && st.next_tok > cur {
             true -> walk_arms(src, prog, mono, prov, ts, st.next_tok, subj, subj_pid, sum_did, rec_did, is_deref, st.res_p, st.res_ty, arm_jmps, next_cnt, st.is_irrefutable, pos, base, ir),
@@ -15459,7 +15481,7 @@ requires i < 4088 terminates? {
     }
 
     machine finish_match(
-        next_i: u64, res_p: u64, res_ty: u16, arm_jmps: @[u64; 256], arm_cnt: u64, closed_irref: u8,
+        next_i: u64, res_p: u64, res_ty: u16, arm_jmps: @[u16; 256], arm_cnt: u64, closed_irref: u8,
         pos: u64, ir: @mutable |fir|::FlatIR
     ) -> ExprResult terminates? {
         // If no irrefutable arm closed the fallthrough block, emit OP_UNREACHABLE (Pass 3 checks exhaustiveness!).
@@ -15477,7 +15499,7 @@ requires i < 4088 terminates? {
         }
     }
 
-    machine finish_unit_join(next_i: u64, arm_jmps: @[u64; 256], arm_cnt: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine finish_unit_join(next_i: u64, arm_jmps: @[u16; 256], arm_cnt: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let join_blk: u64 = |fir|::open_block(ir, pos);
         let patched: bool = join_blk > 0 && patch_jump_list(arm_jmps, arm_cnt, join_blk, ir);
         transition patched {
@@ -15500,7 +15522,7 @@ requires i < 4088 terminates? {
         }
     }
 
-    machine finish_join(next_i: u64, res_p: u64, res_ty: u16, arm_jmps: @[u64; 256], arm_cnt: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine finish_join(next_i: u64, res_p: u64, res_ty: u16, arm_jmps: @[u16; 256], arm_cnt: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let join_blk: u64 = |fir|::open_block(ir, pos);
         let patched: bool = join_blk > 0 && patch_jump_list(arm_jmps, arm_cnt, join_blk, ir);
         let res_v: u64 = match patched { true -> emit_val_inst(|fir|::OP_READ, res_ty, res_p, 0, 0, pos, ir), _ -> 0 };
