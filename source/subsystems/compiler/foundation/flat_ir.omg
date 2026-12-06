@@ -89,6 +89,7 @@ public const TY_CALLABLE_BASE: u16 = 5000; // Structural callable alias: 5000 + 
 public const TY_WITNESS_BASE: u16 = 6000;  // Opened existential `some` witness: 6000 + open_id (1..=255, M16).
 public const TY_PTR_BASE: u16 = 7000;      // Inert typed foreign pointer `Ptr<T>`: 7000 + elem_ty (M18).
 public const TY_OPAQUE_BASE: u16 = 8000;   // Foreign `Opaque` representation slot: 8000 + slot (1..=63, M18).
+public const TY_ATOMIC_BASE: u16 = 9000;   // Atomic storage cell `Atomic<T [in D]>`: 9000 + prog.types[] tid (1..=255).
 
 public const ARITH_EXACT: u64 = 0; // Default Exact (static proof, zero runtime trap)
 public const ARITH_WRAP: u64 = 1;  // Wrapping (mod 2^W / count mod W)
@@ -245,6 +246,29 @@ public machine opaque_slot_id(ty: u16) -> u64 terminates? {
     transition ty > TY_OPAQUE_BASE && ty < TY_OPAQUE_BASE + 64 {
         true -> (ty - TY_OPAQUE_BASE) as u64,
         _ -> 0
+    }
+}
+
+public machine is_atomic_type(ty: u16) -> bool terminates? {
+    ty > TY_ATOMIC_BASE && ty < TY_ATOMIC_BASE + 256
+}
+
+public machine atomic_type_tid(ty: u16) -> u64 terminates? {
+    transition ty > TY_ATOMIC_BASE && ty < TY_ATOMIC_BASE + 256 {
+        true -> (ty - TY_ATOMIC_BASE) as u64,
+        _ -> 0
+    }
+}
+
+public machine atomic_resident_ty(prog: @|arena|::ProgramArena, ty: u16) -> u16 terminates? {
+    let tid: u64 = atomic_type_tid(ty);
+    transition tid > 0 && tid < 256 {
+        true -> read_elem(prog, tid),
+        _ -> TY_NONE
+    }
+    machine read_elem(prog: @|arena|::ProgramArena, tid: u64) -> u16
+    requires tid < 256 terminates? {
+        prog.types[tid].elem_ty
     }
 }
 
@@ -632,17 +656,20 @@ public machine resolve_domain_list_mask(src: @[u8], prog: @|arena|::ProgramArena
             }
         }
     }
-    machine scan_comma_dl(src: @[u8], i: u64, e: u64) -> u64
+    machine scan_comma_dl(src: @[u8], i: u64, e: u64, depth: u64) -> u64
     requires i <= e, e <= src.length terminates? {
         transition i < e {
-            true -> step_c(src, i, e),
+            true -> step_c(src, i, e, depth),
             _ -> i
         }
-        machine step_c(src: @[u8], i: u64, e: u64) -> u64
+        machine step_c(src: @[u8], i: u64, e: u64, depth: u64) -> u64
         requires i < e, e <= src.length terminates? {
-            transition src[i] == 44 {
-                true -> i,
-                _ -> scan_comma_dl(src, i + 1, e)
+            let b: u8 = src[i];
+            transition {
+                b == 44 && depth == 0 -> i,
+                (b == 60 || b == 40 || b == 91) && depth < 16 -> scan_comma_dl(src, i + 1, e, depth + 1),
+                (b == 62 || b == 41 || b == 93) && depth > 0 -> scan_comma_dl(src, i + 1, e, depth - 1),
+                _ -> scan_comma_dl(src, i + 1, e, depth)
             }
         }
     }
@@ -672,11 +699,12 @@ public machine resolve_domain_list_mask(src: @[u8], prog: @|arena|::ProgramArena
     }
     machine one(src: @[u8], prog: @|arena|::ProgramArena, base_ty: u16, s0: u64, e: u64, acc: u64) -> u64
     requires s0 < e, e <= src.length terminates? {
-        let raw_c: u64 = scan_comma_dl(src, s0, e);
+        let raw_c: u64 = scan_comma_dl(src, s0, e, 0);
         let c_pos: u64 = match raw_c >= s0 && raw_c <= e { true -> raw_c, _ -> e };
         let raw_te: u64 = trim_end_dl(src, s0, c_pos);
         let te: u64 = match raw_te >= s0 && raw_te <= c_pos { true -> raw_te, _ -> s0 };
-        let bit: u8 = match te > s0 { true -> lookup_domain_bit(src, prog, base_ty, s0, te - s0), _ -> 0 };
+        let raw_bit: u8 = match te > s0 { true -> lookup_domain_bit(src, prog, base_ty, s0, te - s0), _ -> 0 };
+        let bit: u8 = resolve_const_dom_readonly(src, prog, raw_bit, s0, te);
         let add_m: u64 = match bit == |arena|::DOM_BIT_FINITE {
             true -> match is_float_type(base_ty) { true -> |arena|::DOM_MASK_FINITE, _ -> 0 },
             _ -> match bit > 0 && (bit as u64) < 64 {
@@ -690,6 +718,314 @@ public machine resolve_domain_list_mask(src: @[u8], prog: @|arena|::ProgramArena
         let next_cur: u64 = match c_pos < e { true -> c_pos + 1, _ -> e };
         transition add_m != 0 && next_cur <= e {
             true -> walk(src, prog, base_ty, next_cur, e, acc | add_m),
+            _ -> 0
+        }
+    }
+}
+
+public machine find_instantiated_domain(prog: @|arena|::ProgramArena, tpl_bit: u8, cval: u64) -> u8 terminates? {
+    transition tpl_bit >= 4 && tpl_bit < 64 && prog.domain_count >= 4 {
+        true -> walk(prog, tpl_bit, cval, 4),
+        _ -> 0
+    }
+    machine walk(prog: @|arena|::ProgramArena, tpl_bit: u8, cval: u64, b: u64) -> u8 terminates? {
+        transition b <= prog.domain_count && b < 64 {
+            true -> step(prog, tpl_bit, cval, b),
+            _ -> 0
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, tpl_bit: u8, cval: u64, b: u64) -> u8
+    requires b < 64 terminates? {
+        transition prog.dom_tpl_bit[b] == tpl_bit && prog.dom_has_const[b] != 0 && prog.dom_const_val[b] == cval {
+            true -> (b as u8),
+            _ -> walk(prog, tpl_bit, cval, b + 1)
+        }
+    }
+}
+
+public machine intern_instantiated_domain(prog: @mutable |arena|::ProgramArena, tpl_bit: u8, cval: u64) -> u8 terminates? {
+    let existing: u8 = find_instantiated_domain(prog, tpl_bit, cval);
+    transition {
+        existing != 0 -> existing,
+        tpl_bit >= 4 && tpl_bit < 64 && prog.domain_count < 63 -> create_dom(prog, tpl_bit, cval),
+        _ -> 0
+    }
+    machine create_dom(prog: @mutable |arena|::ProgramArena, tpl_bit: u8, cval: u64) -> u8
+    requires tpl_bit < 64, prog.domain_count < 63 terminates? {
+        let next: u64 = prog.domain_count + 1;
+        let tde: |arena|::DomainEntry = prog.domains[tpl_bit as u64];
+        let nb: u64 = |arena|::bit_u64(next as u8);
+        let tb: u64 = |arena|::bit_u64(tpl_bit);
+        let anc: u64 = (tde.ancestor_mask & (~tb)) | nb;
+        prog.domains[next] = |arena|::DomainEntry {
+            decl_id: tde.decl_id,
+            carrier_ty: tde.carrier_ty,
+            parent_bit: tde.parent_bit,
+            is_alias: tde.is_alias,
+            ancestor_mask: anc,
+            pred_start: tde.pred_start,
+            pred_len: tde.pred_len,
+            cleanup_decl: tde.cleanup_decl,
+            carrier_start: tde.carrier_start,
+            carrier_len: tde.carrier_len,
+            parent_start: tde.parent_start,
+            parent_len: tde.parent_len,
+            cleanup_start: tde.cleanup_start,
+            cleanup_len: tde.cleanup_len,
+            alias_start: tde.alias_start,
+            alias_len: tde.alias_len
+        };
+        prog.dom_tpl_bit[next] = tpl_bit;
+        prog.dom_has_const[next] = 1;
+        prog.dom_const_val[next] = cval;
+        copy_policy(prog, tpl_bit as u64, next);
+        prog.domain_count = next;
+        next as u8
+    }
+    machine copy_policy(prog: @mutable |arena|::ProgramArena, src_b: u64, dst_b: u64)
+    requires src_b < 64, dst_b < 64 terminates? {
+        prog.access_policies.has_policy[dst_b] = prog.access_policies.has_policy[src_b];
+        prog.access_policies.issuance_kind[dst_b] = prog.access_policies.issuance_kind[src_b];
+        prog.access_policies.issuance_first[dst_b] = prog.access_policies.issuance_first[src_b];
+        prog.access_policies.issuance_count[dst_b] = prog.access_policies.issuance_count[src_b];
+        prog.access_policies.reader_restricted[dst_b] = prog.access_policies.reader_restricted[src_b];
+        prog.access_policies.reader_first[dst_b] = prog.access_policies.reader_first[src_b];
+        prog.access_policies.reader_count[dst_b] = prog.access_policies.reader_count[src_b];
+        prog.access_policies.writer_restricted[dst_b] = prog.access_policies.writer_restricted[src_b];
+        prog.access_policies.writer_first[dst_b] = prog.access_policies.writer_first[src_b];
+        prog.access_policies.writer_count[dst_b] = prog.access_policies.writer_count[src_b];
+        prog.access_policies.obs_kind[dst_b] = prog.access_policies.obs_kind[src_b];
+        prog.access_policies.policy_start[dst_b] = prog.access_policies.policy_start[src_b];
+        prog.access_policies.policy_len[dst_b] = prog.access_policies.policy_len[src_b];
+    }
+}
+
+public machine dom_decl_has_const_gparam(prog: @|arena|::ProgramArena, bit: u8) -> bool terminates? {
+    transition bit >= 4 && (bit as u64) < 64 {
+        true -> check_d(prog, prog.domains[bit as u64].decl_id),
+        _ -> false
+    }
+    machine check_d(prog: @|arena|::ProgramArena, did: u64) -> bool terminates? {
+        transition did > 0 && did < 512 {
+            true -> scan_gp(prog, prog.decls[did].first_gparam, prog.decls[did].gparam_count, 0),
+            _ -> false
+        }
+    }
+    machine scan_gp(prog: @|arena|::ProgramArena, fg: u64, cnt: u64, idx: u64) -> bool terminates? {
+        transition idx < cnt && fg + idx < |arena|::MAX_GPARAMS {
+            true -> step_gp(prog, fg, cnt, idx),
+            _ -> false
+        }
+    }
+    machine step_gp(prog: @|arena|::ProgramArena, fg: u64, cnt: u64, idx: u64) -> bool
+    requires fg + idx < |arena|::MAX_GPARAMS terminates? {
+        transition prog.gparams[fg + idx].kind == |arena|::GPARAM_CONST {
+            true -> true,
+            _ -> scan_gp(prog, fg, cnt, idx + 1)
+        }
+    }
+}
+
+public data DomConstArgRes [copy] {
+    ok: bool;
+    val: u64;
+}
+
+public machine parse_dom_const_arg(src: @[u8], prog: @|arena|::ProgramArena, s: u64, e: u64) -> DomConstArgRes terminates? {
+    transition s < e && e <= src.length {
+        true -> find_open(src, prog, s, e),
+        _ -> DomConstArgRes { ok: false, val: 0 }
+    }
+    machine find_open(src: @[u8], prog: @|arena|::ProgramArena, s: u64, e: u64) -> DomConstArgRes
+    requires s < e, e <= src.length terminates? {
+        let last_sep: u64 = find_last_sep(src, s, e, 0, s);
+        transition find_lt(src, last_sep, e) {
+            0 -> DomConstArgRes { ok: false, val: 0 },
+            lt -> check_close(src, prog, lt + 1, e)
+        }
+    }
+    machine find_last_sep(src: @[u8], i: u64, e: u64, depth: u64, best: u64) -> u64
+    requires i <= e, e <= src.length terminates? {
+        transition i + 1 < e {
+            true -> step_ls(src, i, e, depth, best),
+            _ -> best
+        }
+    }
+    machine step_ls(src: @[u8], i: u64, e: u64, depth: u64, best: u64) -> u64
+    requires i + 1 < e, e <= src.length terminates? {
+        let b: u8 = src[i];
+        transition {
+            b == 58 && src[i + 1] == 58 && depth == 0 -> find_last_sep(src, i + 2, e, 0, i + 2),
+            b == 60 && depth < 16 -> find_last_sep(src, i + 1, e, depth + 1, best),
+            b == 62 && depth > 0 -> find_last_sep(src, i + 1, e, depth - 1, best),
+            _ -> find_last_sep(src, i + 1, e, depth, best)
+        }
+    }
+    machine find_lt(src: @[u8], i: u64, e: u64) -> u64
+    requires i <= e, e <= src.length terminates? {
+        transition i < e {
+            true -> match src[i] == 60 { true -> i, _ -> find_lt(src, i + 1, e) },
+            _ -> 0
+        }
+    }
+    machine check_close(src: @[u8], prog: @|arena|::ProgramArena, as_: u64, e: u64) -> DomConstArgRes
+    requires e <= src.length terminates? {
+        transition as_ < e && src[e - 1] == 62 {
+            true -> eval_arg(src, prog, trim_l(src, as_, e - 1), trim_r(src, as_, e - 1)),
+            _ -> DomConstArgRes { ok: false, val: 0 }
+        }
+    }
+    machine trim_l(src: @[u8], i: u64, e: u64) -> u64
+    requires e <= src.length terminates? {
+        transition i < e {
+            true -> match src[i] == 32 || src[i] == 9 { true -> trim_l(src, i + 1, e), _ -> i },
+            _ -> i
+        }
+    }
+    machine trim_r(src: @[u8], s: u64, e: u64) -> u64
+    requires e <= src.length terminates? {
+        transition e > s {
+            true -> match src[e - 1] == 32 || src[e - 1] == 9 { true -> trim_r(src, s, e - 1), _ -> e },
+            _ -> e
+        }
+    }
+    machine eval_arg(src: @[u8], prog: @|arena|::ProgramArena, s: u64, e: u64) -> DomConstArgRes
+    requires e <= src.length terminates? {
+        transition s < e {
+            true -> parse_digits_or_const(src, prog, s, e),
+            _ -> DomConstArgRes { ok: false, val: 0 }
+        }
+    }
+    machine parse_digits_or_const(src: @[u8], prog: @|arena|::ProgramArena, s: u64, e: u64) -> DomConstArgRes
+    requires s < e, e <= src.length terminates? {
+        let d0: u8 = src[s];
+        transition d0 >= 48 && d0 <= 57 {
+            true -> parse_u64_lit(src, s, e, 0),
+            _ -> lookup_const_decl(src, prog, s, e - s, 1)
+        }
+    }
+    machine parse_u64_lit(src: @[u8], i: u64, e: u64, acc: u64) -> DomConstArgRes
+    requires e <= src.length terminates? {
+        transition i < e {
+            true -> step_dig(src, i, e, acc),
+            _ -> DomConstArgRes { ok: true, val: acc }
+        }
+    }
+    machine step_dig(src: @[u8], i: u64, e: u64, acc: u64) -> DomConstArgRes
+    requires i < e, e <= src.length terminates? {
+        let b: u8 = src[i];
+        transition {
+            b >= 48 && b <= 57 && acc < 1000000000000000000u64 -> parse_u64_lit(src, i + 1, e, acc * 10 + ((b - 48) as u64)),
+            b == 95 -> parse_u64_lit(src, i + 1, e, acc),
+            _ -> DomConstArgRes { ok: false, val: 0 }
+        }
+    }
+    machine lookup_const_decl(src: @[u8], prog: @|arena|::ProgramArena, ns: u64, nl: u64, did: u64) -> DomConstArgRes terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step_cd(src, prog, ns, nl, did),
+            _ -> DomConstArgRes { ok: false, val: 0 }
+        }
+    }
+    machine step_cd(src: @[u8], prog: @|arena|::ProgramArena, ns: u64, nl: u64, did: u64) -> DomConstArgRes
+    requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        transition d.kind == |arena|::DECL_CONST && spans_equal_ir(src, d.name_start, d.name_len, ns, nl) {
+            true -> DomConstArgRes { ok: true, val: d.const_val },
+            _ -> lookup_const_decl(src, prog, ns, nl, did + 1)
+        }
+    }
+}
+
+machine resolve_const_dom_readonly(src: @[u8], prog: @|arena|::ProgramArena, raw_bit: u8, s: u64, e: u64) -> u8 terminates? {
+    transition raw_bit >= 4 && dom_decl_has_const_gparam(prog, raw_bit) {
+        true -> try_find(src, prog, raw_bit, s, e),
+        _ -> raw_bit
+    }
+    machine try_find(src: @[u8], prog: @|arena|::ProgramArena, raw_bit: u8, s: u64, e: u64) -> u8 terminates? {
+        let pr: DomConstArgRes = parse_dom_const_arg(src, prog, s, e);
+        transition pr.ok {
+            true -> find_instantiated_domain(prog, raw_bit, pr.val),
+            _ -> 0
+        }
+    }
+}
+
+public machine resolve_domain_list_mask_mut(src: @[u8], prog: @mutable |arena|::ProgramArena, base_ty: u16, s: u64, e: u64) -> u64 terminates? {
+    transition s <= e && e <= src.length {
+        true -> walk(src, prog, base_ty, s, e, 0),
+        _ -> 0
+    }
+    machine skip_ws_dl(src: @[u8], i: u64, e: u64) -> u64
+    requires i <= e, e <= src.length terminates? {
+        transition i < e {
+            true -> match src[i] == 32 || src[i] == 9 || src[i] == 13 || src[i] == 10 { true -> skip_ws_dl(src, i + 1, e), _ -> i },
+            _ -> i
+        }
+    }
+    machine scan_comma_dl(src: @[u8], i: u64, e: u64, depth: u64) -> u64
+    requires i <= e, e <= src.length terminates? {
+        transition i < e {
+            true -> step_c(src, i, e, depth),
+            _ -> i
+        }
+        machine step_c(src: @[u8], i: u64, e: u64, depth: u64) -> u64
+        requires i < e, e <= src.length terminates? {
+            let b: u8 = src[i];
+            transition {
+                b == 44 && depth == 0 -> i,
+                (b == 60 || b == 40 || b == 91) && depth < 16 -> scan_comma_dl(src, i + 1, e, depth + 1),
+                (b == 62 || b == 41 || b == 93) && depth > 0 -> scan_comma_dl(src, i + 1, e, depth - 1),
+                _ -> scan_comma_dl(src, i + 1, e, depth)
+            }
+        }
+    }
+    machine trim_end_dl(src: @[u8], s: u64, e: u64) -> u64
+    requires s <= e, e <= src.length terminates? {
+        transition e > s {
+            true -> match src[e - 1] == 32 || src[e - 1] == 9 || src[e - 1] == 13 || src[e - 1] == 10 { true -> trim_end_dl(src, s, e - 1), _ -> e },
+            _ -> e
+        }
+    }
+    machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, base_ty: u16, cur: u64, e: u64, acc: u64) -> u64
+    requires cur <= e, e <= src.length terminates? {
+        let raw_s0: u64 = skip_ws_dl(src, cur, e);
+        let s0: u64 = match raw_s0 <= e { true -> raw_s0, _ -> e };
+        transition s0 < e {
+            true -> one(src, prog, base_ty, s0, e, acc),
+            _ -> acc
+        }
+    }
+    machine one(src: @[u8], prog: @mutable |arena|::ProgramArena, base_ty: u16, s0: u64, e: u64, acc: u64) -> u64
+    requires s0 < e, e <= src.length terminates? {
+        let raw_c: u64 = scan_comma_dl(src, s0, e, 0);
+        let c_pos: u64 = match raw_c >= s0 && raw_c <= e { true -> raw_c, _ -> e };
+        let raw_te: u64 = trim_end_dl(src, s0, c_pos);
+        let te: u64 = match raw_te >= s0 && raw_te <= c_pos { true -> raw_te, _ -> s0 };
+        let raw_bit: u8 = match te > s0 { true -> lookup_domain_bit(src, prog, base_ty, s0, te - s0), _ -> 0 };
+        let bit: u8 = match raw_bit >= 4 && dom_decl_has_const_gparam(prog, raw_bit) {
+            true -> try_intern_dom(src, prog, raw_bit, s0, te),
+            _ -> raw_bit
+        };
+        let add_m: u64 = match bit == |arena|::DOM_BIT_FINITE {
+            true -> match is_float_type(base_ty) { true -> |arena|::DOM_MASK_FINITE, _ -> 0 },
+            _ -> match bit > 0 && (bit as u64) < 64 {
+                true -> match domain_carrier_matches(prog, prog.domains[bit as u64].carrier_ty, base_ty) {
+                    true -> prog.domains[bit as u64].ancestor_mask,
+                    _ -> 0
+                },
+                _ -> 0
+            }
+        };
+        let next_cur: u64 = match c_pos < e { true -> c_pos + 1, _ -> e };
+        transition add_m != 0 && next_cur <= e {
+            true -> walk(src, prog, base_ty, next_cur, e, acc | add_m),
+            _ -> 0
+        }
+    }
+    machine try_intern_dom(src: @[u8], prog: @mutable |arena|::ProgramArena, raw_bit: u8, s: u64, e: u64) -> u8 terminates? {
+        let pr: DomConstArgRes = parse_dom_const_arg(src, prog, s, e);
+        transition pr.ok {
+            true -> intern_instantiated_domain(prog, raw_bit, pr.val),
             _ -> 0
         }
     }
@@ -1463,8 +1799,19 @@ machine span_eq_lit_ir(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminate
 public machine domain_carrier_matches(prog: @|arena|::ProgramArena, dom_carrier: u16, base_ty: u16) -> bool terminates? {
     transition {
         dom_carrier == 0 || dom_carrier == base_ty -> true,
+        is_data_type(dom_carrier) && is_data_type(base_ty) -> check_mono_carrier(prog, data_decl_id(dom_carrier), data_decl_id(base_ty)),
         dom_carrier > 26 && dom_carrier < 256 -> check_interned(prog, dom_carrier as u64, base_ty),
         _ -> false
+    }
+    machine check_mono_carrier(prog: @|arena|::ProgramArena, dom_did: u64, base_did: u64) -> bool terminates? {
+        transition dom_did > 0 && dom_did < 512 && base_did > 0 && base_did < 512 {
+            true -> match_origin(prog, dom_did, base_did),
+            _ -> false
+        }
+    }
+    machine match_origin(prog: @|arena|::ProgramArena, dom_did: u64, base_did: u64) -> bool
+    requires dom_did < 512, base_did < 512 terminates? {
+        prog.decls[base_did].mono_origin_decl == dom_did
     }
     machine check_interned(prog: @|arena|::ProgramArena, tid: u64, base_ty: u16) -> bool
     requires tid < 256 terminates? {
@@ -1542,24 +1889,56 @@ public machine lookup_domain_bit_in_file(src: @[u8], prog: @|arena|::ProgramAren
     machine dom_entry_matches(src: @[u8], prog: @|arena|::ProgramArena, did: u64, de: |arena|::DomainEntry, ns: u64, nl: u64) -> bool
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition spans_equal_ir(src, d.name_start, d.name_len, ns, nl) {
+        let base_l: u64 = strip_angle_len(src, ns, nl, 0, 0);
+        transition spans_equal_ir(src, d.name_start, d.name_len, ns, base_l) {
             true -> true,
             _ -> check_pref(src, de.carrier_start, de.carrier_len, d.name_start, d.name_len, ns, nl)
         }
     }
+    machine strip_angle_len(src: @[u8], s: u64, l: u64, i: u64, depth: u64) -> u64 terminates? {
+        transition s <= src.length && l <= src.length - s && i < l {
+            true -> step_sa(src, s, l, i, depth),
+            _ -> l
+        }
+        machine step_sa(src: @[u8], s: u64, l: u64, i: u64, depth: u64) -> u64
+        requires s <= src.length, l <= src.length - s, i < l terminates? {
+            let b: u8 = src[s + i];
+            transition {
+                b == 58 && depth == 0 && i + 1 < l && src[s + i + 1] == 58 -> l,
+                b == 60 && depth == 0 -> i,
+                _ -> strip_angle_len(src, s, l, i + 1, depth)
+            }
+        }
+    }
     machine check_pref(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64) -> bool terminates? {
-        transition cl > 0 && cl < 1000 && ns < 1000000000 && nl < 1000000000 && nl > cl + 2
-            && ns + cl < src.length && ns + cl + 1 < src.length && ns + cl + 2 <= src.length
-        {
-            true -> do_pref(src, cs, cl, ds, dl, ns, nl, ns + cl, ns + cl + 1, ns + cl + 2),
+        transition cl > 0 && ns <= src.length && nl <= src.length - ns && cs <= src.length && cl <= src.length - cs {
+            true -> find_sep(src, cs, cl, ds, dl, ns, nl, 0, 0),
             _ -> false
         }
     }
-    machine do_pref(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64, p0: u64, p1: u64, p2: u64) -> bool
-    requires cl < 1000, nl > cl + 2, p0 < src.length, p1 < src.length, p2 <= src.length terminates? {
-        src[p0] == 58 && src[p1] == 58
-            && spans_equal_ir(src, cs, cl, ns, cl)
-            && spans_equal_ir(src, ds, dl, p2, nl - (cl + 2))
+    machine find_sep(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64, i: u64, depth: u64) -> bool
+    requires ns <= src.length, nl <= src.length - ns, cs <= src.length, cl <= src.length - cs terminates? {
+        transition i + 2 < nl {
+            true -> step_sep(src, cs, cl, ds, dl, ns, nl, i, depth),
+            _ -> false
+        }
+        machine step_sep(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64, i: u64, depth: u64) -> bool
+        requires ns <= src.length, nl <= src.length - ns, cs <= src.length, cl <= src.length - cs, i + 2 < nl terminates? {
+            let b: u8 = src[ns + i];
+            transition {
+                b == 58 && depth == 0 && src[ns + i + 1] == 58 -> do_pref(src, cs, cl, ds, dl, ns, i, ns + i + 2, nl - (i + 2)),
+                b == 60 && depth < 16 -> find_sep(src, cs, cl, ds, dl, ns, nl, i + 1, depth + 1),
+                b == 62 && depth > 0 -> find_sep(src, cs, cl, ds, dl, ns, nl, i + 1, depth - 1),
+                _ -> find_sep(src, cs, cl, ds, dl, ns, nl, i + 1, depth)
+            }
+        }
+    }
+    machine do_pref(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ps: u64, pl: u64, ss: u64, sl: u64) -> bool terminates? {
+        let c_base: u64 = strip_angle_len(src, cs, cl, 0, 0);
+        let p_base: u64 = strip_angle_len(src, ps, pl, 0, 0);
+        let s_base: u64 = strip_angle_len(src, ss, sl, 0, 0);
+        spans_equal_ir(src, cs, c_base, ps, p_base)
+            && spans_equal_ir(src, ds, dl, ss, s_base)
     }
 }
 

@@ -1185,19 +1185,17 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             };
             // .Lretry: ldaxr x8/w8, [x16]; cmp x8/w8, x7/w7; b.ne +5 (.Lfail);
             //          stlxr w17, x6/w6, [x16]; cbnz w17, -4 (.Lretry);
-            //          movz x8, #1; b +3 (.Ldone);
-            // .Lfail:  clrex; movz x8, #0;
-            // .Ldone:  dmb ish
+            //          b +2 (.Ldone);
+            // .Lfail:  clrex;
+            // .Ldone:  dmb ish  (x8/w8 already holds prior loaded by ldaxr)
             ok_norm
                 && emit_word(out, enc_ldaxr(sc, REG_X8, REG_X16))
                 && emit_word(out, cmp_w)
-                && emit_word(out, enc_b_cond(COND_NE, 5))
+                && emit_word(out, enc_b_cond(COND_NE, 4))
                 && emit_word(out, enc_stlxr(sc, REG_X17, REG_X6, REG_X16))
                 && emit_word(out, enc_cbnz_w(REG_X17, 524284))
-                && emit_word(out, enc_movz(REG_X8, 1, 0))
-                && emit_word(out, enc_b(3))
+                && emit_word(out, enc_b(2))
                 && emit_word(out, enc_clrex())
-                && emit_word(out, enc_movz(REG_X8, 0, 0))
                 && emit_word(out, enc_dmb_ish())
                 && a64_store_gpr_val(plan, pc, REG_X8, dst, out)
         }

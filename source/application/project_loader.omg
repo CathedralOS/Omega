@@ -143,12 +143,12 @@ public data ProjectPool {
 
     // Recorded `Build::select_provider::<Slot, Provider>(builder, target_or_mode)` entries
     select_provider_count: u64;
-    select_slot_start: [u64; 8];
-    select_slot_len: [u64; 8];
-    select_prov_start: [u64; 8];
-    select_prov_len: [u64; 8];
-    select_target: [u8; 8];
-    select_mode: [u8; 8];
+    select_slot_start: [u64; 32];
+    select_slot_len: [u64; 32];
+    select_prov_start: [u64; 32];
+    select_prov_len: [u64; 32];
+    select_target: [u8; 32];
+    select_mode: [u8; 32];
 
     // Error state
     err_stage: u8;
@@ -208,12 +208,12 @@ public data BuildParseInfo [copy] {
     has_bad_build_pkg_use: bool;
     bound_targets: u8;
     sp_count: u64;
-    sp_slot_s: [u64; 8];
-    sp_slot_l: [u64; 8];
-    sp_prov_s: [u64; 8];
-    sp_prov_l: [u64; 8];
-    sp_tgt: [u8; 8];
-    sp_mode: [u8; 8];
+    sp_slot_s: [u64; 32];
+    sp_slot_l: [u64; 32];
+    sp_prov_s: [u64; 32];
+    sp_prov_l: [u64; 32];
+    sp_tgt: [u8; 32];
+    sp_mode: [u8; 32];
 }
 
 // --- Pool Lifecycle & Extent Conservation ---
@@ -1857,7 +1857,7 @@ public machine inspect_build_tokens(
         let has_gen: bool = k < 4084 && k + 4 <= ts.count
             && ts.tokens[k].kind == |lex|::TOK_COLON2
             && ts.tokens[k + 1].kind == |lex|::TOK_LT
-            && info.sp_count < 8;
+            && info.sp_count < 32;
         transition has_gen {
             true -> scan_gen_comma(buf, ts, k + 2, k + 2, 0, 0, info),
             _ -> {}
@@ -1942,7 +1942,7 @@ public machine inspect_build_tokens(
                 _ -> 0
             };
             let idx: u64 = info.sp_count;
-            match idx < 8 && sl > 0 && pl > 0 {
+            match idx < 32 && sl > 0 && pl > 0 {
                 true -> {
                     info.sp_slot_s[idx] = ss;
                     info.sp_slot_l[idx] = sl;
@@ -4307,6 +4307,94 @@ reaches |fsauth|::FilesystemContentRead
     blocks? load_project_from_disk_for_target(root_path, |cli|::TGT_NONE, force_stream, pool, ts, prog, sidx)
 }
 
+public machine build_provider_table(pool: @ProjectPool, target: u8, prov: @mutable |arena|::ProviderTable) terminates? {
+    prov.count = 0;
+    prov.admitted_unsafe_mask = 0;
+    prov.wcsu_limit_bytes = 0;
+    prov.task_runtime_plan_mask = 0;
+    prov.task_runtime_authority_domain = 0;
+    prov.task_runtime_wcsu_limit = 0;
+    prov.active_edge = 0;
+    prov.edge_dirty = 0;
+    prov.entry_decl = 0;
+    prov.active_target = target;
+    prov.err_code = 0;
+    prov.ok = true;
+    walk(pool, target, prov, 0);
+
+    machine walk(pool: @ProjectPool, target: u8, prov: @mutable |arena|::ProviderTable, i: u64) terminates? {
+        transition i < pool.select_provider_count && i < 32 {
+            true -> step(pool, target, prov, i),
+            _ -> {}
+        }
+    }
+
+    machine step(pool: @ProjectPool, target: u8, prov: @mutable |arena|::ProviderTable, i: u64)
+    requires i < 32 terminates? {
+        let stgt: u8 = pool.select_target[i];
+        let tgt_ok: bool = target == 0 || stgt == 0 || stgt == target;
+        let ss: u64 = pool.select_slot_start[i];
+        let sl: u64 = pool.select_slot_len[i];
+        let ps: u64 = pool.select_prov_start[i];
+        let pl: u64 = pool.select_prov_len[i];
+        let slot_tail_s: u64 = strip_mod_qual(@pool.buf, ss, sl);
+        let slot_tail_l: u64 = match ss + sl >= slot_tail_s { true -> (ss + sl) - slot_tail_s, _ -> 0 };
+        let prov_tail_s: u64 = strip_mod_qual(@pool.buf, ps, pl);
+        let prov_tail_l: u64 = match ps + pl >= prov_tail_s { true -> (ps + pl) - prov_tail_s, _ -> 0 };
+        let is_task_rt: bool = tgt_ok && buf_span_eq_lit(@pool.buf, slot_tail_s, slot_tail_l, "TaskRuntime");
+        let is_fixed: bool = is_task_rt && buf_span_eq_lit(@pool.buf, prov_tail_s, prov_tail_l, "FixedTaskRuntime");
+        let is_split: bool = is_task_rt && buf_span_eq_lit(@pool.buf, prov_tail_s, prov_tail_l, "SplitTaskRuntime");
+        let is_issuer: bool = tgt_ok
+            && buf_span_eq_lit(@pool.buf, slot_tail_s, slot_tail_l, "TaskRuntimeAuthorityIssuer")
+            && buf_span_eq_lit(@pool.buf, prov_tail_s, prov_tail_l, "CheckedTaskRuntimeAuthorityIssuer");
+        let is_life: bool = tgt_ok && buf_span_eq_lit(@pool.buf, slot_tail_s, slot_tail_l, "TaskLifecycle");
+        let is_life_fixed: bool = is_life && buf_span_eq_lit(@pool.buf, prov_tail_s, prov_tail_l, "FixedTaskLifecycle");
+        let is_life_split: bool = is_life && buf_span_eq_lit(@pool.buf, prov_tail_s, prov_tail_l, "SplitTaskLifecycle");
+        match is_fixed {
+            true -> { prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | 1; },
+            _ -> {}
+        };
+        match is_split {
+            true -> { prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | 2; },
+            _ -> {}
+        };
+        match is_issuer {
+            true -> { prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | 4; },
+            _ -> {}
+        };
+        match is_life_fixed {
+            true -> { prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | 8; },
+            _ -> {}
+        };
+        match is_life_split {
+            true -> { prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | 16; },
+            _ -> {}
+        };
+        transition { _ -> walk(pool, target, prov, i + 1) }
+    }
+
+    machine strip_mod_qual(buf: @[u8; 262144], s: u64, l: u64) -> u64 terminates? {
+        transition l >= 5 && s <= POOL_CAP && l <= POOL_CAP - s && buf[s] == 124 {
+            true -> find_end(buf, s + 1, s + l, s),
+            _ -> s
+        }
+        machine find_end(buf: @[u8; 262144], i: u64, e: u64, fallback: u64) -> u64
+        requires e <= POOL_CAP terminates? {
+            transition i + 2 < e {
+                true -> step_fe(buf, i, e, fallback),
+                _ -> fallback
+            }
+        }
+        machine step_fe(buf: @[u8; 262144], i: u64, e: u64, fallback: u64) -> u64
+        requires i + 2 < e, e <= POOL_CAP terminates? {
+            transition buf[i] == 124 && buf[i + 1] == 58 && buf[i + 2] == 58 {
+                true -> (i + 3),
+                _ -> find_end(buf, i + 1, e, fallback)
+            }
+        }
+    }
+}
+
 public machine load_project_from_disk_for_target(
     root_path: @[u8],
     target: u8,
@@ -4630,13 +4718,13 @@ reaches |fsauth|::FilesystemContentRead
     machine record_select_providers(pool: @mutable ProjectPool, info: @BuildParseInfo) terminates? {
         walk(pool, info, 0);
         machine walk(pool: @mutable ProjectPool, info: @BuildParseInfo, i: u64) terminates? {
-            transition i < info.sp_count && i < 8 && pool.select_provider_count < 8 {
+            transition i < info.sp_count && i < 32 && pool.select_provider_count < 32 {
                 true -> step_sp(pool, info, i),
                 _ -> {}
             }
         }
         machine step_sp(pool: @mutable ProjectPool, info: @BuildParseInfo, i: u64)
-        requires i < 8, pool.select_provider_count < 8 terminates? {
+        requires i < 32, pool.select_provider_count < 32 terminates? {
             let ss: u64 = pool_copy_span_to_meta(pool, info.sp_slot_s[i], info.sp_slot_l[i]);
             let ps: u64 = pool_copy_span_to_meta(pool, info.sp_prov_s[i], info.sp_prov_l[i]);
             let idx: u64 = pool.select_provider_count;

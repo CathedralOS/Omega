@@ -1094,6 +1094,9 @@ public data ProgramArena {
     sat_rows: [SatisfiesRow; 256]; // :ProgramSentinelZero — live entries 1..=sat_row_count.
     sat_row_count: u64;        // Always <= 255.
     domains: [DomainEntry; 64]; // :ProgramSentinelZero — 1..=3 core policies, 4..=domain_count user.
+    dom_tpl_bit: [u8; 64];     // M4: template domain bit for generic const domain instantiation (0 = none).
+    dom_has_const: [u8; 64];   // M4: 1 if instantiated domain binds a const arg.
+    dom_const_val: [u64; 64];  // M4: bound const value for instantiated domain.
     domain_count: u64;         // Starts at 3; always <= 63.
     qual_types: [QualTypeEntry; 128]; // :ProgramSentinelZero — live entries 1..=qual_type_count.
     qual_type_count: u64;      // Always <= 127.
@@ -3209,7 +3212,22 @@ machine reset_program_ex(prog: @mutable ProgramArena, keep_deps: bool) terminate
     reset_struct_preds(@mutable prog.struct_preds);
     reset_modules(@mutable prog.mods, prev_files, prev_imps, keep_deps);
     reset_deadlock_graph(@mutable prog.deadlock);
+    clear_dom_inst(prog, 4, prev_doms);
     clear_dirty(prog, 0, dbc);
+
+    machine clear_dom_inst(prog: @mutable ProgramArena, i: u64, lim: u64) terminates? {
+        transition i <= lim && i < 64 {
+            true -> step_dom(prog, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_dom(prog: @mutable ProgramArena, i: u64, lim: u64)
+    requires i < 64 terminates? {
+        prog.dom_tpl_bit[i] = 0;
+        prog.dom_has_const[i] = 0;
+        prog.dom_const_val[i] = 0;
+        transition { _ -> clear_dom_inst(prog, i + 1, lim) }
+    }
 
     machine clear_dirty(prog: @mutable ProgramArena, i: u64, lim: u64) terminates? {
         transition i < lim && i < 512 {

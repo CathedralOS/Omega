@@ -3909,8 +3909,7 @@ requires f < PSI_MAX_FRAMES, oidx < 2048 terminates? {
                 true -> mem_write_le(st, addr, width, des),
                 _ -> {}
             };
-            let ret_v: u64 = match eq { true -> 1, _ -> 0 };
-            do_set(st, f, dst, ret_v)
+            do_set(st, f, dst, mask_carrier(rty, prior))
         }
     }
     machine do_select_machine(m: @PsiModule, st: @mutable PsiExecState, f: u64, dst: u64, mid: u64) -> bool

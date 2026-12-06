@@ -5193,10 +5193,15 @@ machine emit_atomic_cas(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @
                 }
             }
         };
-        // sete al (0F 94 C0); movzx eax, al (0F B6 C0); mov [rbp - dst_off], rax
+        // Zero-extend 8/16-bit prior in al/ax; 32-bit cmpxchg zero-extends eax; 64-bit is in rax; mov [rbp - dst_off], rax
         ok_c
-            && push_u8(out, 15) && push_u8(out, 148) && push_u8(out, 192)
-            && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192)
+            && match sz == 1 {
+                true -> (push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192)), // movzx eax, al
+                _ -> match sz == 2 {
+                    true -> (push_u8(out, 15) && push_u8(out, 183) && push_u8(out, 192)), // movzx eax, ax
+                    _ -> true
+                }
+            }
             && emit_rbp_byte(out, 137, dst_off)
     }
 }
@@ -5260,13 +5265,14 @@ requires pid < |fir|::MAX_PLACES terminates? {
     let bty: u16 = |fir|::strip_domains(prog, raw_ty);
     transition {
         bty == |fir|::TY_ARRAY -> arr_sz(prog, p.elem_type, p.field_count),
+        |fir|::is_atomic_type(bty) -> ls_sz(prog, |fir|::atomic_type_tid(bty)),
         |fir|::is_layout_storage_type(bty) -> ls_sz(prog, |fir|::layout_storage_tid(bty)),
         |fir|::is_data_type(bty) -> data_sz(prog, |fir|::data_decl_id(bty)),
         _ -> |fir|::scalar_byte_size(bty)
     }
     machine ls_sz(prog: @|arena|::ProgramArena, tid: u64) -> u64 terminates? {
-        transition tid > 0 && tid < 256 { true -> r_ls(prog, tid), _ -> 0 }
-        machine r_ls(prog: @|arena|::ProgramArena, tid: u64) -> u64 requires tid < 256 terminates? { prog.types[tid].byte_size }
+        transition tid > 0 && tid < |arena|::MAX_TYPES { true -> r_ls(prog, tid), _ -> 0 }
+        machine r_ls(prog: @|arena|::ProgramArena, tid: u64) -> u64 requires tid < |arena|::MAX_TYPES terminates? { prog.types[tid].byte_size }
     }
     machine data_sz(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
         transition did > 0 && did < |arena|::MAX_DECLS { true -> r_d(prog, did), _ -> 0 }
@@ -5285,13 +5291,14 @@ requires pid < |fir|::MAX_PLACES terminates? {
     let bty: u16 = |fir|::strip_domains(prog, raw_ty);
     transition {
         bty == |fir|::TY_ARRAY -> |fir|::scalar_align(p.elem_type),
+        |fir|::is_atomic_type(bty) -> ls_al(prog, |fir|::atomic_type_tid(bty)),
         |fir|::is_layout_storage_type(bty) -> ls_al(prog, |fir|::layout_storage_tid(bty)),
         |fir|::is_data_type(bty) -> data_al(prog, |fir|::data_decl_id(bty)),
         _ -> |fir|::scalar_align(bty)
     }
     machine ls_al(prog: @|arena|::ProgramArena, tid: u64) -> u64 terminates? {
-        transition tid > 0 && tid < 256 { true -> r_la(prog, tid), _ -> 1 }
-        machine r_la(prog: @|arena|::ProgramArena, tid: u64) -> u64 requires tid < 256 terminates? { prog.types[tid].align }
+        transition tid > 0 && tid < |arena|::MAX_TYPES { true -> r_la(prog, tid), _ -> 1 }
+        machine r_la(prog: @|arena|::ProgramArena, tid: u64) -> u64 requires tid < |arena|::MAX_TYPES terminates? { prog.types[tid].align }
     }
     machine data_al(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
         transition did > 0 && did < |arena|::MAX_DECLS { true -> r_da(prog, did), _ -> 1 }

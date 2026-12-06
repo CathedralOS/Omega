@@ -2256,6 +2256,43 @@ machine test_check_bitnot_wrap_trap_rel_bounds(
     ok_p1 && ok_n1 && ok_p2 && ok_n2 && ok_p3 && ok_n3 && ok_p4 && ok_n4 && ok_p5 && ok_n5 && ok_p6 && ok_n6
 }
 
+machine test_check_m4_track_c_qualified_atomics_and_tasks(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    // Positive 1: Generic const domain `AtMost<100>` on `Atomic<u32 in AtMost<100>>`, zero-init, store, fetch_and, swap, load.
+    let a_pos: @[u8] = "domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound; data Cell { value: Atomic<u32 in AtMost<100>>; } machine main() -> u32 { mutable cell: Cell; cell.value.store(99 as +AtMost<100>, NoOrdering); let p1: u32 in AtMost<100> = cell.value.fetch_and(15, NoOrdering); let p2: u32 in AtMost<100> = cell.value.swap(7 as +AtMost<100>, NoOrdering); let cur: u32 = cell.value.load(NoOrdering) as -AtMost<100>; (p1 as -AtMost<100>) + (p2 as -AtMost<100>) + cur }";
+    let ok_ap: bool = compile_and_check_mono(a_pos, ts, prog, mono, ir, cs);
+
+    // Negative 1: bare u32 passed to Atomic<u32 in AtMost<100>>::store without +AtMost<100> -> CHK_DOMAIN_MISMATCH.
+    let a_neg1: @[u8] = "domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound; data Cell { value: Atomic<u32 in AtMost<100>>; } machine main() { mutable cell: Cell; cell.value.store(7, NoOrdering); }";
+    let ok_an1: bool = !compile_and_check_mono(a_neg1, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_MISMATCH;
+
+    // Negative 2: fetch_add on Atomic<u32 in AtMost<100>> does not preserve AtMost<100> -> CHK_DOMAIN_MISMATCH.
+    let a_neg2: @[u8] = "domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound; data Cell { value: Atomic<u32 in AtMost<100>>; } machine main() -> u32 { mutable cell: Cell; let p: u32 in AtMost<100> = cell.value.fetch_add(1, NoOrdering); p as -AtMost<100> }";
+    let ok_an2: bool = !compile_and_check_mono(a_neg2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_MISMATCH;
+
+    // Positive 3: `@Atomic<u32>` parameter swap/fetch_add/load.
+    let a_param: @[u8] = "machine bump(c: @Atomic<u32>) -> u32 { let old: u32 = c.swap(10, Publish); let old2: u32 = c.fetch_add(1, ReceivePublish); old + old2 }";
+    let ok_param: bool = compile_and_check_mono(a_param, ts, prog, mono, ir, cs);
+
+    // Positive 4: Bounded Activation::try_claim + release + rejected branch.
+    let act_pos: @[u8] = "data Activation {} boundary data ActivationClaim [linear]; data ActivationClaimAttempt { case Established(claim: ActivationClaim); case Rejected; } machine main() -> u8 { match Activation::try_claim::<16>(4) { ActivationClaimAttempt::Established { claim } -> { ActivationClaim::release(claim); 1 }, ActivationClaimAttempt::Rejected -> 0 } }";
+    let ok_actp: bool = compile_and_check_mono(act_pos, ts, prog, mono, ir, cs);
+
+    // Negative 4: Unbound boundary trait call -> CHK_BOUNDARY_UNBOUND.
+    let bnd_neg: @[u8] = "boundary trait TaskRuntime { machine start<T>(a: u64) -> T; } machine main() -> u64 { TaskRuntime::start::<u64>(1) }";
+    mutable empty_prov: |arena|::ProviderTable;
+    |arena|::reset_providers(@mutable empty_prov, 1);
+    let ok_bndn: bool = !compile_and_check_mono_prov(bnd_neg, true, false, @empty_prov, ts, prog, mono, ir, cs)
+        && mono.err_code == |arena|::CHK_BOUNDARY_UNBOUND;
+
+    ok_ap && ok_an1 && ok_an2 && ok_param && ok_actp && ok_bndn
+}
+
 public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     transition {
         !|chk|::lifecycle_example() -> 1,
@@ -2265,6 +2302,7 @@ public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable 
         !test_check_divmod_remainder_bounds(ts, prog, mono, ir, cs) -> 102,
         !test_check_shift_and_bitwise_bounds(ts, prog, mono, ir, cs) -> 103,
         !test_check_bitnot_wrap_trap_rel_bounds(ts, prog, mono, ir, cs) -> 104,
+        !test_check_m4_track_c_qualified_atomics_and_tasks(ts, prog, mono, ir, cs) -> 105,
         !test_check_pos_const_add(ts, prog, mono, ir, cs) -> 2,
         !test_check_pos_mutable_flow(ts, prog, mono, ir, cs) -> 3,
         !test_check_neg_overflow_and_underflow(ts, prog, mono, ir, cs) -> 4,

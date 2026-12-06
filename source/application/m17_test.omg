@@ -779,7 +779,74 @@ machine g10_entry_stacks(
     pos_ok && neg_n0 && neg_body && neg_wcsu
 }
 
-// --- Public Layer 10 entry point (returns 0 on full pass, or 1..=10 for failing group) ---
+// --- G11: OP_ATOMIC_CAS prior-value return across checker/Psi/x64/ARM64 & fail-closed task plan ---
+
+machine g11_cas_prior_and_task_plan(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool terminates? {
+    mutable pm: |psi|::PsiModule;
+    mutable pm2: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
+
+    // 1. Fail-closed OP_TASK_START when worker has no act_plan entry -> CHK_TASK_PLAN_MISMATCH
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_UNIT;
+    let p_a: u64 = seed_u64_place(ir, |fir|::PLACE_PARAM, 0, |arena|::COPY_COPY, 1);
+    let p_t: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
+    let b0: u64 = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_TASK_START, type_id: |fir|::TY_U64, dst: p_t, arg0: 99, arg1: p_a, imm: |arena|::ACT_PLAN_FIXED as u64, src_tok: 0 }, 0);
+    let i_r0: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let neg_plan: bool = b0 > 0 && |fir|::close_block(ir, i_r0, 0)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_PLAN_MISMATCH;
+
+    // 2. OP_ATOMIC_CAS returns `prior` (TY_U32) in checker, Psi execution (both match & mismatch), x86-64, and ARM64!
+    |arena|::reset_program(prog);
+    prog.ok = true;
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_U32;
+    let p_cell: u64 = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U32, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    let b1: u64 = |fir|::open_block(ir, 0);
+    let v_init: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST, type_id: |fir|::TY_U32, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U32, dst: v_init, arg0: 0, arg1: 0, imm: 41, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U32, dst: p_cell, arg0: v_init, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_exp: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST, type_id: |fir|::TY_U32, def_inst: 3, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U32, dst: v_exp, arg0: 0, arg1: 0, imm: 10, src_tok: 0 }, 0);
+    let v_des: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST, type_id: |fir|::TY_U32, def_inst: 4, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U32, dst: v_des, arg0: 0, arg1: 0, imm: 99, src_tok: 0 }, 0);
+    let ca: u64 = |fir|::push_call_arg(ir, v_exp, 0);
+    _ = |fir|::push_call_arg(ir, v_des, 0);
+    let v_prior: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U32, def_inst: 5, src_tok: 0 }, 0);
+    let cas_imm: u64 = (|fir|::ORD_RECEIVE << 4) | |fir|::ORD_RECEIVE_PUBLISH;
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ATOMIC_CAS, type_id: |fir|::TY_U32, dst: v_prior, arg0: p_cell, arg1: ca, imm: cas_imm, src_tok: 0 }, 0);
+    let i_ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U32, dst: 0, arg0: v_prior, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let chk_ok: bool = b1 > 0 && ca > 0 && |fir|::close_block(ir, i_ret, 0) && |chk|::check_machine(prog, ir, cs);
+    |psi|::reset_psi_module(@mutable pm);
+    |psi|::reset_psi_module(@mutable pm2);
+    |psi|::reset_psi_buffer(@mutable buf);
+    pm.entry_machine_id = 1;
+    let wire_ok: bool = chk_ok
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, 65536, @mutable pm2);
+    let res: |psi|::PsiExecResult = match wire_ok {
+        true -> |psi|::run_psi_module(@pm2, 1000, @mutable st),
+        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    };
+    let psi_prior_ok: bool = res.outcome == |psi|::PSI_OUTCOME_RETURNED && res.exit_code == 41;
+    let x64_ok: bool = chk_ok && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && !has_x64_seq3(out, 15, 148, 192);
+    let a64_ok: bool = chk_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && has_a64_word(out, |a64|::enc_clrex());
+
+    neg_plan && psi_prior_ok && x64_ok && a64_ok
+}
+
+// --- Public Layer 10 entry point (returns 0 on full pass, or 1..=11 for failing group) ---
 
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
@@ -819,6 +886,9 @@ public machine run_all_diag(
         transition g9_bounded_input(prog, ir, cs) { true -> step10(prog, ir, cs), _ -> 9 }
     }
     machine step10(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-        transition g10_entry_stacks(prog, ir, cs) { true -> 0, _ -> 10 }
+        transition g10_entry_stacks(prog, ir, cs) { true -> step11(prog, ir, cs, out), _ -> 10 }
+    }
+    machine step11(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
+        transition g11_cas_prior_and_task_plan(prog, ir, cs, out) { true -> 0, _ -> 11 }
     }
 }

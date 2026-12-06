@@ -28,7 +28,20 @@ public machine check_loaded_program(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    check_program(src, true, ts, prog, ir, cs)
+    mutable prov: |arena|::ProviderTable;
+    prov.ok = true;
+    check_program_prov(src, true, ts, prog, @prov, ir, cs)
+}
+
+public machine check_loaded_program_prov(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    check_program_prov(src, true, ts, prog, prov, ir, cs)
 }
 
 machine check_program(
@@ -39,27 +52,42 @@ machine check_program(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
+    mutable prov: |arena|::ProviderTable;
+    prov.ok = true;
+    check_program_prov(src, project, ts, prog, @prov, ir, cs)
+}
+
+machine check_program_prov(
+    src: @[u8],
+    project: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
     mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     transition prog.has_atomic_types {
         true -> {
-            let ok: bool = private_progress(src, 0, 0, 0, project, ts, prog, ir, cs);
+            let ok: bool = private_progress_prov(src, 0, 0, 0, project, ts, prog, prov, ir, cs);
             ok && |chk|::verify_program_termination(prog, cs)
         },
-        _ -> walk(src, project, ts, prog, @mutable mt, 1, ir, cs)
+        _ -> walk(src, project, ts, prog, prov, @mutable mt, 1, ir, cs)
     }
     machine walk(
         src: @[u8],
         project: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
         mt: @mutable |mono|::MonoTable,
         did: u64,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
     ) -> bool terminates? {
         transition did <= prog.decl_count && did < 512 {
-            true -> step(src, project, ts, prog, mt, did, ir, cs),
+            true -> step(src, project, ts, prog, prov, mt, did, ir, cs),
             _ -> |chk|::verify_program_termination(prog, cs)
         }
     }
@@ -68,6 +96,7 @@ machine check_program(
         project: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
         mt: @mutable |mono|::MonoTable,
         did: u64,
         ir: @mutable |fir|::FlatIR,
@@ -75,9 +104,9 @@ machine check_program(
     ) -> bool
     requires did < 512 terminates? {
         let ok: bool = !selects_body(prog, did, project)
-            || check_body(src, prog, mt, did, ts, ir, cs);
+            || check_body_prov(src, prog, mt, prov, did, ts, ir, cs);
         transition ok {
-            true -> walk(src, project, ts, prog, mt, did + 1, ir, cs),
+            true -> walk(src, project, ts, prog, prov, mt, did + 1, ir, cs),
             _ -> false
         }
     }
@@ -93,7 +122,23 @@ public machine check_body(
     cs: @mutable |cst|::CheckState
 ) -> bool
 requires did < 512 terminates? {
-    lower_decl_with_mono(src, prog, mt, did, ts, ir) && |chk|::check_machine(prog, ir, cs)
+    mutable prov: |arena|::ProviderTable;
+    prov.ok = true;
+    check_body_prov(src, prog, mt, @prov, did, ts, ir, cs)
+}
+
+public machine check_body_prov(
+    src: @[u8],
+    prog: @mutable |arena|::ProgramArena,
+    mt: @mutable |mono|::MonoTable,
+    prov: @|arena|::ProviderTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool
+requires did < 512 terminates? {
+    lower_decl_with_mono_prov(src, prog, mt, prov, did, ts, ir) && |chk|::check_machine(prog, ir, cs)
 }
 
 public machine optimize_body(
@@ -107,7 +152,24 @@ public machine optimize_body(
     disable_opt: bool
 ) -> bool
 requires did < 512 terminates? {
-    lower_decl_with_mono(src, prog, mt, did, ts, ir)
+    mutable prov: |arena|::ProviderTable;
+    prov.ok = true;
+    optimize_body_prov(src, prog, mt, @prov, did, ts, ir, cs, disable_opt)
+}
+
+public machine optimize_body_prov(
+    src: @[u8],
+    prog: @mutable |arena|::ProgramArena,
+    mt: @mutable |mono|::MonoTable,
+    prov: @|arena|::ProviderTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    disable_opt: bool
+) -> bool
+requires did < 512 terminates? {
+    lower_decl_with_mono_prov(src, prog, mt, prov, did, ts, ir)
         && |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, disable_opt).ok
 }
 
@@ -120,12 +182,27 @@ machine lower_decl_with_mono(
     ir: @mutable |fir|::FlatIR
 ) -> bool
 requires did < 512 terminates? {
+    mutable prov: |arena|::ProviderTable;
+    prov.ok = true;
+    lower_decl_with_mono_prov(src, prog, mt, @prov, did, ts, ir)
+}
+
+machine lower_decl_with_mono_prov(
+    src: @[u8],
+    prog: @mutable |arena|::ProgramArena,
+    mt: @mutable |mono|::MonoTable,
+    prov: @|arena|::ProviderTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |fir|::FlatIR
+) -> bool
+requires did < 512 terminates? {
     let mid: u64 = prog.decls[did].mono_id;
     let sub: |mono|::TypeSubst = match mid > 0 {
         true -> |mono|::load_subst(mt, mid),
         _ -> |mono|::empty_subst()
     };
-    |lower|::lower_machine_mono(src, prog, mt, did, @sub, 0, ts, ir)
+    |lower|::lower_machine_mono_prov(src, prog, mt, prov, did, @sub, 0, ts, ir)
 }
 
 public machine is_main_decl_name(src: @[u8], s: u64, l: u64) -> bool terminates? {
@@ -206,10 +283,27 @@ machine private_progress(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
+    mutable prov: |arena|::ProviderTable;
+    prov.ok = true;
+    private_progress_prov(src, efid, ens, enl, project, ts, prog, @prov, ir, cs)
+}
+
+machine private_progress_prov(
+    src: @[u8],
+    efid: u64,
+    ens: u64,
+    enl: u64,
+    project: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
     mutable bodies: |progress|::Bodies;
     mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    walk(src, efid, ens, enl, project, ts, prog, ir, cs, @mutable bodies, @mutable mt, 1, 0)
+    walk(src, efid, ens, enl, project, ts, prog, prov, ir, cs, @mutable bodies, @mutable mt, 1, 0)
     machine walk(
         src: @[u8],
         efid: u64,
@@ -218,6 +312,7 @@ machine private_progress(
         project: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         b: @mutable |progress|::Bodies,
@@ -226,7 +321,7 @@ machine private_progress(
         root: u64
     ) -> bool terminates? {
         transition did <= prog.decl_count && did < 512 {
-            true -> one(src, efid, ens, enl, project, ts, prog, ir, cs, b, mt, did, root),
+            true -> one(src, efid, ens, enl, project, ts, prog, prov, ir, cs, b, mt, did, root),
             _ -> |chk|::check_closed_progress(prog, b, root, cs)
         }
     }
@@ -238,6 +333,7 @@ machine private_progress(
         project: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         b: @mutable |progress|::Bodies,
@@ -253,10 +349,10 @@ machine private_progress(
             _ -> is_main_decl_name(src, d.name_start, d.name_len)
         };
         let next_root: u64 = match { !entry -> root, root == 0 -> did, _ -> 512 };
-        let valid: bool = !body || (lower_decl_with_mono(src, prog, mt, did, ts, ir)
+        let valid: bool = !body || (lower_decl_with_mono_prov(src, prog, mt, prov, did, ts, ir)
             && |chk|::check_and_retain_machine(prog, ir, b, cs));
         transition valid {
-            true -> walk(src, efid, ens, enl, project, ts, prog, ir, cs, b, mt, did + 1, next_root),
+            true -> walk(src, efid, ens, enl, project, ts, prog, prov, ir, cs, b, mt, did + 1, next_root),
             _ -> false
         }
     }
@@ -273,8 +369,25 @@ public machine prepare_private_progress(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
+    mutable prov: |arena|::ProviderTable;
+    prov.ok = true;
+    prepare_private_progress_prov(src, efid, ens, enl, project, ts, prog, @prov, ir, cs)
+}
+
+public machine prepare_private_progress_prov(
+    src: @[u8],
+    efid: u64,
+    ens: u64,
+    enl: u64,
+    project: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
     prog.private_progress_checked = false;
-    let ok: bool = !prog.has_atomic_types || private_progress(src, efid, ens, enl, project, ts, prog, ir, cs);
+    let ok: bool = !prog.has_atomic_types || private_progress_prov(src, efid, ens, enl, project, ts, prog, prov, ir, cs);
     prog.private_progress_checked = prog.has_atomic_types && ok;
     ok
 }

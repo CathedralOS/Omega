@@ -1411,9 +1411,10 @@ machine os_handle_check_loaded(
     path: @[u8],
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena
+    prog: @mutable |arena|::ProgramArena,
+    prov: @|arena|::ProviderTable
 ) -> i32 reaches |process_authority|::StandardError terminates? {
-    let ok: bool = run_pass3_leaf(path, src, ts, prog);
+    let ok: bool = run_pass3_leaf(path, src, ts, prog, prov);
     transition ok {
         true -> check_math(path, src, prog),
         _ -> 1
@@ -1422,7 +1423,8 @@ machine os_handle_check_loaded(
         path: @[u8],
         src: @[u8],
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |arena|::ProgramArena,
+        prov: @|arena|::ProviderTable
     ) -> bool reaches |process_authority|::StandardError terminates? {
         mutable ir: |fir|::FlatIR;
         mutable cs: |cst|::CheckState;
@@ -1432,7 +1434,7 @@ machine os_handle_check_loaded(
         cs.ok = true;
         cs.err_kind = 0;
         cs.err_pos = 0;
-        let ok: bool = |cli|::cli_check_loaded_prog(src, ts, prog, @mutable ir, @mutable cs);
+        let ok: bool = |cli|::cli_check_loaded_prog_prov(src, ts, prog, prov, @mutable ir, @mutable cs);
         match ok {
             true -> true,
             _ -> {
@@ -1822,7 +1824,8 @@ machine os_handle_run_loaded(
     entry_name_l: u64,
     budget: u64,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena
+    prog: @mutable |arena|::ProgramArena,
+    prov: @|arena|::ProviderTable
 ) -> i32
 blocks?
 reaches |process_authority|::StandardOutput
@@ -1835,7 +1838,7 @@ reaches |process_authority|::StandardOutput
     mutable pm: |psi|::PsiModule;
     let disable_opt_mask: u64 = eff_disable_opt_mask(plan);
     let compiled: bool = compile_to_psi_leaf(
-        path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, @mutable pm
+        path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, prov, @mutable pm
     );
     transition compiled {
         true -> blocks? os_exec_psi_module_with_host(path, av, plan, budget, @pm),
@@ -1851,6 +1854,7 @@ reaches |process_authority|::StandardOutput
         disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
         pm: @mutable |psi|::PsiModule
     ) -> bool reaches |process_authority|::StandardError terminates? {
         mutable ir: |fir|::FlatIR;
@@ -1862,9 +1866,9 @@ reaches |process_authority|::StandardOutput
         cs.ok = true;
         cs.err_kind = 0;
         cs.err_pos = 0;
-        let ok: bool = |cli|::cli_emit_loaded_prog_psi_mask(
+        let ok: bool = |cli|::cli_emit_loaded_prog_psi_prov(
             src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask,
-            ts, prog, @mutable ir, @mutable cs, pm, @mutable psi_buf
+            ts, prog, prov, @mutable ir, @mutable cs, pm, @mutable psi_buf
         ) && |psi|::decode_psi_module(@mutable psi_buf, |psi|::PSI_MAX_BYTES, pm);
         match ok {
             true -> true,
@@ -1887,7 +1891,8 @@ machine os_handle_emit_psi_loaded(
     has_max_out: bool,
     max_out: u64,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena
+    prog: @mutable |arena|::ProgramArena,
+    prov: @|arena|::ProviderTable
 ) -> i32
 blocks?
 reaches |process_authority|::StandardError
@@ -1905,9 +1910,9 @@ reaches |process_authority|::StandardError
     cs.ok = true;
     cs.err_kind = 0;
     cs.err_pos = 0;
-    let ok: bool = |cli|::cli_emit_loaded_prog_psi_mask(
+    let ok: bool = |cli|::cli_emit_loaded_prog_psi_prov(
         src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask,
-        ts, prog, @mutable ir, @mutable cs, @mutable pm, @mutable psi_buf
+        ts, prog, prov, @mutable ir, @mutable cs, @mutable pm, @mutable psi_buf
     );
     transition {
         !ok -> {
@@ -2035,7 +2040,8 @@ machine os_handle_build_loaded(
     disable_opt_mask: u64,
     validator_mask: u64,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena
+    prog: @mutable |arena|::ProgramArena,
+    prov: @|arena|::ProviderTable
 ) -> i32
 blocks?
 reaches |process_authority|::StandardError
@@ -2057,9 +2063,9 @@ reaches |process_authority|::StandardError
     cs.ok = true;
     cs.err_kind = 0;
     cs.err_pos = 0;
-    let main_id: u64 = |cli|::cli_build_loaded_prog_emit_mask(
+    let main_id: u64 = |cli|::cli_build_loaded_prog_emit_prov(
         src, entry_fid, entry_name_s, entry_name_l,
-        eff_target, disable_opt_mask, ts, prog, @mutable ir, @mutable cs, @mutable out
+        eff_target, disable_opt_mask, ts, prog, prov, @mutable ir, @mutable cs, @mutable out
     );
     transition main_id > 0 {
         true -> blocks? dispatch_img(eff_target, validator_mask, path, out_path, main_id, @out),
@@ -2372,6 +2378,7 @@ machine os_handle_build_multi_target(
     entry_name_s: u64,
     entry_name_l: u64,
     disable_opt_mask: u64,
+    pool: @|loader|::ProjectPool,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena
 ) -> i32
@@ -2382,7 +2389,7 @@ reaches |process_authority|::StandardError
       + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    blocks? walk_targets(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, 1, ts, prog)
+    blocks? walk_targets(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, 1, pool, ts, prog)
 
     machine walk_targets(
         av: @|cli_spec|::CliArgv,
@@ -2394,6 +2401,7 @@ reaches |process_authority|::StandardError
         entry_name_l: u64,
         disable_opt_mask: u64,
         tgt: u8,
+        pool: @|loader|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> i32
@@ -2405,7 +2413,7 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         transition tgt <= 6 {
-            true -> blocks? step_target(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, ts, prog),
+            true -> blocks? step_target(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pool, ts, prog),
             _ -> 0
         }
     }
@@ -2420,6 +2428,7 @@ reaches |process_authority|::StandardError
         entry_name_l: u64,
         disable_opt_mask: u64,
         tgt: u8,
+        pool: @|loader|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> i32
@@ -2433,8 +2442,8 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let want: bool = (plan.target_mask & (|cli|::target_bit(tgt) as u64)) != 0;
         transition want {
-            true -> blocks? emit_one(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, ts, prog),
-            _ -> blocks? walk_targets(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, ts, prog)
+            true -> blocks? emit_one(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pool, ts, prog),
+            _ -> blocks? walk_targets(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, pool, ts, prog)
         }
     }
 
@@ -2448,6 +2457,7 @@ reaches |process_authority|::StandardError
         entry_name_l: u64,
         disable_opt_mask: u64,
         tgt: u8,
+        pool: @|loader|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> i32
@@ -2468,15 +2478,17 @@ reaches |process_authority|::StandardError
             6 -> "omega-out-macos_x86_64",
             _ -> "omega-out"
         };
+        mutable prov: |arena|::ProviderTable;
+        |loader|::build_provider_table(pool, tgt, @mutable prov);
         let bd_s: u64 = plan.build_dir_start as u64;
         let bd_l: u64 = plan.build_dir_len as u64;
         let bd_e: u64 = match bd_s <= 2048 && bd_l <= 2048 - bd_s { true -> bd_s + bd_l, _ -> 0 };
         let rc: i32 = match bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 {
-            true -> blocks? emit_in_dir(@av.buf[bd_s..bd_e], fname, path, src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, plan.validator_mask, ts, prog),
-            _ -> blocks? os_handle_build_loaded(path, fname, src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, plan.validator_mask, ts, prog)
+            true -> blocks? emit_in_dir(@av.buf[bd_s..bd_e], fname, path, src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, plan.validator_mask, ts, prog, @prov),
+            _ -> blocks? os_handle_build_loaded(path, fname, src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, plan.validator_mask, ts, prog, @prov)
         };
         transition rc == 0 {
-            true -> blocks? walk_targets(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, ts, prog),
+            true -> blocks? walk_targets(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, pool, ts, prog),
             _ -> rc
         }
     }
@@ -2493,7 +2505,8 @@ reaches |process_authority|::StandardError
         disable_opt_mask: u64,
         validator_mask: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |arena|::ProgramArena,
+        prov: @|arena|::ProviderTable
     ) -> i32
     blocks?
     reaches |process_authority|::StandardError
@@ -2505,7 +2518,7 @@ reaches |process_authority|::StandardError
         mutable out_buf: [u8; 512];
         let olen: u64 = join_dir_file(build_dir, fname, @mutable out_buf);
         transition olen > 0 && olen <= 512 {
-            true -> blocks? os_handle_build_loaded(path, @out_buf[0..olen], src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, validator_mask, ts, prog),
+            true -> blocks? os_handle_build_loaded(path, @out_buf[0..olen], src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, validator_mask, ts, prog, prov),
             _ -> {
                 report_err_simple("build", build_dir, "--build-dir path too long");
                 64
@@ -2604,7 +2617,8 @@ machine os_handle_build_compare_tests(
     disable_opt_mask: u64,
     budget: u64,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena
+    prog: @mutable |arena|::ProgramArena,
+    prov: @|arena|::ProviderTable
 ) -> i32
 blocks?
 reaches |process_authority|::StandardOutput
@@ -2616,14 +2630,14 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     // Leaf 1: compile & emit native executable, then verify on-disk executable header magic.
     let native_rc: i32 = blocks? os_handle_build_loaded(
-        path, out_path, src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, plan.validator_mask, ts, prog
+        path, out_path, src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, plan.validator_mask, ts, prog, prov
     );
     let native_ok: bool = match native_rc == 0 {
         true -> blocks? verify_emitted_native_header(out_path, target),
         _ -> false
     };
     transition native_ok {
-        true -> run_psi_and_compare(path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog),
+        true -> run_psi_and_compare(path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog, prov),
         _ -> {
             match native_rc == 0 {
                 true -> report_err_simple("build --compare-tests", out_path, "emitted native executable failed header verification"),
@@ -2641,6 +2655,7 @@ reaches |process_authority|::StandardOutput
         disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
         pm: @mutable |psi|::PsiModule
     ) -> bool terminates? {
         mutable ir: |fir|::FlatIR;
@@ -2652,9 +2667,9 @@ reaches |process_authority|::StandardOutput
         cs.ok = true;
         cs.err_kind = 0;
         cs.err_pos = 0;
-        |cli|::cli_emit_loaded_prog_psi_mask(
+        |cli|::cli_emit_loaded_prog_psi_prov(
             src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask,
-            ts, prog, @mutable ir, @mutable cs, pm, @mutable psi_buf
+            ts, prog, prov, @mutable ir, @mutable cs, pm, @mutable psi_buf
         ) && |psi|::decode_psi_module(@mutable psi_buf, |psi|::PSI_MAX_BYTES, pm)
     }
 
@@ -2691,10 +2706,11 @@ reaches |process_authority|::StandardOutput
         disable_opt_mask: u64,
         budget: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |arena|::ProgramArena,
+        prov: @|arena|::ProviderTable
     ) -> ComparePsiOutcome terminates? {
         mutable pm: |psi|::PsiModule;
-        let compiled: bool = compile_psi_leaf(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, @mutable pm);
+        let compiled: bool = compile_psi_leaf(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, prov, @mutable pm);
         transition compiled {
             true -> exec_host_psi_leaf(budget, @pm),
             _ -> ComparePsiOutcome { completed: false, exit_code: 0, stdout_hash: 0, stderr_hash: 0, stdout_len: 0, stderr_len: 0 }
@@ -2710,18 +2726,19 @@ reaches |process_authority|::StandardOutput
         disable_opt_mask: u64,
         budget: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |arena|::ProgramArena,
+        prov: @|arena|::ProviderTable
     ) -> i32
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
         // Leaf 2: encode + run host-bridged .psi (with current optimization setting).
         let psi_res: ComparePsiOutcome = run_one_psi_mode(
-            src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog
+            src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog, prov
         );
         // Leaf 3: baseline unoptimized host-bridged .psi run to verify optimization/native agreement
         // across exit code, captured stdout FNV-1a digest, and captured stderr FNV-1a digest.
         let base_res: ComparePsiOutcome = match disable_opt_mask == |popt|::OPT_ALL_MASK {
             true -> psi_res,
-            _ -> run_one_psi_mode(src, entry_fid, entry_name_s, entry_name_l, |popt|::OPT_ALL_MASK, budget, ts, prog)
+            _ -> run_one_psi_mode(src, entry_fid, entry_name_s, entry_name_l, |popt|::OPT_ALL_MASK, budget, ts, prog, prov)
         };
         let native_run: |cli|::TestEngineRun = |cli|::TestEngineRun {
             completed: base_res.completed,
@@ -4661,7 +4678,7 @@ reaches |process_authority|::StandardOutput
         };
         let cmd_us: u64 = elapsed_us_since(t_cmd);
         let ver_rc: i32 = match plan.verify && cmd_rc == 0 && plan.cmd == |cli_spec|::SCMD_BUILD && !pool.streaming_mode && pool.len <= |loader|::POOL_CAP {
-            true -> run_post_verify(plan, path, @pool.buf[0..pool.len], ts, prog),
+            true -> run_post_verify(plan, path, @pool.buf[0..pool.len], pool, ts, prog),
             _ -> cmd_rc
         };
         let total_us: u64 = elapsed_us_since(t_start);
@@ -4753,11 +4770,14 @@ reaches |process_authority|::StandardOutput
         plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
         src: @[u8],
+        pool: @|loader|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> i32
     reaches |process_authority|::StandardError terminates? {
-        let vrc: i32 = os_handle_check_loaded(path, src, ts, prog);
+        mutable prov: |arena|::ProviderTable;
+        |loader|::build_provider_table(pool, plan.target, @mutable prov);
+        let vrc: i32 = os_handle_check_loaded(path, src, ts, prog, @prov);
         match (plan.verbose || plan.timings) && vrc == 0 {
             true -> |stderr_svc|::ErrorConsole::write_line("verify: ok"),
             _ -> {}
@@ -4952,26 +4972,30 @@ reaches |process_authority|::StandardOutput
         let me: u64 = match ms <= 2048 && ml <= 2048 - ms { true -> ms + ml, _ -> 0 };
         let eff_dmask: u64 = eff_disable_opt_mask(plan);
         let multi_tgt: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
+        let eff_b_tgt: u8 = match plan.target == |cli|::TGT_NONE { true -> |cli|::TGT_WINDOWS_X86_64, _ -> plan.target };
+        let prov_tgt: u8 = match plan.cmd == |cli_spec|::SCMD_BUILD { true -> eff_b_tgt, _ -> plan.target };
+        mutable prov: |arena|::ProviderTable;
+        |loader|::build_provider_table(pool, prov_tgt, @mutable prov);
         transition {
             plan.emit_psi -> blocks? os_handle_emit_psi_loaded(
                 path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
-                eff_dmask, plan.has_max_psi_out, plan.max_psi_output_bytes, ts, prog
+                eff_dmask, plan.has_max_psi_out, plan.max_psi_output_bytes, ts, prog, @prov
             ),
-            plan.cmd == |cli_spec|::SCMD_CHECK -> os_handle_check_loaded(path, src, ts, prog),
+            plan.cmd == |cli_spec|::SCMD_CHECK -> os_handle_check_loaded(path, src, ts, prog, @prov),
             plan.cmd == |cli_spec|::SCMD_RUN -> blocks? os_handle_run_loaded(
-                path, av, plan, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, budget, ts, prog
+                path, av, plan, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, budget, ts, prog, @prov
             ),
             plan.cmd == |cli_spec|::SCMD_BUILD && plan.compare_tests -> blocks? os_handle_build_compare_tests(
                 path, out_path, plan, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
-                plan.target, eff_dmask, budget, ts, prog
+                plan.target, eff_dmask, budget, ts, prog, @prov
             ),
             plan.cmd == |cli_spec|::SCMD_BUILD && multi_tgt -> blocks? os_handle_build_multi_target(
                 av, plan, path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
-                eff_dmask, ts, prog
+                eff_dmask, pool, ts, prog
             ),
             plan.cmd == |cli_spec|::SCMD_BUILD -> blocks? os_handle_build_loaded(
                 path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
-                plan.target, eff_dmask, plan.validator_mask, ts, prog
+                plan.target, eff_dmask, plan.validator_mask, ts, prog, @prov
             ),
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && ml > 0 && ms <= me && me <= 2048 ->
                 os_handle_psi_inspect_machine_loaded(path, plan, src, @av.buf[ms..me], ts, prog),
@@ -5000,7 +5024,7 @@ reaches |process_authority|::StandardOutput
     let ok: bool = match loaded && plen <= |loader|::POOL_CAP {
         true -> match pool.streaming_mode {
             true -> blocks? check_stream_leaf(path, pool, @mutable sidx, ts, prog),
-            _ -> check_direct_leaf(path, @pool.buf[0..plen], ts, prog)
+            _ -> check_direct_leaf(path, @pool.buf[0..plen], pool, ts, prog)
         },
         _ -> {
             emit_batch_line("FAIL", "load", pool.err_stage as u64, path);
@@ -5024,14 +5048,17 @@ reaches |process_authority|::StandardOutput
     machine check_direct_leaf(
         path: @[u8],
         src: @[u8],
+        pool: @|loader|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> bool reaches |process_authority|::StandardOutput terminates? {
         mutable ir: |fir|::FlatIR;
         mutable cs: |cst|::CheckState;
+        mutable prov: |arena|::ProviderTable;
+        |loader|::build_provider_table(pool, 0, @mutable prov);
         ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
         cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
-        let ok: bool = |cli|::cli_check_loaded_prog(src, ts, prog, @mutable ir, @mutable cs);
+        let ok: bool = |cli|::cli_check_loaded_prog_prov(src, ts, prog, @prov, @mutable ir, @mutable cs);
         transition ok {
             true -> {
                 emit_batch_line("OK", "check", 0, path);
