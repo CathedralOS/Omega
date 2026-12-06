@@ -161,7 +161,15 @@ terminates?
         transition opened { |filesystem|::OpenDirResult::Error { kind } -> blocks? missing(kind), _ -> bad() }
     }
     machine missing(kind: |filesystem|::ErrorKind) blocks? crashes? Trap terminates? {
-        transition kind { |filesystem|::ErrorKind::NotFound -> blocks? streams(), _ -> bad() }
+        transition kind { |filesystem|::ErrorKind::NotFound -> blocks? early_stream(), _ -> bad() }
+    }
+    machine early_stream() blocks? crashes? Trap terminates? {
+        let opened: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir("portable_names.tmp" as + |paths|::Path);
+        transition opened { |filesystem|::OpenDirResult::Ok { directory } -> blocks? close_unread(move directory), _ -> bad() }
+    }
+    machine close_unread(directory: |filesystem|::ReadDir) blocks? crashes? Trap terminates? {
+        let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close_dir(move directory);
+        transition ok(closed) { true -> blocks? streams(), false -> bad() }
     }
     machine streams() blocks? crashes? Trap terminates? {
         let first: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir("portable_names.tmp" as + |paths|::Path);
