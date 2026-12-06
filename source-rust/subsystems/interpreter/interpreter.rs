@@ -39,6 +39,7 @@ pub use memory::{extents, storage_access};
 
 pub(crate) use embedding::{boundary_inputs, call_observations, layout_target, suspension};
 pub(crate) use instructions::{activation, frame_store};
+pub(crate) use memory::primitives::sorted_id_tables::{SortedIdMap, SortedIdSet};
 pub(crate) use memory::{
     component_byte_loans, materialization as storage_materialization,
     primitives as storage_primitives, providers as storage_providers,
