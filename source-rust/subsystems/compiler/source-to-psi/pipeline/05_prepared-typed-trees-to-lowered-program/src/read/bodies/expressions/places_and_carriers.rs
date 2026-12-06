@@ -3,11 +3,12 @@
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::Checked;
 
+use super::foreign;
 use crate::body::{Expression, ExpressionKind, ValueType};
 use crate::read::authority::Access;
-use crate::read::{Program, Slot, refuse_at};
+use crate::read::{Program, Slot};
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
-use crate::{SourceOrigin, Unserved, reject};
+use crate::{SourceOrigin, reject};
 
 impl<'t> Program<'t> {
     pub(in crate::read) fn referenced_place(
@@ -372,9 +373,9 @@ impl Program<'_> {
             self.typed.domain_definition(test.domain)
         };
         let Some(definition) = definition else {
-            return Err(refuse_at(
+            return Err(foreign(
                 id,
-                Unserved::Typing("membership in a domain without its declaration"),
+                "membership in a domain without its declaration",
             ));
         };
         let retain_domain = definition.requires_result_membership();
@@ -389,10 +390,7 @@ impl Program<'_> {
             || !definition.index_arguments.is_empty()
         {
             if needs_evidence {
-                return Err(refuse_at(
-                    id,
-                    Unserved::Expression("routed membership without its applied domain"),
-                ));
+                return Err(foreign(id, "routed membership without its applied domain"));
             }
             return Ok(None);
         }
@@ -412,12 +410,9 @@ impl Program<'_> {
             },
         };
         if retain_domain || test.application.is_valid() {
-            let actual = subject.result.ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Expression("domain membership without a value"),
-                )
-            })?;
+            let actual = subject
+                .result
+                .ok_or_else(|| reject(id, subject.source, "domain membership without a value"))?;
             self.form_domain(
                 id,
                 domain,
