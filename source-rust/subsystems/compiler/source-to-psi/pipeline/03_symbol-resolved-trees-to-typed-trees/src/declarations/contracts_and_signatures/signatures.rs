@@ -273,7 +273,7 @@ pub(crate) mod lexical_context {
         let target = call.registration_operation(program);
         let source =
             source.ok_or_else(|| error("explicit call lifetimes need a declared target"))?;
-        if !target.is_valid() {
+        if !source.symbols.symbols().nodes().is_valid(target) {
             return Err(error("explicit call lifetimes need a declared target"));
         }
         let symbol = source.symbols.get(target);

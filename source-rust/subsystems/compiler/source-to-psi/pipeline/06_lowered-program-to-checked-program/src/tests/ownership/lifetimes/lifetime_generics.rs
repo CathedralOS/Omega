@@ -60,16 +60,21 @@ fn a_shared_type_specialization_uses_each_callers_borrowed_arguments() {
 
 #[test]
 fn explicit_call_lifetimes_pin_expression_and_statement_inputs() {
-    let source = "
+    let source = r#"
         machine count<'a>(bytes: @'a [u8]) -> u64 { bytes.length }
         machine observe<'a>(bytes: @'a [u8]) {}
         machine forward<'left, 'right>(left: @'left [u8], right: @'right [u8]) -> u64 {
             observe::<'left>(left);
             count::<'left>(left)
         }
-        machine build_entry() {}
-    ";
-    accepted(source);
+        machine build_entry() crashes? Trap {
+            let length: u64 = forward("abc", "de");
+            transition length == 3u64 { true -> done(), _ -> wrong() }
+            machine done() {}
+            machine wrong() crashes Trap { crash Trap; }
+        }
+    "#;
+    crate::tests::build_purpose::execute_unit(source);
     for callee in ["observe", "count"] {
         let bad = source.replace(
             &format!("{callee}::<'left>(left)"),
@@ -83,6 +88,22 @@ fn explicit_call_lifetimes_pin_expression_and_statement_inputs() {
             "{reason}"
         );
     }
+}
+
+#[test]
+fn explicit_call_lifetimes_leave_the_type_argument_in_its_own_position() {
+    let source = r#"
+        machine keep<'a, T>(bytes: @'a [u8], value: T) -> T { move value }
+        machine forward<'left>(bytes: @'left [u8]) -> u64 {
+            keep::<'left, u64>(bytes, 7u64)
+        }
+        machine build_entry() crashes? Trap {
+            transition forward("bytes") == 7u64 { true -> done(), _ -> wrong() }
+            machine done() {}
+            machine wrong() crashes Trap { crash Trap; }
+        }
+    "#;
+    crate::tests::build_purpose::execute_unit(source);
 }
 
 #[test]
