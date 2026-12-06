@@ -297,7 +297,7 @@ fn a_linear_value_left_unconsumed_is_rejected() {
         .judged(|_| {})
         .accepted();
     // Each is rejected at the value that is lost: the construction a local
-    // holds, or, for a formal, the machine as a whole.
+    // holds, or, for a formal, the name of the machine losing it.
     for (source, at) in [
         (
             "data Point [linear] { x: u8; } machine make() { mutable p: Point = (Point { x: 1 }); p.x = 2; }",
@@ -307,7 +307,7 @@ fn a_linear_value_left_unconsumed_is_rejected() {
             "data Lease [linear] {} data Held { a: Lease; } machine keep() { let h: Held = Held { a: Lease {} }; }",
             "Held { a: Lease {} }",
         ),
-        ("data Lease [linear] {} machine stop(l: Lease) {}", ""),
+        ("data Lease [linear] {} machine stop(l: Lease) {}", "stop"),
     ] {
         let refusal = refused(source);
         assert_eq!(
@@ -474,12 +474,12 @@ fn an_exact_calculation_lands_in_the_same_integer_type_in_a_clause_and_a_body() 
 
 #[test]
 fn a_decimal_or_folded_numeric_value_cannot_land_in_a_boolean() {
-    for operand in ["1.5", "1 + 2"] {
+    for (operand, at) in [("1.5", "1.5"), ("1 + 2", "+")] {
         let source = format!("machine pick() -> bool {{ {operand} }}");
         let refusal = refused(&source);
         assert_eq!(
             (refusal.stage, refusal.at.as_str()),
-            ("lowering", operand),
+            ("lowering", at),
             "{refusal:?}"
         );
         assert!(
