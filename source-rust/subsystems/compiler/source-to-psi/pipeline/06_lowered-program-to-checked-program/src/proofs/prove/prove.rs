@@ -609,6 +609,11 @@ pub(crate) struct Prover<'a> {
     /// `[upper, lower]` in the exact declared value namespace. A contract
     /// witness may begin at any real formal ID, not only at value one.
     bounds: ValueRows<[Slot; 2]>,
+    /// Memoized bounds for non-zero `assumptions.scoped_depth`, keyed by
+    /// `(value, direction, scoped_depth)` so in-place branch/implication
+    /// refutation stays memoized without mixing assumption indices with
+    /// `scoped_depth == 0`.
+    scoped_bounds: std::collections::HashMap<(ValueId, usize, usize), Slot>,
     /// Each branch indexes its own facts, including the assumption added on entry.
     bound_facts: BoundFacts,
     /// All order facts stay fixed within one branch. Repeated failed goals
@@ -1252,6 +1257,7 @@ impl<'a> Prover<'a> {
             arrival_definitions,
             transport,
             bounds,
+            scoped_bounds: std::collections::HashMap::new(),
             bound_facts,
             order_contradiction: std::cell::OnceCell::new(),
             fact_relations,
