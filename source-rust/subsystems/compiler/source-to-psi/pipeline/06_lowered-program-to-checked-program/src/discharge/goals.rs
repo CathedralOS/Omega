@@ -815,13 +815,54 @@ pub(super) fn index_proof(
     activity: &mut ProofSearchActivity,
 ) -> impl FnMut(ProgramPoint, places::IndexRelation, IndexSelector, IndexSelector) -> Checked<bool>
 {
+    use IndexSelector::{Fixed, Runtime};
+    use places::IndexRelation::Equal;
+    use std::collections::{BTreeMap, btree_map::Entry};
+
+    let mut witnessed_slots = BTreeMap::new();
     move |point, relation, left, right| {
         let Some(statement) = index_relation(tables, graph, relation, left, right)? else {
             return Ok(false);
         };
-        decide_storage_predicate(
+        let fixed = match (relation, left, right) {
+            (Equal, Runtime(index), Fixed(slot)) | (Equal, Fixed(slot), Runtime(index)) => {
+                Some(((point, index), slot))
+            }
+            _ => None,
+        };
+        if let Some((key, slot)) = fixed
+            && let Some(Some(witness)) = witnessed_slots.get(&key)
+            && *witness != slot
+        {
+            return Ok(false);
+        }
+        let proved = decide_storage_predicate(
             context, graph, tables, knowledge, machine, concerns, point, &statement, activity,
-        )
+        )?;
+        if !proved
+            && let Some(((at, index), _)) = fixed
+            && let Entry::Vacant(entry) = witnessed_slots.entry((at, index))
+        {
+            // A model of every premise at this point rules out equality to every
+            // slot except its observed value. That remaining slot still needs a proof.
+            let full = knowledge.full(graph, tables, machine, concerns, point)?;
+            let prover = prove::Prover::new(
+                context,
+                &full.assumptions,
+                &full.axioms,
+                &tables.values,
+                activity,
+            );
+            let witness = prover.order_counterexample(&statement).and_then(|model| {
+                model
+                    .assignments
+                    .into_iter()
+                    .find(|(subject, _)| *subject == prove::CounterexampleSubject::Value(index))
+                    .and_then(|(_, value)| value.to_u64())
+            });
+            entry.insert(witness);
+        }
+        Ok(proved)
     }
 }
 

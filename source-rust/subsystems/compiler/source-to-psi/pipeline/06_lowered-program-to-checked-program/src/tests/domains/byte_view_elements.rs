@@ -2391,6 +2391,23 @@ machine entry() -> bool {
         "replacing proved slot 1 must keep original borrowed: {verdict:?}"
     );
 
+    // The first slot comparison fails here. The proof for the second slot
+    // still retires its old loan and preserves the loan stored in the first.
+    let last_retired = wrong_slot
+        .replace(
+            "[Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }]",
+            "[Window { values: @mutable neighbor[..] }, Window { values: @mutable original[..] }]",
+        )
+        .replace(
+            "first == 3u32 && second == 2u32",
+            "first == 2u32 && second == 3u32",
+        );
+    let verdict = check(&last_retired);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "a proved nonzero slot must retire its original loan: {verdict:?}"
+    );
+
     // Negative twin 2: replacing an unproved runtime slot retires neither slot.
     let dynamic_slot = base.replace(
         "machine entry() -> bool {\n    let selected: i32 = first_slot();",
