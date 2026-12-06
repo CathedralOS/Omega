@@ -84,7 +84,7 @@ machine render(main: @mutable Main) terminates? blocks? reaches |process_authori
     machine fill(main: @mutable Main) terminates? blocks? {
         transition main.i >= 0 && main.i < 8000 { true -> blocks? sample(main), _ -> blocks? write_file(main) }
     }
-    machine sample(main: @mutable Main) terminates? blocks? {
+    machine sample(main: @mutable Main) requires main.i >= 0 && main.i < 8000 terminates? blocks? {
         main.byte = match (main.i % 18) < 9 { true -> 192, _ -> 64 };
         main.buffer[main.i + 44] = main.byte;
         main.i = main.i + 1;
