@@ -326,10 +326,13 @@ fn selected_continuation_shares_data_children_and_replaces_only_its_application(
         });
     fork.data_payload_fields.get_mut(payload.start()).name =
         Identifier::generated("changed payload");
-    let DataMember::Field(field) = fork.data_members.get_mut(members.start()) else {
-        panic!("authored field")
-    };
-    field.name = Identifier::generated("changed field");
+    {
+        let mut member = fork.data_members.get_mut(members.start());
+        let DataMember::Field(field) = &mut *member else {
+            panic!("authored field")
+        };
+        field.name = Identifier::generated("changed field");
+    }
     fork.discard_open_data_application(applications[0]);
     assert!(fork.data_application_definition(applications[0]).is_none());
     assert!(

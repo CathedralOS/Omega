@@ -854,16 +854,19 @@ fn incomplete_field_relation_refuses_every_prefix_and_refreshes() {
     });
     assert!(program.unique_declared_field_by_symbol(fields[0]).is_some());
     let snapshot = crate::source_state::FrozenTypedTrees::from(program.clone());
-    let DataMember::Variant(variant) = program.tables.data_members.get_mut(second.start()) else {
-        panic!("variant")
-    };
-    variant.payload = HandleSpan::from_parts(
-        arena::Handle::from_parts(
-            payload.start().arena_index(),
-            payload.start().generation() + 1,
-        ),
-        payload.count(),
-    );
+    {
+        let mut member = program.tables.data_members.get_mut(second.start());
+        let DataMember::Variant(variant) = &mut *member else {
+            panic!("variant")
+        };
+        variant.payload = HandleSpan::from_parts(
+            arena::Handle::from_parts(
+                payload.start().arena_index(),
+                payload.start().generation() + 1,
+            ),
+            payload.count(),
+        );
+    }
     assert_eq!(program.unique_declared_field_by_symbol(fields[0]), None);
     assert_eq!(program.unique_declared_field_by_symbol(fields[1]), None);
     assert!(
@@ -871,10 +874,13 @@ fn incomplete_field_relation_refuses_every_prefix_and_refreshes() {
             .data_field_positions_for_symbol(fields[0])
             .is_empty()
     );
-    let DataMember::Variant(variant) = program.tables.data_members.get_mut(second.start()) else {
-        panic!("variant")
-    };
-    variant.payload = payload;
+    {
+        let mut member = program.tables.data_members.get_mut(second.start());
+        let DataMember::Variant(variant) = &mut *member else {
+            panic!("variant")
+        };
+        variant.payload = payload;
+    }
     assert!(program.unique_declared_field_by_symbol(fields[0]).is_some());
     let definition = program.roots.data_definitions.handle_at(1);
     program
