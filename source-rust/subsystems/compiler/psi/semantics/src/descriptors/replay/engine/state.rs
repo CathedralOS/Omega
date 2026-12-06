@@ -49,6 +49,10 @@ impl Slots {
         self.values.get(location).map(Arc::as_ref)
     }
 
+    pub(in crate::descriptors::replay) fn get_whole(&self, root: PlaceId) -> Option<&Value> {
+        self.values.get_whole(root).map(Arc::as_ref)
+    }
+
     pub(in crate::descriptors::replay) fn insert(
         &mut self,
         location: DescriptorLocation,

@@ -322,9 +322,9 @@ impl<'a> Replay<'a> {
         if matches!(machine.place_definition(root)?, DescriptorDefinition::Arrival { access } if *access != StructuralAccess::Owned)
             && !self.is_descriptor(ty)
         {
-            state.arrival_backing.get(&DescriptorLocation::whole(root))
+            state.arrival_backing.get_whole(root)
         } else {
-            state.slots.get(&DescriptorLocation::whole(root))
+            state.slots.get_whole(root)
         }
     }
 
@@ -335,29 +335,23 @@ impl<'a> Replay<'a> {
         location: &DescriptorLocation,
         depth: &DescriptorReadDepth<'_>,
     ) -> Option<StorageResolution> {
-        self.resolve_storage_branch(
-            machine,
-            state,
-            location.clone(),
-            depth,
-            None,
-            BTreeMap::new(),
-        )
+        self.resolve_storage_branch(machine, state, location.clone(), depth, None, Vec::new())
     }
 
     pub(super) fn expand_storage(
-        expansions: &mut BTreeMap<DescriptorLocation, usize>,
+        expansions: &mut Vec<(DescriptorLocation, usize)>,
         equation: DescriptorLocation,
         remaining: usize,
     ) -> Option<()> {
-        if expansions
-            .insert(equation, remaining)
-            .is_some_and(|previous| remaining >= previous)
-        {
-            None
+        if let Some((_, previous)) = expansions.iter_mut().find(|(key, _)| *key == equation) {
+            if remaining >= *previous {
+                return None;
+            }
+            *previous = remaining;
         } else {
-            Some(())
+            expansions.push((equation, remaining));
         }
+        Some(())
     }
 
     pub(super) fn storage_alternatives(
@@ -489,7 +483,7 @@ impl<'a> Replay<'a> {
         account: &StorageResolution,
         suffix: &[StructuralPathSegment],
         depth: &DescriptorReadDepth<'_>,
-        expansions: BTreeMap<DescriptorLocation, usize>,
+        expansions: Vec<(DescriptorLocation, usize)>,
     ) -> Option<StorageResolution> {
         let (origin, entry, unavailable) = match account {
             StorageResolution::Unique(location) => {
@@ -613,7 +607,7 @@ impl<'a> Replay<'a> {
         origins: &BTreeSet<Origin>,
         depth: &DescriptorReadDepth<'_>,
         captured_entry: Option<DescriptorLocation>,
-        expansions: BTreeMap<DescriptorLocation, usize>,
+        expansions: Vec<(DescriptorLocation, usize)>,
         unavailable: Option<&'static str>,
     ) -> Option<StorageResolution> {
         let suffix_path = machine.location_path_indexed(&self.type_index, current, None)?;
@@ -758,7 +752,7 @@ impl<'a> Replay<'a> {
                 &captured,
                 depth,
                 None,
-                BTreeMap::new(),
+                Vec::new(),
                 None,
             )?);
         }
@@ -781,7 +775,7 @@ impl<'a> Replay<'a> {
         mut current: DescriptorLocation,
         depth: &DescriptorReadDepth<'_>,
         mut captured_entry: Option<DescriptorLocation>,
-        mut expansions: BTreeMap<DescriptorLocation, usize>,
+        mut expansions: Vec<(DescriptorLocation, usize)>,
     ) -> Option<StorageResolution> {
         let _guard = depth.enter()?;
         let mut unavailable = None;
