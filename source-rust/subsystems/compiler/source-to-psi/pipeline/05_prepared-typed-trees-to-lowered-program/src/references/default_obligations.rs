@@ -65,6 +65,20 @@ pub(crate) fn install(
         })
         .map(|(machine, _)| machine.id);
     let no_graph = |error: terminal_semantics::descriptor_results::DescriptorGraphError| {
+        if matches!(
+            error,
+            terminal_semantics::descriptor_results::DescriptorGraphError::MissingOrAmbiguousMachine(
+                _
+            )
+        ) {
+            return crate::publication::identity(
+                error.machine(),
+                format!(
+                    "default restoration has no complete borrowed-storage graph: {}",
+                    error.in_module(module)
+                ),
+            );
+        }
         let mut refused = refuse(
             error.machine(),
             Construct::Machine,

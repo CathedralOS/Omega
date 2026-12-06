@@ -103,10 +103,7 @@ impl Program<'_> {
     ) -> Checked<ValueType> {
         if let Some(selected) = self.open_mathematical_callee(id, expression, call, target)? {
             self.machine_signature(selected)?.result.ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Contract("mathematical function call has no result"),
-                )
+                crate::publication::identity(id, "mathematical function call has no result")
             })
         } else {
             let (_, entry) = self.declaration(id, target)?;

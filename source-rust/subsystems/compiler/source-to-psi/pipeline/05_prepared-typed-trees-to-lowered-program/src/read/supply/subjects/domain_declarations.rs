@@ -50,7 +50,9 @@ impl<'source> Program<'source> {
             };
             let index = typed
                 .domain_position_by_symbol(domain.symbol)
-                .ok_or_else(|| unsupported("domain declaration without its typed row"))?;
+                .ok_or_else(|| {
+                    crate::publication::identity(id, "domain declaration without its typed row")
+                })?;
             if matches!(forms[index], DomainForm::Checked) {
                 continue;
             }

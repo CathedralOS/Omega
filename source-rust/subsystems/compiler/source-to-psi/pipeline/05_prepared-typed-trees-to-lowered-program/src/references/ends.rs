@@ -54,9 +54,19 @@ fn candidates_refusal(
         .or_else(|| error.operation.map(Construct::Operation))
         .or_else(|| error.block.map(Construct::Block))
         .unwrap_or(Construct::Machine);
+    let reason = if error.detail.contains("cyclic descriptor-storage ancestry")
+        || error.detail.contains("no finite owned slot inventory")
+        || error
+            .detail
+            .contains("without exact live backing correspondence")
+    {
+        RefusalReason::Unsupported
+    } else {
+        RefusalReason::ForeignIdentity
+    };
     Refusal {
         source_span,
-        reason: RefusalReason::Unsupported,
+        reason,
         site: terminal_check_tables::RefusalSite::Machine(error.machine, concerns),
         detail: error.detail,
         obligation: None,
@@ -495,5 +505,34 @@ mod tests {
             };
         assert_eq!(err.reason, RefusalReason::ForeignIdentity);
         assert_eq!(err.detail, "reference disposition lost its machine");
+    }
+
+    #[test]
+    fn candidates_refusal_separates_ir_defects_from_analysis_limits() {
+        let machine = MachineId::new(1).unwrap();
+        let sources = IdTable::default();
+        let defect = candidates_refusal(
+            terminal_semantics::reference_ends::Error {
+                machine,
+                block: None,
+                operation: None,
+                edge: None,
+                detail: "reference disposition lost its root type".into(),
+            },
+            &sources,
+        );
+        assert_eq!(defect.reason, RefusalReason::ForeignIdentity);
+
+        let limit = candidates_refusal(
+            terminal_semantics::reference_ends::Error {
+                machine,
+                block: None,
+                operation: None,
+                edge: None,
+                detail: "reference disposition has cyclic descriptor-storage ancestry".into(),
+            },
+            &sources,
+        );
+        assert_eq!(limit.reason, RefusalReason::Unsupported);
     }
 }
