@@ -1222,31 +1222,30 @@ mod tests {
                 },
             )),
         };
-        let source =
-            program
-                .expression_table_mut()
-                .insert(ExpressionNode::Call(TableCallExpression {
-                    callee: ExpressionHandle::invalid(),
-                    target_is_static: false,
-                    authored_call_binding: None,
-                    receiver: ExpressionHandle::invalid(),
-                    target_symbol: original,
-                    callback_result_relation: SymbolHandle::invalid(),
-                    target: DiagnosticName::generated("run"),
-                    requirement_application: arena::Handle::invalid(),
-                    machine_arguments: vec![StaticMachineArgument {
-                        application: Some(Box::new(StaticSymbolApplication {
-                            member: arena::Handle::invalid(),
-                            lifetime_arguments: Box::new([]),
-                            arguments: vec![argument.clone()].into_boxed_slice(),
-                        })),
-                        ..argument
-                    }]
-                    .into_boxed_slice(),
-                    arguments: HandleSpan::empty(),
-                    evidence_arguments: Box::new([]),
-                    operational_acknowledgement: Default::default(),
-                }));
+        let source = program
+            .expression_table_mut()
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: ExpressionHandle::invalid(),
+                target_is_static: false,
+                authored_call_binding: None,
+                receiver: ExpressionHandle::invalid(),
+                target_symbol: original,
+                callback_result_relation: SymbolHandle::invalid(),
+                target: DiagnosticName::generated("run"),
+                requirement_application: arena::Handle::invalid(),
+                machine_arguments: vec![StaticMachineArgument {
+                    application: Some(Box::new(StaticSymbolApplication {
+                        member: arena::Handle::invalid(),
+                        lifetime_arguments: Box::new([]),
+                        arguments: vec![argument.clone()].into_boxed_slice(),
+                    })),
+                    ..argument
+                }]
+                .into_boxed_slice(),
+                arguments: HandleSpan::empty(),
+                evidence_arguments: Box::new([]),
+                operational_acknowledgement: Default::default(),
+            })));
         let copied = program.copy_expression_with_symbols(
             source,
             &[
