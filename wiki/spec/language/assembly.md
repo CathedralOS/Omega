@@ -363,8 +363,9 @@ environments keep their authority limits.
 
 ## Control flow and machine state
 
-Catalog availability separates user-checked instructions from deriver-only
-entry/exit operations. Jumps inside a body target declared assembly machines;
+Catalog availability separates ordinary user-checked instructions, privileged
+control-exit instructions admitted under explicit hardware obligations, and
+deriver-owned stubs. Jumps inside a body target declared assembly machines;
 jumps leaving a body map to explicit checked Omega terminal transfers to visible
 machines. Nesting never grants a raw jump into another body or skips contracts
 and acknowledgements. Both forms preserve arguments, invariants, and live
@@ -398,6 +399,27 @@ transition and restore the
 before ordinary checked code resumes. Independent checks of encoded control
 transfers and hardware hardening (CET, PAC, shadow stacks) live under
 [control-flow integrity](../build/executable_installation.md#control-flow-integrity).
+
+### Privilege and trap-frame instructions
+
+Freestanding kernels enter Ring 3, switch address spaces, and save or restore
+trap frames in checked x86-64 `asm` through catalog-modeled instructions rather
+than a compiler-hardcoded OS trap-frame layout:
+
+| Instruction(s) | Required reach | Checked obligations |
+| --- | --- | --- |
+| `mov cr3, reg` / `mov reg, cr3` | `MachineControl` | Page-aligned canonical physical page-table root address; accounts for the active address-space switch. |
+| `iretq` | `MachineControl + InterruptControl` | Non-local block exit (no fall-through); valid 5-qword hardware frame on stack (`RIP`, `CS`, `RFLAGS`, `RSP`, `SS`), canonical `RIP` and `RSP`, valid Ring-0 or Ring-3 segment selectors, and safe `RFLAGS` mask, honoring any enclosing interrupt-entry acknowledgement obligation. |
+| `sysret` (`sysretq`) | `MachineControl + InterruptControl` | Non-local block exit (no fall-through); canonical user `RCX` (`RIP`), safe `R11` (`RFLAGS`), and valid `STAR`/`LSTAR` privilege-transition configuration. |
+| `fxsave64` / `fxrstor64` | `none` | Authorized 16-byte-aligned 512-byte buffer (`@mutable` for `fxsave64`, `@` for `fxrstor64`) and FPU/SSE/MXCSR `StatePlan` accounting; restoring arbitrary MXCSR/x87 control state must re-establish canonical controls before ordinary checked code resumes. |
+
+`iretq`, `sysret`, and `mov cr3` require the target to admit `MachineControl`
+(and `InterruptControl` where `RFLAGS.IF` is restored) and reject on hosted
+targets lacking that authority. `fxsave64` and `fxrstor64` are unprivileged
+instructions and add no hardware service reach. The compiler enforces each
+instruction's architectural obligations; the kernel or target package owns its
+trap-frame layout, `TSS.RSP0`, user-`CR3` trampoline mapping, and scheduler
+policy.
 
 ## Hardware memory
 
