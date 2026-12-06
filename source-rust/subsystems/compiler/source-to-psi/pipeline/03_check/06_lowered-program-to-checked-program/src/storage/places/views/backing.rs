@@ -1621,6 +1621,8 @@ impl<'a> Storage<'a> {
                 row.block == at.0
                     && row.destination.root == place.root
                     && row.destination.segments.is_empty()
+                    && !matches!(row.stored, Stored::Vacated)
+                    && row.position > at.1 as usize
             })
         {
             Some(at.0)
