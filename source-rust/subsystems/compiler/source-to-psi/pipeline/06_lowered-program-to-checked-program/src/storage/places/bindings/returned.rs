@@ -29,15 +29,20 @@ pub(crate) trait InputPlaces<'a>: crate::Bindings<Error = crate::Unbound> {
 }
 
 impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
+    pub(in crate::storage::places) fn formal(
+        &self,
+        root: PlaceId,
+    ) -> Result<&terminal_psi::StructuralParameterDeclaration, crate::Unbound> {
+        terminal_psi::StructuralParameterDeclaration::find_by_place(self.input_formals, root).ok_or(
+            crate::Unbound::Unsupported("a completion clause names storage that is no formal"),
+        )
+    }
+
     pub(in crate::storage::places) fn formal_access(
         &self,
         root: PlaceId,
     ) -> Result<terminal_psi::StructuralAccess, crate::Unbound> {
-        terminal_psi::StructuralParameterDeclaration::find_by_place(self.input_formals, root)
-            .map(|formal| formal.access)
-            .ok_or(crate::Unbound::Unsupported(
-                "a completion clause names storage that is no formal",
-            ))
+        Ok(self.formal(root)?.access)
     }
 
     pub(in crate::storage::places) fn result_place(&self, root: PlaceId) -> Option<&Lineage> {
@@ -61,18 +66,13 @@ impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
             .map(Some)
     }
 
-    pub(in crate::storage::places) fn result_case(
+    pub(in crate::storage::places) fn translate_case(
         &self,
-        root: PlaceId,
+        actual: &Lineage,
+        formal_type: StructuralTypeId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
-    ) -> Result<Option<(Lineage, StructuralCaseId)>, crate::Unbound> {
-        let Some((declared, formal_type, actual)) = self.structural.as_ref() else {
-            return Ok(None);
-        };
-        if *declared != root && !(actual.segments.is_empty() && actual.root == root) {
-            return Ok(None);
-        }
+    ) -> Result<(Lineage, StructuralCaseId), crate::Unbound> {
         let mut full = Vec::with_capacity(path.len() + 1);
         full.extend_from_slice(path);
         full.push(CanonicalStructuralPathSegment::Case(case));
@@ -83,7 +83,7 @@ impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
         };
         let translated = terminal_semantics::call_projection::translate(
             self.storage.types,
-            *formal_type,
+            formal_type,
             actual_type,
             &full,
         )
@@ -97,19 +97,23 @@ impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
                 "a contract projection has no corresponding case on the actual storage",
             ));
         };
-        Ok(Some((extended(actual.clone(), prefix)?, *translated_case)))
+        Ok((extended(actual.clone(), prefix)?, *translated_case))
     }
 
-    pub(in crate::storage::places) fn owned_inputs(
-        &mut self,
+    pub(in crate::storage::places) fn result_case(
+        &self,
         root: PlaceId,
-    ) -> Result<&mut Inputs, crate::Unbound> {
-        if self.formal_access(root)? != terminal_psi::StructuralAccess::Owned {
-            return Err(crate::Unbound::Unsupported(
-                "borrowed completion storage has no post-call observation",
-            ));
+        path: &[CanonicalStructuralPathSegment],
+        case: StructuralCaseId,
+    ) -> Result<Option<(Lineage, StructuralCaseId)>, crate::Unbound> {
+        let Some((declared, formal_type, actual)) = self.structural.as_ref() else {
+            return Ok(None);
+        };
+        if *declared != root && !(actual.segments.is_empty() && actual.root == root) {
+            return Ok(None);
         }
-        Ok(&mut self.inputs)
+        self.translate_case(actual, *formal_type, path, case)
+            .map(Some)
     }
 
     pub(in crate::storage::places) fn held_at<'p>(
@@ -297,14 +301,7 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
             return self.inputs.field(version, root, path, scalar_type);
         }
         let actual = self.inputs.input_place(root, path)?;
-        let subject = terminal_check_tables::program::self_place()
-            .ok_or(crate::Unbound::Unsupported("data subject identity"))?;
-        self.held_at(&actual)?.field(
-            semantic_vocabulary::ContentPlaceVersion::Current,
-            subject,
-            &[],
-            scalar_type,
-        )
+        self.held_at(&actual)?.observation(&actual, scalar_type)
     }
     fn structural_read(
         &mut self,
@@ -334,11 +331,6 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
             let access = self.formal_access(root)?;
             if access == StructuralAccess::Owned {
                 return self.inputs.structural_read(root, path, ty);
-            }
-            if !terminal_psi::structural_access_covers(access, StructuralAccess::SharedBorrow) {
-                return Err(crate::Unbound::Unsupported(
-                    "a clause reads a write-only input",
-                ));
             }
             (
                 self.inputs.input_place(root, &[])?,
@@ -407,8 +399,9 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         let actual = self.inputs.input_place(root, path)?;
         self.held_at(&actual)?.extent_of(&actual, scalar_type)
     }
-    /// A shared input view shows at completion the bytes it showed at entry:
-    /// nothing writes through a shared borrow.
+    /// A shared input view shows at completion the bytes it showed at entry,
+    /// and an owned input keeps its invocation-entry observation. Mutable and
+    /// write-only borrowed inputs observe their storage at completion.
     fn byte_predicate(
         &mut self,
         predicate: semantic_vocabulary::ByteSequencePredicate,
@@ -416,18 +409,19 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         path: &[CanonicalStructuralPathSegment],
     ) -> Result<ScalarTerm, crate::Unbound> {
         if let Some(actual) = self.result_projection(root, path)? {
-            let subject = terminal_check_tables::program::self_place()
-                .ok_or(crate::Unbound::Unsupported("data subject identity"))?;
-            return self
-                .held_at(&actual)?
-                .byte_predicate(predicate, subject, &[]);
+            return self.held_at(&actual)?.byte_predicate_of(predicate, &actual);
         }
-        if self.formal_access(root)? != terminal_psi::StructuralAccess::SharedBorrow {
-            return Err(crate::Unbound::Unsupported(
-                "a byte predicate at completion of other than a shared input view",
-            ));
+        match self.formal_access(root)? {
+            terminal_psi::StructuralAccess::Owned
+            | terminal_psi::StructuralAccess::SharedBorrow => {
+                self.inputs.byte_predicate(predicate, root, path)
+            }
+            terminal_psi::StructuralAccess::MutableBorrow
+            | terminal_psi::StructuralAccess::WriteOnlyBorrow => {
+                let actual = self.inputs.input_place(root, path)?;
+                self.held_at(&actual)?.byte_predicate_of(predicate, &actual)
+            }
         }
-        self.inputs.byte_predicate(predicate, root, path)
     }
     fn case(
         &mut self,
@@ -436,10 +430,15 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, crate::Unbound> {
         if let Some((actual, translated_case)) = self.result_case(root, path, case)? {
-            let subject = terminal_check_tables::program::self_place()
-                .ok_or(crate::Unbound::Unsupported("data subject identity"))?;
-            return self.held_at(&actual)?.case(subject, &[], translated_case);
+            return self.held_at(&actual)?.case_of(&actual, translated_case);
         }
-        self.owned_inputs(root)?.case(root, path, case)
+        let formal = self.formal(root)?;
+        if formal.access == terminal_psi::StructuralAccess::Owned {
+            return self.inputs.case(root, path, case);
+        }
+        let formal_type = formal.structural_type;
+        let base = self.inputs.input_place(root, &[])?;
+        let (actual, translated_case) = self.translate_case(&base, formal_type, path, case)?;
+        self.held_at(&actual)?.case_of(&actual, translated_case)
     }
 }

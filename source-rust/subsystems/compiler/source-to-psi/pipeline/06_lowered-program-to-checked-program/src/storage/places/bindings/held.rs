@@ -310,6 +310,34 @@ impl Held<'_, '_> {
         leaf.segments.push(Segment::Extent);
         self.observation(&leaf, ScalarType::Integer(scalar_type))
     }
+    pub(in crate::storage::places) fn byte_predicate_of(
+        &mut self,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        actual: &Lineage,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        // Membership selects a debt, never its proof. Only the existing byte
+        // source judgment may supply a fact about these actual contents.
+        self.storage.byte_source_at(
+            self.references,
+            self.tables,
+            predicate,
+            actual,
+            self.concerns,
+            (self.block, self.up_to),
+        )
+    }
+
+    pub(in crate::storage::places) fn case_of(
+        &mut self,
+        sum: &Lineage,
+        case: StructuralCaseId,
+    ) -> Result<crate::CaseAnswer, crate::Unbound> {
+        self.case_at(sum, case)
+            .map_err(crate::Unbound::Refused)?
+            .ok_or(crate::Unbound::Unproved(
+                "nothing says which case the storage a contract clause tests holds here",
+            ))
+    }
 }
 
 /// A data clause may name an input of the machine that checks it. A record
@@ -393,17 +421,8 @@ impl crate::Bindings for Held<'_, '_> {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
     ) -> Result<ScalarTerm, crate::Unbound> {
-        // Membership selects a debt, never its proof. Only the existing byte
-        // source judgment may supply a fact about these actual contents.
         let actual = self.beneath(root, path)?;
-        self.storage.byte_source_at(
-            self.references,
-            self.tables,
-            predicate,
-            &actual,
-            self.concerns,
-            (self.block, self.up_to),
-        )
+        self.byte_predicate_of(predicate, &actual)
     }
 
     fn case(
@@ -413,11 +432,7 @@ impl crate::Bindings for Held<'_, '_> {
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, crate::Unbound> {
         let sum = self.beneath(root, path)?;
-        self.case_at(&sum, case)
-            .map_err(crate::Unbound::Refused)?
-            .ok_or(crate::Unbound::Unproved(
-                "nothing says which case the storage a contract clause tests holds here",
-            ))
+        self.case_of(&sum, case)
     }
 }
 
