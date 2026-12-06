@@ -165,9 +165,9 @@ impl NestedData {
                     .expect("a nested type name has a nominal head");
                 let path = scope.applied_member(syntax, leaf, span, hidden);
                 if matches!(node, TypeReferenceNode::ConstructorCarrier(_)) {
-                    TypeReferenceNode::ConstructorCarrier(path)
+                    TypeReferenceNode::ConstructorCarrier(Box::new(path))
                 } else {
-                    TypeReferenceNode::StaticSelection(path)
+                    TypeReferenceNode::StaticSelection(Box::new(path))
                 }
             } else {
                 node

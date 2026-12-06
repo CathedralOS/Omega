@@ -8,7 +8,7 @@ Stage 06 passes one `SelectedBody` containing the current program, its establish
 
 ## Current facts and evidence
 
-[`AllocatedBody`](../../../../representations/register-homes/published) passes the allocated program and facts to machine lowering. [RetainedAllocation](output/output.rs) saves producer history separately when replay is requested, and [publication validation](publication_validation/mod.rs) checks recovery and manifest records against it during explicit audits. Plain, fixed-view-copy, rematerialization, and runtime-spill results all expose one allocation view.
+`RetainedAllocation` passes the allocated program and facts directly into `src/post_allocation/` to publish [`MachineBody`](../../../../representations/post-allocation-machine/published). [RetainedAllocation](output/output.rs) saves producer history separately when replay is requested, and [publication validation](publication_validation/mod.rs) checks recovery and manifest records against it during explicit audits. Plain, fixed-view-copy, rematerialization, and runtime-spill results all expose one allocation view.
 
 `selected-instructions` owns liveness and live-range types; `register-homes` owns legality, home, and pressure types. Analysis receipts and per-function counts travel in `SelectedBody`, while algorithms and errors live with their analyses. Register views, storage and write units, fixed operands, ties, early clobbers, reservations, and call effects come from the validated target register model. A fixed operand constrains only one site rather than preassigning the value everywhere, and aliasing follows register units rather than names or scratch numbering.
 

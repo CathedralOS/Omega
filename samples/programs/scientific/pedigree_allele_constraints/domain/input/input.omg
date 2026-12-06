@@ -37,14 +37,14 @@ terminates?
         }
     }
     machine copy(pedigree: @mutable |model|::Pedigree, tokens: @Tokens, index: i32 in |numeric_policy|::Wrapping,
-               first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping, third: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+               first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping, third: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 6 terminates? {
         transition first >= 0 && first < 19 && second >= 0 && second < 19 && third >= 0 && third < 19 {
             true -> store(pedigree, tokens, index, first, second, third),
             _ -> false
         }
     }
     machine store(pedigree: @mutable |model|::Pedigree, tokens: @Tokens, index: i32 in |numeric_policy|::Wrapping,
-                first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping, third: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+                first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping, third: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 6 && first >= 0 && first < 19 && second >= 0 && second < 19 && third >= 0 && third < 19 terminates? {
         pedigree.father[index as - |numeric_policy|::Wrapping] = tokens.values[first as - |numeric_policy|::Wrapping];
         pedigree.mother[index as - |numeric_policy|::Wrapping] = tokens.values[second as - |numeric_policy|::Wrapping];
         pedigree.observed[index as - |numeric_policy|::Wrapping] = tokens.values[third as - |numeric_policy|::Wrapping];
@@ -78,7 +78,7 @@ machine scan(tokens: @mutable Tokens) -> bool reaches |process_authority|::Stand
             _ -> false
         }
     }
-    machine store(tokens: @mutable Tokens, value: i32) -> bool blocks? terminates? {
+    machine store(tokens: @mutable Tokens, value: i32) -> bool requires tokens.count >= 0 && tokens.count < 19 blocks? terminates? {
         tokens.values[tokens.count as - |numeric_policy|::Wrapping] = value;
         tokens.count = tokens.count + 1;
         tokens.separated = false;

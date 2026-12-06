@@ -94,7 +94,7 @@ machine main() {}
     let (output, report) = program::invoke(bind_param, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("only a plain machine declaration may be bound"),
+        report.contains("only a plain machine can be bound"),
         "{report}"
     );
 }

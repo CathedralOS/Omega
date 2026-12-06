@@ -39,14 +39,20 @@ machine build(builder: @mutable BuildPlan) {
 }
 ",
             ),
-            // `7 % 2` is an anonymous remainder, which the checker cannot give an
-            // exact meaning yet. The expression has no span of its own on the
-            // refusal, so the refusal is placed at the machine's name, line 3
-            // column 16.
+            // A cast targeting more than four declared domains is not
+            // supported yet. The refusal has no span of its own, so the
+            // refusal is placed at `value`'s name, line 3 column 16.
             (
                 "dep/main.omg",
                 "// A dependency machine the checker cannot read yet.\n\n\
-                 public machine value() -> i32 {\n    7 % 2\n}\n",
+                 public machine value() -> i32 {\n\
+                     1i32 as + D1 + D2 + D3 + D4 + D5\n\
+                 }\n\
+                 domain i32::D1 requires self >= 0i32;\n\
+                 domain i32::D2 requires self >= 0i32;\n\
+                 domain i32::D3 requires self >= 0i32;\n\
+                 domain i32::D4 requires self >= 0i32;\n\
+                 domain i32::D5 requires self >= 0i32;\n",
             ),
             (
                 "dep/build.omg",
@@ -59,9 +65,8 @@ machine build(builder: @mutable BuildPlan) {
     let refusal = stderr
         .lines()
         .position(|line| {
-            line.contains(
-                "not supported yet: expression anonymous operation without an exact meaning",
-            )
+            line.contains("not supported yet:")
+                && line.contains("while reading the body of `value`")
         })
         .unwrap_or_else(|| panic!("the checker refuses the dependency's machine: {stderr}"));
     let lines: Vec<&str> = stderr.lines().collect();

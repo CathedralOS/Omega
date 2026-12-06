@@ -11,7 +11,6 @@ use semantic_vocabulary::{
     BlockId, CanonicalStructuralPathSegment, OperationId, PlaceId, StructuralCaseId,
     StructuralFieldId, StructuralPlaceKind, StructuralTypeId,
 };
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
     StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,
     StructuralPlaceDeclaration, StructuralTypeShape, record_or_mixed_shape_pattern,
@@ -247,9 +246,11 @@ pub type Establishment = RootProducer;
 pub fn dominators(
     entry: BlockId,
     block_ids: impl Iterator<Item = BlockId>,
-    predecessors: &BTreeMap<BlockId, BTreeSet<BlockId>>,
+    predecessors: impl Fn(BlockId) -> Option<Vec<BlockId>>,
 ) -> super::DominatorSets {
-    let blocks: Vec<_> = block_ids.collect::<BTreeSet<_>>().into_iter().collect();
+    let mut blocks: Vec<_> = block_ids.collect();
+    blocks.sort_unstable();
+    blocks.dedup();
     let entry_position = blocks.binary_search(&entry).ok();
     // The entry's incoming row and extra map rows were never consulted. Missing
     // nonentry rows or foreign predecessors retain the original invariant errors.
@@ -259,13 +260,12 @@ pub fn dominators(
             if *block == entry {
                 Vec::new()
             } else {
-                predecessors
-                    .get(block)
+                predecessors(*block)
                     .expect("all blocks indexed")
-                    .iter()
+                    .into_iter()
                     .map(|predecessor| {
                         blocks
-                            .binary_search(predecessor)
+                            .binary_search(&predecessor)
                             .expect("predecessor block is declared")
                     })
                     .collect()

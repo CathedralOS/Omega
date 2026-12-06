@@ -63,7 +63,6 @@ use crate::source_resolved::machine::GenericConformanceBound;
 use crate::source_resolved::signature::StateParameter;
 use crate::source_resolved::signature::StateSignature;
 use crate::source_resolved::types::TypeConstraint;
-use std::collections::HashSet;
 
 /*
     Trait-side tables both machine and trait assignment consult: which
@@ -71,7 +70,7 @@ use std::collections::HashSet;
     proposition/machine-identity kind slots keyed by its top-level symbol.
 */
 pub(in crate::names) struct TraitParameterSlots {
-    pub refinements: HashSet<SymbolHandle>,
+    pub refinements: crate::tables::HandleSet<symbols::Symbol>,
     pub implementation_slots: Vec<(SymbolHandle, Vec<bool>)>,
     pub proposition_slots: Vec<(SymbolHandle, Vec<bool>)>,
     pub machine_identity_slots: Vec<(SymbolHandle, Vec<bool>)>,

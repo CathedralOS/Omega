@@ -124,21 +124,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "allocated-body"
-version = "0.1.0"
-dependencies = [
- "allocated-body-issuer",
- "physical-program",
- "register-environment",
- "register-homes",
- "selected-instructions",
-]
-
-[[package]]
-name = "allocated-body-issuer"
-version = "0.1.0"
-
-[[package]]
 name = "ambient-authority"
 version = "0.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -829,17 +814,16 @@ dependencies = [
  "installation-admission",
  "installation-binding-issuer",
  "installation-conditions",
- "machine-body",
  "machine-code",
  "operation-operands",
  "physical-program",
  "physical-recipes",
  "post-allocation-machine",
- "post-allocation-machine-to-framed-machine",
  "program-entry-contracts",
  "register-model",
  "runtime-abi",
  "selected-instructions",
+ "selected-instructions-to-register-homes",
  "semantic-vocabulary",
  "target",
  "target-aarch64",
@@ -915,35 +899,6 @@ version = "0.1.0"
 dependencies = [
  "terminal-psi",
  "wire",
-]
-
-[[package]]
-name = "function-layout"
-version = "0.1.0"
-dependencies = [
- "calling-conventions",
- "diagnostics",
- "encoding-admission",
- "frame-admission",
- "isa-aarch64",
- "isa-x86_64",
- "layout-plans",
- "machine-code",
- "optimization-core",
- "placed-body",
- "placed-body-issuer",
- "post-allocation-machine",
- "rayon",
- "register-environment",
- "register-homes",
- "register-model",
- "resolved-layout",
- "selected-instructions",
- "semantic-vocabulary",
- "target",
- "target-vocabulary",
- "terminal-psi",
- "worker-budget",
 ]
 
 [[package]]
@@ -1040,7 +995,6 @@ dependencies = [
  "physical-program",
  "physical-recipes",
  "post-allocation-machine",
- "post-allocation-machine-to-framed-machine",
  "program-entry-contracts",
  "provider-cohorts",
  "psi-entry-memory",
@@ -1049,6 +1003,7 @@ dependencies = [
  "register-model",
  "runtime-abi",
  "selected-instructions",
+ "selected-instructions-to-register-homes",
  "semantic-vocabulary",
  "target",
  "target-aarch64",
@@ -1379,19 +1334,6 @@ name = "lowered-source-publication-issuer"
 version = "0.1.0"
 
 [[package]]
-name = "machine-body"
-version = "0.1.0"
-dependencies = [
- "machine-body-issuer",
- "physical-program",
- "post-allocation-machine",
-]
-
-[[package]]
-name = "machine-body-issuer"
-version = "0.1.0"
-
-[[package]]
 name = "machine-code"
 version = "0.1.0"
 dependencies = [
@@ -1568,7 +1510,6 @@ dependencies = [
  "encoding-admission",
  "entry-planning",
  "function-identity",
- "function-layout",
  "host-provider-inputs",
  "iced-x86",
  "image-emission",
@@ -1585,14 +1526,11 @@ dependencies = [
  "native-encoding",
  "native-object",
  "native-scalar-inputs",
- "object-file",
  "optimization-core",
  "optimization-unit",
  "physical-program",
- "placed-body",
  "platform-custody",
  "post-allocation-machine",
- "post-allocation-machine-to-framed-machine",
  "program-entry-contracts",
  "provider-admission",
  "provider-correspondence",
@@ -1607,8 +1545,6 @@ dependencies = [
  "published-runtime-input",
  "rayon",
  "register-environment",
- "register-homes-to-post-allocation-machine",
- "resolved-layout",
  "runtime-abi",
  "selected-form-encoding-to-resolved-layout",
  "selected-instructions",
@@ -1855,29 +1791,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "object-file"
-version = "0.1.0"
-dependencies = [
- "calling-conventions",
- "function-identity",
- "machine-code",
- "native-object",
- "optimization-core",
- "physical-recipes",
- "placed-body",
- "published-object",
- "published-object-issuer",
- "resolved-layout",
- "runtime-abi",
- "selected-instructions",
- "semantic-vocabulary",
- "target",
- "target-vocabulary",
- "terminal-psi",
- "wire",
 ]
 
 [[package]]
@@ -2178,38 +2091,6 @@ dependencies = [
  "target-x86_64",
  "terminal-psi",
  "wire",
-]
-
-[[package]]
-name = "post-allocation-machine-to-framed-machine"
-version = "0.1.0"
-dependencies = [
- "calling-conventions",
- "diagnostics",
- "frame-admission",
- "installation-admission",
- "machine-body",
- "machine-code",
- "operation-operands",
- "optimization-core",
- "physical-program",
- "physical-recipes",
- "post-allocation-machine",
- "rayon",
- "register-environment",
- "register-homes",
- "register-model",
- "runtime-abi",
- "selected-instructions",
- "semantic-vocabulary",
- "structural-storage-queries",
- "target",
- "target-aarch64",
- "target-vocabulary",
- "target-x86_64",
- "terminal-psi",
- "terminal-semantics",
- "worker-budget",
 ]
 
 [[package]]
@@ -2684,19 +2565,16 @@ dependencies = [
  "encoding-admission",
  "frame-admission",
  "function-identity",
- "function-layout",
  "image-emission",
  "installation-admission",
  "machine-code",
- "object-file",
  "optimization-core",
  "optimization-unit-semantics",
  "post-allocation-machine",
- "post-allocation-machine-to-framed-machine",
  "register-environment",
  "register-homes",
- "register-homes-to-post-allocation-machine",
  "register-model",
+ "selected-form-encoding-to-resolved-layout",
  "selected-instruction-analyses",
  "selected-instructions-to-register-homes",
  "selected-instructions-to-selected-instructions",
@@ -2825,25 +2703,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "register-homes-to-post-allocation-machine"
-version = "0.1.0"
-dependencies = [
- "allocated-body",
- "machine-body",
- "machine-body-issuer",
- "optimization-core",
- "post-allocation-machine",
- "rayon",
- "register-homes",
- "register-model",
- "selected-instructions",
- "semantic-vocabulary",
- "target",
- "target-x86_64",
- "worker-budget",
-]
-
-[[package]]
 name = "register-model"
 version = "0.1.0"
 dependencies = [
@@ -2851,21 +2710,6 @@ dependencies = [
  "target",
  "wire",
 ]
-
-[[package]]
-name = "resolved-layout"
-version = "0.1.0"
-dependencies = [
- "encoded-body",
- "function-identity",
- "machine-code",
- "physical-recipes",
- "resolved-layout-issuer",
-]
-
-[[package]]
-name = "resolved-layout-issuer"
-version = "0.1.0"
 
 [[package]]
 name = "resource-bounds"
@@ -3005,23 +2849,38 @@ version = "0.1.0"
 name = "selected-form-encoding-to-resolved-layout"
 version = "0.1.0"
 dependencies = [
+ "calling-conventions",
  "diagnostics",
  "encoded-body",
  "encoding-admission",
+ "frame-admission",
+ "function-identity",
  "isa-aarch64",
  "isa-x86_64",
+ "layout-plans",
  "machine-code",
+ "native-object",
  "optimization-core",
  "physical-recipes",
+ "placed-body",
+ "placed-body-issuer",
  "post-allocation-machine",
+ "published-object",
+ "published-object-issuer",
+ "rayon",
+ "register-environment",
+ "register-homes",
  "register-model",
- "resolved-layout",
- "resolved-layout-issuer",
+ "runtime-abi",
  "selected-instructions",
  "semantic-vocabulary",
  "target",
  "target-aarch64",
+ "target-vocabulary",
  "target-x86_64",
+ "terminal-psi",
+ "wire",
+ "worker-budget",
 ]
 
 [[package]]
@@ -3087,23 +2946,33 @@ dependencies = [
 name = "selected-instructions-to-register-homes"
 version = "0.1.0"
 dependencies = [
- "allocated-body",
- "allocated-body-issuer",
+ "calling-conventions",
+ "diagnostics",
+ "frame-admission",
+ "installation-admission",
+ "machine-code",
  "operation-evidence",
  "operation-operands",
  "optimization-core",
  "physical-program",
+ "physical-recipes",
+ "post-allocation-machine",
  "rayon",
  "register-environment",
  "register-homes",
  "register-model",
+ "runtime-abi",
  "selected-body",
  "selected-instruction-analyses",
  "selected-instructions",
  "semantic-vocabulary",
+ "structural-storage-queries",
  "target",
+ "target-aarch64",
  "target-vocabulary",
+ "target-x86_64",
  "terminal-psi",
+ "terminal-semantics",
  "worker-budget",
 ]
 

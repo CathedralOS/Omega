@@ -963,3 +963,27 @@ requires 0 <= last && last < items.length
         other => panic!("expected refusal or rejection for i64 -> u64 assignment: {other:?}"),
     }
 }
+
+#[test]
+fn closed_shift_left_large_counts_accept() {
+    let valid = r#"
+machine f_u64(x: u64) -> u64 {
+    x | (1u64 << 8) | (0u64 << 8) | (1u64 << 15) | (1u64 << 63)
+}
+machine f_u32(x: u32) -> u32 {
+    x | (30u32 << 16)
+}
+"#;
+    let verdict = crate::tests::entryless::judged(valid, false);
+    assert!(
+        matches!(verdict, RouteVerdict::Accepted(_)),
+        "expected Accepted for large-count closed shifts, got: {verdict:#?}"
+    );
+
+    let invalid = "machine bad(x: u64) -> u64 { x | (1u64 << 64) }";
+    let bad_verdict = crate::tests::entryless::judged(invalid, false);
+    assert!(
+        matches!(bad_verdict, RouteVerdict::Rejected { .. }),
+        "expected Rejected for out-of-range shift `1u64 << 64`, got: {bad_verdict:#?}"
+    );
+}

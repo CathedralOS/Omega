@@ -1,7 +1,6 @@
 /* Private discovered templates and pending rewrites; not a program representation. */
 use crate::declarations::declaration_selection;
 use arena::HandleSpan;
-use std::collections::HashMap;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::DataMember;
@@ -17,7 +16,7 @@ pub(super) struct GenericData {
     pub(super) lifetime_parameters: Vec<Identifier>,
     pub(super) parameter_names: Vec<String>,
     pub(super) const_parameter_types: Vec<Option<TypeReferenceHandle>>,
-    pub(super) cleanup_selection: Option<syntax_trees::expression::StaticMachineArgument>,
+    pub(super) cleanup_selection: Option<Box<syntax_trees::expression::StaticMachineArgument>>,
     pub(super) requires_facts: HandleSpan<ProofFact>,
     /*
         The `requires` facts that equate a type binder with known structure.
@@ -29,7 +28,7 @@ pub(super) struct GenericData {
     pub(super) supply_mode: language_core::DataSupplyMode,
     /// A generic quotient's carrier, relation and selected conformance,
     /// each applied at the template's parameters.
-    pub(super) quotient: Option<syntax_trees::item::QuotientDefinition>,
+    pub(super) quotient: Option<Box<syntax_trees::item::QuotientDefinition>>,
 }
 
 pub(super) struct PendingRewrite {
@@ -116,7 +115,7 @@ pub(crate) fn selected_data_item_in(
 
 pub(super) fn selected_generic_data<'a>(
     syntax: &SyntaxTrees,
-    templates: &'a HashMap<syntax_trees::item::ItemHandle, GenericData>,
+    templates: &'a crate::tables::HandleMap<syntax_trees::item::Item, GenericData>,
     selection: Option<&declaration_selection::ConstantSelection>,
     name: &Identifier,
 ) -> Option<&'a GenericData> {

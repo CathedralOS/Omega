@@ -10,8 +10,7 @@ mod backing_geometry;
 use image_emission::{FragmentReplay, ObjectArtifact};
 use target_lowering::RetainedTargetOperations;
 
-use machine::RetainedPostAllocationMachine;
-use register_allocation::RetainedAllocation;
+use register_allocation::{RetainedAllocation, RetainedPostAllocationMachine};
 use selected_instruction_analyses::SelectedOptimizationRecord;
 pub use selected_rewrites::SelectedOptimizationReplay;
 
@@ -215,7 +214,7 @@ pub fn verify_body_fixed_frame(
     })?;
     verify_physical_origins(artifact, replay)?;
     let current = replay.fragment_source().frame_application_for_audit();
-    function_layout::validate_optimized_fixed_frame_text_section(
+    placement::validate_optimized_fixed_frame_text_section(
         replay.fragment_source().source(),
         current,
     )
@@ -223,7 +222,7 @@ pub fn verify_body_fixed_frame(
         diagnostics::Diagnostic::error(error.to_string())
             .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     })?;
-    object_file::validate_optimized_relocation_free_object_container(replay.fragment_source())
+    placement::validate_optimized_relocation_free_object_container(replay.fragment_source())
         .map_err(|error| {
             diagnostics::Diagnostic::error(error.to_string())
                 .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
@@ -234,7 +233,7 @@ pub fn verify_body_fixed_frame(
             diagnostics::Diagnostic::error(format!("fixed-frame original replay failed: {error:?}"))
                 .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
         })?;
-    function_layout::verify_frame_requirements(current, &requirements).map_err(|error| {
+    placement::verify_frame_requirements(current, &requirements).map_err(|error| {
         diagnostics::Diagnostic::error(error.to_string())
             .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     })?;
@@ -284,7 +283,7 @@ fn verify_physical_origins(
         diagnostics::Diagnostic::error(message)
             .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     };
-    frame_planning::PhysicalEmissionFactsAudit {
+    register_allocation::PhysicalEmissionFactsAudit {
         program,
         layout: &current.program().frame,
         semantic: &facts.semantic.program,

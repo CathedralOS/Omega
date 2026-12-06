@@ -41,109 +41,29 @@ impl std::fmt::Display for BridgePlacementError {
 }
 impl std::error::Error for BridgePlacementError {}
 
-use crate::{EncodedForm, sealed::EncodedFormSealed};
-use encoded_body::entries::{CallableEntryTransport, EncodedForeignAdapter, EncodedPrivateEntry};
-use physical_recipes::native_foreign_bridge::ForeignAdapterParts;
-use resolved_layout::entries::{
-    ResolvedBridge, ResolvedCallableEntry, ResolvedForeignAdapter, ResolvedNativeEntryBridge,
-    ResolvedNativeForeignBridge, ResolvedPrivateEntry,
-};
-use resolved_layout_issuer::RESOLVER;
-
 pub(crate) fn resolve_native_entry_bridge(
     encoded: NativeEntryBridgeCode,
-) -> Result<ResolvedNativeEntryBridge, BridgePlacementError> {
+) -> Result<(NativeEntryBridgeCode, AdapterCallField), BridgePlacementError> {
     let call = unresolved_call_field(
         encoded.request().target.architecture,
         encoded.bytes(),
         encoded.call_field_offset(),
     )
     .ok_or(BridgePlacementError)?;
-    Ok(ResolvedBridge::from_resolution(RESOLVER, encoded, call))
+    Ok((encoded, call))
 }
 
-fn resolve_native_foreign_bridge(
+pub(crate) fn resolve_native_foreign_bridge(
     encoded: NativeForeignBridgeCode,
-) -> Result<ResolvedNativeForeignBridge, BridgePlacementError> {
+) -> Result<(NativeForeignBridgeCode, AdapterCallField), BridgePlacementError> {
     let call = unresolved_call_field(
         encoded.request().target.architecture,
         encoded.bytes(),
         encoded.call_field_offset(),
     )
     .ok_or(BridgePlacementError)?;
-    Ok(ResolvedBridge::from_resolution(RESOLVER, encoded, call))
+    Ok((encoded, call))
 }
-
-fn resolve_foreign_adapter(
-    adapter: EncodedForeignAdapter,
-) -> Result<ResolvedForeignAdapter, BridgePlacementError> {
-    let ForeignAdapterParts {
-        bridge,
-        imports,
-        locator,
-        application,
-    } = adapter.into_parts();
-    Ok(ResolvedForeignAdapter::from_resolution(
-        RESOLVER,
-        ForeignAdapterParts {
-            bridge: resolve_native_foreign_bridge(bridge)?,
-            imports,
-            locator,
-            application,
-        },
-    ))
-}
-
-fn resolve_callable_entry(
-    encoded: CallableEntryTransport,
-) -> Result<ResolvedCallableEntry, BridgePlacementError> {
-    let (context, bridge) = encoded.into_parts();
-    let bridge = bridge.map(resolve_native_entry_bridge).transpose()?;
-    Ok(ResolvedCallableEntry::from_resolution(
-        RESOLVER, context, bridge,
-    ))
-}
-
-fn resolve_private_entry(
-    encoded: EncodedPrivateEntry,
-) -> Result<ResolvedPrivateEntry, BridgePlacementError> {
-    let (identity, transport) = encoded.into_parts();
-    Ok(ResolvedPrivateEntry::from_resolution(
-        RESOLVER,
-        identity,
-        resolve_callable_entry(transport)?,
-    ))
-}
-
-impl EncodedFormSealed for EncodedForeignAdapter {
-    type Resolved = ResolvedForeignAdapter;
-    type Error = BridgePlacementError;
-
-    fn resolve_encoded(self) -> Result<Self::Resolved, Self::Error> {
-        resolve_foreign_adapter(self)
-    }
-}
-impl EncodedForm for EncodedForeignAdapter {}
-
-impl EncodedFormSealed for CallableEntryTransport {
-    type Resolved = ResolvedCallableEntry;
-    type Error = BridgePlacementError;
-
-    fn resolve_encoded(self) -> Result<Self::Resolved, Self::Error> {
-        resolve_callable_entry(self)
-    }
-}
-impl EncodedForm for CallableEntryTransport {}
-
-impl EncodedFormSealed for EncodedPrivateEntry {
-    type Resolved = ResolvedPrivateEntry;
-    type Error = BridgePlacementError;
-
-    fn resolve_encoded(self) -> Result<Self::Resolved, Self::Error> {
-        resolve_private_entry(self)
-    }
-}
-impl EncodedForm for EncodedPrivateEntry {}
 
 #[cfg(test)]
 mod tests {

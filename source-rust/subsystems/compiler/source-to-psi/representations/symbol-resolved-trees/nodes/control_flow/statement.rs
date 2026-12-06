@@ -654,7 +654,7 @@ impl StatementTable {
                         .source_statement_path_members
                         .span_or_empty(call.receiver),
                 );
-                self.insert(StatementNode::Call(TableCall {
+                self.insert(StatementNode::Call(Box::new(TableCall {
                     callee: if call.callee.is_valid() {
                         transplant
                             .source_expressions
@@ -678,7 +678,7 @@ impl StatementTable {
                     authored_static_argument_selections: call
                         .authored_static_argument_selections
                         .clone(),
-                }))
+                })))
             }
             Statement::ProofOutputBindingStatement(package) => {
                 let call = transplant.expression(expressions, package.call);
@@ -926,7 +926,7 @@ pub enum StatementNode {
     RootBinding(RootBinding),
     AssemblyFact(TableAssemblyFact),
     Assignment(TableAssignment),
-    Call(TableCall),
+    Call(Box<TableCall>),
     ProofOutputBindingStatement(ProofOutputBindingStatement),
     Expression(crate::source_resolved::expression::ExpressionHandle),
     Evaluate {
@@ -1132,10 +1132,10 @@ mod tests {
         table
             .nodes
             .statements
-            .insert(StatementNode::Call(TableCall {
+            .insert(StatementNode::Call(Box::new(TableCall {
                 authored_call_selection: Some(extension),
                 ..Default::default()
-            }));
+            })));
         let target = table
             .nodes
             .transition_targets

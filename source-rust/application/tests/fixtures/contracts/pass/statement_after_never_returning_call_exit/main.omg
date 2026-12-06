@@ -1,7 +1,7 @@
 // Compiles with one warning. `stop` crashes on its only path, so a call of
 // it never returns and the two statements after the call are unreachable:
 // they are accepted, never execute, and are reported once, at the first.
-machine stop() crashes? Trap {
+machine stop() crashes Trap {
     crash Trap;
 }
 machine main() crashes? Trap {

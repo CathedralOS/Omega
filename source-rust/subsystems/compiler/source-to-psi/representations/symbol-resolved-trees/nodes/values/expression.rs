@@ -933,7 +933,7 @@ pub enum ExpressionNode {
     Binary(TableBinaryExpression),
     Boolean(bool),
     Cast(TableCastExpression),
-    Call(TableCallExpression),
+    Call(Box<TableCallExpression>),
     Float(FloatLiteral),
     UndeterminedNaN(numeric_literals::FloatFormat),
     Indexed(TableIndexedExpression),
@@ -943,8 +943,8 @@ pub enum ExpressionNode {
     Borrow(TableBorrowExpression),
     Name(TableNamePath),
     Range(TableRangeExpression),
-    RequirementBinding(TableRequirementBinding),
-    StructLiteral(TableStructLiteral),
+    RequirementBinding(Box<TableRequirementBinding>),
+    StructLiteral(Box<TableStructLiteral>),
     String(source_text::SourceBytes),
     Unary(TableUnaryExpression),
     TypeExpression(arena::Handle<crate::source_resolved::types::TypeReference>),
@@ -1044,13 +1044,13 @@ pub struct TableMembershipExpression {
 pub struct TableMemberExpression {
     pub receiver: ExpressionHandle,
     pub member_symbol: SymbolHandle,
-    pub qualifier: Option<DiagnosticName>,
+    pub qualifier: Option<Box<DiagnosticName>>,
     pub qualifier_symbol: SymbolHandle,
     pub member: DiagnosticName,
     /// The read of a positional pattern's binding: the field at this
     /// place in the receiver's declaration order. `member` is empty.
     pub position: Option<u32>,
-    pub case_variant: Option<DiagnosticName>,
+    pub case_variant: Option<Box<DiagnosticName>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
@@ -1097,7 +1097,7 @@ pub struct StaticMachineArgument {
     pub path: Box<[DiagnosticName]>,
     pub application: Option<Box<StaticSymbolApplication>>,
     pub const_literal: Option<numeric_literals::IntegerLiteral>,
-    pub evidence_projection: Option<EvidenceProjection>,
+    pub evidence_projection: Option<Box<EvidenceProjection>>,
     pub symbol: SymbolHandle,
     /// Resolution records the whole qualified operand's requirement lookup.
     /// A refusal is retained too: typing must not retry with a call signature.
@@ -1350,4 +1350,39 @@ pub enum MatchFieldAction {
     Equal(ExpressionHandle),
     #[default]
     Waive,
+}
+
+#[cfg(test)]
+mod layout_size_tests {
+    use super::*;
+    use std::mem::size_of;
+
+    #[test]
+    fn symbol_resolved_nodes_stay_compact() {
+        assert!(
+            size_of::<ExpressionNode>() <= 96,
+            "ExpressionNode grew to {} bytes",
+            size_of::<ExpressionNode>()
+        );
+        assert!(
+            size_of::<crate::source_resolved::statement::StatementNode>() <= 104,
+            "StatementNode grew to {} bytes",
+            size_of::<crate::source_resolved::statement::StatementNode>()
+        );
+        assert!(
+            size_of::<StaticMachineArgument>() <= 152,
+            "StaticMachineArgument grew to {} bytes",
+            size_of::<StaticMachineArgument>()
+        );
+        assert!(
+            size_of::<crate::source_resolved::data::DataDefinition>() <= 464,
+            "DataDefinition grew to {} bytes",
+            size_of::<crate::source_resolved::data::DataDefinition>()
+        );
+        assert!(
+            size_of::<crate::source_resolved::domain::DomainDefinition>() <= 352,
+            "DomainDefinition grew to {} bytes",
+            size_of::<crate::source_resolved::domain::DomainDefinition>()
+        );
+    }
 }

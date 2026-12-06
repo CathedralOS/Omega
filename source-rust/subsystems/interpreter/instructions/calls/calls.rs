@@ -36,7 +36,7 @@ use crate::engine::execution::{
     operation_kind,
 };
 use crate::storage::runtime_rows::RuntimeRows;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use terminal_psi::{
     ClaimTransfer, OperationKind, StructuralAccess, StructuralMultiplicity, TerminalMachineResult,
 };
@@ -45,7 +45,8 @@ pub(crate) struct PendingBoundaryCall {
     pub(crate) site: crate::boundary::results::TerminalEffectWait,
     pub(crate) park: Option<crate::suspension::ParkOccurrence>,
     arguments: crate::boundary::effects::byte_buffers::BoundaryArguments,
-    remaining_claims: BTreeMap<semantic_vocabulary::ClaimId, crate::engine::execution::LiveClaim>,
+    remaining_claims:
+        crate::SortedIdMap<semantic_vocabulary::ClaimId, crate::engine::execution::LiveClaim>,
     effect: TerminalEffect,
 }
 
@@ -1007,7 +1008,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         self.values = values;
         self.structural_values = RuntimeRows::new(self.account.as_ref());
         self.live_affine_frontier = BTreeSet::new();
-        self.live_claims = BTreeMap::new();
+        self.live_claims = crate::SortedIdMap::new();
         self.current_machine = callee_id;
         self.current = callee.entry;
         self.next_operation = 0;

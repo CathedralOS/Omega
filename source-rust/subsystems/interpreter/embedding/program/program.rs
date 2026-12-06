@@ -24,7 +24,6 @@ use crate::boundary::structural_inputs::TerminalStructuralInputs;
 use crate::boundary::values::TerminalScalarValue;
 use crate::embedding::instance::TerminalInstance;
 use semantic_vocabulary::{BlockId, BoundaryMachineId, MachineId, StructuralTypeId};
-use std::collections::BTreeMap;
 use terminal_psi::{
     BoundaryMachineDeclaration, StructuralTypeDeclaration, TerminalModule, TerminalPsiIdentity,
 };

@@ -230,7 +230,7 @@ pub(crate) fn lower(
         protocol.symbol,
     )));
     let arguments = table.insert_expression_handles(arguments);
-    let expression = table.insert(ExpressionNode::Call(TableCallExpression {
+    let expression = table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
         authored_operator: None,
         runtime_call: None,
         authored_call_selection: None,
@@ -254,7 +254,7 @@ pub(crate) fn lower(
         arguments,
         evidence_arguments: Box::default(),
         operational_acknowledgement: acknowledgement,
-    }));
+    })));
     table.set_source_span(expression, span);
     Ok(expression)
 }

@@ -483,10 +483,10 @@ fn a_product_declaration_is_refused_as_a_build_entry() {
         terminal_codec::TerminalPublication::Invocation,
     )
     .unwrap_err();
-    assert_eq!(refusal.reason, RefusalReason::Unsupported);
+    assert_eq!(refusal.reason, RefusalReason::Violation);
     assert_eq!(
         refusal.detail,
-        "declaration Build entry outside the Build source context"
+        "Build entry outside the Build source context"
     );
     // The same declaration roots its own program.
     crate::lowering::elaborate_for(

@@ -195,6 +195,13 @@ pub(crate) mod mathematical_certificate_wire {
             count,
             ..
         } = term_writer;
+        let row = |handle: TermHandle| {
+            by_handle
+                .get(handle.arena_index() as usize)
+                .copied()
+                .flatten()
+                .expect("encoded term row must be recorded")
+        };
 
         writer.bytes(MAGIC);
         writer.u16(FORMAT_MARKER);
@@ -207,10 +214,10 @@ pub(crate) mod mathematical_certificate_wire {
         )?;
         for declaration in &certificate.signature {
             writer.u32(declaration.level_arity);
-            writer.u32(by_handle[&declaration.ty]);
+            writer.u32(row(declaration.ty));
             writer.boolean(declaration.body.is_some());
             if let Some(body) = declaration.body {
-                writer.u32(by_handle[&body]);
+                writer.u32(row(body));
             }
             DeclKind::write(&mut writer, &declaration.kind)?;
         }
@@ -219,10 +226,10 @@ pub(crate) mod mathematical_certificate_wire {
             certificate.context.len(),
         )?;
         for &binding in &certificate.context {
-            writer.u32(by_handle[&binding]);
+            writer.u32(row(binding));
         }
-        writer.u32(by_handle[&certificate.term]);
-        writer.u32(by_handle[&certificate.expected]);
+        writer.u32(row(certificate.term));
+        writer.u32(row(certificate.expected));
         Ok(writer.finish())
     }
 
@@ -286,7 +293,7 @@ pub(crate) mod mathematical_certificate_wire {
     struct MathematicalTermWriter<'arena> {
         arena: &'arena TermArena,
         nodes: Writer,
-        by_handle: HashMap<TermHandle, u32>,
+        by_handle: Vec<Option<u32>>,
         by_bytes: HashMap<Vec<u8>, u32>,
         count: u32,
     }
@@ -296,10 +303,25 @@ pub(crate) mod mathematical_certificate_wire {
             Self {
                 arena,
                 nodes,
-                by_handle: HashMap::new(),
+                by_handle: Vec::new(),
                 by_bytes: HashMap::new(),
                 count: 0,
             }
+        }
+
+        fn row(&self, handle: TermHandle) -> Option<u32> {
+            self.by_handle
+                .get(handle.arena_index() as usize)
+                .copied()
+                .flatten()
+        }
+
+        fn set_row(&mut self, handle: TermHandle, index: u32) {
+            let slot = handle.arena_index() as usize;
+            if self.by_handle.len() <= slot {
+                self.by_handle.resize(slot + 1, None);
+            }
+            self.by_handle[slot] = Some(index);
         }
 
         /// Appends `handle` and every term it reaches, children before parents,
@@ -313,7 +335,7 @@ pub(crate) mod mathematical_certificate_wire {
             while let Some(step) = pending.pop() {
                 match step {
                     Step::Visit(handle) => {
-                        if self.by_handle.contains_key(&handle) {
+                        if self.row(handle).is_some() {
                             continue;
                         }
                         let term = self.arena.get(handle);
@@ -326,13 +348,13 @@ pub(crate) mod mathematical_certificate_wire {
                         pending.extend(simple_children(&term).into_iter().rev().map(Step::Visit));
                     }
                     Step::Emit(handle) => {
-                        if !self.by_handle.contains_key(&handle) {
+                        if self.row(handle).is_none() {
                             self.emit(handle)?;
                         }
                     }
                 }
             }
-            Ok(self.by_handle[&handle])
+            Ok(self.row(handle).expect("encoded term row must be recorded"))
         }
 
         /// Writes one row whose children already have rows.
@@ -340,18 +362,18 @@ pub(crate) mod mathematical_certificate_wire {
             let mut node = self.nodes.nested();
             encode_term_row(
                 self.arena.get(handle),
-                |child| self.by_handle[&child],
+                |child| self.row(child).expect("child term must be emitted first"),
                 &mut node,
             )?;
             let bytes = node.finish();
             if let Some(&index) = self.by_bytes.get(&bytes) {
-                self.by_handle.insert(handle, index);
+                self.set_row(handle, index);
                 return Ok(());
             }
             let index = self.count;
             self.nodes.bytes(&bytes);
             self.by_bytes.insert(bytes, index);
-            self.by_handle.insert(handle, index);
+            self.set_row(handle, index);
             self.count += 1;
             Ok(())
         }

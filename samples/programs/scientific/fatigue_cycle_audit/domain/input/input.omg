@@ -39,7 +39,7 @@ public machine read(input: @mutable Input) reaches |process_authority|::Standard
             false -> invalid(input)
         }
     }
-    machine byte(input: @mutable Input, value: i32) blocks? terminates? {
+    machine byte(input: @mutable Input, value: i32) requires input.bytes < 256 blocks? terminates? {
         input.bytes = input.bytes + 1;
         transition {
             value >= 48 && value <= 57 -> blocks? digit(input, value),
@@ -47,7 +47,7 @@ public machine read(input: @mutable Input) reaches |process_authority|::Standard
             _ -> invalid(input)
         }
     }
-    machine digit(input: @mutable Input, value: i32) blocks? terminates? {
+    machine digit(input: @mutable Input, value: i32) requires value >= 48 && value <= 57 blocks? terminates? {
         input.number = input.number * 10 + (((value - 48) as u64) as + |numeric_policy|::Wrapping);
         input.active = true;
         transition input.number <= 1000 {
@@ -69,7 +69,7 @@ machine flush(input: @mutable Input) terminates? {
         true -> store(input),
         false -> other(input)
     }
-    machine store(input: @mutable Input) terminates? {
+    machine store(input: @mutable Input) requires input.count < 19 terminates? {
         input.values[input.count] = input.number;
         input.count = input.count + 1;
         input.number = 0 as + |numeric_policy|::Wrapping;
@@ -87,7 +87,7 @@ public machine validate(input: @mutable Input) terminates? {
         true -> curve(input),
         false -> invalid(input)
     }
-    machine curve(input: @mutable Input) terminates? {
+    machine curve(input: @mutable Input) requires input.count >= 5 && input.count <= 19 terminates? {
         transition (input.values[0] == 1 || input.values[0] == 2) && input.values[1] >= 1 && input.values[1] <= 1000 && input.values[2] >= 2 && input.values[2] <= 16 && input.values[2] == input.count - 3 {
             true -> start(input),
             false -> invalid(input)
@@ -103,10 +103,10 @@ public machine validate(input: @mutable Input) terminates? {
             false -> done()
         }
     }
-    machine load(input: @mutable Input) terminates? {
+    machine load(input: @mutable Input) requires input.index < 19 terminates? {
         transition input.values[input.index] <= 9 { true -> next(input), false -> invalid(input) }
     }
-    machine next(input: @mutable Input) terminates? {
+    machine next(input: @mutable Input) requires input.index < 19 terminates? {
         input.index = input.index + 1;
         transition { _ -> loop(input) }
     }

@@ -199,10 +199,6 @@ fn output_domain_declared_or_promised(
         || super::declarations::boundary_promises_result(
             module, machine.id, &path, &canonical, domain.id,
         )
-        || (module.interfaces.provider_candidates.is_empty()
-            && super::declarations::any_boundary_promises_result(
-                module, &path, &canonical, domain.id,
-            ))
 }
 
 /// `ensures result in D` over the whole result.
@@ -477,21 +473,12 @@ pub(super) fn checked_return(
         {
             declared.insert(Vec::new());
         }
-        let boundary_paths = if module.interfaces.provider_candidates.is_empty() {
-            super::declarations::any_boundary_promised_result_paths(
-                module,
-                result.structural_type,
-                *domain_id,
-            )
-        } else {
-            super::declarations::boundary_promised_result_paths(
-                module,
-                machine.id,
-                result.structural_type,
-                *domain_id,
-            )
-        };
-        for path in boundary_paths {
+        for path in super::declarations::boundary_promised_result_paths(
+            module,
+            machine.id,
+            result.structural_type,
+            *domain_id,
+        ) {
             declared.insert(path);
         }
         let unaccounted = machine.membership_ensures.iter().any(|fact| matches!(fact,

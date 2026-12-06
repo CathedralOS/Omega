@@ -19,7 +19,7 @@ public machine valid(pedigree: @Pedigree) -> bool terminates? {
             _ -> true
         }
     }
-    machine inspect(pedigree: @Pedigree, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine inspect(pedigree: @Pedigree, index: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 6 terminates? {
         let father: i32 = pedigree.father[index as - |numeric_policy|::Wrapping];
         let mother: i32 = pedigree.mother[index as - |numeric_policy|::Wrapping];
         let observed: i32 = pedigree.observed[index as - |numeric_policy|::Wrapping];

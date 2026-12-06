@@ -25,7 +25,7 @@ pub(crate) fn occurrence_call(
     source.conformance_selection = Some(Box::new(StaticConformanceSelection::default()));
     let expression = program
         .expression_table
-        .insert(ExpressionNode::Call(TableCallExpression {
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
             authored_operator: None,
             runtime_call: None,
             authored_call_selection: None,
@@ -49,7 +49,7 @@ pub(crate) fn occurrence_call(
             arguments: Default::default(),
             evidence_arguments: Box::new([]),
             operational_acknowledgement: Default::default(),
-        }));
+        })));
     (expression, application)
 }
 
@@ -92,10 +92,10 @@ fn product_inputs_follow_supplying_owners_in_arena_order() {
         });
     let expression = program
         .expression_table
-        .insert(ExpressionNode::Call(TableCallExpression {
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
             build_selection: selection,
             ..Default::default()
-        }));
+        })));
     let statements = program
         .statement_table
         .insert_statements([StatementNode::Expression(expression)]);
@@ -195,10 +195,10 @@ fn repeated_source_context_preparation_keeps_retained_body_rows_shared() {
     };
     let (expression, application) = occurrence_call(&mut program, owner);
     let statements = program.statement_table.insert_statements([
-        StatementNode::Call(crate::source_state::statement::TableCall {
+        StatementNode::Call(Box::new(crate::source_state::statement::TableCall {
             authored_machine_application: application,
             ..Default::default()
-        }),
+        })),
         StatementNode::Expression(expression),
     ]);
     let states = program

@@ -55,7 +55,7 @@ pub(crate) fn retain_applied_head(
     }
     let carrier = syntax
         .type_references
-        .insert(TypeReferenceNode::ConstructorCarrier(path));
+        .insert(TypeReferenceNode::ConstructorCarrier(Box::new(path)));
     (span, carrier)
 }
 
@@ -253,7 +253,7 @@ fn rewrite_expression(
                             qualifier: None,
                             member,
                             position: bound.position,
-                            case_variant: bound.case_variant.clone(),
+                            case_variant: bound.case_variant.clone().map(Box::new),
                         })
                     }
                     (_, component) => {

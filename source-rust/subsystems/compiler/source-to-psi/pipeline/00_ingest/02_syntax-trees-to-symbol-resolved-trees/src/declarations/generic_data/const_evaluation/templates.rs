@@ -15,7 +15,6 @@ use crate::declarations::generic_data::EvaluatedConst;
 use super::super::uses::concrete_machine_declarations;
 use crate::declarations::generic_data::evaluate_const_argument_expression;
 use crate::declarations::generic_data::generic_const_integer_types;
-use syntax_trees::expression::ExpressionHandle;
 
 pub(in crate::declarations::generic_data) fn replace_const_expression_names_from(
     syntax: &mut SyntaxTrees,
@@ -26,7 +25,7 @@ pub(in crate::declarations::generic_data) fn replace_const_expression_names_from
         syntax,
         expression_watermark,
         const_expressions,
-        &HashSet::new(),
+        &crate::tables::HandleSet::new(),
     );
 }
 
@@ -34,7 +33,7 @@ fn replace_uncaptured_const_names(
     syntax: &mut SyntaxTrees,
     expression_watermark: syntax_trees::expression::ExpressionFrontier,
     const_expressions: &HashMap<String, ExpressionNode>,
-    captured: &HashSet<ExpressionHandle>,
+    captured: &crate::tables::HandleSet<ExpressionNode>,
 ) {
     let replacements = syntax_expressions(syntax)
         .iter_expressions()
@@ -168,7 +167,7 @@ pub(in crate::declarations::generic_data) fn normalize_template_type_reference(
                 )?;
             }
             for &(scope, expression) in &inputs.expressions {
-                let mut expressions = HashSet::new();
+                let mut expressions = crate::tables::HandleSet::new();
                 collect_expression_handles(syntax, expression, &mut expressions);
                 let mut types = Vec::new();
                 for expression in expressions {
@@ -389,7 +388,7 @@ fn visit_type_positions(
                 visit_child!(reference);
             }
             for &(_, expression) in &inputs.expressions {
-                let mut expressions = HashSet::new();
+                let mut expressions = crate::tables::HandleSet::new();
                 collect_expression_handles(syntax, expression, &mut expressions);
                 for expression in expressions {
                     visit_expression_type_inputs(syntax, expression, &mut |reference| {
@@ -438,7 +437,7 @@ fn visit_type_positions(
             positions.push(type_reference);
         }
         TypeReferenceNode::ConstExpression(expression) => {
-            let mut expressions = HashSet::new();
+            let mut expressions = crate::tables::HandleSet::new();
             super::super::uses::collect_expression_handles(syntax, *expression, &mut expressions);
             for expression in expressions {
                 visit_expression_type_inputs(syntax, expression, &mut |reference| {

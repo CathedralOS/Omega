@@ -658,13 +658,15 @@ machine entry(action: Action, left: @[u8], right: @[u8], count: @mutable u64) {
         "(action, left, right, count)",
     ));
     assert!(
-        refused.iter().any(|verdict| match verdict {
-            Err(crate::CompilationRefusal::Elaboration(refusal))
-            | Ok(RouteVerdict::FallBack(refusal)) => refusal
-                .detail
-                .contains("call that gives one lifetime two regions"),
-            _ => false,
-        }),
+        refused.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|violation| {
+                    violation
+                        .statement
+                        .contains("requires two distinct input lifetimes to agree")
+                })
+        )),
         "{refused:?}"
     );
 }

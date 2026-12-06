@@ -1297,7 +1297,7 @@ mod tests {
         });
         let call_expr = typed
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression::default()));
+            .insert(ExpressionNode::Call(Box::default()));
 
         let id = MachineId::new(1).unwrap();
         let scope = empty_scope();

@@ -52,7 +52,7 @@ public machine histogram(distribution: @mutable |model|::Distribution) crashes? 
             true -> distance(distribution, snapshot, first, second, left, right), _ -> done()
         }
     }
-    machine distance(distribution: @mutable |model|::Distribution, snapshot: i32 in |numeric_policy|::Wrapping, first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) crashes? Trap terminates? {
+    machine distance(distribution: @mutable |model|::Distribution, snapshot: i32 in |numeric_policy|::Wrapping, first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) requires left >= 0 && left < 766 && right >= 0 && right < 766 crashes? Trap terminates? {
         let x: f64 = separation(distribution.coordinates[left as - |numeric_policy|::Wrapping], distribution.coordinates[right as - |numeric_policy|::Wrapping], distribution.box);
         let y: f64 = separation(distribution.coordinates[(left + 1) as - |numeric_policy|::Wrapping], distribution.coordinates[(right + 1) as - |numeric_policy|::Wrapping], distribution.box);
         let z: f64 = separation(distribution.coordinates[(left + 2) as - |numeric_policy|::Wrapping], distribution.coordinates[(right + 2) as - |numeric_policy|::Wrapping], distribution.box);
@@ -63,13 +63,13 @@ public machine histogram(distribution: @mutable |model|::Distribution) crashes? 
             true -> endpoint(distribution, snapshot, first, second, squared, bin), _ -> second_particle(distribution, snapshot, first, second + 1)
         }
     }
-    machine endpoint(distribution: @mutable |model|::Distribution, snapshot: i32 in |numeric_policy|::Wrapping, first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping, squared: f64, bin: i32 in |numeric_policy|::Wrapping) crashes? Trap terminates? {
+    machine endpoint(distribution: @mutable |model|::Distribution, snapshot: i32 in |numeric_policy|::Wrapping, first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping, squared: f64, bin: i32 in |numeric_policy|::Wrapping) requires bin >= 0 && bin < 16 crashes? Trap terminates? {
         let edge: f64 = |float_operations|::F64::from_i32(distribution.edges[bin as - |numeric_policy|::Wrapping]);
         transition squared < edge*edge || (bin == distribution.bins - 1 && squared == edge*edge) {
             true -> count(distribution, snapshot, first, second, bin), _ -> bin_scan(distribution, snapshot, first, second, squared, bin + 1)
         }
     }
-    machine count(distribution: @mutable |model|::Distribution, snapshot: i32 in |numeric_policy|::Wrapping, first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping, bin: i32 in |numeric_policy|::Wrapping) crashes? Trap terminates? {
+    machine count(distribution: @mutable |model|::Distribution, snapshot: i32 in |numeric_policy|::Wrapping, first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping, bin: i32 in |numeric_policy|::Wrapping) requires bin >= 0 && bin < 16 crashes? Trap terminates? {
         distribution.counts[bin as - |numeric_policy|::Wrapping] = distribution.counts[bin as - |numeric_policy|::Wrapping] + 1;
         transition { _ -> second_particle(distribution, snapshot, first, second + 1) }
     }
@@ -83,7 +83,7 @@ public machine report(distribution: @|model|::Distribution) reaches |process_aut
             true -> values(distribution, bin, lower, cumulative), _ -> done()
         }
     }
-    machine values(distribution: @|model|::Distribution, bin: i32 in |numeric_policy|::Wrapping, lower: f64, cumulative: i32 in |numeric_policy|::Wrapping) crashes? Trap terminates? {
+    machine values(distribution: @|model|::Distribution, bin: i32 in |numeric_policy|::Wrapping, lower: f64, cumulative: i32 in |numeric_policy|::Wrapping) requires bin >= 0 && bin < 16 crashes? Trap terminates? {
         let upper: f64 = |float_operations|::F64::from_i32(distribution.edges[bin as - |numeric_policy|::Wrapping]);
         let count: i32 in |numeric_policy|::Wrapping = distribution.counts[bin as - |numeric_policy|::Wrapping];
         let total: i32 in |numeric_policy|::Wrapping = cumulative + count;

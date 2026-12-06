@@ -234,6 +234,8 @@ fn parse_page(
     syntax: &mut SyntaxTrees,
     timings_enabled: bool,
 ) -> ParsedPageSources {
+    let page_bytes: usize = sources.iter().map(|source| source.source.len()).sum();
+    syntax.reserve_for_source_bytes(page_bytes);
     let mut page = ParsedPageSources {
         sources: Vec::with_capacity(sources.len()),
         ..Default::default()

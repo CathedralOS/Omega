@@ -110,7 +110,7 @@ mod case_members {
             if let ExpressionNode::Member(member) = self.expression_table.expression_mut(expression)
             {
                 member.member_symbol = field;
-                member.case_variant = Some(case_name);
+                member.case_variant = Some(Box::new(case_name));
             }
         }
 

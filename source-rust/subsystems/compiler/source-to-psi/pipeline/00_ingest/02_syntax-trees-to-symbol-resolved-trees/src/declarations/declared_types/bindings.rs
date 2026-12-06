@@ -5,7 +5,6 @@ use super::{
 };
 use crate::declarations::generic_data::{collect_expression_handles, visit_expression_type_inputs};
 use arena::HandleSpan;
-use std::collections::HashSet;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
 
 pub(super) struct Expansion {
@@ -181,7 +180,7 @@ impl<'a> Bindings<'a> {
         callable_scope: Option<(&SignatureInputs, usize)>,
     ) -> Vec<TypeReferenceHandle> {
         let templates = self.templates;
-        let mut expressions = HashSet::new();
+        let mut expressions = crate::tables::HandleSet::new();
         collect_expression_handles(templates, root, &mut expressions);
         let proofs = super::static_operands::proof_bindings(templates, &expressions);
         let mut expressions = expressions.into_iter().collect::<Vec<_>>();

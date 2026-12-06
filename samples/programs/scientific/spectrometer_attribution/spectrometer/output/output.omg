@@ -24,7 +24,7 @@ machine print_integer(application: @mutable |model|::Spectrometer, value: i32 in
         }
     }
     machine emit(application: @mutable |model|::Spectrometer, value: i32 in |numeric_policy|::Wrapping,
-               divisor: i32 in |numeric_policy|::Wrapping) terminates? {
+               divisor: i32 in |numeric_policy|::Wrapping) requires divisor > 0 terminates? {
         let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
         |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> digits(application, value % divisor, divisor / 10) }

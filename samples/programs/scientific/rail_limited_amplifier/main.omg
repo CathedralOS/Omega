@@ -38,7 +38,9 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             false -> syntax(main)
         }
     }
-    machine parse_line(main: @mutable Main, count: u64) terminates? {
+    machine parse_line(main: @mutable Main, count: u64)
+    requires count <= 192
+    terminates? {
         main.input = |input|::parse(main.bytes[..count]);
         transition main.input.valid {
             true -> rails(main),

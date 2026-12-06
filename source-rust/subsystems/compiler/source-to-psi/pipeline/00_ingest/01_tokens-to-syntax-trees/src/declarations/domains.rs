@@ -321,7 +321,7 @@ fn parse_domain_access_policy<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     requires_consumed: bool,
-) -> ParseResult<'tokens, 'source, Option<syntax_trees::expression::StaticMachineArgument>> {
+) -> ParseResult<'tokens, 'source, Option<Box<syntax_trees::expression::StaticMachineArgument>>> {
     if input.at_punctuation(PunctuationKind::Semicolon) {
         let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
         return Ok((None, input));
@@ -338,7 +338,7 @@ fn parse_domain_access_policy<'tokens, 'source>(
             return Err(input.error_here(RETIRED_ESTABLISHED_BY));
         }
         let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-        return Ok((Some(policy), input));
+        return Ok((Some(Box::new(policy)), input));
     }
 
     if input.at_contextual("satisfies") {
@@ -422,7 +422,7 @@ fn parse_authored_route<'tokens, 'source>(
 pub(crate) fn parse_cleanup_selection<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-) -> ParseResult<'tokens, 'source, Option<syntax_trees::expression::StaticMachineArgument>> {
+) -> ParseResult<'tokens, 'source, Option<Box<syntax_trees::expression::StaticMachineArgument>>> {
     if !input.at_contextual("dropped") {
         return Ok((None, input));
     }
@@ -432,7 +432,7 @@ pub(crate) fn parse_cleanup_selection<'tokens, 'source>(
         input,
         "dropped by requires a complete static machine application",
     )?;
-    Ok((Some(selection), input))
+    Ok((Some(Box::new(selection)), input))
 }
 
 /// One declaration a domain clause selects, with the static arguments it

@@ -341,12 +341,12 @@ pub fn scalar_payload_expression(
 
 pub struct TerminalScalarExpressions<'machine> {
     index: crate::MachineScalarIndex<'machine>,
-    types: std::collections::BTreeMap<ValueId, ScalarType>,
+    types: super::FlatIdMap<ValueId, ScalarType>,
 }
 
 impl<'machine> TerminalScalarExpressions<'machine> {
     pub fn new(machine: &'machine terminal_psi::TerminalMachine) -> Self {
-        let types: std::collections::BTreeMap<_, _> = machine
+        let types: super::FlatIdMap<_, _> = machine
             .parameters
             .iter()
             .chain(machine.blocks.iter().flat_map(|block| &block.parameters))

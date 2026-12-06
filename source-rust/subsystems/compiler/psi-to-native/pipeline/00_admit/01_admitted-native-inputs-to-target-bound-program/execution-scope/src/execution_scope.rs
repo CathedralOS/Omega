@@ -114,13 +114,14 @@ impl std::error::Error for NativeExecutionScopeError {}
 struct ScopeBoundaryIndex<'a> {
     artifact: terminal_codec::TerminalArtifactView<'a>,
     prepared_workers: Vec<target_bound_program::PreparedWorker>,
-    reached: std::collections::BTreeSet<BoundaryMachineId>,
+    reached: Vec<bool>,
     selected_candidate_positions: Vec<usize>,
     boundaries: Vec<(BoundaryMachineId, bool)>,
-    candidates_by_boundary: std::collections::BTreeMap<
+    candidates_by_boundary: Vec<(
         BoundaryMachineId,
-        Vec<(usize, &'a terminal_psi::ProviderCandidateConformance)>,
-    >,
+        usize,
+        &'a terminal_psi::ProviderCandidateConformance,
+    )>,
     selected_by_req: std::collections::BTreeMap<&'a str, Vec<&'a SelectedProviderAdapter>>,
 }
 
@@ -156,16 +157,14 @@ impl TargetReach {
             })
             .collect::<Vec<_>>();
         boundaries.sort_unstable_by_key(|row| row.0);
-        let mut candidates_by_boundary = std::collections::BTreeMap::<
-            BoundaryMachineId,
-            Vec<(usize, &terminal_psi::ProviderCandidateConformance)>,
-        >::new();
-        for (pos, candidate) in module.interfaces.provider_candidates.iter().enumerate() {
-            candidates_by_boundary
-                .entry(candidate.boundary)
-                .or_default()
-                .push((pos, candidate));
-        }
+        let mut candidates_by_boundary = module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .enumerate()
+            .map(|(pos, candidate)| (candidate.boundary, pos, candidate))
+            .collect::<Vec<_>>();
+        candidates_by_boundary.sort_by_key(|(boundary, _, _)| *boundary);
         let mut selected_by_req =
             std::collections::BTreeMap::<&str, Vec<&SelectedProviderAdapter>>::new();
         for row in selected {
@@ -174,10 +173,11 @@ impl TargetReach {
                 .or_default()
                 .push(row);
         }
+        let reached = vec![false; boundaries.len()];
         let mut index = ScopeBoundaryIndex {
             artifact,
             prepared_workers: Vec::new(),
-            reached: Default::default(),
+            reached,
             selected_candidate_positions: Vec::new(),
             boundaries,
             candidates_by_boundary,
@@ -187,7 +187,7 @@ impl TargetReach {
             provider_correspondence::CallbackProviderDeclarations::installed_helper_roots(module);
         // Resolve each occurrence once. A registrar's local operation number
         // identifies its callback entries only together with the owning machine.
-        let mut callback_entries = std::collections::BTreeMap::<_, Vec<usize>>::new();
+        let mut callback_entries = Vec::with_capacity(callbacks.len());
         let mut reached_callbacks = vec![false; callbacks.len()];
         for (position, callback) in callbacks.iter().enumerate() {
             let application = module
@@ -202,11 +202,12 @@ impl TargetReach {
                     "callback occurrence changed its canonical registrar operation".into(),
                 ));
             }
-            callback_entries
-                .entry((application.registrar_machine, application.registrar))
-                .or_default()
-                .push(position);
+            callback_entries.push((
+                (application.registrar_machine, application.registrar),
+                position,
+            ));
         }
+        callback_entries.sort_by_key(|(key, _)| *key);
         let mut visited = vec![false; module.machines.len()];
         let mut pending = Vec::with_capacity(1 + extra_roots.len());
         pending.push(entry);
@@ -263,11 +264,15 @@ impl TargetReach {
                                     .copied(),
                             );
                         }
-                        if let Some(positions) = callback_entries.get(&(body.id, operation.id)) {
-                            for &position in positions {
-                                reached_callbacks[position] = true;
-                                pending.push(callbacks[position].callback_thunk_artifact().entry());
-                            }
+                        let key = (body.id, operation.id);
+                        let start =
+                            callback_entries.partition_point(|(entry_key, _)| *entry_key < key);
+                        for &(_, position) in callback_entries[start..]
+                            .iter()
+                            .take_while(|(entry_key, _)| *entry_key == key)
+                        {
+                            reached_callbacks[position] = true;
+                            pending.push(callbacks[position].callback_thunk_artifact().entry());
                         }
                     }
                     if let Some(invocation) = operation.kind.module_invocation() {
@@ -338,9 +343,15 @@ impl TargetReach {
                 }
             }
         }
+        let reached_boundaries = index
+            .boundaries
+            .iter()
+            .zip(index.reached)
+            .filter_map(|((id, _), reached)| reached.then_some(*id))
+            .collect();
         let emitted = ExecutionReach::new(
             machines,
-            index.reached.into_iter().collect(),
+            reached_boundaries,
             callbacks
                 .iter()
                 .zip(reached_callbacks)
@@ -370,14 +381,13 @@ impl ScopeBoundaryIndex<'_> {
         boundary: BoundaryMachineId,
         pending: &mut Vec<MachineId>,
     ) -> Result<(), NativeExecutionScopeError> {
-        if self.reached.contains(&boundary) {
-            return Ok(());
-        }
         let index = self
             .boundaries
             .binary_search_by_key(&boundary, |row| row.0)
             .map_err(|_| NativeExecutionScopeError::MissingBoundary(boundary))?;
-        self.reached.insert(boundary);
+        if std::mem::replace(&mut self.reached[index], true) {
+            return Ok(());
+        }
         if self.boundaries[index].1 {
             let worker =
                 target_bound_program::PreparedWorker::for_boundary(self.artifact, boundary)
@@ -392,10 +402,17 @@ impl ScopeBoundaryIndex<'_> {
             pending.push(entry.1);
             return Ok(());
         }
-        let Some(candidates) = self.candidates_by_boundary.get(&boundary) else {
+        let start = self
+            .candidates_by_boundary
+            .partition_point(|(candidate_boundary, _, _)| *candidate_boundary < boundary);
+        let end = start
+            + self.candidates_by_boundary[start..]
+                .partition_point(|(candidate_boundary, _, _)| *candidate_boundary == boundary);
+        let candidates = &self.candidates_by_boundary[start..end];
+        if candidates.is_empty() {
             return Ok(());
-        };
-        if !candidates.iter().any(|(_, candidate)| {
+        }
+        if !candidates.iter().any(|(_, _, candidate)| {
             module
                 .identities
                 .text(candidate.requirement_identity)
@@ -403,7 +420,7 @@ impl ScopeBoundaryIndex<'_> {
         }) {
             return Ok(());
         }
-        let mut matches = candidates.iter().filter(|(_, candidate)| {
+        let mut matches = candidates.iter().filter(|(_, _, candidate)| {
             function_positions
                 .binary_search_by_key(&candidate.candidate, |(machine, _)| *machine)
                 .is_ok()
@@ -433,8 +450,8 @@ impl ScopeBoundaryIndex<'_> {
         if matches.next().is_some() {
             return Err(NativeExecutionScopeError::CompetingSelectedCheckedProviders(boundary));
         }
-        self.selected_candidate_positions.push(candidate.0);
-        pending.push(candidate.1.candidate);
+        self.selected_candidate_positions.push(candidate.1);
+        pending.push(candidate.2.candidate);
         Ok(())
     }
 }

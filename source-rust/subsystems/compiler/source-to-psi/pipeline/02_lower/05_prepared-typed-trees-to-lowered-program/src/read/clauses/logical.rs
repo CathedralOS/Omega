@@ -1071,13 +1071,10 @@ impl Inputs {
                                 typed.domain_application(domain.symbol, domain.semantic_id)
                                 && let Some(Err(reason)) = &application.theory
                             {
-                                let mut refusal = refuse_at(
+                                return Err(identity(
                                     machine,
-                                    Unserved::Contract("logical domain without its declaration"),
-                                );
-                                refusal.detail =
-                                    format!("domain application preparation: {reason}");
-                                return Err(refusal);
+                                    &format!("domain application preparation: {reason}"),
+                                ));
                             }
                             return Err(identity(
                                 machine,
@@ -1196,9 +1193,10 @@ impl Inputs {
                 access: language_core::ReferenceAccess::WriteOnly,
                 ..
             } => {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     machine,
-                    Unserved::Parameter("write-only input has no readable entry snapshot"),
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "write-only input has no readable entry snapshot",
                 ));
             }
             TypeReferenceNode::Reference { referee, .. } => self.input_type(
@@ -2204,6 +2202,33 @@ mod tests {
                 .unwrap_err()
                 .reason,
             ForeignIdentity
+        );
+
+        // Write-only logical inputs have no readable entry snapshot and report Violation.
+        let write_only_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: data_ref,
+                access: language_core::ReferenceAccess::WriteOnly,
+                lifetime: None,
+            });
+        let mut write_inputs = Inputs::default();
+        assert_eq!(
+            write_inputs
+                .input_type(
+                    &typed,
+                    machine,
+                    write_only_ref,
+                    subject,
+                    0,
+                    None,
+                    None,
+                    &mut member_arena,
+                    &mut Vec::new(),
+                )
+                .unwrap_err()
+                .reason,
+            terminal_check_tables::RefusalReason::Violation
         );
     }
 }

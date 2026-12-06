@@ -92,13 +92,7 @@ fn only_rules_admitted_as_provisional_are_marked_so() {
     for rule in ALL {
         assert_eq!(
             rule.is_provisional(),
-            matches!(
-                rule,
-                AcceptedProofRule::IeeeFloatOrderChain
-                    | AcceptedProofRule::FloatMeaningNormalization
-                    | AcceptedProofRule::FloatIntegerConversion
-                    | AcceptedProofRule::IntegerFloatExact
-            ),
+            matches!(rule, AcceptedProofRule::FloatMeaningNormalization),
             "{rule:?} provisional marking changed"
         );
     }

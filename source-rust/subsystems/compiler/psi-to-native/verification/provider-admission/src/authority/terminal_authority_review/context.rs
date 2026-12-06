@@ -10,7 +10,7 @@ without ever admitting equal arity as a replacement.
 */
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use build_providers::plans::{ProviderBinding, ProviderPlan, ProviderPlanRow};
 use build_providers::selections::SelectedProviderPlanFacts;
@@ -34,8 +34,10 @@ struct AdmittedMechanismRow<'a> {
 pub(super) struct ReviewContext<'a> {
     pub(super) input: &'a crate::AdmissionSource<'a>,
     pub(super) graph: AuthorityGraph<'a>,
-    pub(super) boundaries:
-        BTreeMap<BoundaryMachineId, &'a terminal_psi::BoundaryMachineDeclaration>,
+    pub(super) boundaries: Vec<(
+        BoundaryMachineId,
+        &'a terminal_psi::BoundaryMachineDeclaration,
+    )>,
     pub(super) selected: &'a SelectedProviderPlanFacts,
     pub(super) physical_policy: Cow<'a, TerminalAuthorityPolicy>,
     /// The explicitly supplied receiving permission policy, or `None` when the
@@ -43,7 +45,7 @@ pub(super) struct ReviewContext<'a> {
     /// allow-all: leaves then record classification and exercised authority
     /// with no adjudicated permission.
     pub(super) permission_policy: Option<&'a TerminalAuthorityPermissionPolicy>,
-    mechanisms: BTreeMap<BoundaryMachineId, AdmittedMechanismRow<'a>>,
+    mechanisms: Vec<(BoundaryMachineId, AdmittedMechanismRow<'a>)>,
     pub(super) installed_candidates: &'a [terminal_psi::ProviderCandidateConformance],
     target_profile: target::TargetProfile,
     pub(super) engine: crate::ExecutionEngine,
@@ -67,36 +69,39 @@ impl<'a> ReviewContext<'a> {
         installed_interrupts: &'a crate::AdmittedInstalledInterruptCohort,
     ) -> Result<Self, String> {
         let plan = input.plan();
-        let mut boundaries = BTreeMap::new();
+        let mut boundaries = Vec::with_capacity(plan.boundary_machines.len());
         let mut boundary_identities = BTreeSet::new();
         for boundary in &plan.boundary_machines {
             if boundary.identity == terminal_psi::TerminalIdentityIndex::ABSENT
-                || boundaries.insert(boundary.id, boundary).is_some()
                 || !boundary_identities.insert(boundary.identity)
             {
                 return Err(
                     "abstract operation plan has duplicate or empty boundary identity".into(),
                 );
             }
+            boundaries.push((boundary.id, boundary));
         }
-        let mut mechanism_map = BTreeMap::new();
+        boundaries.sort_unstable_by_key(|(id, _)| *id);
+        if boundaries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("abstract operation plan has duplicate or empty boundary identity".into());
+        }
+        let mut mechanism_map = Vec::with_capacity(mechanisms.len());
         for admitted in mechanisms {
-            if mechanism_map
-                .insert(
-                    admitted.boundary,
-                    AdmittedMechanismRow {
-                        mechanism: admitted.mechanism,
-                        foreign: None,
-                        native_binding: None,
-                    },
-                )
-                .is_some()
-            {
-                return Err(format!(
-                    "native settlement repeats terminal mechanism for boundary {:?}",
-                    admitted.boundary
-                ));
-            }
+            mechanism_map.push((
+                admitted.boundary,
+                AdmittedMechanismRow {
+                    mechanism: admitted.mechanism,
+                    foreign: None,
+                    native_binding: None,
+                },
+            ));
+        }
+        mechanism_map.sort_by_key(|(boundary, _)| *boundary);
+        if let Some(pair) = mechanism_map.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            return Err(format!(
+                "native settlement repeats terminal mechanism for boundary {:?}",
+                pair[0].0
+            ));
         }
         // The settlement belongs to the already indexed admitted mechanism.
         // Carry that association on its row instead of allocating a second
@@ -105,9 +110,10 @@ impl<'a> ReviewContext<'a> {
             if let crate::AdmittedBoundaryExecution::NativeBinding { execution, schema } =
                 settlement.execution
             {
-                let row = mechanism_map
-                    .get_mut(&settlement.boundary)
-                    .ok_or("native binding has no independently admitted mechanism")?;
+                let index = mechanism_map
+                    .binary_search_by_key(&settlement.boundary, |(boundary, _)| *boundary)
+                    .map_err(|_| "native binding has no independently admitted mechanism")?;
+                let row = &mut mechanism_map[index].1;
                 if row.native_binding.replace((execution, schema)).is_some() {
                     return Err("native binding has competing admitted executions".into());
                 }
@@ -140,12 +146,15 @@ impl<'a> ReviewContext<'a> {
                     }
                     continue;
                 }
-                let row = mechanism_map.get_mut(&settlement.boundary).ok_or_else(|| {
-                    format!(
-                        "foreign settlement {:?} has no admitted mechanism",
-                        settlement.boundary
-                    )
-                })?;
+                let index = mechanism_map
+                    .binary_search_by_key(&settlement.boundary, |(boundary, _)| *boundary)
+                    .map_err(|_| {
+                        format!(
+                            "foreign settlement {:?} has no admitted mechanism",
+                            settlement.boundary
+                        )
+                    })?;
+                let row = &mut mechanism_map[index].1;
                 if row.foreign.replace(binding).is_some() {
                     return Err(format!(
                         "native settlement repeats an admitted foreign execution for boundary {:?}",
@@ -170,11 +179,24 @@ impl<'a> ReviewContext<'a> {
         })
     }
 
+    pub(super) fn boundary(
+        &self,
+        boundary: BoundaryMachineId,
+    ) -> Option<&'a terminal_psi::BoundaryMachineDeclaration> {
+        self.boundaries
+            .binary_search_by_key(&boundary, |(id, _)| *id)
+            .ok()
+            .map(|index| self.boundaries[index].1)
+    }
+
     pub(super) fn mechanism(
         &self,
         boundary: BoundaryMachineId,
     ) -> Option<&TerminalMechanismIdentity> {
-        self.mechanisms.get(&boundary).map(|row| &row.mechanism)
+        self.mechanisms
+            .binary_search_by_key(&boundary, |(id, _)| *id)
+            .ok()
+            .map(|index| &self.mechanisms[index].1.mechanism)
     }
 
     pub(super) fn native_binding(
@@ -185,8 +207,9 @@ impl<'a> ReviewContext<'a> {
         build_providers::plans::ServiceSchemaDigest,
     )> {
         self.mechanisms
-            .get(&boundary)
-            .and_then(|row| row.native_binding)
+            .binary_search_by_key(&boundary, |(id, _)| *id)
+            .ok()
+            .and_then(|index| self.mechanisms[index].1.native_binding)
     }
 
     pub(super) fn component_authority(
@@ -301,11 +324,11 @@ impl<'a> ReviewContext<'a> {
         let target = self.target_profile.target_name();
         let arity = self
             .boundaries
-            .values()
-            .find(|boundary| {
+            .iter()
+            .find(|(_, boundary)| {
                 self.input.plan().identities.text(boundary.identity) == Some(requirement)
             })
-            .map(|boundary| boundary.parameter_order.len());
+            .map(|(_, boundary)| boundary.parameter_order.len());
         let mut message = format!(
             "reachable requirement `{requirement}` resolves to 0 selected provider rows on target `{target}`"
         );

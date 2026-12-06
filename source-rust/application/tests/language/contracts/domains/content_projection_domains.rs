@@ -678,8 +678,8 @@ fn a_wrapper_composes_conserving_calls_and_reopens_their_result() {
     assert!(!accepted, "{report}");
 }
 
-/// Nested states that write no law of their own. Their enclosing machines
-/// may still rely on the content each body conserves (a local call summary).
+/// Nested states state their own explicit conservation laws (`state_contracts.md`,
+/// "Explicit call contracts") so enclosing machines rely on the written law.
 const NESTED_STATES: &str = r#"machine hand_over(left: Region in Owned, right: Region in Owned) -> Parts
 requires embed(left.base) + embed(left.length) == embed(right.base)
 ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
@@ -689,6 +689,9 @@ ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
     transition { _ -> carry(left, right) }
     machine carry(left: Region in Owned, right: Region in Owned) -> Parts
     requires embed(left.base) + embed(left.length) == embed(right.base)
+    ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+        separate(Owned::content(old(@left)), Owned::content(old(@right))),
+        separate(Owned::content(@result.left), Owned::content(@result.right)))
     { Parts { left: left, right: right } }
 }
 machine split_later(whole: Region in Owned, cut: u64) -> Parts
@@ -700,6 +703,9 @@ ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
     transition { _ -> cut_now(whole, cut) }
     machine cut_now(whole: Region in Owned, cut: u64) -> Parts
     requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length
+    ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+        Owned::content(old(@whole)),
+        separate(Owned::content(@result.left), Owned::content(@result.right)))
     {
         let left: Region in Owned = Region { base: whole.base, length: cut } as +Owned;
         let right: Region in Owned = Region { base: whole.base + cut, length: whole.length - cut } as +Owned;
@@ -721,18 +727,27 @@ fn a_nested_state_conserves_the_content_its_body_returns() {
         assert!(accepted, "{machine}: {report}");
     }
 
-    // A gap between the rebuilt pieces leaves the nested state without a
-    // law, so its casts would introduce content nothing transfers.
+    // Omitting the nested state's written conservation law leaves its casts
+    // introducing content nothing transfers (no implicit local call summary).
+    let unwritten = source.replace(
+        "    machine cut_now(whole: Region in Owned, cut: u64) -> Parts\n    requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length\n    ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(\n        Owned::content(old(@whole)),\n        separate(Owned::content(@result.left), Owned::content(@result.right)))\n",
+        "    machine cut_now(whole: Region in Owned, cut: u64) -> Parts\n    requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length\n",
+    );
+    assert_ne!(unwritten, source);
+    let (accepted, report) = check_authored_law(&unwritten, "split_later");
+    assert!(
+        !accepted && report.contains("fresh content needs an authorized introduction"),
+        "{report}"
+    );
+
+    // A gap between the rebuilt pieces breaks the nested state's written law.
     let gapped = source.replace(
         "Region { base: whole.base + cut, length: whole.length - cut } as +Owned;\n        |drop|",
         "Region { base: whole.base + cut + 1, length: whole.length - cut } as +Owned;\n        |drop|",
     );
     assert_ne!(gapped, source);
     let (accepted, report) = check_authored_law(&gapped, "split_later");
-    assert!(
-        !accepted && report.contains("fresh content needs an authorized introduction"),
-        "{report}"
-    );
+    assert!(!accepted, "{report}");
 }
 
 #[test]

@@ -6,7 +6,8 @@ selection. The preceding analysis is reused only when its availability matches;
 otherwise allocation derives legality from the unchanged live ranges. It then
 runs the procedure the entry's rule names (plain assignment when nothing is
 selected), each falling back to runtime spilling under remaining register
-pressure, and admits the result.
+pressure, admits the result, lowers post-allocation machine instructions, and
+plans callee-save storage, stack layout, and entry/exit frame protocols.
 
 The allocation manifest carries the program's `SelectedOptimizationRecord`
 as evidence of the preceding rewrites. Allocation uses the resulting
@@ -14,15 +15,75 @@ instructions, analyses, constraints, recovery selection and work budgets.
 See wiki/spec/build/optimizations.md#phase-and-product-boundaries.
 */
 
+//! Internal frame planning and physical projection modules are private:
+//! ```compile_fail,E0603
+//! use selected_instructions_to_register_homes::frame_protocol::PlannedTargetFrameProtocols;
+//! ```
+//! ```compile_fail,E0603
+//! use selected_instructions_to_register_homes::boundary_settlements;
+//! ```
+//! ```compile_fail,E0603
+//! use selected_instructions_to_register_homes::call_origins;
+//! ```
+//! ```compile_fail,E0603
+//! use selected_instructions_to_register_homes::foreign_call_plans;
+//! ```
+//! ```compile_fail,E0603
+//! use selected_instructions_to_register_homes::image_origins;
+//! ```
+//! ```compile_fail,E0603
+//! use selected_instructions_to_register_homes::instruction_roster;
+//! ```
+//! ```compile_fail,E0603
+//! use selected_instructions_to_register_homes::internal_call_plans;
+//! ```
+//! ```compile_fail,E0603
+//! use selected_instructions_to_register_homes::physical_facts;
+//! ```
+//! ```compile_fail,E0603
+//! use selected_instructions_to_register_homes::stack_demand;
+//! ```
+
 #![forbid(unsafe_code)]
 
 #[macro_use]
 extern crate selected_instruction_analyses;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameRecipeOrigin(());
+
 #[path = "src/allocation/mod.rs"]
 mod allocation;
+#[path = "src/frame_planning/assembly_returns.rs"]
+mod assembly_returns;
+#[path = "src/frame_planning/origins/boundary_settlements/boundary_settlements.rs"]
+mod boundary_settlements;
+#[path = "src/frame_planning/origins/call_origins/call_origins.rs"]
+mod call_origins;
+#[path = "src/frame_planning/foreign_call_plans/foreign_call_plans.rs"]
+mod foreign_call_plans;
+#[path = "src/frame_planning/frame_layout/frame_layout.rs"]
+mod frame_layout;
+#[path = "src/frame_planning/frame_protocol/frame_protocol.rs"]
+mod frame_protocol;
+#[path = "src/frame_planning/origins/image_origins.rs"]
+mod image_origins;
+#[path = "src/frame_planning/instruction_roster/mod.rs"]
+mod instruction_roster;
+#[path = "src/frame_planning/internal_call_plans/internal_call_plans.rs"]
+mod internal_call_plans;
+#[path = "src/frame_planning/physical_facts.rs"]
+mod physical_facts;
+#[path = "src/post_allocation/mod.rs"]
+mod post_allocation;
+#[path = "src/frame_planning/stack_demand/mod.rs"]
+mod stack_demand;
 
 pub use allocation::{AllocationResult, RetainedAllocation};
+pub use instruction_roster::SelectedInstructionRoster;
+pub use post_allocation::{
+    OptimizedPostAllocationMachinePipelineError, RetainedPostAllocationMachine,
+};
 
 use crate::allocation::{
     OptimizedFixedPrecoloredSegmentHomeCustodyError, OptimizedFixedViewCopyCustodyError,
@@ -33,12 +94,160 @@ use allocation::{
     assign_with_runtime_recovery, fixed_view_allocation, pressure_rematerialization_allocation,
     recover_without_candidate_views,
 };
+use frame_admission::frame_layout::{
+    NonAuthoritativeCalleeSaveStorageError, NonAuthoritativeCalleeSaveStoragePolicy,
+    TargetFrameLayoutError, TargetFrameLayoutPolicy,
+};
+use frame_admission::frame_protocol::TargetFrameProtocolEncodingError;
+use frame_layout::{stage_non_authoritative_callee_save_storage, stage_target_frame_layout};
+use frame_protocol::plan_target_frame_protocols;
+use machine_code::TargetFrameProtocolEncodingPolicy;
 use optimization_core::OptimizationExecutionPhase;
+use post_allocation_machine::PostAllocationMachineProgram;
 use selected_instruction_analyses::{
     AllocationRecoveryRule, AllocationRecoveryRuleCatalogError,
     OptimizedAllocationLegalityCustodyError, PreparedAllocationLegality,
     prepare_allocation_legality_for_recovery, selected_allocation_recovery_entry,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhysicalFrameError {
+    CalleeSaveStorage(NonAuthoritativeCalleeSaveStorageError),
+    FrameLayout(TargetFrameLayoutError),
+    FrameProtocol(TargetFrameProtocolEncodingError),
+}
+diagnostics::failed_display!(PhysicalFrameError, "physical frame planning failed");
+impl std::error::Error for PhysicalFrameError {}
+
+pub type PhysicalFrameProgram =
+    physical_recipes::frame_protocol::PhysicalFrameProgram<FrameRecipeOrigin>;
+
+#[derive(Debug)]
+pub struct FramedNativeBody {
+    frame: PhysicalFrameProgram,
+    facts: std::sync::Arc<physical_program::NativeBodyFacts>,
+}
+
+impl FramedNativeBody {
+    pub fn instruction_count(&self) -> u64 {
+        self.frame.instructions.instruction_count()
+    }
+
+    pub fn into_frame_parts(
+        self,
+    ) -> (
+        PhysicalFrameProgram,
+        std::sync::Arc<physical_program::NativeBodyFacts>,
+    ) {
+        (self.frame, self.facts)
+    }
+}
+
+pub(crate) fn plan_function_frame(
+    body: std::sync::Arc<physical_program::NativeBodyFacts>,
+    current: PostAllocationMachineProgram,
+) -> Result<FramedNativeBody, PhysicalFrameError> {
+    let audit = body.retains_stage_inputs();
+    let frame = frame_instructions(current, audit)?;
+    Ok(FramedNativeBody { frame, facts: body })
+}
+
+/// Derive the physical-instruction emission facts committed for a framed body
+/// before encoding.
+pub struct PhysicalEmissionFactsCapture<'a> {
+    pub frame: &'a PhysicalFrameProgram,
+    pub installations: &'a installation_admission::PlannedInstallationResources,
+    pub semantic: &'a target_vocabulary::publication::EmissionProgramFacts,
+}
+
+impl PhysicalEmissionFactsCapture<'_> {
+    pub fn capture(self) -> Result<physical_program::PhysicalEmissionFacts, &'static str> {
+        physical_facts::for_emission(self.frame, self.installations, self.semantic)
+    }
+}
+
+/// Reconstruct and compare physical-instruction projections against retained
+/// emission facts and published object records during explicit replay audits.
+pub struct PhysicalEmissionFactsAudit<'a> {
+    pub program: &'a PostAllocationMachineProgram,
+    pub layout: &'a machine_code::TargetFrameLayoutPlan,
+    pub semantic: &'a target_vocabulary::publication::EmissionProgramFacts,
+    pub physical: &'a physical_program::PhysicalEmissionFacts,
+    pub artifact_calls: &'a machine_code::call_origins::PhysicalCallOrigins,
+    pub artifact_foreign: &'a machine_code::foreign_call_plans::PhysicalForeignCallPlans,
+}
+
+impl PhysicalEmissionFactsAudit<'_> {
+    pub fn verify(self) -> Result<(), &'static str> {
+        physical_facts::verify_emission_facts(
+            self.program,
+            self.layout,
+            self.semantic,
+            self.physical,
+            self.artifact_calls,
+            self.artifact_foreign,
+        )
+    }
+}
+
+/// Project physical call-graph stack demand rooted at an independent entry machine.
+pub struct EntryStackProgramPlanning<'a> {
+    pub frame: &'a PhysicalFrameProgram,
+    pub entry: semantic_vocabulary::MachineId,
+}
+
+impl EntryStackProgramPlanning<'_> {
+    pub fn plan(self) -> Result<machine_code::physical_stack::PhysicalStackProgram, &'static str> {
+        stack_demand::plan_physical_stack_program_for_entry(self.frame, self.entry)
+    }
+}
+
+/// `audit` is set when the body retains its stage inputs; only then does frame
+/// admission replay the storage and layout derivations.
+fn frame_instructions(
+    program: PostAllocationMachineProgram,
+    audit: bool,
+) -> Result<PhysicalFrameProgram, PhysicalFrameError> {
+    let environment = &program.environment;
+    let requirements = &program.preservation;
+    let budget = requirements.budget;
+    let storage = stage_non_authoritative_callee_save_storage(
+        requirements,
+        environment,
+        NonAuthoritativeCalleeSaveStoragePolicy::CanonicalTargetPreservationGroupsV1,
+        budget,
+        audit,
+    )
+    .map_err(PhysicalFrameError::CalleeSaveStorage)?;
+    let layout = stage_target_frame_layout(
+        &program.machine,
+        requirements,
+        &storage,
+        environment,
+        TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
+        audit,
+    )
+    .map_err(PhysicalFrameError::FrameLayout)?;
+    let protocols = plan_target_frame_protocols(
+        &layout,
+        environment,
+        TargetFrameProtocolEncodingPolicy::CanonicalFixedFrameV1,
+    )
+    .map_err(PhysicalFrameError::FrameProtocol)?;
+    Ok(PhysicalFrameProgram {
+        instructions: program,
+        storage: storage.into_plan(),
+        frame: layout,
+        protocols,
+    })
+}
+
+/// Physical projection helpers exposed only for downstream emission unit tests.
+#[cfg(feature = "test-support")]
+pub mod test_support {
+    pub use crate::image_origins::capture as capture_image_origins;
+    pub use crate::physical_facts::port_writes_for_function;
+}
 
 /// Allocation consumes the completed rewrite, including an identity rewrite.
 ///
@@ -87,9 +296,10 @@ pub fn stage_register_allocation(
             availability,
         } => recover_without_candidate_views(ranges, availability)?,
     };
-    RetainedAllocation::admit(staged, recovery.map(|entry| entry.optimization()), body)
-        .map(RetainedAllocation::publish)
-        .map_err(RegisterAllocationError::Admission)
+    let retained =
+        RetainedAllocation::admit(staged, recovery.map(|entry| entry.optimization()), body)
+            .map_err(RegisterAllocationError::Admission)?;
+    retained.publish()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +314,19 @@ pub enum RegisterAllocationError {
     Legality(OptimizedAllocationLegalityCustodyError),
     Homes(OptimizedRegisterHomeCustodyError),
     Admission(AllocationAdmissionError),
+    PostAllocationMachine(OptimizedPostAllocationMachinePipelineError),
+    Frame(PhysicalFrameError),
+}
+
+impl RegisterAllocationError {
+    /// The selected optimization that this target has no implementation of, when that is
+    /// why staging failed.
+    pub fn unimplemented_optimization(&self) -> Option<optimization_core::Optimization> {
+        match self {
+            Self::PostAllocationMachine(error) => error.unimplemented_optimization(),
+            _ => None,
+        }
+    }
 }
 
 failed_display!(RegisterAllocationError, "register allocation failed");

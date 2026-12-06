@@ -12,10 +12,10 @@ mod tests;
 mod transfer;
 mod types;
 
-pub use types::{LockOrderEdge, LockOrderSummary, LockResource, LockSubject};
 pub(in crate::storage::synchronization) use types::{
     AsyncBackedField, ProtocolEvent, ReturnedGuardLock, ReturnedLockReference,
 };
+pub use types::{ConflictCheck, LockOrderEdge, LockOrderSummary, LockResource, LockSubject};
 
 use analyzer::{Analyzer, GuardBinding, LockBinding, MaskState};
 use checks::{
@@ -99,6 +99,7 @@ pub(super) fn check_execution_order(
     if check_entry_self_loops
         || !body.prepared_workers.is_empty()
         || (body.summary.prepares_workers && !serial)
+        || body.spawns_async_callbacks
     {
         if let Some(failure) = body.summary.unresolved_binding {
             return Some(failure);
@@ -122,7 +123,7 @@ pub(super) fn check_execution_order(
                 cause: ProgressFailure::Unproved,
             });
         }
-        if (check_entry_self_loops || !serial)
+        if (check_entry_self_loops || !serial || body.spawns_async_callbacks)
             && let Some((machine, operation)) = body.summary.unknown_call
         {
             return Some(PrivateWaitFailure {
@@ -142,7 +143,7 @@ pub(super) fn check_execution_order(
 
     // 1. Self-reacquisition (`A < A`) and multi-edge lock-order cycles (`A < B < A`,
     //    including constraints composed from spawned asynchronous callbacks).
-    if (check_entry_self_loops || open_interface)
+    if (check_entry_self_loops || open_interface || body.spawns_async_callbacks)
         && let Some(failure) = find_cycle(&body.all_constraints)
     {
         return Some(failure);
@@ -263,7 +264,11 @@ fn check_concurrent_workers_with_analyzer<
                 cause: ProgressFailure::Unproved,
             });
         }
-        if let Some(self_loop) = worker.all_constraints.iter().find(|e| e.before == e.after) {
+        if let Some(self_loop) = worker
+            .all_constraints
+            .iter()
+            .find(|e| e.before.conflicts_with(&e.after))
+        {
             return Some(PrivateWaitFailure {
                 machine: self_loop.machine,
                 operation: self_loop.operation,
@@ -468,7 +473,11 @@ fn check_installed_interrupts_with_analyzer<
                 if let Some(failure) = body.summary.unresolved_binding {
                     return Some(failure);
                 }
-                if let Some(self_loop) = body.all_constraints.iter().find(|e| e.before == e.after) {
+                if let Some(self_loop) = body
+                    .all_constraints
+                    .iter()
+                    .find(|e| e.before.conflicts_with(&e.after))
+                {
                     return Some(PrivateWaitFailure {
                         machine: self_loop.machine,
                         operation: self_loop.operation,
@@ -754,41 +763,55 @@ fn check_installed_interrupts_with_analyzer<
                         .interrupt_wait_subjects
                         .as_ref()
                         .is_some_and(|subjects| {
+                            let handler_enables_subject = |handler: &LockOrderSummary,
+                                                           subject: &LockSubject|
+                             -> bool {
+                                if handler.may_diverge {
+                                    return false;
+                                }
+                                if handler.guaranteed_enabling_writes.contains(subject) {
+                                    return true;
+                                }
+                                handler.protocol_events.iter().any(|ev| {
+                                    let ProtocolEvent::WriteSignal {
+                                        subject: w,
+                                        value,
+                                        guaranteed,
+                                    } = ev
+                                    else {
+                                        return false;
+                                    };
+                                    if !*guaranteed || w != subject {
+                                        return false;
+                                    }
+                                    let is_zero = matches!(
+                                        value,
+                                        Scalar::Integer {
+                                            value: semantic_vocabulary::IntegerValue::Unsigned(0)
+                                                | semantic_vocabulary::IntegerValue::Signed(0),
+                                            ..
+                                        } | Scalar::Boolean(false)
+                                    );
+                                    if !is_zero {
+                                        return true;
+                                    }
+                                    work.summary.protocol_events.iter().any(|wev| {
+                                        matches!(
+                                            wev,
+                                            ProtocolEvent::WriteSignal {
+                                                subject: ww,
+                                                value: wv,
+                                                ..
+                                            } if ww == subject && wv != value
+                                        )
+                                    })
+                                })
+                            };
                             !subjects.is_empty()
                                 && subjects.iter().all(|subject| {
                                     subject.parameter == 0
                                         && handler_summaries.iter().any(|handler| {
-                                            handler.guaranteed_enabling_writes.contains(subject)
-                                                || handler.protocol_events.iter().any(|ev| match ev {
-                                                    ProtocolEvent::WriteSignal {
-                                                        subject: w,
-                                                        value,
-                                                        guaranteed,
-                                                    } => *guaranteed
-                                                        && w == subject
-                                                        && (!matches!(
-                                                            value,
-                                                            Scalar::Integer {
-                                                                value: semantic_vocabulary::IntegerValue::Unsigned(0)
-                                                                    | semantic_vocabulary::IntegerValue::Signed(0),
-                                                                ..
-                                                            } | Scalar::Boolean(false)
-                                                        ) || work
-                                                            .summary
-                                                            .protocol_events
-                                                            .iter()
-                                                            .any(|wev| {
-                                                                matches!(
-                                                                    wev,
-                                                                    ProtocolEvent::WriteSignal {
-                                                                        subject: ww,
-                                                                        value: wv,
-                                                                        ..
-                                                                    } if ww == subject && wv != value
-                                                                )
-                                                            })),
-                                                    _ => false,
-                                                })
+                                            handler_enables_subject(handler, subject)
                                         })
                                 })
                         });
@@ -800,7 +823,11 @@ fn check_installed_interrupts_with_analyzer<
             }
             // Check local/formal self-reacquisition (`A < A`) inside interrupt
             // work or workers prepared inside it.
-            if let Some(self_loop) = work.all_constraints.iter().find(|e| e.before == e.after) {
+            if let Some(self_loop) = work
+                .all_constraints
+                .iter()
+                .find(|e| e.before.conflicts_with(&e.after))
+            {
                 return Some(PrivateWaitFailure {
                     machine: self_loop.machine,
                     operation: self_loop.operation,
@@ -1318,7 +1345,7 @@ fn collect_interrupt_preemption_edges(
         }
         for (held_lock, machine, operation) in &work.held_while_unmasked {
             for handler_lock in &handler.acquires {
-                if handler_lock == held_lock {
+                if handler_lock.conflicts_with(held_lock) {
                     return Some(PrivateWaitFailure {
                         machine: *machine,
                         operation: *operation,

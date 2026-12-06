@@ -1107,7 +1107,7 @@ impl Preparation<'_> {
             .expression_table
             .insert_expression_handles(arguments);
         let receiver = self.named_operand(selected.conformance, selected.name);
-        self.insert(ExpressionNode::Call(TableCallExpression {
+        self.insert(ExpressionNode::Call(Box::new(TableCallExpression {
             authored_operator: None,
             receiver,
             target_symbol: selected.requirement,
@@ -1134,7 +1134,7 @@ impl Preparation<'_> {
             native_code_layout: None,
             build_selection: Default::default(),
             evidence_arguments: Box::default(),
-        }))
+        })))
     }
 
     fn insert(&mut self, expression: ExpressionNode) -> ExpressionHandle {
@@ -1305,13 +1305,13 @@ mod tests {
             .tables
             .data_definitions
             .get_mut(program.roots.data_definitions.start())
-            .quotient = Some(crate::source_state::data::QuotientDefinition {
+            .quotient = Some(Box::new(crate::source_state::data::QuotientDefinition {
             carrier,
             relation: Vec::new(),
             relation_symbol: Default::default(),
             relation_arguments: Default::default(),
             equivalence: None,
-        });
+        }));
         let (family, _) = super::prepare_selections(&program).unwrap();
         let mut preparation = super::Preparation {
             program: &mut program,

@@ -226,7 +226,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             crash: None,
             external_completion: None,
             external_demands: Vec::new(),
-            external_bindings: BTreeMap::new(),
+            external_bindings: crate::SortedIdMap::new(),
             process_domain: None,
             established_erased_fields: inputs.established_erased_fields.to_vec(),
             effects: Vec::new(),

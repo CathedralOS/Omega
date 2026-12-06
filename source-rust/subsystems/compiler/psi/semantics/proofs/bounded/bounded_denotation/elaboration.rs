@@ -9,7 +9,7 @@ pub(super) struct Elaboration<'a> {
     pub(super) context: &'a PropositionContext,
     pub(super) ambient_assumptions: &'a [Proposition],
     pub(super) axioms: &'a [Proposition],
-    pub(super) machine_parameter_values: &'a BTreeSet<ValueId>,
+    pub(super) machine_parameter_values: &'a [ValueId],
     pub(super) ambient: usize,
     pub(super) context_bindings: Vec<TermHandle>,
     pub(super) expected: TermHandle,
@@ -320,7 +320,7 @@ impl<'a> Elaboration<'a> {
         goal: &Proposition,
         assumptions: &'a [Proposition],
         semantic_axioms: &'a [Proposition],
-        machine_parameter_values: &'a BTreeSet<ValueId>,
+        machine_parameter_values: &'a [ValueId],
         prevalidated: bool,
     ) -> Result<Self, BoundedDenotationError> {
         if !prevalidated {
@@ -716,12 +716,17 @@ impl<'a> Elaboration<'a> {
             ProofRule::IntegerFloatExact => {
                 crate::check_integer_float_exact(self.context, &proof.conclusion)
                     .map_err(|e| cert_err!(ProofError::FloatIntegerConversion(Box::new(e))))?;
-                self.rule_instance(
-                    AcceptedProofRule::IntegerFloatExact,
-                    Vec::new(),
-                    Vec::new(),
-                    &proof.conclusion,
-                )
+                let Proposition::IntegerIeeeFloatExact { source, target } = &proof.conclusion
+                else {
+                    return Err(cert_err!(ProofError::RuleConclusionMismatch(
+                        "integer-to-float exactness",
+                    )));
+                };
+                let term = self
+                    .denotation
+                    .integer_float_exact_evidence(source, *target)?;
+                self.rules.insert(AcceptedProofRule::IntegerFloatExact);
+                Ok(term)
             }
             ProofRule::FloatIntegerConversion { premise, computed } => {
                 crate::check_float_integer_conversion(
@@ -731,17 +736,16 @@ impl<'a> Elaboration<'a> {
                     computed.as_ref().map(|p| &p.conclusion),
                 )
                 .map_err(|e| cert_err!(ProofError::FloatIntegerConversion(Box::new(e))))?;
-                let (mut ps, mut evs) = (vec![premise.conclusion.clone()], vec![ops.take(premise)]);
-                if let Some(c) = computed {
-                    ps.push(c.conclusion.clone());
-                    evs.push(ops.take(c));
-                }
-                self.rule_instance(
-                    AcceptedProofRule::FloatIntegerConversion,
-                    ps,
-                    evs,
+                let prem_ev = ops.take(premise);
+                let comp_ev = computed.as_ref().map(|c| (&c.conclusion, ops.take(c)));
+                let term = self.denotation.float_integer_conversion_evidence(
                     &proof.conclusion,
-                )
+                    &premise.conclusion,
+                    prem_ev,
+                    comp_ev,
+                )?;
+                self.rules.insert(AcceptedProofRule::FloatIntegerConversion);
+                Ok(term)
             }
             ProofRule::FloatMeaningNormalization(ps) => {
                 crate::check_float_meaning_normalization(
@@ -766,16 +770,13 @@ impl<'a> Elaboration<'a> {
                     ps.iter().map(|p| &p.conclusion),
                 )
                 .map_err(BoundedDenotationError::Certificate)?;
-                let (evs, prems) = (
-                    ps.iter().map(|p| ops.take(p)).collect(),
-                    ps.iter().map(|p| p.conclusion.clone()).collect(),
-                );
-                self.rule_instance(
-                    AcceptedProofRule::IeeeFloatOrderChain,
-                    prems,
-                    evs,
-                    &proof.conclusion,
-                )
+                let pairs: Vec<(&Proposition, TermHandle)> =
+                    ps.iter().map(|p| (&p.conclusion, ops.take(p))).collect();
+                let term = self
+                    .denotation
+                    .ieee_float_order_chain_evidence(&proof.conclusion, &pairs)?;
+                self.rules.insert(AcceptedProofRule::IeeeFloatOrderChain);
+                Ok(term)
             }
             ProofRule::Primitive(j) => {
                 decide_primitive(self.context, &proof.conclusion, *j)
@@ -1407,6 +1408,27 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                 )? {
                     Some(ev)
+                } else if let Some(ev) = self.denotation.direct_saturating_binary_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.direct_wrapping_additive_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.direct_shift_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
                 } else {
                     self.denotation.chain_bound_evidence(
                         rb,
@@ -1416,21 +1438,11 @@ impl<'a> Elaboration<'a> {
                         &proof.conclusion,
                     )?
                 };
-                if let Some(ev) = derived {
-                    self.rules.insert(AcceptedProofRule::IntegerAffineBound);
-                    return Ok(ev);
-                }
-                let (mut ps, mut evs) = (
-                    Vec::with_capacity(defs.len() + 1),
-                    Vec::with_capacity(defs.len() + 1),
-                );
-                ps.push(rb.clone());
-                evs.push(root);
-                for (p, v) in defs {
-                    ps.push(p);
-                    evs.push(v);
-                }
-                self.rule_instance(rule, ps, evs, &proof.conclusion)
+                let Some(ev) = derived else {
+                    return Err(BoundedDenotationError::Unsupported("integer affine bound"));
+                };
+                self.rules.insert(rule);
+                Ok(ev)
             }
             ProofRule::IntegerExactAddDefinitionBound {
                 left_bound,

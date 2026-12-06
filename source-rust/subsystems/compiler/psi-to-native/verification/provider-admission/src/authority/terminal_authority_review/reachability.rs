@@ -6,7 +6,7 @@ native-owned physical mechanism observations (`PortWrite`, register/descriptor
 operations, and admitted static-interrupt `Scope` installations).
 */
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use abstract_operations::{AbstractFunction, AbstractOperation};
 use arena::IdSet;
@@ -27,13 +27,13 @@ pub(crate) struct ReachableCheckedOperation {
 }
 
 pub(crate) struct ReachableAuthorityEdges {
-    pub(crate) boundaries: BTreeSet<BoundaryMachineId>,
+    pub(crate) boundaries: Vec<BoundaryMachineId>,
     pub(crate) checked_operations: Vec<ReachableCheckedOperation>,
 }
 
 pub(crate) struct AuthorityGraph<'a> {
     input: &'a crate::AdmissionSource<'a>,
-    functions: BTreeMap<MachineId, &'a AbstractFunction>,
+    functions: Vec<(MachineId, &'a AbstractFunction)>,
     calls: terminal_semantics::synchronous_calls::SynchronousCallGraph<'a>,
     target_profile: target::TargetProfile,
     installed_scopes: Vec<&'a crate::AdmittedInstalledInterruptScope>,
@@ -49,16 +49,22 @@ impl<'a> AuthorityGraph<'a> {
         installed: &'a crate::AdmittedInstalledInterruptCohort,
     ) -> Result<Self, String> {
         let plan = input.plan();
-        let mut functions = BTreeMap::new();
-        for function in &plan.functions {
-            if functions.insert(function.machine, function).is_some() {
-                return Err(format!(
-                    "abstract operation plan repeats machine {:?}",
-                    function.machine
-                ));
-            }
+        let mut functions: Vec<_> = plan
+            .functions
+            .iter()
+            .map(|function| (function.machine, function))
+            .collect();
+        functions.sort_unstable_by_key(|(machine, _)| *machine);
+        if let Some(pair) = functions.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            return Err(format!(
+                "abstract operation plan repeats machine {:?}",
+                pair[0].0
+            ));
         }
-        if !functions.contains_key(&plan.entry) {
+        if functions
+            .binary_search_by_key(&plan.entry, |(machine, _)| *machine)
+            .is_err()
+        {
             return Err(format!(
                 "abstract operation plan entry {:?} has no function",
                 plan.entry
@@ -88,6 +94,13 @@ impl<'a> AuthorityGraph<'a> {
         })
     }
 
+    fn function(&self, machine: MachineId) -> Option<&'a AbstractFunction> {
+        self.functions
+            .binary_search_by_key(&machine, |(id, _)| *id)
+            .ok()
+            .map(|index| self.functions[index].1)
+    }
+
     fn installed_scope(
         &self,
         operation: (MachineId, OperationId),
@@ -105,7 +118,7 @@ impl<'a> AuthorityGraph<'a> {
     ) -> Result<ReachableAuthorityEdges, String> {
         let mut pending = vec![entry];
         let mut visited = IdSet::default();
-        let mut boundaries = BTreeSet::new();
+        let mut boundaries = Vec::new();
         let mut checked_operations = BTreeMap::new();
         while let Some(root) = pending.pop() {
             // Any concrete callback passed to an unresolved callable formal is
@@ -113,9 +126,10 @@ impl<'a> AuthorityGraph<'a> {
             // registrar site is visited below.
             let (reached, _) = self.calls.from_root_with_callback_invocations(root)?;
             for boundary in reached.boundaries {
-                if !boundaries.insert(boundary) {
+                let Err(position) = boundaries.binary_search(&boundary) else {
                     continue;
-                }
+                };
+                boundaries.insert(position, boundary);
                 let module = self.input.module();
                 let declaration = module
                     .boundary_machine(boundary)
@@ -150,7 +164,7 @@ impl<'a> AuthorityGraph<'a> {
                 if !visited.insert(machine) {
                     continue;
                 }
-                let function = self.functions.get(&machine).ok_or_else(|| {
+                let function = self.function(machine).ok_or_else(|| {
                     format!("reachable internal call names absent machine {machine:?}")
                 })?;
                 let mut scalars = None;
@@ -223,7 +237,7 @@ impl<'a> AuthorityGraph<'a> {
                                 {
                                     for candidate in &module.machines {
                                         if candidate.declaration.as_ref() == Some(&callback.body)
-                                            && self.functions.contains_key(&candidate.id)
+                                            && self.function(candidate.id).is_some()
                                         {
                                             pending.push(candidate.id);
                                         }

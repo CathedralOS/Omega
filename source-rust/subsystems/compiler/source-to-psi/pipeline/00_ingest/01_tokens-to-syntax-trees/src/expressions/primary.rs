@@ -127,7 +127,7 @@ fn probe_applied_requirement_head<'tokens, 'source>(
                     return None;
                 }
                 let reference = syntax.type_references.insert(
-                    syntax_trees::types::TypeReferenceNode::StaticSelection(selection),
+                    syntax_trees::types::TypeReferenceNode::StaticSelection(Box::new(selection)),
                 );
                 return Some((reference, separator));
             }

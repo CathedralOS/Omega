@@ -29,7 +29,9 @@ machine main(context: @mutable Main) terminates? blocks? reaches |process_exit|:
         }
     }
 
-    machine reduce(context: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) terminates? blocks? {
+    machine reduce(context: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping)
+    requires right as - |numeric_policy|::Wrapping != 0
+    terminates? blocks? {
         let remainder: i32 in |numeric_policy|::Wrapping = left % right;
         transition {
             _ -> blocks? step(context, right, remainder)

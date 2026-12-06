@@ -113,9 +113,11 @@ impl Program<'_> {
                 admitted
             },
         ) else {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Expression("anonymous operation without an exact meaning"),
+                SourceOrigin::of(typed.expression_table.source_span(expression)),
+                "anonymous operation has no exact rational meaning: type at least one operand to \
+                 select an integer operation",
             ));
         };
         Ok((evaluated, operators))
@@ -375,9 +377,11 @@ impl Program<'_> {
             .landing()
             .is_some_and(|landing| Policy::of_domain(landing.domain).is_some())
         {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Expression("integer literal in a non-exact domain"),
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "integer literal cannot carry a non-exact arithmetic policy directly: apply the \
+                 policy with `as`",
             ));
         }
         Ok(())

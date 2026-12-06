@@ -73,7 +73,7 @@ impl Program<'_> {
             )?;
         }
         let expected = self.substitute(declared, &bound);
-        if !self.same_type(base.result, expected) {
+        if !self.call_argument_agrees(id, base.result, expected, false) {
             if let ExpressionKind::Borrow { access, place, .. } = &base.kind
                 && let Some(place_type) = place.result
                 && let Some(rejection) = self.fixed_array_slice_rejection(

@@ -601,7 +601,14 @@ pub(crate) fn check<'a>(
                 .iter()
                 .find(|(block, _)| *block == target)
                 .map_or(Proposition::Truth, |(_, predicate)| predicate.clone());
-            let id = tables.propositions.intern(required);
+            let weakened_prop = tables
+                .propositions
+                .get(predicate)
+                .and_then(|current| {
+                    single_arrival_identity_fallback(machine, target, &current, &required)
+                })
+                .unwrap_or(required);
+            let id = tables.propositions.intern(weakened_prop);
             if predicate != id {
                 tables
                     .knowledge
@@ -648,4 +655,54 @@ pub(crate) fn check<'a>(
             return Ok(weakened);
         }
     }
+}
+
+/// When a single-arrival block (such as a domain-drop `as -D` edge) fails its
+/// inferred predicate after a predecessor join weakens, drop the unproved
+/// inherited conjuncts while keeping its direct parameter-to-argument
+/// identities (`param == arg`) that were already in scope. If those identities
+/// themselves fail on the next round, weakening falls back to `required`.
+fn single_arrival_identity_fallback(
+    machine: &Machine<'_, '_>,
+    target: BlockId,
+    current: &Proposition,
+    required: &Proposition,
+) -> Option<Proposition> {
+    let candidate = machine
+        .plan
+        .candidates
+        .iter()
+        .find(|candidate| machine.lowered.blocks[candidate.position].id == target)?;
+    let incoming = &machine.plan.incoming[candidate.edges.clone()];
+    let &[(edge, source)] = incoming else {
+        return None;
+    };
+    let join = &machine.lowered.blocks[candidate.position];
+    let (_, arguments) = super::scope::arrival(&machine.lowered.blocks[source].terminator, edge)?;
+    if arguments.len() != join.parameters.len() {
+        return None;
+    }
+    let Proposition::Conjunction(parts) = current else {
+        return None;
+    };
+    let mut kept = Vec::new();
+    if *required != Proposition::Truth {
+        kept.push(required.clone());
+    }
+    for part in parts {
+        if let Proposition::Equal(
+            semantic_vocabulary::ScalarTerm::Value { id: param, .. },
+            semantic_vocabulary::ScalarTerm::Value { id: arg, .. },
+        ) = part
+            && join
+                .parameters
+                .iter()
+                .zip(arguments)
+                .any(|(formal, actual)| formal.id == *param && actual == arg)
+        {
+            kept.push(part.clone());
+        }
+    }
+    let fallback = super::scope::connective(kept, true);
+    (fallback != *current && fallback != *required).then_some(fallback)
 }

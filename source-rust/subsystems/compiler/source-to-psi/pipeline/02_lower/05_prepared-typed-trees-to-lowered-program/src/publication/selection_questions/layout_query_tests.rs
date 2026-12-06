@@ -46,12 +46,13 @@ fn layout_queries_keep_the_operand_and_refuse_stale_or_missing_nominal_calls() {
                 ..Default::default()
             },
         };
-        let expression = typed
-            .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
-                layout_query: Some(query),
-                ..Default::default()
-            }));
+        let expression =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    layout_query: Some(Box::new(query)),
+                    ..Default::default()
+                })));
         let statements = typed
             .statement_table
             .insert_statements([StatementNode::Expression(expression)]);

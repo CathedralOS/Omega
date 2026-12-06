@@ -101,7 +101,7 @@ pub(super) fn prepare_into(
     }
     let concrete = probe
         .expression_table
-        .insert(ExpressionNode::Call(call.clone()));
+        .insert(ExpressionNode::Call(Box::new(call.clone())));
     let selected_signature = if let Some((selection, selection_owner)) = selected {
         if request_expression.is_valid() || request.receiver.is_valid() {
             return Err(
@@ -132,7 +132,7 @@ pub(super) fn prepare_into(
         let mut path = arguments::name_path(probe, selection.symbol, name);
         path.static_application = probe.expression_table.insert_static_member(selection);
         call.receiver = probe.expression_table.insert(ExpressionNode::Name(path));
-        *probe.expression_table.expression_mut(concrete) = ExpressionNode::Call(call);
+        *probe.expression_table.expression_mut(concrete) = ExpressionNode::Call(Box::new(call));
         // The retained selection and its applied signature keep the original
         // supplier. The call application's owner is the generated machine.
         probe.retain_call_static_argument_context(concrete, caller.symbol)?;
@@ -302,7 +302,7 @@ pub(super) fn prepare_into(
             .expression_table
             .insert_expression_handles(actuals.expressions);
     }
-    *probe.expression_table.expression_mut(concrete) = ExpressionNode::Call(call);
+    *probe.expression_table.expression_mut(concrete) = ExpressionNode::Call(Box::new(call));
     let call_span = source_span
         .or_else(|| probe.symbols.symbol_provenance_source_span(requester))
         .ok_or("source invocation lost its actual requesting source")?;

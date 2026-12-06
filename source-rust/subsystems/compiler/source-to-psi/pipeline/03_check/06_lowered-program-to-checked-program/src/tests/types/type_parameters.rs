@@ -4026,3 +4026,154 @@ machine main() -> bool {
         "{errors:?}"
     );
 }
+
+#[test]
+fn declared_type_equations_and_singletons_coexist_with_a_finite_family_partition() {
+    // A structural type equation (`Kind == Boxed<Element, N>`) defines `Kind`
+    // in every alternative while `Element == u8 || Element == i32` partitions
+    // `Element` into its finite family.
+    let positive = r#"
+data Boxed<T, const N: u64> {
+    items: [T; N];
+    length: u64;
+}
+machine inner<Kind, Element, const N: u64>(value: @Boxed<Element, N>) -> u64
+requires Kind == Boxed<Element, N> && (Element == u8 || Element == i32)
+{
+    value.length
+}
+machine caller<Kind>(value: @Kind) -> u64
+requires Kind == u32 || Kind == Boxed<i32, 4>
+{
+    transition {
+        Kind == Boxed<i32, 4> -> inner::<Kind, i32, 4>(value),
+        _ -> 0u64
+    }
+}
+machine main() -> u64 {
+    mutable b: Boxed<i32, 4>;
+    caller::<Boxed<i32, 4>>(@b)
+}
+"#;
+    let verdicts = judge_prepared_source(positive);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "positive declared-equation + finite-family program must pass: {verdicts:?}"
+    );
+
+    // Negative twin: a contract failure inside the template body must reject
+    // rather than being bypassed by the partition.
+    let bad_body = positive.replace(
+        "requires Kind == Boxed<Element, N> && (Element == u8 || Element == i32)",
+        "requires Kind == Boxed<Element, N> && (Element == u8 || Element == i32)\nensures result <= N",
+    );
+    assert_ne!(bad_body, positive);
+    let rejected = judge_prepared_source(&bad_body);
+    assert!(
+        rejected.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty()
+        )),
+        "unproved postcondition in partitioned template must reject: {rejected:?}"
+    );
+
+    // Negative twin: calling with an element outside the finite family rejects
+    // at structural-equation resolution.
+    let bad_element = r#"
+data Boxed<T, const N: u64> {
+    items: [T; N];
+    length: u64;
+}
+machine inner<Kind, Element, const N: u64>(value: @Boxed<Element, N>) -> u64
+requires Kind == Boxed<Element, N> && (Element == u8 || Element == i32)
+{
+    value.length
+}
+machine main() -> u64 {
+    mutable b: Boxed<bool, 4>;
+    inner::<Boxed<bool, 4>, bool, 4>(@b)
+}
+"#;
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let source_id = sources
+        .add_checked_instance(
+            "bad_element/source.omg".into(),
+            bad_element,
+            "bad_element".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let tokens = crate::frontend_fixture::Lexer::new(bad_element)
+        .tokenize()
+        .unwrap();
+    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).unwrap();
+    let resolution_errors =
+        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
+            syntax,
+            sources: Some(std::sync::Arc::new(sources)),
+            top_level_bindings: Vec::new(),
+            retained_base: None,
+        })
+        .expect_err("unlisted Element = bool must reject");
+    assert!(
+        resolution_errors.iter().any(|error| error
+            .message
+            .contains("requires type predicate does not hold")),
+        "unlisted Element = bool must fail the requires type predicate: {resolution_errors:?}"
+    );
+
+    // Closed singleton equality (`Kind == Boxed<u8, 4>`) also combines cleanly
+    // with a finite-family partition on another binder without creating a
+    // Cartesian product.
+    let singleton_and_family = r#"
+data Boxed<T, const N: u64> {
+    items: [T; N];
+    length: u64;
+}
+machine inner<Kind, Element>(value: @Boxed<u8, 4>) -> u64
+requires Kind == Boxed<u8, 4>
+requires Element == u8 || Element == i32
+{
+    value.length
+}
+machine main() -> u64 {
+    mutable b: Boxed<u8, 4>;
+    inner::<Boxed<u8, 4>, i32>(@b)
+}
+"#;
+    let verdicts = judge_prepared_source(singleton_and_family);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "singleton + finite family must pass: {verdicts:?}"
+    );
+
+    // Two independent multi-way finite families remain refused rather than
+    // silently forming a Cartesian product.
+    let two_families = r#"
+machine entry<Left, Right>()
+requires Left == u8 || Left == u16
+requires Right == i32 || Right == i64
+{}
+"#;
+    let typed = crate::tests::boundary_calls::typed(two_families);
+    let forms = crate::lowering::elaborate_generic_forms(
+        &typed,
+        &[crate::tests::boundary_calls::entry(&typed)],
+    );
+    assert!(
+        matches!(
+            forms,
+            Err(ref refusal) if refusal.reason == RefusalReason::Unsupported
+        ),
+        "two independent multi-way families must stay refused: {forms:?}"
+    );
+}

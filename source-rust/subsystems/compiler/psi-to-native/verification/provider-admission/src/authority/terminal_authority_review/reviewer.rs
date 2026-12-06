@@ -9,7 +9,7 @@ each leaf in a review-local `TerminalIdentityTableBuilder` because provider-side
 requirement text can be absent from the program plan's identity table.
 */
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use build_providers::plans::{ProviderBinding, ProviderPlanDigest, ServiceSchemaDigest};
 use semantic_vocabulary::BoundaryMachineId;
@@ -38,7 +38,7 @@ enum LeafKey {
 
 pub(super) struct Reviewer<'a> {
     context: ReviewContext<'a>,
-    expanded: BTreeSet<BoundaryMachineId>,
+    expanded: Vec<BoundaryMachineId>,
     leaves: BTreeMap<LeafKey, TerminalAuthorityClosureLeaf>,
     identities: terminal_psi::TerminalIdentityTableBuilder,
 }
@@ -48,7 +48,7 @@ impl<'a> Reviewer<'a> {
         Self {
             identities: context.input.plan().identities.clone().into_builder(),
             context,
-            expanded: BTreeSet::new(),
+            expanded: Vec::new(),
             leaves: BTreeMap::new(),
         }
     }
@@ -68,13 +68,13 @@ impl<'a> Reviewer<'a> {
     }
 
     pub(super) fn expand_boundary(&mut self, boundary: BoundaryMachineId) -> Result<(), String> {
-        if !self.expanded.insert(boundary) {
+        let Err(position) = self.expanded.binary_search(&boundary) else {
             return Ok(());
-        }
+        };
+        self.expanded.insert(position, boundary);
         let declaration = self
             .context
-            .boundaries
-            .get(&boundary)
+            .boundary(boundary)
             .ok_or_else(|| format!("reachable boundary {boundary:?} has no declaration"))?;
         let lifecycle = self
             .context

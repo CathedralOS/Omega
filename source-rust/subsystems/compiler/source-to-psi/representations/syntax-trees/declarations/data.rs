@@ -16,8 +16,8 @@ pub struct DataDefinition {
     pub generic_instance: Option<crate::types::TypeReferenceHandle>,
     pub conformance_bounds: Vec<crate::item::GenericConformanceBound>,
     pub properties: DataProperties,
-    pub quotient: Option<QuotientDefinition>,
-    pub cleanup_selection: Option<crate::expression::StaticMachineArgument>,
+    pub quotient: Option<Box<QuotientDefinition>>,
+    pub cleanup_selection: Option<Box<crate::expression::StaticMachineArgument>>,
     pub requires_facts: HandleSpan<ProofFact>,
     pub members: HandleSpan<DataMember>,
 }

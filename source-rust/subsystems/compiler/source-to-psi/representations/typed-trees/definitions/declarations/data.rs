@@ -19,7 +19,7 @@ pub struct DataDefinition {
     pub conformance_bounds: Vec<crate::source_state::machine::GenericConformanceBound>,
     pub properties: DataProperties,
     pub cleanup_selection: Option<crate::source_state::domain::CleanupSelection>,
-    pub quotient: Option<QuotientDefinition>,
+    pub quotient: Option<Box<QuotientDefinition>>,
     pub requires_facts: HandleSpan<crate::source_state::domain::ProofFact>,
     pub zero_gated: bool,
     pub retired_identities: Vec<u64>,

@@ -1698,3 +1698,89 @@ public machine efi_main(
         );
     }
 }
+
+#[test]
+fn uefi_physical_entry_admits_fxsave64_fxrstor64_extended_state() {
+    let temp = TempDir::new("uefi-phys-fx");
+    let dir = temp.path();
+
+    let build = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "uefi_fx_state" };
+    builder.subsystem = Subsystem::EfiApplication;
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    Build::bind(builder, uefi_x86_64::PhysicalEntry, |app|::efi_main);
+}
+"#;
+
+    let main = r#"use {omega}/language/core/layout.omg;
+use {system}/targets/uefi_x86_64/session.omg as session;
+use {system}/uefi_x86_64_entry.omg as firmware;
+
+data FxSaveArea {
+    bytes: [u8; 512];
+}
+
+data FxSaveStorage = |layout|::LayoutStorage<FxSaveArea, FxSaveAreaLayout>;
+
+FxSaveAreaLayout satisfies |layout|::FixedLayout<FxSaveArea> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none
+    {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 },
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 1,
+            size_fixed: 512,
+            size_is_dynamic: false,
+            align: 16,
+        }
+    }
+}
+
+public machine efi_main(
+    session: |firmware|::EfiBootSession in |session|::EfiBootSession::Active,
+    system_table: @|firmware|::EfiSystemTable in |session|::FirmwareArrival
+) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn {
+    let _bs: u64 = system_table.boot_services;
+    mutable saved: FxSaveStorage;
+    asm clobbers r10 { fxsave64 @mutable saved.bytes }
+    asm clobbers r10 { fxrstor64 @saved.bytes }
+    let status: u64 = match saved.bytes[0] != 0u8 || saved.bytes[1] != 0u8 {
+        true -> 0u64,
+        false -> 1u64,
+    };
+    |firmware|::return_to_firmware(session, status)
+}
+"#;
+
+    write_project(dir, build, main);
+    let out_dir = dir.join("out");
+    let output = omega_cmd(dir)
+        .args([
+            "--target",
+            "uefi_x86_64",
+            "--build-dir",
+            out_dir.to_str().unwrap(),
+            "build.omg",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "UEFI PhysicalEntry with fxsave64/fxrstor64 failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let exe = std::fs::read(out_dir.join("omega-program.exe")).unwrap();
+    assert!(
+        exe.starts_with(b"MZ"),
+        "expected PE32+ EFI application output"
+    );
+}

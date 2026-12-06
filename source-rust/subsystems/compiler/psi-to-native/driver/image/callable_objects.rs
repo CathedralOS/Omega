@@ -26,7 +26,6 @@ struct CallableCustody {
 pub(super) type CallablePhysicalProduct = CallableProduct<compile_body::PreparedPhysicalBody>;
 pub(super) type BoundCallable = CallableProduct<compile_body::BoundPhysicalBody>;
 pub(super) type EncodedCallable = CallableProduct<compile_body::EncodedBody>;
-pub(super) type LaidOutCallable = CallableProduct<compile_body::LaidOutBody>;
 
 fn callable_error(architecture: target::Architecture, error: BodyEmissionError) -> Vec<Diagnostic> {
     match error {
@@ -101,22 +100,7 @@ impl BoundCallable {
 }
 
 impl EncodedCallable {
-    pub(super) fn layout(self) -> Result<LaidOutCallable, Vec<Diagnostic>> {
-        let body = compile_body::layout_encoded_body(self.body, &self.custody.observation)
-            .map_err(|error| callable_error(self.custody.architecture, error))?;
-        Ok(CallableProduct {
-            body,
-            custody: self.custody,
-        })
-    }
-}
-
-impl LaidOutCallable {
-    pub(super) fn text_byte_count(&self) -> u64 {
-        self.body.text_byte_count()
-    }
-
-    pub(super) fn construct_object(self) -> Result<CallableObjectProduct, Vec<Diagnostic>> {
+    pub(super) fn publish_object(self) -> Result<CallableObjectProduct, Vec<Diagnostic>> {
         let CallableCustody {
             code,
             coverage,
@@ -126,7 +110,7 @@ impl LaidOutCallable {
         let compile_body::BodyObject {
             projection,
             originals,
-        } = compile_body::construct_body_object(self.body)
+        } = compile_body::publish_encoded_body(self.body, &observation)
             .map_err(|error| callable_error(architecture, error))?;
         let physical_original = native_artifact::PrivatePhysicalOriginal::new(
             projection.object().psi(),

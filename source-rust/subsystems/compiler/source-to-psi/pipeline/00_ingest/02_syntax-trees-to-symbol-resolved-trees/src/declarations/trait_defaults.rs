@@ -173,7 +173,7 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                 },
             ))
         })
-        .collect::<HashMap<_, _>>();
+        .collect::<crate::tables::HandleMap<symbols::Symbol, TraitDefaultsInput>>();
 
     inherit_refinement_telescopes(syntax, selection, &|symbol| traits.get(&symbol))?;
 
@@ -244,7 +244,7 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
             trait_symbol,
             &substitution,
             &traits,
-            &mut HashSet::new(),
+            &mut Vec::new(),
             &mut HashSet::new(),
             &mut requirements,
         );
@@ -510,16 +510,17 @@ fn collect_requirement_instances(
     syntax: &mut SyntaxTrees,
     owner: SymbolHandle,
     substitution: &HashMap<String, TypeReferenceHandle>,
-    traits: &HashMap<SymbolHandle, TraitDefaultsInput>,
-    visiting: &mut HashSet<SymbolHandle>,
+    traits: &crate::tables::HandleMap<symbols::Symbol, TraitDefaultsInput>,
+    visiting: &mut Vec<SymbolHandle>,
     seen: &mut HashSet<(SymbolHandle, usize)>,
     output: &mut Vec<RequirementInstance>,
 ) {
-    if !visiting.insert(owner) {
+    if visiting.contains(&owner) {
         return;
     }
+    visiting.push(owner);
     let Some(trait_definition) = traits.get(&owner) else {
-        visiting.remove(&owner);
+        visiting.pop();
         return;
     };
 
@@ -567,7 +568,7 @@ fn collect_requirement_instances(
         );
     }
 
-    visiting.remove(&owner);
+    visiting.pop();
 }
 
 fn replace_closed_members(

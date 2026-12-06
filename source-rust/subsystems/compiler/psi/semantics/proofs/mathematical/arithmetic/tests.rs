@@ -22,6 +22,15 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
     let (_, _, _, div_ops, div_laws) = theory
         .ensure_div_laws(&mut arena, &mut declarations)
         .expect("emit division integer theory");
+    let (_, _, wrap_laws) = theory
+        .ensure_wrap_laws(&mut arena, &mut declarations)
+        .expect("emit wrapping integer theory");
+    let (_, _, _, floor_div) = theory
+        .ensure_floor_div_laws(&mut arena, &mut declarations)
+        .expect("emit floor division integer theory");
+    let (_, _, binary_add) = theory
+        .ensure_binary_add_laws(&mut arena, &mut declarations)
+        .expect("emit binary addition integer theory");
     let (_, _, _, _, bw_ops, bw_laws) = theory
         .ensure_bitwise_laws(&mut arena, &mut declarations)
         .expect("emit bitwise integer theory");
@@ -89,9 +98,15 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         clamp.int_clamp_nonneg,
         clamp.int_clamp_nonneg_nonneg,
         clamp.int_clamp_nonneg_of_nonneg,
+        clamp.int_clamp_nonneg_of_le_zero,
         clamp.int_le_clamp_nonneg,
         clamp.int_clamp_nonneg_le_of_le,
+        clamp.int_clamp_nonneg_mono,
         clamp.int_clamp_nonneg_lt_of_lt,
+        clamp.int_clamp_range,
+        clamp.int_clamp_range_def_eq,
+        clamp.int_clamp_range_mono,
+        clamp.int_sub_def_eq,
         clamp.int_sub_lt_monotone_antitone_left,
         clamp.int_sub_lt_monotone_antitone_right,
         clamp.int_lt_to_sub_pos,
@@ -143,6 +158,14 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         div_laws.int_quot_bound_neg_lower,
         div_laws.int_rem_mul_zero_pos,
         div_laws.int_rem_mul_zero_neg,
+        div_ops.int_euc_mod_adjust,
+        div_ops.int_wrap_range,
+        wrap_laws.int_rem_small,
+        wrap_laws.int_euc_mod_adjust_of_nonneg,
+        wrap_laws.int_wrap_range_id,
+        div_ops.int_floor_div,
+        floor_div.int_floor_div_lower,
+        floor_div.int_floor_div_upper,
         bw_ops.int_and,
         bw_ops.int_or,
         bw_laws.int_and_comm,
@@ -171,6 +194,13 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         bw_laws.int_or_lt_pow2,
         bw_laws.int_and_split_pow2,
         bw_laws.int_or_split_pow2,
+        binary_add.int_sub_add_cancel_right,
+        binary_add.int_succ_double,
+        binary_add.int_succ_odd,
+        binary_add.int_add_dd,
+        binary_add.int_add_do,
+        binary_add.int_add_od,
+        binary_add.int_add_oo,
     ];
     for decl in key_theorems {
         let term = arena.insert(Term::Constant {
@@ -244,4 +274,35 @@ fn forged_multiply_and_pow2_order_conclusions_are_rejected_by_kernel() {
         (term, ty)
     };
     assert!(check_type(&mut arena, &ctx, bad_pow2_term, bad_pow2_ty, &mut budget).is_err());
+}
+
+#[test]
+fn ieee_order_laws_check_without_assumptions() {
+    let mut arena = TermArena::new();
+    let mut decls = Vec::new();
+    let mut theory = IntegerTheory::default();
+    let (_, ieee) = theory
+        .ensure_ieee_order_laws(&mut arena, &mut decls)
+        .expect("emit ieee order laws");
+    assert!(
+        decls.iter().all(|d| !d.is_assumption()),
+        "IeeeOrderLaws must introduce zero kernel assumptions"
+    );
+    let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
+    let sig = check_signature(&mut arena, &decls, &mut budget)
+        .expect("IeeeOrderLaws signature checks cleanly");
+    for decl in [
+        ieee.ieee_eq_sym_eq,
+        ieee.ieee_eq_sym,
+        ieee.ieee_eq_trans,
+        ieee.ieee_eq_to_le,
+        ieee.ieee_lt_to_le,
+        ieee.ieee_le_trans,
+        ieee.ieee_lt_trans,
+        ieee.ieee_lt_le_trans,
+        ieee.ieee_le_lt_trans,
+        ieee.ieee_eq_nonzero_finite_to_id,
+    ] {
+        assert!(sig.get(decl).is_some());
+    }
 }

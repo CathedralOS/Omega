@@ -434,7 +434,7 @@ impl<'t> Program<'t> {
                 self.unify(id, site, &free, declared, actual, &mut bound)?;
             }
             let expected = self.substitute(declared, &bound);
-            if !self.same_type(lent.result, expected) {
+            if !self.call_argument_agrees(id, lent.result, expected, false) {
                 return Err(self.mistyped(
                     id,
                     argument_source(&lent),

@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use abstract_operations::{AbstractOperation, AbstractResult, StructuralScalarStoreDestination};
 use semantic_vocabulary::{
     PlaceId, ScalarType, StructuralFieldId, StructuralPlaceKind, StructuralTypeId,
@@ -21,7 +19,7 @@ pub(crate) fn lower(
     structural_types: &[StructuralTypeDeclaration],
     module: &terminal_psi::TerminalModule,
     packages: &terminal_semantics::packages::CheckedPackageSites,
-    value_types: &BTreeMap<semantic_vocabulary::ValueId, ScalarType>,
+    value_types: &crate::operations::ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
     match &operation.kind {
         OperationKind::StructuralScalarFieldStore {
@@ -112,7 +110,7 @@ fn lower_store(
     structural_types: &[StructuralTypeDeclaration],
     module: &terminal_psi::TerminalModule,
     packages: &terminal_semantics::packages::CheckedPackageSites,
-    value_types: &BTreeMap<semantic_vocabulary::ValueId, ScalarType>,
+    value_types: &crate::operations::ValueTypeTable,
     destination: PlaceId,
     path: &[StructuralPathSegment],
     field: StructuralFieldId,

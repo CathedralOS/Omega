@@ -61,7 +61,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> truth_start(main)
         }
     }
-    machine gate_valid(main: @mutable Main) terminates? {
+    machine gate_valid(main: @mutable Main) terminates? requires main.gate < 9 {
         let definition: |netlist|::Gate = main.network.gates[main.gate];
         transition definition.left < main.gate && definition.right < main.gate && definition.delay > 0 && definition.delay <= 8 && definition.kind >= 1 && definition.kind <= 3 {
             true -> next_validation(main),
@@ -95,7 +95,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> truth_check(main)
         }
     }
-    machine truth_compute(main: @mutable Main) terminates? {
+    machine truth_compute(main: @mutable Main) terminates? requires main.gate < 9 {
         let result: bool = |netlist|::evaluate(@main.network, main.gate);
         main.network.values[main.gate] = result;
         main.gate = (main.gate % 9) + 1;
@@ -133,7 +133,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> stimulus(main)
         }
     }
-    machine initialize_gate(main: @mutable Main) terminates? {
+    machine initialize_gate(main: @mutable Main) terminates? requires main.gate < 9 {
         let result: bool = |netlist|::evaluate(@main.network, main.gate);
         main.network.values[main.gate] = result;
         main.network.desired[main.gate] = result;

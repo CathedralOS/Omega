@@ -3626,3 +3626,320 @@ public machine main() -> u32 in Protected {
         "{text}"
     );
 }
+
+fn judge_activation_with_layouts(
+    source: &str,
+    roots: &[&str],
+) -> Result<production::AcceptedTerminalSource, Vec<diagnostics::Diagnostic>> {
+    let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0xA1; 32]).unwrap();
+    let mut typed = schema_customer_source::source_with_core(
+        &fixture_repository::root().join("source/library"),
+        source,
+        package,
+        &[],
+    )
+    .map_err(|detail| vec![diagnostics::Diagnostic::error(detail)])?;
+    let entries = roots
+        .iter()
+        .map(|name| fixture_entry(&typed, package, name))
+        .collect::<Vec<_>>();
+    let request = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &entries,
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &[],
+        supplies: &[],
+    };
+    let scopes = [
+        crate::driver::compile_time_invocations::FixedLayoutTargetScope {
+            checks_subject: false,
+            target: "linux_x86_64".into(),
+            facts: Some(layout_plans::LayoutTargetFacts {
+                profile: "linux_x86_64".into(),
+                pointer_size: 8,
+                pointer_alignment: 8,
+                case_tag_size: 4,
+                case_tag_alignment: 4,
+                little_endian: true,
+            }),
+            entry_declarations: entries.clone(),
+            provider_declarations: Vec::new(),
+        },
+    ];
+    let mut accounting = SourceCompletionAccounting::default();
+    crate::driver::compile_time_invocations::evaluate_demanded_values(
+        &mut typed,
+        &crate::driver::compile_time_invocations::ValueDemand {
+            compilation: request,
+            constant_providers: Default::default(),
+            layout_scopes: &scopes,
+            authority: None,
+            source_consent: None,
+        },
+        &mut accounting,
+    )?;
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[])?;
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        request,
+        terminal_codec::TerminalPublication::Portable,
+    )
+}
+
+#[test]
+fn fxstate_layout_storage_alignment_and_field_canonical_round_trip() {
+    const FX_STORAGE_PRELUDE: &str = r#"use {omega}/language/core/layout.omg;
+
+data FxSaveArea {
+    bytes: [u8; 512];
+}
+data FxSaveStorage = |layout|::LayoutStorage<FxSaveArea, FxSaveAreaLayout>;
+FxSaveAreaLayout satisfies |layout|::FixedLayout<FxSaveArea> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 },
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 1,
+            size_fixed: 512,
+            size_is_dynamic: false,
+            align: 16,
+        }
+    }
+}
+"#;
+
+    // Positive 1: local 16-byte-aligned LayoutStorage round-trip without uncallable requires.
+    let local_roundtrip = format!(
+        "{FX_STORAGE_PRELUDE}\n\
+         machine main() reaches none {{\n\
+             mutable saved: FxSaveStorage;\n\
+             asm clobbers r10 {{ fxsave64 @mutable saved.bytes }}\n\
+             asm clobbers r10 {{ fxrstor64 @saved.bytes }}\n\
+         }}\n"
+    );
+    judge_activation_with_layouts(&local_roundtrip, &["main"])
+        .expect("local 16-byte-aligned LayoutStorage fxsave64/fxrstor64 round-trip must pass");
+
+    // Positive 2: borrowed LayoutStorage parameter round-trip called from main.
+    let borrowed_roundtrip = format!(
+        "{FX_STORAGE_PRELUDE}\n\
+         machine roundtrip(saved: @mutable FxSaveStorage, user: @FxSaveStorage) reaches none {{\n\
+             asm clobbers r10 {{ fxsave64 @mutable saved.bytes }}\n\
+             asm clobbers r10 {{ fxrstor64 @user.bytes }}\n\
+             asm clobbers r10 {{ fxrstor64 @saved.bytes }}\n\
+         }}\n\
+         machine main() reaches none {{\n\
+             mutable saved: FxSaveStorage;\n\
+             let user: FxSaveStorage;\n\
+             roundtrip(@mutable saved, @user);\n\
+         }}\n"
+    );
+    judge_activation_with_layouts(&borrowed_roundtrip, &["main"])
+        .expect("borrowed 16-byte-aligned LayoutStorage parameter round-trip must pass");
+
+    // Negative 1: LayoutStorage with align 8 fails 16-byte alignment check.
+    let under_aligned = format!(
+        "{}\n\
+         machine main() reaches none {{\n\
+             mutable saved: FxSaveStorage;\n\
+             asm clobbers r10 {{ fxsave64 @mutable saved.bytes }}\n\
+         }}\n",
+        FX_STORAGE_PRELUDE.replace("align: 16,", "align: 8,")
+    );
+    let err = judge_activation_with_layouts(&under_aligned, &["main"])
+        .expect_err("LayoutStorage align 8 must be rejected for fxsave64");
+    let text = diagnostics::join_messages(&err);
+    assert!(
+        text.contains("16-byte aligned"),
+        "expected FxStateBufferAlignment diagnostic, got: {text}"
+    );
+
+    // Negative 2: LayoutStorage align 16 with bytes at offset 8 fails 16-byte alignment check.
+    let misaligned_field = r#"use {omega}/language/core/layout.omg;
+
+data MisalignedFxArea {
+    pad: u64;
+    bytes: [u8; 512];
+}
+data MisalignedFxStorage = |layout|::LayoutStorage<MisalignedFxArea, MisalignedFxLayout>;
+MisalignedFxLayout satisfies |layout|::FixedLayout<MisalignedFxArea> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 },
+        };
+        entries[1] = |layout|::FieldEntry {
+            key: schema.fields[1].key,
+            representation: |layout|::FieldPlan::At { offset: 8 },
+        };
+        |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 2,
+            size_fixed: 528,
+            size_is_dynamic: false,
+            align: 16,
+        }
+    }
+}
+
+machine main() reaches none {
+    mutable saved: MisalignedFxStorage;
+    asm clobbers r10 { fxsave64 @mutable saved.bytes }
+}
+"#;
+    let err = judge_activation_with_layouts(misaligned_field, &["main"])
+        .expect_err("LayoutStorage field at offset 8 must be rejected for fxsave64");
+    let text = diagnostics::join_messages(&err);
+    assert!(
+        text.contains("16-byte aligned"),
+        "expected FxStateBufferAlignment diagnostic, got: {text}"
+    );
+
+    // Negative 3: mutating saved.bytes after fxsave64 invalidates its canonical status.
+    let mutated_field = format!(
+        "{FX_STORAGE_PRELUDE}\n\
+         machine main() reaches none {{\n\
+             mutable saved: FxSaveStorage;\n\
+             let user: FxSaveStorage;\n\
+             asm clobbers r10 {{ fxsave64 @mutable saved.bytes }}\n\
+             asm clobbers r10 {{ fxrstor64 @user.bytes }}\n\
+             saved.bytes[0u64] = 0u8;\n\
+             asm clobbers r10 {{ fxrstor64 @saved.bytes }}\n\
+         }}\n"
+    );
+    let err = judge_activation_with_layouts(&mutated_field, &["main"])
+        .expect_err("mutating saved.bytes must invalidate canonical FX control status");
+    let text = diagnostics::join_messages(&err);
+    assert!(
+        text.contains("fxrstor64 restored arbitrary FPU/SSE control state"),
+        "expected fx_control violation, got: {text}"
+    );
+
+    // Negative 4: mutating through a reference alias invalidates canonical status.
+    let mutated_alias = format!(
+        "{FX_STORAGE_PRELUDE}\n\
+         machine main() reaches none {{\n\
+             mutable saved: FxSaveStorage;\n\
+             let user: FxSaveStorage;\n\
+             asm clobbers r10 {{ fxsave64 @mutable saved.bytes }}\n\
+             asm clobbers r10 {{ fxrstor64 @user.bytes }}\n\
+             let alias: @mutable [u8; 512] = @mutable saved.bytes;\n\
+             alias[0u64] = 0u8;\n\
+             asm clobbers r10 {{ fxrstor64 @saved.bytes }}\n\
+         }}\n"
+    );
+    let err = judge_activation_with_layouts(&mutated_alias, &["main"])
+        .expect_err("mutating saved.bytes through a reference alias must invalidate canonical FX control status");
+    let text = diagnostics::join_messages(&err);
+    assert!(
+        text.contains("fxrstor64 restored arbitrary FPU/SSE control state"),
+        "expected fx_control violation, got: {text}"
+    );
+}
+
+#[test]
+fn view_extent_mut_preserves_extent_descriptor_facts_on_ready_and_rejected() {
+    // Positive: `view_extent_mut` preserves `Extent::Granted` (`no_wrap`) and
+    // caller facts on `base`/`length` across both `Ready` and `Rejected`.
+    let positive = r#"use {omega}/language/core/extent.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/access/access.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public data Region { words: [u64; 8]; }
+public data RegionStorage = |layout|::LayoutStorage<Region, RegionLayout>;
+public RegionLayout satisfies |layout|::FixedLayout<Region> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 64, size_is_dynamic: false, align: 8 }
+    }
+}
+
+domain Region::Mapped access MappedAccess;
+data MappedView = RegionStorage in Mapped;
+MappedAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Region::words),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: true, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+
+public data MappedMem {}
+public boundary trait MappedSupply: |layout|::ResourceProfileSupply<MappedMem> {}
+public MappedProfileProvider satisfies MappedSupply {
+    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile {
+        let services: [u64; 32];
+        mutable transfers: [|layout|::TransferRule; 16];
+        transfers[0] = |layout|::TransferRule { width_bits: 64, alignment_bytes: 8 };
+        mutable regions: [|layout|::ResourceRegion; 32];
+        regions[0] = |layout|::ResourceRegion {
+            range: |layout|::RelativeRange { offset: 0, length: storage.length },
+            peer: |layout|::PeerWritability::HostileShared,
+            stable: |layout|::StableCapability::None,
+            external: |layout|::ExternalCapability::Access {
+                read: |layout|::ExternalReadBehavior::Repeatable, write: true,
+                transfers: |layout|::TransferRules { entries: transfers, rule_count: 1 },
+            },
+            atomic: |layout|::AtomicCapability::None,
+            reach: |layout|::BoundaryReach { services: services, service_count: 0 },
+        };
+        |layout|::ResourceProfile { regions: regions, region_count: 1 }
+    }
+}
+
+public machine probe(destination: @mutable |extent|::Extent in |extent|::Extent::Granted) -> bool
+requires embed(destination.base) == 4096 && destination.length == 64
+ensures embed(destination.base) == 4096 && destination.length == 64
+reaches |layout|::ResourceProfileSupply<MappedMem>
+{
+    transition |access|::view_extent_mut::<MappedView, MappedMem>(destination) {
+        |layout|::AccessOutcome::Ready { view } -> touch(view),
+        |layout|::AccessOutcome::Rejected { returned, reason } -> false,
+    }
+    machine touch(view: @mutable MappedView) -> bool {
+        view.words[0] = 73;
+        view.words[0] == 73
+    }
+}
+"#;
+    judge_activation_with_layouts(positive, &["probe"]).expect(
+        "view_extent_mut must preserve Extent::Granted and descriptor base/length across Ready and Rejected",
+    );
+
+    // Negative twin: returning a mutable reference to `Extent.length` wrapped
+    // in a struct can mutate the descriptor and must not preserve stale
+    // `destination.length` facts when that loan ends.
+    let negative = r#"use {omega}/language/core/extent.omg;
+
+data LengthBorrow<'a> {
+    len: @'a mutable u64;
+}
+
+machine borrow_length<'a>(destination: @'a mutable |extent|::Extent in |extent|::Extent::Granted) -> LengthBorrow<'a> {
+    LengthBorrow { len: @mutable destination.length }
+}
+
+public machine probe_mutated(destination: @mutable |extent|::Extent in |extent|::Extent::Granted) -> bool
+requires embed(destination.base) == 4096 && destination.length == 64
+ensures embed(destination.base) == 4096 && destination.length == 64
+{
+    let b: LengthBorrow = borrow_length(destination);
+    $b.len = 0;
+    true
+}
+"#;
+    judge_activation(negative, &["probe_mutated"])
+        .expect_err("mutable borrow of Extent.length must invalidate destination.length");
+}

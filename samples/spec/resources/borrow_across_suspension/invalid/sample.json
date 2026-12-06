@@ -1,1 +1,1 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["conflicting"]}
+{"role":"intended-invalid","entry":"main.omg","rejection_contains":["storage is changed while a conflicting reference remains live"]}

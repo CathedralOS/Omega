@@ -6,10 +6,12 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use index.omg as index;
 use mono.omg as mono;
 use lower.omg as lower;
-use check.omg as chk;
+use pipeline/03_check/00_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use private_progress.omg as progress;
-use psi_opt.omg as popt;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use pipeline/03_check/00_lowered-psi-to-checked-psi/private_progress.omg as progress;
+use pipeline/03_check/01_checked-psi-to-checked-psi/psi_opt.omg as popt;
+use pipeline/03_check/02_checked-psi-to-published-psi/publish.omg as pub_psi;
 
 public machine check_source(
     src: @[u8],
@@ -21,6 +23,28 @@ public machine check_source(
     |index|::scan_file(src, ts, prog) && check_program(src, false, ts, prog, ir, cs)
 }
 
+public machine check_source_with_stats(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    disable_opt: bool,
+    stats: @mutable |pir|::PipelineStats
+) -> bool terminates? {
+    stats.source_bytes = |pir|::sat_add_u64(stats.source_bytes, src.length);
+    stats.opt_bypassed = disable_opt;
+    let scanned: bool = |index|::scan_file(src, ts, prog);
+    match scanned {
+        true -> {
+            stats.files_count = match prog.file_count <= 4294967295u64 { true -> prog.file_count as u32, _ -> 4294967295u32 };
+            stats.decls_count = match prog.decl_count <= 4294967295u64 { true -> prog.decl_count as u32, _ -> 4294967295u32 };
+        },
+        _ -> {}
+    };
+    scanned && check_program_with_stats(src, false, ts, prog, ir, cs, disable_opt, stats)
+}
+
 public machine check_loaded_program(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
@@ -29,6 +53,80 @@ public machine check_loaded_program(
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     check_program(src, true, ts, prog, ir, cs)
+}
+
+public machine check_loaded_program_with_stats(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    disable_opt: bool,
+    stats: @mutable |pir|::PipelineStats
+) -> bool terminates? {
+    stats.source_bytes = |pir|::sat_add_u64(stats.source_bytes, src.length);
+    stats.files_count = match prog.file_count <= 4294967295u64 { true -> prog.file_count as u32, _ -> 4294967295u32 };
+    stats.decls_count = match prog.decl_count <= 4294967295u64 { true -> prog.decl_count as u32, _ -> 4294967295u32 };
+    stats.opt_bypassed = disable_opt;
+    check_program_with_stats(src, true, ts, prog, ir, cs, disable_opt, stats)
+}
+
+machine check_program_with_stats(
+    src: @[u8],
+    project: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    disable_opt: bool,
+    stats: @mutable |pir|::PipelineStats
+) -> bool terminates? {
+    mutable mt: |mono|::MonoTable;
+    |mono|::reset_mono(@mutable mt);
+    transition prog.has_atomic_types {
+        true -> {
+            let ok: bool = private_progress(src, 0, 0, 0, project, ts, prog, ir, cs);
+            ok && |chk|::verify_program_termination(prog, cs)
+        },
+        _ -> walk(src, project, ts, prog, @mutable mt, 1, ir, cs, disable_opt, stats)
+    }
+    machine walk(
+        src: @[u8],
+        project: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable,
+        did: u64,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        disable_opt: bool,
+        stats: @mutable |pir|::PipelineStats
+    ) -> bool terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(src, project, ts, prog, mt, did, ir, cs, disable_opt, stats),
+            _ -> |chk|::verify_program_termination(prog, cs)
+        }
+    }
+    machine step(
+        src: @[u8],
+        project: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable,
+        did: u64,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        disable_opt: bool,
+        stats: @mutable |pir|::PipelineStats
+    ) -> bool
+    requires did < 512 terminates? {
+        let ok: bool = !selects_body(prog, did, project)
+            || check_body_with_stats(src, prog, mt, did, ts, ir, cs, disable_opt, stats);
+        transition ok {
+            true -> walk(src, project, ts, prog, mt, did + 1, ir, cs, disable_opt, stats),
+            _ -> false
+        }
+    }
 }
 
 machine check_program(
@@ -83,6 +181,106 @@ machine check_program(
     }
 }
 
+public machine recheck_opt_ir(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> u8 terminates? {
+    transition |chk|::check_machine(prog, ir, cs) {
+        true -> |cst|::CHK_OK,
+        _ -> |cst|::CHK_OPT_DEFECT
+    }
+}
+
+// Unified 03_check driver flow:
+//   03_check/00 (sole soundness verdict)
+//   -> 03_check/01 (optional X->X psi_opt, bypassed when disable_mask disables all)
+//   -> 03_check/00 self-check (CHK_OPT_DEFECT on any post-opt defect)
+//   -> 03_check/02 (checked-body publication seal)
+public machine check_opt_and_publish_ir(
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    req_mask: u32,
+    disable_mask: u64
+) -> |popt|::PsiOptStats terminates? {
+    let v_err: u8 = |popt|::validate_opt_mask(req_mask);
+    transition v_err != |cst|::CHK_OK {
+        true -> fail_st(v_err),
+        _ -> check_unopt(prog, ir, cs, req_mask, disable_mask)
+    }
+
+    machine fail_st(code: u8) -> |popt|::PsiOptStats terminates? {
+        mutable st: |popt|::PsiOptStats = |popt|::empty_opt_stats();
+        st.ok = false;
+        st.err_code = code;
+        st
+    }
+
+    machine check_unopt(
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        req_mask: u32,
+        disable_mask: u64
+    ) -> |popt|::PsiOptStats terminates? {
+        transition |chk|::check_machine(prog, ir, cs) {
+            true -> run_opt(prog, ir, cs, req_mask, disable_mask),
+            _ -> fail_st(cs.err_kind)
+        }
+    }
+
+    machine run_opt(
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        req_mask: u32,
+        disable_mask: u64
+    ) -> |popt|::PsiOptStats terminates? {
+        let st: |popt|::PsiOptStats = |popt|::optimize_checked_ir(prog, ir, cs, req_mask, disable_mask);
+        transition !st.ok {
+            true -> st,
+            _ -> recheck_and_publish(prog, ir, cs, st)
+        }
+    }
+
+    machine recheck_and_publish(
+        prog: @mutable |arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        st: |popt|::PsiOptStats
+    ) -> |popt|::PsiOptStats terminates? {
+        let rc: u8 = match |popt|::opt_stats_needs_recheck(st) {
+            true -> recheck_opt_ir(prog, ir, cs),
+            _ -> |cst|::CHK_OK
+        };
+        let pub_ok: bool = match rc == |cst|::CHK_OK {
+            true -> |pub_psi|::publish_checked_body(prog, ir, cs).ok,
+            _ -> false
+        };
+        let final_rc: u8 = match rc != |cst|::CHK_OK {
+            true -> rc,
+            _ -> match pub_ok {
+                true -> |cst|::CHK_OK,
+                _ -> |cst|::CHK_OPT_DEFECT
+            }
+        };
+        |popt|::PsiOptStats {
+            ok: final_rc == |cst|::CHK_OK,
+            err_code: final_rc,
+            rolled_back: st.rolled_back,
+            passes_run: st.passes_run,
+            cfg_cleaned: st.cfg_cleaned,
+            sccp_folded: st.sccp_folded,
+            copies_propagated: st.copies_propagated,
+            gvn_eliminated: st.gvn_eliminated,
+            dead_eliminated: st.dead_eliminated,
+            proofs_elided: st.proofs_elided,
+            preopt_slot: st.preopt_slot
+        }
+    }
+}
+
 public machine check_body(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
@@ -93,7 +291,42 @@ public machine check_body(
     cs: @mutable |cst|::CheckState
 ) -> bool
 requires did < 512 terminates? {
-    lower_decl_with_mono(src, prog, mt, did, ts, ir) && |chk|::check_machine(prog, ir, cs)
+    lower_decl_with_mono(src, prog, mt, did, ts, ir)
+        && check_opt_and_publish_ir(prog, ir, cs, |popt|::OPT_ALL_CORE, |popt|::OPT_ALL_MASK).ok
+}
+
+public machine check_body_with_stats(
+    src: @[u8],
+    prog: @mutable |arena|::ProgramArena,
+    mt: @mutable |mono|::MonoTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    disable_opt: bool,
+    stats: @mutable |pir|::PipelineStats
+) -> bool
+requires did < 512 terminates? {
+    let lowered: bool = lower_decl_with_mono(src, prog, mt, did, ts, ir);
+    transition lowered {
+        true -> run_check_and_opt(prog, ir, cs, disable_opt, stats),
+        _ -> false
+    }
+    machine run_check_and_opt(
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        disable_opt: bool,
+        stats: @mutable |pir|::PipelineStats
+    ) -> bool terminates? {
+        let dmask: u64 = match disable_opt { true -> |popt|::OPT_ALL_MASK, _ -> 0 };
+        let opt_st: |popt|::PsiOptStats = check_opt_and_publish_ir(
+            prog, ir, cs, |popt|::OPT_ALL_CORE, dmask
+        );
+        let ran_opt: bool = opt_st.ok && !disable_opt && opt_st.passes_run != 0;
+        |pir|::pipeline_stats_record_ir(stats, ir.block_count, ir.inst_count, opt_st.ok, ran_opt);
+        opt_st.ok
+    }
 }
 
 public machine optimize_body(
@@ -107,8 +340,9 @@ public machine optimize_body(
     disable_opt: bool
 ) -> bool
 requires did < 512 terminates? {
+    let dmask: u64 = match disable_opt { true -> |popt|::OPT_ALL_MASK, _ -> 0 };
     lower_decl_with_mono(src, prog, mt, did, ts, ir)
-        && |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, disable_opt).ok
+        && check_opt_and_publish_ir(prog, ir, cs, |popt|::OPT_ALL_CORE, dmask).ok
 }
 
 machine lower_decl_with_mono(

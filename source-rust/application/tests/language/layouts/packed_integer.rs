@@ -578,7 +578,7 @@ public machine main() {}
     let (output, report) = observations::run(&project_source(source), &["run"], &["build.omg"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("holds the checked asm instruction contracts"),
+        report.contains("cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead"),
         "{report}"
     );
 }

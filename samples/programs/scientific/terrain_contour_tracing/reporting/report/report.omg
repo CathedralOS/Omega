@@ -89,7 +89,7 @@ public machine report(context: @mutable Main) terminates? reaches |process_autho
         number(shown_10, context);
         transition { _ -> vertex(context, step, index + 1) }
     }
-    machine next(context: @mutable Main, step: u64) terminates? {
+    machine next(context: @mutable Main, step: u64) terminates? requires step < 8 {
         |console|::Console::write_line("");
         transition { _ -> path(context, step + 1) }
     }

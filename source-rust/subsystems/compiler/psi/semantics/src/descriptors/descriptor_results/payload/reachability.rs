@@ -2,7 +2,7 @@ use super::*;
 use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, ValueId};
 use std::collections::{HashMap, HashSet, VecDeque};
 
-type Conditions = BTreeMap<ValueId, bool>;
+type Conditions = FlatIdMap<ValueId, bool>;
 
 pub(crate) struct Reachability {
     positions: BTreeSet<DescriptorPosition>,
@@ -173,7 +173,7 @@ struct QueryFlow<'flow> {
     flow: &'flow BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     predicates: &'flow BTreeMap<DescriptorPosition, Vec<Option<Proposition>>>,
     bindings: &'flow BTreeMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
-    parameters: &'flow BTreeMap<semantic_vocabulary::BlockId, Vec<ValueId>>,
+    parameters: &'flow FlatIdMap<semantic_vocabulary::BlockId, Vec<ValueId>>,
     definitions: &'flow BTreeMap<DescriptorPosition, Vec<ValueId>>,
 }
 

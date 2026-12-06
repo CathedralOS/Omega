@@ -387,7 +387,6 @@ pub fn verify_bounded_theorem(
     budget: &mut Budget,
 ) -> Result<BoundedTheorem, BoundedTheoremError> {
     let context = subject_context(subjects, data_subjects)?;
-    let machine_parameters = std::collections::BTreeSet::new();
     // Each sum is declared before any clause reads it, as in the type.
     let mut denotation = Denotation::new();
     let data_inputs = data_subjects
@@ -400,7 +399,7 @@ pub fn verify_bounded_theorem(
         goal,
         assumptions,
         semantic_axioms,
-        &machine_parameters,
+        &[],
         false,
     )?;
     let (mut selected, mut carrier_bounds) =

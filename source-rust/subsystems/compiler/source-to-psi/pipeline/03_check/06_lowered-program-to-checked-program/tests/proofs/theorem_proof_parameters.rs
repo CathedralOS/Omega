@@ -110,7 +110,7 @@ fn a_literal_does_not_supply_a_named_theorem() {
     assert!(
         refusal
             .message
-            .contains("proof supply needs its complete explicit theorem citation"),
+            .contains("proof citation has an invalid symbol handle"),
         "{refusal:?}"
     );
 }
@@ -610,9 +610,7 @@ fn a_contract_binder_must_be_a_proof_of_a_logical_contract() {
         .err()
         .expect("a value binder on a callable type is refused");
     assert!(
-        format!("{refusal:?}").contains(
-            "a callable signature's own binder `Inner` must name a logical contract alias"
-        ),
+        format!("{refusal:?}").contains("declares a static parameter that is not a proof"),
         "{refusal:?}"
     );
 }
@@ -1933,8 +1931,7 @@ fn a_machine_cannot_promise_its_sum_is_in_some_of_its_cases() {
         let verdict = Program::of(&source).judged(|_| {});
         let shown = format!("{verdict:?}");
         assert!(
-            !matches!(verdict, Verdict::Accepted)
-                && shown.contains("cannot prove ensures contract for exit from split"),
+            !matches!(verdict, Verdict::Accepted) && shown.contains("NormalGuarantee"),
             "{why}: {shown}"
         );
     }

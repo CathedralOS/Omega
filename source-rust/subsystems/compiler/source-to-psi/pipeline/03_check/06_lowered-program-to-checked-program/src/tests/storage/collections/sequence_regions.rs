@@ -43,24 +43,193 @@ fn sequence_calls_keep_outer_and_element_regions_on_one_erased_row() {
     assert_eq!(views, 1, "lifetimes do not select separate storage rows");
     accepted.publish_invocation().unwrap();
 
-    // The second helper call cannot give its one lifetime both 'left and
-    // 'right. Dropping either the outer or element tuple loses this refusal.
+    // Nested covariant shared views (`@'left [Cell<'right>]`) now intersect at
+    // `echo(right)` and pass into `consume`, while returning that intersected
+    // result under either `'left` or `'right` must still reject.
     let changed = SOURCE.replace(
         "right: @'right [Cell<'right>]",
         "right: @'left [Cell<'right>]",
     );
-    let refusal = match judge_build(&changed) {
-        Err(crate::CompilationRefusal::Elaboration(refusal))
-        | Ok(RouteVerdict::FallBack(refusal)) => refusal,
-        other => panic!("{other:?}"),
+    let intersected = judge_build(&changed).unwrap();
+    let RouteVerdict::Accepted(accepted) = intersected else {
+        panic!("nested covariant shared views must intersect at the call: {intersected:?}");
     };
-    assert_eq!(refusal.reason, RefusalReason::Unsupported);
-    assert!(
-        refusal
-            .detail
-            .contains("call that gives one lifetime two regions"),
-        "{refusal:?}"
-    );
+    accepted.publish_invocation().unwrap();
+
+    for return_type in ["@'left [Cell<'left>]", "@'right [Cell<'right>]"] {
+        let escaping = format!(
+            r#"
+data Cell<'storage> {{ bytes: @'storage [u8]; }}
+machine echo<'storage>(items: @'storage [Cell<'storage>]) -> @'storage [Cell<'storage>] {{ items }}
+machine build_entry<'left, 'right>(right: @'left [Cell<'right>]) -> {return_type} {{
+    let joined: @[Cell] = echo(right);
+    joined
+}}
+"#
+        );
+        let verdict = judge_build(&escaping);
+        assert!(
+            matches!(verdict, Ok(RouteVerdict::Rejected { .. })),
+            "returning a nested intersection as `{return_type}` must reject: {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn call_site_shared_view_lifetime_intersection_and_exact_controls() {
+    // 1. Independent covariant shared views across arguments (including a
+    //    `git::dependency`-shaped record result) intersect cleanly and keep
+    //    every contributing loan active.
+    let positive = r#"
+data Description<'storage> {
+    alias: @'storage [u8];
+    repository: @'storage [u8];
+    revision: @'storage [u8];
+}
+data Cell<'storage> { bytes: @'storage [u8]; }
+machine pick_cell<Item>(left: Item, right: Item) -> Item { left }
+machine dependency<'storage>(
+    alias: @'storage [u8],
+    repository: @'storage [u8],
+    tracking: @[u8],
+    revision: @'storage [u8]
+) -> Description<'storage> {
+    Description { alias: alias, repository: repository, revision: revision }
+}
+machine pick<'storage>(left: @'storage [u8], right: @'storage [u8]) -> @'storage [u8] { left }
+machine consume<'storage>(bytes: @'storage [u8]) -> u64 { bytes.length }
+machine build_entry<'left, 'right>(left: @'left [u8], right: @'right [u8]) -> u64 {
+    let _direct: u64 = consume(pick(left, right));
+    let elided: @[u8] = pick(left, right);
+    let _from_elided: u64 = consume(elided);
+    mutable local_rev: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let desc: Description = dependency(left, right, "main", @local_rev[..]);
+    let _desc_len: u64 = desc.alias.length;
+    let _rev_len: u64 = desc.revision.length;
+    local_rev[0u64] = 9u8;
+    let same: Cell<'left> = pick_cell::<Cell<'left>>(Cell { bytes: left }, Cell { bytes: left });
+    same.bytes.length
+}
+"#;
+    let accepted = judge_build(positive).unwrap();
+    let RouteVerdict::Accepted(accepted) = accepted else {
+        panic!("covariant call-site lifetime intersection must accept: {accepted:?}");
+    };
+    accepted.publish_invocation().unwrap();
+
+    // 2. Both contributing loans stay active while the returned view is live.
+    for (label, mutate_which) in [
+        ("mutating first contributing loan", "left[0u64] = 9u8;"),
+        ("mutating second contributing loan", "right[0u64] = 9u8;"),
+    ] {
+        let active_loan_conflict = format!(
+            r#"
+machine pick<'storage>(first: bool, left: @'storage [u8], right: @'storage [u8]) -> @'storage [u8] {{
+    match first {{ true -> left, false -> right }}
+}}
+machine build_entry(first: bool) -> u64 {{
+    mutable left: [u8; 2] = [1u8, 2u8];
+    mutable right: [u8; 2] = [3u8, 4u8];
+    let chosen: @[u8] = pick(first, @left[..], @right[..]);
+    {mutate_which}
+    chosen.length
+}}
+"#
+        );
+        let verdict = judge_build(&active_loan_conflict);
+        assert!(
+            matches!(verdict, Ok(RouteVerdict::Rejected { .. })),
+            "{label} while intersected result is live must reject: {verdict:?}"
+        );
+    }
+
+    // 3. Returning or storing an intersected view under one input's lifetime rejects,
+    //    and non-covariant positions (explicit static lifetime arguments, writable
+    //    referents, and contravariant callback parameters) still require exact match.
+    for (label, source) in [
+        (
+            "direct return under 'left",
+            r#"
+machine pick<'storage>(left: @'storage [u8], right: @'storage [u8]) -> @'storage [u8] { left }
+machine build_entry<'left, 'right>(left: @'left [u8], right: @'right [u8]) -> @'left [u8] {
+    pick(left, right)
+}
+"#,
+        ),
+        (
+            "indirect return through elided local under 'left",
+            r#"
+machine pick<'storage>(left: @'storage [u8], right: @'storage [u8]) -> @'storage [u8] { left }
+machine build_entry<'left, 'right>(left: @'left [u8], right: @'right [u8]) -> @'left [u8] {
+    let chosen: @[u8] = pick(left, right);
+    chosen
+}
+"#,
+        ),
+        (
+            "explicit static lifetime argument mismatch",
+            r#"
+data Cell<'storage> { bytes: @'storage [u8]; }
+machine pick_cell<Item>(left: Item, right: Item) -> Item { left }
+machine build_entry<'left, 'right>(left: @'left [u8], right: @'right [u8]) {
+    let _chosen: Cell = pick_cell::<Cell<'left>>(Cell { bytes: left }, Cell { bytes: right });
+}
+"#,
+        ),
+        (
+            "writable @mutable referent requires exact match",
+            r#"
+data Cell<'storage> { bytes: @'storage [u8]; }
+machine store<'storage>(dst: @'storage mutable Cell<'storage>, src: @'storage [u8]) {
+    dst.bytes = src;
+}
+machine build_entry<'left, 'right>(dst: @'left mutable Cell<'left>, src: @'right [u8]) {
+    store(dst, src);
+}
+"#,
+        ),
+        (
+            "writable @write referent requires exact match",
+            r#"
+data Cell<'storage> { bytes: @'storage [u8]; }
+machine init<'storage>(dst: @'storage write Cell<'storage>, src: @'storage [u8]) {
+    $dst = Cell { bytes: src };
+}
+machine build_entry<'left, 'right>(dst: @'left write Cell<'left>, src: @'right [u8]) {
+    init(dst, src);
+}
+"#,
+        ),
+        (
+            "writable @mutable slice destination requires exact match",
+            r#"
+machine touch<'storage>(dst: @'storage mutable [u8], src: @'storage [u8]) -> u64 {
+    dst.length + src.length
+}
+machine build_entry<'left, 'right>(dst: @'left mutable [u8], src: @'right [u8]) -> u64 {
+    touch(dst, src)
+}
+"#,
+        ),
+        (
+            "contravariant runtime callback parameter requires exact match",
+            r#"
+data Measure<'storage> = machine(bytes: @'storage [u8]) -> u64 reaches none;
+machine apply<'storage>(measure: Measure<'storage>, left: @'storage [u8], right: @'storage [u8]) -> u64 {
+    measure(left) + measure(right)
+}
+machine build_entry<'left, 'right>(measure: Measure<'left>, left: @'left [u8], right: @'right [u8]) -> u64 {
+    apply(measure, left, right)
+}
+"#,
+        ),
+    ] {
+        let verdict = judge_build(source);
+        assert!(
+            matches!(verdict, Ok(RouteVerdict::Rejected { .. })),
+            "{label} must reject: {verdict:?}"
+        );
+    }
 }
 
 /// Moving two exclusive view carriers into a record retains their actual

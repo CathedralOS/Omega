@@ -83,7 +83,7 @@ struct CheckedBranch {
 pub fn check_integer_correlated_forbidden_root_witness(
     context: &PropositionContext,
     semantic_axioms: &[Proposition],
-    machine_parameter_values: &BTreeSet<ValueId>,
+    machine_parameter_values: &[ValueId],
     witness: &IntegerCorrelatedForbiddenRootWitness,
 ) -> Result<CheckedIntegerCorrelatedForbiddenRoots, IntegerCorrelatedForbiddenRootWitnessError> {
     if witness.definition_axiom_count > semantic_axioms.len() {
@@ -231,7 +231,7 @@ pub fn check_integer_correlated_forbidden_root_conversion(
 fn check_branch(
     context: &PropositionContext,
     semantic_axioms: &[Proposition],
-    machine_parameter_values: &BTreeSet<ValueId>,
+    machine_parameter_values: &[ValueId],
     definition_axiom_count: usize,
     witness: &CorrelatedAffineBranchWitness,
     branch: CorrelatedAffineBranch,

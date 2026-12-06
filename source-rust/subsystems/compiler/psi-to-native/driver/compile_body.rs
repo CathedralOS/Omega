@@ -5,10 +5,9 @@
 use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
 use artifact_lowering::VerifiedNativeArtifactInput;
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
-use function_layout::FunctionRelativeOptimizationRealizationError;
 use instruction_selection::OptimizedSelectionPipelineError;
-use machine::OptimizedPostAllocationMachinePipelineError;
 use optimization_core::{OptimizationWorkBudget, PostTerminalOptimizationSelections};
+use placement::FunctionRelativeOptimizationRealizationError;
 use selected_rewrites::SelectedInstructionOptimizationError;
 use target_lowering::{
     OptimizedTargetLoweringRequest, RetainedTargetOperations, TargetLoweringOutput,
@@ -61,7 +60,7 @@ struct PhysicalPlanningOriginals {
     target_operations: RetainedTargetOperations,
     selected_optimization: Option<selected_rewrites::SelectedOptimizationReplay>,
     allocation: allocation::RetainedAllocation,
-    machine: machine::RetainedPostAllocationMachine,
+    machine: allocation::RetainedPostAllocationMachine,
 }
 
 #[derive(Debug)]
@@ -70,7 +69,6 @@ pub(crate) enum OptimizedVerifiedPhysicalPipelineError {
     RegisterEnvironment(register_environment::TargetRegisterEnvironmentValidationError),
     Selection(OptimizedSelectionPipelineError),
     RegisterAllocation(allocation::RegisterAllocationError),
-    PostAllocationMachine(OptimizedPostAllocationMachinePipelineError),
     Encoding(encoding_admission::OptimizedSelectedFormEncodingError),
     Layout(placement::LayoutError),
     FunctionRelativeRealization(FunctionRelativeOptimizationRealizationError),
@@ -86,9 +84,6 @@ impl std::fmt::Display for OptimizedVerifiedPhysicalPipelineError {
             Self::RegisterEnvironment(error) => write!(formatter, "RegisterEnvironment({error:?})"),
             Self::Selection(error) => write!(formatter, "Selection({error:?})"),
             Self::RegisterAllocation(error) => write!(formatter, "RegisterAllocation({error:?})"),
-            Self::PostAllocationMachine(error) => {
-                write!(formatter, "PostAllocationMachine({error:?})")
-            }
             Self::Encoding(error) => write!(formatter, "Encoding({error:?})"),
             Self::Layout(error) => write!(formatter, "Layout({error:?})"),
             Self::FunctionRelativeRealization(error) => {
@@ -106,7 +101,7 @@ impl OptimizedVerifiedPhysicalPipelineError {
     pub(crate) fn unimplemented_optimization(&self) -> Option<optimization_core::Optimization> {
         match self {
             Self::SelectedOptimization(error) => error.unimplemented_optimization(),
-            Self::PostAllocationMachine(error) => error.unimplemented_optimization(),
+            Self::RegisterAllocation(error) => error.unimplemented_optimization(),
             Self::Layout(error) => error.unimplemented_optimization(),
             _ => None,
         }
@@ -262,7 +257,7 @@ pub(crate) fn prepare_physical_body(
     let allocation = observation
         .timings
         .measure_counted(
-            StageMeta::new("Native 07", "OptimizedInstructions", "RegisterHomes"),
+            StageMeta::new("Native 07", "OptimizedInstructions", "FramedBody"),
             || allocation::stage_register_allocation(optimized.program),
             |result| {
                 let input = optimized_instructions.unwrap_or(0);
@@ -270,42 +265,34 @@ pub(crate) fn prepare_physical_body(
                     Ok(allocation) => BoundaryCounts::new(
                         input,
                         "machine_instructions",
-                        allocation.program.facts().selected.plan.instruction_count(),
+                        allocation.program.instruction_count(),
                         "machine_instructions",
                     ),
                     Err(_) => BoundaryCounts::input(input, "machine_instructions"),
                 }
             },
         )
-        .map_err(OptimizedVerifiedPhysicalPipelineError::RegisterAllocation)?;
-    observation.enter(NativePipelineStage::PostAllocationMachine);
-    let allocated_instructions = observation
-        .timings
-        .is_enabled()
-        .then(|| allocation.program.facts().selected.plan.instruction_count());
-    let machine = observation
-        .timings
-        .measure_counted(
-            StageMeta::new("Native 08", "RegisterHomes", "PostAllocationMachine"),
-            || machine::stage_optimized_post_allocation_machine_plan(&allocation.program),
-            |result| {
-                let input = allocated_instructions.unwrap_or(0);
-                match result {
-                    Ok(machine) => BoundaryCounts::new(
-                        input,
-                        "machine_instructions",
-                        machine.program.current().instruction_count(),
-                        "machine_instructions",
-                    ),
-                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
+        .map_err(|error| match error {
+            allocation::RegisterAllocationError::Frame(frame_error) => match frame_error {
+                allocation::PhysicalFrameError::CalleeSaveStorage(error) => {
+                    BodyEmissionError::from(
+                        FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(error),
+                    )
                 }
+                allocation::PhysicalFrameError::FrameLayout(error) => BodyEmissionError::from(
+                    FunctionRelativeOptimizationRealizationError::FrameLayout(error),
+                ),
+                allocation::PhysicalFrameError::FrameProtocol(error) => BodyEmissionError::from(
+                    FunctionRelativeOptimizationRealizationError::FrameProtocol(error),
+                ),
             },
-        )
-        .map_err(OptimizedVerifiedPhysicalPipelineError::PostAllocationMachine)?;
-    // Release liveness, live ranges, legality, and register homes before frame planning.
-    let allocation_replay = allocation.replay;
-    drop(allocation.program);
-    let originals = match (target_operations, machine.replay, allocation_replay) {
+            other => OptimizedVerifiedPhysicalPipelineError::RegisterAllocation(other).into(),
+        })?;
+    let originals = match (
+        target_operations,
+        allocation.machine_replay,
+        allocation.replay,
+    ) {
         (Some(target_operations), Some(machine), Some(allocation)) => {
             Some(PhysicalPlanningOriginals {
                 target_operations,
@@ -324,40 +311,8 @@ pub(crate) fn prepare_physical_body(
             ]));
         }
     };
-    let machine_instructions = observation
-        .timings
-        .is_enabled()
-        .then(|| machine.program.current().instruction_count());
-    let stage = observation
-        .timings
-        .measure_counted(
-            StageMeta::new("Native 09", "PostAllocationMachine", "PreparedBody"),
-            || entry_planning::plan(entry_planning::FunctionBodyPlanning(machine.program)),
-            |result| {
-                let input = machine_instructions.unwrap_or(0);
-                match result {
-                    Ok(stage) => BoundaryCounts::new(
-                        input,
-                        "machine_instructions",
-                        stage.program().frame.instructions.instruction_count(),
-                        "machine_instructions",
-                    ),
-                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
-                }
-            },
-        )
+    let stage = entry_planning::plan(entry_planning::FunctionBodyPlanning(allocation.program))
         .map_err(|error| match error {
-            entry_planning::BodyPreparationError::Frame(error) => match error {
-                frame_planning::PhysicalFrameError::CalleeSaveStorage(error) => {
-                    FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(error).into()
-                }
-                frame_planning::PhysicalFrameError::FrameLayout(error) => {
-                    FunctionRelativeOptimizationRealizationError::FrameLayout(error).into()
-                }
-                frame_planning::PhysicalFrameError::FrameProtocol(error) => {
-                    FunctionRelativeOptimizationRealizationError::FrameProtocol(error).into()
-                }
-            },
             entry_planning::BodyPreparationError::Imports(reason) => body_error(reason),
         })?;
     Ok(PreparedPhysicalBody { stage, originals })
@@ -376,19 +331,6 @@ impl EncodedBody {
         &self,
     ) -> std::sync::Weak<machine_code::SelectedFormEncoding> {
         std::sync::Arc::downgrade(&self.program.current().encoding)
-    }
-}
-
-pub(crate) struct LaidOutBody {
-    originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
-    placed: placed_body::FunctionPlacement<
-        machine_code::layout::EncodedBodyPublication<entry_planning::BoundBodyPublication>,
-    >,
-}
-
-impl LaidOutBody {
-    pub(crate) fn text_byte_count(&self) -> u64 {
-        self.placed.text_byte_count()
     }
 }
 
@@ -448,10 +390,15 @@ pub(crate) fn encode_physical_body(
     Ok(EncodedBody { program, originals })
 }
 
-pub(crate) fn layout_encoded_body(
+pub(crate) struct BodyObject {
+    pub projection: native_artifact::FragmentObjectProjection,
+    pub originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
+}
+
+pub(crate) fn publish_encoded_body(
     encoded: EncodedBody,
     observation: &NativePipelineObservation,
-) -> Result<LaidOutBody, BodyEmissionError> {
+) -> Result<BodyObject, BodyEmissionError> {
     let EncodedBody { program, originals } = encoded;
     observation.enter(NativePipelineStage::ResolvedLayout);
     let originals = originals.map(|earlier| (earlier, program.current().clone()));
@@ -459,34 +406,45 @@ pub(crate) fn layout_encoded_body(
         .timings
         .is_enabled()
         .then(|| program.current().encoding.rows().len() as u64);
-    let placement::LayoutResolution {
-        layout: output,
+    let placement::PublishedBodyResolution {
+        published,
         baseline_for_audit,
     } = observation
         .timings
         .measure_counted(
-            StageMeta::new("Native 12", "EncodedBody", "ResolvedLayout"),
-            || placement::resolve(program),
+            StageMeta::new("Native 12", "EncodedBody", "BodyObjects"),
+            || {
+                placement::publish_function_body(
+                    program,
+                    observation.counter(NativePipelineStage::FragmentEmission),
+                )
+            },
             |result| {
                 let input = encoded_instructions.unwrap_or(0);
                 match result {
                     Ok(resolution) => BoundaryCounts::new(
                         input,
                         "machine_instructions",
-                        resolution
-                            .layout
-                            .layout_for_audit()
-                            .program
-                            .encoding
-                            .rows()
-                            .len() as u64,
-                        "machine_instructions",
+                        resolution.published.sections().text_bytes.len() as u64,
+                        "emitted_bytes",
                     ),
                     Err(_) => BoundaryCounts::input(input, "machine_instructions"),
                 }
             },
         )
-        .map_err(OptimizedVerifiedPhysicalPipelineError::Layout)?;
+        .map_err(|error| match error {
+            placement::FunctionTextLayoutError::Layout(error) => {
+                OptimizedVerifiedPhysicalPipelineError::Layout(error).into()
+            }
+            placement::FunctionTextLayoutError::Realization(error) => {
+                BodyEmissionError::from(error)
+            }
+            placement::FunctionTextLayoutError::Object(error) => object_publication_error(error),
+            error => BodyEmissionError::Object(vec![
+                diagnostics::Diagnostic::error(error.to_string())
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
+            ]),
+        })?;
     let retained = match (originals, baseline_for_audit) {
         (Some((earlier, encoding)), Some(baseline_layout)) => Some(Box::new(
             published_object_verification::RetainedPhysicalInputs {
@@ -508,9 +466,10 @@ pub(crate) fn layout_encoded_body(
             ]));
         }
     };
-    if retained
-        .as_ref()
-        .is_some_and(|originals| !originals.belongs_to(output.layout_for_audit()))
+    if let Some(originals) = retained.as_ref()
+        && published
+            .relaxed_layout_for_audit()
+            .is_none_or(|layout| !originals.belongs_to(layout))
     {
         return Err(BodyEmissionError::Object(vec![
             diagnostics::Diagnostic::error(
@@ -519,60 +478,11 @@ pub(crate) fn layout_encoded_body(
             .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
         ]));
     }
-    let resolved_instructions = observation
-        .timings
-        .is_enabled()
-        .then(|| output.layout_for_audit().program.encoding.rows().len() as u64);
-    let placed = observation
-        .timings
-        .measure_counted(
-            StageMeta::new("Native 13", "ResolvedLayout", "PlacedFunctions"),
-            || {
-                function_layout::place_function_text(
-                    output,
-                    observation.counter(NativePipelineStage::FragmentEmission),
-                )
-            },
-            |result| {
-                let input = resolved_instructions.unwrap_or(0);
-                match result {
-                    Ok(placed) => BoundaryCounts::new(
-                        input,
-                        "machine_instructions",
-                        placed.text_byte_count(),
-                        "emitted_bytes",
-                    ),
-                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
-                }
-            },
-        )
-        .map_err(|error| match error {
-            function_layout::FunctionTextLayoutError::Realization(error) => {
-                BodyEmissionError::from(error)
-            }
-            error => BodyEmissionError::Object(vec![
-                diagnostics::Diagnostic::error(error.to_string())
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
-            ]),
-        })?;
-    Ok(LaidOutBody {
-        originals: retained,
-        placed,
-    })
-}
-
-pub(crate) struct BodyObject {
-    pub projection: native_artifact::FragmentObjectProjection,
-    pub originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
-}
-
-pub(crate) fn construct_body_object(body: LaidOutBody) -> Result<BodyObject, BodyEmissionError> {
-    let issued = object_file::publish(body.placed).map_err(object_publication_error)?;
     let projection =
-        native_artifact::emit_fragment_object(issued).map_err(BodyEmissionError::Object)?;
+        native_artifact::emit_fragment_object(published).map_err(BodyEmissionError::Object)?;
     Ok(BodyObject {
         projection,
-        originals: body.originals,
+        originals: retained,
     })
 }
 

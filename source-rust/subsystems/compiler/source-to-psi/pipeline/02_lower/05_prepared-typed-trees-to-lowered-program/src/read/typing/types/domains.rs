@@ -106,12 +106,10 @@ impl<'t> Program<'t> {
             .domain_application(domain.declaration, domain.identity)
             && let Some(Err(reason)) = &application.theory
         {
-            let mut refusal = refuse_at(
+            return Err(foreign_at(
                 id,
-                Unserved::Type("domain application without its prepared theory"),
-            );
-            refusal.detail = format!("domain application preparation: {reason}");
-            return Err(refusal);
+                format!("domain application preparation: {reason}"),
+            ));
         }
         Err(foreign_at(
             id,
@@ -453,7 +451,7 @@ impl Program<'_> {
         let declaration = typed
             .domain_definition(domain.declaration)
             .ok_or_else(|| foreign_at(id, "domain application lost its declaring family"))?;
-        self.domain_type_bounds(id, declaration, carrier, at)?;
+        self.domain_type_bounds(id, domain, declaration, carrier, at)?;
         self.check_domain_carrier_eligibility(id, domain, definition, at)?;
         if definition.alias.is_some() {
             return unserved("constrained by a domain alias");
@@ -702,55 +700,135 @@ impl Program<'_> {
             )
     }
 
-    /// Checks whether `carrier` satisfies the type bounds `declaration` puts
-    /// on its base-type parameter (ownership.md, "type properties":
-    /// `domain<T [copy]> T::Plain` accepts only a `copy` `T`).
+    /// Checks whether every bounded type parameter of `declaration` is met by
+    /// its argument in `domain` (`ownership.md`, "Property declarations":
+    /// `domain<T [copy]> T::Plain` admits only a `copy` `T`,
+    /// `domain<T [linear]> T::Owned` admits only a `linear` `T`, and
+    /// `domain<Value [copy]> u32::Tagged<Value>` checks `Value` against
+    /// `[copy]`).
     ///
-    /// Rejects non-`copy` base types by exact declaration identity. Refuses
-    /// `[linear]`, `carry(...)`, or bounds on other parameters until supported.
+    /// Rejects mismatched arguments by exact declaration identity.
     pub(super) fn domain_type_bounds(
-        &self,
+        &mut self,
         id: MachineId,
+        domain: crate::body::DomainInstance,
         declaration: &crate::source_state::domain::DomainDefinition,
         carrier: ValueType,
         at: crate::SourceOrigin,
     ) -> Checked<()> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Type(what)));
         let typed = self.typed;
-        for parameter in typed.domain_type_parameters(declaration) {
+        for (index, parameter) in typed.domain_type_parameters(declaration).iter().enumerate() {
             if parameter.bounds == crate::source_state::data::DataProperties::default() {
                 continue;
             }
-            let names_carrier = parameter.kind
-                == crate::source_state::data::TypeParameterKind::Type
-                && matches!(
-                    typed.type_reference_table.type_reference(declaration.target_type),
-                    TypeReferenceNode::Named { symbol, .. } if *symbol == parameter.symbol
-                );
-            let copy_bound = crate::source_state::data::DataProperties {
-                multiplicity: language_core::Multiplicity::Unrestricted,
-            };
-            if !names_carrier || parameter.bounds != copy_bound {
-                return unserved("domain application needs its declared type bounds");
-            }
-            let copies = match carrier {
-                ValueType::Scalar(..) => true,
-                ValueType::Record(record, _, _) => self.data_type(id, record)?.is_copyable(),
-                ValueType::Rigid(_) => return unserved("domain on a type parameter"),
-            };
-            if !copies {
-                return Err(crate::reject(
+            if parameter.kind != crate::source_state::data::TypeParameterKind::Type {
+                return Err(foreign_at(
                     id,
-                    at,
-                    format!(
-                        "the domain `{}` admits only a `copy` carrier, and this carrier is not \
-                         `copy`: a type argument must meet the bounds of the parameter it fills",
-                        declaration.name.as_str(),
-                    ),
+                    "non-type domain parameter carries multiplicity bounds",
                 ));
+            }
+            let names_carrier = matches!(
+                typed.type_reference_table.type_reference(declaration.target_type),
+                TypeReferenceNode::Named { symbol, .. } if *symbol == parameter.symbol
+            );
+            let subject = if names_carrier {
+                carrier
+            } else {
+                let argument = typed
+                    .domain_arguments_for_instance(domain.declaration, domain.identity)
+                    .and_then(|arguments| arguments.get(index))
+                    .copied()
+                    .ok_or_else(|| {
+                        foreign_at(
+                            id,
+                            "domain application is missing its argument for a bounded type parameter",
+                        )
+                    })?;
+                self.value_type(id, argument)?
+            };
+            let actual = self.value_multiplicity(id, subject)?;
+            let required = parameter.bounds.multiplicity;
+            let (satisfied, expected_label) = match required {
+                language_core::Multiplicity::Affine => (true, ""),
+                language_core::Multiplicity::Unrestricted => (
+                    actual == terminal_psi::StructuralMultiplicity::Unrestricted,
+                    "copy",
+                ),
+                language_core::Multiplicity::Linear => (
+                    actual == terminal_psi::StructuralMultiplicity::Linear,
+                    "linear",
+                ),
+            };
+            if !satisfied {
+                let message = if names_carrier {
+                    format!(
+                        "the domain `{}` admits only a `{expected_label}` carrier, and this \
+                         carrier is not `{expected_label}`: a type argument must meet the bounds \
+                         of the parameter it fills",
+                        declaration.name.as_str(),
+                    )
+                } else {
+                    format!(
+                        "the domain `{}` requires a `{expected_label}` type argument for \
+                         parameter `{}`, and this argument is not `{expected_label}`: a type \
+                         argument must meet the bounds of the parameter it fills",
+                        declaration.name.as_str(),
+                        parameter.name.as_str(),
+                    )
+                };
+                return Err(crate::reject(id, at, message));
             }
         }
         Ok(())
+    }
+
+    fn value_multiplicity(
+        &self,
+        id: MachineId,
+        value: ValueType,
+    ) -> Checked<terminal_psi::StructuralMultiplicity> {
+        match value {
+            ValueType::Scalar(..) => Ok(terminal_psi::StructuralMultiplicity::Unrestricted),
+            ValueType::Record(record, _, _) => Ok(self.data_type(id, record)?.multiplicity),
+            ValueType::Rigid(rigid) => {
+                let symbol = self
+                    .scope
+                    .iter()
+                    .find_map(|(sym, bound)| (*bound == ValueType::Rigid(rigid)).then_some(*sym))
+                    .ok_or_else(|| foreign_at(id, "rigid type parameter is absent from scope"))?;
+                let owner = self.typed.symbols.get(symbol).parent;
+                let parameter = self
+                    .typed
+                    .declaration_type_parameters(owner)
+                    .iter()
+                    .find(|parameter| parameter.symbol == symbol)
+                    .or_else(|| {
+                        self.typed.prepared_callable_signatures().find_map(|sig| {
+                            self.typed
+                                .state_signature_type_parameters(sig)
+                                .iter()
+                                .find(|parameter| parameter.symbol == symbol)
+                        })
+                    })
+                    .ok_or_else(|| {
+                        foreign_at(
+                            id,
+                            "rigid type parameter has no binder in its declaring scope",
+                        )
+                    })?;
+                Ok(match parameter.bounds.multiplicity {
+                    language_core::Multiplicity::Unrestricted => {
+                        terminal_psi::StructuralMultiplicity::Unrestricted
+                    }
+                    language_core::Multiplicity::Affine => {
+                        terminal_psi::StructuralMultiplicity::Affine
+                    }
+                    language_core::Multiplicity::Linear => {
+                        terminal_psi::StructuralMultiplicity::Linear
+                    }
+                })
+            }
+        }
     }
 
     /// Checks every static base-type eligibility conjunct of an applied domain
@@ -821,5 +899,252 @@ impl Program<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::data::{TypeParameter, TypeParameterKind};
+    use crate::source_state::domain::DomainDefinition;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn domain_theory_in_scope_classifies_prep_error_as_foreign_identity_and_open_as_unsupported() {
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Domain, SymbolNameRef::Static("Bounded")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+                (SymbolKind::Data, SymbolNameRef::Static("Item")),
+            ],
+        );
+        let domain_sym = children.handle_at(0);
+        let param_sym = children.handle_at(1);
+        let item_sym = children.handle_at(2);
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let semantic_id = typed.semantic_domains.intern("Bounded");
+        let type_parameters = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: param_sym,
+            name: "T".into(),
+            kind: TypeParameterKind::Type,
+            bounds: Default::default(),
+        }]);
+        let param_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: param_sym,
+            name: "T".into(),
+        });
+        let item_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: item_sym,
+            name: "Item".into(),
+        });
+        typed.push_domain_definition(DomainDefinition {
+            symbol: domain_sym,
+            name: "Bounded".into(),
+            semantic_id,
+            target_type: param_ref,
+            type_parameters,
+            ..Default::default()
+        });
+
+        let closed_id = typed
+            .retain_domain_application(domain_sym, item_ref, &[])
+            .expect("closed domain application");
+        let open_id = typed
+            .retain_domain_application(domain_sym, param_ref, &[])
+            .expect("open domain application");
+
+        let machine = MachineId::new(1).expect("1 is nonzero");
+        let closed_instance = crate::body::DomainInstance {
+            declaration: domain_sym,
+            identity: closed_id,
+        };
+        let open_instance = crate::body::DomainInstance {
+            declaration: domain_sym,
+            identity: open_id,
+        };
+
+        // Missing prepared theory -> ForeignIdentity.
+        {
+            let program = Program::new(&typed, false);
+            let err = program
+                .domain_theory_in_scope(machine, closed_instance, None)
+                .unwrap_err();
+            assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+            assert_eq!(
+                err.detail,
+                "domain application is missing its prepared theory"
+            );
+        }
+
+        // Open application outside schema scope -> Unsupported.
+        {
+            let program = Program::new(&typed, false);
+            let err = program
+                .domain_theory_in_scope(machine, open_instance, None)
+                .unwrap_err();
+            assert_eq!(err.reason, RefusalReason::Unsupported);
+        }
+
+        // Stage 04 preparation error recorded in application.theory -> ForeignIdentity.
+        typed
+            .applied_domain_applications
+            .set_theory(0, Err("applied domain lost its declaration".to_owned()));
+        {
+            let program = Program::new(&typed, false);
+            let err = program
+                .domain_theory_in_scope(machine, closed_instance, None)
+                .unwrap_err();
+            assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+            assert_eq!(
+                err.detail,
+                "domain application preparation: applied domain lost its declaration"
+            );
+        }
+    }
+
+    #[test]
+    fn domain_type_bounds_checks_copy_and_linear_carrier_multiplicities() {
+        use crate::body::{RecordType, StorageShape, ValueType};
+        use crate::read::Program;
+        use crate::read::places::RecordSource;
+        use crate::source_state::data::DataProperties;
+        use language_core::Multiplicity;
+        use semantic_vocabulary::SemanticDomainId;
+        use terminal_psi::StructuralMultiplicity;
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+                (SymbolKind::Domain, SymbolNameRef::Static("Plain")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("U")),
+                (SymbolKind::Domain, SymbolNameRef::Static("MustConsume")),
+            ],
+        );
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let mut make_domain = |param_sym, domain_sym, name: &'static str, multiplicity| {
+            let param_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+                symbol: param_sym,
+                name: "T".into(),
+            });
+            let type_parameters = typed.data_type_parameters.insert_many([TypeParameter {
+                symbol: param_sym,
+                name: "T".into(),
+                kind: TypeParameterKind::Type,
+                bounds: DataProperties { multiplicity },
+            }]);
+            DomainDefinition {
+                symbol: domain_sym,
+                name: name.into(),
+                semantic_id: SemanticDomainId(1),
+                target_type: param_ref,
+                type_parameters,
+                ..Default::default()
+            }
+        };
+
+        let copy_domain = make_domain(
+            children.handle_at(0),
+            children.handle_at(1),
+            "Plain",
+            Multiplicity::Unrestricted,
+        );
+        let linear_domain = make_domain(
+            children.handle_at(2),
+            children.handle_at(3),
+            "MustConsume",
+            Multiplicity::Linear,
+        );
+
+        let mut program = Program::new(&typed, false);
+        let make_record = |program: &mut Program<'_>, name: &str, multiplicity| {
+            let storage = program.push_record_row(
+                RecordType {
+                    multiplicity,
+                    cleanup: None,
+                    identity: name.into(),
+                    shape: StorageShape::Record(Vec::new()),
+                    requires: Vec::new(),
+                    authored_layout: None,
+                    has_erased_lifetimes: false,
+                    erased: Vec::new(),
+                },
+                RecordSource {
+                    constant_input_owner: None,
+                    declaration: symbols::SymbolHandle::invalid(),
+                    cleanup: None,
+                    application: None,
+                    region_owner: symbols::SymbolHandle::invalid(),
+                    fields: Vec::new(),
+                    cases: Vec::new(),
+                    erased: Vec::new(),
+                },
+            );
+            ValueType::record(storage)
+        };
+
+        let scalar = ValueType::Scalar(
+            semantic_vocabulary::ScalarType::Boolean,
+            crate::body::Qualification::NONE,
+        );
+        let copy_rec = make_record(
+            &mut program,
+            "CopyBox",
+            StructuralMultiplicity::Unrestricted,
+        );
+        let affine_rec = make_record(&mut program, "AffineBox", StructuralMultiplicity::Affine);
+        let linear_rec = make_record(&mut program, "Ticket", StructuralMultiplicity::Linear);
+
+        let machine = MachineId::new(1).expect("1 is nonzero");
+        let at = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+
+        let copy_instance = crate::body::DomainInstance {
+            declaration: copy_domain.symbol,
+            identity: copy_domain.semantic_id,
+        };
+        let linear_instance = crate::body::DomainInstance {
+            declaration: linear_domain.symbol,
+            identity: linear_domain.semantic_id,
+        };
+
+        // `[copy]` admits scalars and `[copy]` records; rejects affine and `[linear]` records.
+        program
+            .domain_type_bounds(machine, copy_instance, &copy_domain, scalar, at)
+            .expect("scalar satisfies [copy]");
+        program
+            .domain_type_bounds(machine, copy_instance, &copy_domain, copy_rec, at)
+            .expect("[copy] record satisfies [copy]");
+        for rejected in [affine_rec, linear_rec] {
+            let err = program
+                .domain_type_bounds(machine, copy_instance, &copy_domain, rejected, at)
+                .unwrap_err();
+            assert!(err.detail.contains("only a `copy` carrier"), "{err:?}");
+        }
+
+        // `[linear]` admits `[linear]` records; rejects scalars, `[copy]`, and affine records.
+        program
+            .domain_type_bounds(machine, linear_instance, &linear_domain, linear_rec, at)
+            .expect("[linear] record satisfies [linear]");
+        for rejected in [scalar, copy_rec, affine_rec] {
+            let err = program
+                .domain_type_bounds(machine, linear_instance, &linear_domain, rejected, at)
+                .unwrap_err();
+            assert!(err.detail.contains("only a `linear` carrier"), "{err:?}");
+        }
     }
 }

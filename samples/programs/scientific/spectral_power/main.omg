@@ -53,11 +53,15 @@ machine main(application: @mutable Application) blocks? terminates? reaches |pro
     machine read(application: @mutable Application) crashes? Trap terminates? blocks? {
         transition application.index < application.length && application.index >= 0 && application.index < 64 { true -> blocks? sample(application), _ -> blocks? finish(application) }
     }
-    machine sample(application: @mutable Application) crashes? Trap terminates? blocks? {
+    machine sample(application: @mutable Application) crashes? Trap terminates? blocks?
+    requires application.index >= 0 && application.index < 64
+    {
         let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition value.valid { true -> blocks? store(application, value.value), _ -> invalid(application) }
     }
-    machine store(application: @mutable Application, value: f64) crashes? Trap terminates? blocks? {
+    machine store(application: @mutable Application, value: f64) crashes? Trap terminates? blocks?
+    requires application.index >= 0 && application.index < 64
+    {
         application.samples[application.index as - |numeric_policy|::Wrapping] = value * 0.001 * application.gain + application.offset;
         application.index = application.index + 1;
         transition { _ -> blocks? read(application) }
@@ -73,7 +77,9 @@ machine main(application: @mutable Application) blocks? terminates? reaches |pro
     machine clear(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < 64 { true -> zero(application), _ -> segment(application) }
     }
-    machine zero(application: @mutable Application) terminates? {
+    machine zero(application: @mutable Application) terminates?
+    requires application.index >= 0 && application.index < 64
+    {
         application.density[application.index as - |numeric_policy|::Wrapping] = 0.0;
         application.index = application.index + 1;
         transition { _ -> clear(application) }
@@ -167,7 +173,9 @@ machine main(application: @mutable Application) blocks? terminates? reaches |pro
     machine accumulate(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index <= application.size / 2 && application.index < 64 { true -> power(application), _ -> next_segment(application) }
     }
-    machine power(application: @mutable Application) terminates? {
+    machine power(application: @mutable Application) terminates?
+    requires application.index >= 0 && application.index < 64
+    {
         let multiplier: f64 = match application.index == 0 || application.index == application.size / 2 { true -> 1.0, _ -> 2.0 };
         let real: f64 = application.real[application.index as - |numeric_policy|::Wrapping]; let imaginary: f64 = application.imaginary[application.index as - |numeric_policy|::Wrapping];
         application.density[application.index as - |numeric_policy|::Wrapping] = application.density[application.index as - |numeric_policy|::Wrapping] + multiplier * (real * real + imaginary * imaginary) / (application.sampling * application.energy);
@@ -187,7 +195,9 @@ machine main(application: @mutable Application) blocks? terminates? reaches |pro
     machine bin(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index <= application.size / 2 && application.index < 64 { true -> output(application), _ -> done(application) }
     }
-    machine output(application: @mutable Application) terminates? {
+    machine output(application: @mutable Application) terminates?
+    requires application.index >= 0 && application.index < 64
+    {
         |report|::field(@mutable application.reader, "frequency_microhz=", 1000000.0 * application.sampling * |float_operations|::F64::from_i32(application.index as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32(application.size as - |numeric_policy|::Wrapping));
         |report|::field(@mutable application.reader, "density_nano=", 1000000000.0 * application.density[application.index as - |numeric_policy|::Wrapping] / |float_operations|::F64::from_i32(application.segments as - |numeric_policy|::Wrapping));
         application.index = application.index + 1;

@@ -14,11 +14,36 @@ use semantic_vocabulary::{
     IntegerMathTerm, PlaceId, Proposition, ScalarTerm, ValueId,
 };
 
+pub trait SubstitutionLookup<K, V> {
+    fn lookup(&self, key: &K) -> Option<&V>;
+}
+
+impl<K: Ord, V> SubstitutionLookup<K, V> for BTreeMap<K, V> {
+    fn lookup(&self, key: &K) -> Option<&V> {
+        self.get(key)
+    }
+}
+
+impl<K: Ord, V> SubstitutionLookup<K, V>
+    for crate::descriptors::descriptor_results::FlatIdMap<K, V>
+{
+    fn lookup(&self, key: &K) -> Option<&V> {
+        self.get(key)
+    }
+}
+
+impl<K: Eq, V> SubstitutionLookup<K, V> for [(K, V)] {
+    fn lookup(&self, key: &K) -> Option<&V> {
+        self.iter()
+            .find_map(|(entry, value)| (entry == key).then_some(value))
+    }
+}
+
 pub fn substitute_proposition_values(
     proposition: &Proposition,
-    substitutions: &BTreeMap<ValueId, ScalarTerm>,
+    substitutions: &(impl SubstitutionLookup<ValueId, ScalarTerm> + ?Sized),
 ) -> Proposition {
-    substitute_proposition_values_with(proposition, &|identity| substitutions.get(&identity))
+    substitute_proposition_values_with(proposition, &|identity| substitutions.lookup(&identity))
 }
 
 pub fn substitute_proposition_values_with<'input>(
@@ -176,10 +201,12 @@ pub fn substitute_proposition_values_with<'input>(
 
 pub fn substitute_proposition_structural_places(
     proposition: &Proposition,
-    substitutions: &BTreeMap<PlaceId, (PlaceId, Vec<CanonicalStructuralPathSegment>)>,
+    substitutions: &(
+         impl SubstitutionLookup<PlaceId, (PlaceId, Vec<CanonicalStructuralPathSegment>)> + ?Sized
+     ),
 ) -> Result<Proposition, &'static str> {
     substitute_proposition_structural_places_with(proposition, &|identity| {
-        substitutions.get(&identity)
+        substitutions.lookup(&identity)
     })
 }
 
@@ -668,9 +695,9 @@ pub fn substitute_bound_scalar_term(
 
 pub(crate) fn substitute_scalar_term_values(
     term: &ScalarTerm,
-    substitutions: &BTreeMap<ValueId, ScalarTerm>,
+    substitutions: &(impl SubstitutionLookup<ValueId, ScalarTerm> + ?Sized),
 ) -> ScalarTerm {
-    substitute_scalar_term_values_with(term, &|identity| substitutions.get(&identity))
+    substitute_scalar_term_values_with(term, &|identity| substitutions.lookup(&identity))
 }
 
 pub(crate) fn substitute_scalar_term_values_with<'input>(

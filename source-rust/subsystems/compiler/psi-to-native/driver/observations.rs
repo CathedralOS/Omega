@@ -62,7 +62,7 @@ pub enum NativePipelineUnit {
 pub struct NativePipelineInvocation {
     pub profile: TargetProfile,
     pub unit: NativePipelineUnit,
-    pub stages: [u64; 8],
+    pub stages: [u64; 7],
     pub fragment_emission_attempts: u64,
     pub image_emission_attempts: u64,
     pub completed: bool,
@@ -89,11 +89,10 @@ pub enum NativePipelineStage {
     InstructionSelection = 2,
     SelectedOptimization = 3,
     RegisterAllocation = 4,
-    PostAllocationMachine = 5,
-    SelectedFormEncoding = 6,
-    ResolvedLayout = 7,
-    FragmentEmission = 8,
-    ImageEmission = 9,
+    SelectedFormEncoding = 5,
+    ResolvedLayout = 6,
+    FragmentEmission = 7,
+    ImageEmission = 8,
 }
 
 pub struct NativePipelineObservation {
@@ -102,7 +101,7 @@ pub struct NativePipelineObservation {
     #[cfg(feature = "test-support")]
     unit: NativePipelineUnit,
     pub(crate) timings: NativeTimings,
-    counts: [AtomicU64; 10],
+    counts: [AtomicU64; 9],
     #[cfg(feature = "test-support")]
     completed: AtomicBool,
 }

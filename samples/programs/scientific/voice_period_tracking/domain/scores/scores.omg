@@ -16,7 +16,9 @@ terminates? crashes? Trap {
             _ -> invalid()
         }
     }
-    machine pair(samples: @[i32 in |numeric_policy|::Wrapping; 32], length: i32 in |numeric_policy|::Wrapping, lag: i32 in |numeric_policy|::Wrapping, cursor: i32 in |numeric_policy|::Wrapping, sum: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping crashes? Trap terminates? {
+    machine pair(samples: @[i32 in |numeric_policy|::Wrapping; 32], length: i32 in |numeric_policy|::Wrapping, lag: i32 in |numeric_policy|::Wrapping, cursor: i32 in |numeric_policy|::Wrapping, sum: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping crashes? Trap terminates?
+    requires cursor >= 0 && cursor < 32 && cursor + lag >= 0 && cursor + lag < 32
+    {
         let difference: i32 in |numeric_policy|::Wrapping = samples[cursor as - |numeric_policy|::Wrapping] - samples[(cursor + lag) as - |numeric_policy|::Wrapping];
         transition { _ -> scan(samples, length, lag, cursor + 1, sum + difference * difference) }
     }

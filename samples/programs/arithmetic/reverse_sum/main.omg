@@ -52,7 +52,9 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     }
 
     // Add the current element, then step the index down by one.
-    machine add(main: @mutable Main) terminates? blocks? {
+    machine add(main: @mutable Main)
+    requires main.i >= 0
+    terminates? blocks? {
         main.acc = main.acc + main.nums[main.i];
         main.i = main.i - 1;
         transition {

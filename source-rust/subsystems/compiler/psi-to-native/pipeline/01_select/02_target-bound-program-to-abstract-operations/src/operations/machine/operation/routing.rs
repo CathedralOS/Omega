@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use crate::operations::ValueTypeTable;
 
 use abstract_operations::AbstractOperation;
 use terminal_psi::{OperationKind, TerminalMachine};
@@ -21,7 +21,7 @@ pub(super) fn lower(
     structural_types: &[terminal_psi::StructuralTypeDeclaration],
     scalar_applications: Option<&psi_scalar_applications::ScalarApplicationValues>,
     access_view_plans: &[terminal_psi::TerminalAccessViewPlan],
-    value_types: &BTreeMap<semantic_vocabulary::ValueId, ScalarType>,
+    value_types: &ValueTypeTable,
     byte_sequence_literals: &[StructuralLiteral<'_>],
     unit_affine_locals: &[StructuralLiteral<'_>],
     lowered_unit_affine_locals: &mut Vec<LoweredAffineLocal>,

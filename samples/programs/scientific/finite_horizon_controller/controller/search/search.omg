@@ -65,7 +65,9 @@ machine sequence_cost(problem: @|model|::Problem, code: i32 in |numeric_policy|:
         }
     }
     machine action(problem: @|model|::Problem, code: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping,
-                 position: i32 in |numeric_policy|::Wrapping, cost: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+                 position: i32 in |numeric_policy|::Wrapping, cost: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
+    requires (divisor as - |numeric_policy|::Wrapping) > 0
+    terminates? {
         let action: i32 in |numeric_policy|::Wrapping = code / divisor % 3 - 1;
         let next: i32 in |numeric_policy|::Wrapping = position + action + problem.drift;
         let error: i32 in |numeric_policy|::Wrapping = next - problem.target;

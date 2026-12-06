@@ -247,20 +247,16 @@ pub(crate) fn emit_realization_object(
         .transpose()
         .map_err(|error| vec![error])?;
     let runtime_provisions = runtime_provisions
-        .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::place));
+        .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::publish));
     let hosted_entry = hosted_entry
-        .map(placement::resolve)
+        .map(placement::publish)
         .transpose()
         .map_err(|error| vec![error])?;
     let physical_entry = physical_entry
-        .map(placement::resolve)
+        .map(placement::publish)
         .transpose()
         .map_err(|error| vec![error])?;
-    let runtime_provisions = runtime_provisions
-        .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::construct));
-    let hosted_entry = hosted_entry.map(object_file::publish);
-    let physical_entry = physical_entry.map(object_file::publish);
-    // Pipeline encode -> layout -> object construction per body so only one body's
+    // Pipeline encode -> object publication per body so only one body's
     // encoding, resolved layout, and placed fragments stay live at a time.
     let objects = BodyRoster {
         root: physical,
@@ -270,67 +266,9 @@ pub(crate) fn emit_realization_object(
         |body| {
             let encoded =
                 compile_body::encode_physical_body(body, observation).map_err(root_error)?;
-            let laid_out =
-                compile_body::layout_encoded_body(encoded, observation).map_err(root_error)?;
-            let text_bytes = observation
-                .timings
-                .is_enabled()
-                .then(|| laid_out.text_byte_count());
-            observation.timings.measure_counted(
-                artifacts::compile_timings::StageMeta::new(
-                    "Native 14",
-                    "PlacedFunctions",
-                    "BodyObjects",
-                ),
-                || compile_body::construct_body_object(laid_out).map_err(root_error),
-                |result| {
-                    let input = text_bytes.unwrap_or(0);
-                    match result {
-                        Ok(object) => artifacts::compile_timings::BoundaryCounts::new(
-                            input,
-                            "emitted_bytes",
-                            object.projection.object().emitted_byte_count(),
-                            "emitted_bytes",
-                        ),
-                        Err(_) => artifacts::compile_timings::BoundaryCounts::input(
-                            input,
-                            "emitted_bytes",
-                        ),
-                    }
-                },
-            )
+            compile_body::publish_encoded_body(encoded, observation).map_err(root_error)
         },
-        |body| {
-            let encoded = body.encode()?;
-            let laid_out = encoded.layout()?;
-            let text_bytes = observation
-                .timings
-                .is_enabled()
-                .then(|| laid_out.text_byte_count());
-            observation.timings.measure_counted(
-                artifacts::compile_timings::StageMeta::new(
-                    "Native 14",
-                    "PlacedFunctions",
-                    "BodyObjects",
-                ),
-                || laid_out.construct_object(),
-                |result| {
-                    let input = text_bytes.unwrap_or(0);
-                    match result {
-                        Ok(object) => artifacts::compile_timings::BoundaryCounts::new(
-                            input,
-                            "emitted_bytes",
-                            object.object.body.emitted_byte_count(),
-                            "emitted_bytes",
-                        ),
-                        Err(_) => artifacts::compile_timings::BoundaryCounts::input(
-                            input,
-                            "emitted_bytes",
-                        ),
-                    }
-                },
-            )
-        },
+        |body| body.encode()?.publish_object(),
     )?;
     let mut private_functions = Vec::with_capacity(objects.private.len());
     let mut private_originals = Vec::with_capacity(objects.private.len());

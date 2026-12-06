@@ -372,14 +372,14 @@ impl CallbackSite<'_> {
             .insert_expression_handles([declaration]);
         let description = expression(
             program,
-            ExpressionNode::Call(TableCallExpression {
+            ExpressionNode::Call(Box::new(TableCallExpression {
                 authored_machine_application: application,
                 target_symbol: query.entry,
                 target: query.name.clone(),
                 arguments,
                 operational_acknowledgement: self.call.operational_acknowledgement,
                 ..Default::default()
-            }),
+            })),
             self.call.source_span,
         );
         let kind = StaticMachineArgument {
@@ -443,7 +443,7 @@ impl CallbackSite<'_> {
         let arguments = program
             .statement_table
             .insert_expression_handles([context, description].into_iter().chain(value));
-        statements.push(StatementNode::Call(TableCall {
+        statements.push(StatementNode::Call(Box::new(TableCall {
             authored_machine_application: application,
             target_symbol: visitor.entry,
             target: visitor.name.clone(),
@@ -453,7 +453,7 @@ impl CallbackSite<'_> {
             discards_result: self.call.discards_result,
             source_span: span,
             ..Default::default()
-        }));
+        })));
     }
 }
 

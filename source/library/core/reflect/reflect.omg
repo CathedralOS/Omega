@@ -91,7 +91,9 @@ machine graph_node<'graph>(graph: @'graph [u8], handle: u64) -> SchemaNode<'grap
         true -> directory(graph, handle, count),
         false -> bad(graph)
     }
-    machine directory(graph: @'graph [u8], handle: u64, count: u64) -> SchemaNode<'graph> crashes? Trap {
+    machine directory(graph: @'graph [u8], handle: u64, count: u64) -> SchemaNode<'graph>
+    requires graph.length >= 64u64
+    crashes? Trap {
         transition count > 0u64 && count <= (graph.length - 64u64) / 16u64 {
             true -> select(graph, handle, count),
             false -> bad(graph)

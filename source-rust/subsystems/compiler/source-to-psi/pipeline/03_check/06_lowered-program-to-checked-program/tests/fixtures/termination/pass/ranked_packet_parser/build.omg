@@ -6,7 +6,7 @@ machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "ranked_packet_parser" };
     let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process|::ProcessExit>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path {
-        location: "../../../../../../../../../../../source/library/system"
+        location: "../../../../../../../../../../../../source/library/system"
     }), @allowed[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);

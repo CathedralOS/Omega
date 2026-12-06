@@ -707,7 +707,7 @@ fn run_type_parser<'tokens, 'source>(
                         };
                         let reference = syntax_trees
                             .type_references
-                            .insert(TypeReferenceNode::StaticSelection(selection));
+                            .insert(TypeReferenceNode::StaticSelection(Box::new(selection)));
                         input = rest;
                         step = if position != TypePosition::WithoutDomainSuffix
                             && input.at_contextual("in")

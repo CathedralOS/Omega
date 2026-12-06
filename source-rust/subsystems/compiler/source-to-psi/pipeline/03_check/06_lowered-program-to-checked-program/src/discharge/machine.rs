@@ -7,7 +7,7 @@ use super::knowledge_index::KnowledgeIndex;
 use super::preparation::{ModuleReplays, PreparedMachine, with_prepared_machine};
 use super::substitution::{
     ErasedTerms, entry_snapshot_conjuncts, erased_actuals, position, published, push_knowledge,
-    result_equation, returned_guarantee, substitute,
+    result_equation, returned_guarantee, semantics_refusal, substitute,
 };
 use super::{Discharged, MachineDischarge, TargetCondition, WindowUse, refusal, terminal_machine};
 use crate::calls::call_contracts;
@@ -1123,6 +1123,26 @@ pub(super) fn form_body_facts<'a>(
                     ProgramPoint::AfterOperation(operation.id),
                     Justification::OperationSemantics(operation.id),
                 );
+            }
+            // A Trapping integer operation only reaches its normal successor
+            // when its trap predicate does not trigger, so its completion
+            // condition holds after the operation alongside its result equation.
+            if let Some(semantics) =
+                terminal_semantics::trapping_integer_semantics(operation, types)
+                    .map_err(semantics_refusal(lowered.id, operation.id))?
+            {
+                let completes = semantics
+                    .completes()
+                    .kernel_proposition()
+                    .map_err(semantics_refusal(lowered.id, operation.id))?;
+                if !matches!(completes, Proposition::Truth) {
+                    push_knowledge(
+                        tables,
+                        completes,
+                        ProgramPoint::AfterOperation(operation.id),
+                        Justification::OperationSemantics(operation.id),
+                    );
+                }
             }
             match operation.kind {
                 terminal_psi::OperationKind::PortWrite { port, value, .. } => {

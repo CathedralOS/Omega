@@ -58,14 +58,7 @@ fn physical_frames_compose_before_bytes_exist_and_hosted_demand_remains_unbounde
     let mut program = program();
     let demand = derive_physical_stack_demand(&program, machine(1), vec![]).unwrap();
     assert_eq!(demand.ceiling_bytes(), Some(112));
-    assert_eq!(
-        demand
-            .contributing_machines()
-            .iter()
-            .copied()
-            .collect::<Vec<_>>(),
-        [machine(1), machine(2)]
-    );
+    assert_eq!(demand.contributing_machines(), [machine(1), machine(2)]);
     let entry = demand.with_entry_cost(24, 32).unwrap();
     assert_eq!(entry.ceiling_bytes(), Some(136));
     assert_eq!(entry.stack_alignment(), 32);

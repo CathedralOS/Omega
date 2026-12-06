@@ -361,7 +361,7 @@ machine use(byte: u8) { }"
             "machine build_entry(path: @[u8], index: bool) requires path.length > 2 { use(path[index]); }
 machine use(byte: u8) { }"
         ),
-        "typing byte view index that is not a plain fixed integer while reading the body of `build_entry`"
+        "rejected: byte view index that is not a plain fixed integer while reading the body of `build_entry`"
     );
 }
 

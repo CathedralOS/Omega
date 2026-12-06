@@ -1,7 +1,7 @@
 data Lease [linear] { slot: u8; }
 data Held [linear] = Lease;
 data Count [linear] = u64;
-machine twice(n: Count) -> u64 {
+machine twice(n: Count) -> u64 requires n <= 1000 {
     let m: Count = n;
     n + m
 }

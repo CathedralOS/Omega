@@ -14,13 +14,17 @@ invokes |console|::Console
             _ -> done()
         }
     }
-    machine select(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates? {
+    machine select(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates?
+    requires divisor > 0
+    {
         transition value >= divisor || started || divisor == 1 {
             true -> emit(value, divisor),
             _ -> smaller(value, divisor)
         }
     }
-    machine emit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine emit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) terminates?
+    requires divisor > 0
+    {
         |console|::Console::write_byte((48 + value / divisor) as - |numeric_policy|::Wrapping);
         transition divisor > 1 {
             true -> digits(value % divisor, divisor / 10, true),

@@ -302,11 +302,50 @@ impl Denotation {
                 Ok(None)
             }
             (
-                ScalarTerm::ExactIntegerDivide { left, right, .. },
+                ScalarTerm::ExactIntegerDivide {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::WrappingIntegerDivide {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::SaturatingIntegerDivide {
+                    scalar_type,
+                    left,
+                    right,
+                },
                 IntegerMathTerm::Quotient(ml, mr),
-            )
-            | (
-                ScalarTerm::ExactIntegerRemainder { left, right, .. },
+            ) if matches!(scalar, ScalarTerm::ExactIntegerDivide { .. })
+                || scalar_type.sign() == IntegerSign::Unsigned =>
+            {
+                let (s_l, s_r, m_l, m_r) = (
+                    self.fixed_scalar_term(left)?,
+                    self.fixed_scalar_term(right)?,
+                    self.math_term(ml)?,
+                    self.math_term(mr)?,
+                );
+                let (Some(eq_l), Some(eq_r)) = (
+                    self.exact_scalar_correspondence(left, ml)?,
+                    self.exact_scalar_correspondence(right, mr)?,
+                ) else {
+                    return Ok(None);
+                };
+                let (_, ops) = self.integer_div_ops()?;
+                let head = self.constant(ops.int_quot);
+                let (mid, cong) =
+                    self.source_binary_congruence(int, head, st, s_l, s_r, m_l, eq_l, m_r, eq_r)?;
+                if self.arena.structurally_equal(mid, mt) {
+                    return Ok(Some(cong));
+                }
+                Ok(None)
+            }
+            (
+                ScalarTerm::ExactIntegerRemainder { left, right, .. }
+                | ScalarTerm::WrappingIntegerRemainder { left, right, .. }
+                | ScalarTerm::SaturatingIntegerRemainder { left, right, .. },
                 IntegerMathTerm::Remainder(ml, mr),
             ) => {
                 let (s_l, s_r, m_l, m_r) = (
@@ -322,11 +361,7 @@ impl Denotation {
                     return Ok(None);
                 };
                 let (_, ops) = self.integer_div_ops()?;
-                let head = self.constant(if matches!(math, IntegerMathTerm::Quotient(..)) {
-                    ops.int_quot
-                } else {
-                    ops.int_rem
-                });
+                let head = self.constant(ops.int_rem);
                 let (mid, cong) =
                     self.source_binary_congruence(int, head, st, s_l, s_r, m_l, eq_l, m_r, eq_r)?;
                 if self.arena.structurally_equal(mid, mt) {
@@ -338,11 +373,6 @@ impl Denotation {
                 ScalarTerm::WrappingIntegerDivide { left, right, .. }
                 | ScalarTerm::SaturatingIntegerDivide { left, right, .. },
                 IntegerMathTerm::Quotient(ml, mr),
-            )
-            | (
-                ScalarTerm::WrappingIntegerRemainder { left, right, .. }
-                | ScalarTerm::SaturatingIntegerRemainder { left, right, .. },
-                IntegerMathTerm::Remainder(ml, mr),
             ) => {
                 let Some((op, _, _)) = IntegerOperation::from_scalar_term(scalar) else {
                     return Ok(None);
@@ -375,18 +405,12 @@ impl Denotation {
                 Ok(None)
             }
             (
-                ScalarTerm::ExactIntegerShiftLeft {
-                    value_type,
-                    count_type,
-                    value,
-                    count,
-                },
+                ScalarTerm::ExactIntegerShiftLeft { value, count, .. },
                 IntegerMathTerm::ShiftLeft {
                     value: mv,
                     count: mc,
                 },
             ) => {
-                let op = IntegerOperation::Shift(ShiftOp::ExactShl, *value_type, *count_type);
                 let (s_v, s_c, m_v, m_c) = (
                     self.fixed_scalar_term(value)?,
                     self.fixed_scalar_term(count)?,
@@ -399,14 +423,24 @@ impl Denotation {
                 ) else {
                     return Ok(None);
                 };
-                let op_pos = self.integer_operation(op)?;
-                let op_head = self.constant(op_pos);
-                let (op_m, cong) = self
-                    .source_binary_congruence(int, op_head, st, s_v, s_c, m_v, eq_v, m_c, eq_c)?;
-                let law_eq = self.law(CoreLaw::ExactOperationId(op), &[m_v, m_c])?;
+                let (core, _, _, pow2) = self.ensure_integer_pow2_laws()?;
+                let pow2_head = self.constant(pow2.int_pow2);
+                let mul_head = self.constant(core.int_mul);
+                let pow_s = self.pow2_term(s_c)?;
                 let pow = self.pow2_term(m_c)?;
-                let mul_pow = self.binary_terms(BinaryOp::Mul, m_v, pow)?;
-                let eq = self.transitivity(int, st, op_m, mul_pow, cong, law_eq);
+                let eq_pow = if self.arena.structurally_equal(s_c, m_c) {
+                    self.refl(int, pow_s)
+                } else {
+                    let shifted_l = shift(&mut self.arena, pow_s, 0, 2);
+                    let v1 = self.var(1);
+                    let rhs = self.app(pow2_head, v1);
+                    let body = self.id(int, shifted_l, rhs);
+                    let base = self.refl(int, pow_s);
+                    self.id_elim(int, s_c, m_c, eq_c, base, body)
+                };
+                let (mul_pow, eq) = self.source_binary_congruence(
+                    int, mul_head, st, s_v, pow_s, m_v, eq_v, pow, eq_pow,
+                )?;
                 if self.arena.structurally_equal(mul_pow, mt) {
                     return Ok(Some(eq));
                 }
@@ -418,9 +452,57 @@ impl Denotation {
                     let one_left = self.app(one_left_head, pow);
                     return Ok(Some(self.transitivity(int, st, mul_pow, pow, eq, one_left)));
                 }
-                if eval_closed_math(math)?.is_some_and(|v| {
-                    closed_predicates::PredicateBudget::admits_literal_bits(v.bit_length())
-                }) {
+                if let Some(cv) = eval_closed_math(math)?
+                    && closed_predicates::PredicateBudget::admits_literal_bits(cv.bit_length())
+                {
+                    if let (Some((av, av_t, eq_v_norm)), Some((kv, exp_t, eq_c_norm))) = (
+                        self.source_integer_value(m_v, 0)?,
+                        self.source_integer_value(m_c, 0)?,
+                    ) && !kv.is_negative()
+                        && let Some(exp) = kv.to_u64()
+                        && exp <= 128
+                        && closed_predicates::PredicateBudget::admits_literal_bits(exp as usize + 1)
+                    {
+                        let (_, _, pow2_eq_exp) = self.pow2_binary_literal_eq(exp)?;
+                        let p2_val = BigInt::from_u64(1).shl_bits(exp as usize);
+                        let p2_t = self.math_literal(p2_val.clone())?;
+                        let pow2_eq = if self.arena.structurally_equal(m_c, exp_t) {
+                            pow2_eq_exp
+                        } else {
+                            let (_, _, _, pow2_laws) = self.ensure_integer_pow2_laws()?;
+                            let pow2_head = self.constant(pow2_laws.int_pow2);
+                            let pow2_exp = self.app(pow2_head, exp_t);
+                            let eq_mc = self.source_congruence(pow2_head, m_c, exp_t, eq_c_norm)?;
+                            self.transitivity(int, pow, pow2_exp, p2_t, eq_mc, pow2_eq_exp)
+                        };
+                        let mul_pos = self.binary_op_position(BinaryOp::Mul)?;
+                        let mul_head = self.constant(mul_pos);
+                        let (mul_p2, eq_p2) = self.source_binary_congruence(
+                            int, mul_head, mul_pow, m_v, pow, av_t, eq_v_norm, p2_t, pow2_eq,
+                        )?;
+                        let eq_to_p2 = self.transitivity(int, st, mul_pow, mul_p2, eq, eq_p2);
+                        if self.arena.structurally_equal(p2_t, mt) && av == BigInt::from_u64(1) {
+                            let (_, _, mul_laws) = self.ensure_integer_mul_laws()?;
+                            let one_left_head = self.constant(mul_laws.int_mul_one_left);
+                            let one_left = self.app(one_left_head, p2_t);
+                            return Ok(Some(
+                                self.transitivity(int, st, mul_p2, mt, eq_to_p2, one_left),
+                            ));
+                        }
+                        if let Some(eq_mul) = self.numeral_binary_equation_big(
+                            BinaryOp::Mul,
+                            av,
+                            p2_val,
+                            cv,
+                            av_t,
+                            p2_t,
+                            mt,
+                        )? {
+                            return Ok(Some(
+                                self.transitivity(int, st, mul_p2, mt, eq_to_p2, eq_mul),
+                            ));
+                        }
+                    }
                     return Ok(Some(eq));
                 }
                 Ok(None)
@@ -499,6 +581,39 @@ impl Denotation {
         Some((motive, zero_branch, one_branch))
     }
 
+    fn closed_atomic_inhabitant(
+        &mut self,
+        cur: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if let Some((ty, l, r)) = self.identity_parts(cur) {
+            return Ok(self
+                .arena
+                .structurally_equal(l, r)
+                .then(|| self.refl(ty, l)));
+        }
+        let Some(rel) = self.integer_relation(cur) else {
+            return Ok(None);
+        };
+        let (strict, l, r) = match rel {
+            IntegerRelation::LessThan { left, right } => (true, left, right),
+            IntegerRelation::LessOrEqual { left, right } => (false, left, right),
+            IntegerRelation::Equality { .. } => return Ok(None),
+        };
+        if let (Some(lv), Some(rv)) = (self.closed_math_value(l), self.closed_math_value(r)) {
+            if !strict && lv == rv {
+                return self.le_refl(l).map(Some);
+            }
+            if lv < rv
+                && let (Some(li), Some(ri)) = (integer_value_of(&lv), integer_value_of(&rv))
+            {
+                let s = self.literal_order(li, ri)?;
+                return Ok(Some(if strict { s } else { self.le_of_lt(l, r, s)? }));
+            }
+            return Ok(None);
+        }
+        self.bitwise_and_closed_bound_inhabitant(strict, l, r)
+    }
+
     pub(super) fn closed_inhabitant(
         &mut self,
         goal: TermHandle,
@@ -510,35 +625,21 @@ impl Denotation {
             One,
             Body(TermHandle),
         }
-        let (mut pending, mut cur) = (Vec::new(), goal);
+        let mut pending = Vec::new();
+        let mut cur = goal;
         'descend: loop {
-            let mut val = if let Some((ty, l, r)) = self.identity_parts(cur) {
-                self.arena
-                    .structurally_equal(l, r)
-                    .then(|| self.refl(ty, l))
-            } else if let Some(rel) = self.integer_relation(cur) {
-                let (strict, l, r) = match rel {
-                    IntegerRelation::LessThan { left, right } => (true, left, right),
-                    IntegerRelation::LessOrEqual { left, right } => (false, left, right),
-                    IntegerRelation::Equality { .. } => {
-                        (false, TermHandle::invalid(), TermHandle::invalid())
-                    }
-                };
-                if !l.is_valid() {
-                    None
-                } else if let (Some(lv), Some(rv)) =
-                    (self.closed_math_value(l), self.closed_math_value(r))
+            let mut val = if let Some(inh) = self.closed_atomic_inhabitant(cur)? {
+                Some(inh)
+            } else if self.identity_parts(cur).is_some() || self.integer_relation(cur).is_some() {
+                let mut rem = MAX_ELABORATION_NODES;
+                if let Some((norm, reps)) = self.normalize_transport_term(cur, &mut rem)?
+                    && !reps.is_empty()
+                    && let Some(mut inh) = self.closed_atomic_inhabitant(norm)?
                 {
-                    if !strict && lv == rv {
-                        Some(self.le_refl(l)?)
-                    } else if lv < rv
-                        && let (Some(li), Some(ri)) = (integer_value_of(&lv), integer_value_of(&rv))
-                    {
-                        let s = self.literal_order(li, ri)?;
-                        Some(if strict { s } else { self.le_of_lt(l, r, s)? })
-                    } else {
-                        None
+                    for rep in reps.into_iter().rev() {
+                        inh = self.replace_evidence(rep, inh, true);
                     }
+                    Some(inh)
                 } else {
                     None
                 }
@@ -641,6 +742,16 @@ impl Denotation {
         ev: TermHandle,
         goal: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if matches!(self.arena.get(prem), Term::Empty) {
+            return Ok(Some(self.empty_elim(goal, ev)));
+        }
+        if let Term::Pi { domain, codomain } = self.arena.get(prem)
+            && matches!(self.arena.get(codomain), Term::Empty)
+            && let Some(inh) = self.closed_inhabitant(domain)?
+        {
+            let absurd = self.app(ev, inh);
+            return Ok(Some(self.empty_elim(goal, absurd)));
+        }
         if let Some((ty, l, r)) = self.identity_parts(prem) {
             if self.arena.structurally_equal(ty, self.two) {
                 let left_lit = if self.arena.structurally_equal(l, self.two_one) {
@@ -866,10 +977,18 @@ impl Denotation {
                     (Term::Pi { .. }, Term::Id { ty, .. })
                         if self.arena.structurally_equal(ty, self.two) =>
                     {
-                        self.boolean_negation_to_complement(x.p, x.g, x.e)
+                        if let Some(ev) = self.boolean_negation_to_complement(x.p, x.g, x.e) {
+                            Some(ev)
+                        } else {
+                            self.negated_proposition_to_two(x.p, x.g, x.e)?
+                        }
                     }
                     (_, Term::Id { ty, .. }) if self.arena.structurally_equal(ty, self.two) => {
-                        self.integer_comparison_to_two(x.p, x.g, x.e)?
+                        if let Some(ev) = self.integer_comparison_to_two(x.p, x.g, x.e)? {
+                            Some(ev)
+                        } else {
+                            self.conjunction_to_two(x.p, x.g, x.e)?
+                        }
                     }
                     _ => None,
                 },
@@ -1197,6 +1316,7 @@ impl Denotation {
             });
         }
         let mut rem = MAX_ELABORATION_NODES;
+        self.simplify_closed_equations(&mut eqs, &mut rem)?;
         let Some((mut np, mut fwd)) = self.expand_equations(pt, &eqs, &mut rem)? else {
             return Ok(None);
         };
@@ -1225,12 +1345,20 @@ impl Denotation {
                 return Ok(None);
             };
             let checked = self.denote(&closed)?;
-            if !self.arena.structurally_equal(ng, checked) {
+            let Some((norm_checked, checked_fwd)) =
+                self.normalize_transport_term(checked, &mut rem)?
+            else {
+                return Ok(None);
+            };
+            if !self.arena.structurally_equal(ng, norm_checked) {
                 return Ok(None);
             }
             // This is the existing closed IEEE decision. The replacements below
             // carry it back to the actual operands by identity elimination.
             ev = self.decision(checked)?;
+            for rep in checked_fwd {
+                ev = self.replace_evidence(rep, ev, false);
+            }
         } else if truth_prem
             && let Some((ty, v, _)) = self
                 .identity_parts(ng)
@@ -1254,6 +1382,94 @@ impl Denotation {
         Ok(Some(ev))
     }
 
+    fn collect_reachable_handles(&self, root: TermHandle, seen: &mut BTreeSet<u32>) {
+        let mut stack = vec![root];
+        while let Some(h) = stack.pop() {
+            if !seen.insert(h.arena_index()) {
+                continue;
+            }
+            let term = self.arena.get(h);
+            if let Some((cs, len, _)) = Self::term_children(&term) {
+                for &c in &cs[..len] {
+                    stack.push(c);
+                }
+            }
+        }
+    }
+
+    fn is_closed_literal(&self, term: TermHandle) -> bool {
+        self.closed_math_value(term).is_some()
+            || self.arena.structurally_equal(term, self.two_zero)
+            || self.arena.structurally_equal(term, self.two_one)
+    }
+
+    /// Collapse equations whose right-hand sides fold to closed literals once, so
+    /// chained definitions (such as multi-step LCG/arithmetic chains) substitute
+    /// directly in O(N) instead of re-expanding and re-folding at every use site.
+    fn simplify_closed_equations(
+        &mut self,
+        eqs: &mut [Equation],
+        rem: &mut u64,
+    ) -> Result<(), BoundedDenotationError> {
+        if eqs.len() < 2 {
+            return Ok(());
+        }
+        let mut closed = vec![false; eqs.len()];
+        let mut closed_eqs = Vec::new();
+        for (i, eq) in eqs.iter().enumerate() {
+            if self.is_closed_literal(eq.to) {
+                closed[i] = true;
+                closed_eqs.push(*eq);
+            }
+        }
+        for _ in 0..eqs.len() {
+            let mut progressed = false;
+            for i in 0..eqs.len() {
+                if closed[i] {
+                    continue;
+                }
+                let mut local_rem = (*rem).min(MAX_ELABORATION_NODES / 4);
+                let Some((expanded, mut reps)) =
+                    self.expand_equations(eqs[i].to, &closed_eqs, &mut local_rem)?
+                else {
+                    continue;
+                };
+                let Some((norm, norm_reps)) =
+                    self.normalize_transport_term(expanded, &mut local_rem)?
+                else {
+                    continue;
+                };
+                if !self.is_closed_literal(norm) {
+                    continue;
+                }
+                reps.extend(norm_reps);
+                let mut ev = eqs[i].evidence;
+                let id_c = shift(&mut self.arena, eqs[i].carrier, 0, 1);
+                let id_from = shift(&mut self.arena, eqs[i].from, 0, 1);
+                for rep in reps {
+                    let id_ctx = self.id(id_c, id_from, rep.context);
+                    ev = self.replace_evidence(
+                        Replacement {
+                            equation: rep.equation,
+                            context: id_ctx,
+                        },
+                        ev,
+                        false,
+                    );
+                }
+                eqs[i].to = norm;
+                eqs[i].evidence = ev;
+                closed[i] = true;
+                closed_eqs.push(eqs[i]);
+                progressed = true;
+            }
+            if !progressed {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn expand_equations(
         &mut self,
         mut stmt: TermHandle,
@@ -1261,9 +1477,14 @@ impl Denotation {
         rem: &mut u64,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
         let mut reps = Vec::new();
+        let mut reachable = BTreeSet::new();
+        self.collect_reachable_handles(stmt, &mut reachable);
         for _ in 0..=eqs.len() {
             let mut changed = false;
             for &eq in eqs {
+                if !reachable.contains(&eq.from.arena_index()) {
+                    continue;
+                }
                 let Some((next, ctx)) = self.replacement_context(stmt, eq, 0, rem)? else {
                     return Ok(None);
                 };
@@ -1273,6 +1494,7 @@ impl Denotation {
                         context: ctx,
                     });
                     stmt = next;
+                    self.collect_reachable_handles(eq.to, &mut reachable);
                     changed = true;
                 }
             }
@@ -1311,12 +1533,30 @@ impl Denotation {
         depth: u32,
         rem: &mut u64,
     ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
+        let mut memo = BTreeMap::new();
+        self.replacement_context_memo(orig, eq, depth, rem, &mut memo)
+    }
+
+    fn replacement_context_memo(
+        &mut self,
+        orig: TermHandle,
+        eq: Equation,
+        depth: u32,
+        rem: &mut u64,
+        memo: &mut BTreeMap<(u32, u32), (TermHandle, TermHandle)>,
+    ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
+        let key = (orig.arena_index(), depth);
+        if let Some(&cached) = memo.get(&key) {
+            return Ok(Some(cached));
+        }
         let Some(r) = rem.checked_sub(1) else {
             return Ok(None);
         };
         *rem = r;
         if orig == eq.from {
-            return Ok(Some((eq.to, self.var(depth))));
+            let res = (eq.to, self.var(depth));
+            memo.insert(key, res);
+            return Ok(Some(res));
         }
         let term = self.arena.get(orig);
         match term {
@@ -1327,10 +1567,14 @@ impl Denotation {
                 } else {
                     p
                 };
-                return Ok(Some((orig, if s == p { orig } else { self.var(s) })));
+                let res = (orig, if s == p { orig } else { self.var(s) });
+                memo.insert(key, res);
+                return Ok(Some(res));
             }
             Term::Constant { .. } | Term::Sort(_) | Term::Two | Term::TwoZero | Term::TwoOne => {
-                return Ok(Some((orig, orig)));
+                let res = (orig, orig);
+                memo.insert(key, res);
+                return Ok(Some(res));
             }
             _ => {}
         }
@@ -1346,17 +1590,18 @@ impl Denotation {
             } else {
                 depth
             };
-            let Some((rw, ctx)) = self.replacement_context(cs[i], eq, d, rem)? else {
+            let Some((rw, ctx)) = self.replacement_context_memo(cs[i], eq, d, rem, memo)? else {
                 return Ok(None);
             };
             rws[i] = rw;
             ctxs[i] = ctx;
         }
-        let (rw_h, ctx_h) = (
+        let res = (
             self.rebuild_term(&term, orig, rws),
             self.rebuild_term(&term, orig, ctxs),
         );
-        Ok(Some((rw_h, ctx_h)))
+        memo.insert(key, res);
+        Ok(Some(res))
     }
 
     fn swap_tagged_sum(&mut self, z: TermHandle, o: TermHandle, ev: TermHandle) -> TermHandle {
@@ -1781,7 +2026,11 @@ impl Denotation {
         rem: &mut u64,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
         let mut reps = Vec::new();
-        while let Some(eq) = self.find_transport_rewrite(stmt, rem)? {
+        loop {
+            let mut visited = BTreeSet::new();
+            let Some(eq) = self.find_transport_rewrite(stmt, rem, &mut visited)? else {
+                break;
+            };
             let Some((next, ctx)) = self.replacement_context(stmt, eq, 0, rem)? else {
                 return Ok(None);
             };
@@ -1801,7 +2050,11 @@ impl Denotation {
         &mut self,
         term: TermHandle,
         rem: &mut u64,
+        visited: &mut BTreeSet<u32>,
     ) -> Result<Option<Equation>, BoundedDenotationError> {
+        if !visited.insert(term.arena_index()) {
+            return Ok(None);
+        }
         let Some(r) = rem.checked_sub(1) else {
             return Ok(None);
         };
@@ -1809,7 +2062,7 @@ impl Denotation {
         let orig = self.arena.get(term);
         if let Some((cs, len, _)) = Self::term_children(&orig) {
             for &child in &cs[..len] {
-                if let Some(eq) = self.find_transport_rewrite(child, rem)? {
+                if let Some(eq) = self.find_transport_rewrite(child, rem, visited)? {
                     return Ok(Some(eq));
                 }
             }
@@ -1854,6 +2107,47 @@ impl Denotation {
                 }));
             }
         }
+        // Closed `int_wrap_range lo modulus x = x` when `lo <= x < lo + modulus`.
+        if let Term::Apply {
+            function: inner_fn,
+            argument: mid_arg,
+        } = self.arena.get(function)
+            && let Term::Apply {
+                function: head3,
+                argument: first_arg,
+            } = self.arena.get(inner_fn)
+            && let Term::Constant {
+                declaration: decl3, ..
+            } = self.arena.get(head3)
+            && self
+                .tables
+                .integer_theory
+                .div_ops()
+                .is_some_and(|ops| decl3 == ops.int_wrap_range)
+            && let (Some(lo_v), Some(mod_v), Some(x_v)) = (
+                self.closed_math_value(first_arg),
+                self.closed_math_value(mid_arg),
+                self.closed_math_value(argument),
+            )
+            && !mod_v.is_negative()
+            && !mod_v.is_zero()
+            && lo_v <= x_v
+        {
+            let hi_v = lo_v.add(&mod_v);
+            if x_v < hi_v
+                && let Some(evidence) = self.prove_closed_int_wrap_range_id(
+                    &lo_v, &mod_v, &x_v, first_arg, mid_arg, argument,
+                )?
+            {
+                let int = self.integer_constant()?;
+                return Ok(Some(Equation {
+                    carrier: int,
+                    from: term,
+                    to: argument,
+                    evidence,
+                }));
+            }
+        }
         let Term::Apply {
             function: head,
             argument: left,
@@ -1865,6 +2159,21 @@ impl Denotation {
             return Ok(None);
         };
         let right = argument;
+        // Symmetric IEEE-754 equality (`eq(a, b) = eq(b, a)`): orient operands
+        // by arena index so comparisons whose operands swapped under
+        // value-equality canonicalization meet at the same term.
+        if let Some(format) = self.ieee_equal_comparison_format(declaration)
+            && left.arena_index() > right.arena_index()
+        {
+            let swapped = self.arena.apply_arguments(head, &[right, left]);
+            let evidence = self.ieee_equal_symmetry(format, left, right)?;
+            return Ok(Some(Equation {
+                carrier: self.two,
+                from: term,
+                to: swapped,
+                evidence,
+            }));
+        }
         // Binary arithmetic operations (`+`, `-`, `*`): closed numeral folding and zero/one identities.
         if let Some(bin_op) = self
             .tables
@@ -1920,6 +2229,40 @@ impl Denotation {
                     evidence,
                 }));
             }
+            // Reassociate `(x + c1) + c2` to `x + (c1 + c2)` when both offsets
+            // are closed numerals, so the next rewrite step folds `c1 + c2`
+            // (and drops `+ 0` if they cancel) without falling back to an
+            // unbound primitive decision assumption on `x`.
+            if bin_op == BinaryOp::Add
+                && self.closed_math_value(right).is_some()
+                && let Term::Apply {
+                    function: inner_fn,
+                    argument: inner_right,
+                } = self.arena.get(left)
+                && let Term::Apply {
+                    function: inner_head,
+                    argument: inner_left,
+                } = self.arena.get(inner_fn)
+                && matches!(
+                    self.arena.get(inner_head),
+                    Term::Constant { declaration: d, .. } if d == declaration
+                )
+                && self.closed_math_value(inner_right).is_some()
+            {
+                let (_, order) = self.ensure_integer_order_laws()?;
+                let assoc = self.constant(order.int_add_assoc);
+                let evidence = self
+                    .arena
+                    .apply_arguments(assoc, &[inner_left, inner_right, right]);
+                let rhs_sum = self.arena.apply_binary(head, inner_right, right);
+                let to = self.arena.apply_binary(head, inner_left, rhs_sum);
+                return Ok(Some(Equation {
+                    carrier: int,
+                    from: term,
+                    to,
+                    evidence,
+                }));
+            }
             if bin_op == BinaryOp::Sub && self.closed_math_value(right).is_some_and(|v| v.is_zero())
             {
                 let (_, order) = self.ensure_integer_order_laws()?;
@@ -1953,6 +2296,72 @@ impl Denotation {
                 }));
             }
             return Ok(None);
+        }
+        // Closed mathematical division, remainder, and floor division (`int_quot`, `int_rem`, `int_floor_div`).
+        if let Some(div_ops) = self.tables.integer_theory.div_ops()
+            && (declaration == div_ops.int_quot
+                || declaration == div_ops.int_rem
+                || declaration == div_ops.int_floor_div)
+            && let (Some(lv), Some(rv)) =
+                (self.closed_math_value(left), self.closed_math_value(right))
+            && !rv.is_zero()
+        {
+            let int = self.integer_constant()?;
+            if declaration == div_ops.int_quot {
+                if let Some((_, res_t, evidence)) =
+                    self.prove_closed_int_quot(&lv, &rv, left, right)?
+                {
+                    return Ok(Some(Equation {
+                        carrier: int,
+                        from: term,
+                        to: res_t,
+                        evidence,
+                    }));
+                }
+            } else if declaration == div_ops.int_rem {
+                if let Some((_, res_t, evidence)) =
+                    self.prove_closed_int_rem(&lv, &rv, left, right)?
+                {
+                    return Ok(Some(Equation {
+                        carrier: int,
+                        from: term,
+                        to: res_t,
+                        evidence,
+                    }));
+                }
+            } else if !rv.is_negative()
+                && let Some((_, res_t, evidence)) =
+                    self.prove_closed_int_floor_div(&lv, &rv, left, right)?
+            {
+                return Ok(Some(Equation {
+                    carrier: int,
+                    from: term,
+                    to: res_t,
+                    evidence,
+                }));
+            }
+        }
+        // Closed nonnegative bitwise AND and OR (`int_and`, `int_or`).
+        if let Some(bw_ops) = self.tables.integer_theory.bitwise_ops()
+            && (declaration == bw_ops.int_and || declaration == bw_ops.int_or)
+            && let (Some(lv), Some(rv)) =
+                (self.closed_math_value(left), self.closed_math_value(right))
+            && !lv.is_negative()
+            && !rv.is_negative()
+            && let (Some(lu), Some(ru)) = (lv.to_u128(), rv.to_u128())
+        {
+            let is_and = declaration == bw_ops.int_and;
+            let int = self.integer_constant()?;
+            if let Some((res_t, evidence)) =
+                self.prove_closed_nonneg_bitwise(is_and, lu, ru, left, right)?
+            {
+                return Ok(Some(Equation {
+                    carrier: int,
+                    from: term,
+                    to: res_t,
+                    evidence,
+                }));
+            }
         }
         // Exact integer div/rem/shl correspondence to mathematical operations.
         if let Some(&op) = self.tables.integer_operation_by_decl.get(&declaration) {
@@ -2127,6 +2536,1075 @@ impl Denotation {
         }
         Ok(None)
     }
+
+    fn closed_literal_order(
+        &mut self,
+        strict: bool,
+        a: &BigInt,
+        b: &BigInt,
+        a_t: TermHandle,
+        b_t: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if !strict && a == b {
+            return Ok(Some(self.le_refl(a_t)?));
+        }
+        if a >= b {
+            return Ok(None);
+        }
+        let (Some(ai), Some(bi)) = (integer_value_of(a), integer_value_of(b)) else {
+            return Ok(None);
+        };
+        let lt = self.literal_order(ai, bi)?;
+        Ok(Some(if strict {
+            lt
+        } else {
+            self.le_of_lt(a_t, b_t, lt)?
+        }))
+    }
+
+    fn int_and_parts(&self, term: TermHandle) -> Option<(TermHandle, TermHandle)> {
+        let bw_ops = self.tables.integer_theory.bitwise_ops()?;
+        let Term::Apply {
+            function,
+            argument: right,
+        } = self.arena.get(term)
+        else {
+            return None;
+        };
+        let Term::Apply {
+            function: head,
+            argument: left,
+        } = self.arena.get(function)
+        else {
+            return None;
+        };
+        let Term::Constant { declaration, .. } = self.arena.get(head) else {
+            return None;
+        };
+        (declaration == bw_ops.int_and).then_some((left, right))
+    }
+
+    /// Discharge `int_and(x, c) <= r` (or `< r`) when `0 <= c <= r` (`c < r`) and
+    /// `l <= int_and(x, c)` (or `<`) when `l <= 0` (`l < 0`) and `0 <= c`,
+    /// commuting `int_and(c, x)` via `int_and_comm` when the nonnegative mask is on the left.
+    fn bitwise_and_closed_bound_inhabitant(
+        &mut self,
+        strict: bool,
+        l: TermHandle,
+        r: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let zero_big = BigInt::from_u64(0);
+        if let (Some((al, ar)), Some(rv)) = (self.int_and_parts(l), self.closed_math_value(r)) {
+            let mask_side = if let Some(cv) = self.closed_math_value(ar)
+                && !cv.is_negative()
+            {
+                Some((false, al, ar, cv))
+            } else if let Some(cv) = self.closed_math_value(al)
+                && !cv.is_negative()
+            {
+                Some((true, ar, al, cv))
+            } else {
+                None
+            };
+            if let Some((commuted, other, mask_t, mask_v)) = mask_side
+                && let Some(mask_rel_r) =
+                    self.closed_literal_order(strict, &mask_v, &rv, mask_t, r)?
+            {
+                let (core, _, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
+                let zero_t = self.math_literal(zero_big.clone())?;
+                let Some(zero_le_mask) =
+                    self.closed_literal_order(false, &zero_big, &mask_v, zero_t, mask_t)?
+                else {
+                    return Ok(None);
+                };
+                let le_head = self.constant(bw_laws.int_and_le_right_any_left);
+                let mut and_le_mask = self
+                    .arena
+                    .apply_arguments(le_head, &[other, mask_t, zero_le_mask]);
+                if commuted {
+                    let int = self.constant(core.int);
+                    let comm_head = self.constant(bw_laws.int_and_comm);
+                    let comm_eq = self.arena.apply_binary(comm_head, mask_t, other);
+                    let swapped = self.int_and_terms(other, mask_t)?;
+                    let sym_eq = self.symmetry(int, l, swapped, comm_eq);
+                    and_le_mask =
+                        self.ord_subst(false, true, swapped, l, mask_t, sym_eq, and_le_mask)?;
+                }
+                return self
+                    .ord_trans(false, strict, l, mask_t, r, and_le_mask, mask_rel_r)
+                    .map(Some);
+            }
+        }
+        if let (Some(lv), Some((al, ar))) = (self.closed_math_value(l), self.int_and_parts(r)) {
+            let mask_side = if let Some(cv) = self.closed_math_value(ar)
+                && !cv.is_negative()
+            {
+                Some((false, al, ar, cv))
+            } else if let Some(cv) = self.closed_math_value(al)
+                && !cv.is_negative()
+            {
+                Some((true, ar, al, cv))
+            } else {
+                None
+            };
+            if let Some((commuted, other, mask_t, mask_v)) = mask_side {
+                let zero_t = self.math_literal(zero_big.clone())?;
+                if let Some(l_rel_zero) =
+                    self.closed_literal_order(strict, &lv, &zero_big, l, zero_t)?
+                {
+                    let (core, _, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
+                    let Some(zero_le_mask) =
+                        self.closed_literal_order(false, &zero_big, &mask_v, zero_t, mask_t)?
+                    else {
+                        return Ok(None);
+                    };
+                    let nn_head = self.constant(bw_laws.int_and_nonneg_any_left);
+                    let mut zero_le_and = self
+                        .arena
+                        .apply_arguments(nn_head, &[other, mask_t, zero_le_mask]);
+                    if commuted {
+                        let int = self.constant(core.int);
+                        let comm_head = self.constant(bw_laws.int_and_comm);
+                        let comm_eq = self.arena.apply_binary(comm_head, mask_t, other);
+                        let swapped = self.int_and_terms(other, mask_t)?;
+                        let sym_eq = self.symmetry(int, r, swapped, comm_eq);
+                        zero_le_and =
+                            self.ord_subst(false, false, swapped, r, zero_t, sym_eq, zero_le_and)?;
+                    }
+                    return self
+                        .ord_trans(strict, false, l, zero_t, r, l_rel_zero, zero_le_and)
+                        .map(Some);
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn prove_closed_mul_term_eq(
+        &mut self,
+        a: &BigInt,
+        b: &BigInt,
+        a_t: TermHandle,
+        b_t: TermHandle,
+    ) -> Result<Option<(BigInt, TermHandle, TermHandle, TermHandle)>, BoundedDenotationError> {
+        let prod = a.mul(b);
+        if !closed_predicates::PredicateBudget::admits_literal_bits(prod.bit_length()) {
+            return Ok(None);
+        }
+        let prod_t = self.math_literal(prod.clone())?;
+        let mul_t = self.binary_terms(BinaryOp::Mul, a_t, b_t)?;
+        let Some(eq) = self.numeral_binary_equation_big(
+            BinaryOp::Mul,
+            a.clone(),
+            b.clone(),
+            prod.clone(),
+            a_t,
+            b_t,
+            prod_t,
+        )?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((prod, prod_t, mul_t, eq)))
+    }
+
+    fn prove_closed_step_mul_eq(
+        &mut self,
+        add: bool,
+        q: &BigInt,
+        b: &BigInt,
+        q_t: TermHandle,
+        b_t: TermHandle,
+    ) -> Result<Option<(BigInt, TermHandle, TermHandle, TermHandle)>, BoundedDenotationError> {
+        let one_big = BigInt::from_u64(1);
+        let one_t = self.math_literal(one_big.clone())?;
+        let step_v = if add {
+            q.add(&one_big)
+        } else {
+            q.sub(&one_big)
+        };
+        if !closed_predicates::PredicateBudget::admits_literal_bits(step_v.bit_length()) {
+            return Ok(None);
+        }
+        let step_t = self.math_literal(step_v.clone())?;
+        let step_op = if add { BinaryOp::Add } else { BinaryOp::Sub };
+        let step_expr = self.binary_terms(step_op, q_t, one_t)?;
+        let Some(eq_step) = self.numeral_binary_equation_big(
+            step_op,
+            q.clone(),
+            one_big,
+            step_v.clone(),
+            q_t,
+            one_t,
+            step_t,
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some((prod, prod_t, step_b_t, eq_mul)) =
+            self.prove_closed_mul_term_eq(&step_v, b, step_t, b_t)?
+        else {
+            return Ok(None);
+        };
+        let int = self.integer_constant()?;
+        let mul_pos = self.binary_op_position(BinaryOp::Mul)?;
+        let mul_head = self.constant(mul_pos);
+        let expr_b_t = self.binary_terms(BinaryOp::Mul, step_expr, b_t)?;
+        let eq_b_refl = self.refl(int, b_t);
+        let (_, eq_cong) = self.source_binary_congruence(
+            int, mul_head, expr_b_t, step_expr, b_t, step_t, eq_step, b_t, eq_b_refl,
+        )?;
+        let full_eq = self.transitivity(int, expr_b_t, step_b_t, prod_t, eq_cong, eq_mul);
+        Ok(Some((prod, prod_t, expr_b_t, full_eq)))
+    }
+
+    /// Derive `Id Int (int_quot a_t b_t) q_t` from checked `IntegerDivLaws` bounds and `int_le_antisym`.
+    fn prove_closed_int_quot(
+        &mut self,
+        a: &BigInt,
+        b: &BigInt,
+        a_t: TermHandle,
+        b_t: TermHandle,
+    ) -> Result<Option<(BigInt, TermHandle, TermHandle)>, BoundedDenotationError> {
+        let Some((q, _)) = a.div_rem(b) else {
+            return Ok(None);
+        };
+        if !closed_predicates::PredicateBudget::admits_literal_bits(q.bit_length()) {
+            return Ok(None);
+        }
+        let (core, order, _, _, div_laws) = self.integer_div_laws()?;
+        let int = self.constant(core.int);
+        let zero_big = BigInt::from_u64(0);
+        let one_big = BigInt::from_u64(1);
+        let neg_one_big = BigInt::from_i64(-1);
+        let zero_t = self.math_literal(zero_big.clone())?;
+        let one_t = self.math_literal(one_big.clone())?;
+        let neg_one_t = self.math_literal(neg_one_big.clone())?;
+        let q_t = self.math_literal(q.clone())?;
+        let quot_t = self.int_quot_terms(a_t, b_t)?;
+
+        let (le_upper, le_lower) = if !b.is_negative() {
+            let Some(one_le_b) = self.closed_literal_order(false, &one_big, b, one_t, b_t)? else {
+                return Ok(None);
+            };
+            let le_upper = if !a.is_negative() && !a.is_zero() {
+                let Some(zero_le_q) =
+                    self.closed_literal_order(false, &zero_big, &q, zero_t, q_t)?
+                else {
+                    return Ok(None);
+                };
+                let Some((prod, prod_t, expr_t, eq_expr)) =
+                    self.prove_closed_step_mul_eq(true, &q, b, q_t, b_t)?
+                else {
+                    return Ok(None);
+                };
+                let Some(a_lt_prod) = self.closed_literal_order(true, a, &prod, a_t, prod_t)?
+                else {
+                    return Ok(None);
+                };
+                let sym = self.symmetry(int, expr_t, prod_t, eq_expr);
+                let a_lt_expr = self.ord_subst(true, false, prod_t, expr_t, a_t, sym, a_lt_prod)?;
+                let head = self.constant(div_laws.int_quot_bound_pos_upper_strict);
+                self.arena
+                    .apply_arguments(head, &[b_t, a_t, q_t, zero_le_q, one_le_b, a_lt_expr])
+            } else {
+                let Some((prod, prod_t, mul_t, eq_mul)) =
+                    self.prove_closed_mul_term_eq(&q, b, q_t, b_t)?
+                else {
+                    return Ok(None);
+                };
+                let Some(a_le_prod) = self.closed_literal_order(false, a, &prod, a_t, prod_t)?
+                else {
+                    return Ok(None);
+                };
+                let sym = self.symmetry(int, mul_t, prod_t, eq_mul);
+                let a_le_mul = self.ord_subst(false, false, prod_t, mul_t, a_t, sym, a_le_prod)?;
+                let head = self.constant(div_laws.int_quot_bound_pos_upper);
+                self.arena
+                    .apply_arguments(head, &[b_t, a_t, q_t, one_le_b, a_le_mul])
+            };
+            let le_lower = if a.is_negative() {
+                let Some(q_le_zero) =
+                    self.closed_literal_order(false, &q, &zero_big, q_t, zero_t)?
+                else {
+                    return Ok(None);
+                };
+                let Some((prod, prod_t, expr_t, eq_expr)) =
+                    self.prove_closed_step_mul_eq(false, &q, b, q_t, b_t)?
+                else {
+                    return Ok(None);
+                };
+                let Some(prod_lt_a) = self.closed_literal_order(true, &prod, a, prod_t, a_t)?
+                else {
+                    return Ok(None);
+                };
+                let sym = self.symmetry(int, expr_t, prod_t, eq_expr);
+                let expr_lt_a = self.ord_subst(true, true, prod_t, expr_t, a_t, sym, prod_lt_a)?;
+                let head = self.constant(div_laws.int_quot_bound_pos_lower_strict);
+                self.arena
+                    .apply_arguments(head, &[b_t, a_t, q_t, q_le_zero, one_le_b, expr_lt_a])
+            } else {
+                let Some((prod, prod_t, mul_t, eq_mul)) =
+                    self.prove_closed_mul_term_eq(&q, b, q_t, b_t)?
+                else {
+                    return Ok(None);
+                };
+                let Some(prod_le_a) = self.closed_literal_order(false, &prod, a, prod_t, a_t)?
+                else {
+                    return Ok(None);
+                };
+                let sym = self.symmetry(int, mul_t, prod_t, eq_mul);
+                let mul_le_a = self.ord_subst(false, true, prod_t, mul_t, a_t, sym, prod_le_a)?;
+                let head = self.constant(div_laws.int_quot_bound_pos_lower);
+                self.arena
+                    .apply_arguments(head, &[b_t, a_t, q_t, one_le_b, mul_le_a])
+            };
+            (le_upper, le_lower)
+        } else {
+            let Some(b_le_neg1) =
+                self.closed_literal_order(false, b, &neg_one_big, b_t, neg_one_t)?
+            else {
+                return Ok(None);
+            };
+            let le_upper = if a.is_negative() {
+                let Some(zero_le_q) =
+                    self.closed_literal_order(false, &zero_big, &q, zero_t, q_t)?
+                else {
+                    return Ok(None);
+                };
+                let Some((prod, prod_t, expr_t, eq_expr)) =
+                    self.prove_closed_step_mul_eq(true, &q, b, q_t, b_t)?
+                else {
+                    return Ok(None);
+                };
+                let Some(prod_lt_a) = self.closed_literal_order(true, &prod, a, prod_t, a_t)?
+                else {
+                    return Ok(None);
+                };
+                let sym = self.symmetry(int, expr_t, prod_t, eq_expr);
+                let expr_lt_a = self.ord_subst(true, true, prod_t, expr_t, a_t, sym, prod_lt_a)?;
+                let head = self.constant(div_laws.int_quot_bound_neg_upper_strict);
+                self.arena
+                    .apply_arguments(head, &[b_t, a_t, q_t, zero_le_q, b_le_neg1, expr_lt_a])
+            } else {
+                let Some((prod, prod_t, mul_t, eq_mul)) =
+                    self.prove_closed_mul_term_eq(&q, b, q_t, b_t)?
+                else {
+                    return Ok(None);
+                };
+                let Some(prod_le_a) = self.closed_literal_order(false, &prod, a, prod_t, a_t)?
+                else {
+                    return Ok(None);
+                };
+                let sym = self.symmetry(int, mul_t, prod_t, eq_mul);
+                let mul_le_a = self.ord_subst(false, true, prod_t, mul_t, a_t, sym, prod_le_a)?;
+                let head = self.constant(div_laws.int_quot_bound_neg_upper);
+                self.arena
+                    .apply_arguments(head, &[b_t, a_t, q_t, b_le_neg1, mul_le_a])
+            };
+            let le_lower = if !a.is_negative() && !a.is_zero() {
+                let Some(q_le_zero) =
+                    self.closed_literal_order(false, &q, &zero_big, q_t, zero_t)?
+                else {
+                    return Ok(None);
+                };
+                let Some((prod, prod_t, expr_t, eq_expr)) =
+                    self.prove_closed_step_mul_eq(false, &q, b, q_t, b_t)?
+                else {
+                    return Ok(None);
+                };
+                let Some(a_lt_prod) = self.closed_literal_order(true, a, &prod, a_t, prod_t)?
+                else {
+                    return Ok(None);
+                };
+                let sym = self.symmetry(int, expr_t, prod_t, eq_expr);
+                let a_lt_expr = self.ord_subst(true, false, prod_t, expr_t, a_t, sym, a_lt_prod)?;
+                let head = self.constant(div_laws.int_quot_bound_neg_lower_strict);
+                self.arena
+                    .apply_arguments(head, &[b_t, a_t, q_t, q_le_zero, b_le_neg1, a_lt_expr])
+            } else {
+                let Some((prod, prod_t, mul_t, eq_mul)) =
+                    self.prove_closed_mul_term_eq(&q, b, q_t, b_t)?
+                else {
+                    return Ok(None);
+                };
+                let Some(a_le_prod) = self.closed_literal_order(false, a, &prod, a_t, prod_t)?
+                else {
+                    return Ok(None);
+                };
+                let sym = self.symmetry(int, mul_t, prod_t, eq_mul);
+                let a_le_mul = self.ord_subst(false, false, prod_t, mul_t, a_t, sym, a_le_prod)?;
+                let head = self.constant(div_laws.int_quot_bound_neg_lower);
+                self.arena
+                    .apply_arguments(head, &[b_t, a_t, q_t, b_le_neg1, a_le_mul])
+            };
+            (le_upper, le_lower)
+        };
+        let antisym = self.constant(order.int_le_antisym);
+        let eq = self
+            .arena
+            .apply_arguments(antisym, &[quot_t, q_t, le_upper, le_lower]);
+        Ok(Some((q, q_t, eq)))
+    }
+
+    /// Derive `Id Int (int_rem a_t b_t) r_t` from `int_quot_rem_eq`, `prove_closed_int_quot`,
+    /// `int_add_comm`, and `int_sub_add_cancel_right`.
+    fn prove_closed_int_rem(
+        &mut self,
+        a: &BigInt,
+        b: &BigInt,
+        a_t: TermHandle,
+        b_t: TermHandle,
+    ) -> Result<Option<(BigInt, TermHandle, TermHandle)>, BoundedDenotationError> {
+        let Some((q, r)) = a.div_rem(b) else {
+            return Ok(None);
+        };
+        if !closed_predicates::PredicateBudget::admits_literal_bits(r.bit_length()) {
+            return Ok(None);
+        }
+        let Some((_, q_t, eq_quot)) = self.prove_closed_int_quot(a, b, a_t, b_t)? else {
+            return Ok(None);
+        };
+        let Some((qb, qb_t, q_mul_b, eq_qb)) = self.prove_closed_mul_term_eq(&q, b, q_t, b_t)?
+        else {
+            return Ok(None);
+        };
+        let r_t = self.math_literal(r.clone())?;
+        let Some(eq_sub_r) = self.numeral_binary_equation_big(
+            BinaryOp::Sub,
+            a.clone(),
+            qb,
+            r.clone(),
+            a_t,
+            qb_t,
+            r_t,
+        )?
+        else {
+            return Ok(None);
+        };
+        let (core, order, _, _, div_laws) = self.integer_div_laws()?;
+        let (_, _, bin_add) = self.integer_binary_add_laws()?;
+        let int = self.constant(core.int);
+        let add_head = self.constant(core.int_add);
+        let mul_head = self.constant(core.int_mul);
+        let sub_head = self.constant(core.int_sub);
+        let quot_t = self.int_quot_terms(a_t, b_t)?;
+        let rem_t = self.int_rem_terms(a_t, b_t)?;
+        let quot_mul_b = self.binary_terms(BinaryOp::Mul, quot_t, b_t)?;
+        let refl_b = self.refl(int, b_t);
+        let (_, eq_mul_cong) = self.source_binary_congruence(
+            int, mul_head, quot_mul_b, quot_t, b_t, q_t, eq_quot, b_t, refl_b,
+        )?;
+        let eq_quot_mul_qb = self.transitivity(int, quot_mul_b, q_mul_b, qb_t, eq_mul_cong, eq_qb);
+
+        let sum_orig = self.binary_terms(BinaryOp::Add, quot_mul_b, rem_t)?;
+        let sum_qb_rem = self.binary_terms(BinaryOp::Add, qb_t, rem_t)?;
+        let sum_rem_qb = self.binary_terms(BinaryOp::Add, rem_t, qb_t)?;
+        let refl_rem = self.refl(int, rem_t);
+        let (_, eq_sum_cong) = self.source_binary_congruence(
+            int,
+            add_head,
+            sum_orig,
+            quot_mul_b,
+            rem_t,
+            qb_t,
+            eq_quot_mul_qb,
+            rem_t,
+            refl_rem,
+        )?;
+        let qr_head = self.constant(div_laws.int_quot_rem_eq);
+        let eq_qr = self.arena.apply_binary(qr_head, a_t, b_t);
+        let eq_sum_sym = self.symmetry(int, sum_orig, sum_qb_rem, eq_sum_cong);
+        let eq_qb_rem_a = self.transitivity(int, sum_qb_rem, sum_orig, a_t, eq_sum_sym, eq_qr);
+        let comm_head = self.constant(order.int_add_comm);
+        let eq_comm = self.arena.apply_binary(comm_head, rem_t, qb_t);
+        let eq_rem_qb_a = self.transitivity(int, sum_rem_qb, sum_qb_rem, a_t, eq_comm, eq_qb_rem_a);
+
+        let sub_lhs = self.binary_terms(BinaryOp::Sub, sum_rem_qb, qb_t)?;
+        let sub_rhs = self.binary_terms(BinaryOp::Sub, a_t, qb_t)?;
+        let refl_qb = self.refl(int, qb_t);
+        let (_, eq_sub_cong) = self.source_binary_congruence(
+            int,
+            sub_head,
+            sub_lhs,
+            sum_rem_qb,
+            qb_t,
+            a_t,
+            eq_rem_qb_a,
+            qb_t,
+            refl_qb,
+        )?;
+        let cancel_head = self.constant(bin_add.int_sub_add_cancel_right);
+        let eq_cancel = self.arena.apply_binary(cancel_head, rem_t, qb_t);
+        let eq_cancel_sym = self.symmetry(int, sub_lhs, rem_t, eq_cancel);
+        let eq_rem_sub_rhs =
+            self.transitivity(int, rem_t, sub_lhs, sub_rhs, eq_cancel_sym, eq_sub_cong);
+        let eq_final = self.transitivity(int, rem_t, sub_rhs, r_t, eq_rem_sub_rhs, eq_sub_r);
+        Ok(Some((r, r_t, eq_final)))
+    }
+
+    /// Derive `Id Int (int_floor_div a_t b_t) k_t` for `b > 0` from `IntegerFloorDivLaws` + `int_le_antisym`.
+    fn prove_closed_int_floor_div(
+        &mut self,
+        a: &BigInt,
+        b: &BigInt,
+        a_t: TermHandle,
+        b_t: TermHandle,
+    ) -> Result<Option<(BigInt, TermHandle, TermHandle)>, BoundedDenotationError> {
+        let Some((q_trunc, r_trunc)) = a.div_rem(b) else {
+            return Ok(None);
+        };
+        let one_big = BigInt::from_u64(1);
+        let k = if r_trunc.is_negative() {
+            q_trunc.sub(&one_big)
+        } else {
+            q_trunc
+        };
+        if !closed_predicates::PredicateBudget::admits_literal_bits(k.bit_length()) {
+            return Ok(None);
+        }
+        let (core, order, _, floor_laws) = self.integer_floor_div_laws()?;
+        let int = self.constant(core.int);
+        let zero_big = BigInt::from_u64(0);
+        let zero_t = self.math_literal(zero_big.clone())?;
+        let Some(zero_lt_b) = self.closed_literal_order(true, &zero_big, b, zero_t, b_t)? else {
+            return Ok(None);
+        };
+        let k_t = self.math_literal(k.clone())?;
+        let fd_t = self.floor_div_term(a_t, b_t)?;
+
+        let Some((kb, kb_t, kb_mul, eq_kb)) = self.prove_closed_mul_term_eq(&k, b, k_t, b_t)?
+        else {
+            return Ok(None);
+        };
+        let Some(kb_le_a) = self.closed_literal_order(false, &kb, a, kb_t, a_t)? else {
+            return Ok(None);
+        };
+        let sym_kb = self.symmetry(int, kb_mul, kb_t, eq_kb);
+        let mul_le_a = self.ord_subst(false, true, kb_t, kb_mul, a_t, sym_kb, kb_le_a)?;
+        let low_head = self.constant(floor_laws.int_floor_div_lower);
+        let k_le_fd = self
+            .arena
+            .apply_arguments(low_head, &[a_t, b_t, k_t, zero_lt_b, mul_le_a]);
+
+        let Some((k1b, k1b_t, k1b_expr, eq_k1b)) =
+            self.prove_closed_step_mul_eq(true, &k, b, k_t, b_t)?
+        else {
+            return Ok(None);
+        };
+        let Some(a_lt_k1b) = self.closed_literal_order(true, a, &k1b, a_t, k1b_t)? else {
+            return Ok(None);
+        };
+        let sym_k1b = self.symmetry(int, k1b_expr, k1b_t, eq_k1b);
+        let a_lt_expr = self.ord_subst(true, false, k1b_t, k1b_expr, a_t, sym_k1b, a_lt_k1b)?;
+        let up_head = self.constant(floor_laws.int_floor_div_upper);
+        let fd_le_k = self
+            .arena
+            .apply_arguments(up_head, &[a_t, b_t, k_t, zero_lt_b, a_lt_expr]);
+
+        let antisym = self.constant(order.int_le_antisym);
+        let eq = self
+            .arena
+            .apply_arguments(antisym, &[fd_t, k_t, fd_le_k, k_le_fd]);
+        Ok(Some((k, k_t, eq)))
+    }
+
+    fn prove_closed_int_wrap_range_id(
+        &mut self,
+        lo: &BigInt,
+        modulus: &BigInt,
+        x: &BigInt,
+        lo_t: TermHandle,
+        mod_t: TermHandle,
+        x_t: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let hi = lo.add(modulus);
+        if !closed_predicates::PredicateBudget::admits_literal_bits(hi.bit_length()) {
+            return Ok(None);
+        }
+        let hi_t = self.math_literal(hi.clone())?;
+        let Some(lo_le_x) = self.closed_literal_order(false, lo, x, lo_t, x_t)? else {
+            return Ok(None);
+        };
+        let Some(x_lt_hi) = self.closed_literal_order(true, x, &hi, x_t, hi_t)? else {
+            return Ok(None);
+        };
+        let Some(eq_add) = self.numeral_binary_equation_big(
+            BinaryOp::Add,
+            lo.clone(),
+            modulus.clone(),
+            hi,
+            lo_t,
+            mod_t,
+            hi_t,
+        )?
+        else {
+            return Ok(None);
+        };
+        let (core, _, wrap_laws) = self.integer_wrap_laws()?;
+        let int = self.constant(core.int);
+        let sum_t = self.binary_terms(BinaryOp::Add, lo_t, mod_t)?;
+        let sym_add = self.symmetry(int, sum_t, hi_t, eq_add);
+        let x_lt_sum = self.ord_subst(true, false, hi_t, sum_t, x_t, sym_add, x_lt_hi)?;
+        let head = self.constant(wrap_laws.int_wrap_range_id);
+        Ok(Some(self.arena.apply_arguments(
+            head,
+            &[lo_t, mod_t, x_t, lo_le_x, x_lt_sum],
+        )))
+    }
+
+    /// Derive `Id Int (int_{and,or} left right) res_t` for nonnegative `u128` literals
+    /// using checked `IntegerBitwiseLaws` step lemmas with zero assumptions.
+    fn prove_closed_nonneg_bitwise(
+        &mut self,
+        is_and: bool,
+        a: u128,
+        b: u128,
+        left_t: TermHandle,
+        right_t: TermHandle,
+    ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
+        let res = if is_and { a & b } else { a | b };
+        let res_big = BigInt::from_u128(res);
+        if !closed_predicates::PredicateBudget::admits_literal_bits(res_big.bit_length()) {
+            return Ok(None);
+        }
+        let (core, order, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
+        let int = self.constant(core.int);
+        let dbl = self.constant(core.int_double);
+        let odd = self.constant(core.int_odd);
+        let zero = self.binary_term(false, 0)?;
+        let res_t = self.math_literal(res_big)?;
+
+        let applied_u128 = |s: &mut Self, v: u128| -> Result<TermHandle, BoundedDenotationError> {
+            let mut cur = zero;
+            if v == 0 {
+                return Ok(cur);
+            }
+            let bits = 128 - v.leading_zeros();
+            for shift_idx in (0..bits).rev() {
+                let bit = ((v >> shift_idx) & 1) != 0;
+                cur = s.app(if bit { odd } else { dbl }, cur);
+            }
+            Ok(cur)
+        };
+        let nonneg_u128 = |s: &mut Self, v: u128| -> Result<TermHandle, BoundedDenotationError> {
+            let mut cur_t = zero;
+            let mut cur_h = s.le_refl(zero)?;
+            if v == 0 {
+                return Ok(cur_h);
+            }
+            let bits = 128 - v.leading_zeros();
+            for shift_idx in (0..bits).rev() {
+                let bit = ((v >> shift_idx) & 1) != 0;
+                let next_t = s.app(if bit { odd } else { dbl }, cur_t);
+                let eq_next = s.refl(int, next_t);
+                let decl = if bit {
+                    bw_laws.int_odd_nonneg
+                } else {
+                    bw_laws.int_double_nonneg
+                };
+                let head = s.constant(decl);
+                cur_h = s
+                    .arena
+                    .apply_arguments(head, &[cur_t, next_t, eq_next, cur_h]);
+                cur_t = next_t;
+            }
+            Ok(cur_h)
+        };
+
+        let eq = if a == 0 {
+            let head = self.constant(if is_and {
+                bw_laws.int_and_zero_left
+            } else {
+                bw_laws.int_or_zero_left
+            });
+            self.app(head, right_t)
+        } else if b == 0 {
+            let head = self.constant(if is_and {
+                bw_laws.int_and_zero_right
+            } else {
+                bw_laws.int_or_zero_right
+            });
+            self.app(head, left_t)
+        } else {
+            let mut a_bits = Vec::new();
+            let mut b_bits = Vec::new();
+            let (mut ta, mut tb) = (a, b);
+            while ta > 0 && tb > 0 {
+                a_bits.push((ta & 1) != 0);
+                b_bits.push((tb & 1) != 0);
+                ta >>= 1;
+                tb >>= 1;
+            }
+            let mut cur_res = if is_and { ta & tb } else { ta | tb };
+            let mut a_hi_t = applied_u128(self, ta)?;
+            let mut b_hi_t = applied_u128(self, tb)?;
+            let mut res_hi_t = applied_u128(self, cur_res)?;
+            let mut cur_ha = nonneg_u128(self, ta)?;
+            let mut cur_hb = nonneg_u128(self, tb)?;
+            let mut cur_eq = if ta == 0 {
+                let head = self.constant(if is_and {
+                    bw_laws.int_and_zero_left
+                } else {
+                    bw_laws.int_or_zero_left
+                });
+                self.app(head, b_hi_t)
+            } else {
+                let head = self.constant(if is_and {
+                    bw_laws.int_and_zero_right
+                } else {
+                    bw_laws.int_or_zero_right
+                });
+                self.app(head, a_hi_t)
+            };
+            for (a_odd, b_odd) in a_bits.into_iter().rev().zip(b_bits.into_iter().rev()) {
+                let res_odd = if is_and {
+                    a_odd && b_odd
+                } else {
+                    a_odd || b_odd
+                };
+                let next_res = (cur_res << 1) | u128::from(res_odd);
+                let next_a_t = self.app(if a_odd { odd } else { dbl }, a_hi_t);
+                let next_b_t = self.app(if b_odd { odd } else { dbl }, b_hi_t);
+                let next_res_t = if next_res == 0 {
+                    zero
+                } else {
+                    self.app(if res_odd { odd } else { dbl }, res_hi_t)
+                };
+                let eq_a = self.refl(int, next_a_t);
+                let eq_b = self.refl(int, next_b_t);
+                let eq_r = if next_res == 0 {
+                    self.constant(order.int_double_zero)
+                } else {
+                    self.refl(int, next_res_t)
+                };
+                let step_decl = match (is_and, a_odd, b_odd) {
+                    (true, false, false) => bw_laws.int_and_double_double,
+                    (true, false, true) => bw_laws.int_and_double_odd,
+                    (true, true, false) => bw_laws.int_and_odd_double,
+                    (true, true, true) => bw_laws.int_and_odd_odd,
+                    (false, false, false) => bw_laws.int_or_double_double,
+                    (false, false, true) => bw_laws.int_or_double_odd,
+                    (false, true, false) => bw_laws.int_or_odd_double,
+                    (false, true, true) => bw_laws.int_or_odd_odd,
+                };
+                let step_head = self.constant(step_decl);
+                cur_eq = self.arena.apply_arguments(
+                    step_head,
+                    &[
+                        next_a_t, next_b_t, next_res_t, a_hi_t, b_hi_t, res_hi_t, eq_a, eq_b, eq_r,
+                        cur_ha, cur_hb, cur_eq,
+                    ],
+                );
+                let na_head = self.constant(if a_odd {
+                    bw_laws.int_odd_nonneg
+                } else {
+                    bw_laws.int_double_nonneg
+                });
+                let nb_head = self.constant(if b_odd {
+                    bw_laws.int_odd_nonneg
+                } else {
+                    bw_laws.int_double_nonneg
+                });
+                cur_ha = self
+                    .arena
+                    .apply_arguments(na_head, &[a_hi_t, next_a_t, eq_a, cur_ha]);
+                cur_hb = self
+                    .arena
+                    .apply_arguments(nb_head, &[b_hi_t, next_b_t, eq_b, cur_hb]);
+                a_hi_t = next_a_t;
+                b_hi_t = next_b_t;
+                res_hi_t = next_res_t;
+                cur_res = next_res;
+            }
+            cur_eq
+        };
+        Ok(Some((res_t, eq)))
+    }
+
+    /// Discharge a `Two` equality goal from a conjunction (`Sigma`) of integer relations
+    /// and/or `Two` equalities by converting each conjunct into `Id Two` rewrite equations
+    /// and reducing the rewritten boolean goal.
+    fn conjunction_to_two(
+        &mut self,
+        prem: TermHandle,
+        goal: TermHandle,
+        ev: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let mut leaves = Vec::new();
+        let mut stack = vec![(prem, ev)];
+        while let Some((ty, term)) = stack.pop() {
+            if let Term::Sigma { domain, codomain } = self.arena.get(ty)
+                && !self.occurs_free(codomain, 0)
+            {
+                let f = self.fst(term);
+                let s = self.snd(term);
+                stack.push((codomain, s));
+                stack.push((domain, f));
+            } else {
+                leaves.push((ty, term));
+            }
+        }
+        if leaves.len() < 2 {
+            return Ok(None);
+        }
+        let two = self.two;
+        let mut eqs: Vec<Equation> = Vec::new();
+        let mut push_eq = |from: TermHandle, to: TermHandle, evidence: TermHandle| {
+            if from != to && !eqs.iter().any(|e| e.from == from) {
+                eqs.push(Equation {
+                    carrier: two,
+                    from,
+                    to,
+                    evidence,
+                });
+            }
+        };
+        let is_two_lit = |s: &Self, t: TermHandle| {
+            s.arena.structurally_equal(t, s.two_zero) || s.arena.structurally_equal(t, s.two_one)
+        };
+        for &(lty, lev) in &leaves {
+            if let Some((c, a, b)) = self.identity_parts(lty)
+                && self.arena.structurally_equal(c, self.two)
+            {
+                if is_two_lit(self, b) && !is_two_lit(self, a) {
+                    push_eq(a, b, lev);
+                } else if is_two_lit(self, a) && !is_two_lit(self, b) {
+                    let rev = self.symmetry(self.two, a, b, lev);
+                    push_eq(b, a, rev);
+                } else {
+                    push_eq(a, b, lev);
+                }
+                continue;
+            }
+            if let Some(rel) = self.integer_relation(lty) {
+                let Some(ops) = self.tables.integer_theory.compare_ops() else {
+                    continue;
+                };
+                match rel {
+                    IntegerRelation::Equality { left, right } => {
+                        let (_, _, _, cmp) = self.integer_compare_laws()?;
+                        let eq_head = self.constant(ops.int_eq_bool);
+                        let le_head = self.constant(ops.int_le_bool);
+                        let lt_head = self.constant(ops.int_lt_bool);
+                        let to_eq = self.constant(ops.int_eq_to_eq_bool_true);
+                        let to_le = self.constant(cmp.int_le_to_le_bool_true);
+                        let to_nlt = self.constant(cmp.int_le_to_lt_bool_false);
+                        let int = self.integer_constant()?;
+                        let rev = self.symmetry(int, left, right, lev);
+                        let le_lr = self.le_of_eq(left, right, lev)?;
+                        let le_rl = self.le_of_eq(right, left, rev)?;
+                        let e_eq_lr = self.arena.apply_arguments(to_eq, &[left, right, lev]);
+                        let e_eq_rl = self.arena.apply_arguments(to_eq, &[right, left, rev]);
+                        let e_le_lr = self.arena.apply_arguments(to_le, &[left, right, le_lr]);
+                        let e_le_rl = self.arena.apply_arguments(to_le, &[right, left, le_rl]);
+                        let e_lt_lr = self.arena.apply_arguments(to_nlt, &[left, right, le_rl]);
+                        let e_lt_rl = self.arena.apply_arguments(to_nlt, &[right, left, le_lr]);
+                        let eq_lr = self.arena.apply_binary(eq_head, left, right);
+                        let eq_rl = self.arena.apply_binary(eq_head, right, left);
+                        let le_lr_t = self.arena.apply_binary(le_head, left, right);
+                        let le_rl_t = self.arena.apply_binary(le_head, right, left);
+                        let lt_lr_t = self.arena.apply_binary(lt_head, left, right);
+                        let lt_rl_t = self.arena.apply_binary(lt_head, right, left);
+                        push_eq(eq_lr, self.two_one, e_eq_lr);
+                        push_eq(eq_rl, self.two_one, e_eq_rl);
+                        push_eq(le_lr_t, self.two_one, e_le_lr);
+                        push_eq(le_rl_t, self.two_one, e_le_rl);
+                        push_eq(lt_lr_t, self.two_zero, e_lt_lr);
+                        push_eq(lt_rl_t, self.two_zero, e_lt_rl);
+                    }
+                    IntegerRelation::LessThan { left, right } => {
+                        let (_, _, ops, cmp) = self.integer_compare_laws()?;
+                        let eq_head = self.constant(ops.int_eq_bool);
+                        let le_head = self.constant(ops.int_le_bool);
+                        let lt_head = self.constant(ops.int_lt_bool);
+                        let lt_true = self.constant(cmp.int_lt_to_lt_bool_true);
+                        let le_false = self.constant(cmp.int_lt_to_le_bool_false);
+                        let le_true = self.constant(cmp.int_le_to_le_bool_true);
+                        let lt_false = self.constant(cmp.int_le_to_lt_bool_false);
+                        let ne_false = self.constant(cmp.int_ne_to_eq_bool_false);
+                        let le_lr = self.le_of_lt(left, right, lev)?;
+                        let ne_lr = self.pair(self.two_zero, lev);
+                        let ne_rl = self.pair(self.two_one, lev);
+                        let e_lt_lr = self.arena.apply_arguments(lt_true, &[left, right, lev]);
+                        let e_le_rl = self.arena.apply_arguments(le_false, &[right, left, lev]);
+                        let e_le_lr = self.arena.apply_arguments(le_true, &[left, right, le_lr]);
+                        let e_lt_rl = self.arena.apply_arguments(lt_false, &[right, left, le_lr]);
+                        let e_eq_lr = self.arena.apply_arguments(ne_false, &[left, right, ne_lr]);
+                        let e_eq_rl = self.arena.apply_arguments(ne_false, &[right, left, ne_rl]);
+                        let lt_lr_t = self.arena.apply_binary(lt_head, left, right);
+                        let le_rl_t = self.arena.apply_binary(le_head, right, left);
+                        let le_lr_t = self.arena.apply_binary(le_head, left, right);
+                        let lt_rl_t = self.arena.apply_binary(lt_head, right, left);
+                        let eq_lr_t = self.arena.apply_binary(eq_head, left, right);
+                        let eq_rl_t = self.arena.apply_binary(eq_head, right, left);
+                        push_eq(lt_lr_t, self.two_one, e_lt_lr);
+                        push_eq(le_rl_t, self.two_zero, e_le_rl);
+                        push_eq(le_lr_t, self.two_one, e_le_lr);
+                        push_eq(lt_rl_t, self.two_zero, e_lt_rl);
+                        push_eq(eq_lr_t, self.two_zero, e_eq_lr);
+                        push_eq(eq_rl_t, self.two_zero, e_eq_rl);
+                    }
+                    IntegerRelation::LessOrEqual { left, right } => {
+                        let (_, _, ops, cmp) = self.integer_compare_laws()?;
+                        let le_head = self.constant(ops.int_le_bool);
+                        let lt_head = self.constant(ops.int_lt_bool);
+                        let le_true = self.constant(cmp.int_le_to_le_bool_true);
+                        let lt_false = self.constant(cmp.int_le_to_lt_bool_false);
+                        let e_le_lr = self.arena.apply_arguments(le_true, &[left, right, lev]);
+                        let e_lt_rl = self.arena.apply_arguments(lt_false, &[right, left, lev]);
+                        let le_lr_t = self.arena.apply_binary(le_head, left, right);
+                        let lt_rl_t = self.arena.apply_binary(lt_head, right, left);
+                        push_eq(le_lr_t, self.two_one, e_le_lr);
+                        push_eq(lt_rl_t, self.two_zero, e_lt_rl);
+                    }
+                }
+                continue;
+            }
+            if let Some((_, z, o)) = self.tagged_sum_parts(lty)
+                && let (
+                    Some(IntegerRelation::LessThan {
+                        left: zl,
+                        right: zr,
+                    }),
+                    Some(IntegerRelation::LessThan {
+                        left: ol,
+                        right: or,
+                    }),
+                ) = (self.integer_relation(z), self.integer_relation(o))
+                && self.arena.structurally_equal(zl, or)
+                && self.arena.structurally_equal(zr, ol)
+            {
+                let (_, _, ops, cmp) = self.integer_compare_laws()?;
+                let eq_head = self.constant(ops.int_eq_bool);
+                let ne_false = self.constant(cmp.int_ne_to_eq_bool_false);
+                let swapped = self.swap_tagged_sum(z, o, lev);
+                let e_eq_lr = self.arena.apply_arguments(ne_false, &[zl, zr, lev]);
+                let e_eq_rl = self.arena.apply_arguments(ne_false, &[zr, zl, swapped]);
+                let eq_lr_t = self.arena.apply_binary(eq_head, zl, zr);
+                let eq_rl_t = self.arena.apply_binary(eq_head, zr, zl);
+                push_eq(eq_lr_t, self.two_zero, e_eq_lr);
+                push_eq(eq_rl_t, self.two_zero, e_eq_rl);
+            }
+        }
+        if eqs.is_empty() {
+            return Ok(None);
+        }
+        let mut rem = MAX_ELABORATION_NODES;
+        let Some((rewritten, reps)) = self.expand_equations(goal, &eqs, &mut rem)? else {
+            return Ok(None);
+        };
+        let Some(mut res) = (if let Some(inh) = self.boolean_leaf_inhabitant(rewritten, &mut rem)? {
+            Some(inh)
+        } else {
+            let triv = self.id(self.two, self.two_one, self.two_one);
+            let triv_ev = self.refl(self.two, self.two_one);
+            self.boolean_goal_transport(triv, rewritten, triv_ev, true)?
+        }) else {
+            return Ok(None);
+        };
+        for rep in reps.into_iter().rev() {
+            res = self.replace_evidence(rep, res, true);
+        }
+        Ok(Some(res))
+    }
+
+    /// Constructively convert `(domain -> Empty | Id Two 0 1)` into `Id Two expr lit`
+    /// by case-splitting `expr : Two` with a convoy equality and discharging `domain`
+    /// from `Id Two expr (!lit)` in the refuted branch.
+    fn negated_proposition_to_two(
+        &mut self,
+        prem: TermHandle,
+        goal: TermHandle,
+        ev: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let Term::Pi { domain, codomain } = self.arena.get(prem) else {
+            return Ok(None);
+        };
+        if self.occurs_free(codomain, 0) {
+            return Ok(None);
+        }
+        let cod_is_empty = matches!(self.arena.get(codomain), Term::Empty);
+        let cod_is_zero_eq_one = self.identity_parts(codomain).is_some_and(|(fc, fl, fr)| {
+            self.arena.structurally_equal(fc, self.two)
+                && self.arena.structurally_equal(fl, self.two_zero)
+                && self.arena.structurally_equal(fr, self.two_one)
+        });
+        if !cod_is_empty && !cod_is_zero_eq_one {
+            return Ok(None);
+        }
+        let Some((gc, gl, gr)) = self.identity_parts(goal) else {
+            return Ok(None);
+        };
+        if !self.arena.structurally_equal(gc, self.two) {
+            return Ok(None);
+        }
+        let (expr, want_one, lit_on_left) = if self.arena.structurally_equal(gr, self.two_zero) {
+            (gl, false, false)
+        } else if self.arena.structurally_equal(gr, self.two_one) {
+            (gl, true, false)
+        } else if self.arena.structurally_equal(gl, self.two_zero) {
+            (gr, false, true)
+        } else if self.arena.structurally_equal(gl, self.two_one) {
+            (gr, true, true)
+        } else {
+            return Ok(None);
+        };
+        let want_lit = if want_one {
+            self.two_one
+        } else {
+            self.two_zero
+        };
+        let other_lit = if want_one {
+            self.two_zero
+        } else {
+            self.two_one
+        };
+        let hyp_ty = self.id(self.two, expr, other_lit);
+        let hyp_ty_shifted = shift(&mut self.arena, hyp_ty, 0, 1);
+        let domain_shifted = shift(&mut self.arena, domain, 0, 1);
+        let h_var = self.var(0);
+        let Some(dom_ev) =
+            self.boolean_goal_transport(hyp_ty_shifted, domain_shifted, h_var, false)?
+        else {
+            return Ok(None);
+        };
+        let ev_shifted = shift(&mut self.arena, ev, 0, 1);
+        let absurd = self.app(ev_shifted, dom_ev);
+        let refuted_goal = if lit_on_left {
+            self.id(self.two, want_lit, other_lit)
+        } else {
+            self.id(self.two, other_lit, want_lit)
+        };
+        let refuted_body = if cod_is_empty {
+            self.empty_elim(refuted_goal, absurd)
+        } else {
+            self.two_identity_discriminant(self.two_zero, self.two_one, refuted_goal, false, absurd)
+        };
+        let refuted_branch = self.lam(hyp_ty, refuted_body);
+        let ok_hyp_ty = self.id(self.two, expr, want_lit);
+        let ok_body = self.refl(self.two, want_lit);
+        let ok_branch = self.lam(ok_hyp_ty, ok_body);
+        let (zb, ob) = if want_one {
+            (refuted_branch, ok_branch)
+        } else {
+            (ok_branch, refuted_branch)
+        };
+        let t0 = self.var(0);
+        let t1 = self.var(1);
+        let s_expr = shift(&mut self.arena, expr, 0, 1);
+        let h_motive_ty = self.id(self.two, s_expr, t0);
+        let g_motive_ty = if lit_on_left {
+            self.id(self.two, want_lit, t1)
+        } else {
+            self.id(self.two, t1, want_lit)
+        };
+        let m_body = self.pi(h_motive_ty, g_motive_ty);
+        let motive = self.lam(self.two, m_body);
+        let elim = self.case_two(motive, zb, ob, expr);
+        let refl_expr = self.refl(self.two, expr);
+        Ok(Some(self.app(elim, refl_expr)))
+    }
 }
 
 #[cfg(test)]
@@ -2138,7 +3616,7 @@ mod tests {
         ScalarType, ValueId,
     };
     use std::sync::Arc;
-    use terminal_psi::{ProofNode, ProofRule};
+    use terminal_psi::{PrimitiveJudgment, ProofNode, ProofRule};
 
     #[test]
     fn value_equality_transport_bridges_integer_comparisons_and_reflexive_contradictions() {
@@ -2286,5 +3764,461 @@ mod tests {
             .is_err()
         );
         let _ = IntegerValue::Unsigned(0);
+    }
+
+    #[test]
+    fn value_equality_transport_refutes_inhabited_negation() {
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let v1 = ValueId::new(1).unwrap();
+        let x = ScalarTerm::value(v1, ScalarType::Integer(u64_ty));
+        let zero = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(0)).unwrap();
+        let one = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(1)).unwrap();
+        let context =
+            PropositionContext::from_value_types([(v1, ScalarType::Integer(u64_ty))]).unwrap();
+
+        let not_x_zero = Proposition::Implication {
+            premise: Box::new(Proposition::Equal(x.clone(), zero.clone())),
+            conclusion: Box::new(Proposition::Falsehood),
+        };
+        let refuted = Proposition::Implication {
+            premise: Box::new(Proposition::Truth),
+            conclusion: Box::new(Proposition::Falsehood),
+        };
+        let x_eq_zero = Proposition::Equal(x.clone(), zero);
+        let proof = ProofNode {
+            conclusion: refuted.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: not_x_zero.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: x_eq_zero.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        let checked = denote_bounded_certificate(
+            &context,
+            &refuted,
+            std::slice::from_ref(&not_x_zero),
+            std::slice::from_ref(&x_eq_zero),
+            &proof,
+        )
+        .expect("!(x == 0) with x == 0 transports to Truth -> Falsehood");
+        assert_eq!(
+            certificate_assumption_closure(&checked.arena, &checked.certificate).len(),
+            1,
+            "only the single integer input belongs in the assumption closure"
+        );
+
+        // Negative twin: `x == 1` does not inhabit `x == 0`, so `!(x == 0)` cannot become `Truth -> Falsehood`.
+        let x_eq_one = Proposition::Equal(x, one);
+        let bad = ProofNode {
+            conclusion: refuted.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: not_x_zero.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: x_eq_one.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        assert!(
+            denote_bounded_certificate(
+                &context,
+                &refuted,
+                std::slice::from_ref(&not_x_zero),
+                std::slice::from_ref(&x_eq_one),
+                &bad,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn value_equality_transport_folds_closed_quot_rem_and_bitwise_bounds() {
+        let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+        let v3 = ValueId::new(3).unwrap();
+        let s0 = ScalarTerm::value(v1, ScalarType::Integer(i32_ty));
+        let s1 = ScalarTerm::value(v2, ScalarType::Integer(i32_ty));
+        let x_u32 = ScalarTerm::value(v3, ScalarType::Integer(u32_ty));
+        let context = PropositionContext::from_value_types([
+            (v1, ScalarType::Integer(i32_ty)),
+            (v2, ScalarType::Integer(i32_ty)),
+            (v3, ScalarType::Integer(u32_ty)),
+        ])
+        .unwrap();
+
+        // 1. Closed `int_rem` (and `int_quot` inside it): `s0 = 42`, `s1 = (s0 * 1103 + 12345) % 65536`
+        //    proves `s1 == 58671` (and refuses `s1 == 58670`).
+        let lit_i32 = |n: i128| ScalarTerm::integer(i32_ty, IntegerValue::Signed(n)).unwrap();
+        let eq_s0 = Proposition::Equal(s0.clone(), lit_i32(42));
+        let lcg_rem = |seed: ScalarTerm| ScalarTerm::ExactIntegerRemainder {
+            scalar_type: i32_ty,
+            left: Box::new(ScalarTerm::ExactIntegerAdd {
+                scalar_type: i32_ty,
+                left: Box::new(ScalarTerm::ExactIntegerMultiply {
+                    scalar_type: i32_ty,
+                    left: Box::new(seed),
+                    right: Box::new(lit_i32(1103)),
+                }),
+                right: Box::new(lit_i32(12345)),
+            }),
+            right: Box::new(lit_i32(65536)),
+        };
+        let eq_s1 = Proposition::Equal(s1.clone(), lcg_rem(s0.clone()));
+        let closed_rem_prop = Proposition::Equal(lcg_rem(lit_i32(42)), lit_i32(58671));
+        let goal_rem = Proposition::Equal(s1.clone(), lit_i32(58671));
+        let axioms = vec![eq_s0.clone(), eq_s1.clone()];
+        let proof_rem = ProofNode {
+            conclusion: goal_rem.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: closed_rem_prop,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }),
+                equalities: vec![
+                    Arc::new(ProofNode {
+                        conclusion: eq_s0.clone(),
+                        rule: ProofRule::SemanticAxiom { index: 0 },
+                    }),
+                    Arc::new(ProofNode {
+                        conclusion: eq_s1.clone(),
+                        rule: ProofRule::SemanticAxiom { index: 1 },
+                    }),
+                ],
+            },
+        };
+        denote_bounded_certificate(&context, &goal_rem, &[], &axioms, &proof_rem)
+            .expect("closed LCG remainder folds to 58671");
+
+        // Negative twin for closed remainder.
+        let bad_rem = Proposition::Equal(s1.clone(), lit_i32(58670));
+        let bad_closed_prop = Proposition::Equal(lcg_rem(lit_i32(42)), lit_i32(58670));
+        let bad_proof_rem = ProofNode {
+            conclusion: bad_rem.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: bad_closed_prop,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }),
+                equalities: vec![
+                    Arc::new(ProofNode {
+                        conclusion: eq_s0,
+                        rule: ProofRule::SemanticAxiom { index: 0 },
+                    }),
+                    Arc::new(ProofNode {
+                        conclusion: eq_s1,
+                        rule: ProofRule::SemanticAxiom { index: 1 },
+                    }),
+                ],
+            },
+        };
+        assert!(
+            denote_bounded_certificate(&context, &bad_rem, &[], &axioms, &bad_proof_rem).is_err()
+        );
+
+        // 2. Signed negative dividend & negative divisor quotient/remainder: `(-17) % (-5) == -2`.
+        let eq_neg_s0 = Proposition::Equal(s0.clone(), lit_i32(-17));
+        let neg_rem = |seed: ScalarTerm| ScalarTerm::ExactIntegerRemainder {
+            scalar_type: i32_ty,
+            left: Box::new(seed),
+            right: Box::new(lit_i32(-5)),
+        };
+        let eq_neg_s1 = Proposition::Equal(s1.clone(), neg_rem(s0));
+        let closed_neg_prop = Proposition::Equal(neg_rem(lit_i32(-17)), lit_i32(-2));
+        let goal_neg = Proposition::Equal(s1, lit_i32(-2));
+        let neg_axioms = vec![eq_neg_s0.clone(), eq_neg_s1.clone()];
+        let proof_neg = ProofNode {
+            conclusion: goal_neg.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: closed_neg_prop,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }),
+                equalities: vec![
+                    Arc::new(ProofNode {
+                        conclusion: eq_neg_s0,
+                        rule: ProofRule::SemanticAxiom { index: 0 },
+                    }),
+                    Arc::new(ProofNode {
+                        conclusion: eq_neg_s1,
+                        rule: ProofRule::SemanticAxiom { index: 1 },
+                    }),
+                ],
+            },
+        };
+        denote_bounded_certificate(&context, &goal_neg, &[], &neg_axioms, &proof_neg)
+            .expect("closed signed (-17) % (-5) folds to -2");
+
+        // 3. Open-left bitwise AND mask bound: `(x ^ (x << 13)) & 255 <= 2147483647` with zero extra axioms.
+        let lit_u32 = |n: u128| ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(n)).unwrap();
+        let shifted = ScalarTerm::WrappingIntegerShiftLeft {
+            value_type: u32_ty,
+            count_type: u32_ty,
+            value: Box::new(lit_u32(2463534242)),
+            count: Box::new(lit_u32(13)),
+        };
+        let xored = ScalarTerm::IntegerBitwiseXor {
+            scalar_type: u32_ty,
+            left: Box::new(lit_u32(2463534242)),
+            right: Box::new(shifted),
+        };
+        let masked = ScalarTerm::IntegerBitwiseAnd {
+            scalar_type: u32_ty,
+            left: Box::new(xored),
+            right: Box::new(lit_u32(255)),
+        };
+        let eq_mask = Proposition::Equal(x_u32.clone(), masked.clone());
+        let closed_mask_le = Proposition::LessOrEqual(masked, lit_u32(2147483647));
+        let goal_le = Proposition::LessOrEqual(x_u32.clone(), lit_u32(2147483647));
+        let proof_mask = ProofNode {
+            conclusion: goal_le.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: closed_mask_le,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: eq_mask.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        denote_bounded_certificate(
+            &context,
+            &goal_le,
+            &[],
+            std::slice::from_ref(&eq_mask),
+            &proof_mask,
+        )
+        .expect("(closed xor & 255) <= 2147483647 checks via int_and_le_right_any_left");
+
+        // 4. Closed nonnegative bitwise AND/OR folding (`12 & 10 == 8`, `12 | 10 == 14`).
+        let and_term = ScalarTerm::IntegerBitwiseAnd {
+            scalar_type: u32_ty,
+            left: Box::new(lit_u32(12)),
+            right: Box::new(lit_u32(10)),
+        };
+        let eq_and = Proposition::Equal(x_u32.clone(), and_term.clone());
+        let closed_and = Proposition::Equal(and_term, lit_u32(8));
+        let goal_and = Proposition::Equal(x_u32.clone(), lit_u32(8));
+        let proof_and = ProofNode {
+            conclusion: goal_and.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: closed_and,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: eq_and.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        denote_bounded_certificate(
+            &context,
+            &goal_and,
+            &[],
+            std::slice::from_ref(&eq_and),
+            &proof_and,
+        )
+        .expect("closed 12 & 10 folds to 8");
+
+        let or_term = ScalarTerm::IntegerBitwiseOr {
+            scalar_type: u32_ty,
+            left: Box::new(lit_u32(12)),
+            right: Box::new(lit_u32(10)),
+        };
+        let eq_or = Proposition::Equal(x_u32.clone(), or_term.clone());
+        let closed_or = Proposition::Equal(or_term, lit_u32(14));
+        let goal_or = Proposition::Equal(x_u32, lit_u32(14));
+        let proof_or = ProofNode {
+            conclusion: goal_or.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: closed_or,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: eq_or.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        denote_bounded_certificate(
+            &context,
+            &goal_or,
+            &[],
+            std::slice::from_ref(&eq_or),
+            &proof_or,
+        )
+        .expect("closed 12 | 10 folds to 14");
+    }
+
+    #[test]
+    fn value_equality_transport_bridges_conjunction_and_negated_boolean_inequality() {
+        let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+        let v3 = ValueId::new(3).unwrap();
+        let v4 = ValueId::new(4).unwrap();
+        let a = ScalarTerm::value(v1, ScalarType::Integer(i32_ty));
+        let b = ScalarTerm::value(v2, ScalarType::Integer(i32_ty));
+        let level = ScalarTerm::value(v3, ScalarType::Integer(i32_ty));
+        let flag = ScalarTerm::value(v4, ScalarType::Boolean);
+        let context = PropositionContext::from_value_types([
+            (v1, ScalarType::Integer(i32_ty)),
+            (v2, ScalarType::Integer(i32_ty)),
+            (v3, ScalarType::Integer(i32_ty)),
+            (v4, ScalarType::Boolean),
+        ])
+        .unwrap();
+
+        let cmp_a = ScalarTerm::integer_less_than(i32_ty, level.clone(), a.clone()).unwrap();
+        let cmp_b = ScalarTerm::integer_less_than(i32_ty, level.clone(), b.clone()).unwrap();
+        let neq_bool = ScalarTerm::BooleanNot {
+            operand: Box::new(ScalarTerm::BooleanEqual {
+                left: Box::new(cmp_a.clone()),
+                right: Box::new(cmp_b.clone()),
+            }),
+        };
+        let flag_def = Proposition::Equal(flag.clone(), neq_bool);
+
+        // `((level < a /\ level < b) \/ (a <= level /\ b <= level))` proves `flag == false`.
+        let prem = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![
+                Proposition::LessThan(level.clone(), a.clone()),
+                Proposition::LessThan(level.clone(), b.clone()),
+            ]),
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(a.clone(), level.clone()),
+                Proposition::LessOrEqual(b.clone(), level.clone()),
+            ]),
+        ]);
+        let goal = Proposition::Equal(flag.clone(), ScalarTerm::boolean(false));
+        let proof = ProofNode {
+            conclusion: goal.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: prem.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: flag_def.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        let checked = denote_bounded_certificate(
+            &context,
+            &goal,
+            std::slice::from_ref(&prem),
+            std::slice::from_ref(&flag_def),
+            &proof,
+        )
+        .expect("same-side comparison disjunction proves ((a > level) != (b > level)) == false");
+        assert_eq!(
+            certificate_assumption_closure(&checked.arena, &checked.certificate).len(),
+            4,
+            "conjunction-to-Two transport uses zero extra assumptions"
+        );
+
+        // Negative twin: same premise cannot prove `flag == true`.
+        let bad_goal = Proposition::Equal(flag.clone(), ScalarTerm::boolean(true));
+        let bad_proof = ProofNode {
+            conclusion: bad_goal.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: prem.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: flag_def.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        assert!(
+            denote_bounded_certificate(
+                &context,
+                &bad_goal,
+                std::slice::from_ref(&prem),
+                std::slice::from_ref(&flag_def),
+                &bad_proof,
+            )
+            .is_err()
+        );
+
+        // Boolean-value + integer-equality/disequality conjunction (logic_hazard_timing pattern):
+        // `((val == true /\ a == 2) \/ (val == false /\ (a < 2 \/ 2 < a)))` proves
+        // `flag == false` when `flag == !(val == (a == 2))`.
+        let v5 = ValueId::new(5).unwrap();
+        let val = ScalarTerm::value(v5, ScalarType::Boolean);
+        let ctx2 = PropositionContext::from_value_types([
+            (v1, ScalarType::Integer(i32_ty)),
+            (v4, ScalarType::Boolean),
+            (v5, ScalarType::Boolean),
+        ])
+        .unwrap();
+        let two_lit = ScalarTerm::integer(i32_ty, IntegerValue::Signed(2)).unwrap();
+        let a_eq_2 = ScalarTerm::integer_equal(i32_ty, a.clone(), two_lit.clone()).unwrap();
+        let hazard_def = Proposition::Equal(
+            flag.clone(),
+            ScalarTerm::BooleanNot {
+                operand: Box::new(ScalarTerm::BooleanEqual {
+                    left: Box::new(val.clone()),
+                    right: Box::new(a_eq_2),
+                }),
+            },
+        );
+        let hazard_prem = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![
+                Proposition::Equal(val.clone(), ScalarTerm::boolean(true)),
+                Proposition::Equal(a.clone(), two_lit.clone()),
+            ]),
+            Proposition::Conjunction(vec![
+                Proposition::Equal(val, ScalarTerm::boolean(false)),
+                Proposition::Disjunction(vec![
+                    Proposition::LessThan(a.clone(), two_lit.clone()),
+                    Proposition::LessThan(two_lit, a),
+                ]),
+            ]),
+        ]);
+        let hazard_goal = Proposition::Equal(flag, ScalarTerm::boolean(false));
+        let hazard_proof = ProofNode {
+            conclusion: hazard_goal.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: hazard_prem.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: hazard_def.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        let hazard_checked = denote_bounded_certificate(
+            &ctx2,
+            &hazard_goal,
+            std::slice::from_ref(&hazard_prem),
+            std::slice::from_ref(&hazard_def),
+            &hazard_proof,
+        )
+        .expect("mixed boolean/equality/disequality disjunction proves (val != (a == 2)) == false");
+        assert_eq!(
+            certificate_assumption_closure(&hazard_checked.arena, &hazard_checked.certificate)
+                .len(),
+            3,
+            "mixed conjunction-to-Two transport uses zero extra assumptions"
+        );
     }
 }
