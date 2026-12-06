@@ -56,6 +56,52 @@ def check_project(compiler, root, name):
             assert run.returncode == 70 and run.stdout == b"mix stable: channel clamps, counter rolls\n", run
 
 
+def check_aggregate_calls(compiler, root):
+    project = root / "aggregate-call"
+    project.mkdir()
+    (project / "build.omg").write_text(
+        "use main.omg as app;\n"
+        "machine build(builder: @mutable BuildPlan) {\n"
+        '    builder.product = BuildProduct::Application { name: "aggregate_call" };\n'
+        "    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n"
+        "}\n"
+    )
+    # Test either side of 64 outgoing eightbytes, then a single record over 4 KiB.
+    for words in (32, 33, 513):
+        source = f"""data Packet [copy] {{ words: [u64; {words}]; }}
+
+machine choose(a: Packet, b: Packet, use_b: bool) -> Packet {{
+    transition use_b {{ true -> b, false -> a }}
+}}
+machine forward(a: Packet, b: Packet, use_b: bool) -> Packet {{ choose(a, b, use_b) }}
+
+machine main() crashes? Trap {{
+    mutable left: Packet;
+    mutable right: Packet;
+    left.words[0] = 11;
+    left.words[{words - 1}] = 12;
+    right.words[0] = 21;
+    right.words[{words - 1}] = 22;
+    let first: Packet = forward(left, right, false);
+    let second: Packet = forward(left, right, true);
+    transition first.words[0] == 11 && first.words[{words - 1}] == 12 && second.words[0] == 21 && second.words[{words - 1}] == 22 {{
+        true -> {{}}, _ -> bad()
+    }}
+}}
+machine bad() crashes Trap {{ crash Trap; }}
+"""
+        (project / "main.omg").write_text(source)
+        output = project / f"built-{words}"
+        output.mkdir()
+        build = subprocess.run(
+            [compiler, "build", "--target", "linux_x86_64", "--build-dir", output, "build.omg"],
+            cwd=project, stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
+        )
+        assert build.returncode == 0, (words, build.stderr)
+        executable, = [p for p in output.iterdir() if p.is_file() and mode(p) & 0o111]
+        subprocess.run([executable], cwd=project, stdin=subprocess.DEVNULL, check=True, timeout=10)
+
+
 def limit_output():
     resource.setrlimit(resource.RLIMIT_FSIZE, (512, 512))
     signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
@@ -69,6 +115,7 @@ def main():
         parser.error("the emitted ELF control runs on Linux x86-64")
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
+        check_aggregate_calls(compiler, root)
         (root / "source").symlink_to(ROOT / "source", target_is_directory=True)
         for name in ("direct", "stream"):
             check_project(compiler, root, name)
