@@ -32,7 +32,7 @@ impl<'a> Analysis<'a> {
         let body = self
             .body
             .ok_or(Error::malformed("a window has no machine"))?;
-        let declared = body.structural_place_type(root).ok_or(Error::unsupported(
+        let declared = body.structural_place_type(root).ok_or(Error::malformed(
             "a borrowed window has no typed reference carrier",
         ))?;
         let (carrier, _) = self.observed(root, path)?;
@@ -64,17 +64,17 @@ impl<'a> Analysis<'a> {
             "a borrowed reference window requires its module's exact backing",
         ))?;
         if let Some(captured) = references.location(machine, position, &location) {
-            let declaration =
-                body.structural_place_type(captured.root)
-                    .ok_or(Error::unsupported(
-                        "a borrowed window has no typed lender storage",
-                    ))?;
+            let declaration = body
+                .structural_place_type(captured.root)
+                .ok_or(Error::malformed(
+                    "a borrowed window has no typed lender storage",
+                ))?;
             let mut path = crate::descriptor_lifetimes::descriptor_path(
                 self.types,
                 declaration,
                 &captured.path,
             )
-            .ok_or(Error::unsupported(
+            .ok_or(Error::malformed(
                 "a borrowed window has no typed lender path",
             ))?;
             path.extend_from_slice(trailing_path);
@@ -604,20 +604,25 @@ impl<'a> Analysis<'a> {
                     .is_some_and(|region| region.contains_partition_with(&path, &mut rel))
             };
             if partitioned {
-                return Err(Error::unsupported(
-                    "a decomposed nominal wrapper is unavailable whole",
-                ));
+                return Err(Error::Violation {
+                    detail: "a decomposed nominal wrapper is unavailable whole",
+                    site: None,
+                });
             }
             if !self.nominal_ancestors_partitioned(state, argument.place, &path)? {
-                return Err(Error::unsupported(
-                    "projected owned transfer crosses an intact nominal wrapper",
-                ));
+                return Err(Error::Violation {
+                    detail: "projected owned transfer crosses an intact nominal wrapper",
+                    site: None,
+                });
             }
             // Owned moves out of `@mutable` borrows leave the subfield vacant until restored
             // before exit (`ownership.md`, "Borrowed-storage invariant windows"). Shared
             // borrows and whole referents cannot be moved out.
             if !owned && (!lends_window || path.is_empty()) {
-                return Err(Error::unsupported("owned extraction from borrowed storage"));
+                return Err(Error::Violation {
+                    detail: "owned extraction from borrowed storage",
+                    site: None,
+                });
             }
             self.vacate(state, argument.place, &path)?;
         }
@@ -682,9 +687,10 @@ impl<'a> Analysis<'a> {
             .ok_or(Error::malformed("vacated contents are outside the machine"))?;
         if let Some(region) = region {
             if region.contains_partition_with(&resolved, &mut rel) {
-                return Err(Error::unsupported(
-                    "a storage extraction cannot vacate an ended nominal wrapper",
-                ));
+                return Err(Error::Violation {
+                    detail: "a storage extraction cannot vacate an ended nominal wrapper",
+                    site: None,
+                });
             }
             region.set_with(&resolved, false, &mut rel);
         }
