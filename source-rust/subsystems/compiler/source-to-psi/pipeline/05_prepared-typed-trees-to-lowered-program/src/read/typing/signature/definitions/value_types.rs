@@ -8,7 +8,7 @@ impl<'p> Converter<'p, '_> {
         let declared = program.record_type(id, record)?;
         let source = program.record_source(id, record)?;
         if declared.fields().is_empty() || !declared.cases().is_empty() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical declaration over a type other than data that contains itself \
                  or a record of such data",
@@ -113,7 +113,7 @@ impl<'p> Converter<'p, '_> {
         let arena = &mut self.signature.arena;
         if let ValueType::Record(record, ..) = value {
             if callable_operand && value != ValueType::record(record) {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "callable argument outside the plain mathematical carrier",
                 ));
@@ -130,9 +130,9 @@ impl<'p> Converter<'p, '_> {
                         let sort = arena.insert(Term::Sort(Sort::Type(level.clone())));
                         Ok((
                             sort,
-                            level
-                                .successor()
-                                .ok_or_else(|| unserved(id, "record universe level overflow"))?,
+                            level.successor().ok_or_else(|| {
+                                reject_signature(id, "record universe level overflow")
+                            })?,
                         ))
                     }
                     FieldDomain::Witness(symbol) => {
@@ -144,10 +144,13 @@ impl<'p> Converter<'p, '_> {
                                 (field == symbol).then_some((at, domain))
                             })
                             .ok_or_else(|| {
-                                unserved(id, "field type must be an earlier type in this record")
+                                reject_signature(
+                                    id,
+                                    "field type must be an earlier type in this record",
+                                )
                             })?;
                         let Term::Sort(Sort::Type(level)) = arena.get(domain) else {
-                            return Err(unserved(
+                            return Err(reject_signature(
                                 id,
                                 "dependent field names a value outside a type universe",
                             ));
@@ -165,7 +168,7 @@ impl<'p> Converter<'p, '_> {
                         data.requires_facts.is_empty() && program.is_mathematical_data(data)
                     })
                 {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         id,
                         "callable argument outside the plain mathematical carrier",
                     ));
@@ -174,7 +177,10 @@ impl<'p> Converter<'p, '_> {
             let entry = self.data(id, record)?;
             let declared_ty = self.signature.declarations[entry as usize].ty;
             let Term::Sort(Sort::Type(level)) = self.signature.arena.get(declared_ty) else {
-                return Err(unserved(id, "record field declaration is not a type"));
+                return Err(foreign_signature(
+                    id,
+                    "record field declaration is not a type",
+                ));
             };
             return Ok((self.constant(entry), level));
         }
@@ -186,16 +192,14 @@ impl<'p> Converter<'p, '_> {
             return Ok((domain, Level::Constant(0)));
         }
         let ValueType::Scalar(ScalarType::Callable(contract), _) = value else {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "record field or callable operand outside the mathematical stratum",
             ));
         };
-        let row = program
-            .callables
-            .contracts
-            .get(contract)
-            .ok_or_else(|| unserved(id, "mathematical argument lost its callable contract"))?;
+        let row = program.callables.contracts.get(contract).ok_or_else(|| {
+            foreign_signature(id, "mathematical argument lost its callable contract")
+        })?;
         let signature = &row.signature;
         if !signature.requires.is_empty()
             || !signature.erased.is_empty()
@@ -208,16 +212,16 @@ impl<'p> Converter<'p, '_> {
             || !matches!(&row.envelope.termination,
                 terminal_psi::TerminalCallableTermination::Terminates { premises } if premises.is_empty())
         {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "callable argument without an unconditional mathematical denotation",
             ));
         }
         let result = signature
             .result
-            .ok_or_else(|| unserved(id, "mathematical stored callable without a result"))?;
+            .ok_or_else(|| reject_signature(id, "mathematical stored callable without a result"))?;
         if signature.parameters.is_empty() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical stored callable without a parameter",
             ));
@@ -247,7 +251,7 @@ impl<'p> Converter<'p, '_> {
             ..
         } = &self.signature.entries[entry as usize].kind
         else {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "field of mathematical data that is not a record",
             ));
@@ -259,7 +263,7 @@ impl<'p> Converter<'p, '_> {
         };
         let count = fields.len();
         if field >= count {
-            return Err(unserved(id, "field position outside its record"));
+            return Err(foreign_signature(id, "field position outside its record"));
         }
         Ok(self.signature.arena.tuple_component(value, field, count))
     }
@@ -313,7 +317,9 @@ impl<'p> Converter<'p, '_> {
             .callables
             .contracts
             .get(contract)
-            .ok_or_else(|| unserved(id, "mathematical argument lost its callable contract"))?
+            .ok_or_else(|| {
+                foreign_signature(id, "mathematical argument lost its callable contract")
+            })?
             .identity
             .clone();
         let universe = self.signature.arena.insert(Term::Sort(Sort::Type(level)));
@@ -341,7 +347,9 @@ impl<'p> Converter<'p, '_> {
                 .program
                 .mathematical_type_binders
                 .get(position)
-                .ok_or_else(|| unserved(id, "mathematical type parameter has no source binder"))?;
+                .ok_or_else(|| {
+                    foreign_signature(id, "mathematical type parameter has no source binder")
+                })?;
             let entry = match self.type_parameters[position] {
                 Some(entry) => entry,
                 None => {
@@ -367,7 +375,7 @@ impl<'p> Converter<'p, '_> {
             return Ok((self.constant(entry), entry));
         }
         let ValueType::Record(record, ..) = value_type else {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical declaration over a type other than data that contains itself",
             ));
@@ -397,9 +405,9 @@ impl<'p> Converter<'p, '_> {
                 .contracts
                 .get(contract)
                 .map(|row| row.signature.clone())
-                .ok_or_else(|| unserved(id, "stored callable lost its contract"))?;
+                .ok_or_else(|| foreign_signature(id, "stored callable lost its contract"))?;
             let Some(result) = signature.result else {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "mathematical stored callable without a result",
                 ));
@@ -408,7 +416,7 @@ impl<'p> Converter<'p, '_> {
                 || !signature.erased.is_empty()
                 || !signature.borrowed.is_empty()
             {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "mathematical stored callable without plain parameters",
                 ));
@@ -427,7 +435,7 @@ impl<'p> Converter<'p, '_> {
     pub(super) fn formals(&mut self, id: MachineId) -> Checked<Vec<(TermHandle, u32)>> {
         let signature = self.program.machine_signature(id)?;
         if !signature.membership_requires.is_empty() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical use needs a checked argument witness for a routed input membership",
             ));
@@ -439,7 +447,7 @@ impl<'p> Converter<'p, '_> {
             .and_then(|symbol| self.program.typed.machine_by_symbol(*symbol))
             .is_some_and(|machine| self.program.named_law_clause(machine).is_some());
         if (!signature.erased.is_empty() && !named) || !signature.borrowed.is_empty() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical machine with an erased or borrowed formal",
             ));
@@ -449,7 +457,7 @@ impl<'p> Converter<'p, '_> {
         // each call (`owed`). A machine that states nothing and returns
         // nothing has no reader for one.
         if !signature.requires.is_empty() && !self.states_law(id) && signature.result.is_none() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical machine with a premise that states no law",
             ));
@@ -581,14 +589,14 @@ impl<'p> Converter<'p, '_> {
             .track(function)
             .get(id)
             .cloned()
-            .ok_or_else(|| unserved(id, "mathematical machine outside this reader"))?;
+            .ok_or_else(|| foreign_signature(id, "mathematical machine outside this reader"))?;
         match state {
             Read::Unread => {
                 *self.track(function).get_mut(id).expect("row read above") = Read::Reading;
                 Ok(None)
             }
-            Read::Reading => Err(unserved(id, cycle)),
-            Read::Refused => Err(unserved(
+            Read::Reading => Err(reject_signature(id, cycle)),
+            Read::Refused => Err(reject_signature(
                 id,
                 "use of a mathematical machine that is refused above",
             )),

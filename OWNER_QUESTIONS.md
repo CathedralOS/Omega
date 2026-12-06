@@ -65,31 +65,6 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-### May a call infer a common shorter lifetime for independent shared views?
-
-The Git dependency helper takes an alias, repository and revision at one
-lifetime. A build helper can receive the alias and repository from independently
-borrowed inputs, construct a description and inspect it while both inputs are
-live. May that call choose a lifetime within both inputs? Requiring their
-declared lifetimes to match would refuse the call even when the description
-never escapes. [Git dependency helper](source/library/build/dependencies/providers/git.omg)
-
-An elided mutable local can hold the intersection of independent inputs.
-Returned views preserve all possible backing sources, and reborrowing
-preserves each loan's parent. These rules leave open how an ordinary call
-infers one binder shared by multiple read-only arguments. A sequence with
-an outer shared view and shared views inside its elements reaches the same
-question within one argument. [Carried-loan transport](wiki/spec/language/lifetimes.md#carried-loan-transport)
-· [Returned views](wiki/spec/language/lifetimes.md#returned-views)
-· [Reborrow lineage](wiki/spec/terminal-psi/loans.md#reborrow-lineage-and-access)
-· [Sequence call test](source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/tests/storage/collections/sequence_regions.rs)
-
-**Recommend yes.** Keep both original loans and bound the result by every
-contributing input. A caller returning that description under the alias's
-lifetime must also establish that the repository lives that long. A writable
-destination or explicit static argument that fixes a lifetime still requires
-that exact lifetime.
-
 ### How does a freestanding kernel enter Ring 3 and switch user trap frames?
 
 Cathedral’s pure-Omega UEFI kernel now boots through GOP framebuffer discovery,
