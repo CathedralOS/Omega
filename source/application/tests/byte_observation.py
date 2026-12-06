@@ -27,25 +27,39 @@ def host_target():
     return "linux_x86_64"
 
 
-def run_psi(compiler, directory, entry, expect_ok=True):
+def run_psi(compiler, directory, entry, *options, expected_exit=0):
     result = subprocess.run(
-        [str(compiler), "run", "--target", "linux_x86_64", entry],
+        [str(compiler), "run", "--target", "linux_x86_64", *options, entry],
         cwd=directory,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         timeout=120,
     )
-    if expect_ok and result.returncode != 0:
+    if result.returncode != expected_exit:
         raise AssertionError(
-            f"Psi {entry} ({compiler}): expected exit 0, got {result.returncode}\n"
+            f"Psi {entry} ({compiler}): expected exit {expected_exit}, got {result.returncode}\n"
             f"{result.stdout}{result.stderr}"
         )
-    if not expect_ok and result.returncode == 0:
-        raise AssertionError(
-            f"Psi {entry} ({compiler}): expected trap/non-zero exit, got 0\n"
-            f"{result.stdout}{result.stderr}"
-        )
+    return result
+
+
+def check_flipped_witness(rust, omega, directory):
+    # Recording a completed Rust Psi run returns success even when the guest traps.
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        outputs = Path(tmp) / "outputs"
+        run_psi(rust, directory, "build.omg", "--outputs", str(outputs))
+        termination = outputs / "termination.tsv"
+        rows = termination.read_text().splitlines() if termination.is_file() else []
+        if rows != ["psi\tcrash\tTrap"]:
+            raise AssertionError(f"flipped UTF-8 witness ({rust}): expected crash Trap, got {rows!r}")
+
+    # The Omega-written interpreter reports a guest crash as an interpreter fault.
+    result = run_psi(omega, directory, "build.omg", expected_exit=1)
+    errors = [line.strip() for line in result.stderr.splitlines() if line.lstrip().startswith("error:")]
+    diagnostics = result.stderr + "\n" + result.stdout
+    if errors != ["error: run build.omg: psi interpreter faulted"] or unjudged_refusal(diagnostics):
+        raise AssertionError(f"flipped UTF-8 witness ({omega}): expected a Psi runtime fault\n{diagnostics}")
 
 
 def run_psi_roundtrip(omega, directory):
@@ -62,7 +76,7 @@ def run_psi_roundtrip(omega, directory):
         raise AssertionError(
             f"emit-psi ({omega}): exit {build.returncode}\n{build.stdout}{build.stderr}"
         )
-    run_psi(omega, directory, artifact.name, expect_ok=True)
+    run_psi(omega, directory, artifact.name)
 
 
 def run_native(compiler, directory, target, expected_exit=0):
@@ -473,15 +487,14 @@ def main():
 
     # 1. Existing UTF-8 witness fixture must exit 0 under both CLIs (Psi + .psi replay).
     for compiler in compilers:
-        run_psi(compiler, FIXTURE, "build.omg", expect_ok=True)
+        run_psi(compiler, FIXTURE, "build.omg")
     with scratch_dir() as tmp:
         copy = shutil.copytree(FIXTURE, Path(tmp) / "witness")
         run_psi_roundtrip(omega, copy)
         # Deliberately flip the negative assertion: must trap in Psi under both CLIs.
         main_p = copy / "main.omg"
         main_p.write_text(main_p.read_text().replace("!|bytes|::valid_utf8(b)", "|bytes|::valid_utf8(b)"))
-        for compiler in compilers:
-            run_psi(compiler, copy, "build.omg", expect_ok=False)
+        check_flipped_witness(rust, omega, copy)
 
     # 2. Comprehensive positive/negative runtime checks for all 4 primitives in Psi and native.
     with scratch_dir() as tmp:
@@ -491,7 +504,7 @@ def main():
 
         write_build(root, "linux_x86_64")
         for compiler in compilers:
-            run_psi(compiler, root, "build.omg", expect_ok=True)
+            run_psi(compiler, root, "build.omg")
         run_psi_roundtrip(omega, root)
 
         write_build(root, native_tgt)
