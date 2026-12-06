@@ -75,10 +75,11 @@ def check(compilers, directory, entry, name, accepted,
             [compiler, "--check", "--target", "windows_x86_64", entry],
             cwd=directory, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
         )
+        output = result.stdout + result.stderr
         if result.returncode != int(not accepted) or (
-            not accepted and not any(message in result.stderr for message in diagnostics)
+            not accepted and not any(message in output for message in diagnostics)
         ):
-            raise AssertionError(f"{name}, {compiler}: exit {result.returncode}\n{result.stdout}{result.stderr}")
+            raise AssertionError(f"{name}, {compiler}: exit {result.returncode}\n{output}")
 
 
 def guarded_contracts(compilers, directory):
