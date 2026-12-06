@@ -923,14 +923,7 @@ fn a_slice_loop_must_shrink_the_slice_it_actually_passes() {
     let source = original.replace("checksum(bytes[1..],", "checksum(bytes,");
     assert_ne!(source, original);
     let source = format!("{source}\nmachine entry() crashes? Trap {{ main(); }}\n");
-    let results =
-        crate::tests::boundary_calls::compilation_results_of(&typed_with_ranking_catalog(&source));
-    assert!(results.iter().any(|result| matches!(result,
-        Ok(RouteVerdict::Rejected { unproved, .. }) if unproved.iter().any(|row| matches!(row.kind, ObligationKind::RankComparison { .. }))
-    ) || matches!(result,
-        Ok(RouteVerdict::FallBack(refusal)) | Err(crate::CompilationRefusal::Elaboration(refusal))
-        if refusal.detail.contains("removing strict rank edges")
-    )), "passing the unchanged slice cannot prove descent: {:?}", observed_verdicts(&results));
+    assert_rank_rejected(&source, "passing the unchanged slice cannot prove descent");
 }
 
 /// A ranked tail transfer that lends an element of a borrowed array
