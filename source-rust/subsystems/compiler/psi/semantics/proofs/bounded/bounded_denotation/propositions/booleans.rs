@@ -47,6 +47,7 @@ impl Denotation {
                     cur = left;
                     continue 'enter;
                 }
+                ScalarTerm::IeeeFloatLiteral(value) => self.ieee_float_literal_term(*value)?,
                 _ => {
                     if let Some(rel) = self.integer_relation_term(cur)? {
                         rel

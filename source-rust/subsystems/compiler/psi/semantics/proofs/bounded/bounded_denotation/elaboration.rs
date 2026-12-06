@@ -736,17 +736,16 @@ impl<'a> Elaboration<'a> {
                     computed.as_ref().map(|p| &p.conclusion),
                 )
                 .map_err(|e| cert_err!(ProofError::FloatIntegerConversion(Box::new(e))))?;
-                let (mut ps, mut evs) = (vec![premise.conclusion.clone()], vec![ops.take(premise)]);
-                if let Some(c) = computed {
-                    ps.push(c.conclusion.clone());
-                    evs.push(ops.take(c));
-                }
-                self.rule_instance(
-                    AcceptedProofRule::FloatIntegerConversion,
-                    ps,
-                    evs,
+                let prem_ev = ops.take(premise);
+                let comp_ev = computed.as_ref().map(|c| (&c.conclusion, ops.take(c)));
+                let term = self.denotation.float_integer_conversion_evidence(
                     &proof.conclusion,
-                )
+                    &premise.conclusion,
+                    prem_ev,
+                    comp_ev,
+                )?;
+                self.rules.insert(AcceptedProofRule::FloatIntegerConversion);
+                Ok(term)
             }
             ProofRule::FloatMeaningNormalization(ps) => {
                 crate::check_float_meaning_normalization(

@@ -77,7 +77,7 @@ fn conversion_rule_checks_both_children_and_keeps_only_the_cited_equation() {
             .rules
             .contains(&AcceptedProofRule::FloatIntegerConversion)
     );
-    assert!(AcceptedProofRule::FloatIntegerConversion.is_provisional());
+    assert!(!AcceptedProofRule::FloatIntegerConversion.is_provisional());
     assert!(matches!(
         accepted.mathematical_core,
         MathematicalCoreDecision::Judged(_)
