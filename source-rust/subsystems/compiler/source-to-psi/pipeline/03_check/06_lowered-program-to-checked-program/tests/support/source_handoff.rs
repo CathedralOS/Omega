@@ -379,6 +379,26 @@ impl Program {
         self.judged_with_policy(ProofWorkPolicy::default(), change)
     }
 
+    /// Stage 06's verdict after mutating the full lowered program (concrete
+    /// closure and generic check forms).
+    pub fn judged_lowered(&self, change: impl FnOnce(&mut PreparedCompilation)) -> Verdict {
+        let mut altered = self.lowered.clone();
+        change(&mut altered);
+        let mut verdicts = judge_compilation_with_policy(
+            TerminalCompilation::Prepared(altered),
+            ProofWorkPolicy::default(),
+        )
+        .into_iter()
+        .map(verdict);
+        let program = verdicts.next().expect("the program has a verdict");
+        match program {
+            Verdict::Accepted => verdicts
+                .find(|form| !matches!(form, Verdict::Accepted))
+                .unwrap_or(Verdict::Accepted),
+            other => other,
+        }
+    }
+
     /// Stage 06's full verdict list (closure, generic forms, witnesses, laws)
     /// under an explicit `ProofWorkPolicy`.
     pub fn judged_all_with_policy(
