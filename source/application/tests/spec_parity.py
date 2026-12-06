@@ -131,7 +131,7 @@ SOURCE_SIMPLE_ERR_RE = re.compile(
 RUST_ERROR_LOCATION_RE = re.compile(
     r"^error: (?:.*?\.omg|/.*?|[A-Za-z]:[\\/].*?):[0-9]+:[0-9]+: "
 )
-RUST_LOCATION_LINE_RE = re.compile(r"^(?:at |in package `).+:[0-9]+:[0-9]+$")
+RUST_LOCATION_LINE_RE = re.compile(r"^(?:at |in package `[^`]*`, )(?P<position>.+:[0-9]+:[0-9]+)$")
 RUST_PSI_EXIT_RE = re.compile(r"^Psi exit (-?\d+)$")
 
 # Mirror tools/xtask/src/samples.rs CLI_FLAG_SPECS: (arity, allow_check, allow_build, allow_run).
@@ -309,6 +309,30 @@ class Oracle:
         )
 
 
+@dataclass(frozen=True)
+class RejectionSite:
+    file: Path
+    line: int
+    column: int
+
+    @classmethod
+    def from_manifest(cls, manifest: dict, path: Path) -> RejectionSite | None:
+        if "rejection_at" not in manifest:
+            return None
+        value = manifest["rejection_at"]
+        if (
+            not isinstance(value, dict)
+            or value.keys() != {"file", "line", "column"}
+            or not isinstance(value["file"], str)
+            or any(type(value[key]) is not int or value[key] <= 0 for key in ("line", "column"))
+        ):
+            raise ValueError(f"{path}: rejection_at requires a file and positive line and column")
+        file = Path(value["file"])
+        if not file.parts or file.anchor or ".." in file.parts:
+            raise ValueError(f"{path}: rejection_at requires a sample-relative file")
+        return cls(file, value["line"], value["column"])
+
+
 @dataclass
 class SampleProject:
     directory: Path
@@ -327,6 +351,7 @@ class SampleProject:
     rejection: list[str]
     rejection_any: list[str]
     rejection_casefold: bool
+    rejection_at: RejectionSite | None
     native_rejection: list[str] | None
     bound_targets: list[str]
     has_input: bool
@@ -470,6 +495,7 @@ def load_sample_project(directory: Path, repo: Path) -> SampleProject:
         rejection=rejection,
         rejection_any=rejection_any,
         rejection_casefold=rejection_casefold,
+        rejection_at=RejectionSite.from_manifest(meta, meta_path),
         native_rejection=native_rejection,
         bound_targets=bound_targets,
         has_input=has_input,
@@ -745,13 +771,51 @@ def rejection_reasons(diagnostics: str, *, source_entry: str | None = None) -> s
         if source_entry is not None:
             record = source_error_record(stripped, source_entry)
             if record:
-                line = record[2]
-        elif RUST_LOCATION_LINE_RE.fullmatch(stripped):
+                messages.append(record[2])
+                continue
+        if RUST_LOCATION_LINE_RE.fullmatch(stripped):
             continue
-        elif match := RUST_ERROR_LOCATION_RE.match(stripped):
+        if match := RUST_ERROR_LOCATION_RE.match(stripped):
             line = stripped[match.end() :]
         messages.append(line)
     return "\n".join(messages)
+
+
+def judge_rejection(project: SampleProject, diagnostics: str, *, source_entry: str | None = None) -> str | None:
+    reasons = rejection_reasons(diagnostics, source_entry=source_entry)
+    mismatch = match_rejection_fragments(project, reasons)
+    site = project.rejection_at
+    if mismatch or site is None:
+        return mismatch
+
+    # The caller passes a repository-relative entry. A basename alone cannot
+    # distinguish the project file from an import with the same name.
+    paths = {project.directory / site.file, Path(project.rel_path) / site.file}
+    coordinates = f":{site.line}:{site.column}"
+
+    def at_site(position: str) -> bool:
+        return position.endswith(coordinates) and Path(position.removesuffix(coordinates)) in paths
+
+    # A note or warning starts another diagnostic. Its position or wording
+    # cannot complete an error at a different site.
+    for block in re.split(r"(?m)(?=^[ \t]*(?:error|warning|note):)", diagnostics):
+        lines = [line.strip() for line in block.strip().splitlines()]
+        if not lines or not lines[0].startswith("error: "):
+            continue
+        error = lines[0][len("error: "):]
+        inline_end = next((m.end() for m in re.finditer(": ", error) if at_site(error[:m.start()])), None)
+        if inline_end is not None:
+            lines[0] = error[inline_end:]
+        elif not any(
+            at_site(match["position"])
+            for line in lines[1:]
+            if (match := RUST_LOCATION_LINE_RE.fullmatch(line))
+        ):
+            continue
+        block_reasons = rejection_reasons("\n".join(lines), source_entry=source_entry)
+        if match_rejection_fragments(project, block_reasons) is None:
+            return None
+    return f"missing expected rejection at {site.file}:{site.line}:{site.column}"
 
 
 def match_rejection_fragments(project: SampleProject, diagnostics: str) -> str | None:
@@ -1075,8 +1139,7 @@ def evaluate_sample(
         elif r_code != 1:
             r_rej_err = f"expected rejection exit 1, got {r_code}"
         else:
-            r_reasons = rejection_reasons(r_diag)
-            r_rej_err = match_rejection_fragments(project, r_reasons)
+            r_rej_err = judge_rejection(project, r_diag)
         if r_rej_err is None:
             rust_res["status"] = "rejected"
         else:
@@ -1133,7 +1196,7 @@ def evaluate_sample(
                     detail=f"unrecognized exit 1 failure: {msg}",
                 )
             else:
-                o_rej_err = match_rejection_fragments(project, o_reasons)
+                o_rej_err = judge_rejection(project, o_diag, source_entry=rel_source_check)
                 if o_rej_err is None:
                     omega_res.update(status="reject_exact", stage=stage, err_code=code, detail=msg)
                 else:
