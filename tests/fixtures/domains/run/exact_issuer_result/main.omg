@@ -1,0 +1,25 @@
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+data Ticket { number: u32; }
+data Customer {}
+domain<P> Ticket::Issued<P> access |layout|::IssuedBy<|reflect|::callable(issue_ticket)>;
+domain u32::IssuedWord access |layout|::IssuedBy<|reflect|::callable(issue_word)>;
+
+machine issue_ticket<P>(number: u32) -> Ticket ensures result in Issued<P> {
+    Ticket { number: number }
+}
+machine issue_word(number: u32) -> u32 ensures result in IssuedWord { number }
+
+machine main() crashes? Trap {
+    let ticket: Ticket = issue_ticket::<Customer>(37u32);
+    let issued: Ticket in Issued<Customer> = ticket as +Issued<Customer>;
+    let word: u32 = issue_word(11u32);
+    let checked_word: u32 in IssuedWord = word as +IssuedWord;
+    transition issued.number == 37u32 && (checked_word as -IssuedWord) == 11u32 {
+        true -> done(),
+        _ -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
