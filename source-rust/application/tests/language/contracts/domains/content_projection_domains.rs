@@ -43,6 +43,31 @@ machine retain(input: Region in Owned) -> Region in Owned { input }
 machine main() {}"#;
 
 #[test]
+fn a_borrowed_view_reuses_only_its_own_content_membership() {
+    let source = FIELD_PROJECTION.replace(
+        "machine main() {}",
+        r#"machine observed_length(input: Region, other: Region) -> u64
+requires input in Owned
+{
+    let view: @Region in Owned = @input as +Owned;
+    view.length
+}
+machine main() {}"#,
+    );
+    let inspect = &["psi", "inspect", "--machine", "observed_length"];
+    let (output, report) = program::invoke(&source, inspect);
+    assert!(output.status.success(), "{report}");
+
+    let other = source.replace("@input as +Owned", "@other as +Owned");
+    let (output, report) = program::invoke(&other, inspect);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("fresh content needs an authorized introduction"),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_content_projector_covers_each_carrier_lifetime_independently() {
     let source = FIELD_PROJECTION
         .replace("data Region {", "data Region<'left, 'right> {")
