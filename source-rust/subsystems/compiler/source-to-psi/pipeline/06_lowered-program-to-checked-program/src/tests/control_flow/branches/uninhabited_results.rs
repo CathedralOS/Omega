@@ -545,9 +545,10 @@ fn a_crashing_body_keeps_its_callers_obligations_until_it_publishes_no_return() 
     let verdicts = program(&source(""));
     assert!(
         verdicts.iter().any(|verdict| matches!(
-            verdict, Ok(RouteVerdict::Rejected { violations, .. })
-                if violations.iter().any(|violation|
-                    violation.statement.contains("requires contract for call require_one from main"))
+            verdict, Ok(RouteVerdict::Rejected { unproved, .. })
+                if unproved.iter().any(|obligation|
+                    matches!(obligation.kind, ObligationKind::CallRequirement { clause: 0, .. })
+                        && obligation.statement.contains("requires contract for call require_one from main"))
         )),
         "{verdicts:?}"
     );
