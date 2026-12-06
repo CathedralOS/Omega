@@ -1690,14 +1690,21 @@ impl Lowering<'_> {
         let join = self.block(source);
         let result = match result_type {
             None => Value::Unit,
-            Some(ValueType::Scalar(scalar_type, _)) => {
-                let result = self.value(
-                    scalar_type,
-                    ValueOrigin::BlockParameter {
-                        block: join,
-                        position: 0,
-                    },
-                );
+            Some(value_type @ (ValueType::Scalar(..) | ValueType::Rigid(_))) => {
+                let (scalar_type, rigid) = value_type
+                    .declared()
+                    .ok_or_else(|| self.internal("a match join value has no declaration"))?;
+                let result = self
+                    .tables
+                    .values
+                    .push(terminal_check_tables::values::ValueRow {
+                        scalar_type,
+                        origin: ValueOrigin::BlockParameter {
+                            block: join,
+                            position: 0,
+                        },
+                        rigid,
+                    });
                 self.parameter(join, result, scalar_type)?;
                 Value::Scalar(result)
             }
@@ -1744,9 +1751,6 @@ impl Lowering<'_> {
                 let named = self.exact_root(place)?;
                 self.name_contents(named, ValueType::record(record))?;
                 Value::Record(place)
-            }
-            Some(ValueType::Rigid(_)) => {
-                return Err(self.internal("a rigid match result has no established join"));
             }
         };
         let join_reads = JoinReads::new(
