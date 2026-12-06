@@ -9,16 +9,21 @@ def check(compiler, project, body, expected):
     source = f"machine eval(x: u64) -> u64 {{ {body} }}\nmachine entry_start() {{ _ = eval(0); }}\n"
     imports = "".join(f"use chunk{i}.omg;\n" for i in range(10))
     (project / "main.omg").write_text(imports + source)
-    run = subprocess.run(
-        [compiler, "--check", "--timings", "--target", "linux_x86_64", "build.omg"],
-        cwd=project, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120,
-    )
-    assert run.returncode == int(expected is not None), (run.returncode, run.stdout)
-    assert "mode=stream" in run.stdout, run.stdout
-    if expected:
-        stage, message = expected
-        assert f"fail_file=main.omg stage={stage} " in run.stdout, run.stdout
-        assert f"msg={message}" in run.stdout, run.stdout
+    commands = [
+        (["--check", "--timings", "--target", "linux_x86_64", "build.omg"], "mode=stream", "fail_file=main.omg"),
+        (["scan", "build.omg", "--verbose"], "note: scan files_ok=", "scan_fail: main.omg"),
+    ]
+    for arguments, marker, failure in commands:
+        run = subprocess.run(
+            [compiler, *arguments], cwd=project, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, timeout=120,
+        )
+        assert run.returncode == int(expected is not None), (run.returncode, run.stdout)
+        assert marker in run.stdout, run.stdout
+        if expected:
+            stage, message = expected
+            row, = (line for line in run.stdout.splitlines() if failure in line)
+            assert f"stage={stage} " in row and f"msg={message}" in row, row
 
 
 def main():
