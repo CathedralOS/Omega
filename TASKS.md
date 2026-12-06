@@ -72,7 +72,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Replay two [retired probes](https://github.com/CathedralOS/Omega/pull/8780) from the parent of `5210ea784ff`. `calibration_monomial_power` stops at the recursive call to `show::tens`, and `decimal_state_contract` stops at `decimal::hundreds`. Both need a termination proof.
 
 - **SAMPLE-SECTOR-REACH-AND-RESULT-DOMAIN.** Recheck the remaining historical result-domain failures.
-  - Verify [the pump solver](samples/programs/scientific/pump_network_operating_point).
+  - Finish the full Linux x86-64 gate for [the pump solver](samples/programs/scientific/pump_network_operating_point). At `9ce7eca84e4` the valid extent checked and the invalid extent rejected as expected. The positive project timed out in `packages update` after 1,800 seconds, before the gate reached execution. [The parser repair](https://github.com/CathedralOS/Omega/pull/9232) verified the solver separately.
 
 - **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 6 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
   - 6 samples across five families: "cannot prove requires contract for call ...".
