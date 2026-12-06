@@ -3974,12 +3974,17 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
                 let stored: bool = addr > 0 && addr < |fir|::MAX_PLACES && |fir|::push_inst(ir,
                     |fir|::Inst { op: |fir|::OP_STORE, type_id: loan.type_id, dst: addr, arg0: loan.val_id, src_tok: pos, .. }, pos) > 0;
                 ir.erased_mode = old;
-                ir.field_borrows[iid].view_place = addr as u16;
-                ir.field_borrows[iid].domains = mask;
-                let before: u64 = ir.inst_count;
-                let seeded: bool = stored && before < |fir|::MAX_INSTS && emit_mask_domain_preds(src, prog, mask, |fir|::OP_ASSUME, loan.val_id, pos, ir)
-                    && mark_field_assumptions(ir, before + 1, loan.val_id);
-                match seeded { true -> loan, _ -> err_expr_d(ir, 125, pos) }
+                match stored && addr > 0 && addr < |fir|::MAX_PLACES {
+                    true -> {
+                        ir.field_borrows[iid].view_place = addr as u16;
+                        ir.field_borrows[iid].domains = mask;
+                        let before: u64 = ir.inst_count;
+                        let seeded: bool = before < |fir|::MAX_INSTS && emit_mask_domain_preds(src, prog, mask, |fir|::OP_ASSUME, loan.val_id, pos, ir)
+                            && mark_field_assumptions(ir, before + 1, loan.val_id);
+                        match seeded { true -> loan, _ -> err_expr_d(ir, 125, pos) }
+                    },
+                    _ -> err_expr_d(ir, 125, pos)
+                }
             },
             _ -> loan
         }
