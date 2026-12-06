@@ -440,17 +440,19 @@ pub(crate) fn variant_fact_verdict(
 }
 
 /*
-    The closed identity of a fact-position type name: builtins by their atom,
-    declared data by item, and module-retained declarations by symbol. Mirrors
-    the `TypeReferenceNode::Named` arm of `closed_argument_identity` without
-    materializing a reference node.
+    Facts and type references use the same identity for a closed name.
+    A selected builtin can be a width-specific integer installed for this source.
 */
 pub(crate) fn closed_name_identity(
     syntax: &SyntaxTrees,
     selection: Option<&declaration_selection::ConstantSelection>,
     name: &Identifier,
 ) -> Option<ClosedArgumentIdentity> {
-    if let Some(atom) = crate::names::builtin_type_atom_by_symbol_name(name.as_str(syntax)) {
+    let builtin = match selection {
+        Some(selection) => selection.builtin_type(syntax, name),
+        None => crate::names::builtin_type_atom_by_symbol_name(name.as_str(syntax)),
+    };
+    if let Some(atom) = builtin {
         return Some(ClosedArgumentIdentity::Builtin(atom));
     }
     if let Some(declaration) = selected_data_item(syntax, selection, name) {

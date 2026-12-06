@@ -6,6 +6,36 @@
 use super::program;
 
 #[test]
+fn machine_type_equations_preserve_integer_width_and_sign() {
+    let declaration = r"
+machine same<T, Other>() -> u64
+requires T == Other
+ensures result == 11u64
+{ 11u64 }
+";
+    let accepted = format!(
+        "{declaration}
+machine wide() -> u64 ensures result == 11u64 {{ same::<i257>() }}
+machine narrow() -> u64 ensures result == 11u64 {{ same::<u13, u13>() }}"
+    );
+    let (out, report) = program::invoke(&accepted, &["--check"]);
+    assert!(out.status.success(), "{report}");
+
+    for other in ["i13", "u14"] {
+        let rejected = format!(
+            "{declaration}
+machine bad() -> u64 {{ same::<u13, {other}>() }}"
+        );
+        let (out, report) = program::invoke(&rejected, &["--check"]);
+        assert!(!out.status.success(), "{report}");
+        assert!(
+            report.contains("requires equation on `T` does not hold"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn width_indexed_domain_family_runs_and_enforces_width_per_use() {
     program::assert_silent_return(
         r"
