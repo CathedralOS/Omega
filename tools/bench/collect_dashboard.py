@@ -115,6 +115,7 @@ def parse_compile_tsv(path: Path) -> dict[str, Any]:
                 "wall_ms": round(wall_ns / 1e6, 1) if status == "PASS" else None,
                 "cpu_ms": round(cpu_ns / 1e6, 1) if status == "PASS" else None,
                 "rss_mib": round(rss_bytes / (1024 * 1024), 1) if status == "PASS" else None,
+                "bin_kib": None,
                 "psi_stages": {k: 0.0 for k in PSI_STAGE_KEYS} if status == "PASS" else None,
                 "native_stages": {k: 0.0 for k in NATIVE_STAGE_KEYS} if status == "PASS" else None,
             }
@@ -128,6 +129,8 @@ def parse_compile_tsv(path: Path) -> dict[str, Any]:
             entry = by_name.get(name)
             if not entry or entry["status"] != "PASS":
                 continue
+            if "ExecutableImage" in stage_name and len(cols) >= 10 and cols[8].isdigit():
+                entry["bin_kib"] = round(int(cols[8]) / 1024.0, 1)
             mapped = map_stage_key(stage_name)
             if not mapped:
                 continue
