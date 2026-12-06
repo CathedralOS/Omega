@@ -1,0 +1,2891 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+Shared ISA-neutral Mach-O 64-bit container helpers (`macho64_common.omg`) used by
+both `macho64_arm64.omg` (`macos_arm64`) and `macho64_x64.omg` (`macos_x86_64`).
+
+Owns:
+  - Mach-O 64-bit constants, `MachO64Image`, `MachOLinkSpec`, `MachOLinkedLayout`,
+    and `MachO64StreamLayout`
+  - Endian and `ImageView` writers
+  - Scalar and 4-way `[u32; 4]` SIMD SHA-256 page hashers + tamper verifiers
+  - Parameterized static, DWARF debug, dynamic (`LC_DYLD_CHAINED_FIXUPS`,
+    `LC_DYLD_EXPORTS_TRIE`, `LC_CODE_SIGNATURE`), and streaming header/codesig writers
+  - ULEB128 export-trie lookup and macOS GUI bundle identifier validation
+*/
+
+use {compiler_foundation}/arena_slab.omg as slab;
+use emit_arm64.omg as a64;
+
+public const MACHO64_MAX_IMAGE: u64       = 81920;
+public const MACHO64_MAX_CODE: u64        = 49136; // 0x10000 - 0x4010
+public const MACHO_MAGIC_64: u32          = 4277009103; // 0xFEEDFACF
+public const CPU_TYPE_ARM64: u32          = 16777228;   // 0x0100000C
+public const CPU_TYPE_X86_64: u32         = 16777223;   // 0x01000007
+public const CPU_SUBTYPE_X86_64_ALL: u32  = 3;
+public const MACHO_SIG_OFFSET: u64        = 65536;      // 0x10000
+public const MACHO_SIG_SIZE: u64          = 632;        // 20 (SuperBlob) + 100 (CD hdr + ident) + 512 (16 * 32B SHA-256)
+public const MACHO64_MAX_STREAM_CODE: u64 = 134217728;  // 128 MiB streaming Mach-O `.text` cap
+
+public const SUBSYS_CONSOLE: u8      = 1;
+public const SUBSYS_GUI: u8          = 2;
+public const CHK_MACOS_BUNDLE_ID: u8 = 161;
+
+public const MH_EXECUTE: u32              = 2;
+public const MH_DYLIB: u32                = 6;
+public const LC_LOAD_DYLIB: u32           = 12;         // 0x0C
+public const LC_ID_DYLIB: u32             = 13;         // 0x0D
+public const LC_CODE_SIGNATURE: u32       = 29;         // 0x1D
+public const LC_BUILD_VERSION: u32        = 50;         // 0x32
+public const LC_MAIN_CMD: u32             = 2147483688; // 0x80000028
+public const LC_DYLD_EXPORTS_TRIE: u32    = 2147483699; // 0x80000033
+public const LC_DYLD_CHAINED_FIXUPS: u32  = 2147483700; // 0x80000034
+
+public const MACHO_MAX_DYLIBS: u64        = 8;
+public const MACHO_MAX_IMPORTS: u64       = 32;
+public const MACHO_MAX_EXPORTS: u64       = 32;
+public const MACHO_MAX_PATCHES: u64       = 32;
+public const MACHO_POOL_CAP: u64          = 2048;
+
+public const MACHO_DYN_STUBS_OFF: u64     = 28672; // 0x7000 (inside __TEXT page 1)
+public const MACHO_DYN_GOT_OFF: u64       = 32768; // 0x8000 (__DATA_CONST, 16 KiB aligned)
+public const MACHO_DYN_LINKEDIT_OFF: u64  = 49152; // 0xC000 (__LINKEDIT, 16 KiB aligned)
+public const MACHO_DYN_SIG_OFF: u64       = 57344; // 0xE000 (14 x 4 KiB pages)
+public const MACHO_DYN_SIG_SIZE: u64      = 568;   // 20 (SuperBlob) + 100 (CD hdr+ident) + 14*32 (448)
+
+public data MachO64Image {
+    bytes: [u8; 81920];
+    len: u64;
+    dirty_end: u64;
+    ok: bool;
+}
+
+public data Sha256State {
+    h: [u32; 8];
+    w: [u32; 64];
+}
+
+public data Sha256State4 {
+    h0: [u32; 4]; h1: [u32; 4]; h2: [u32; 4]; h3: [u32; 4];
+    h4: [u32; 4]; h5: [u32; 4]; h6: [u32; 4]; h7: [u32; 4];
+    sa: [u32; 4]; sb: [u32; 4]; sc: [u32; 4]; sd: [u32; 4];
+    se: [u32; 4]; sf: [u32; 4]; sg: [u32; 4]; sh: [u32; 4];
+}
+
+data Sha256W4 {
+    w0:  [u32; 4]; w1:  [u32; 4]; w2:  [u32; 4]; w3:  [u32; 4];
+    w4:  [u32; 4]; w5:  [u32; 4]; w6:  [u32; 4]; w7:  [u32; 4];
+    w8:  [u32; 4]; w9:  [u32; 4]; w10: [u32; 4]; w11: [u32; 4];
+    w12: [u32; 4]; w13: [u32; 4]; w14: [u32; 4]; w15: [u32; 4];
+}
+
+data Sha256K16 {
+    k0:  [u32; 4]; k1:  [u32; 4]; k2:  [u32; 4]; k3:  [u32; 4];
+    k4:  [u32; 4]; k5:  [u32; 4]; k6:  [u32; 4]; k7:  [u32; 4];
+    k8:  [u32; 4]; k9:  [u32; 4]; k10: [u32; 4]; k11: [u32; 4];
+    k12: [u32; 4]; k13: [u32; 4]; k14: [u32; 4]; k15: [u32; 4];
+}
+
+data Sha256K4 {
+    c0: Sha256K16;
+    c1: Sha256K16;
+    c2: Sha256K16;
+    c3: Sha256K16;
+}
+
+public data MachOLinkSpec {
+    is_dylib: bool;
+    dylib_count: u8;
+    import_count: u8;
+    export_count: u8;
+    call_patch_count: u8;
+    pool_len: u16;
+    install_name_off: u16;
+    install_name_len: u16;
+    dylib_off: [u16; 8];
+    dylib_len: [u16; 8];
+    imp_name_off: [u16; 32];
+    imp_name_len: [u16; 32];
+    imp_lib_ord: [u8; 32];
+    exp_name_off: [u16; 32];
+    exp_name_len: [u16; 32];
+    exp_code_off: [u32; 32];
+    call_code_off: [u32; 32];
+    call_imp_idx: [u8; 32];
+    pool: [u8; 2048];
+}
+
+public data MachOLinkedLayout [copy] {
+    base_vmaddr: u64;
+    ncmds: u32;
+    sizeofcmds: u32;
+    user_code_off: u64;
+    stubs_off: u64;
+    got_off: u64;
+    fixups_off: u64;
+    fixups_size: u64;
+    exports_off: u64;
+    exports_size: u64;
+    sig_off: u64;
+    sig_size: u64;
+    total_file_bytes: u64;
+    ok: bool;
+}
+
+public data MachOCursor {
+    pos: u64;
+    epos: u64;
+    npos: u64;
+    nc: u32;
+    szc: u32;
+    matched: bool;
+}
+
+public data MachO64StreamLayout [copy] {
+    is_x86_64: bool;
+    code_len: u64;
+    text_seg_size: u64;
+    text_pad_len: u64;
+    n_code_pages: u64;
+    sig_off: u64;
+    sig_size: u64;
+    linkedit_vmsize: u64;
+    ok: bool;
+}
+
+public machine reset_macho64_bytes(bytes: @mutable [u8; 81920], lim: u64) terminates? {
+    zero(bytes, 0, lim);
+    machine zero(bytes: @mutable [u8; 81920], i: u64, lim: u64) terminates? {
+        transition i < lim && i <= 81856 {
+            true -> step64(bytes, i, lim),
+            _ -> {}
+        }
+    }
+    machine step64(bytes: @mutable [u8; 81920], i: u64, lim: u64)
+    requires i <= 81856 terminates? {
+        bytes[i] = 0; bytes[i + 1] = 0; bytes[i + 2] = 0; bytes[i + 3] = 0;
+        bytes[i + 4] = 0; bytes[i + 5] = 0; bytes[i + 6] = 0; bytes[i + 7] = 0;
+        bytes[i + 8] = 0; bytes[i + 9] = 0; bytes[i + 10] = 0; bytes[i + 11] = 0;
+        bytes[i + 12] = 0; bytes[i + 13] = 0; bytes[i + 14] = 0; bytes[i + 15] = 0;
+        bytes[i + 16] = 0; bytes[i + 17] = 0; bytes[i + 18] = 0; bytes[i + 19] = 0;
+        bytes[i + 20] = 0; bytes[i + 21] = 0; bytes[i + 22] = 0; bytes[i + 23] = 0;
+        bytes[i + 24] = 0; bytes[i + 25] = 0; bytes[i + 26] = 0; bytes[i + 27] = 0;
+        bytes[i + 28] = 0; bytes[i + 29] = 0; bytes[i + 30] = 0; bytes[i + 31] = 0;
+        bytes[i + 32] = 0; bytes[i + 33] = 0; bytes[i + 34] = 0; bytes[i + 35] = 0;
+        bytes[i + 36] = 0; bytes[i + 37] = 0; bytes[i + 38] = 0; bytes[i + 39] = 0;
+        bytes[i + 40] = 0; bytes[i + 41] = 0; bytes[i + 42] = 0; bytes[i + 43] = 0;
+        bytes[i + 44] = 0; bytes[i + 45] = 0; bytes[i + 46] = 0; bytes[i + 47] = 0;
+        bytes[i + 48] = 0; bytes[i + 49] = 0; bytes[i + 50] = 0; bytes[i + 51] = 0;
+        bytes[i + 52] = 0; bytes[i + 53] = 0; bytes[i + 54] = 0; bytes[i + 55] = 0;
+        bytes[i + 56] = 0; bytes[i + 57] = 0; bytes[i + 58] = 0; bytes[i + 59] = 0;
+        bytes[i + 60] = 0; bytes[i + 61] = 0; bytes[i + 62] = 0; bytes[i + 63] = 0;
+        transition i + 64 < lim && i + 64 <= 81856 {
+            true -> step64(bytes, i + 64, lim),
+            _ -> {}
+        }
+    }
+}
+
+public machine reset_macho64_image(img: @mutable MachO64Image) terminates? {
+    let lim: u64 = img.dirty_end;
+    img.len = 0;
+    img.ok = false;
+    img.dirty_end = 0;
+    reset_macho64_bytes(@mutable img.bytes, lim);
+}
+
+public machine put_u32_le_buf(buf: @mutable [u8; 81920], pos: u64, v: u32)
+requires pos < 81917 terminates? {
+    buf[pos]     = (v & 255) as u8;
+    buf[pos + 1] = ((v >> 8) & 255) as u8;
+    buf[pos + 2] = ((v >> 16) & 255) as u8;
+    buf[pos + 3] = ((v >> 24) & 255) as u8;
+}
+
+public machine put_u64_le_buf(buf: @mutable [u8; 81920], pos: u64, v: u64)
+requires pos < 81913 terminates? {
+    put_u32_le_buf(buf, pos, (v & 4294967295) as u32);
+    put_u32_le_buf(buf, pos + 4, ((v >> 32) & 4294967295) as u32);
+}
+
+public machine put_u32_be_buf(buf: @mutable [u8; 81920], pos: u64, v: u32)
+requires pos < 81917 terminates? {
+    buf[pos]     = ((v >> 24) & 255) as u8;
+    buf[pos + 1] = ((v >> 16) & 255) as u8;
+    buf[pos + 2] = ((v >> 8) & 255) as u8;
+    buf[pos + 3] = (v & 255) as u8;
+}
+
+public machine put_u64_be_buf(buf: @mutable [u8; 81920], pos: u64, v: u64)
+requires pos < 81913 terminates? {
+    put_u32_be_buf(buf, pos, ((v >> 32) & 4294967295) as u32);
+    put_u32_be_buf(buf, pos + 4, (v & 4294967295) as u32);
+}
+
+public machine copy_str_buf(buf: @mutable [u8; 81920], dst_pos: u64, src: @[u8]) terminates? {
+    walk(buf, dst_pos, src, 0);
+    machine walk(buf: @mutable [u8; 81920], dst_pos: u64, src: @[u8], i: u64) terminates? {
+        transition i < src.length && dst_pos < 81920 && i < 81920 - dst_pos {
+            true -> step(buf, dst_pos, src, i),
+            _ -> {}
+        }
+    }
+    machine step(buf: @mutable [u8; 81920], dst_pos: u64, src: @[u8], i: u64)
+    requires i < src.length, dst_pos < 81920, i < 81920 - dst_pos terminates? {
+        buf[dst_pos + i] = src[i];
+        transition { _ -> walk(buf, dst_pos, src, i + 1) }
+    }
+}
+
+public machine copy_code_macho_buf(buf: @mutable [u8; 81920], out_bytes: @[u8], out_len: u64, i: u64)
+requires out_len <= MACHO64_MAX_CODE, out_len <= out_bytes.length terminates? {
+    transition i < out_len && i < MACHO64_MAX_CODE {
+        true -> step(buf, out_bytes, out_len, i),
+        _ -> {}
+    }
+    machine step(buf: @mutable [u8; 81920], out_bytes: @[u8], out_len: u64, i: u64)
+    requires out_len <= MACHO64_MAX_CODE, out_len <= out_bytes.length, i < out_len, i < MACHO64_MAX_CODE terminates? {
+        buf[16400 + i] = out_bytes[i];
+        transition { _ -> copy_code_macho_buf(buf, out_bytes, out_len, i + 1) }
+    }
+}
+
+// --- Pure-Omega SHA-256 for ad-hoc LC_CODE_SIGNATURE 4-KiB code pages ---
+
+const SHA256_K: [u32; 64] = [
+    1116352408, 1899447441, 3049323471, 3921009573,  961987163, 1508970993, 2453635748, 2870763221,
+    3624381080,  310598401,  607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+    3835390401, 4022224774,  264347078,  604807628,  770255983, 1249150122, 1555081692, 1996064986,
+    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711,  113926993,  338241895,
+     666307205,  773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909,  275423344,
+     430227734,  506948616,  659060556,  883997877,  958139571, 1322822218, 1537002063, 1747873779,
+    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298
+];
+
+machine sha256_compress(st: @mutable Sha256State) terminates? {
+    expand_w(st, 16);
+    let a0: u32 = st.h[0]; let b0: u32 = st.h[1]; let c0: u32 = st.h[2]; let d0: u32 = st.h[3];
+    let e0: u32 = st.h[4]; let f0: u32 = st.h[5]; let g0: u32 = st.h[6]; let h0: u32 = st.h[7];
+    rounds(st, 0, a0, b0, c0, d0, e0, f0, g0, h0);
+
+    machine expand_w(st: @mutable Sha256State, i: u64)
+    requires i >= 16, i < 64 terminates? {
+        let wm15: u32 = st.w[i - 15];
+        let wm2: u32  = st.w[i - 2];
+        let wm15w: u32 in |numeric_policy|::Wrapping = wm15 as + |numeric_policy|::Wrapping;
+        let wm2w: u32 in |numeric_policy|::Wrapping = wm2 as + |numeric_policy|::Wrapping;
+        let s0: u32 = ((wm15 >> 7) | ((wm15w << 25) as - |numeric_policy|::Wrapping))
+            ^ ((wm15 >> 18) | ((wm15w << 14) as - |numeric_policy|::Wrapping))
+            ^ (wm15 >> 3);
+        let s1: u32 = ((wm2 >> 17) | ((wm2w << 15) as - |numeric_policy|::Wrapping))
+            ^ ((wm2 >> 19) | ((wm2w << 13) as - |numeric_policy|::Wrapping))
+            ^ (wm2 >> 10);
+        let sum: u32 in |numeric_policy|::Wrapping = (st.w[i - 16] as + |numeric_policy|::Wrapping) + (s0 as + |numeric_policy|::Wrapping) + (st.w[i - 7] as + |numeric_policy|::Wrapping) + (s1 as + |numeric_policy|::Wrapping);
+        st.w[i] = sum as - |numeric_policy|::Wrapping;
+        transition i + 1 < 64 {
+            true -> expand_w(st, i + 1),
+            _ -> {}
+        }
+    }
+    machine rounds(st: @mutable Sha256State, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32)
+    requires i < 64 terminates? {
+        let ew: u32 in |numeric_policy|::Wrapping = e as + |numeric_policy|::Wrapping;
+        let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+        let s1: u32 = ((e >> 6) | ((ew << 26) as - |numeric_policy|::Wrapping))
+            ^ ((e >> 11) | ((ew << 21) as - |numeric_policy|::Wrapping))
+            ^ ((e >> 25) | ((ew << 7) as - |numeric_policy|::Wrapping));
+        let ch: u32 = (e & f) ^ ((~e) & g);
+        let ki: u32 = SHA256_K[i];
+        let wi: u32 = st.w[i];
+        let t1: u32 in |numeric_policy|::Wrapping = (hh as + |numeric_policy|::Wrapping) + (s1 as + |numeric_policy|::Wrapping) + (ch as + |numeric_policy|::Wrapping) + (ki as + |numeric_policy|::Wrapping) + (wi as + |numeric_policy|::Wrapping);
+        let s0: u32 = ((a >> 2) | ((aw << 30) as - |numeric_policy|::Wrapping))
+            ^ ((a >> 13) | ((aw << 19) as - |numeric_policy|::Wrapping))
+            ^ ((a >> 22) | ((aw << 10) as - |numeric_policy|::Wrapping));
+        let maj: u32 = (a & b) ^ (a & c) ^ (b & c);
+        let t2: u32 in |numeric_policy|::Wrapping = (s0 as + |numeric_policy|::Wrapping) + (maj as + |numeric_policy|::Wrapping);
+        let nd: u32 in |numeric_policy|::Wrapping = (d as + |numeric_policy|::Wrapping) + t1;
+        let na: u32 in |numeric_policy|::Wrapping = t1 + t2;
+        let na_u: u32 = na as - |numeric_policy|::Wrapping;
+        let nd_u: u32 = nd as - |numeric_policy|::Wrapping;
+        transition i + 1 < 64 {
+            true -> rounds(st, i + 1, na_u, a, b, c, nd_u, e, f, g),
+            _ -> finish(st, na_u, a, b, c, nd_u, e, f, g)
+        }
+    }
+    machine finish(st: @mutable Sha256State, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) terminates? {
+        st.h[0] = ((st.h[0] as + |numeric_policy|::Wrapping) + (a as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[1] = ((st.h[1] as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[2] = ((st.h[2] as + |numeric_policy|::Wrapping) + (c as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[3] = ((st.h[3] as + |numeric_policy|::Wrapping) + (d as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[4] = ((st.h[4] as + |numeric_policy|::Wrapping) + (e as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[5] = ((st.h[5] as + |numeric_policy|::Wrapping) + (f as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[6] = ((st.h[6] as + |numeric_policy|::Wrapping) + (g as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[7] = ((st.h[7] as + |numeric_policy|::Wrapping) + (hh as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+    }
+}
+
+// Hash one 4096-byte page at `page_off` into 32 bytes at `dst_off`.
+machine sha256_page_buf(buf: @mutable [u8; 81920], page_off: u64, dst_off: u64)
+requires page_off <= 61440, dst_off <= 81888 terminates? {
+    mutable st: Sha256State;
+    st.h[0] = 1779033703; st.h[1] = 3144134277; st.h[2] = 1013904242; st.h[3] = 2773480762;
+    st.h[4] = 1359893119; st.h[5] = 2600822924; st.h[6] = 528734635;  st.h[7] = 1541459225;
+    hash_blocks(buf, @mutable st, page_off, 0);
+    st.w[0] = 2147483648; // 0x80000000
+    zero_pad(@mutable st, 1);
+    st.w[15] = 32768;     // bit length = 4096 * 8
+    sha256_compress(@mutable st);
+    put_u32_be_buf(buf, dst_off,      st.h[0]);
+    put_u32_be_buf(buf, dst_off + 4,  st.h[1]);
+    put_u32_be_buf(buf, dst_off + 8,  st.h[2]);
+    put_u32_be_buf(buf, dst_off + 12, st.h[3]);
+    put_u32_be_buf(buf, dst_off + 16, st.h[4]);
+    put_u32_be_buf(buf, dst_off + 20, st.h[5]);
+    put_u32_be_buf(buf, dst_off + 24, st.h[6]);
+    put_u32_be_buf(buf, dst_off + 28, st.h[7]);
+
+    machine zero_pad(st: @mutable Sha256State, i: u64) terminates? {
+        transition i < 15 {
+            true -> step_z(st, i),
+            _ -> {}
+        }
+    }
+    machine step_z(st: @mutable Sha256State, i: u64)
+    requires i < 15 terminates? {
+        st.w[i] = 0;
+        transition { _ -> zero_pad(st, i + 1) }
+    }
+    machine hash_blocks(buf: @[u8; 81920], st: @mutable Sha256State, base: u64, blk: u64)
+    requires base <= 61440 terminates? {
+        transition blk < 64 {
+            true -> step_blk(buf, st, base, blk),
+            _ -> {}
+        }
+    }
+    machine step_blk(buf: @[u8; 81920], st: @mutable Sha256State, base: u64, blk: u64)
+    requires base <= 61440, blk < 64 terminates? {
+        load_w16(buf, st, base + blk * 64);
+        sha256_compress(st);
+        transition { _ -> hash_blocks(buf, st, base, blk + 1) }
+    }
+    machine rd_be(buf: @[u8; 81920], p: u64) -> u32
+    requires p <= 65532 terminates? {
+        ((buf[p] as u32) << 24)
+            | ((buf[p + 1] as u32) << 16)
+            | ((buf[p + 2] as u32) << 8)
+            | (buf[p + 3] as u32)
+    }
+    machine load_w16(buf: @[u8; 81920], st: @mutable Sha256State, off: u64)
+    requires off <= 65472 terminates? {
+        st.w[0]  = rd_be(buf, off);      st.w[1]  = rd_be(buf, off + 4);
+        st.w[2]  = rd_be(buf, off + 8);  st.w[3]  = rd_be(buf, off + 12);
+        st.w[4]  = rd_be(buf, off + 16); st.w[5]  = rd_be(buf, off + 20);
+        st.w[6]  = rd_be(buf, off + 24); st.w[7]  = rd_be(buf, off + 28);
+        st.w[8]  = rd_be(buf, off + 32); st.w[9]  = rd_be(buf, off + 36);
+        st.w[10] = rd_be(buf, off + 40); st.w[11] = rd_be(buf, off + 44);
+        st.w[12] = rd_be(buf, off + 48); st.w[13] = rd_be(buf, off + 52);
+        st.w[14] = rd_be(buf, off + 56); st.w[15] = rd_be(buf, off + 60);
+    }
+}
+
+// --- 4-Way `[u32; 4]` SIMD SHA-256 (13-XMM-Register In-Place 16-Round Kernel) ---
+
+machine splat4_m(dst: @mutable [u32; 4], v: u32) {
+    dst[0] = v; dst[1] = v; dst[2] = v; dst[3] = v;
+}
+
+machine store_u32x4_m(dst: @mutable [u32; 4], src: @[u32; 4]) {
+    dst[0] = src[0]; dst[1] = src[1]; dst[2] = src[2]; dst[3] = src[3];
+}
+
+machine sha256_init_k4_m(k4: @mutable Sha256K4) {
+    splat4_m(@mutable k4.c0.k0,  1116352408); splat4_m(@mutable k4.c0.k1,  1899447441);
+    splat4_m(@mutable k4.c0.k2,  3049323471); splat4_m(@mutable k4.c0.k3,  3921009573);
+    splat4_m(@mutable k4.c0.k4,   961987163); splat4_m(@mutable k4.c0.k5,  1508970993);
+    splat4_m(@mutable k4.c0.k6,  2453635748); splat4_m(@mutable k4.c0.k7,  2870763221);
+    splat4_m(@mutable k4.c0.k8,  3624381080); splat4_m(@mutable k4.c0.k9,   310598401);
+    splat4_m(@mutable k4.c0.k10,  607225278); splat4_m(@mutable k4.c0.k11, 1426881987);
+    splat4_m(@mutable k4.c0.k12, 1925078388); splat4_m(@mutable k4.c0.k13, 2162078206);
+    splat4_m(@mutable k4.c0.k14, 2614888103); splat4_m(@mutable k4.c0.k15, 3248222580);
+
+    splat4_m(@mutable k4.c1.k0,  3835390401); splat4_m(@mutable k4.c1.k1,  4022224774);
+    splat4_m(@mutable k4.c1.k2,   264347078); splat4_m(@mutable k4.c1.k3,   604807628);
+    splat4_m(@mutable k4.c1.k4,   770255983); splat4_m(@mutable k4.c1.k5,  1249150122);
+    splat4_m(@mutable k4.c1.k6,  1555081692); splat4_m(@mutable k4.c1.k7,  1996064986);
+    splat4_m(@mutable k4.c1.k8,  2554220882); splat4_m(@mutable k4.c1.k9,  2821834349);
+    splat4_m(@mutable k4.c1.k10, 2952996808); splat4_m(@mutable k4.c1.k11, 3210313671);
+    splat4_m(@mutable k4.c1.k12, 3336571891); splat4_m(@mutable k4.c1.k13, 3584528711);
+    splat4_m(@mutable k4.c1.k14,  113926993); splat4_m(@mutable k4.c1.k15,  338241895);
+
+    splat4_m(@mutable k4.c2.k0,   666307205); splat4_m(@mutable k4.c2.k1,   773529912);
+    splat4_m(@mutable k4.c2.k2,  1294757372); splat4_m(@mutable k4.c2.k3,  1396182291);
+    splat4_m(@mutable k4.c2.k4,  1695183700); splat4_m(@mutable k4.c2.k5,  1986661051);
+    splat4_m(@mutable k4.c2.k6,  2177026350); splat4_m(@mutable k4.c2.k7,  2456956037);
+    splat4_m(@mutable k4.c2.k8,  2730485921); splat4_m(@mutable k4.c2.k9,  2820302411);
+    splat4_m(@mutable k4.c2.k10, 3259730800); splat4_m(@mutable k4.c2.k11, 3345764771);
+    splat4_m(@mutable k4.c2.k12, 3516065817); splat4_m(@mutable k4.c2.k13, 3600352804);
+    splat4_m(@mutable k4.c2.k14, 4094571909); splat4_m(@mutable k4.c2.k15,  275423344);
+
+    splat4_m(@mutable k4.c3.k0,   430227734); splat4_m(@mutable k4.c3.k1,   506948616);
+    splat4_m(@mutable k4.c3.k2,   659060556); splat4_m(@mutable k4.c3.k3,   883997877);
+    splat4_m(@mutable k4.c3.k4,   958139571); splat4_m(@mutable k4.c3.k5,  1322822218);
+    splat4_m(@mutable k4.c3.k6,  1537002063); splat4_m(@mutable k4.c3.k7,  1747873779);
+    splat4_m(@mutable k4.c3.k8,  1955562222); splat4_m(@mutable k4.c3.k9,  2024104815);
+    splat4_m(@mutable k4.c3.k10, 2227730452); splat4_m(@mutable k4.c3.k11, 2361852424);
+    splat4_m(@mutable k4.c3.k12, 2428436474); splat4_m(@mutable k4.c3.k13, 2756734187);
+    splat4_m(@mutable k4.c3.k14, 3204031479); splat4_m(@mutable k4.c3.k15, 3329325298);
+}
+
+machine expand_16_4way_lo(wb: @mutable Sha256W4) {
+    mutable t0: [u32; 4]; mutable t1: [u32; 4];
+    mutable t2: [u32; 4]; mutable t3: [u32; 4];
+    mutable t4: [u32; 4]; mutable t5: [u32; 4];
+    mutable nw0: [u32; 4]; mutable nw1: [u32; 4];
+    mutable nw2: [u32; 4]; mutable nw3: [u32; 4];
+
+    asm {
+        vpsrld t0, wb.w1, 7;   vpslld t1, wb.w1, 25;  vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w1, 18;  vpslld t1, wb.w1, 14;  vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w1, 3;  vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, wb.w14, 17; vpslld t1, wb.w14, 15; vpor_u32x4 t3, t0, t1;
+        vpsrld t0, wb.w14, 19; vpslld t1, wb.w14, 13; vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, wb.w14, 10; vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w0, t2;  vpaddd t5, wb.w9, t3;  vpaddd nw0, t4, t5;
+
+        vpsrld t0, wb.w2, 7;   vpslld t1, wb.w2, 25;  vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w2, 18;  vpslld t1, wb.w2, 14;  vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w2, 3;  vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, wb.w15, 17; vpslld t1, wb.w15, 15; vpor_u32x4 t3, t0, t1;
+        vpsrld t0, wb.w15, 19; vpslld t1, wb.w15, 13; vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, wb.w15, 10; vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w1, t2;  vpaddd t5, wb.w10, t3; vpaddd nw1, t4, t5;
+
+        vpsrld t0, wb.w3, 7;   vpslld t1, wb.w3, 25;  vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w3, 18;  vpslld t1, wb.w3, 14;  vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w3, 3;  vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, nw0, 17;    vpslld t1, nw0, 15;    vpor_u32x4 t3, t0, t1;
+        vpsrld t0, nw0, 19;    vpslld t1, nw0, 13;    vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw0, 10;   vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w2, t2;  vpaddd t5, wb.w11, t3; vpaddd nw2, t4, t5;
+
+        vpsrld t0, wb.w4, 7;   vpslld t1, wb.w4, 25;  vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w4, 18;  vpslld t1, wb.w4, 14;  vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w4, 3;  vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, nw1, 17;    vpslld t1, nw1, 15;    vpor_u32x4 t3, t0, t1;
+        vpsrld t0, nw1, 19;    vpslld t1, nw1, 13;    vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw1, 10;   vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w3, t2;  vpaddd t5, wb.w12, t3; vpaddd nw3, t4, t5
+    }
+    wb.w0[0] = nw0[0]; wb.w0[1] = nw0[1]; wb.w0[2] = nw0[2]; wb.w0[3] = nw0[3];
+    wb.w1[0] = nw1[0]; wb.w1[1] = nw1[1]; wb.w1[2] = nw1[2]; wb.w1[3] = nw1[3];
+    wb.w2[0] = nw2[0]; wb.w2[1] = nw2[1]; wb.w2[2] = nw2[2]; wb.w2[3] = nw2[3];
+    wb.w3[0] = nw3[0]; wb.w3[1] = nw3[1]; wb.w3[2] = nw3[2]; wb.w3[3] = nw3[3];
+
+    asm {
+        vpsrld t0, wb.w5, 7;   vpslld t1, wb.w5, 25;  vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w5, 18;  vpslld t1, wb.w5, 14;  vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w5, 3;  vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, nw2, 17;    vpslld t1, nw2, 15;    vpor_u32x4 t3, t0, t1;
+        vpsrld t0, nw2, 19;    vpslld t1, nw2, 13;    vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw2, 10;   vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w4, t2;  vpaddd t5, wb.w13, t3; vpaddd nw0, t4, t5;
+
+        vpsrld t0, wb.w6, 7;   vpslld t1, wb.w6, 25;  vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w6, 18;  vpslld t1, wb.w6, 14;  vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w6, 3;  vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, nw3, 17;    vpslld t1, nw3, 15;    vpor_u32x4 t3, t0, t1;
+        vpsrld t0, nw3, 19;    vpslld t1, nw3, 13;    vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw3, 10;   vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w5, t2;  vpaddd t5, wb.w14, t3; vpaddd nw1, t4, t5;
+
+        vpsrld t0, wb.w7, 7;   vpslld t1, wb.w7, 25;  vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w7, 18;  vpslld t1, wb.w7, 14;  vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w7, 3;  vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, nw0, 17;    vpslld t1, nw0, 15;    vpor_u32x4 t3, t0, t1;
+        vpsrld t0, nw0, 19;    vpslld t1, nw0, 13;    vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw0, 10;   vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w6, t2;  vpaddd t5, wb.w15, t3; vpaddd nw2, t4, t5;
+
+        vpsrld t0, wb.w8, 7;   vpslld t1, wb.w8, 25;  vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w8, 18;  vpslld t1, wb.w8, 14;  vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w8, 3;  vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, nw1, 17;    vpslld t1, nw1, 15;    vpor_u32x4 t3, t0, t1;
+        vpsrld t0, nw1, 19;    vpslld t1, nw1, 13;    vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw1, 10;   vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w7, t2;  vpaddd t5, wb.w0, t3;  vpaddd nw3, t4, t5
+    }
+    wb.w4[0] = nw0[0]; wb.w4[1] = nw0[1]; wb.w4[2] = nw0[2]; wb.w4[3] = nw0[3];
+    wb.w5[0] = nw1[0]; wb.w5[1] = nw1[1]; wb.w5[2] = nw1[2]; wb.w5[3] = nw1[3];
+    wb.w6[0] = nw2[0]; wb.w6[1] = nw2[1]; wb.w6[2] = nw2[2]; wb.w6[3] = nw2[3];
+    wb.w7[0] = nw3[0]; wb.w7[1] = nw3[1]; wb.w7[2] = nw3[2]; wb.w7[3] = nw3[3];
+}
+
+machine expand_16_4way_hi(wb: @mutable Sha256W4) {
+    mutable t0: [u32; 4]; mutable t1: [u32; 4];
+    mutable t2: [u32; 4]; mutable t3: [u32; 4];
+    mutable t4: [u32; 4]; mutable t5: [u32; 4];
+    mutable nw0: [u32; 4]; mutable nw1: [u32; 4];
+    mutable nw2: [u32; 4]; mutable nw3: [u32; 4];
+
+    asm {
+        vpsrld t0, wb.w9, 7;   vpslld t1, wb.w9, 25;  vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w9, 18;  vpslld t1, wb.w9, 14;  vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w9, 3;  vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, wb.w6, 17;  vpslld t1, wb.w6, 15;  vpor_u32x4 t3, t0, t1;
+        vpsrld t0, wb.w6, 19;  vpslld t1, wb.w6, 13;  vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, wb.w6, 10; vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w8, t2;  vpaddd t5, wb.w1, t3;  vpaddd nw0, t4, t5;
+
+        vpsrld t0, wb.w10, 7;  vpslld t1, wb.w10, 25; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w10, 18; vpslld t1, wb.w10, 14; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w10, 3; vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, wb.w7, 17;  vpslld t1, wb.w7, 15;  vpor_u32x4 t3, t0, t1;
+        vpsrld t0, wb.w7, 19;  vpslld t1, wb.w7, 13;  vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, wb.w7, 10; vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w9, t2;  vpaddd t5, wb.w2, t3;  vpaddd nw1, t4, t5;
+
+        vpsrld t0, wb.w11, 7;  vpslld t1, wb.w11, 25; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w11, 18; vpslld t1, wb.w11, 14; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w11, 3; vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, nw0, 17;    vpslld t1, nw0, 15;    vpor_u32x4 t3, t0, t1;
+        vpsrld t0, nw0, 19;    vpslld t1, nw0, 13;    vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw0, 10;   vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w10, t2; vpaddd t5, wb.w3, t3;  vpaddd nw2, t4, t5;
+
+        vpsrld t0, wb.w12, 7;  vpslld t1, wb.w12, 25; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w12, 18; vpslld t1, wb.w12, 14; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w12, 3; vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, nw1, 17;    vpslld t1, nw1, 15;    vpor_u32x4 t3, t0, t1;
+        vpsrld t0, nw1, 19;    vpslld t1, nw1, 13;    vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw1, 10;   vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w11, t2; vpaddd t5, wb.w4, t3;  vpaddd nw3, t4, t5
+    }
+    wb.w8[0]  = nw0[0]; wb.w8[1]  = nw0[1]; wb.w8[2]  = nw0[2]; wb.w8[3]  = nw0[3];
+    wb.w9[0]  = nw1[0]; wb.w9[1]  = nw1[1]; wb.w9[2]  = nw1[2]; wb.w9[3]  = nw1[3];
+    wb.w10[0] = nw2[0]; wb.w10[1] = nw2[1]; wb.w10[2] = nw2[2]; wb.w10[3] = nw2[3];
+    wb.w11[0] = nw3[0]; wb.w11[1] = nw3[1]; wb.w11[2] = nw3[2]; wb.w11[3] = nw3[3];
+
+    asm {
+        vpsrld t0, wb.w13, 7;  vpslld t1, wb.w13, 25; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w13, 18; vpslld t1, wb.w13, 14; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w13, 3; vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, nw2, 17;    vpslld t1, nw2, 15;    vpor_u32x4 t3, t0, t1;
+        vpsrld t0, nw2, 19;    vpslld t1, nw2, 13;    vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw2, 10;   vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w12, t2; vpaddd t5, wb.w5, t3;  vpaddd nw0, t4, t5;
+
+        vpsrld t0, wb.w14, 7;  vpslld t1, wb.w14, 25; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w14, 18; vpslld t1, wb.w14, 14; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w14, 3; vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, nw3, 17;    vpslld t1, nw3, 15;    vpor_u32x4 t3, t0, t1;
+        vpsrld t0, nw3, 19;    vpslld t1, nw3, 13;    vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw3, 10;   vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w13, t2; vpaddd t5, wb.w6, t3;  vpaddd nw1, t4, t5;
+
+        vpsrld t0, wb.w15, 7;  vpslld t1, wb.w15, 25; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w15, 18; vpslld t1, wb.w15, 14; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w15, 3; vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, nw0, 17;    vpslld t1, nw0, 15;    vpor_u32x4 t3, t0, t1;
+        vpsrld t0, nw0, 19;    vpslld t1, nw0, 13;    vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw0, 10;   vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w14, t2; vpaddd t5, wb.w7, t3;  vpaddd nw2, t4, t5;
+
+        vpsrld t0, wb.w0, 7;   vpslld t1, wb.w0, 25;  vpor_u32x4 t2, t0, t1;
+        vpsrld t0, wb.w0, 18;  vpslld t1, wb.w0, 14;  vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, wb.w0, 3;  vpxor_u32x4 t2, t4, t0;
+        vpsrld t0, nw1, 17;    vpslld t1, nw1, 15;    vpor_u32x4 t3, t0, t1;
+        vpsrld t0, nw1, 19;    vpslld t1, nw1, 13;    vpor_u32x4 t4, t0, t1;
+        vpxor_u32x4 t5, t3, t4; vpsrld t0, nw1, 10;   vpxor_u32x4 t3, t5, t0;
+        vpaddd t4, wb.w15, t2; vpaddd t5, wb.w8, t3;  vpaddd nw3, t4, t5
+    }
+    wb.w12[0] = nw0[0]; wb.w12[1] = nw0[1]; wb.w12[2] = nw0[2]; wb.w12[3] = nw0[3];
+    wb.w13[0] = nw1[0]; wb.w13[1] = nw1[1]; wb.w13[2] = nw1[2]; wb.w13[3] = nw1[3];
+    wb.w14[0] = nw2[0]; wb.w14[1] = nw2[1]; wb.w14[2] = nw2[2]; wb.w14[3] = nw2[3];
+    wb.w15[0] = nw3[0]; wb.w15[1] = nw3[1]; wb.w15[2] = nw3[2]; wb.w15[3] = nw3[3];
+}
+
+machine expand_16_4way_m(wb: @mutable Sha256W4) {
+    expand_16_4way_lo(wb);
+    expand_16_4way_hi(wb);
+}
+
+machine rounds_4_4way_0(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K16) {
+    mutable va: [u32; 4]; mutable vb: [u32; 4];
+    mutable vc: [u32; 4]; mutable vd: [u32; 4];
+    mutable ve: [u32; 4]; mutable vf: [u32; 4];
+    mutable vg: [u32; 4]; mutable vh: [u32; 4];
+    mutable t0: [u32; 4]; mutable t1: [u32; 4];
+    mutable t2: [u32; 4]; mutable t3: [u32; 4];
+    mutable t4: [u32; 4];
+
+    asm {
+        vpor_u32x4 va, st.sa, st.sa;
+        vpor_u32x4 vb, st.sb, st.sb;
+        vpor_u32x4 vc, st.sc, st.sc;
+        vpor_u32x4 vd, st.sd, st.sd;
+        vpor_u32x4 ve, st.se, st.se;
+        vpor_u32x4 vf, st.sf, st.sf;
+        vpor_u32x4 vg, st.sg, st.sg;
+        vpor_u32x4 vh, st.sh, st.sh;
+
+        // Round 0
+        vpsrld t0, ve, 6;  vpslld t1, ve, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, ve, 11; vpslld t1, ve, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, ve, 25; vpslld t1, ve, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, ve, vf; vpandn_u32x4 t1, ve, vg; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, vh, t3; vpaddd t0, t2, kc.k0; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w0;
+        vpaddd vh, vd, t4;
+        vpsrld t0, va, 2;  vpslld t1, va, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, va, 13; vpslld t1, va, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, va, 22; vpslld t2, va, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, va, vb; vpor_u32x4 t1, va, vb; vpand_u32x4 t2, vc, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd vd, t4, t0;
+
+        // Round 1
+        vpsrld t0, vh, 6;  vpslld t1, vh, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vh, 11; vpslld t1, vh, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, vh, 25; vpslld t1, vh, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, vh, ve; vpandn_u32x4 t1, vh, vf; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, vg, t3; vpaddd t0, t2, kc.k1; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w1;
+        vpaddd vg, vc, t4;
+        vpsrld t0, vd, 2;  vpslld t1, vd, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vd, 13; vpslld t1, vd, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, vd, 22; vpslld t2, vd, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, vd, va; vpor_u32x4 t1, vd, va; vpand_u32x4 t2, vb, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd vc, t4, t0;
+
+        // Round 2
+        vpsrld t0, vg, 6;  vpslld t1, vg, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vg, 11; vpslld t1, vg, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, vg, 25; vpslld t1, vg, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, vg, vh; vpandn_u32x4 t1, vg, ve; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, vf, t3; vpaddd t0, t2, kc.k2; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w2;
+        vpaddd vf, vb, t4;
+        vpsrld t0, vc, 2;  vpslld t1, vc, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vc, 13; vpslld t1, vc, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, vc, 22; vpslld t2, vc, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, vc, vd; vpor_u32x4 t1, vc, vd; vpand_u32x4 t2, va, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd vb, t4, t0;
+
+        // Round 3
+        vpsrld t0, vf, 6;  vpslld t1, vf, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vf, 11; vpslld t1, vf, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, vf, 25; vpslld t1, vf, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, vf, vg; vpandn_u32x4 t1, vf, vh; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, ve, t3; vpaddd t0, t2, kc.k3; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w3;
+        vpaddd ve, va, t4;
+        vpsrld t0, vb, 2;  vpslld t1, vb, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vb, 13; vpslld t1, vb, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, vb, 22; vpslld t2, vb, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, vb, vc; vpor_u32x4 t1, vb, vc; vpand_u32x4 t2, vd, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd va, t4, t0
+    }
+
+    st.sa[0] = va[0]; st.sa[1] = va[1]; st.sa[2] = va[2]; st.sa[3] = va[3];
+    st.sb[0] = vb[0]; st.sb[1] = vb[1]; st.sb[2] = vb[2]; st.sb[3] = vb[3];
+    st.sc[0] = vc[0]; st.sc[1] = vc[1]; st.sc[2] = vc[2]; st.sc[3] = vc[3];
+    st.sd[0] = vd[0]; st.sd[1] = vd[1]; st.sd[2] = vd[2]; st.sd[3] = vd[3];
+    st.se[0] = ve[0]; st.se[1] = ve[1]; st.se[2] = ve[2]; st.se[3] = ve[3];
+    st.sf[0] = vf[0]; st.sf[1] = vf[1]; st.sf[2] = vf[2]; st.sf[3] = vf[3];
+    st.sg[0] = vg[0]; st.sg[1] = vg[1]; st.sg[2] = vg[2]; st.sg[3] = vg[3];
+    st.sh[0] = vh[0]; st.sh[1] = vh[1]; st.sh[2] = vh[2]; st.sh[3] = vh[3];
+}
+
+machine rounds_4_4way_1(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K16) {
+    mutable va: [u32; 4]; mutable vb: [u32; 4];
+    mutable vc: [u32; 4]; mutable vd: [u32; 4];
+    mutable ve: [u32; 4]; mutable vf: [u32; 4];
+    mutable vg: [u32; 4]; mutable vh: [u32; 4];
+    mutable t0: [u32; 4]; mutable t1: [u32; 4];
+    mutable t2: [u32; 4]; mutable t3: [u32; 4];
+    mutable t4: [u32; 4];
+
+    asm {
+        vpor_u32x4 va, st.sa, st.sa;
+        vpor_u32x4 vb, st.sb, st.sb;
+        vpor_u32x4 vc, st.sc, st.sc;
+        vpor_u32x4 vd, st.sd, st.sd;
+        vpor_u32x4 ve, st.se, st.se;
+        vpor_u32x4 vf, st.sf, st.sf;
+        vpor_u32x4 vg, st.sg, st.sg;
+        vpor_u32x4 vh, st.sh, st.sh;
+
+        // Round 4
+        vpsrld t0, ve, 6;  vpslld t1, ve, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, ve, 11; vpslld t1, ve, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, ve, 25; vpslld t1, ve, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, ve, vf; vpandn_u32x4 t1, ve, vg; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, vh, t3; vpaddd t0, t2, kc.k4; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w4;
+        vpaddd vh, vd, t4;
+        vpsrld t0, va, 2;  vpslld t1, va, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, va, 13; vpslld t1, va, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, va, 22; vpslld t2, va, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, va, vb; vpor_u32x4 t1, va, vb; vpand_u32x4 t2, vc, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd vd, t4, t0;
+
+        // Round 5
+        vpsrld t0, vh, 6;  vpslld t1, vh, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vh, 11; vpslld t1, vh, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, vh, 25; vpslld t1, vh, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, vh, ve; vpandn_u32x4 t1, vh, vf; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, vg, t3; vpaddd t0, t2, kc.k5; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w5;
+        vpaddd vg, vc, t4;
+        vpsrld t0, vd, 2;  vpslld t1, vd, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vd, 13; vpslld t1, vd, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, vd, 22; vpslld t2, vd, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, vd, va; vpor_u32x4 t1, vd, va; vpand_u32x4 t2, vb, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd vc, t4, t0;
+
+        // Round 6
+        vpsrld t0, vg, 6;  vpslld t1, vg, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vg, 11; vpslld t1, vg, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, vg, 25; vpslld t1, vg, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, vg, vh; vpandn_u32x4 t1, vg, ve; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, vf, t3; vpaddd t0, t2, kc.k6; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w6;
+        vpaddd vf, vb, t4;
+        vpsrld t0, vc, 2;  vpslld t1, vc, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vc, 13; vpslld t1, vc, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, vc, 22; vpslld t2, vc, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, vc, vd; vpor_u32x4 t1, vc, vd; vpand_u32x4 t2, va, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd vb, t4, t0;
+
+        // Round 7
+        vpsrld t0, vf, 6;  vpslld t1, vf, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vf, 11; vpslld t1, vf, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, vf, 25; vpslld t1, vf, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, vf, vg; vpandn_u32x4 t1, vf, vh; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, ve, t3; vpaddd t0, t2, kc.k7; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w7;
+        vpaddd ve, va, t4;
+        vpsrld t0, vb, 2;  vpslld t1, vb, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vb, 13; vpslld t1, vb, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, vb, 22; vpslld t2, vb, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, vb, vc; vpor_u32x4 t1, vb, vc; vpand_u32x4 t2, vd, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd va, t4, t0
+    }
+
+    st.sa[0] = va[0]; st.sa[1] = va[1]; st.sa[2] = va[2]; st.sa[3] = va[3];
+    st.sb[0] = vb[0]; st.sb[1] = vb[1]; st.sb[2] = vb[2]; st.sb[3] = vb[3];
+    st.sc[0] = vc[0]; st.sc[1] = vc[1]; st.sc[2] = vc[2]; st.sc[3] = vc[3];
+    st.sd[0] = vd[0]; st.sd[1] = vd[1]; st.sd[2] = vd[2]; st.sd[3] = vd[3];
+    st.se[0] = ve[0]; st.se[1] = ve[1]; st.se[2] = ve[2]; st.se[3] = ve[3];
+    st.sf[0] = vf[0]; st.sf[1] = vf[1]; st.sf[2] = vf[2]; st.sf[3] = vf[3];
+    st.sg[0] = vg[0]; st.sg[1] = vg[1]; st.sg[2] = vg[2]; st.sg[3] = vg[3];
+    st.sh[0] = vh[0]; st.sh[1] = vh[1]; st.sh[2] = vh[2]; st.sh[3] = vh[3];
+}
+
+machine rounds_4_4way_2(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K16) {
+    mutable va: [u32; 4]; mutable vb: [u32; 4];
+    mutable vc: [u32; 4]; mutable vd: [u32; 4];
+    mutable ve: [u32; 4]; mutable vf: [u32; 4];
+    mutable vg: [u32; 4]; mutable vh: [u32; 4];
+    mutable t0: [u32; 4]; mutable t1: [u32; 4];
+    mutable t2: [u32; 4]; mutable t3: [u32; 4];
+    mutable t4: [u32; 4];
+
+    asm {
+        vpor_u32x4 va, st.sa, st.sa;
+        vpor_u32x4 vb, st.sb, st.sb;
+        vpor_u32x4 vc, st.sc, st.sc;
+        vpor_u32x4 vd, st.sd, st.sd;
+        vpor_u32x4 ve, st.se, st.se;
+        vpor_u32x4 vf, st.sf, st.sf;
+        vpor_u32x4 vg, st.sg, st.sg;
+        vpor_u32x4 vh, st.sh, st.sh;
+
+        // Round 8
+        vpsrld t0, ve, 6;  vpslld t1, ve, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, ve, 11; vpslld t1, ve, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, ve, 25; vpslld t1, ve, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, ve, vf; vpandn_u32x4 t1, ve, vg; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, vh, t3; vpaddd t0, t2, kc.k8; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w8;
+        vpaddd vh, vd, t4;
+        vpsrld t0, va, 2;  vpslld t1, va, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, va, 13; vpslld t1, va, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, va, 22; vpslld t2, va, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, va, vb; vpor_u32x4 t1, va, vb; vpand_u32x4 t2, vc, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd vd, t4, t0;
+
+        // Round 9
+        vpsrld t0, vh, 6;  vpslld t1, vh, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vh, 11; vpslld t1, vh, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, vh, 25; vpslld t1, vh, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, vh, ve; vpandn_u32x4 t1, vh, vf; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, vg, t3; vpaddd t0, t2, kc.k9; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w9;
+        vpaddd vg, vc, t4;
+        vpsrld t0, vd, 2;  vpslld t1, vd, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vd, 13; vpslld t1, vd, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, vd, 22; vpslld t2, vd, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, vd, va; vpor_u32x4 t1, vd, va; vpand_u32x4 t2, vb, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd vc, t4, t0;
+
+        // Round 10
+        vpsrld t0, vg, 6;  vpslld t1, vg, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vg, 11; vpslld t1, vg, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, vg, 25; vpslld t1, vg, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, vg, vh; vpandn_u32x4 t1, vg, ve; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, vf, t3; vpaddd t0, t2, kc.k10; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w10;
+        vpaddd vf, vb, t4;
+        vpsrld t0, vc, 2;  vpslld t1, vc, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vc, 13; vpslld t1, vc, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, vc, 22; vpslld t2, vc, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, vc, vd; vpor_u32x4 t1, vc, vd; vpand_u32x4 t2, va, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd vb, t4, t0;
+
+        // Round 11
+        vpsrld t0, vf, 6;  vpslld t1, vf, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vf, 11; vpslld t1, vf, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, vf, 25; vpslld t1, vf, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, vf, vg; vpandn_u32x4 t1, vf, vh; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, ve, t3; vpaddd t0, t2, kc.k11; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w11;
+        vpaddd ve, va, t4;
+        vpsrld t0, vb, 2;  vpslld t1, vb, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vb, 13; vpslld t1, vb, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, vb, 22; vpslld t2, vb, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, vb, vc; vpor_u32x4 t1, vb, vc; vpand_u32x4 t2, vd, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd va, t4, t0
+    }
+
+    st.sa[0] = va[0]; st.sa[1] = va[1]; st.sa[2] = va[2]; st.sa[3] = va[3];
+    st.sb[0] = vb[0]; st.sb[1] = vb[1]; st.sb[2] = vb[2]; st.sb[3] = vb[3];
+    st.sc[0] = vc[0]; st.sc[1] = vc[1]; st.sc[2] = vc[2]; st.sc[3] = vc[3];
+    st.sd[0] = vd[0]; st.sd[1] = vd[1]; st.sd[2] = vd[2]; st.sd[3] = vd[3];
+    st.se[0] = ve[0]; st.se[1] = ve[1]; st.se[2] = ve[2]; st.se[3] = ve[3];
+    st.sf[0] = vf[0]; st.sf[1] = vf[1]; st.sf[2] = vf[2]; st.sf[3] = vf[3];
+    st.sg[0] = vg[0]; st.sg[1] = vg[1]; st.sg[2] = vg[2]; st.sg[3] = vg[3];
+    st.sh[0] = vh[0]; st.sh[1] = vh[1]; st.sh[2] = vh[2]; st.sh[3] = vh[3];
+}
+
+machine rounds_4_4way_3(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K16) {
+    mutable va: [u32; 4]; mutable vb: [u32; 4];
+    mutable vc: [u32; 4]; mutable vd: [u32; 4];
+    mutable ve: [u32; 4]; mutable vf: [u32; 4];
+    mutable vg: [u32; 4]; mutable vh: [u32; 4];
+    mutable t0: [u32; 4]; mutable t1: [u32; 4];
+    mutable t2: [u32; 4]; mutable t3: [u32; 4];
+    mutable t4: [u32; 4];
+
+    asm {
+        vpor_u32x4 va, st.sa, st.sa;
+        vpor_u32x4 vb, st.sb, st.sb;
+        vpor_u32x4 vc, st.sc, st.sc;
+        vpor_u32x4 vd, st.sd, st.sd;
+        vpor_u32x4 ve, st.se, st.se;
+        vpor_u32x4 vf, st.sf, st.sf;
+        vpor_u32x4 vg, st.sg, st.sg;
+        vpor_u32x4 vh, st.sh, st.sh;
+
+        // Round 12
+        vpsrld t0, ve, 6;  vpslld t1, ve, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, ve, 11; vpslld t1, ve, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, ve, 25; vpslld t1, ve, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, ve, vf; vpandn_u32x4 t1, ve, vg; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, vh, t3; vpaddd t0, t2, kc.k12; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w12;
+        vpaddd vh, vd, t4;
+        vpsrld t0, va, 2;  vpslld t1, va, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, va, 13; vpslld t1, va, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, va, 22; vpslld t2, va, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, va, vb; vpor_u32x4 t1, va, vb; vpand_u32x4 t2, vc, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd vd, t4, t0;
+
+        // Round 13
+        vpsrld t0, vh, 6;  vpslld t1, vh, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vh, 11; vpslld t1, vh, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, vh, 25; vpslld t1, vh, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, vh, ve; vpandn_u32x4 t1, vh, vf; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, vg, t3; vpaddd t0, t2, kc.k13; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w13;
+        vpaddd vg, vc, t4;
+        vpsrld t0, vd, 2;  vpslld t1, vd, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vd, 13; vpslld t1, vd, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, vd, 22; vpslld t2, vd, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, vd, va; vpor_u32x4 t1, vd, va; vpand_u32x4 t2, vb, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd vc, t4, t0;
+
+        // Round 14
+        vpsrld t0, vg, 6;  vpslld t1, vg, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vg, 11; vpslld t1, vg, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, vg, 25; vpslld t1, vg, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, vg, vh; vpandn_u32x4 t1, vg, ve; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, vf, t3; vpaddd t0, t2, kc.k14; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w14;
+        vpaddd vf, vb, t4;
+        vpsrld t0, vc, 2;  vpslld t1, vc, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vc, 13; vpslld t1, vc, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, vc, 22; vpslld t2, vc, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, vc, vd; vpor_u32x4 t1, vc, vd; vpand_u32x4 t2, va, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd vb, t4, t0;
+
+        // Round 15
+        vpsrld t0, vf, 6;  vpslld t1, vf, 26; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vf, 11; vpslld t1, vf, 21; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t4, t2, t3; vpsrld t0, vf, 25; vpslld t1, vf, 7; vpor_u32x4 t2, t0, t1; vpxor_u32x4 t3, t4, t2;
+        vpand_u32x4 t0, vf, vg; vpandn_u32x4 t1, vf, vh; vpxor_u32x4 t2, t0, t1;
+        vpaddd t4, ve, t3; vpaddd t0, t2, kc.k15; vpaddd t1, t4, t0; vpaddd t4, t1, wb.w15;
+        vpaddd ve, va, t4;
+        vpsrld t0, vb, 2;  vpslld t1, vb, 30; vpor_u32x4 t2, t0, t1;
+        vpsrld t0, vb, 13; vpslld t1, vb, 19; vpor_u32x4 t3, t0, t1;
+        vpxor_u32x4 t1, t2, t3; vpsrld t0, vb, 22; vpslld t2, vb, 10; vpor_u32x4 t3, t0, t2; vpxor_u32x4 t3, t1, t3;
+        vpand_u32x4 t0, vb, vc; vpor_u32x4 t1, vb, vc; vpand_u32x4 t2, vd, t1; vpor_u32x4 t1, t0, t2;
+        vpaddd t0, t3, t1; vpaddd va, t4, t0
+    }
+
+    st.sa[0] = va[0]; st.sa[1] = va[1]; st.sa[2] = va[2]; st.sa[3] = va[3];
+    st.sb[0] = vb[0]; st.sb[1] = vb[1]; st.sb[2] = vb[2]; st.sb[3] = vb[3];
+    st.sc[0] = vc[0]; st.sc[1] = vc[1]; st.sc[2] = vc[2]; st.sc[3] = vc[3];
+    st.sd[0] = vd[0]; st.sd[1] = vd[1]; st.sd[2] = vd[2]; st.sd[3] = vd[3];
+    st.se[0] = ve[0]; st.se[1] = ve[1]; st.se[2] = ve[2]; st.se[3] = ve[3];
+    st.sf[0] = vf[0]; st.sf[1] = vf[1]; st.sf[2] = vf[2]; st.sf[3] = vf[3];
+    st.sg[0] = vg[0]; st.sg[1] = vg[1]; st.sg[2] = vg[2]; st.sg[3] = vg[3];
+    st.sh[0] = vh[0]; st.sh[1] = vh[1]; st.sh[2] = vh[2]; st.sh[3] = vh[3];
+}
+
+machine rounds_16_4way_m(st: @mutable Sha256State4, wb: @Sha256W4, kc: @Sha256K16) {
+    rounds_4_4way_0(st, wb, kc);
+    rounds_4_4way_1(st, wb, kc);
+    rounds_4_4way_2(st, wb, kc);
+    rounds_4_4way_3(st, wb, kc);
+}
+
+machine sha256_compress_4way_m(st: @mutable Sha256State4, wb: @mutable Sha256W4, k4: @Sha256K4) {
+    store_u32x4_m(@mutable st.sa, @st.h0); store_u32x4_m(@mutable st.sb, @st.h1);
+    store_u32x4_m(@mutable st.sc, @st.h2); store_u32x4_m(@mutable st.sd, @st.h3);
+    store_u32x4_m(@mutable st.se, @st.h4); store_u32x4_m(@mutable st.sf, @st.h5);
+    store_u32x4_m(@mutable st.sg, @st.h6); store_u32x4_m(@mutable st.sh, @st.h7);
+
+    rounds_16_4way_m(st, wb, @k4.c0);
+    expand_16_4way_m(wb);
+    rounds_16_4way_m(st, wb, @k4.c1);
+    expand_16_4way_m(wb);
+    rounds_16_4way_m(st, wb, @k4.c2);
+    expand_16_4way_m(wb);
+    rounds_16_4way_m(st, wb, @k4.c3);
+
+    mutable po0: [u32; 4]; mutable po1: [u32; 4];
+    mutable po2: [u32; 4]; mutable po3: [u32; 4];
+    mutable po4: [u32; 4]; mutable po5: [u32; 4];
+    mutable po6: [u32; 4]; mutable po7: [u32; 4];
+    asm {
+        vpaddd po0, st.h0, st.sa;
+        vpaddd po1, st.h1, st.sb;
+        vpaddd po2, st.h2, st.sc;
+        vpaddd po3, st.h3, st.sd;
+        vpaddd po4, st.h4, st.se;
+        vpaddd po5, st.h5, st.sf;
+        vpaddd po6, st.h6, st.sg;
+        vpaddd po7, st.h7, st.sh
+    }
+    store_u32x4_m(@mutable st.h0, @po0); store_u32x4_m(@mutable st.h1, @po1);
+    store_u32x4_m(@mutable st.h2, @po2); store_u32x4_m(@mutable st.h3, @po3);
+    store_u32x4_m(@mutable st.h4, @po4); store_u32x4_m(@mutable st.h5, @po5);
+    store_u32x4_m(@mutable st.h6, @po6); store_u32x4_m(@mutable st.h7, @po7);
+}
+
+// Hash four independent 4096-byte pages from `src` concurrently into `st.h0..st.h7` (lanes 0..3).
+machine sha256_4pages_slice(
+    src: @[u8], off0: u64, off1: u64, off2: u64, off3: u64,
+    st: @mutable Sha256State4, k4: @Sha256K4
+)
+requires off0 <= 1000000000, off1 <= 1000000000, off2 <= 1000000000, off3 <= 1000000000,
+         off0 + 4096 <= src.length, off1 + 4096 <= src.length,
+         off2 + 4096 <= src.length, off3 + 4096 <= src.length
+terminates? {
+    mutable wb: Sha256W4;
+    mutable bswap_mask: [u32; 4];
+    splat4_m(@mutable bswap_mask, 16711935);
+    splat4_m(@mutable st.h0, 1779033703); splat4_m(@mutable st.h1, 3144134277);
+    splat4_m(@mutable st.h2, 1013904242); splat4_m(@mutable st.h3, 2773480762);
+    splat4_m(@mutable st.h4, 1359893119); splat4_m(@mutable st.h5, 2600822924);
+    splat4_m(@mutable st.h6,  528734635); splat4_m(@mutable st.h7, 1541459225);
+    let p0: @[u8] = @src[off0..off0 + 4096];
+    let p1: @[u8] = @src[off1..off1 + 4096];
+    let p2: @[u8] = @src[off2..off2 + 4096];
+    let p3: @[u8] = @src[off3..off3 + 4096];
+    hash_blks(p0, p1, p2, p3, st, @mutable wb, k4, @bswap_mask, 0);
+    splat4_m(@mutable wb.w0, 2147483648);
+    splat4_m(@mutable wb.w1, 0);  splat4_m(@mutable wb.w2, 0);  splat4_m(@mutable wb.w3, 0);
+    splat4_m(@mutable wb.w4, 0);  splat4_m(@mutable wb.w5, 0);  splat4_m(@mutable wb.w6, 0);
+    splat4_m(@mutable wb.w7, 0);  splat4_m(@mutable wb.w8, 0);  splat4_m(@mutable wb.w9, 0);
+    splat4_m(@mutable wb.w10, 0); splat4_m(@mutable wb.w11, 0); splat4_m(@mutable wb.w12, 0);
+    splat4_m(@mutable wb.w13, 0); splat4_m(@mutable wb.w14, 0);
+    splat4_m(@mutable wb.w15, 32768);
+    sha256_compress_4way_m(st, @mutable wb, k4);
+
+    machine hash_blks(
+        p0: @[u8], p1: @[u8], p2: @[u8], p3: @[u8],
+        st: @mutable Sha256State4, wb: @mutable Sha256W4, k4: @Sha256K4, mask: @[u32; 4], blk: u64
+    )
+    requires p0.length == 4096, p1.length == 4096, p2.length == 4096, p3.length == 4096
+    terminates? {
+        transition blk < 64 {
+            true -> step_b(p0, p1, p2, p3, st, wb, k4, mask, blk),
+            _ -> {}
+        }
+    }
+
+    machine step_b(
+        p0: @[u8], p1: @[u8], p2: @[u8], p3: @[u8],
+        st: @mutable Sha256State4, wb: @mutable Sha256W4, k4: @Sha256K4, mask: @[u32; 4], blk: u64
+    )
+    requires p0.length == 4096, p1.length == 4096, p2.length == 4096, p3.length == 4096, blk < 64
+    terminates? {
+        let d: u64 = blk * 64;
+        load_w16(@p0[d..d + 64], @p1[d..d + 64], @p2[d..d + 64], @p3[d..d + 64], mask, wb);
+        sha256_compress_4way_m(st, wb, k4);
+        transition { _ -> hash_blks(p0, p1, p2, p3, st, wb, k4, mask, blk + 1) }
+    }
+
+    machine load4_be(
+        a0: @[u8; 16], a1: @[u8; 16], a2: @[u8; 16], a3: @[u8; 16],
+        mask: @[u32; 4],
+        w0: @mutable [u32; 4], w1: @mutable [u32; 4],
+        w2: @mutable [u32; 4], w3: @mutable [u32; 4]
+    ) {
+        mutable r0: [u32; 4]; mutable r1: [u32; 4];
+        mutable r2: [u32; 4]; mutable r3: [u32; 4];
+        mutable t0: [u32; 4]; mutable t1: [u32; 4];
+        mutable t2: [u32; 4]; mutable t3: [u32; 4];
+        mutable t4: [u32; 4];
+        mutable o0: [u32; 4]; mutable o1: [u32; 4];
+        mutable o2: [u32; 4]; mutable o3: [u32; 4];
+        asm {
+            vload_le_u32x4 r0, a0;
+            vload_le_u32x4 r1, a1;
+            vload_le_u32x4 r2, a2;
+            vload_le_u32x4 r3, a3;
+            vpunpckldq_u32x4 t0, r0, r1;
+            vpunpckhdq_u32x4 t1, r0, r1;
+            vpunpckldq_u32x4 t2, r2, r3;
+            vpunpckhdq_u32x4 t3, r2, r3;
+            vpunpcklqdq_u32x4 r0, t0, t2;
+            vpunpckhqdq_u32x4 r1, t0, t2;
+            vpunpcklqdq_u32x4 r2, t1, t3;
+            vpunpckhqdq_u32x4 r3, t1, t3;
+            vpsrld t0, r0, 16; vpslld t1, r0, 16; vpor_u32x4 t2, t0, t1;
+            vpand_u32x4 t3, t2, mask; vpslld t4, t3, 8; vpsrld t0, t2, 8; vpand_u32x4 t1, t0, mask; vpor_u32x4 o0, t4, t1;
+            vpsrld t0, r1, 16; vpslld t1, r1, 16; vpor_u32x4 t2, t0, t1;
+            vpand_u32x4 t3, t2, mask; vpslld t4, t3, 8; vpsrld t0, t2, 8; vpand_u32x4 t1, t0, mask; vpor_u32x4 o1, t4, t1;
+            vpsrld t0, r2, 16; vpslld t1, r2, 16; vpor_u32x4 t2, t0, t1;
+            vpand_u32x4 t3, t2, mask; vpslld t4, t3, 8; vpsrld t0, t2, 8; vpand_u32x4 t1, t0, mask; vpor_u32x4 o2, t4, t1;
+            vpsrld t0, r3, 16; vpslld t1, r3, 16; vpor_u32x4 t2, t0, t1;
+            vpand_u32x4 t3, t2, mask; vpslld t4, t3, 8; vpsrld t0, t2, 8; vpand_u32x4 t1, t0, mask; vpor_u32x4 o3, t4, t1
+        }
+        $w0 = o0; $w1 = o1; $w2 = o2; $w3 = o3;
+    }
+
+    machine load_w16(s0: @[u8], s1: @[u8], s2: @[u8], s3: @[u8], mask: @[u32; 4], wb: @mutable Sha256W4)
+    requires s0.length == 64, s1.length == 64, s2.length == 64, s3.length == 64 {
+        let a0: @[u8; 16] = @s0[0..16] as @[u8; 16];
+        let a1: @[u8; 16] = @s1[0..16] as @[u8; 16];
+        let a2: @[u8; 16] = @s2[0..16] as @[u8; 16];
+        let a3: @[u8; 16] = @s3[0..16] as @[u8; 16];
+        load4_be(a0, a1, a2, a3, mask, @mutable wb.w0, @mutable wb.w1, @mutable wb.w2, @mutable wb.w3);
+        let b0: @[u8; 16] = @s0[16..32] as @[u8; 16];
+        let b1: @[u8; 16] = @s1[16..32] as @[u8; 16];
+        let b2: @[u8; 16] = @s2[16..32] as @[u8; 16];
+        let b3: @[u8; 16] = @s3[16..32] as @[u8; 16];
+        load4_be(b0, b1, b2, b3, mask, @mutable wb.w4, @mutable wb.w5, @mutable wb.w6, @mutable wb.w7);
+        let c0: @[u8; 16] = @s0[32..48] as @[u8; 16];
+        let c1: @[u8; 16] = @s1[32..48] as @[u8; 16];
+        let c2: @[u8; 16] = @s2[32..48] as @[u8; 16];
+        let c3: @[u8; 16] = @s3[32..48] as @[u8; 16];
+        load4_be(c0, c1, c2, c3, mask, @mutable wb.w8, @mutable wb.w9, @mutable wb.w10, @mutable wb.w11);
+        let d0: @[u8; 16] = @s0[48..64] as @[u8; 16];
+        let d1: @[u8; 16] = @s1[48..64] as @[u8; 16];
+        let d2: @[u8; 16] = @s2[48..64] as @[u8; 16];
+        let d3: @[u8; 16] = @s3[48..64] as @[u8; 16];
+        load4_be(d0, d1, d2, d3, mask, @mutable wb.w12, @mutable wb.w13, @mutable wb.w14, @mutable wb.w15);
+    }
+}
+
+machine sha256_4pages_buf(
+    buf: @mutable [u8; 81920],
+    p0: u64, p1: u64, p2: u64, p3: u64, k4: @Sha256K4
+)
+requires p0 < 16, p1 < 16, p2 < 16, p3 < 16 terminates? {
+    mutable st: Sha256State4;
+    sha256_4pages_slice(@buf[..], p0 * 4096, p1 * 4096, p2 * 4096, p3 * 4096, @mutable st, k4);
+    write_lane(buf, @st, 0, 65656 + p0 * 32);
+    write_lane(buf, @st, 1, 65656 + p1 * 32);
+    write_lane(buf, @st, 2, 65656 + p2 * 32);
+    write_lane(buf, @st, 3, 65656 + p3 * 32);
+
+    machine write_lane(buf: @mutable [u8; 81920], st: @Sha256State4, lane: u64, dst: u64)
+    requires lane < 4, dst <= 81888 terminates? {
+        put_u32_be_buf(buf, dst,      st.h0[lane]);
+        put_u32_be_buf(buf, dst + 4,  st.h1[lane]);
+        put_u32_be_buf(buf, dst + 8,  st.h2[lane]);
+        put_u32_be_buf(buf, dst + 12, st.h3[lane]);
+        put_u32_be_buf(buf, dst + 16, st.h4[lane]);
+        put_u32_be_buf(buf, dst + 20, st.h5[lane]);
+        put_u32_be_buf(buf, dst + 24, st.h6[lane]);
+        put_u32_be_buf(buf, dst + 28, st.h7[lane]);
+    }
+}
+
+public machine hash_active_pages_buf(buf: @mutable [u8; 81920], pages: @[u64; 16], cnt: u64)
+requires cnt <= 16 terminates? {
+    transition cnt >= 4 {
+        true -> run_simd(buf, pages, cnt),
+        _ -> run_scalar(buf, pages, cnt, 0)
+    }
+    machine run_simd(buf: @mutable [u8; 81920], pages: @[u64; 16], cnt: u64)
+    requires cnt >= 4, cnt <= 16 terminates? {
+        mutable k4: Sha256K4;
+        sha256_init_k4_m(@mutable k4);
+        batch4(buf, pages, cnt, 0, @k4);
+    }
+    machine batch4(buf: @mutable [u8; 81920], pages: @[u64; 16], cnt: u64, i: u64, k4: @Sha256K4)
+    requires cnt <= 16 terminates? {
+        transition i <= 12 && i + 4 <= cnt {
+            true -> do_batch4(buf, pages, cnt, i, k4),
+            _ -> run_scalar(buf, pages, cnt, i)
+        }
+    }
+    machine do_batch4(buf: @mutable [u8; 81920], pages: @[u64; 16], cnt: u64, i: u64, k4: @Sha256K4)
+    requires cnt <= 16, i <= 12, i + 4 <= cnt terminates? {
+        let p0: u64 = pages[i];
+        let p1: u64 = pages[i + 1];
+        let p2: u64 = pages[i + 2];
+        let p3: u64 = pages[i + 3];
+        match p0 < 16 && p1 < 16 && p2 < 16 && p3 < 16 {
+            true -> sha256_4pages_buf(buf, p0, p1, p2, p3, k4),
+            _ -> {}
+        };
+        transition { _ -> batch4(buf, pages, cnt, i + 4, k4) }
+    }
+    machine run_scalar(buf: @mutable [u8; 81920], pages: @[u64; 16], cnt: u64, i: u64)
+    requires cnt <= 16 terminates? {
+        transition i < cnt && i < 16 {
+            true -> do_one(buf, pages, cnt, i),
+            _ -> {}
+        }
+    }
+    machine do_one(buf: @mutable [u8; 81920], pages: @[u64; 16], cnt: u64, i: u64)
+    requires cnt <= 16, i < 16 terminates? {
+        let p: u64 = pages[i];
+        match p < 16 {
+            true -> sha256_page_buf(buf, p * 4096, 65656 + p * 32),
+            _ -> {}
+        };
+        transition { _ -> run_scalar(buf, pages, cnt, i + 1) }
+    }
+}
+
+public machine write_zero_page_sha256_buf(buf: @mutable [u8; 81920], dst_off: u64)
+requires dst_off <= 81888 terminates? {
+    // Exact SHA-256 of 4096 zero bytes: ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7
+    put_u32_be_buf(buf, dst_off,      2910825650);
+    put_u32_be_buf(buf, dst_off + 4,  1483720425);
+    put_u32_be_buf(buf, dst_off + 8,  1723860183);
+    put_u32_be_buf(buf, dst_off + 12, 3520162562);
+    put_u32_be_buf(buf, dst_off + 16, 1331168767);
+    put_u32_be_buf(buf, dst_off + 20, 2092203130);
+    put_u32_be_buf(buf, dst_off + 24, 2245705099);
+    put_u32_be_buf(buf, dst_off + 28, 1216949415);
+}
+
+// --- Static & DWARF Debug Headers / Code Signature Writers (ISA-parameterized) ---
+
+public machine write_static_macho_headers(
+    buf: @mutable [u8; 81920],
+    code_len: u64,
+    cputype: u32,
+    cpusubtype: u32,
+    sec_align: u32
+) terminates? {
+    // mach_header_64 (0x00..0x20)
+    put_u32_le_buf(buf, 0, MACHO_MAGIC_64);
+    put_u32_le_buf(buf, 4, cputype);
+    put_u32_le_buf(buf, 8, cpusubtype);
+    put_u32_le_buf(buf, 12, 2);       // MH_EXECUTE
+    put_u32_le_buf(buf, 16, 8);       // ncmds = 8
+    put_u32_le_buf(buf, 20, 496);     // sizeofcmds
+    put_u32_le_buf(buf, 24, 2097285); // 0x00200085: MH_NOUNDEFS|MH_DYLDLINK|MH_TWOLEVEL|MH_PIE
+    put_u32_le_buf(buf, 28, 0);
+
+    // 1. LC_SEGMENT_64 __PAGEZERO (0x20..0x68, 72 B)
+    put_u32_le_buf(buf, 32, 25); put_u32_le_buf(buf, 36, 72);
+    let s_pz: [u8; 10] = "__PAGEZERO"; copy_str_buf(buf, 40, @s_pz[..]);
+    put_u64_le_buf(buf, 56, 0); put_u64_le_buf(buf, 64, 4294967296); // 0x100000000
+
+    // 2. LC_SEGMENT_64 __TEXT + 1 section __text (0x68..0x100, 152 B)
+    put_u32_le_buf(buf, 104, 25); put_u32_le_buf(buf, 108, 152);
+    let s_tx: [u8; 6] = "__TEXT"; copy_str_buf(buf, 112, @s_tx[..]);
+    put_u64_le_buf(buf, 128, 4294967296); // vmaddr = 0x100000000
+    put_u64_le_buf(buf, 136, 65536);      // vmsize = 0x10000
+    put_u64_le_buf(buf, 144, 0);          // fileoff = 0
+    put_u64_le_buf(buf, 152, 65536);      // filesize = 0x10000
+    put_u32_le_buf(buf, 160, 7);          // maxprot = R|W|X
+    put_u32_le_buf(buf, 164, 5);          // initprot = R|X
+    put_u32_le_buf(buf, 168, 1);          // nsects = 1
+    // section_64 __text at 0xB0 (176..256)
+    let s_sec: [u8; 6] = "__text"; copy_str_buf(buf, 176, @s_sec[..]);
+    copy_str_buf(buf, 192, @s_tx[..]);
+    put_u64_le_buf(buf, 208, 4294983680); // addr = 0x100004000
+    put_u64_le_buf(buf, 216, match code_len <= 49152 { true -> 16 + code_len, _ -> 16 });
+    put_u32_le_buf(buf, 224, 16384);      // offset = 0x4000
+    put_u32_le_buf(buf, 228, sec_align);
+    put_u32_le_buf(buf, 240, 2147484672); // S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
+
+    // 3. LC_SEGMENT_64 __DATA (0x100..0x148, 72 B)
+    put_u32_le_buf(buf, 256, 25); put_u32_le_buf(buf, 260, 72);
+    let s_da: [u8; 6] = "__DATA"; copy_str_buf(buf, 264, @s_da[..]);
+    put_u64_le_buf(buf, 280, 4295032832); // 0x100010000
+    put_u64_le_buf(buf, 288, 16384);      // 0x4000
+    put_u64_le_buf(buf, 296, 65536);      // fileoff = 0x10000
+    put_u64_le_buf(buf, 304, 0);          // filesize = 0
+    put_u32_le_buf(buf, 312, 3); put_u32_le_buf(buf, 316, 3);
+
+    // 4. LC_SEGMENT_64 __LINKEDIT (0x148..0x190, 72 B)
+    put_u32_le_buf(buf, 328, 25); put_u32_le_buf(buf, 332, 72);
+    let s_le: [u8; 10] = "__LINKEDIT"; copy_str_buf(buf, 336, @s_le[..]);
+    put_u64_le_buf(buf, 352, 4295049216); // 0x100014000
+    put_u64_le_buf(buf, 360, 16384);      // 0x4000
+    put_u64_le_buf(buf, 368, MACHO_SIG_OFFSET);
+    put_u64_le_buf(buf, 376, MACHO_SIG_SIZE);
+    put_u32_le_buf(buf, 384, 1); put_u32_le_buf(buf, 388, 1);
+
+    // 5. LC_LOAD_DYLINKER (0x190..0x1B0, 32 B)
+    put_u32_le_buf(buf, 400, 14); put_u32_le_buf(buf, 404, 32); put_u32_le_buf(buf, 408, 12);
+    let s_dyld: [u8; 13] = "/usr/lib/dyld"; copy_str_buf(buf, 412, @s_dyld[..]);
+
+    // 6. LC_LOAD_DYLIB (0x1B0..0x1E8, 56 B)
+    put_u32_le_buf(buf, 432, 12); put_u32_le_buf(buf, 436, 56); put_u32_le_buf(buf, 440, 24);
+    put_u32_le_buf(buf, 444, 2); put_u32_le_buf(buf, 448, 65536); put_u32_le_buf(buf, 452, 65536);
+    let s_lib: [u8; 26] = "/usr/lib/libSystem.B.dylib"; copy_str_buf(buf, 456, @s_lib[..]);
+
+    // 7. LC_MAIN (0x1E8..0x200, 24 B)
+    put_u32_le_buf(buf, 488, 2147483688); // 0x80000028
+    put_u32_le_buf(buf, 492, 24);
+    put_u64_le_buf(buf, 496, 16384);      // entryoff = 0x4000
+    put_u64_le_buf(buf, 504, 0);          // stacksize = 0
+
+    // 8. LC_CODE_SIGNATURE (0x200..0x210, 16 B)
+    put_u32_le_buf(buf, 512, 29);         // LC_CODE_SIGNATURE (0x1D)
+    put_u32_le_buf(buf, 516, 16);
+    put_u32_le_buf(buf, 520, MACHO_SIG_OFFSET as u32);
+    put_u32_le_buf(buf, 524, MACHO_SIG_SIZE as u32);
+}
+
+machine write_codesig_header_common(buf: @mutable [u8; 81920], ident: @[u8])
+requires ident.length <= 11 terminates? {
+    let base: u64 = MACHO_SIG_OFFSET; // 65536
+    put_u32_be_buf(buf, base,      4208856256); // 0xFADE0CC0 (CSMAGIC_EMBEDDED_SIGNATURE)
+    put_u32_be_buf(buf, base + 4,  MACHO_SIG_SIZE as u32);
+    put_u32_be_buf(buf, base + 8,  1);          // count = 1
+    put_u32_be_buf(buf, base + 12, 0);          // CSSLOT_CODEDIRECTORY = 0
+    put_u32_be_buf(buf, base + 16, 20);         // offset to CodeDirectory
+
+    let cd: u64 = base + 20;
+    put_u32_be_buf(buf, cd,      4208856066); // 0xFADE0C02 (CSMAGIC_CODEDIRECTORY)
+    put_u32_be_buf(buf, cd + 4,  612);        // length = 100 + 512
+    put_u32_be_buf(buf, cd + 8,  132096);     // version = 0x20400
+    put_u32_be_buf(buf, cd + 12, 131074);     // flags = 0x20002 (CS_ADHOC | CS_LINKER_SIGNED)
+    put_u32_be_buf(buf, cd + 16, 100);        // hashOffset
+    put_u32_be_buf(buf, cd + 20, 88);         // identOffset
+    put_u32_be_buf(buf, cd + 24, 0);          // nSpecialSlots
+    put_u32_be_buf(buf, cd + 28, 16);         // nCodeSlots (65536 / 4096)
+    put_u32_be_buf(buf, cd + 32, 65536);      // codeLimit
+    buf[cd + 36] = 32;                        // hashSize = 32 (SHA-256)
+    buf[cd + 37] = 2;                         // hashType = 2 (SHA-256)
+    buf[cd + 38] = 0;                         // platform
+    buf[cd + 39] = 12;                        // pageSize = 2^12 (4096)
+    put_u64_be_buf(buf, cd + 64, 0);          // execSegBase
+    put_u64_be_buf(buf, cd + 72, 65536);      // execSegLimit
+    put_u64_be_buf(buf, cd + 80, 1);          // execSegFlags = CS_EXECSEG_MAIN_BINARY
+    put_u64_be_buf(buf, cd + 88, 0);
+    put_u32_be_buf(buf, cd + 96, 0);
+    copy_str_buf(buf, cd + 88, ident);
+}
+
+public machine write_static_code_signature(buf: @mutable [u8; 81920], code_end: u64, ident: @[u8])
+requires ident.length <= 11 terminates? {
+    write_codesig_header_common(buf, ident);
+    mutable active: [u64; 16];
+    let n_active: u64 = collect_pages(buf, code_end, 0, @mutable active, 0);
+    hash_active_pages_buf(buf, @active, n_active);
+    machine collect_pages(buf: @mutable [u8; 81920], code_end: u64, p: u64, active: @mutable [u64; 16], cnt: u64) -> u64
+    requires cnt <= p, p <= 16
+    ensures result <= 16 terminates? {
+        transition p < 16 {
+            true -> step_p(buf, code_end, p, active, cnt),
+            _ -> cnt
+        }
+    }
+    machine step_p(buf: @mutable [u8; 81920], code_end: u64, p: u64, active: @mutable [u64; 16], cnt: u64) -> u64
+    requires cnt <= p, p < 16
+    ensures result <= 16 terminates? {
+        let is_zero_page: bool = (p >= 1 && p < 4) || (p * 4096 >= code_end);
+        let dst: u64 = 65656 + p * 32;
+        transition is_zero_page {
+            true -> {
+                write_zero_page_sha256_buf(buf, dst);
+                collect_pages(buf, code_end, p + 1, active, cnt)
+            },
+            _ -> {
+                active[cnt] = p;
+                collect_pages(buf, code_end, p + 1, active, cnt + 1)
+            }
+        }
+    }
+}
+
+public machine write_dbg_macho_headers(
+    buf: @mutable [u8; 81920],
+    code_len: u64,
+    eh_len: u64,
+    dl_len: u64,
+    cputype: u32,
+    cpusubtype: u32,
+    sec_align: u32
+)
+requires code_len <= 32752 terminates? {
+    // mach_header_64 (0..32): ncmds = 9, sizeofcmds = 728
+    put_u32_le_buf(buf, 0, MACHO_MAGIC_64);
+    put_u32_le_buf(buf, 4, cputype);
+    put_u32_le_buf(buf, 8, cpusubtype);
+    put_u32_le_buf(buf, 12, 2);
+    put_u32_le_buf(buf, 16, 9);
+    put_u32_le_buf(buf, 20, 728);
+    put_u32_le_buf(buf, 24, 2097285);
+    put_u32_le_buf(buf, 28, 0);
+
+    // 1. __PAGEZERO (32..104, 72 B)
+    put_u32_le_buf(buf, 32, 25); put_u32_le_buf(buf, 36, 72);
+    let s_pz: [u8; 10] = "__PAGEZERO"; copy_str_buf(buf, 40, @s_pz[..]);
+    put_u64_le_buf(buf, 56, 0); put_u64_le_buf(buf, 64, 4294967296);
+
+    // 2. __TEXT + 2 sections (__text, __eh_frame) (104..336, 232 B)
+    put_u32_le_buf(buf, 104, 25); put_u32_le_buf(buf, 108, 232);
+    let s_tx: [u8; 6] = "__TEXT"; copy_str_buf(buf, 112, @s_tx[..]);
+    put_u64_le_buf(buf, 128, 4294967296); put_u64_le_buf(buf, 136, 65536);
+    put_u64_le_buf(buf, 144, 0);          put_u64_le_buf(buf, 152, 65536);
+    put_u32_le_buf(buf, 160, 7);          put_u32_le_buf(buf, 164, 5);
+    put_u32_le_buf(buf, 168, 2);          // nsects = 2
+    // section_64 __text (176..256)
+    let s_sec: [u8; 6] = "__text"; copy_str_buf(buf, 176, @s_sec[..]);
+    copy_str_buf(buf, 192, @s_tx[..]);
+    put_u64_le_buf(buf, 208, 4294983680);
+    put_u64_le_buf(buf, 216, 16 + code_len);
+    put_u32_le_buf(buf, 224, 16384); put_u32_le_buf(buf, 228, sec_align); put_u32_le_buf(buf, 240, 2147484672);
+    // section_64 __eh_frame (256..336)
+    let s_eh: [u8; 10] = "__eh_frame"; copy_str_buf(buf, 256, @s_eh[..]);
+    copy_str_buf(buf, 272, @s_tx[..]);
+    put_u64_le_buf(buf, 288, 4295016448); // 0x10000C000
+    put_u64_le_buf(buf, 296, eh_len);
+    put_u32_le_buf(buf, 304, 49152);      // 0xC000
+    put_u32_le_buf(buf, 308, 3);          // align = 8
+
+    // 3. __DATA (336..408, 72 B)
+    put_u32_le_buf(buf, 336, 25); put_u32_le_buf(buf, 340, 72);
+    let s_da: [u8; 6] = "__DATA"; copy_str_buf(buf, 344, @s_da[..]);
+    put_u64_le_buf(buf, 360, 4295032832); put_u64_le_buf(buf, 368, 16384);
+    put_u64_le_buf(buf, 376, 65536);      put_u64_le_buf(buf, 384, 0);
+    put_u32_le_buf(buf, 392, 3);          put_u32_le_buf(buf, 396, 3);
+
+    // 4. __LINKEDIT (408..480, 72 B)
+    put_u32_le_buf(buf, 408, 25); put_u32_le_buf(buf, 412, 72);
+    let s_le: [u8; 10] = "__LINKEDIT"; copy_str_buf(buf, 416, @s_le[..]);
+    put_u64_le_buf(buf, 432, 4295049216); put_u64_le_buf(buf, 440, 16384);
+    put_u64_le_buf(buf, 448, MACHO_SIG_OFFSET); put_u64_le_buf(buf, 456, MACHO_SIG_SIZE);
+    put_u32_le_buf(buf, 464, 1); put_u32_le_buf(buf, 468, 1);
+
+    // 5. __DWARF + 1 section __debug_line (480..632, 152 B)
+    put_u32_le_buf(buf, 480, 25); put_u32_le_buf(buf, 484, 152);
+    let s_dw: [u8; 7] = "__DWARF"; copy_str_buf(buf, 488, @s_dw[..]);
+    put_u64_le_buf(buf, 504, 4295065600); // 0x100018000
+    put_u64_le_buf(buf, 512, 16384);
+    put_u64_le_buf(buf, 520, 57344);      // 0xE000
+    put_u64_le_buf(buf, 528, dl_len);
+    put_u32_le_buf(buf, 536, 1); put_u32_le_buf(buf, 540, 1);
+    put_u32_le_buf(buf, 544, 1);          // nsects = 1
+    // section_64 __debug_line (552..632)
+    let s_dl: [u8; 12] = "__debug_line"; copy_str_buf(buf, 552, @s_dl[..]);
+    copy_str_buf(buf, 568, @s_dw[..]);
+    put_u64_le_buf(buf, 584, 4295065600);
+    put_u64_le_buf(buf, 592, dl_len);
+    put_u32_le_buf(buf, 600, 57344);      // 0xE000
+    put_u32_le_buf(buf, 604, 0);
+
+    // 6. LC_LOAD_DYLINKER (632..664, 32 B)
+    put_u32_le_buf(buf, 632, 14); put_u32_le_buf(buf, 636, 32); put_u32_le_buf(buf, 640, 12);
+    let s_dyld: [u8; 13] = "/usr/lib/dyld"; copy_str_buf(buf, 644, @s_dyld[..]);
+
+    // 7. LC_LOAD_DYLIB (664..720, 56 B)
+    put_u32_le_buf(buf, 664, 12); put_u32_le_buf(buf, 668, 56); put_u32_le_buf(buf, 672, 24);
+    put_u32_le_buf(buf, 676, 2);  put_u32_le_buf(buf, 680, 65536); put_u32_le_buf(buf, 684, 65536);
+    let s_lib: [u8; 26] = "/usr/lib/libSystem.B.dylib"; copy_str_buf(buf, 688, @s_lib[..]);
+
+    // 8. LC_MAIN (720..744, 24 B)
+    put_u32_le_buf(buf, 720, 2147483688); put_u32_le_buf(buf, 724, 24);
+    put_u64_le_buf(buf, 728, 16384);      put_u64_le_buf(buf, 736, 0);
+
+    // 9. LC_CODE_SIGNATURE (744..760, 16 B)
+    put_u32_le_buf(buf, 744, 29); put_u32_le_buf(buf, 748, 16);
+    put_u32_le_buf(buf, 752, MACHO_SIG_OFFSET as u32);
+    put_u32_le_buf(buf, 756, MACHO_SIG_SIZE as u32);
+}
+
+public machine write_dbg_code_signature(
+    buf: @mutable [u8; 81920],
+    code_end: u64,
+    eh_end: u64,
+    dl_end: u64,
+    ident: @[u8]
+)
+requires ident.length <= 11 terminates? {
+    write_codesig_header_common(buf, ident);
+    mutable active: [u64; 16];
+    let n_active: u64 = collect_dbg(buf, code_end, eh_end, dl_end, 0, @mutable active, 0);
+    hash_active_pages_buf(buf, @active, n_active);
+
+    machine collect_dbg(buf: @mutable [u8; 81920], code_end: u64, eh_end: u64, dl_end: u64, p: u64, active: @mutable [u64; 16], cnt: u64) -> u64
+    requires cnt <= p, p <= 16
+    ensures result <= 16 terminates? {
+        transition p < 16 {
+            true -> step_p(buf, code_end, eh_end, dl_end, p, active, cnt),
+            _ -> cnt
+        }
+    }
+    machine step_p(buf: @mutable [u8; 81920], code_end: u64, eh_end: u64, dl_end: u64, p: u64, active: @mutable [u64; 16], cnt: u64) -> u64
+    requires cnt <= p, p < 16
+    ensures result <= 16 terminates? {
+        let p_off: u64 = p * 4096;
+        let is_active: bool = p == 0
+            || (p >= 4 && p < 12 && p_off < code_end)
+            || (p >= 12 && p < 14 && p_off < eh_end)
+            || (p >= 14 && p < 16 && p_off < dl_end);
+        let dst: u64 = 65656 + p * 32;
+        transition is_active {
+            true -> {
+                active[cnt] = p;
+                collect_dbg(buf, code_end, eh_end, dl_end, p + 1, active, cnt + 1)
+            },
+            _ -> {
+                write_zero_page_sha256_buf(buf, dst);
+                collect_dbg(buf, code_end, eh_end, dl_end, p + 1, active, cnt)
+            }
+        }
+    }
+}
+
+// --- M19 macOS GUI Application Bundle (`builder.identifier`, `Info.plist`, `CS_CodeDirectory`) ---
+
+machine is_bundle_id_char(c: u8) -> bool terminates? {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45
+}
+
+public machine validate_macos_bundle_id(id: @[u8]) -> bool terminates? {
+    transition id.length > 0 {
+        true -> walk(id, 0, true),
+        _ -> false
+    }
+    machine walk(id: @[u8], i: u64, seg_start: bool) -> bool terminates? {
+        transition i < id.length {
+            true -> step(id, i, seg_start),
+            _ -> !seg_start
+        }
+    }
+    machine step(id: @[u8], i: u64, seg_start: bool) -> bool
+    requires i < id.length terminates? {
+        let c: u8 = id[i];
+        transition {
+            c == 46 && seg_start -> false,
+            c == 46 -> walk(id, i + 1, true),
+            is_bundle_id_char(c) -> walk(id, i + 1, false),
+            _ -> false
+        }
+    }
+}
+
+machine slices_eq_macho(a: @[u8], b: @[u8]) -> bool terminates? {
+    transition a.length == b.length {
+        true -> walk(a, b, 0),
+        _ -> false
+    }
+    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length terminates? {
+        transition i < a.length {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+    machine step(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length, i < a.length terminates? {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine verify_macos_gui_bundle(
+    subsystem: u8,
+    builder_id: @[u8],
+    plist_id: @[u8],
+    codedir_id: @[u8]
+) -> u8 terminates? {
+    transition subsystem == SUBSYS_GUI {
+        true -> check_gui(builder_id, plist_id, codedir_id),
+        _ -> 0
+    }
+    machine check_gui(bid: @[u8], pid: @[u8], cid: @[u8]) -> u8 terminates? {
+        let valid: bool = validate_macos_bundle_id(bid)
+            && slices_eq_macho(bid, pid)
+            && slices_eq_macho(bid, cid);
+        transition valid {
+            true -> 0,
+            _ -> CHK_MACOS_BUNDLE_ID
+        }
+    }
+}
+
+// --- Verify Static/Debug Page Signature ---
+
+public machine verify_macho64_buf_page_sig(buf: @[u8; 81920], img_ok: bool, page_idx: u64) -> bool terminates? {
+    transition img_ok && page_idx < 16 {
+        true -> check_p(buf, page_idx),
+        _ -> false
+    }
+    machine check_p(buf: @[u8; 81920], p: u64) -> bool
+    requires p < 16 terminates? {
+        mutable st: Sha256State;
+        st.h[0] = 1779033703; st.h[1] = 3144134277; st.h[2] = 1013904242; st.h[3] = 2773480762;
+        st.h[4] = 1359893119; st.h[5] = 2600822924; st.h[6] = 528734635;  st.h[7] = 1541459225;
+        hash_b(buf, @mutable st, p * 4096, 0);
+        st.w[0] = 2147483648;
+        zero_p(@mutable st, 1);
+        st.w[15] = 32768;
+        sha256_compress(@mutable st);
+        let sig_off: u64 = 65656 + p * 32;
+        cmp_words(buf, @st, sig_off, 0)
+    }
+    machine zero_p(st: @mutable Sha256State, i: u64) terminates? {
+        transition i < 15 { true -> step_z(st, i), _ -> {} }
+    }
+    machine step_z(st: @mutable Sha256State, i: u64)
+    requires i < 15 terminates? {
+        st.w[i] = 0;
+        transition { _ -> zero_p(st, i + 1) }
+    }
+    machine hash_b(buf: @[u8; 81920], st: @mutable Sha256State, base: u64, blk: u64)
+    requires base <= 61440 terminates? {
+        transition blk < 64 { true -> step_b(buf, st, base, blk), _ -> {} }
+    }
+    machine step_b(buf: @[u8; 81920], st: @mutable Sha256State, base: u64, blk: u64)
+    requires base <= 61440, blk < 64 terminates? {
+        load_w(buf, st, base + blk * 64);
+        sha256_compress(st);
+        transition { _ -> hash_b(buf, st, base, blk + 1) }
+    }
+    machine rd_be_v(buf: @[u8; 81920], p: u64) -> u32
+    requires p <= 65532 terminates? {
+        ((buf[p] as u32) << 24)
+            | ((buf[p + 1] as u32) << 16)
+            | ((buf[p + 2] as u32) << 8)
+            | (buf[p + 3] as u32)
+    }
+    machine load_w(buf: @[u8; 81920], st: @mutable Sha256State, off: u64)
+    requires off <= 65472 terminates? {
+        st.w[0]  = rd_be_v(buf, off);      st.w[1]  = rd_be_v(buf, off + 4);
+        st.w[2]  = rd_be_v(buf, off + 8);  st.w[3]  = rd_be_v(buf, off + 12);
+        st.w[4]  = rd_be_v(buf, off + 16); st.w[5]  = rd_be_v(buf, off + 20);
+        st.w[6]  = rd_be_v(buf, off + 24); st.w[7]  = rd_be_v(buf, off + 28);
+        st.w[8]  = rd_be_v(buf, off + 32); st.w[9]  = rd_be_v(buf, off + 36);
+        st.w[10] = rd_be_v(buf, off + 40); st.w[11] = rd_be_v(buf, off + 44);
+        st.w[12] = rd_be_v(buf, off + 48); st.w[13] = rd_be_v(buf, off + 52);
+        st.w[14] = rd_be_v(buf, off + 56); st.w[15] = rd_be_v(buf, off + 60);
+    }
+    machine cmp_words(buf: @[u8; 81920], st: @Sha256State, sig_off: u64, i: u64) -> bool
+    requires sig_off <= 81888 terminates? {
+        transition i < 8 { true -> step_c(buf, st, sig_off, i), _ -> true }
+    }
+    machine step_c(buf: @[u8; 81920], st: @Sha256State, sig_off: u64, i: u64) -> bool
+    requires sig_off <= 81888, i < 8 terminates? {
+        let p: u64 = sig_off + i * 4;
+        let stored: u32 = ((buf[p] as u32) << 24)
+            | ((buf[p + 1] as u32) << 16)
+            | ((buf[p + 2] as u32) << 8)
+            | (buf[p + 3] as u32);
+        transition stored == st.h[i] {
+            true -> cmp_words(buf, st, sig_off, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine verify_macho64_image_page_sig(img: @MachO64Image, page_idx: u64) -> bool terminates? {
+    verify_macho64_buf_page_sig(@img.bytes, img.ok, page_idx)
+}
+
+// --- Dynamic MachOLinkSpec Builders & ImageView Helpers ---
+
+public machine macho_link_spec_init(is_dylib: bool, spec: @mutable MachOLinkSpec) terminates? {
+    spec.is_dylib = is_dylib;
+    spec.dylib_count = 0;
+    spec.import_count = 0;
+    spec.export_count = 0;
+    spec.call_patch_count = 0;
+    spec.pool_len = 0;
+    spec.install_name_off = 0;
+    spec.install_name_len = 0;
+}
+
+machine macho_pool_append(spec: @mutable MachOLinkSpec, s: @[u8]) -> u16 terminates? {
+    let cur: u64 = spec.pool_len as u64;
+    transition s.length > 0 && s.length <= 255 && cur <= MACHO_POOL_CAP && s.length <= MACHO_POOL_CAP - cur {
+        true -> walk(spec, s, cur, 0),
+        _ -> 65535
+    }
+    machine walk(spec: @mutable MachOLinkSpec, s: @[u8], base: u64, i: u64) -> u16
+    requires base <= MACHO_POOL_CAP, s.length <= 255, s.length <= MACHO_POOL_CAP - base terminates? {
+        transition i < s.length {
+            true -> step(spec, s, base, i),
+            _ -> done(spec, base, s.length)
+        }
+    }
+    machine step(spec: @mutable MachOLinkSpec, s: @[u8], base: u64, i: u64) -> u16
+    requires base <= MACHO_POOL_CAP, s.length <= 255, s.length <= MACHO_POOL_CAP - base, i < s.length terminates? {
+        spec.pool[base + i] = s[i];
+        transition { _ -> walk(spec, s, base, i + 1) }
+    }
+    machine done(spec: @mutable MachOLinkSpec, base: u64, slen: u64) -> u16
+    requires base <= MACHO_POOL_CAP, slen <= MACHO_POOL_CAP - base terminates? {
+        spec.pool_len = (base + slen) as u16;
+        base as u16
+    }
+}
+
+public machine macho_link_set_install_name(spec: @mutable MachOLinkSpec, name: @[u8]) -> bool terminates? {
+    let off: u16 = macho_pool_append(spec, name);
+    transition off != 65535 && name.length <= 255 {
+        true -> set_it(spec, off, name.length as u16),
+        _ -> false
+    }
+    machine set_it(spec: @mutable MachOLinkSpec, off: u16, nlen: u16) -> bool terminates? {
+        spec.install_name_off = off;
+        spec.install_name_len = nlen;
+        true
+    }
+}
+
+public machine macho_link_add_dylib(spec: @mutable MachOLinkSpec, path: @[u8]) -> u8 terminates? {
+    let idx: u64 = spec.dylib_count as u64;
+    transition idx < MACHO_MAX_DYLIBS && path.length > 0 && path.length <= 255 {
+        true -> do_add(spec, idx, path),
+        _ -> 0
+    }
+    machine do_add(spec: @mutable MachOLinkSpec, idx: u64, path: @[u8]) -> u8
+    requires idx < MACHO_MAX_DYLIBS, path.length <= 255 terminates? {
+        let off: u16 = macho_pool_append(spec, path);
+        transition off != 65535 {
+            true -> store(spec, idx, off, path.length as u16),
+            _ -> 0
+        }
+    }
+    machine store(spec: @mutable MachOLinkSpec, idx: u64, off: u16, plen: u16) -> u8
+    requires idx < MACHO_MAX_DYLIBS terminates? {
+        spec.dylib_off[idx] = off;
+        spec.dylib_len[idx] = plen;
+        spec.dylib_count = (idx + 1) as u8;
+        (idx + 1) as u8 // 1-based dylib ordinal
+    }
+}
+
+public machine macho_link_add_import(spec: @mutable MachOLinkSpec, lib_ord: u8, sym: @[u8]) -> u8 terminates? {
+    let idx: u64 = spec.import_count as u64;
+    transition idx < MACHO_MAX_IMPORTS && lib_ord >= 1 && lib_ord <= spec.dylib_count && sym.length > 0 && sym.length <= 255 {
+        true -> do_add(spec, idx, lib_ord, sym),
+        _ -> 255
+    }
+    machine do_add(spec: @mutable MachOLinkSpec, idx: u64, lib_ord: u8, sym: @[u8]) -> u8
+    requires idx < MACHO_MAX_IMPORTS, sym.length <= 255 terminates? {
+        let off: u16 = macho_pool_append(spec, sym);
+        transition off != 65535 {
+            true -> store(spec, idx, lib_ord, off, sym.length as u16),
+            _ -> 255
+        }
+    }
+    machine store(spec: @mutable MachOLinkSpec, idx: u64, lib_ord: u8, off: u16, slen: u16) -> u8
+    requires idx < MACHO_MAX_IMPORTS terminates? {
+        spec.imp_name_off[idx] = off;
+        spec.imp_name_len[idx] = slen;
+        spec.imp_lib_ord[idx] = lib_ord;
+        spec.import_count = (idx + 1) as u8;
+        idx as u8
+    }
+}
+
+public machine macho_link_add_export(spec: @mutable MachOLinkSpec, sym: @[u8], code_off: u32) -> bool terminates? {
+    let idx: u64 = spec.export_count as u64;
+    transition idx < MACHO_MAX_EXPORTS && sym.length > 0 && sym.length <= 255 {
+        true -> do_add(spec, idx, sym, code_off),
+        _ -> false
+    }
+    machine do_add(spec: @mutable MachOLinkSpec, idx: u64, sym: @[u8], code_off: u32) -> bool
+    requires idx < MACHO_MAX_EXPORTS, sym.length <= 255 terminates? {
+        let off: u16 = macho_pool_append(spec, sym);
+        transition off != 65535 {
+            true -> store(spec, idx, off, sym.length as u16, code_off),
+            _ -> false
+        }
+    }
+    machine store(spec: @mutable MachOLinkSpec, idx: u64, off: u16, slen: u16, code_off: u32) -> bool
+    requires idx < MACHO_MAX_EXPORTS terminates? {
+        spec.exp_name_off[idx] = off;
+        spec.exp_name_len[idx] = slen;
+        spec.exp_code_off[idx] = code_off;
+        spec.export_count = (idx + 1) as u8;
+        true
+    }
+}
+
+public machine macho_link_add_call_patch(spec: @mutable MachOLinkSpec, code_off: u32, imp_idx: u8) -> bool terminates? {
+    let idx: u64 = spec.call_patch_count as u64;
+    transition idx < MACHO_MAX_PATCHES && imp_idx < spec.import_count {
+        true -> store(spec, idx, code_off, imp_idx),
+        _ -> false
+    }
+    machine store(spec: @mutable MachOLinkSpec, idx: u64, code_off: u32, imp_idx: u8) -> bool
+    requires idx < MACHO_MAX_PATCHES terminates? {
+        spec.call_code_off[idx] = code_off;
+        spec.call_imp_idx[idx] = imp_idx;
+        spec.call_patch_count = (idx + 1) as u8;
+        true
+    }
+}
+
+public machine macho_put_u32_be_view(img: @mutable |slab|::ImageView, b: @mutable [u8], pos: u64, v: u32) -> bool terminates? {
+    pos <= 67108860
+        && |slab|::img_view_put_u8(img, b, pos, ((v >> 24) & 255) as u8)
+        && |slab|::img_view_put_u8(img, b, pos + 1, ((v >> 16) & 255) as u8)
+        && |slab|::img_view_put_u8(img, b, pos + 2, ((v >> 8) & 255) as u8)
+        && |slab|::img_view_put_u8(img, b, pos + 3, (v & 255) as u8)
+}
+
+public machine macho_put_u64_be_view(img: @mutable |slab|::ImageView, b: @mutable [u8], pos: u64, v: u64) -> bool terminates? {
+    pos <= 67108856
+        && macho_put_u32_be_view(img, b, pos, ((v >> 32) & 4294967295) as u32)
+        && macho_put_u32_be_view(img, b, pos + 4, (v & 4294967295) as u32)
+}
+
+public machine macho_copy_pool_view(spec: @MachOLinkSpec, p_off: u16, p_len: u16, img: @mutable |slab|::ImageView, b: @mutable [u8], dst: u64) -> bool terminates? {
+    let po: u64 = p_off as u64;
+    let pl: u64 = p_len as u64;
+    transition dst <= 67108864 && po <= MACHO_POOL_CAP && pl <= MACHO_POOL_CAP && po + pl <= MACHO_POOL_CAP {
+        true -> walk(spec, po, pl, img, b, dst, 0),
+        _ -> false
+    }
+    machine walk(spec: @MachOLinkSpec, po: u64, pl: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], dst: u64, i: u64) -> bool
+    requires dst <= 67108864, po <= MACHO_POOL_CAP, pl <= MACHO_POOL_CAP terminates? {
+        transition i < pl && po + i < MACHO_POOL_CAP { true -> step(spec, po, pl, img, b, dst, i), _ -> true }
+    }
+    machine step(spec: @MachOLinkSpec, po: u64, pl: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], dst: u64, i: u64) -> bool
+    requires dst <= 67108864, po <= MACHO_POOL_CAP, pl <= MACHO_POOL_CAP, i < pl, po + i < MACHO_POOL_CAP terminates? {
+        let ok: bool = |slab|::img_view_put_u8(img, b, dst + i, spec.pool[po + i]);
+        transition ok { true -> walk(spec, po, pl, img, b, dst, i + 1), _ -> false }
+    }
+}
+
+public machine encode_uleb128(v: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], pos: u64) -> u64 terminates? {
+    walk(v, img, b, pos, 0)
+    machine walk(cur: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], pos: u64, n: u64) -> u64 terminates? {
+        transition n < 10 && pos <= 67108850 {
+            true -> step(cur, img, b, pos, n),
+            _ -> 0
+        }
+    }
+    machine step(cur: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], pos: u64, n: u64) -> u64
+    requires n < 10, pos <= 67108850 terminates? {
+        let lo: u8 = (cur & 127) as u8;
+        let rest: u64 = cur >> 7;
+        let byte: u8 = match rest != 0 { true -> lo | 128, _ -> lo };
+        let ok: bool = |slab|::img_view_put_u8(img, b, pos + n, byte);
+        let next_n: u64 = n + 1;
+        transition {
+            !ok -> 0,
+            rest == 0 -> next_n,
+            _ -> walk(rest, img, b, pos, next_n)
+        }
+    }
+}
+
+machine uleb128_size(v: u64) -> u64
+ensures result <= 10 terminates? {
+    walk(v, 1)
+    machine walk(cur: u64, n: u64) -> u64
+    requires n <= 10
+    ensures result <= 10 terminates? {
+        transition cur >= 128 && n < 10 {
+            true -> walk(cur >> 7, n + 1),
+            _ -> n
+        }
+    }
+}
+
+public machine lookup_macho_export_trie(buf: @[u8], trie_off: u64, trie_len: u64, name: @[u8]) -> u64 terminates? {
+    transition trie_len >= 2 && trie_len <= 65536 && trie_off <= 1000000000 && trie_off + trie_len <= buf.length && name.length > 0 {
+        true -> walk_node(buf, trie_off, trie_len, 0, name, 0, 0),
+        _ -> 0
+    }
+    machine trie_u8(buf: @[u8], idx: u64) -> u8 terminates? {
+        transition idx < buf.length { true -> r(buf, idx), _ -> 0 }
+        machine r(buf: @[u8], idx: u64) -> u8 requires idx < buf.length terminates? { buf[idx] }
+    }
+    machine decode_uleb(buf: @[u8], base: u64, lim: u64, rel: u64, mc: @mutable MachOCursor) -> u64
+    requires lim <= 65536, base <= 1000000000 terminates? {
+        step_u(buf, base, lim, rel, 0, 0, mc)
+    }
+    machine step_u(buf: @[u8], base: u64, lim: u64, pos: u64, shift: u8, acc: u64, mc: @mutable MachOCursor) -> u64
+    requires lim <= 65536, base <= 1000000000 terminates? {
+        transition pos < lim && shift <= 56 {
+            true -> rd_u(buf, base, lim, pos, shift, acc, mc),
+            _ -> fail_u(mc, lim + 1)
+        }
+    }
+    machine fail_u(mc: @mutable MachOCursor, bad: u64) -> u64 terminates? {
+        mc.pos = bad;
+        0
+    }
+    machine rd_u(buf: @[u8], base: u64, lim: u64, pos: u64, shift: u8, acc: u64, mc: @mutable MachOCursor) -> u64
+    requires lim <= 65536, base <= 1000000000, pos < lim, shift <= 56 terminates? {
+        let byte: u8 = trie_u8(buf, base + pos);
+        let sh: u64 in |numeric_policy|::Wrapping = (((byte & 127) as u64) as + |numeric_policy|::Wrapping) << shift;
+        let val: u64 = acc | (sh as - |numeric_policy|::Wrapping);
+        transition (byte & 128) == 0 {
+            true -> done_u(val, pos + 1, mc),
+            _ -> step_u(buf, base, lim, pos + 1, shift + 7, val, mc)
+        }
+    }
+    machine done_u(val: u64, nxt: u64, mc: @mutable MachOCursor) -> u64 terminates? {
+        mc.pos = nxt;
+        val
+    }
+    machine walk_node(buf: @[u8], base: u64, lim: u64, node_off: u64, name: @[u8], name_pos: u64, depth: u64) -> u64
+    requires lim <= 65536, base <= 1000000000 terminates? {
+        transition node_off < lim && depth < 64 {
+            true -> read_node(buf, base, lim, node_off, name, name_pos, depth),
+            _ -> 0
+        }
+    }
+    machine read_node(buf: @[u8], base: u64, lim: u64, node_off: u64, name: @[u8], name_pos: u64, depth: u64) -> u64
+    requires lim <= 65536, base <= 1000000000, node_off < lim, depth < 64 terminates? {
+        mutable mc: MachOCursor;
+        mc.pos = node_off;
+        let term_sz: u64 = decode_uleb(buf, base, lim, node_off, @mutable mc);
+        let cur: u64 = mc.pos;
+        transition {
+            cur > lim -> 0,
+            name_pos == name.length && term_sz > 0 -> read_terminal(buf, base, lim, cur),
+            name_pos == name.length -> 0,
+            term_sz <= lim - cur && cur + term_sz < lim -> scan_edges(buf, base, lim, cur + term_sz, name, name_pos, depth),
+            _ -> 0
+        }
+    }
+    machine read_terminal(buf: @[u8], base: u64, lim: u64, pos: u64) -> u64
+    requires lim <= 65536, base <= 1000000000 terminates? {
+        mutable mc: MachOCursor;
+        mc.pos = pos;
+        let _flags: u64 = decode_uleb(buf, base, lim, pos, @mutable mc);
+        transition mc.pos < lim {
+            true -> read_addr(buf, base, lim, mc.pos),
+            _ -> 0
+        }
+    }
+    machine read_addr(buf: @[u8], base: u64, lim: u64, pos: u64) -> u64
+    requires lim <= 65536, base <= 1000000000 terminates? {
+        mutable mc: MachOCursor;
+        mc.pos = pos;
+        let addr: u64 = decode_uleb(buf, base, lim, pos, @mutable mc);
+        match mc.pos <= lim && addr < 18446744073709551615 {
+            true -> addr + 1,
+            _ -> 0
+        }
+    }
+    machine scan_edges(buf: @[u8], base: u64, lim: u64, child_pos: u64, name: @[u8], name_pos: u64, depth: u64) -> u64
+    requires lim <= 65536, base <= 1000000000, child_pos < lim, depth < 64 terminates? {
+        let n_edges: u64 = trie_u8(buf, base + child_pos) as u64;
+        walk_edge(buf, base, lim, child_pos + 1, n_edges, 0, name, name_pos, depth)
+    }
+    machine walk_edge(buf: @[u8], base: u64, lim: u64, pos: u64, n_edges: u64, ei: u64, name: @[u8], name_pos: u64, depth: u64) -> u64
+    requires lim <= 65536, base <= 1000000000, depth < 64 terminates? {
+        transition ei < n_edges && ei < 64 && pos < lim {
+            true -> match_edge(buf, base, lim, pos, n_edges, ei, name, name_pos, depth),
+            _ -> 0
+        }
+    }
+    machine match_edge(buf: @[u8], base: u64, lim: u64, pos: u64, n_edges: u64, ei: u64, name: @[u8], name_pos: u64, depth: u64) -> u64
+    requires lim <= 65536, base <= 1000000000, pos < lim, ei < 64, depth < 64 terminates? {
+        mutable mc: MachOCursor;
+        mc.matched = true;
+        mc.epos = pos;
+        mc.npos = name_pos;
+        scan_label(buf, base, lim, name, @mutable mc);
+        transition mc.epos < lim {
+            true -> finish_edge(buf, base, lim, mc.epos + 1, n_edges, ei, name, name_pos, mc.npos, mc.matched, depth),
+            _ -> 0
+        }
+    }
+    machine scan_label(buf: @[u8], base: u64, lim: u64, name: @[u8], mc: @mutable MachOCursor)
+    requires lim <= 65536, base <= 1000000000 terminates? {
+        let p: u64 = mc.epos;
+        transition p < lim {
+            true -> step_lbl(buf, base, lim, name, p, mc),
+            _ -> {}
+        }
+    }
+    machine step_lbl(buf: @[u8], base: u64, lim: u64, name: @[u8], p: u64, mc: @mutable MachOCursor)
+    requires lim <= 65536, base <= 1000000000, p < lim terminates? {
+        let ch: u8 = trie_u8(buf, base + p);
+        transition ch == 0 {
+            true -> {},
+            _ -> cmp_ch(buf, base, lim, name, p, ch, mc)
+        }
+    }
+    machine cmp_ch(buf: @[u8], base: u64, lim: u64, name: @[u8], p: u64, ch: u8, mc: @mutable MachOCursor)
+    requires lim <= 65536, base <= 1000000000, p < lim terminates? {
+        let np: u64 = mc.npos;
+        let ok: bool = mc.matched && np < name.length && name[np] == ch;
+        mc.matched = ok;
+        mc.npos = match ok { true -> np + 1, _ -> np };
+        mc.epos = p + 1;
+        transition { _ -> scan_label(buf, base, lim, name, mc) }
+    }
+    machine finish_edge(buf: @[u8], base: u64, lim: u64, after_nul: u64, n_edges: u64, ei: u64, name: @[u8], orig_np: u64, new_np: u64, matched: bool, depth: u64) -> u64
+    requires lim <= 65536, base <= 1000000000, ei < 64, depth < 64 terminates? {
+        mutable mc: MachOCursor;
+        mc.pos = after_nul;
+        let child_off: u64 = decode_uleb(buf, base, lim, after_nul, @mutable mc);
+        let next_e: u64 = mc.pos;
+        transition {
+            next_e > lim -> 0,
+            matched && new_np > orig_np -> walk_node(buf, base, lim, child_off, name, new_np, depth + 1),
+            _ -> walk_edge(buf, base, lim, next_e, n_edges, ei + 1, name, orig_np, depth)
+        }
+    }
+}
+
+public machine sha256_slice_page(src: @[u8], page_off: u64, st: @mutable Sha256State) -> bool terminates? {
+    transition page_off <= 1000000000 && page_off + 4096 <= src.length {
+        true -> check_zero(src, page_off, st),
+        _ -> false
+    }
+    machine check_zero(src: @[u8], page_off: u64, st: @mutable Sha256State) -> bool
+    requires page_off <= 1000000000, page_off + 4096 <= src.length terminates? {
+        transition is_zero_32(src, page_off, page_off + 4096) {
+            true -> fill_zero_digest(st),
+            _ -> run_h(src, page_off, st)
+        }
+    }
+    machine is_zero_32(src: @[u8], p: u64, end_p: u64) -> bool terminates? {
+        transition p <= 1000004064 && end_p <= 1000004096 && p + 32 <= end_p && p + 32 <= src.length {
+            true -> chk_z32(src, p, end_p),
+            _ -> (p >= end_p)
+        }
+    }
+    machine chk_z32(src: @[u8], p: u64, end_p: u64) -> bool
+    requires p <= 1000004064, p + 32 <= src.length terminates? {
+        let z0: u8 = src[p] | src[p + 1] | src[p + 2] | src[p + 3] | src[p + 4] | src[p + 5] | src[p + 6] | src[p + 7];
+        let z1: u8 = src[p + 8] | src[p + 9] | src[p + 10] | src[p + 11] | src[p + 12] | src[p + 13] | src[p + 14] | src[p + 15];
+        let z2: u8 = src[p + 16] | src[p + 17] | src[p + 18] | src[p + 19] | src[p + 20] | src[p + 21] | src[p + 22] | src[p + 23];
+        let z3: u8 = src[p + 24] | src[p + 25] | src[p + 26] | src[p + 27] | src[p + 28] | src[p + 29] | src[p + 30] | src[p + 31];
+        let nz: u8 = (z0 | z1) | (z2 | z3);
+        transition nz != 0 {
+            true -> false,
+            _ -> is_zero_32(src, p + 32, end_p)
+        }
+    }
+    machine fill_zero_digest(st: @mutable Sha256State) -> bool terminates? {
+        st.h[0] = 2910825650; st.h[1] = 1483720425; st.h[2] = 1723860183; st.h[3] = 3520162562;
+        st.h[4] = 1331168767; st.h[5] = 2092203130; st.h[6] = 2245705099; st.h[7] = 1216949415;
+        true
+    }
+    machine run_h(src: @[u8], page_off: u64, st: @mutable Sha256State) -> bool
+    requires page_off <= 1000000000, page_off + 4096 <= src.length terminates? {
+        st.h[0] = 1779033703; st.h[1] = 3144134277; st.h[2] = 1013904242; st.h[3] = 2773480762;
+        st.h[4] = 1359893119; st.h[5] = 2600822924; st.h[6] = 528734635;  st.h[7] = 1541459225;
+        hash_blks(src, st, page_off, 0);
+        st.w[0] = 2147483648;
+        zero_p(st, 1);
+        st.w[15] = 32768;
+        sha256_compress(st);
+        true
+    }
+    machine zero_p(st: @mutable Sha256State, i: u64) terminates? {
+        transition i < 15 { true -> step_z(st, i), _ -> {} }
+    }
+    machine step_z(st: @mutable Sha256State, i: u64)
+    requires i < 15 terminates? {
+        st.w[i] = 0;
+        transition { _ -> zero_p(st, i + 1) }
+    }
+    machine hash_blks(src: @[u8], st: @mutable Sha256State, base: u64, blk: u64)
+    requires base <= 1000000000, base + 4096 <= src.length terminates? {
+        transition blk < 64 { true -> step_b(src, st, base, blk), _ -> {} }
+    }
+    machine step_b(src: @[u8], st: @mutable Sha256State, base: u64, blk: u64)
+    requires base <= 1000000000, base + 4096 <= src.length, blk < 64 terminates? {
+        let off: u64 = base + blk * 64;
+        match off <= 1000004032 && off + 64 <= src.length {
+            true -> { load_w16(src, st, off); sha256_compress(st); },
+            _ -> {}
+        };
+        transition { _ -> hash_blks(src, st, base, blk + 1) }
+    }
+    machine rd_be_s(src: @[u8], p: u64) -> u32
+    requires p <= 1000004092, p + 4 <= src.length terminates? {
+        ((src[p] as u32) << 24)
+            | ((src[p + 1] as u32) << 16)
+            | ((src[p + 2] as u32) << 8)
+            | (src[p + 3] as u32)
+    }
+    machine load_w16(src: @[u8], st: @mutable Sha256State, off: u64)
+    requires off <= 1000004032, off + 64 <= src.length terminates? {
+        st.w[0]  = rd_be_s(src, off);      st.w[1]  = rd_be_s(src, off + 4);
+        st.w[2]  = rd_be_s(src, off + 8);  st.w[3]  = rd_be_s(src, off + 12);
+        st.w[4]  = rd_be_s(src, off + 16); st.w[5]  = rd_be_s(src, off + 20);
+        st.w[6]  = rd_be_s(src, off + 24); st.w[7]  = rd_be_s(src, off + 28);
+        st.w[8]  = rd_be_s(src, off + 32); st.w[9]  = rd_be_s(src, off + 36);
+        st.w[10] = rd_be_s(src, off + 40); st.w[11] = rd_be_s(src, off + 44);
+        st.w[12] = rd_be_s(src, off + 48); st.w[13] = rd_be_s(src, off + 52);
+        st.w[14] = rd_be_s(src, off + 56); st.w[15] = rd_be_s(src, off + 60);
+    }
+}
+
+public machine verify_macho64_slice_page_sig(img: @[u8], img_len: u64, sig_off: u64, page_idx: u64) -> bool terminates? {
+    let hash_off: u64 = match sig_off <= 67108864 && page_idx < 16 { true -> sig_off + 120 + page_idx * 32, _ -> 0 };
+    transition img_len <= img.length && sig_off <= 67108864 && sig_off <= img_len && hash_off <= 67109500 && hash_off + 32 <= img_len && page_idx < 16 && (page_idx + 1) * 4096 <= sig_off {
+        true -> chk_it(img, page_idx * 4096, hash_off),
+        _ -> false
+    }
+    machine chk_it(img: @[u8], p_off: u64, h_off: u64) -> bool
+    requires h_off <= 67109500, h_off + 32 <= img.length terminates? {
+        mutable st: Sha256State;
+        transition sha256_slice_page(img, p_off, @mutable st) {
+            true -> cmp_w(img, @st, h_off, 0),
+            _ -> false
+        }
+    }
+    machine cmp_w(img: @[u8], st: @Sha256State, h_off: u64, i: u64) -> bool
+    requires h_off <= 67109500, h_off + 32 <= img.length terminates? {
+        transition i < 8 { true -> step_c(img, st, h_off, i), _ -> true }
+    }
+    machine rd_be_4(img: @[u8], p: u64) -> u32 terminates? {
+        transition p <= 1000000000 && p + 4 <= img.length { true -> r(img, p), _ -> 0 }
+        machine r(img: @[u8], p: u64) -> u32 requires p <= 1000000000, p + 4 <= img.length terminates? {
+            ((img[p] as u32) << 24)
+                | ((img[p + 1] as u32) << 16)
+                | ((img[p + 2] as u32) << 8)
+                | (img[p + 3] as u32)
+        }
+    }
+    machine step_c(img: @[u8], st: @Sha256State, h_off: u64, i: u64) -> bool
+    requires h_off <= 67109500, h_off + 32 <= img.length, i < 8 terminates? {
+        let stored: u32 = rd_be_4(img, h_off + i * 4);
+        transition stored == st.h[i] {
+            true -> cmp_w(img, st, h_off, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine macho_fail_linked_layout() -> MachOLinkedLayout terminates? {
+    MachOLinkedLayout {
+        base_vmaddr: 0, ncmds: 0, sizeofcmds: 0, user_code_off: 0,
+        stubs_off: 0, got_off: 0, fixups_off: 0, fixups_size: 0,
+        exports_off: 0, exports_size: 0, sig_off: 0, sig_size: 0,
+        total_file_bytes: 0, ok: false
+    }
+}
+
+// --- Shared Dynamic Mach-O Writers (LC_DYLD_CHAINED_FIXUPS, LC_DYLD_EXPORTS_TRIE, Headers, GOT, CodeSig) ---
+
+public machine write_chained_fixups(
+    spec: @MachOLinkSpec,
+    page_size: u16,
+    img: @mutable |slab|::ImageView,
+    b: @mutable [u8],
+    base: u64
+) -> u64
+requires base <= 65536 terminates? {
+    let ic: u64 = spec.import_count as u64;
+    let seg_cnt: u32 = match spec.is_dylib { true -> 3, _ -> 4 };
+    let dc_idx: u64 = match spec.is_dylib { true -> 1, _ -> 2 };
+    let imp_rel: u64 = 80;
+    let sym_rel: u64 = imp_rel + ic * 4;
+    mutable mc: MachOCursor;
+    mc.pos = 1; // leading '\0'
+    let ok_hdr: bool = |slab|::img_view_put_u32_le(img, b, base, 0)
+        && |slab|::img_view_put_u32_le(img, b, base + 4, 32)
+        && |slab|::img_view_put_u32_le(img, b, base + 8, imp_rel as u32)
+        && |slab|::img_view_put_u32_le(img, b, base + 12, sym_rel as u32)
+        && |slab|::img_view_put_u32_le(img, b, base + 16, ic as u32)
+        && |slab|::img_view_put_u32_le(img, b, base + 20, 1)
+        && |slab|::img_view_put_u32_le(img, b, base + 24, 0)
+        && |slab|::img_view_put_u32_le(img, b, base + 32, seg_cnt)
+        && |slab|::img_view_put_u32_le(img, b, base + 36 + dc_idx * 4, 24)
+        && |slab|::img_view_put_u32_le(img, b, base + 56, 24)
+        && |slab|::img_view_put_u16_le(img, b, base + 60, page_size)
+        && |slab|::img_view_put_u16_le(img, b, base + 62, 6)
+        && |slab|::img_view_put_u64_le(img, b, base + 64, MACHO_DYN_GOT_OFF)
+        && |slab|::img_view_put_u32_le(img, b, base + 72, 0)
+        && |slab|::img_view_put_u16_le(img, b, base + 76, 1)
+        && |slab|::img_view_put_u16_le(img, b, base + 78, match ic > 0 { true -> 0, _ -> 65535 });
+    let ok_imp: bool = ok_hdr && write_cf_imports(spec, img, b, base + imp_rel, base + sym_rel, @mutable mc, 0);
+    match ok_imp && mc.pos <= 8192 {
+        true -> sym_rel + mc.pos,
+        _ -> 0
+    }
+    machine write_cf_imports(spec: @MachOLinkSpec, img: @mutable |slab|::ImageView, b: @mutable [u8], imp_base: u64, sym_base: u64, mc: @mutable MachOCursor, i: u64) -> bool terminates? {
+        transition i < (spec.import_count as u64) && i < MACHO_MAX_IMPORTS {
+            true -> step_cfi(spec, img, b, imp_base, sym_base, mc, i),
+            _ -> true
+        }
+    }
+    machine step_cfi(spec: @MachOLinkSpec, img: @mutable |slab|::ImageView, b: @mutable [u8], imp_base: u64, sym_base: u64, mc: @mutable MachOCursor, i: u64) -> bool
+    requires i < MACHO_MAX_IMPORTS terminates? {
+        let cur: u64 = mc.pos;
+        let cur_u32: u32 = match cur <= 4096 { true -> cur as u32, _ -> 0 };
+        let ord: u32 = spec.imp_lib_ord[i] as u32;
+        let word: u32 = (ord & 255) | ((cur_u32 & 8388607) << 9);
+        let ok: bool = cur <= 4096 && imp_base <= 65536 && sym_base <= 65536
+            && |slab|::img_view_put_u32_le(img, b, imp_base + i * 4, word)
+            && macho_copy_pool_view(spec, spec.imp_name_off[i], spec.imp_name_len[i], img, b, sym_base + cur);
+        mc.pos = match cur <= 4096 { true -> cur + (spec.imp_name_len[i] as u64) + 1, _ -> cur };
+        transition ok {
+            true -> write_cf_imports(spec, img, b, imp_base, sym_base, mc, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine write_exports_trie(spec: @MachOLinkSpec, uc_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], base: u64) -> u64 terminates? {
+    let ec: u64 = spec.export_count as u64;
+    transition ec == 0 {
+        true -> write_empty_trie(img, b, base),
+        _ -> write_populated_trie(spec, uc_off, ec, img, b, base)
+    }
+    machine write_empty_trie(img: @mutable |slab|::ImageView, b: @mutable [u8], base: u64) -> u64 terminates? {
+        let ok: bool = base <= 65536
+            && |slab|::img_view_put_u8(img, b, base, 0)
+            && |slab|::img_view_put_u8(img, b, base + 1, 0);
+        match ok { true -> 8, _ -> 0 }
+    }
+    machine write_populated_trie(spec: @MachOLinkSpec, uc_off: u64, ec: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], base: u64) -> u64 terminates? {
+        let ec_b: u64 = match ec <= MACHO_MAX_EXPORTS { true -> ec, _ -> 0 };
+        let sum_raw: u64 = sum_exp_names(spec, ec_b, 0, 0);
+        let sum_names: u64 = match sum_raw <= 4096 { true -> sum_raw, _ -> 4096 };
+        mutable leaf_offs: [u64; 32];
+        let root_est: u64 = 2 + sum_names + ec_b * 2;
+        let _total_sz: u64 = compute_leaf_offs(spec, uc_off, ec_b, root_est, @mutable leaf_offs, 0);
+        let uleb_raw: u64 = sum_uleb_offs(@leaf_offs, ec_b, 0, 0);
+        let uleb_sum: u64 = match uleb_raw <= 4096 { true -> uleb_raw, _ -> 4096 };
+        let exact_root: u64 = 2 + sum_names + uleb_sum;
+        let final_total: u64 = compute_leaf_offs(spec, uc_off, ec_b, exact_root, @mutable leaf_offs, 0);
+        let ok_r: bool = ec <= MACHO_MAX_EXPORTS && base <= 65536
+            && |slab|::img_view_put_u8(img, b, base, 0)
+            && |slab|::img_view_put_u8(img, b, base + 1, (ec_b & 255) as u8);
+        mutable tc: MachOCursor;
+        tc.pos = 2;
+        let ok_e: bool = ok_r && emit_root_edges(spec, ec_b, @leaf_offs, img, b, base, @mutable tc, 0);
+        let ok_l: bool = ok_e && tc.pos == exact_root && emit_leaves(spec, uc_off, ec_b, @leaf_offs, img, b, base, 0);
+        match ok_l && final_total <= 4096 {
+            true -> ((final_total + 7) / 8) * 8,
+            _ -> 0
+        }
+    }
+    machine sum_exp_names(spec: @MachOLinkSpec, ec: u64, i: u64, acc: u64) -> u64 terminates? {
+        transition i < ec && i < MACHO_MAX_EXPORTS && acc <= 4096 {
+            true -> sum_exp_names(spec, ec, i + 1, acc + (spec.exp_name_len[i] as u64) + 1),
+            _ -> acc
+        }
+    }
+    machine sum_uleb_offs(offs: @[u64; 32], ec: u64, i: u64, acc: u64) -> u64 terminates? {
+        transition i < ec && i < MACHO_MAX_EXPORTS && acc <= 4096 {
+            true -> sum_uleb_offs(offs, ec, i + 1, acc + uleb128_size(offs[i])),
+            _ -> acc
+        }
+    }
+    machine compute_leaf_offs(spec: @MachOLinkSpec, uc_off: u64, ec: u64, cur_off: u64, offs: @mutable [u64; 32], i: u64) -> u64 terminates? {
+        transition i < ec && i < MACHO_MAX_EXPORTS && cur_off <= 4096 {
+            true -> step_lo(spec, uc_off, ec, cur_off, offs, i),
+            _ -> cur_off
+        }
+    }
+    machine step_lo(spec: @MachOLinkSpec, uc_off: u64, ec: u64, cur_off: u64, offs: @mutable [u64; 32], i: u64) -> u64
+    requires i < MACHO_MAX_EXPORTS, cur_off <= 4096 terminates? {
+        offs[i] = cur_off;
+        let eco: u64 = spec.exp_code_off[i] as u64;
+        let sym_off: u64 = match uc_off <= 65536 && eco <= 65536 { true -> uc_off + eco, _ -> 0 };
+        let term_sz: u64 = 1 + uleb128_size(sym_off);
+        let leaf_sz: u64 = uleb128_size(term_sz) + term_sz + 1;
+        transition { _ -> compute_leaf_offs(spec, uc_off, ec, cur_off + leaf_sz, offs, i + 1) }
+    }
+    machine emit_root_edges(spec: @MachOLinkSpec, ec: u64, offs: @[u64; 32], img: @mutable |slab|::ImageView, b: @mutable [u8], base: u64, tc: @mutable MachOCursor, i: u64) -> bool terminates? {
+        transition i < ec && i < MACHO_MAX_EXPORTS {
+            true -> step_re(spec, ec, offs, img, b, base, tc, i),
+            _ -> true
+        }
+    }
+    machine step_re(spec: @MachOLinkSpec, ec: u64, offs: @[u64; 32], img: @mutable |slab|::ImageView, b: @mutable [u8], base: u64, tc: @mutable MachOCursor, i: u64) -> bool
+    requires i < MACHO_MAX_EXPORTS terminates? {
+        let p: u64 = tc.pos;
+        let nlen: u64 = spec.exp_name_len[i] as u64;
+        let ok1: bool = p <= 4096 && base <= 65536
+            && macho_copy_pool_view(spec, spec.exp_name_off[i], spec.exp_name_len[i], img, b, base + p)
+            && |slab|::img_view_put_u8(img, b, base + p + nlen, 0);
+        let ulen: u64 = match ok1 && p <= 4096 && base <= 65536 { true -> encode_uleb128(offs[i], img, b, base + p + nlen + 1), _ -> 0 };
+        tc.pos = match ok1 && ulen > 0 && ulen <= 10 && p <= 4096 { true -> p + nlen + 1 + ulen, _ -> p };
+        transition ok1 && ulen > 0 {
+            true -> emit_root_edges(spec, ec, offs, img, b, base, tc, i + 1),
+            _ -> false
+        }
+    }
+    machine emit_leaves(spec: @MachOLinkSpec, uc_off: u64, ec: u64, offs: @[u64; 32], img: @mutable |slab|::ImageView, b: @mutable [u8], base: u64, i: u64) -> bool terminates? {
+        transition i < ec && i < MACHO_MAX_EXPORTS {
+            true -> step_lf(spec, uc_off, ec, offs, img, b, base, i),
+            _ -> true
+        }
+    }
+    machine step_lf(spec: @MachOLinkSpec, uc_off: u64, ec: u64, offs: @[u64; 32], img: @mutable |slab|::ImageView, b: @mutable [u8], base: u64, i: u64) -> bool
+    requires i < MACHO_MAX_EXPORTS terminates? {
+        let p: u64 = offs[i];
+        let eco: u64 = spec.exp_code_off[i] as u64;
+        let sym_off: u64 = match uc_off <= 65536 && eco <= 65536 { true -> uc_off + eco, _ -> 0 };
+        let term_sz: u64 = 1 + uleb128_size(sym_off);
+        let l1: u64 = match p <= 4096 && base <= 65536 { true -> encode_uleb128(term_sz, img, b, base + p), _ -> 0 };
+        let ok_f: bool = l1 > 0 && l1 <= 10 && p <= 4096 && base <= 65536 && |slab|::img_view_put_u8(img, b, base + p + l1, 0);
+        let l2: u64 = match ok_f { true -> encode_uleb128(sym_off, img, b, base + p + l1 + 1), _ -> 0 };
+        let ok_c: bool = l2 > 0 && l2 <= 10 && p <= 4096 && base <= 65536 && |slab|::img_view_put_u8(img, b, base + p + l1 + 1 + l2, 0);
+        transition ok_c {
+            true -> emit_leaves(spec, uc_off, ec, offs, img, b, base, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine write_dyn_headers_isa(
+    spec: @MachOLinkSpec, base_vm: u64, code_len: u64,
+    fix_sz: u64, exp_off: u64, exp_sz: u64,
+    cputype: u32, cpusubtype: u32, text_align: u32, stub_stride: u64, stub_align: u32,
+    img: @mutable |slab|::ImageView, b: @mutable [u8],
+    hc: @mutable MachOCursor
+) -> bool
+requires base_vm <= 4294967296, code_len <= 16384, fix_sz <= 65536, exp_off <= 65536, exp_sz <= 65536, stub_stride <= 16 terminates? {
+    hc.pos = 32;
+    hc.nc = 0;
+    let s_pz: [u8; 10] = "__PAGEZERO";
+    let s_tx: [u8; 6]  = "__TEXT";
+    let s_sec: [u8; 6] = "__text";
+    let s_stb: [u8; 7] = "__stubs";
+    let s_dc: [u8; 12] = "__DATA_CONST";
+    let s_got: [u8; 5] = "__got";
+    let s_le: [u8; 10] = "__LINKEDIT";
+    let s_dy: [u8; 13] = "/usr/lib/dyld";
+    let text_sz: u64 = match spec.is_dylib { true -> code_len, _ -> 16 + code_len };
+    let stubs_sz: u64 = (spec.import_count as u64) * stub_stride;
+    let got_sz: u64 = (spec.import_count as u64) * 8;
+    let le_fsz: u64 = (MACHO_DYN_SIG_OFF + MACHO_DYN_SIG_SIZE) - MACHO_DYN_LINKEDIT_OFF;
+
+    let ok1: bool = match spec.is_dylib {
+        true -> true,
+        _ -> emit_seg64(img, b, hc, 72, @s_pz[..], 0, 4294967296, 0, 0, 0, 0, 0)
+    };
+    let ok2a: bool = ok1 && emit_seg64(img, b, hc, 232, @s_tx[..], base_vm, 32768, 0, 32768, 7, 5, 2);
+    let p_sec1: u64 = match hc.pos >= 160 { true -> hc.pos - 160, _ -> 0 };
+    let p_sec2: u64 = match hc.pos >= 80 { true -> hc.pos - 80, _ -> 0 };
+    let ok2: bool = ok2a
+        && emit_sec64(img, b, p_sec1, @s_sec[..], @s_tx[..], base_vm + 16384, text_sz, 16384, text_align, 2147484672)
+        && emit_sec64(img, b, p_sec2, @s_stb[..], @s_tx[..], base_vm + MACHO_DYN_STUBS_OFF, stubs_sz, MACHO_DYN_STUBS_OFF as u32, stub_align, 2147484680);
+    let ok3a: bool = ok2 && emit_seg64(img, b, hc, 152, @s_dc[..], base_vm + MACHO_DYN_GOT_OFF, 16384, MACHO_DYN_GOT_OFF, 16384, 3, 3, 1);
+    let p_got: u64 = match hc.pos >= 80 { true -> hc.pos - 80, _ -> 0 };
+    let ok3: bool = ok3a
+        && emit_sec64(img, b, p_got, @s_got[..], @s_dc[..], base_vm + MACHO_DYN_GOT_OFF, got_sz, MACHO_DYN_GOT_OFF as u32, 3, 6);
+    let ok4: bool = ok3
+        && emit_seg64(img, b, hc, 72, @s_le[..], base_vm + MACHO_DYN_LINKEDIT_OFF, 16384, MACHO_DYN_LINKEDIT_OFF, le_fsz, 1, 1, 0);
+    let ok5: bool = ok4 && match spec.is_dylib {
+        true -> emit_dylib_cmd(spec, LC_ID_DYLIB, spec.install_name_off, spec.install_name_len, img, b, hc),
+        _ -> emit_dylinker(img, b, hc, @s_dy[..])
+             && emit_lc_main(img, b, hc, 16384)
+    };
+    let ok6: bool = ok5 && emit_build_ver(img, b, hc);
+    let ok7: bool = ok6
+        && emit_linkedit_data(img, b, hc, LC_DYLD_CHAINED_FIXUPS, MACHO_DYN_LINKEDIT_OFF as u32, fix_sz as u32)
+        && emit_linkedit_data(img, b, hc, LC_DYLD_EXPORTS_TRIE, exp_off as u32, exp_sz as u32);
+    let ok8: bool = ok7 && emit_load_dylibs(spec, img, b, hc, 0);
+    let ok9: bool = ok8
+        && emit_linkedit_data(img, b, hc, LC_CODE_SIGNATURE, MACHO_DYN_SIG_OFF as u32, MACHO_DYN_SIG_SIZE as u32);
+
+    let szc: u32 = match hc.pos >= 32 && hc.pos <= 16384 { true -> (hc.pos - 32) as u32, _ -> 0 };
+    hc.szc = szc;
+    let ftype: u32 = match spec.is_dylib { true -> MH_DYLIB, _ -> MH_EXECUTE };
+    let flags: u32 = match spec.is_dylib { true -> 133, _ -> 2097285 };
+    ok9 && hc.pos <= 16384
+        && |slab|::img_view_put_u32_le(img, b, 0, MACHO_MAGIC_64)
+        && |slab|::img_view_put_u32_le(img, b, 4, cputype)
+        && |slab|::img_view_put_u32_le(img, b, 8, cpusubtype)
+        && |slab|::img_view_put_u32_le(img, b, 12, ftype)
+        && |slab|::img_view_put_u32_le(img, b, 16, hc.nc)
+        && |slab|::img_view_put_u32_le(img, b, 20, szc)
+        && |slab|::img_view_put_u32_le(img, b, 24, flags)
+        && |slab|::img_view_put_u32_le(img, b, 28, 0)
+
+    machine emit_seg64(img: @mutable |slab|::ImageView, b: @mutable [u8], hc: @mutable MachOCursor, csz: u64, name: @[u8], vm: u64, vmsz: u64, foff: u64, fsz: u64, maxp: u32, initp: u32, nsects: u32) -> bool
+    requires csz <= 512 terminates? {
+        let p: u64 = hc.pos;
+        let ok: bool = p <= 16000
+            && |slab|::img_view_put_u32_le(img, b, p, 25)
+            && |slab|::img_view_put_u32_le(img, b, p + 4, csz as u32)
+            && |slab|::img_view_copy_slice(img, b, p + 8, name, name.length)
+            && |slab|::img_view_put_u64_le(img, b, p + 24, vm)
+            && |slab|::img_view_put_u64_le(img, b, p + 32, vmsz)
+            && |slab|::img_view_put_u64_le(img, b, p + 40, foff)
+            && |slab|::img_view_put_u64_le(img, b, p + 48, fsz)
+            && |slab|::img_view_put_u32_le(img, b, p + 56, maxp)
+            && |slab|::img_view_put_u32_le(img, b, p + 60, initp)
+            && |slab|::img_view_put_u32_le(img, b, p + 64, nsects);
+        hc.pos = match p <= 16000 && csz <= 512 { true -> p + csz, _ -> p };
+        hc.nc = match hc.nc < 100 { true -> hc.nc + 1, _ -> hc.nc };
+        ok
+    }
+    machine emit_sec64(img: @mutable |slab|::ImageView, b: @mutable [u8], p: u64, secn: @[u8], segn: @[u8], addr: u64, sz: u64, off: u32, align: u32, flags: u32) -> bool terminates? {
+        p <= 16000
+            && |slab|::img_view_copy_slice(img, b, p, secn, secn.length)
+            && |slab|::img_view_copy_slice(img, b, p + 16, segn, segn.length)
+            && |slab|::img_view_put_u64_le(img, b, p + 32, addr)
+            && |slab|::img_view_put_u64_le(img, b, p + 40, sz)
+            && |slab|::img_view_put_u32_le(img, b, p + 48, off)
+            && |slab|::img_view_put_u32_le(img, b, p + 52, align)
+            && |slab|::img_view_put_u32_le(img, b, p + 64, flags)
+    }
+    machine emit_dylinker(img: @mutable |slab|::ImageView, b: @mutable [u8], hc: @mutable MachOCursor, path: @[u8]) -> bool terminates? {
+        let p: u64 = hc.pos;
+        let ok: bool = p <= 16000
+            && |slab|::img_view_put_u32_le(img, b, p, 14)
+            && |slab|::img_view_put_u32_le(img, b, p + 4, 32)
+            && |slab|::img_view_put_u32_le(img, b, p + 8, 12)
+            && |slab|::img_view_copy_slice(img, b, p + 12, path, path.length);
+        hc.pos = match p <= 16000 { true -> p + 32, _ -> p };
+        hc.nc = match hc.nc < 100 { true -> hc.nc + 1, _ -> hc.nc };
+        ok
+    }
+    machine emit_lc_main(img: @mutable |slab|::ImageView, b: @mutable [u8], hc: @mutable MachOCursor, entry_off: u64) -> bool terminates? {
+        let p: u64 = hc.pos;
+        let ok: bool = p <= 16000
+            && |slab|::img_view_put_u32_le(img, b, p, LC_MAIN_CMD)
+            && |slab|::img_view_put_u32_le(img, b, p + 4, 24)
+            && |slab|::img_view_put_u64_le(img, b, p + 8, entry_off)
+            && |slab|::img_view_put_u64_le(img, b, p + 16, 0);
+        hc.pos = match p <= 16000 { true -> p + 24, _ -> p };
+        hc.nc = match hc.nc < 100 { true -> hc.nc + 1, _ -> hc.nc };
+        ok
+    }
+    machine emit_build_ver(img: @mutable |slab|::ImageView, b: @mutable [u8], hc: @mutable MachOCursor) -> bool terminates? {
+        let p: u64 = hc.pos;
+        let ok: bool = p <= 16000
+            && |slab|::img_view_put_u32_le(img, b, p, LC_BUILD_VERSION)
+            && |slab|::img_view_put_u32_le(img, b, p + 4, 24)
+            && |slab|::img_view_put_u32_le(img, b, p + 8, 1)
+            && |slab|::img_view_put_u32_le(img, b, p + 12, 917504)
+            && |slab|::img_view_put_u32_le(img, b, p + 16, 917504)
+            && |slab|::img_view_put_u32_le(img, b, p + 20, 0);
+        hc.pos = match p <= 16000 { true -> p + 24, _ -> p };
+        hc.nc = match hc.nc < 100 { true -> hc.nc + 1, _ -> hc.nc };
+        ok
+    }
+    machine emit_linkedit_data(img: @mutable |slab|::ImageView, b: @mutable [u8], hc: @mutable MachOCursor, cmd: u32, doff: u32, dsz: u32) -> bool terminates? {
+        let p: u64 = hc.pos;
+        let ok: bool = p <= 16000
+            && |slab|::img_view_put_u32_le(img, b, p, cmd)
+            && |slab|::img_view_put_u32_le(img, b, p + 4, 16)
+            && |slab|::img_view_put_u32_le(img, b, p + 8, doff)
+            && |slab|::img_view_put_u32_le(img, b, p + 12, dsz);
+        hc.pos = match p <= 16000 { true -> p + 16, _ -> p };
+        hc.nc = match hc.nc < 100 { true -> hc.nc + 1, _ -> hc.nc };
+        ok
+    }
+    machine emit_dylib_cmd(spec: @MachOLinkSpec, cmd: u32, poff: u16, plen: u16, img: @mutable |slab|::ImageView, b: @mutable [u8], hc: @mutable MachOCursor) -> bool terminates? {
+        let p: u64 = hc.pos;
+        let raw_sz: u64 = 24 + (plen as u64) + 1;
+        let csz: u64 = ((raw_sz + 7) / 8) * 8;
+        let ok: bool = p <= 16000 && csz <= 300
+            && |slab|::img_view_put_u32_le(img, b, p, cmd)
+            && |slab|::img_view_put_u32_le(img, b, p + 4, csz as u32)
+            && |slab|::img_view_put_u32_le(img, b, p + 8, 24)
+            && |slab|::img_view_put_u32_le(img, b, p + 12, 2)
+            && |slab|::img_view_put_u32_le(img, b, p + 16, 65536)
+            && |slab|::img_view_put_u32_le(img, b, p + 20, 65536)
+            && macho_copy_pool_view(spec, poff, plen, img, b, p + 24);
+        hc.pos = match p <= 16000 && csz <= 300 { true -> p + csz, _ -> p };
+        hc.nc = match hc.nc < 100 { true -> hc.nc + 1, _ -> hc.nc };
+        ok
+    }
+    machine emit_load_dylibs(spec: @MachOLinkSpec, img: @mutable |slab|::ImageView, b: @mutable [u8], hc: @mutable MachOCursor, i: u64) -> bool terminates? {
+        transition i < (spec.dylib_count as u64) && i < MACHO_MAX_DYLIBS {
+            true -> step_ld(spec, img, b, hc, i),
+            _ -> true
+        }
+    }
+    machine step_ld(spec: @MachOLinkSpec, img: @mutable |slab|::ImageView, b: @mutable [u8], hc: @mutable MachOCursor, i: u64) -> bool
+    requires i < MACHO_MAX_DYLIBS terminates? {
+        transition emit_dylib_cmd(spec, LC_LOAD_DYLIB, spec.dylib_off[i], spec.dylib_len[i], img, b, hc) {
+            true -> emit_load_dylibs(spec, img, b, hc, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine write_got_binds(spec: @MachOLinkSpec, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool terminates? {
+    transition i < (spec.import_count as u64) && i < MACHO_MAX_IMPORTS {
+        true -> step_gb(spec, img, b, i),
+        _ -> true
+    }
+    machine step_gb(spec: @MachOLinkSpec, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
+    requires i < MACHO_MAX_IMPORTS terminates? {
+        // dyld_chained_ptr_64_bind: bit 63 = 1 (bind), bits 51..62 = next (2 if more else 0), bits 0..23 = ordinal
+        let nxt: u64 = match i + 1 < (spec.import_count as u64) { true -> 2, _ -> 0 };
+        let word: u64 = (1u64 << 63) | (nxt << 51) | i;
+        transition |slab|::img_view_put_u64_le(img, b, MACHO_DYN_GOT_OFF + i * 8, word) {
+            true -> write_got_binds(spec, img, b, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine write_dyn_codesig_isa(
+    spec: @MachOLinkSpec,
+    text_end: u64,
+    le_end: u64,
+    ident: @[u8],
+    img: @mutable |slab|::ImageView,
+    b: @mutable [u8]
+) -> bool
+requires ident.length <= 11 terminates? {
+    let base: u64 = MACHO_DYN_SIG_OFF; // 57344 (14 pages)
+    let cd: u64 = base + 20;
+    let exec_fl: u64 = match spec.is_dylib { true -> 0, _ -> 1 };
+    let ok_hdr: bool = macho_put_u32_be_view(img, b, base, 4208856256)
+        && macho_put_u32_be_view(img, b, base + 4, MACHO_DYN_SIG_SIZE as u32)
+        && macho_put_u32_be_view(img, b, base + 8, 1)
+        && macho_put_u32_be_view(img, b, base + 12, 0)
+        && macho_put_u32_be_view(img, b, base + 16, 20)
+        && macho_put_u32_be_view(img, b, cd, 4208856066)
+        && macho_put_u32_be_view(img, b, cd + 4, 548) // 100 + 14*32
+        && macho_put_u32_be_view(img, b, cd + 8, 132096)
+        && macho_put_u32_be_view(img, b, cd + 12, 131074)
+        && macho_put_u32_be_view(img, b, cd + 16, 100)
+        && macho_put_u32_be_view(img, b, cd + 20, 88)
+        && macho_put_u32_be_view(img, b, cd + 24, 0)
+        && macho_put_u32_be_view(img, b, cd + 28, 14)
+        && macho_put_u32_be_view(img, b, cd + 32, MACHO_DYN_SIG_OFF as u32)
+        && |slab|::img_view_put_u8(img, b, cd + 36, 32)
+        && |slab|::img_view_put_u8(img, b, cd + 37, 2)
+        && |slab|::img_view_put_u8(img, b, cd + 38, 0)
+        && |slab|::img_view_put_u8(img, b, cd + 39, 12)
+        && macho_put_u64_be_view(img, b, cd + 64, 0)
+        && macho_put_u64_be_view(img, b, cd + 72, 32768)
+        && macho_put_u64_be_view(img, b, cd + 80, exec_fl)
+        && |slab|::img_view_copy_slice(img, b, cd + 88, ident, ident.length);
+    mutable active: [u64; 16];
+    let mut_ok_cnt: u64 = match ok_hdr {
+        true -> collect_14_pages(spec, text_end, le_end, img, b, 0, @mutable active, 0),
+        _ -> 17
+    };
+    match mut_ok_cnt <= 14 {
+        true -> hash_active_view(img, b, @active, mut_ok_cnt),
+        _ -> false
+    }
+
+    machine collect_14_pages(spec: @MachOLinkSpec, text_end: u64, le_end: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], p: u64, active: @mutable [u64; 16], cnt: u64) -> u64
+    requires cnt <= p, p <= 14
+    ensures result <= 17 terminates? {
+        transition p < 14 {
+            true -> step_hp(spec, text_end, le_end, img, b, p, active, cnt),
+            _ -> cnt
+        }
+    }
+    machine step_hp(spec: @MachOLinkSpec, text_end: u64, le_end: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], p: u64, active: @mutable [u64; 16], cnt: u64) -> u64
+    requires cnt <= p, p < 14
+    ensures result <= 17 terminates? {
+        let p_off: u64 = p * 4096;
+        let dst: u64 = MACHO_DYN_SIG_OFF + 120 + p * 32;
+        let is_active: bool = p == 0
+            || (p >= 4 && p < 7 && p_off < text_end)
+            || (p == 7 && spec.import_count > 0)
+            || (p == 8 && spec.import_count > 0)
+            || (p >= 12 && p < 14 && p_off < le_end);
+        transition is_active {
+            true -> {
+                active[cnt] = p;
+                collect_14_pages(spec, text_end, le_end, img, b, p + 1, active, cnt + 1)
+            },
+            _ -> {
+                match put_zero_sha256_view(img, b, dst) {
+                    true -> collect_14_pages(spec, text_end, le_end, img, b, p + 1, active, cnt),
+                    _ -> 17
+                }
+            }
+        }
+    }
+    machine hash_active_view(img: @mutable |slab|::ImageView, b: @mutable [u8], pages: @[u64; 16], cnt: u64) -> bool
+    requires cnt <= 14 terminates? {
+        transition cnt >= 4 {
+            true -> run_simd_v(img, b, pages, cnt),
+            _ -> run_scalar_v(img, b, pages, cnt, 0)
+        }
+    }
+    machine run_simd_v(img: @mutable |slab|::ImageView, b: @mutable [u8], pages: @[u64; 16], cnt: u64) -> bool
+    requires cnt >= 4, cnt <= 14 terminates? {
+        mutable k4: Sha256K4;
+        sha256_init_k4_m(@mutable k4);
+        batch4_v(img, b, pages, cnt, 0, @k4)
+    }
+    machine batch4_v(img: @mutable |slab|::ImageView, b: @mutable [u8], pages: @[u64; 16], cnt: u64, i: u64, k4: @Sha256K4) -> bool
+    requires cnt <= 14 terminates? {
+        transition i <= 10 && i + 4 <= cnt {
+            true -> do_batch4_v(img, b, pages, cnt, i, k4),
+            _ -> run_scalar_v(img, b, pages, cnt, i)
+        }
+    }
+    machine do_batch4_v(img: @mutable |slab|::ImageView, b: @mutable [u8], pages: @[u64; 16], cnt: u64, i: u64, k4: @Sha256K4) -> bool
+    requires cnt <= 14, i <= 10, i + 4 <= cnt terminates? {
+        let p0: u64 = pages[i];
+        let p1: u64 = pages[i + 1];
+        let p2: u64 = pages[i + 2];
+        let p3: u64 = pages[i + 3];
+        let ok: bool = match p0 < 14 && p1 < 14 && p2 < 14 && p3 < 14 && b.length >= 57344 {
+            true -> hash_four_view(img, b, p0, p1, p2, p3, k4),
+            _ -> false
+        };
+        transition ok {
+            true -> batch4_v(img, b, pages, cnt, i + 4, k4),
+            _ -> false
+        }
+    }
+    machine hash_four_view(img: @mutable |slab|::ImageView, b: @mutable [u8], p0: u64, p1: u64, p2: u64, p3: u64, k4: @Sha256K4) -> bool
+    requires p0 < 14, p1 < 14, p2 < 14, p3 < 14, b.length >= 57344 terminates? {
+        mutable st: Sha256State4;
+        sha256_4pages_slice(@b[..], p0 * 4096, p1 * 4096, p2 * 4096, p3 * 4096, @mutable st, k4);
+        write_lane_v(img, b, @st, 0, MACHO_DYN_SIG_OFF + 120 + p0 * 32)
+            && write_lane_v(img, b, @st, 1, MACHO_DYN_SIG_OFF + 120 + p1 * 32)
+            && write_lane_v(img, b, @st, 2, MACHO_DYN_SIG_OFF + 120 + p2 * 32)
+            && write_lane_v(img, b, @st, 3, MACHO_DYN_SIG_OFF + 120 + p3 * 32)
+    }
+    machine write_lane_v(img: @mutable |slab|::ImageView, b: @mutable [u8], st: @Sha256State4, lane: u64, dst: u64) -> bool
+    requires lane < 4, dst <= 67108832 terminates? {
+        macho_put_u32_be_view(img, b, dst,      st.h0[lane])
+            && macho_put_u32_be_view(img, b, dst + 4,  st.h1[lane])
+            && macho_put_u32_be_view(img, b, dst + 8,  st.h2[lane])
+            && macho_put_u32_be_view(img, b, dst + 12, st.h3[lane])
+            && macho_put_u32_be_view(img, b, dst + 16, st.h4[lane])
+            && macho_put_u32_be_view(img, b, dst + 20, st.h5[lane])
+            && macho_put_u32_be_view(img, b, dst + 24, st.h6[lane])
+            && macho_put_u32_be_view(img, b, dst + 28, st.h7[lane])
+    }
+    machine run_scalar_v(img: @mutable |slab|::ImageView, b: @mutable [u8], pages: @[u64; 16], cnt: u64, i: u64) -> bool
+    requires cnt <= 14 terminates? {
+        transition i < cnt && i < 14 {
+            true -> do_one_v(img, b, pages, cnt, i),
+            _ -> true
+        }
+    }
+    machine do_one_v(img: @mutable |slab|::ImageView, b: @mutable [u8], pages: @[u64; 16], cnt: u64, i: u64) -> bool
+    requires cnt <= 14, i < 14 terminates? {
+        let p: u64 = pages[i];
+        let ok: bool = match p < 14 {
+            true -> hash_one_view(img, b, p * 4096, MACHO_DYN_SIG_OFF + 120 + p * 32),
+            _ -> false
+        };
+        transition ok {
+            true -> run_scalar_v(img, b, pages, cnt, i + 1),
+            _ -> false
+        }
+    }
+    machine hash_one_view(img: @mutable |slab|::ImageView, b: @mutable [u8], p_off: u64, dst: u64) -> bool
+    requires dst <= 1073741824 terminates? {
+        mutable st: Sha256State;
+        let ok: bool = sha256_slice_page(@b[..], p_off, @mutable st);
+        ok && macho_put_u32_be_view(img, b, dst,      st.h[0])
+           && macho_put_u32_be_view(img, b, dst + 4,  st.h[1])
+           && macho_put_u32_be_view(img, b, dst + 8,  st.h[2])
+           && macho_put_u32_be_view(img, b, dst + 12, st.h[3])
+           && macho_put_u32_be_view(img, b, dst + 16, st.h[4])
+           && macho_put_u32_be_view(img, b, dst + 20, st.h[5])
+           && macho_put_u32_be_view(img, b, dst + 24, st.h[6])
+           && macho_put_u32_be_view(img, b, dst + 28, st.h[7])
+    }
+    machine put_zero_sha256_view(img: @mutable |slab|::ImageView, b: @mutable [u8], dst: u64) -> bool
+    requires dst <= 1073741824 terminates? {
+        macho_put_u32_be_view(img, b, dst,      2910825650)
+            && macho_put_u32_be_view(img, b, dst + 4,  1483720425)
+            && macho_put_u32_be_view(img, b, dst + 8,  1723860183)
+            && macho_put_u32_be_view(img, b, dst + 12, 3520162562)
+            && macho_put_u32_be_view(img, b, dst + 16, 1331168767)
+            && macho_put_u32_be_view(img, b, dst + 20, 2092203130)
+            && macho_put_u32_be_view(img, b, dst + 24, 2245705099)
+            && macho_put_u32_be_view(img, b, dst + 28, 1216949415)
+    }
+}
+
+// --- Zero-Copy Streaming Mach-O 64-bit Helpers (`macos_arm64` & `macos_x86_64`, up to 128 MiB `.text`) ---
+
+public machine compute_macho64_stream_layout(code_len: u64, is_x86_64: bool) -> MachO64StreamLayout terminates? {
+    let align_ok: bool = is_x86_64 || (code_len & 3) == 0;
+    transition code_len > 0 && code_len <= MACHO64_MAX_STREAM_CODE && align_ok {
+        true -> do_calc(code_len, is_x86_64),
+        _ -> MachO64StreamLayout {
+            is_x86_64: is_x86_64, code_len: 0, text_seg_size: 0, text_pad_len: 0,
+            n_code_pages: 0, sig_off: 0, sig_size: 0, linkedit_vmsize: 0, ok: false
+        }
+    }
+    machine do_calc(code_len: u64, is_x86_64: bool) -> MachO64StreamLayout
+    requires code_len > 0, code_len <= MACHO64_MAX_STREAM_CODE terminates? {
+        let text_used: u64 = 16400 + code_len;
+        let text_seg_size: u64 = ((text_used + 16383) / 16384) * 16384;
+        let text_pad_len: u64 = match text_seg_size >= text_used { true -> text_seg_size - text_used, _ -> 0 };
+        let n_pages: u64 = text_seg_size / 4096;
+        let sig_size: u64 = 120 + n_pages * 32;
+        let le_vmsz: u64 = ((sig_size + 16383) / 16384) * 16384;
+        MachO64StreamLayout {
+            is_x86_64: is_x86_64,
+            code_len: code_len,
+            text_seg_size: text_seg_size,
+            text_pad_len: text_pad_len,
+            n_code_pages: n_pages,
+            sig_off: text_seg_size,
+            sig_size: sig_size,
+            linkedit_vmsize: le_vmsz,
+            ok: true
+        }
+    }
+}
+
+public machine write_macho64_stream_header(
+    lay: MachO64StreamLayout,
+    img: @mutable |slab|::ImageView,
+    b: @mutable [u8]
+) -> u64 terminates? {
+    transition lay.ok && lay.sig_off <= 4294967295 && lay.sig_size <= 4294967295 && img.cap >= 4096 && b.length >= 4096 {
+        true -> do_hdr(lay, img, b),
+        _ -> 0
+    }
+    machine do_hdr(lay: MachO64StreamLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> u64
+    requires lay.sig_off <= 4294967295, lay.sig_size <= 4294967295 terminates? {
+        let cputype: u32 = match lay.is_x86_64 { true -> CPU_TYPE_X86_64, _ -> CPU_TYPE_ARM64 };
+        let subtype: u32 = match lay.is_x86_64 { true -> CPU_SUBTYPE_X86_64_ALL, _ -> 0 };
+        let sec_align: u32 = match lay.is_x86_64 { true -> 4, _ -> 2 };
+        let s_pz: [u8; 10] = "__PAGEZERO";
+        let s_tx: [u8; 6]  = "__TEXT";
+        let s_sec: [u8; 6] = "__text";
+        let s_da: [u8; 6]  = "__DATA";
+        let s_le: [u8; 10] = "__LINKEDIT";
+        let s_dyld: [u8; 13] = "/usr/lib/dyld";
+        let s_lib: [u8; 26]  = "/usr/lib/libSystem.B.dylib";
+        let base_vm: u64 = 4294967296; // 0x100000000
+        let data_vm: u64 = match lay.text_seg_size <= 268435456 { true -> base_vm + lay.text_seg_size, _ -> base_vm };
+        let le_vm: u64   = match lay.text_seg_size <= 268435456 { true -> data_vm + 16384, _ -> base_vm };
+        let text_sec_sz: u64 = match lay.code_len <= MACHO64_MAX_STREAM_CODE { true -> 16 + lay.code_len, _ -> 16 };
+
+        let ok1: bool = |slab|::img_view_zero_range(img, b, 0, 4096)
+            && |slab|::img_view_put_u32_le(img, b, 0, MACHO_MAGIC_64)
+            && |slab|::img_view_put_u32_le(img, b, 4, cputype)
+            && |slab|::img_view_put_u32_le(img, b, 8, subtype)
+            && |slab|::img_view_put_u32_le(img, b, 12, 2)
+            && |slab|::img_view_put_u32_le(img, b, 16, 8)
+            && |slab|::img_view_put_u32_le(img, b, 20, 496)
+            && |slab|::img_view_put_u32_le(img, b, 24, 2097285)
+            && |slab|::img_view_put_u32_le(img, b, 28, 0)
+            && |slab|::img_view_put_u32_le(img, b, 32, 25)
+            && |slab|::img_view_put_u32_le(img, b, 36, 72)
+            && |slab|::img_view_copy_slice(img, b, 40, @s_pz[..], 10)
+            && |slab|::img_view_put_u64_le(img, b, 56, 0)
+            && |slab|::img_view_put_u64_le(img, b, 64, base_vm);
+
+        let ok2: bool = ok1
+            && |slab|::img_view_put_u32_le(img, b, 104, 25)
+            && |slab|::img_view_put_u32_le(img, b, 108, 152)
+            && |slab|::img_view_copy_slice(img, b, 112, @s_tx[..], 6)
+            && |slab|::img_view_put_u64_le(img, b, 128, base_vm)
+            && |slab|::img_view_put_u64_le(img, b, 136, lay.text_seg_size)
+            && |slab|::img_view_put_u64_le(img, b, 144, 0)
+            && |slab|::img_view_put_u64_le(img, b, 152, lay.text_seg_size)
+            && |slab|::img_view_put_u32_le(img, b, 160, 7)
+            && |slab|::img_view_put_u32_le(img, b, 164, 5)
+            && |slab|::img_view_put_u32_le(img, b, 168, 1)
+            && |slab|::img_view_copy_slice(img, b, 176, @s_sec[..], 6)
+            && |slab|::img_view_copy_slice(img, b, 192, @s_tx[..], 6)
+            && |slab|::img_view_put_u64_le(img, b, 208, base_vm + 16384)
+            && |slab|::img_view_put_u64_le(img, b, 216, text_sec_sz)
+            && |slab|::img_view_put_u32_le(img, b, 224, 16384)
+            && |slab|::img_view_put_u32_le(img, b, 228, sec_align)
+            && |slab|::img_view_put_u32_le(img, b, 240, 2147484672);
+
+        let ok3: bool = ok2
+            && |slab|::img_view_put_u32_le(img, b, 256, 25)
+            && |slab|::img_view_put_u32_le(img, b, 260, 72)
+            && |slab|::img_view_copy_slice(img, b, 264, @s_da[..], 6)
+            && |slab|::img_view_put_u64_le(img, b, 280, data_vm)
+            && |slab|::img_view_put_u64_le(img, b, 288, 16384)
+            && |slab|::img_view_put_u64_le(img, b, 296, lay.text_seg_size)
+            && |slab|::img_view_put_u64_le(img, b, 304, 0)
+            && |slab|::img_view_put_u32_le(img, b, 312, 3)
+            && |slab|::img_view_put_u32_le(img, b, 316, 3)
+            && |slab|::img_view_put_u32_le(img, b, 328, 25)
+            && |slab|::img_view_put_u32_le(img, b, 332, 72)
+            && |slab|::img_view_copy_slice(img, b, 336, @s_le[..], 10)
+            && |slab|::img_view_put_u64_le(img, b, 352, le_vm)
+            && |slab|::img_view_put_u64_le(img, b, 360, lay.linkedit_vmsize)
+            && |slab|::img_view_put_u64_le(img, b, 368, lay.sig_off)
+            && |slab|::img_view_put_u64_le(img, b, 376, lay.sig_size)
+            && |slab|::img_view_put_u32_le(img, b, 384, 1)
+            && |slab|::img_view_put_u32_le(img, b, 388, 1);
+
+        let ok4: bool = ok3
+            && |slab|::img_view_put_u32_le(img, b, 400, 14)
+            && |slab|::img_view_put_u32_le(img, b, 404, 32)
+            && |slab|::img_view_put_u32_le(img, b, 408, 12)
+            && |slab|::img_view_copy_slice(img, b, 412, @s_dyld[..], 13)
+            && |slab|::img_view_put_u32_le(img, b, 432, 12)
+            && |slab|::img_view_put_u32_le(img, b, 436, 56)
+            && |slab|::img_view_put_u32_le(img, b, 440, 24)
+            && |slab|::img_view_put_u32_le(img, b, 444, 2)
+            && |slab|::img_view_put_u32_le(img, b, 448, 65536)
+            && |slab|::img_view_put_u32_le(img, b, 452, 65536)
+            && |slab|::img_view_copy_slice(img, b, 456, @s_lib[..], 26)
+            && |slab|::img_view_put_u32_le(img, b, 488, 2147483688)
+            && |slab|::img_view_put_u32_le(img, b, 492, 24)
+            && |slab|::img_view_put_u64_le(img, b, 496, 16384)
+            && |slab|::img_view_put_u64_le(img, b, 504, 0)
+            && |slab|::img_view_put_u32_le(img, b, 512, 29)
+            && |slab|::img_view_put_u32_le(img, b, 516, 16)
+            && |slab|::img_view_put_u32_le(img, b, 520, lay.sig_off as u32)
+            && |slab|::img_view_put_u32_le(img, b, 524, lay.sig_size as u32);
+
+        transition ok4 {
+            true -> { img.len = 4096; img.ok = true; 4096 },
+            _ -> 0
+        }
+    }
+}
+
+public machine write_macho64_stream_entry_stub(
+    lay: MachO64StreamLayout,
+    main_off: u64,
+    img: @mutable |slab|::ImageView,
+    b: @mutable [u8]
+) -> u64 terminates? {
+    let align_ok: bool = lay.is_x86_64 || (main_off & 3) == 0;
+    transition lay.ok && main_off < lay.code_len && main_off <= MACHO64_MAX_STREAM_CODE && align_ok && img.cap >= 16 && b.length >= 16 {
+        true -> do_stub(lay.is_x86_64, main_off, img, b),
+        _ -> 0
+    }
+    machine do_stub(is_x64: bool, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> u64
+    requires main_off <= MACHO64_MAX_STREAM_CODE terminates? {
+        let ok: bool = match is_x64 {
+            true -> |slab|::img_view_put_u8(img, b, 0, 85)
+                && |slab|::img_view_put_u8(img, b, 1, 72)
+                && |slab|::img_view_put_u8(img, b, 2, 137)
+                && |slab|::img_view_put_u8(img, b, 3, 229)
+                && |slab|::img_view_put_u8(img, b, 4, 232)
+                && |slab|::img_view_put_u32_le(img, b, 5, (7 + main_off) as u32)
+                && |slab|::img_view_put_u8(img, b, 9, 93)
+                && |slab|::img_view_put_u8(img, b, 10, 195)
+                && |slab|::img_view_put_u8(img, b, 11, 144)
+                && |slab|::img_view_put_u8(img, b, 12, 144)
+                && |slab|::img_view_put_u8(img, b, 13, 144)
+                && |slab|::img_view_put_u8(img, b, 14, 144)
+                && |slab|::img_view_put_u8(img, b, 15, 144),
+            _ -> |slab|::img_view_put_u32_le(img, b, 0, |a64|::enc_stp_fp_lr_pre())
+                && |slab|::img_view_put_u32_le(img, b, 4, |a64|::enc_bl(((12 + main_off) >> 2) as u32))
+                && |slab|::img_view_put_u32_le(img, b, 8, |a64|::enc_ldp_fp_lr_post())
+                && |slab|::img_view_put_u32_le(img, b, 12, |a64|::enc_ret())
+        };
+        transition ok {
+            true -> { img.len = 16; img.ok = true; 16 },
+            _ -> 0
+        }
+    }
+}
+
+public machine write_macho64_stream_codesig_header(
+    lay: MachO64StreamLayout,
+    img: @mutable |slab|::ImageView,
+    b: @mutable [u8]
+) -> u64 terminates? {
+    transition lay.ok && lay.sig_size >= 120 && lay.sig_size <= 4294967295 && lay.sig_off <= 4294967295 && lay.n_code_pages <= 1048576 && img.cap >= 120 && b.length >= 120 {
+        true -> do_sig(lay, img, b),
+        _ -> 0
+    }
+    machine do_sig(lay: MachO64StreamLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> u64
+    requires lay.sig_size >= 120, lay.sig_size <= 4294967295, lay.sig_off <= 4294967295, lay.n_code_pages <= 1048576 terminates? {
+        let cd_len: u32 = (lay.sig_size - 20) as u32;
+        let id_a64: [u8; 11] = "omega-arm64";
+        let id_x64: [u8; 9]  = "omega-x64";
+        let ok1: bool = |slab|::img_view_zero_range(img, b, 0, 120)
+            && macho_put_u32_be_view(img, b, 0, 4208856256)
+            && macho_put_u32_be_view(img, b, 4, lay.sig_size as u32)
+            && macho_put_u32_be_view(img, b, 8, 1)
+            && macho_put_u32_be_view(img, b, 12, 0)
+            && macho_put_u32_be_view(img, b, 16, 20)
+            && macho_put_u32_be_view(img, b, 20, 4208856066)
+            && macho_put_u32_be_view(img, b, 24, cd_len)
+            && macho_put_u32_be_view(img, b, 28, 132096)
+            && macho_put_u32_be_view(img, b, 32, 131074)
+            && macho_put_u32_be_view(img, b, 36, 100)
+            && macho_put_u32_be_view(img, b, 40, 88)
+            && macho_put_u32_be_view(img, b, 44, 0)
+            && macho_put_u32_be_view(img, b, 48, lay.n_code_pages as u32)
+            && macho_put_u32_be_view(img, b, 52, lay.sig_off as u32)
+            && |slab|::img_view_put_u8(img, b, 56, 32)
+            && |slab|::img_view_put_u8(img, b, 57, 2)
+            && |slab|::img_view_put_u8(img, b, 58, 0)
+            && |slab|::img_view_put_u8(img, b, 59, 12)
+            && macho_put_u64_be_view(img, b, 84, 0)
+            && macho_put_u64_be_view(img, b, 92, lay.text_seg_size)
+            && macho_put_u64_be_view(img, b, 100, 1);
+        let ok2: bool = ok1 && match lay.is_x86_64 {
+            true -> |slab|::img_view_copy_slice(img, b, 108, @id_x64[..], 9),
+            _ -> |slab|::img_view_copy_slice(img, b, 108, @id_a64[..], 11)
+        };
+        transition ok2 {
+            true -> { img.len = 120; img.ok = true; 120 },
+            _ -> 0
+        }
+    }
+}
+
+public machine sha256_4k_page_digest(page: @[u8], out_d: @mutable [u8; 32]) -> bool terminates? {
+    mutable st: Sha256State;
+    let ok: bool = page.length >= 4096 && sha256_slice_page(page, 0, @mutable st);
+    transition ok {
+        true -> {
+            put_be32(out_d, 0,  st.h[0]); put_be32(out_d, 4,  st.h[1]);
+            put_be32(out_d, 8,  st.h[2]); put_be32(out_d, 12, st.h[3]);
+            put_be32(out_d, 16, st.h[4]); put_be32(out_d, 20, st.h[5]);
+            put_be32(out_d, 24, st.h[6]); put_be32(out_d, 28, st.h[7]);
+            true
+        },
+        _ -> false
+    }
+    machine put_be32(d: @mutable [u8; 32], p: u64, v: u32)
+    requires p <= 28 terminates? {
+        d[p]     = ((v >> 24) & 255) as u8;
+        d[p + 1] = ((v >> 16) & 255) as u8;
+        d[p + 2] = ((v >> 8) & 255) as u8;
+        d[p + 3] = (v & 255) as u8;
+    }
+}
+
+public machine zero_4k_page_digest(out_d: @mutable [u8; 32]) terminates? {
+    put_be32(out_d, 0,  2910825650); put_be32(out_d, 4,  1483720425);
+    put_be32(out_d, 8,  1723860183); put_be32(out_d, 12, 3520162562);
+    put_be32(out_d, 16, 1331168767); put_be32(out_d, 20, 2092203130);
+    put_be32(out_d, 24, 2245705099); put_be32(out_d, 28, 1216949415);
+    machine put_be32(d: @mutable [u8; 32], p: u64, v: u32)
+    requires p <= 28 terminates? {
+        d[p]     = ((v >> 24) & 255) as u8;
+        d[p + 1] = ((v >> 16) & 255) as u8;
+        d[p + 2] = ((v >> 8) & 255) as u8;
+        d[p + 3] = (v & 255) as u8;
+    }
+}

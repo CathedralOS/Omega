@@ -47,6 +47,11 @@ use unwind_debug.omg as ud;
 
 public const ABI_WIN64: u8 = 1;
 public const ABI_SYSV64: u8 = 2;
+public const ABI_MACOS_X64: u8 = 6;
+
+machine is_sysv_abi(abi: u8) -> bool terminates? {
+    abi == ABI_SYSV64 || abi == ABI_MACOS_X64
+}
 
 public const MAX_OUT_BYTES: u64 = 65536;
 public const MAX_FIXUPS: u64 = 2048;
@@ -1271,7 +1276,7 @@ machine is_tail_eligible(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         let p: |fir|::Place = ir.places[pid];
         let is_er: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
         let bty: u16 = |fir|::strip_domains(prog, p.type_id);
-        let bad_sysv: bool = abi == ABI_SYSV64 && (bty == |fir|::TY_SLICE || |fir|::is_data_type(bty));
+        let bad_sysv: bool = is_sysv_abi(abi) && (bty == |fir|::TY_SLICE || |fir|::is_data_type(bty));
         transition {
             p.kind != |fir|::PLACE_PARAM || is_er -> walk_cp(prog, ir, abi, reg_cnt, pid + 1, rk, sk),
             bad_sysv -> 0,
@@ -1613,16 +1618,18 @@ machine emit_unreachable(out: @mutable OutputBuffer) -> bool terminates? {
     push_u8(out, 15) && push_u8(out, 11)
 }
 
-// OP_PROCESS_EXIT: Win64 IAT ExitProcess(ecx=code) + ud2, or Linux SysV64 SYS_exit_group(edi=code, eax=231) + ud2.
+// OP_PROCESS_EXIT: Win64 IAT ExitProcess(ecx=code) + ud2, Darwin BSD SYS_exit(edi=code, eax=0x2000001) + ud2,
+// or Linux SysV64 SYS_exit_group(edi=code, eax=231) + ud2.
 machine emit_process_exit(out: @mutable OutputBuffer, vb: u64, code_v: u64, abi: u8) -> bool terminates? {
     transition vb <= 16777216 && code_v > 0 && code_v <= |fir|::MAX_VALS {
         true -> do_pe(out, val_off(vb, code_v), abi),
         _ -> false
     }
     machine do_pe(out: @mutable OutputBuffer, coff: u64, abi: u8) -> bool terminates? {
-        transition abi == ABI_WIN64 {
-            true -> do_win64(out, coff),
-            _ -> do_sysv64(out, coff)
+        transition abi {
+            ABI_WIN64 -> do_win64(out, coff),
+            ABI_MACOS_X64 -> do_sysv64(out, coff, 33554433),
+            _ -> do_sysv64(out, coff, 231)
         }
     }
     machine do_win64(out: @mutable OutputBuffer, coff: u64) -> bool terminates? {
@@ -1636,11 +1643,11 @@ machine emit_process_exit(out: @mutable OutputBuffer, vb: u64, code_v: u64, abi:
         out.has_iat_fixup = 1;
         ok1 && push_u32_le(out, 0) && push_fixup(out, FIXUP_IAT_EXIT_PROCESS, p_iat, 0) && emit_unreachable(out)
     }
-    machine do_sysv64(out: @mutable OutputBuffer, coff: u64) -> bool terminates? {
-        // mov rax, [rbp - coff]; mov edi, eax; mov eax, 231; syscall; ud2
+    machine do_sysv64(out: @mutable OutputBuffer, coff: u64, sys_exit_nr: u32) -> bool terminates? {
+        // mov rax, [rbp - coff]; mov edi, eax; mov eax, sys_exit_nr; syscall; ud2
         emit_rbp_byte(out, 139, coff)
             && push_u8(out, 137) && push_u8(out, 199)
-            && push_u8(out, 184) && push_u32_le(out, 231)
+            && push_u8(out, 184) && push_u32_le(out, sys_exit_nr)
             && push_u8(out, 15) && push_u8(out, 5)
             && emit_unreachable(out)
     }
@@ -2004,12 +2011,12 @@ machine emit_return(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @muta
                 && push_u8(out, 73) && push_u8(out, 139) && push_u8(out, 130) && push_u32_le(out, 0) // mov rax, [r10 + 0]
                 && emit_epilogue(out)
             ),
-            abi == ABI_SYSV64 && rsz <= 16 && is_zero_const -> (
+            is_sysv_abi(abi) && rsz <= 16 && is_zero_const -> (
                 push_u8(out, 49) && push_u8(out, 192)                        // xor eax, eax
                 && push_u8(out, 49) && push_u8(out, 210)                     // xor edx, edx
                 && emit_epilogue(out)
             ),
-            abi == ABI_SYSV64 && rsz <= 16 -> (
+            is_sysv_abi(abi) && rsz <= 16 -> (
                 emit_rbp_rex_byte(out, 76, 139, 149, val_off(vb, ret_v))     // mov r10, [ret_v]
                 && push_u8(out, 73) && push_u8(out, 139) && push_u8(out, 130) && push_u32_le(out, 0) // mov rax, [r10 + 0]
                 && push_u8(out, 73) && push_u8(out, 139) && push_u8(out, 146) && push_u32_le(out, 8) // mov rdx, [r10 + 8]
@@ -2463,7 +2470,7 @@ machine emit_call(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins
                 && emit_rbp_byte(out, 141, call_sret_off)
                 && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
             ),
-            is_agg_ret && abi == ABI_SYSV64 && ret_sz <= 16 && call_sret_off > 8 -> (
+            is_agg_ret && is_sysv_abi(abi) && ret_sz <= 16 && call_sret_off > 8 -> (
                 emit_rbp_byte(out, 137, call_sret_off)
                 && emit_rbp_reg_byte(out, 137, 149, call_sret_off - 8) // mov [rbp - call_sret_off + 8], rdx
                 && emit_rbp_byte(out, 141, call_sret_off)
@@ -2761,7 +2768,7 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
     let arg2: u64 = ins.imm >> 8;
     transition {
         vb > 16777216 || ins.arg0 > |fir|::MAX_VALS || ins.arg1 > |fir|::MAX_VALS || ins.dst > |fir|::MAX_VALS -> false,
-        is_con && abi == ABI_SYSV64 -> do_con_io_sysv(out, vb, ins, is_line, is_error),
+        is_con && is_sysv_abi(abi) -> do_con_io_sysv(out, vb, ins, is_line, is_error, abi == ABI_MACOS_X64),
         // The remaining operations call Windows imports or fixed PE runtime stubs.
         abi != ABI_WIN64 -> false,
         is_con -> do_con_io_win64(out, vb, ins, is_line, is_error),
@@ -2785,15 +2792,16 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
         out.dll_imp_mask = out.dll_imp_mask | (1u64 << (imp_id as u8));
         ok
     }
-    machine do_con_io_sysv(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, is_line: bool, is_error: bool) -> bool
+    machine do_con_io_sysv(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, is_line: bool, is_error: bool, is_darwin: bool) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS terminates? {
         let fd: u8 = match is_error { true -> 2, _ -> 1 };
+        let sys_wr: u32 = match is_darwin { true -> 33554436, _ -> 1 }; // Darwin 0x2000004 vs Linux 1
         let ok0: bool = ins.arg0 > 0
             && emit_rbp_rex_byte(out, 72, 139, 181, val_off(vb, ins.arg0))
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 86) && push_u8(out, 8)
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 54)
             && push_u8(out, 191) && push_u8(out, fd) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
-            && push_u8(out, 184) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
+            && push_u8(out, 184) && push_u32_le(out, sys_wr)
             && push_u8(out, 15) && push_u8(out, 5);
         ok0 && match is_line {
             true -> (
@@ -2801,7 +2809,7 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
                 && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 230)
                 && push_u8(out, 191) && push_u8(out, fd) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
                 && push_u8(out, 186) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
-                && push_u8(out, 184) && push_u8(out, 1) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
+                && push_u8(out, 184) && push_u32_le(out, sys_wr)
                 && push_u8(out, 15) && push_u8(out, 5)
                 && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 196) && push_u8(out, 8)
             ),
@@ -3993,8 +4001,8 @@ machine emit_param_setup_plan(
         let bty: u16 = match p.type_id > |fir|::TY_QUAL_BASE || p.type_id == |fir|::TY_U32_WRAP || p.type_id == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, p.type_id), _ -> p.type_id };
         let reg_cnt: u64 = abi_reg_count(abi);
         let sz: u64 = match |fir|::is_data_type(bty) { true -> type_byte_size(prog, bty), _ -> 8 };
-        let is_2reg: bool = abi == ABI_SYSV64 && (bty == |fir|::TY_SLICE || (|fir|::is_data_type(bty) && sz > 8 && sz <= 16));
-        let is_big_sysv: bool = abi == ABI_SYSV64 && |fir|::is_data_type(bty) && sz > 16;
+        let is_2reg: bool = is_sysv_abi(abi) && (bty == |fir|::TY_SLICE || (|fir|::is_data_type(bty) && sz > 8 && sz <= 16));
+        let is_big_sysv: bool = is_sysv_abi(abi) && |fir|::is_data_type(bty) && sz > 16;
         let nrk: u64 = match p.kind != |fir|::PLACE_PARAM || is_er {
             true -> rk,
             _ -> match is_big_sysv {
@@ -4567,9 +4575,10 @@ machine emit_process_exit_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, ou
     }
     machine do_pe(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, code_v: u64, abi: u8) -> bool terminates? {
         let ok_ld: bool = x64_load_val_gpr(ir, plan, out, vb, code_v, 0);
-        transition abi == ABI_WIN64 {
-            true -> do_w(ok_ld, out),
-            _ -> do_s(ok_ld, out)
+        transition abi {
+            ABI_WIN64 -> do_w(ok_ld, out),
+            ABI_MACOS_X64 -> do_s(ok_ld, out, 33554433),
+            _ -> do_s(ok_ld, out, 231)
         }
     }
     machine do_w(ok_ld: bool, out: @mutable OutputBuffer) -> bool terminates? {
@@ -4582,9 +4591,9 @@ machine emit_process_exit_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, ou
         out.has_iat_fixup = 1;
         ok1 && push_u32_le(out, 0) && push_fixup(out, FIXUP_IAT_EXIT_PROCESS, p_iat, 0) && emit_unreachable(out)
     }
-    machine do_s(ok_ld: bool, out: @mutable OutputBuffer) -> bool terminates? {
+    machine do_s(ok_ld: bool, out: @mutable OutputBuffer, sys_exit_nr: u32) -> bool terminates? {
         ok_ld && push_u8(out, 137) && push_u8(out, 199)
-            && push_u8(out, 184) && push_u32_le(out, 231)
+            && push_u8(out, 184) && push_u32_le(out, sys_exit_nr)
             && push_u8(out, 15) && push_u8(out, 5)
             && emit_unreachable(out)
     }
@@ -4724,8 +4733,8 @@ machine emit_call_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @
             _ -> type_byte_size(prog, bty)
         };
         let nw: u64 = match sz <= 4096 { true -> (sz + 7) / 8, _ -> 0 };
-        let is_2reg: bool = abi == ABI_SYSV64 && (bty == |fir|::TY_SLICE || (sz > 8 && sz <= 16));
-        let is_big_sysv: bool = abi == ABI_SYSV64 && bty != |fir|::TY_SLICE && sz > 16;
+        let is_2reg: bool = is_sysv_abi(abi) && (bty == |fir|::TY_SLICE || (sz > 8 && sz <= 16));
+        let is_big_sysv: bool = is_sysv_abi(abi) && bty != |fir|::TY_SLICE && sz > 16;
         let nrk: u64 = match is_big_sysv { true -> rk, _ -> match is_2reg { true -> match rk + 2 <= reg_cnt { true -> (rk + 2), _ -> rk }, _ -> match rk < reg_cnt { true -> (rk + 1), _ -> rk } } };
         let nsk: u64 = match is_big_sysv { true -> (sk + nw), _ -> match is_2reg { true -> match rk + 2 <= reg_cnt { true -> sk, _ -> (sk + 2) }, _ -> match rk < reg_cnt { true -> sk, _ -> (sk + 1) } } };
         pass1_stk_and_collect(prog, ir, plan, vb, ins, abi, first_a, k + 1, argc, nrk, nsk, pc, call_sret_off, ret_sz, use_sret, out)
@@ -4834,7 +4843,7 @@ machine emit_call_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @
             is_agg_ret && ret_sz <= 8 && call_sret_off > 0 -> (
                 emit_rbp_byte(out, 137, call_sret_off) && emit_rbp_byte(out, 141, call_sret_off) && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
             ),
-            is_agg_ret && abi == ABI_SYSV64 && ret_sz <= 16 && call_sret_off > 8 -> (
+            is_agg_ret && is_sysv_abi(abi) && ret_sz <= 16 && call_sret_off > 8 -> (
                 emit_rbp_byte(out, 137, call_sret_off) && emit_rbp_reg_byte(out, 137, 149, call_sret_off - 8)
                 && emit_rbp_byte(out, 141, call_sret_off) && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
             ),
@@ -4925,7 +4934,7 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
 
 public machine emit_x64_append_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool terminates? {
     // Safety gate: never emit bytes unless Pass 3 returned CheckState.ok == true.
-    transition ir.ok && cs.ok && ir.place_count <= |fir|::MAX_PLACES && ir.val_count <= |fir|::MAX_VALS && ir.block_count > 0 && ir.block_count < |fir|::MAX_BLOCKS && (abi == ABI_WIN64 || abi == ABI_SYSV64) {
+    transition ir.ok && cs.ok && ir.place_count <= |fir|::MAX_PLACES && ir.val_count <= |fir|::MAX_VALS && ir.block_count > 0 && ir.block_count < |fir|::MAX_BLOCKS && (abi == ABI_WIN64 || is_sysv_abi(abi)) {
         true -> record_decl(prog, ir, abi, plan, out),
         _ -> false
     }

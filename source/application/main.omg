@@ -29,6 +29,7 @@ use m25_test.omg as m25_test;
 use m26_test.omg as m26_test;
 use m27_test.omg as m27_test;
 use m28_test.omg as m28_test;
+use macho64_x64_test.omg as macho64_x64_test;
 use {compiler_math_kernel}/math_kernel_test.omg as math_kernel_test;
 use cli_live.omg as cli_live;
 use cli_spec.omg as cli_spec;
@@ -144,7 +145,8 @@ terminates? {
             23u64 -> exec_layer4_s2(),
             24u64 -> exec_layer6_s1(),
             25u64 -> exec_layer6_s2(),
-            _     -> exec_layer6_s3()
+            26u64 -> exec_layer6_s3(),
+            _     -> exec_layer23()
         }
 
         machine bool_to_code(ok: bool) -> u64 reaches none {
@@ -397,6 +399,11 @@ terminates? {
 
         machine exec_layer22() -> u64 reaches none terminates? {
             let code: u64 = |m28_test|::run_all_diag() as u64;
+            code
+        }
+
+        machine exec_layer23() -> u64 reaches none terminates? {
+            let code: u64 = |macho64_x64_test|::run_all_diag() as u64;
             code
         }
 
@@ -722,7 +729,7 @@ reaches |process_exit|::ProcessExit
     machine report_layer22() terminates? {
         |console|::Console::write_line("PASS [Layer 21 — m27_test.omg (Byte-Addressable Psi Memory, Host Services, Complete Spec CLI)]: 10/10 groups passed");
         transition get_res(21u64) {
-            0u64 -> all_pass(),
+            0u64 -> report_layer23(),
             1u64 -> fail("FAIL: Layer 22 (m28_test.omg G1)"),
             2u64 -> fail("FAIL: Layer 22 (m28_test.omg G2)"),
             3u64 -> fail("FAIL: Layer 22 (m28_test.omg G3)"),
@@ -736,9 +743,22 @@ reaches |process_exit|::ProcessExit
         }
     }
 
-    machine all_pass() terminates? {
+    machine report_layer23() terminates? {
         |console|::Console::write_line("PASS [Layer 22 — m28_test.omg (Exact BigInt/BigRational/ExactFloat, Bounded Affine/IEEE Proofs, Backend Verifiers, Crash-Safe Pkg Txns)]: 10/10 groups passed");
-        |console|::Console::write_line("ALL 22 MARK III LAYERS PASSED (286/286 groups).");
+        transition get_res(27u64) {
+            0u64 -> all_pass(),
+            1u64 -> fail("FAIL: Layer 23 (macho64_x64_test.omg G1)"),
+            2u64 -> fail("FAIL: Layer 23 (macho64_x64_test.omg G2)"),
+            3u64 -> fail("FAIL: Layer 23 (macho64_x64_test.omg G3)"),
+            4u64 -> fail("FAIL: Layer 23 (macho64_x64_test.omg G4)"),
+            5u64 -> fail("FAIL: Layer 23 (macho64_x64_test.omg G5)"),
+            _    -> fail("FAIL: Layer 23 (macho64_x64_test.omg G6)")
+        }
+    }
+
+    machine all_pass() terminates? {
+        |console|::Console::write_line("PASS [Layer 23 — macho64_x64_test.omg (macOS x86-64 Mach-O, Darwin BSD Syscalls, Stubs/Chained Fixups, DWARF, Streaming)]: 6/6 groups passed");
+        |console|::Console::write_line("ALL 23 MARK III LAYERS PASSED (292/292 groups).");
         |process_exit|::ProcessExit::exit_process(0);
     }
 

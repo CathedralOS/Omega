@@ -97,6 +97,49 @@ def main():
         (required_output / "build.omg").rename(required_output / "publish.omg")
         check(compiler, required_output, source="publish.omg")
 
+        # Per-target Build::bind positive + negative twin for macos_x86_64
+        mac_bind = root / "mac_bind"
+        mac_bind.mkdir()
+        (mac_bind / "main.omg").write_text(
+            "machine mac_main() -> u8 { 77 }\nmachine win_main() -> u8 { 33 }\n",
+            encoding="utf-8",
+        )
+        (mac_bind / "build.omg").write_text(
+            'use main.omg as app;\n'
+            'machine build(plan: @mutable BuildPlan) {\n'
+            '    plan.product = BuildProduct::Application { name: "mac_bind" };\n'
+            '    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::mac_main);\n'
+            '    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::win_main);\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        mac_out = mac_bind / "mac_out"
+        res_pos = subprocess.run(
+            [compiler, "build", "--target", "macos_x86_64", "-o", str(mac_out), "build.omg"],
+            cwd=mac_bind, capture_output=True, text=True, timeout=60,
+        )
+        assert res_pos.returncode == 0, res_pos.stderr
+        raw_mac = mac_out.read_bytes()
+        import struct as _struct
+        assert _struct.unpack_from("<2I", raw_mac, 0) == (0xFEEDFACF, 0x01000007), raw_mac[:16].hex()
+
+        # Negative twin: only windows_x86_64 bound -> --target macos_x86_64 must fail closed
+        (mac_bind / "build.omg").write_text(
+            'use main.omg as app;\n'
+            'machine build(plan: @mutable BuildPlan) {\n'
+            '    plan.product = BuildProduct::Application { name: "mac_bind" };\n'
+            '    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::win_main);\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        mac_neg_out = mac_bind / "mac_neg_out"
+        res_neg = subprocess.run(
+            [compiler, "build", "--target", "macos_x86_64", "-o", str(mac_neg_out), "build.omg"],
+            cwd=mac_bind, capture_output=True, text=True, timeout=60,
+        )
+        assert res_neg.returncode != 0, "unbound macos_x86_64 target unexpectedly succeeded"
+        assert not mac_neg_out.exists(), "failed build wrote output executable"
+
 
 if __name__ == "__main__":
     main()

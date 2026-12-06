@@ -7,6 +7,7 @@ use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/elf64.omg as elf64;
 use {compiler_psi_to_native}/elf64_arm64.omg as elf64_a64;
+use {compiler_psi_to_native}/macho64_common.omg as macho_c;
 use {compiler_psi_to_native}/macho64_arm64.omg as macho;
 use {compiler_psi_to_native}/pe64.omg as pe64;
 use {compiler_psi_to_native}/pe64_arm64.omg as pe64_a64;
@@ -193,7 +194,7 @@ requires buf.length == 81920 terminates? {
 
 machine test_g4_macho_arm64_dynamic(buf: @mutable [u8]) -> bool
 requires buf.length == 81920 terminates? {
-    mutable spec: |macho|::MachOLinkSpec;
+    mutable spec: |macho_c|::MachOLinkSpec;
     |macho|::macho_link_spec_init(false, @mutable spec);
     let d0: [u8; 26] = "/usr/lib/libSystem.B.dylib";
     let s0: [u8; 5]  = "_puts";
@@ -205,7 +206,7 @@ requires buf.length == 81920 terminates? {
 
     let code: [u8; 8] = [0, 0, 0, 148, 192, 3, 95, 214];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let lay: |macho|::MachOLinkedLayout = |macho|::emit_macho64_arm64_linked(@spec, @code[..], 8, 0, @mutable view, buf);
+    let lay: |macho_c|::MachOLinkedLayout = |macho|::emit_macho64_arm64_linked(@spec, @code[..], 8, 0, @mutable view, buf);
     let pos: |ov|::ObjVerifyResult = |ov|::verify_macho64_image(@buf[..], view.len);
 
     // Check dyld_chained_ptr_64_bind words at __DATA_CONST,__got (0x8000):
@@ -234,7 +235,7 @@ requires buf.length == 81920 terminates? {
 // --- G5: Mach-O MH_DYLIB Shared Library (`.dylib`, LC_ID_DYLIB, ULEB128 export-trie round-trip) ---
 
 machine test_g5_macho_mh_dylib(buf: @mutable [u8]) -> bool terminates? {
-    mutable spec: |macho|::MachOLinkSpec;
+    mutable spec: |macho_c|::MachOLinkSpec;
     |macho|::macho_link_spec_init(true, @mutable spec);
     let idn: [u8; 21] = "@rpath/libomega.dylib";
     let d0: [u8; 26]  = "/usr/lib/libSystem.B.dylib";
@@ -248,7 +249,7 @@ machine test_g5_macho_mh_dylib(buf: @mutable [u8]) -> bool terminates? {
 
     let code: [u8; 16] = [32, 0, 128, 210, 192, 3, 95, 214, 64, 0, 128, 210, 192, 3, 95, 214];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let lay: |macho|::MachOLinkedLayout = |macho|::emit_macho64_arm64_linked(@spec, @code[..], 16, 0, @mutable view, buf);
+    let lay: |macho_c|::MachOLinkedLayout = |macho|::emit_macho64_arm64_linked(@spec, @code[..], 16, 0, @mutable view, buf);
     let pos: |ov|::ObjVerifyResult = |ov|::verify_macho64_image(@buf[..], view.len);
 
     // ULEB128 export-trie round-trip lookup (returns symbol_off + 1, or 0 if absent):
@@ -259,10 +260,10 @@ machine test_g5_macho_mh_dylib(buf: @mutable [u8]) -> bool terminates? {
     let sig_ok: bool = |macho|::verify_macho64_slice_page_sig(@buf[..], view.len, lay.sig_off, 12);
 
     // Negative twin: MH_DYLIB without install_name must be refused
-    mutable bad_spec: |macho|::MachOLinkSpec;
+    mutable bad_spec: |macho_c|::MachOLinkSpec;
     |macho|::macho_link_spec_init(true, @mutable bad_spec);
     mutable bad_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
-    let bad_lay: |macho|::MachOLinkedLayout = |macho|::emit_macho64_arm64_linked(@bad_spec, @code[..], 16, 0, @mutable bad_v, buf);
+    let bad_lay: |macho_c|::MachOLinkedLayout = |macho|::emit_macho64_arm64_linked(@bad_spec, @code[..], 16, 0, @mutable bad_v, buf);
 
     ok_id && ord0 == 1 && ok_e && lay.ok && ftype == |macho|::MH_DYLIB
         && pos.ok && pos.entry_addr == 0 && lay.user_code_off <= 65536

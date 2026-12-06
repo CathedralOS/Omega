@@ -27,7 +27,9 @@ use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/elf64.omg as elf64;
 use {compiler_psi_to_native}/elf64_arm64.omg as elf64_arm64;
+use {compiler_psi_to_native}/macho64_common.omg as macho_c;
 use {compiler_psi_to_native}/macho64_arm64.omg as macho64_arm64;
+use {compiler_psi_to_native}/macho64_x64.omg as macho64_x64;
 use {compiler_psi_to_native}/obj_verify.omg as ov;
 use {compiler_psi_to_native}/pe64.omg as pe64;
 use {compiler_psi_to_native}/pe64_arm64.omg as pe64_arm64;
@@ -2927,8 +2929,8 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        mutable img: |macho64_arm64|::MachO64Arm64Image;
-        let ok: bool = |macho64_arm64|::emit_macho64_x86_64(out, main_id, @mutable img);
+        mutable img: |macho_c|::MachO64Image;
+        let ok: bool = |macho64_x64|::emit_macho64_x86_64(out, main_id, @mutable img);
         transition ok && img.ok && img.len <= 81920 {
             true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
             _ -> {
@@ -3104,11 +3106,45 @@ reaches |process_authority|::StandardError
     }
 }
 
+machine target_entry_fid_for(pool: @|loader|::ProjectPool, tgt: u8) -> u64 terminates? {
+    match tgt >= 1 && tgt <= 6 && |loader|::project_pool_has_target_entry(pool, tgt) {
+        true -> pool.target_entry_fid[tgt as u64],
+        _ -> pool.entry_fid
+    }
+}
+
+machine target_entry_name_start_for(pool: @|loader|::ProjectPool, tgt: u8) -> u64 terminates? {
+    match tgt >= 1 && tgt <= 6 && |loader|::project_pool_has_target_entry(pool, tgt) {
+        true -> pool.target_entry_name_start[tgt as u64],
+        _ -> pool.entry_name_start
+    }
+}
+
+machine target_entry_name_len_for(pool: @|loader|::ProjectPool, tgt: u8) -> u64 terminates? {
+    match tgt >= 1 && tgt <= 6 && |loader|::project_pool_has_target_entry(pool, tgt) {
+        true -> pool.target_entry_name_len[tgt as u64],
+        _ -> pool.entry_name_len
+    }
+}
+
+machine target_default_filename(tgt: u8) -> @[u8] terminates? {
+    match tgt {
+        1 -> "omega-out-linux_x86_64",
+        2 -> "omega-out-linux_arm64",
+        3 -> "omega-out-macos_arm64",
+        4 -> "omega-out-windows_x86_64.exe",
+        5 -> "omega-out-windows_arm64.exe",
+        6 -> "omega-out-macos_x86_64",
+        _ -> "omega-out"
+    }
+}
+
 machine os_handle_build_multi_target(
     av: @|cli_spec|::CliArgv,
     plan: @|cli_spec|::SpecCliPlan,
     path: @[u8],
     src: @[u8],
+    pool: @|loader|::ProjectPool,
     entry_fid: u64,
     entry_name_s: u64,
     entry_name_l: u64,
@@ -3117,6 +3153,7 @@ machine os_handle_build_multi_target(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena
 ) -> i32
+requires pool.len <= |loader|::POOL_CAP
 blocks?
 reaches |process_authority|::StandardError
       + |fsauth|::FilesystemContentRead
@@ -3124,13 +3161,14 @@ reaches |process_authority|::StandardError
       + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    blocks? walk_targets(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, 1, pol, ts, prog)
+    blocks? walk_targets(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, 1, pol, ts, prog)
 
     machine walk_targets(
         av: @|cli_spec|::CliArgv,
         plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
         src: @[u8],
+        pool: @|loader|::ProjectPool,
         entry_fid: u64,
         entry_name_s: u64,
         entry_name_l: u64,
@@ -3140,6 +3178,7 @@ reaches |process_authority|::StandardError
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> i32
+    requires pool.len <= |loader|::POOL_CAP
     blocks?
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
@@ -3148,7 +3187,7 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         transition tgt <= 6 {
-            true -> blocks? step_target(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog),
+            true -> blocks? step_target(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog),
             _ -> 0
         }
     }
@@ -3158,6 +3197,7 @@ reaches |process_authority|::StandardError
         plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
         src: @[u8],
+        pool: @|loader|::ProjectPool,
         entry_fid: u64,
         entry_name_s: u64,
         entry_name_l: u64,
@@ -3167,7 +3207,7 @@ reaches |process_authority|::StandardError
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> i32
-    requires tgt <= 6
+    requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 6
     blocks?
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
@@ -3177,8 +3217,8 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let want: bool = (plan.target_mask & (|cli|::target_bit(tgt) as u64)) != 0;
         transition want {
-            true -> blocks? emit_one(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog),
-            _ -> blocks? walk_targets(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, pol, ts, prog)
+            true -> blocks? emit_one(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog),
+            _ -> blocks? walk_targets(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, pol, ts, prog)
         }
     }
 
@@ -3187,6 +3227,7 @@ reaches |process_authority|::StandardError
         plan: @|cli_spec|::SpecCliPlan,
         path: @[u8],
         src: @[u8],
+        pool: @|loader|::ProjectPool,
         entry_fid: u64,
         entry_name_s: u64,
         entry_name_l: u64,
@@ -3196,7 +3237,7 @@ reaches |process_authority|::StandardError
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> i32
-    requires tgt <= 6
+    requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 6
     blocks?
     reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentRead
@@ -3204,24 +3245,56 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataQuery
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let fname: @[u8] = match tgt {
-            1 -> "omega-out-linux_x86_64",
-            2 -> "omega-out-linux_arm64",
-            3 -> "omega-out-macos_arm64",
-            4 -> "omega-out-windows_x86_64.exe",
-            5 -> "omega-out-windows_arm64.exe",
-            6 -> "omega-out-macos_x86_64",
-            _ -> "omega-out"
-        };
+        let unbound: bool = pool.is_build && pool.bound_targets != 0 && !|loader|::project_pool_has_target_entry(pool, tgt);
+        transition unbound {
+            true -> {
+                report_err_simple("build", path, "build.omg does not bind ProgramEntry for requested target");
+                1
+            },
+            _ -> blocks? do_emit_one(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, pol, ts, prog)
+        }
+    }
+
+    machine do_emit_one(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        path: @[u8],
+        src: @[u8],
+        pool: @|loader|::ProjectPool,
+        entry_fid: u64,
+        entry_name_s: u64,
+        entry_name_l: u64,
+        disable_opt_mask: u64,
+        tgt: u8,
+        pol: @mutable BuildPolicyState,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> i32
+    requires pool.len <= |loader|::POOL_CAP, tgt >= 1, tgt <= 6
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let fname: @[u8] = target_default_filename(tgt);
+        let has_te: bool = |loader|::project_pool_has_target_entry(pool, tgt);
+        let t_fid: u64 = match has_te { true -> pool.target_entry_fid[tgt as u64], _ -> entry_fid };
+        let t_ns: u64  = match has_te { true -> pool.target_entry_name_start[tgt as u64], _ -> entry_name_s };
+        let t_nl: u64  = match has_te { true -> pool.target_entry_name_len[tgt as u64], _ -> entry_name_l };
+        let orig_at: u8 = pol.prov.active_target;
+        pol.prov.active_target = tgt;
         let bd_s: u64 = plan.build_dir_start as u64;
         let bd_l: u64 = plan.build_dir_len as u64;
         let bd_e: u64 = match bd_s <= 2048 && bd_l <= 2048 - bd_s { true -> bd_s + bd_l, _ -> 0 };
         let rc: i32 = match bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 {
-            true -> blocks? emit_in_dir(@av.buf[bd_s..bd_e], fname, path, src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, plan.validator_mask, pol, ts, prog),
-            _ -> blocks? os_handle_build_loaded(path, fname, src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, plan.validator_mask, pol, ts, prog)
+            true -> blocks? emit_in_dir(@av.buf[bd_s..bd_e], fname, path, src, t_fid, t_ns, t_nl, tgt, disable_opt_mask, plan.validator_mask, pol, ts, prog),
+            _ -> blocks? os_handle_build_loaded(path, fname, src, t_fid, t_ns, t_nl, tgt, disable_opt_mask, plan.validator_mask, pol, ts, prog)
         };
+        pol.prov.active_target = orig_at;
         transition rc == 0 {
-            true -> blocks? walk_targets(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, pol, ts, prog),
+            true -> blocks? walk_targets(av, plan, path, src, pool, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, pol, ts, prog),
             _ -> rc
         }
     }
@@ -6822,23 +6895,35 @@ reaches |process_authority|::StandardError
       + |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite terminates? {
     let clen: u64 = out_view.len;
-    let lay: |macho64_arm64|::MachO64StreamLayout = |macho64_arm64|::compute_macho64_stream_layout(clen, is_x86_64);
+    let lay: |macho_c|::MachO64StreamLayout = match is_x86_64 {
+        true -> |macho64_x64|::compute_macho64_x64_stream_layout(clen),
+        _ -> |macho_c|::compute_macho64_stream_layout(clen, false)
+    };
     mutable hdr_buf: [u8; 4096];
     mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
     let hlen: u64 = match lay.ok {
-        true -> |macho64_arm64|::write_macho64_stream_header(lay, @mutable hdr_v, @mutable hdr_buf[..]),
+        true -> match is_x86_64 {
+            true -> |macho64_x64|::write_macho64_x64_stream_header(lay, @mutable hdr_v, @mutable hdr_buf[..]),
+            _ -> |macho_c|::write_macho64_stream_header(lay, @mutable hdr_v, @mutable hdr_buf[..])
+        },
         _ -> 0
     };
     mutable pref_buf: [u8; 16];
     mutable pref_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16, 0);
     let plen: u64 = match hlen == 4096 {
-        true -> |macho64_arm64|::write_macho64_stream_entry_stub(lay, main_off, @mutable pref_v, @mutable pref_buf[..]),
+        true -> match is_x86_64 {
+            true -> |macho64_x64|::write_macho64_x64_stream_entry_stub(lay, main_off, @mutable pref_v, @mutable pref_buf[..]),
+            _ -> |macho_c|::write_macho64_stream_entry_stub(lay, main_off, @mutable pref_v, @mutable pref_buf[..])
+        },
         _ -> 0
     };
     mutable sig_hdr: [u8; 120];
     mutable sig_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 120, 0);
     let slen: u64 = match plen == 16 {
-        true -> |macho64_arm64|::write_macho64_stream_codesig_header(lay, @mutable sig_v, @mutable sig_hdr[..]),
+        true -> match is_x86_64 {
+            true -> |macho64_x64|::write_macho64_x64_stream_codesig_header(lay, @mutable sig_v, @mutable sig_hdr[..]),
+            _ -> |macho_c|::write_macho64_stream_codesig_header(lay, @mutable sig_v, @mutable sig_hdr[..])
+        },
         _ -> 0
     };
     transition slen == 120 {
@@ -6848,7 +6933,7 @@ reaches |process_authority|::StandardError
 }
 
 machine write_macho_streamed(
-    file: |fs|::File, lay: |macho64_arm64|::MachO64StreamLayout,
+    file: |fs|::File, lay: |macho_c|::MachO64StreamLayout,
     hdr_page: @[u8; 4096], pref: @[u8; 16], code: |fs|::File, clen: u64, sig_hdr: @[u8; 120]
 ) -> bool
 blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
@@ -6902,7 +6987,7 @@ blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWri
     requires index < 65536
     blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
         let ok1: bool = blocks? |stream_code|::read_at(file, index * 4096, @mutable page[..]);
-        let ok2: bool = ok1 && |macho64_arm64|::sha256_4k_page_digest(@page[..], digest);
+        let ok2: bool = ok1 && |macho_c|::sha256_4k_page_digest(@page[..], digest);
         let ok: bool = ok2 && blocks? |executable_output|::write_bytes(file, @digest[..]);
         transition ok {
             true -> blocks? walk(file, count, index + 1, page, digest),
@@ -6979,12 +7064,13 @@ blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWri
 }
 
 machine os_handle_stream_cmd(
+    av: @|cli_spec|::CliArgv,
     plan: @|cli_spec|::SpecCliPlan,
     path: @[u8],
     out_path: @[u8],
     pool: @mutable |loader|::ProjectPool,
     sidx: @mutable |arena|::StreamDeclIndex,
-    pol: @BuildPolicyState,
+    pol: @mutable BuildPolicyState,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena
 ) -> i32
@@ -6999,9 +7085,171 @@ reaches |process_authority|::StandardOutput
     let is_scan: bool = plan.cmd == SCMD_LOCAL_SCAN;
     let is_build: bool = plan.cmd == |cli_spec|::SCMD_BUILD;
     let eff_target: u8 = match plan.target == |cli|::TGT_NONE { true -> |cli|::TGT_WINDOWS_X86_64, _ -> plan.target };
-    transition is_build && !is_scan && eff_target >= 1 && eff_target <= 6 {
-        true -> blocks? os_handle_stream_build(plan, eff_target, path, out_path, pool, sidx, pol, ts, prog),
+    let multi_tgt: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
+    transition {
+        is_build && !is_scan && multi_tgt -> blocks? os_handle_stream_build_multi(av, plan, path, pool, sidx, pol, ts, prog, 1),
+        is_build && !is_scan && eff_target >= 1 && eff_target <= 6 -> blocks? os_handle_stream_build_target(plan, eff_target, path, out_path, pool, sidx, pol, ts, prog),
         _ -> blocks? os_handle_stream_nonbuild(plan, is_scan, is_build, eff_target, pool, sidx, pol, ts, prog)
+    }
+
+    machine os_handle_stream_build_target(
+        plan: @|cli_spec|::SpecCliPlan,
+        tgt: u8,
+        path: @[u8],
+        out_path: @[u8],
+        pool: @mutable |loader|::ProjectPool,
+        sidx: @mutable |arena|::StreamDeclIndex,
+        pol: @mutable BuildPolicyState,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> i32
+    requires tgt >= 1, tgt <= 6
+    blocks?
+    reaches |process_authority|::StandardOutput
+          + |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let unbound: bool = pool.is_build && pool.bound_targets != 0 && !|loader|::project_pool_has_target_entry(pool, tgt);
+        transition unbound {
+            true -> {
+                report_err_simple("build", path, "build.omg does not bind ProgramEntry for requested target");
+                1
+            },
+            _ -> {
+                let orig_fid: u64 = pool.entry_fid;
+                let orig_ns: u64 = pool.entry_name_start;
+                let orig_nl: u64 = pool.entry_name_len;
+                let orig_at: u8 = pol.prov.active_target;
+                pool.entry_fid = target_entry_fid_for(pool, tgt);
+                pool.entry_name_start = target_entry_name_start_for(pool, tgt);
+                pool.entry_name_len = target_entry_name_len_for(pool, tgt);
+                pol.prov.active_target = tgt;
+                let rc: i32 = blocks? os_handle_stream_build(plan, tgt, path, out_path, pool, sidx, pol, ts, prog);
+                pol.prov.active_target = orig_at;
+                pool.entry_fid = orig_fid;
+                pool.entry_name_start = orig_ns;
+                pool.entry_name_len = orig_nl;
+                rc
+            }
+        }
+    }
+
+    machine os_handle_stream_build_multi(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        path: @[u8],
+        pool: @mutable |loader|::ProjectPool,
+        sidx: @mutable |arena|::StreamDeclIndex,
+        pol: @mutable BuildPolicyState,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        tgt: u8
+    ) -> i32
+    blocks?
+    reaches |process_authority|::StandardOutput
+          + |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataQuery
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        transition tgt <= 6 {
+            true -> blocks? step_mt(av, plan, path, pool, sidx, pol, ts, prog, tgt),
+            _ -> 0
+        }
+        machine step_mt(
+            av: @|cli_spec|::CliArgv,
+            plan: @|cli_spec|::SpecCliPlan,
+            path: @[u8],
+            pool: @mutable |loader|::ProjectPool,
+            sidx: @mutable |arena|::StreamDeclIndex,
+            pol: @mutable BuildPolicyState,
+            ts: @mutable |lex|::TokenStream,
+            prog: @mutable |arena|::ProgramArena,
+            tgt: u8
+        ) -> i32
+        requires tgt >= 1, tgt <= 6
+        blocks?
+        reaches |process_authority|::StandardOutput
+              + |process_authority|::StandardError
+              + |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let want: bool = (plan.target_mask & (|cli|::target_bit(tgt) as u64)) != 0;
+            transition want {
+                true -> blocks? emit_mt(av, plan, path, pool, sidx, pol, ts, prog, tgt),
+                _ -> blocks? os_handle_stream_build_multi(av, plan, path, pool, sidx, pol, ts, prog, tgt + 1)
+            }
+        }
+        machine emit_mt(
+            av: @|cli_spec|::CliArgv,
+            plan: @|cli_spec|::SpecCliPlan,
+            path: @[u8],
+            pool: @mutable |loader|::ProjectPool,
+            sidx: @mutable |arena|::StreamDeclIndex,
+            pol: @mutable BuildPolicyState,
+            ts: @mutable |lex|::TokenStream,
+            prog: @mutable |arena|::ProgramArena,
+            tgt: u8
+        ) -> i32
+        requires tgt >= 1, tgt <= 6
+        blocks?
+        reaches |process_authority|::StandardOutput
+              + |process_authority|::StandardError
+              + |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let fname: @[u8] = target_default_filename(tgt);
+            let bd_s: u64 = plan.build_dir_start as u64;
+            let bd_l: u64 = plan.build_dir_len as u64;
+            let bd_e: u64 = match bd_s <= 2048 && bd_l <= 2048 - bd_s { true -> bd_s + bd_l, _ -> 0 };
+            let rc: i32 = match bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 {
+                true -> blocks? emit_mt_dir(@av.buf[bd_s..bd_e], fname, plan, tgt, path, pool, sidx, pol, ts, prog),
+                _ -> blocks? os_handle_stream_build_target(plan, tgt, path, fname, pool, sidx, pol, ts, prog)
+            };
+            transition rc == 0 {
+                true -> blocks? os_handle_stream_build_multi(av, plan, path, pool, sidx, pol, ts, prog, tgt + 1),
+                _ -> rc
+            }
+        }
+        machine emit_mt_dir(
+            build_dir: @[u8],
+            fname: @[u8],
+            plan: @|cli_spec|::SpecCliPlan,
+            tgt: u8,
+            path: @[u8],
+            pool: @mutable |loader|::ProjectPool,
+            sidx: @mutable |arena|::StreamDeclIndex,
+            pol: @mutable BuildPolicyState,
+            ts: @mutable |lex|::TokenStream,
+            prog: @mutable |arena|::ProgramArena
+        ) -> i32
+        requires tgt >= 1, tgt <= 6
+        blocks?
+        reaches |process_authority|::StandardOutput
+              + |process_authority|::StandardError
+              + |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            mutable out_buf: [u8; 512];
+            let olen: u64 = join_dir_file(build_dir, fname, @mutable out_buf);
+            transition olen > 0 && olen <= 512 {
+                true -> blocks? os_handle_stream_build_target(plan, tgt, path, @out_buf[0..olen], pool, sidx, pol, ts, prog),
+                _ -> {
+                    report_err_simple("build", build_dir, "--build-dir path too long");
+                    64
+                }
+            }
+        }
     }
 
 }
@@ -7096,7 +7344,11 @@ reaches |process_authority|::StandardOutput
           + |time_host|::TimeHost terminates? {
         let t_start: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable sidx: |arena|::StreamDeclIndex;
-        let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, prog, @mutable sidx);
+        let multi_tgt_req: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
+        let load_tgt: u8 = match multi_tgt_req { true -> |cli|::TGT_NONE, _ -> plan.target };
+        let loaded: bool = blocks? |loader|::load_project_from_disk_for_target(
+            path, load_tgt, false, pool, ts, prog, @mutable sidx
+        );
         let load_us: u64 = elapsed_us_since(t_start);
         let use_stream_p2: bool = loaded && pool.streaming_mode
             && (plan.cmd == |cli_spec|::SCMD_CHECK
@@ -7213,7 +7465,11 @@ reaches |process_authority|::StandardOutput
                     report_build_policy_error(path, pol);
                     1
                 },
-                use_stream_p2 -> blocks? os_handle_stream_cmd(plan, path, out_path, pool, sidx, pol, ts, prog),
+                use_stream_p2 -> blocks? os_handle_stream_cmd(av, plan, path, out_path, pool, sidx, pol, ts, prog),
+                pool.streaming_mode && (plan.emit_psi || plan.cmd == |cli_spec|::SCMD_RUN || (plan.cmd == |cli_spec|::SCMD_BUILD && plan.compare_tests)) -> {
+                    report_err_simple("cli", path, "streaming mode does not support run, --emit-psi, or --compare-tests");
+                    1
+                },
                 _ -> blocks? dispatch_loaded(av, plan, path, out_path, budget, pool, pol, ts, prog)
             }
         }
@@ -7504,27 +7760,39 @@ reaches |process_authority|::StandardOutput
         let me: u64 = match ms <= 2048 && ml <= 2048 - ms { true -> ms + ml, _ -> 0 };
         let eff_dmask: u64 = eff_disable_opt_mask(plan);
         let multi_tgt: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
+        let eff_tgt: u8 = match plan.target == |cli|::TGT_NONE { true -> |cli|::TGT_WINDOWS_X86_64, _ -> plan.target };
+        let req_efid: u64 = target_entry_fid_for(pool, plan.target);
+        let req_ens: u64  = target_entry_name_start_for(pool, plan.target);
+        let req_enl: u64  = target_entry_name_len_for(pool, plan.target);
+        let bld_efid: u64 = target_entry_fid_for(pool, eff_tgt);
+        let bld_ens: u64  = target_entry_name_start_for(pool, eff_tgt);
+        let bld_enl: u64  = target_entry_name_len_for(pool, eff_tgt);
+        let bld_unbound: bool = pool.is_build && pool.bound_targets != 0 && !|loader|::project_pool_has_target_entry(pool, eff_tgt);
         transition {
             plan.emit_psi -> blocks? os_handle_emit_psi_loaded(
-                path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
+                path, out_path, src, req_efid, req_ens, req_enl,
                 eff_dmask, plan.has_max_psi_out, plan.max_psi_output_bytes, pol, ts, prog
             ),
             plan.cmd == |cli_spec|::SCMD_CHECK -> os_handle_check_loaded(
                 path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, pol, ts, prog
             ),
             plan.cmd == |cli_spec|::SCMD_RUN -> blocks? os_handle_run_loaded(
-                path, av, plan, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, budget, pol, ts, prog
+                path, av, plan, src, req_efid, req_ens, req_enl, budget, pol, ts, prog
             ),
+            plan.cmd == |cli_spec|::SCMD_BUILD && !multi_tgt && bld_unbound -> {
+                report_err_simple("build", path, "build.omg does not bind ProgramEntry for requested target");
+                1
+            },
             plan.cmd == |cli_spec|::SCMD_BUILD && plan.compare_tests -> blocks? os_handle_build_compare_tests(
-                path, out_path, plan, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
+                path, out_path, plan, src, bld_efid, bld_ens, bld_enl,
                 plan.target, eff_dmask, budget, pol, ts, prog
             ),
             plan.cmd == |cli_spec|::SCMD_BUILD && multi_tgt -> blocks? os_handle_build_multi_target(
-                av, plan, path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
+                av, plan, path, src, pool, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
                 eff_dmask, pol, ts, prog
             ),
             plan.cmd == |cli_spec|::SCMD_BUILD -> blocks? os_handle_build_loaded(
-                path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
+                path, out_path, src, bld_efid, bld_ens, bld_enl,
                 plan.target, eff_dmask, plan.validator_mask, pol, ts, prog
             ),
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && ml > 0 && ms <= me && me <= 2048 ->

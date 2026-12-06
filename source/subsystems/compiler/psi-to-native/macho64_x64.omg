@@ -1,0 +1,296 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+/*
+Mechanism (Notes Last Updated: 2026-12-06)
+
+This file implements MARK III's `macos_x86_64` Mach-O 64-bit emitters
+(`emit_macho64_x86_64`, `emit_macho64_x64_debug`, `emit_macho64_x64_linked`,
+and streaming x86-64 helpers), targeting `CPU_TYPE_X86_64 (0x01000007)` with
+1-byte entry alignment, SysV AMD64 `_main` stubs (`55 48 89 E5 E8 ... 5D C3`),
+6-byte RIP-relative `FF 25 <disp32>` `__TEXT,__stubs` into `__DATA_CONST,__got`,
+`E8 <rel32>` call-site patching, DWARF `ARCH_DWARF_X64`, and `"omega-x64"`
+ad-hoc `LC_CODE_SIGNATURE` digests via `macho64_common.omg`.
+*/
+
+use {compiler_foundation}/arena_slab.omg as slab;
+use emit.omg as emit;
+use elf64.omg as elf64;
+use unwind_debug.omg as ud;
+use macho64_common.omg as mc;
+
+machine write_x64_main_stub_buf(buf: @mutable [u8; 81920], main_off: u64)
+requires main_off <= 65536 terminates? {
+    // 16-byte x86-64 SysV `_main` entry stub at file offset 0x4000 (16384):
+    //   0:     55              push rbp
+    //   1..3:  48 89 E5        mov rbp, rsp
+    //   4..8:  E8 <rel32>      call main (next RIP = 9, target = 16 + main_off => rel32 = 7 + main_off)
+    //   9:     5D              pop rbp
+    //  10:     C3              ret
+    //  11..15: 90 90 90 90 90  nop padding
+    buf[16384] = 85;
+    buf[16385] = 72; buf[16386] = 137; buf[16387] = 229;
+    buf[16388] = 232;
+    |mc|::put_u32_le_buf(buf, 16389, (7 + main_off) as u32);
+    buf[16393] = 93;
+    buf[16394] = 195;
+    buf[16395] = 144; buf[16396] = 144; buf[16397] = 144;
+    buf[16398] = 144; buf[16399] = 144;
+}
+
+// Standalone `macos_x86_64` Mach-O 64-bit executable emitter (refuses unresolved external relocations).
+public machine emit_macho64_x86_64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable |mc|::MachO64Image) -> bool terminates? {
+    |mc|::reset_macho64_image(img);
+    transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= |mc|::MACHO64_MAX_CODE && main_decl_id > 0 && main_decl_id < 512 {
+        true -> check_main(out, main_decl_id, img),
+        _ -> false
+    }
+    machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable |mc|::MachO64Image) -> bool
+    requires out.len <= |mc|::MACHO64_MAX_CODE, did < 512 terminates? {
+        transition out.decl_emitted[did] == 1 {
+            true -> check_off(out, out.decl_offsets[did], img),
+            _ -> false
+        }
+    }
+    machine check_off(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable |mc|::MachO64Image) -> bool
+    requires out.len <= |mc|::MACHO64_MAX_CODE terminates? {
+        transition main_off < out.len {
+            true -> build_img(out, main_off, img),
+            _ -> false
+        }
+    }
+    machine build_img(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable |mc|::MachO64Image) -> bool
+    requires out.len <= |mc|::MACHO64_MAX_CODE, main_off < out.len terminates? {
+        let total: u64 = |mc|::MACHO_SIG_OFFSET + |mc|::MACHO_SIG_SIZE; // 66168
+        img.dirty_end = total;
+        |mc|::write_static_macho_headers(@mutable img.bytes, out.len, |mc|::CPU_TYPE_X86_64, |mc|::CPU_SUBTYPE_X86_64_ALL, 4);
+        write_x64_main_stub_buf(@mutable img.bytes, main_off);
+        |mc|::copy_code_macho_buf(@mutable img.bytes, @out.bytes[..], out.len, 0);
+        let ident_x64: [u8; 9] = "omega-x64";
+        |mc|::write_static_code_signature(@mutable img.bytes, 16400 + out.len, @ident_x64[..]);
+        img.len = total;
+        img.ok = true;
+        true
+    }
+}
+
+// DWARF unwind + line-map `macos_x86_64` Mach-O 64-bit executable (`__TEXT,__eh_frame` + `__DWARF,__debug_line`).
+public machine emit_macho64_x64_debug(
+    out: @|emit|::OutputBuffer,
+    main_decl_id: u64,
+    ut: @|ud|::UnwindTable,
+    lm: @|ud|::LineMapTable,
+    src_name: @[u8],
+    img: @mutable |mc|::MachO64Image
+) -> bool terminates? {
+    |mc|::reset_macho64_image(img);
+    transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= 32752 && main_decl_id > 0 && main_decl_id < 512 {
+        true -> check_main(out, main_decl_id, ut, lm, src_name, img),
+        _ -> false
+    }
+    machine check_main(out: @|emit|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable |mc|::MachO64Image) -> bool
+    requires out.len <= 32752, did < 512 terminates? {
+        transition out.decl_emitted[did] == 1 {
+            true -> check_off(out, out.decl_offsets[did], ut, lm, src_name, img),
+            _ -> false
+        }
+    }
+    machine check_off(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable |mc|::MachO64Image) -> bool
+    requires out.len <= 32752 terminates? {
+        transition main_off < out.len {
+            true -> build_dbg(out, main_off, ut, lm, src_name, img),
+            _ -> false
+        }
+    }
+    machine build_dbg(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable |mc|::MachO64Image) -> bool
+    requires out.len <= 32752, main_off < out.len terminates? {
+        let total: u64 = |mc|::MACHO_SIG_OFFSET + |mc|::MACHO_SIG_SIZE; // 66168
+        img.dirty_end = total;
+        let eh_len: u64 = |ud|::write_dwarf_eh_frame(
+            ut, |ud|::ARCH_DWARF_X64, 4294983696, 4295016448, @mutable img.bytes[..], 49152, 57344
+        );
+        let dl_len: u64 = |ud|::write_dwarf_debug_line(
+            lm, 4294983696, src_name, @mutable img.bytes[..], 57344, 65536
+        );
+        transition eh_len > 0 && eh_len <= 8192 && dl_len > 0 && dl_len <= 8192 {
+            true -> finish_dbg(out, main_off, eh_len, dl_len, total, img),
+            _ -> false
+        }
+    }
+    machine finish_dbg(out: @|emit|::OutputBuffer, main_off: u64, eh_len: u64, dl_len: u64, total: u64, img: @mutable |mc|::MachO64Image) -> bool
+    requires out.len <= 32752, main_off < out.len, eh_len <= 8192, dl_len <= 8192 terminates? {
+        |mc|::write_dbg_macho_headers(
+            @mutable img.bytes, out.len, eh_len, dl_len,
+            |mc|::CPU_TYPE_X86_64, |mc|::CPU_SUBTYPE_X86_64_ALL, 4
+        );
+        write_x64_main_stub_buf(@mutable img.bytes, main_off);
+        |mc|::copy_code_macho_buf(@mutable img.bytes, @out.bytes[..], out.len, 0);
+        let ident_x64: [u8; 9] = "omega-x64";
+        |mc|::write_dbg_code_signature(@mutable img.bytes, 16400 + out.len, 49152 + eh_len, 57344 + dl_len, @ident_x64[..]);
+        img.len = total;
+        img.ok = true;
+        true
+    }
+}
+
+// Dynamic Mach-O x86-64 (`MH_EXECUTE` or `MH_DYLIB` `.dylib`) into `ImageView`.
+// Uses 6-byte `FF 25 <disp32>` `__TEXT,__stubs` into `__DATA_CONST,__got`, `E8 <rel32>`
+// call patching (`entry_alignment = 1`), 4 KiB page chained fixups, export trie, and `"omega-x64"` sig.
+public machine emit_macho64_x64_linked(
+    spec: @|mc|::MachOLinkSpec,
+    code: @[u8],
+    code_len: u64,
+    main_off: u64,
+    img: @mutable |slab|::ImageView,
+    b: @mutable [u8]
+) -> |mc|::MachOLinkedLayout terminates? {
+    let total: u64 = |mc|::MACHO_DYN_SIG_OFF + |mc|::MACHO_DYN_SIG_SIZE; // 57912
+    let main_ok: bool = spec.is_dylib || main_off < code_len;
+    let id_ok: bool = !spec.is_dylib || spec.install_name_len > 0;
+    transition code_len > 0 && code_len <= 12272 && main_ok && id_ok && code_len <= code.length && total <= img.cap && total <= b.length {
+        true -> do_emit(spec, code, code_len, main_off, total, img, b),
+        _ -> fail_m(img)
+    }
+    machine fail_m(img: @mutable |slab|::ImageView) -> |mc|::MachOLinkedLayout terminates? {
+        img.ok = false;
+        img.len = 0;
+        img.err_code = |slab|::SLAB_ERR_CAPACITY;
+        |mc|::macho_fail_linked_layout()
+    }
+    machine do_emit(spec: @|mc|::MachOLinkSpec, code: @[u8], code_len: u64, main_off: u64, total: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> |mc|::MachOLinkedLayout
+    requires code_len <= 12272 terminates? {
+        let z_ok: bool = |slab|::img_view_zero_range(img, b, 0, total);
+        let base_vm: u64 = match spec.is_dylib { true -> 0, _ -> 4294967296 };
+        let uc_off: u64 = match spec.is_dylib { true -> 16384, _ -> 16400 };
+        let fix_sz: u64 = |mc|::write_chained_fixups(spec, 4096, img, b, |mc|::MACHO_DYN_LINKEDIT_OFF);
+        let exp_off: u64 = match fix_sz <= 4096 { true -> |mc|::MACHO_DYN_LINKEDIT_OFF + ((fix_sz + 7) / 8) * 8, _ -> |mc|::MACHO_DYN_LINKEDIT_OFF };
+        let exp_sz: u64 = |mc|::write_exports_trie(spec, uc_off, img, b, exp_off);
+        let meta_ok: bool = z_ok && fix_sz > 0 && fix_sz <= 4096 && exp_sz > 0 && exp_sz <= 4096 && exp_off + exp_sz <= |mc|::MACHO_DYN_SIG_OFF;
+        mutable hcur: |mc|::MachOCursor;
+        let hdr_ok: bool = meta_ok && |mc|::write_dyn_headers_isa(
+            spec, base_vm, code_len, fix_sz, exp_off, exp_sz,
+            |mc|::CPU_TYPE_X86_64, |mc|::CPU_SUBTYPE_X86_64_ALL, 4, 6, 0, img, b, @mutable hcur
+        );
+        let txt_ok: bool = hdr_ok && write_text_and_stubs(spec, code, code_len, main_off, uc_off, img, b);
+        let got_ok: bool = txt_ok && |mc|::write_got_binds(spec, img, b, 0);
+        let exp_end: u64 = match exp_sz <= 4096 { true -> exp_off + exp_sz, _ -> exp_off };
+        let ident_x64: [u8; 9] = "omega-x64";
+        let sig_ok: bool = got_ok && |mc|::write_dyn_codesig_isa(spec, uc_off + code_len, exp_end, @ident_x64[..], img, b);
+        transition sig_ok {
+            true -> finish_m(base_vm, hcur.nc, hcur.szc, uc_off, fix_sz, exp_off, exp_sz, total, img),
+            _ -> fail_m(img)
+        }
+    }
+    machine finish_m(base_vm: u64, ncmds: u32, szcmds: u32, uc_off: u64, fix_sz: u64, exp_off: u64, exp_sz: u64, total: u64, img: @mutable |slab|::ImageView) -> |mc|::MachOLinkedLayout terminates? {
+        img.len = total;
+        img.ok = true;
+        |mc|::MachOLinkedLayout {
+            base_vmaddr: base_vm, ncmds: ncmds, sizeofcmds: szcmds, user_code_off: uc_off,
+            stubs_off: |mc|::MACHO_DYN_STUBS_OFF, got_off: |mc|::MACHO_DYN_GOT_OFF,
+            fixups_off: |mc|::MACHO_DYN_LINKEDIT_OFF, fixups_size: fix_sz,
+            exports_off: exp_off, exports_size: exp_sz,
+            sig_off: |mc|::MACHO_DYN_SIG_OFF, sig_size: |mc|::MACHO_DYN_SIG_SIZE,
+            total_file_bytes: total, ok: true
+        }
+    }
+    machine write_text_and_stubs(spec: @|mc|::MachOLinkSpec, code: @[u8], code_len: u64, main_off: u64, uc_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
+        let rel_main: u32 = match main_off <= 16384 { true -> (7 + main_off) as u32, _ -> 0 };
+        let ok_m: bool = match spec.is_dylib {
+            true -> true,
+            _ -> |slab|::img_view_put_u8(img, b, 16384, 85)
+              && |slab|::img_view_put_u8(img, b, 16385, 72)
+              && |slab|::img_view_put_u8(img, b, 16386, 137)
+              && |slab|::img_view_put_u8(img, b, 16387, 229)
+              && |slab|::img_view_put_u8(img, b, 16388, 232)
+              && |slab|::img_view_put_u32_le(img, b, 16389, rel_main)
+              && |slab|::img_view_put_u8(img, b, 16393, 93)
+              && |slab|::img_view_put_u8(img, b, 16394, 195)
+              && |slab|::img_view_put_u8(img, b, 16395, 144)
+              && |slab|::img_view_put_u8(img, b, 16396, 144)
+              && |slab|::img_view_put_u8(img, b, 16397, 144)
+              && |slab|::img_view_put_u8(img, b, 16398, 144)
+              && |slab|::img_view_put_u8(img, b, 16399, 144)
+        };
+        let ok_c: bool = ok_m && |slab|::img_view_copy_slice(img, b, uc_off, code, code_len);
+        let ok_s: bool = ok_c && write_stubs(spec, img, b, 0);
+        ok_s && patch_calls(spec, uc_off, code_len, img, b, 0)
+    }
+    machine write_stubs(spec: @|mc|::MachOLinkSpec, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool terminates? {
+        transition i < (spec.import_count as u64) && i < |mc|::MACHO_MAX_IMPORTS {
+            true -> step_st(spec, img, b, i),
+            _ -> true
+        }
+    }
+    machine step_st(spec: @|mc|::MachOLinkSpec, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
+    requires i < |mc|::MACHO_MAX_IMPORTS terminates? {
+        // 6-byte `jmp qword ptr [rip + disp32]` (`FF 25 <disp32>`) into `__DATA_CONST,__got[i]`:
+        let sp: u64 = |mc|::MACHO_DYN_STUBS_OFF + i * 6;
+        let slot: u64 = |mc|::MACHO_DYN_GOT_OFF + i * 8;
+        let next_rip: u64 = sp + 6;
+        let slot_w: u32 in |numeric_policy|::Wrapping = (slot as u32) as + |numeric_policy|::Wrapping;
+        let rip_w: u32 in |numeric_policy|::Wrapping = (next_rip as u32) as + |numeric_policy|::Wrapping;
+        let disp32: u32 = (slot_w - rip_w) as - |numeric_policy|::Wrapping;
+        let ok: bool = |slab|::img_view_put_u8(img, b, sp, 255)
+            && |slab|::img_view_put_u8(img, b, sp + 1, 37)
+            && |slab|::img_view_put_u32_le(img, b, sp + 2, disp32);
+        transition ok { true -> write_stubs(spec, img, b, i + 1), _ -> false }
+    }
+    machine patch_calls(spec: @|mc|::MachOLinkSpec, uc_off: u64, code_len: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], k: u64) -> bool terminates? {
+        transition k < (spec.call_patch_count as u64) && k < |mc|::MACHO_MAX_PATCHES {
+            true -> step_pc(spec, uc_off, code_len, img, b, k),
+            _ -> true
+        }
+    }
+    machine step_pc(spec: @|mc|::MachOLinkSpec, uc_off: u64, code_len: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], k: u64) -> bool
+    requires k < |mc|::MACHO_MAX_PATCHES terminates? {
+        let coff: u64 = spec.call_code_off[k] as u64;
+        let imp_i: u64 = spec.call_imp_idx[k] as u64;
+        let site: u64 = match uc_off <= 65536 && coff <= 65536 { true -> uc_off + coff, _ -> 0 };
+        let tgt: u64 = match imp_i < |mc|::MACHO_MAX_IMPORTS { true -> |mc|::MACHO_DYN_STUBS_OFF + imp_i * 6, _ -> 0 };
+        let tgt_w: u32 in |numeric_policy|::Wrapping = (tgt as u32) as + |numeric_policy|::Wrapping;
+        let next_w: u32 in |numeric_policy|::Wrapping = ((site + 5) as u32) as + |numeric_policy|::Wrapping;
+        let rel32: u32 = (tgt_w - next_w) as - |numeric_policy|::Wrapping;
+        let ok: bool = coff <= 65536 && coff + 5 <= code_len && imp_i < (spec.import_count as u64)
+            && |slab|::img_view_put_u8(img, b, site, 232)
+            && |slab|::img_view_put_u32_le(img, b, site + 1, rel32);
+        transition ok { true -> patch_calls(spec, uc_off, code_len, img, b, k + 1), _ -> false }
+    }
+}
+
+// --- Streaming `macos_x86_64` Helpers ---
+
+public machine compute_macho64_x64_stream_layout(code_len: u64) -> |mc|::MachO64StreamLayout terminates? {
+    |mc|::compute_macho64_stream_layout(code_len, true)
+}
+
+public machine write_macho64_x64_stream_header(
+    lay: |mc|::MachO64StreamLayout,
+    img: @mutable |slab|::ImageView,
+    b: @mutable [u8]
+) -> u64 terminates? {
+    match lay.is_x86_64 {
+        true -> |mc|::write_macho64_stream_header(lay, img, b),
+        _ -> 0
+    }
+}
+
+public machine write_macho64_x64_stream_entry_stub(
+    lay: |mc|::MachO64StreamLayout,
+    main_off: u64,
+    img: @mutable |slab|::ImageView,
+    b: @mutable [u8]
+) -> u64 terminates? {
+    match lay.is_x86_64 {
+        true -> |mc|::write_macho64_stream_entry_stub(lay, main_off, img, b),
+        _ -> 0
+    }
+}
+
+public machine write_macho64_x64_stream_codesig_header(
+    lay: |mc|::MachO64StreamLayout,
+    img: @mutable |slab|::ImageView,
+    b: @mutable [u8]
+) -> u64 terminates? {
+    match lay.is_x86_64 {
+        true -> |mc|::write_macho64_stream_codesig_header(lay, img, b),
+        _ -> 0
+    }
+}

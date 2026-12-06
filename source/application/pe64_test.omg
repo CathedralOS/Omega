@@ -13,7 +13,9 @@ use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pe64.omg as pe64;
 use {compiler_psi_to_native}/elf64.omg as elf64;
+use {compiler_psi_to_native}/macho64_common.omg as macho_c;
 use {compiler_psi_to_native}/macho64_arm64.omg as macho64;
+use {compiler_psi_to_native}/macho64_x64.omg as macho64_x64;
 use {compiler_psi_to_native}/elf64_arm64.omg as elf64_a64;
 use {compiler_psi_to_native}/pe64_arm64.omg as pe64_a64;
 use e2e_helpers.omg as e2e;
@@ -1543,11 +1545,11 @@ machine test_macos_x86_64_and_6target_streaming(
     let compiled: bool = |index|::scan_file(@src[..], ts, prog)
         && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_SYSV64, out);
-    mutable m1: |macho64|::MachO64Arm64Image;
-    mutable m2: |macho64|::MachO64Arm64Image;
-    let ok_m1: bool = compiled && |macho64|::emit_macho64_x86_64(out, 1, @mutable m1);
-    let ok_m2: bool = ok_m1 && |macho64|::emit_macho64_x86_64(out, 1, @mutable m2);
+        && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_MACOS_X64, out);
+    mutable m1: |macho_c|::MachO64Image;
+    mutable m2: |macho_c|::MachO64Image;
+    let ok_m1: bool = compiled && |macho64_x64|::emit_macho64_x86_64(out, 1, @mutable m1);
+    let ok_m2: bool = ok_m1 && |macho64_x64|::emit_macho64_x86_64(out, 1, @mutable m2);
     // Verify Mach-O magic 0xFEEDFACF, CPU_TYPE_X86_64 (0x01000007 -> 07 00 00 01), CPU_SUBTYPE_X86_64_ALL (3),
     // x86-64 `_main` stub at 0x4000 (55 48 89 E5 E8 ... 5D C3), CS_SuperBlob magic 0xFADE0CC0 at 0x10000,
     // and repeat determinism:
@@ -1560,7 +1562,7 @@ machine test_macos_x86_64_and_6target_streaming(
         && m1.bytes[65536] == 250 && m1.bytes[65537] == 222 && m1.bytes[65538] == 12 && m1.bytes[65539] == 192
         && slice_bytes_eq(@m1.bytes[0..66168], @m2.bytes[0..66168], 66168);
     // Negative twin: invalid main_decl_id == 0 fails closed:
-    let macho_neg_ok: bool = !|macho64|::emit_macho64_x86_64(out, 0, @mutable m2) && !m2.ok && m2.len == 0;
+    let macho_neg_ok: bool = !|macho64_x64|::emit_macho64_x86_64(out, 0, @mutable m2) && !m2.ok && m2.len == 0;
 
     // 3. 10 MiB streaming ImageView headers for ELF64 x86-64, ELF64 ARM64, PE64 ARM64, Mach-O ARM64, Mach-O x86-64:
     mutable eh: [u8; 256];
@@ -1581,8 +1583,8 @@ machine test_macos_x86_64_and_6target_streaming(
     let pe_a64_uc: u64 = |pe64_a64|::write_pe64_arm64_linked_text_prefix(@pe_a64_spec, pe_a64_lay, 0, @mutable pe_pv, @mutable pe_pref[..]);
     let pe_a64_ok: bool = pe_a64_pop && pe_a64_lay.ok && pe_a64_uc >= 24 && pe_pv.ok;
 
-    let ml_a64: |macho64|::MachO64StreamLayout = |macho64|::compute_macho64_stream_layout(10485760, false);
-    let ml_x64: |macho64|::MachO64StreamLayout = |macho64|::compute_macho64_stream_layout(10485760, true);
+    let ml_a64: |macho_c|::MachO64StreamLayout = |macho64|::compute_macho64_stream_layout(10485760, false);
+    let ml_x64: |macho_c|::MachO64StreamLayout = |macho64_x64|::compute_macho64_x64_stream_layout(10485760);
     mutable mh: [u8; 4096];
     mutable mv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
     mutable mp: [u8; 16];
@@ -1590,11 +1592,11 @@ machine test_macos_x86_64_and_6target_streaming(
     mutable ms: [u8; 120];
     mutable msv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 120, 0);
     let macho_stream_ok: bool = ml_a64.ok && ml_x64.ok
-        && |macho64|::write_macho64_stream_header(ml_x64, @mutable mv, @mutable mh[..]) == 4096
+        && |macho64_x64|::write_macho64_x64_stream_header(ml_x64, @mutable mv, @mutable mh[..]) == 4096
         && mh[4] == 7 && mh[7] == 1
-        && |macho64|::write_macho64_stream_entry_stub(ml_x64, 0, @mutable mpv, @mutable mp[..]) == 16
+        && |macho64_x64|::write_macho64_x64_stream_entry_stub(ml_x64, 0, @mutable mpv, @mutable mp[..]) == 16
         && mp[0] == 85 && mp[4] == 232 && mp[10] == 195
-        && |macho64|::write_macho64_stream_codesig_header(ml_x64, @mutable msv, @mutable ms[..]) == 120
+        && |macho64_x64|::write_macho64_x64_stream_codesig_header(ml_x64, @mutable msv, @mutable ms[..]) == 120
         && ms[0] == 250 && ms[1] == 222 && ms[2] == 12 && ms[3] == 192;
 
     // 4. AArch64 streaming call-fixup patching (`patch_output_view_arm64_call_fixups`) + negative twin:
