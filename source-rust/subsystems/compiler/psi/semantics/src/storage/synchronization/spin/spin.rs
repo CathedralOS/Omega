@@ -1451,7 +1451,8 @@ pub(in crate::storage::synchronization) fn atomic_dependent_cycle_status(
     let mut observed_callees = Facts::<semantic_vocabulary::MachineId, bool>::default();
     let mut callee_may_observe = |callee: TargetMachineCallable| -> bool {
         if let TargetMachineCallable::Boundary(b_slot) = callee
-            && returned::is_inert_compiler_boundary(module, b_slot)
+            && (returned::is_inert_compiler_boundary(module, b_slot)
+                || returned::is_non_atomic_external_boundary(module, b_slot))
         {
             return false;
         }

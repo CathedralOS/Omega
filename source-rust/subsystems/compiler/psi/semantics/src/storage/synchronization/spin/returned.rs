@@ -32,6 +32,125 @@ pub(in crate::storage::synchronization) fn is_inert_compiler_boundary(
         })
 }
 
+fn structural_type_may_contain_atomic(
+    module: &TerminalModule,
+    root: semantic_vocabulary::StructuralTypeId,
+) -> bool {
+    use terminal_psi::{StructuralFieldType, StructuralTypeShape};
+    let mut pending = vec![root];
+    let mut visited = Facts::<semantic_vocabulary::StructuralTypeId, ()>::default();
+    while let Some(current) = pending.pop() {
+        if visited.insert(current, ()).is_some() {
+            continue;
+        }
+        let Some(declaration) = module.structural_type(current) else {
+            return true;
+        };
+        if declaration.has_erased_lifetimes {
+            return true;
+        }
+        let inspect_fields = |fields: &[terminal_psi::StructuralFieldDeclaration],
+                              pending: &mut Vec<semantic_vocabulary::StructuralTypeId>|
+         -> bool {
+            for field in fields {
+                if field.relevance.is_erased() {
+                    continue;
+                }
+                match &field.field_type {
+                    StructuralFieldType::Scalar(_)
+                    | StructuralFieldType::BoundedInteger(_)
+                    | StructuralFieldType::RefinedScalar(_)
+                    | StructuralFieldType::IeeeFloat(_)
+                    | StructuralFieldType::ByteSequence(_)
+                    | StructuralFieldType::PredicateByteSequence { .. }
+                    | StructuralFieldType::Erased { .. } => {}
+                    StructuralFieldType::Atomic(_)
+                    | StructuralFieldType::AtomicBoundedInteger(_) => return true,
+                    StructuralFieldType::Structural(nested) => pending.push(*nested),
+                }
+            }
+            false
+        };
+        match &declaration.shape {
+            StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_) => {}
+            StructuralTypeShape::Reference { referent, .. } => pending.push(*referent),
+            StructuralTypeShape::ElementView { element, .. }
+            | StructuralTypeShape::FixedArray { element, .. } => pending.push(*element),
+            StructuralTypeShape::Record { fields, .. } => {
+                if inspect_fields(fields, &mut pending) {
+                    return true;
+                }
+            }
+            StructuralTypeShape::Sum { cases } => {
+                if cases
+                    .iter()
+                    .any(|case| inspect_fields(&case.fields, &mut pending))
+                {
+                    return true;
+                }
+            }
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                if inspect_fields(fields, &mut pending)
+                    || cases
+                        .iter()
+                        .any(|case| inspect_fields(&case.fields, &mut pending))
+                {
+                    return true;
+                }
+            }
+            StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::TypeParameter => return true,
+        }
+    }
+    false
+}
+
+/// Returns `true` for foreign ABI or compiler-hosted external I/O boundaries
+/// that take no callbacks, perform no synchronous re-entry, and touch no
+/// atomic-bearing or opaque storage, so they cannot observe private atomic
+/// cells in this module.
+pub(in crate::storage::synchronization) fn is_non_atomic_external_boundary(
+    module: &TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    let Some(row) = module.boundary_machine(boundary) else {
+        return false;
+    };
+    if row.declaration.as_ref().is_some_and(|decl| {
+        matches!(
+            decl.execution,
+            terminal_psi::CheckedBoundaryExecution::HostedPrimitive { .. }
+                | terminal_psi::CheckedBoundaryExecution::NumericPrimitive
+                | terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
+        )
+    }) {
+        return true;
+    }
+    let Ok(abi) = module.boundary_calling_abi(boundary) else {
+        return false;
+    };
+    let Ok(storage) = &abi.storage else {
+        return false;
+    };
+    storage.telescope.binders.is_empty()
+        && storage.telescope.direct_callbacks.is_empty()
+        && row.published_synchronous_entries.is_empty()
+        && row
+            .attachment
+            .is_none_or(|ty| !structural_type_may_contain_atomic(module, ty))
+        && row
+            .structural_parameters
+            .iter()
+            .all(|param| !structural_type_may_contain_atomic(module, param.structural_type))
+        && row
+            .result
+            .structural()
+            .is_none_or(|ty| !structural_type_may_contain_atomic(module, ty))
+}
+
 /// Whole-module O(V + E) equivalent of
 /// `module.machines.iter().any(|machine| may_spin(module, machine))`.
 /// Computes direct non-store atomic observers first and propagates backward
@@ -71,6 +190,7 @@ pub(super) fn may_any_machine_spin(
                 && !call.structural_arguments.is_empty()
                 && let TargetMachineCallable::Boundary(b_slot) = call.callee
                 && !is_inert_compiler_boundary(module, b_slot)
+                && !is_non_atomic_external_boundary(module, b_slot)
                 && !matches!(
                     boundary(b_slot),
                     Some(super::super::selected::SelectedCall::Local(_))
@@ -233,7 +353,8 @@ pub(super) fn may_observe(module: &TerminalModule, entry: TargetMachineCallable)
     while let Some(call) = pending.pop() {
         let TargetMachineCallable::Machine(id) = call else {
             if let TargetMachineCallable::Boundary(b_slot) = call
-                && is_inert_compiler_boundary(module, b_slot)
+                && (is_inert_compiler_boundary(module, b_slot)
+                    || is_non_atomic_external_boundary(module, b_slot))
             {
                 continue;
             }
@@ -486,5 +607,261 @@ fn map_word(word: Word, call: &ForwardedWait) -> Option<Word> {
                 positive,
             }))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        AtomicCellType, BoundaryMachineId, CallbackRequirementId, CallingDeclarationOwner,
+        CallingSignatureId, IntegerSign, IntegerType, PlaceId, ScalarType, StaticMachineBinderId,
+        StructuralTypeId,
+    };
+    use terminal_psi::{
+        BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+        BoundaryParameterKind, CallingAbiDeclaration, CallingAbiStorage, CallingCallbackBinder,
+        CallingSignatureDeclaration, CallingSignatureTelescope, CheckedBoundaryCallable,
+        CheckedBoundaryExecution, CheckedMachineDeclaration, NominalDeclarationIdentity,
+        StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    fn boundary_decl(
+        id: u64,
+        execution: CheckedBoundaryExecution,
+        structural_parameters: Vec<StructuralParameterDeclaration>,
+    ) -> BoundaryMachineDeclaration {
+        let b_id = BoundaryMachineId::new(id).unwrap();
+        BoundaryMachineDeclaration {
+            id: b_id,
+            declaration: Some(CheckedBoundaryCallable {
+                service_declaration: [0; 32],
+                source: CheckedMachineDeclaration {
+                    machine: NominalDeclarationIdentity::new(TerminalIdentityIndex::ABSENT),
+                    state: NominalDeclarationIdentity::new(TerminalIdentityIndex::ABSENT),
+                    semantic_declaration: TerminalIdentityIndex::ABSENT,
+                    parameter_types: Vec::new(),
+                    callable: TerminalIdentityIndex::ABSENT,
+                    result_type: TerminalIdentityIndex::ABSENT,
+                    contract: [0; 32],
+                    published_may_suspend: false,
+                    published_may_block: false,
+                    specialization: None,
+                },
+                execution,
+                method_arguments: Vec::new(),
+            }),
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: semantic_vocabulary::BoundaryRequirementKind::Trait,
+            completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+            unconditional_termination: true,
+            identity: TerminalIdentityIndex::ABSENT,
+            owner: NominalDeclarationIdentity::new(TerminalIdentityIndex::ABSENT),
+            attachment: None,
+            parameter_order: structural_parameters
+                .iter()
+                .map(|_| BoundaryParameterKind::Structural)
+                .collect(),
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters,
+            result: BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        }
+    }
+
+    fn structural_param(ty_id: u64) -> StructuralParameterDeclaration {
+        StructuralParameterDeclaration {
+            place: PlaceId::new(1).unwrap(),
+            position: 0,
+            structural_type: StructuralTypeId::new(ty_id).unwrap(),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::MutableBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }
+    }
+
+    fn calling_abi(id: u64, with_callback: bool) -> CallingAbiDeclaration {
+        let mut binders = Vec::new();
+        if with_callback {
+            binders.push(CallingCallbackBinder {
+                binder: StaticMachineBinderId::new(1).unwrap(),
+                requirement: CallbackRequirementId::new(1).unwrap(),
+                requirement_identity: TerminalIdentityIndex::ABSENT,
+                static_machine_ordinal: 0,
+                invokes_synchronously: false,
+            });
+        }
+        CallingAbiDeclaration {
+            id: CallingSignatureId::new(id).unwrap(),
+            requirement_identity: TerminalIdentityIndex::ABSENT,
+            declaring_application: TerminalIdentityIndex::ABSENT,
+            default_eligible: false,
+            operands: Vec::new(),
+            formals: Vec::new(),
+            physical_owner: Ok(CallingDeclarationOwner::BoundaryTrait),
+            storage: Ok(CallingAbiStorage {
+                parameters: Vec::new(),
+                result: None,
+                telescope: CallingSignatureTelescope {
+                    parameters: Vec::new(),
+                    binders,
+                    direct_callbacks: Vec::new(),
+                },
+            }),
+        }
+    }
+
+    #[test]
+    fn non_atomic_external_boundaries_exclude_plain_foreign_and_hosted_io_only() {
+        let i32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+        let u32_atomic = AtomicCellType::from_scalar(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+        ))
+        .unwrap();
+        let mut module = TerminalModule::declarations();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: TerminalIdentityIndex::ABSENT,
+                quotient_carrier: None,
+                id: StructuralTypeId::new(1).unwrap(),
+                identity: TerminalIdentityIndex::ABSENT,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                requires: Vec::new(),
+                scalar_restriction: None,
+                shape: StructuralTypeShape::PrimitiveScalar(i32_ty),
+            });
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: TerminalIdentityIndex::ABSENT,
+                quotient_carrier: None,
+                id: StructuralTypeId::new(2).unwrap(),
+                identity: TerminalIdentityIndex::ABSENT,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                requires: Vec::new(),
+                scalar_restriction: None,
+                shape: StructuralTypeShape::AtomicCell(u32_atomic),
+            });
+
+        let b_hosted = BoundaryMachineId::new(1).unwrap();
+        let b_plain_foreign = BoundaryMachineId::new(2).unwrap();
+        let b_atomic_foreign = BoundaryMachineId::new(3).unwrap();
+        let b_callback_foreign = BoundaryMachineId::new(4).unwrap();
+        let b_provider = BoundaryMachineId::new(5).unwrap();
+
+        module.interfaces.boundary_machines.extend([
+            boundary_decl(
+                1,
+                CheckedBoundaryExecution::HostedPrimitive {
+                    operation: language_core::sealed_intrinsics::HostedOperation::ConsoleReadByte,
+                    requirement: b_hosted,
+                },
+                Vec::new(),
+            ),
+            boundary_decl(
+                2,
+                CheckedBoundaryExecution::Provider,
+                vec![structural_param(1)],
+            ),
+            boundary_decl(
+                3,
+                CheckedBoundaryExecution::Provider,
+                vec![structural_param(2)],
+            ),
+            boundary_decl(
+                4,
+                CheckedBoundaryExecution::Provider,
+                vec![structural_param(1)],
+            ),
+            boundary_decl(5, CheckedBoundaryExecution::Provider, Vec::new()),
+        ]);
+
+        let sig_plain = CallingSignatureId::new(1).unwrap();
+        let sig_cb = CallingSignatureId::new(2).unwrap();
+        module
+            .interfaces
+            .calling_abi_signatures
+            .extend([calling_abi(1, false), calling_abi(2, true)]);
+        module.interfaces.calling_signatures.extend([
+            CallingSignatureDeclaration {
+                boundary: b_plain_foreign,
+                application: Ok(sig_plain),
+            },
+            CallingSignatureDeclaration {
+                boundary: b_atomic_foreign,
+                application: Ok(sig_plain),
+            },
+            CallingSignatureDeclaration {
+                boundary: b_callback_foreign,
+                application: Ok(sig_cb),
+            },
+        ]);
+
+        // Positive: hosted console I/O and callback-free plain foreign ABI do not observe atomics.
+        assert!(is_non_atomic_external_boundary(&module, b_hosted));
+        assert!(!may_observe(
+            &module,
+            TargetMachineCallable::Boundary(b_hosted)
+        ));
+        assert!(is_non_atomic_external_boundary(&module, b_plain_foreign));
+        assert!(!may_observe(
+            &module,
+            TargetMachineCallable::Boundary(b_plain_foreign)
+        ));
+
+        // Negative twins: atomic-bearing foreign ABI, callback-taking foreign ABI,
+        // and Omega Provider boundaries without Calling ABI remain atomic-observing.
+        assert!(!is_non_atomic_external_boundary(&module, b_atomic_foreign));
+        assert!(may_observe(
+            &module,
+            TargetMachineCallable::Boundary(b_atomic_foreign)
+        ));
+        assert!(!is_non_atomic_external_boundary(
+            &module,
+            b_callback_foreign
+        ));
+        assert!(may_observe(
+            &module,
+            TargetMachineCallable::Boundary(b_callback_foreign)
+        ));
+        assert!(!is_non_atomic_external_boundary(&module, b_provider));
+        assert!(may_observe(
+            &module,
+            TargetMachineCallable::Boundary(b_provider)
+        ));
     }
 }
