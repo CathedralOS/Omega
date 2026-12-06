@@ -85,3 +85,19 @@ fn a_product_premise_bounds_only_what_its_factors_order() {
         &INVARIANT.replace("acc + (n + 1) * n <= 10100", "acc + n <= 10100")
     ));
 }
+
+#[test]
+fn weighted_budget_can_exclude_the_digit_counters_upper_endpoint() {
+    let budget =
+        include_str!("../../../../tests/fixtures/proofs/positive/weighted_counter_bound/main.omg");
+    let valid = judged(budget, false);
+    assert!(matches!(valid, RouteVerdict::Accepted(_)), "{valid:?}");
+    // With a budget of 1000, rest=100 and count=9 pass 10 to consume.
+    let invalid = judged(&budget.replace("<= 999", "<= 1000"), false);
+    assert!(
+        matches!(invalid, RouteVerdict::Rejected { ref unproved, .. }
+            if unproved.iter().any(|row| matches!(row.kind,
+                terminal_check_tables::obligations::ObligationKind::CallRequirement { .. }))),
+        "{invalid:?}"
+    );
+}

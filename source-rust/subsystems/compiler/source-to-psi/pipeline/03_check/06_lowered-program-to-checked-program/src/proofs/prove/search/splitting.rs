@@ -425,6 +425,77 @@ impl<'a> Prover<'a> {
         Some(branches)
     }
 
+    /// A bound on a sum may exclude an endpoint of one operand even though
+    /// its separate interval still includes it. Split on the strict order
+    /// at one known endpoint and check the goal under both Boolean outcomes.
+    pub(in crate::proofs::prove) fn split_integer_bound(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        if self.floor_only() || self.branch {
+            return None;
+        }
+        let (_, goal_left, goal_right) = order_with_closed_endpoint(goal)?;
+        let (upper, limit) = match goal_right.integer_value() {
+            Some(value) => (true, value),
+            None => (false, goal_left.integer_value()?),
+        };
+        let mut bounded = std::collections::BTreeSet::new();
+        for fact in &self.facts {
+            let relation = fact.proposition();
+            if math_order_with_closed_endpoint(relation).is_some() {
+                relation.visit_value_ids(|id| {
+                    bounded.insert(id);
+                });
+            }
+        }
+        if bounded.is_empty() {
+            return None;
+        }
+        let mut operands = std::collections::BTreeSet::new();
+        for subject in self.definition_closure(proposition_subjects(goal)) {
+            subject.visit_value_ids(|id| {
+                operands.insert(id);
+                true
+            });
+        }
+        // A call's published result equality names its operands even when its
+        // result has no executable arithmetic definition in the caller.
+        let mut related = operands.clone();
+        for fact in &self.facts {
+            let equation = fact.proposition();
+            if matches!(equation, Proposition::IntegerMathEqual(..))
+                && equation.any_value_id(|id| operands.contains(&id))
+            {
+                equation.visit_value_ids(|id| {
+                    related.insert(id);
+                });
+            }
+        }
+        let candidates = self.facts.iter().filter_map(|fact| {
+            let Proposition::LessOrEqual(left, right) = fact.proposition() else {
+                return None;
+            };
+            let (subject, endpoint) = if upper { (left, right) } else { (right, left) };
+            let ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Integer(integer),
+            } = subject
+            else {
+                return None;
+            };
+            let endpoint = endpoint.integer_value()?;
+            (bounded.contains(id) && related.contains(id))
+                .then_some((integer, left, right, endpoint))
+        });
+        // Spend at most one pair of branches. Prefer the requested limit when
+        // more than one known endpoint is connected to the goal.
+        let (integer, left, right, _) = candidates.max_by_key(|(_, _, _, at)| *at == limit)?;
+        let comparison =
+            ScalarTerm::integer_less_than(*integer, left.clone(), right.clone()).ok()?;
+        self.split_boolean(comparison, goal)
+    }
+
     /// A Boolean equality can describe two cases for the same result. If neither
     /// alternative follows alone, prove both under the result's two possible values.
     pub(in crate::proofs::prove) fn split_boolean_alternatives(
@@ -457,7 +528,10 @@ impl<'a> Prover<'a> {
             });
             (!fixed).then_some(id)
         })?;
-        let value = ScalarTerm::value(id, ScalarType::Boolean);
+        self.split_boolean(ScalarTerm::value(id, ScalarType::Boolean), goal)
+    }
+
+    fn split_boolean(&mut self, value: ScalarTerm, goal: &Proposition) -> Option<ProofNode> {
         let parts = [false, true]
             .map(|literal| Proposition::Equal(value.clone(), ScalarTerm::Boolean(literal)));
         let Some(before) = reserve_cases(

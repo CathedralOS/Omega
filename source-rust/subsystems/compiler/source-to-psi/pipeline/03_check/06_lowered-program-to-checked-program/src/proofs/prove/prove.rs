@@ -1626,7 +1626,8 @@ impl<'a> Prover<'a> {
         }
         let fallback = self
             .unreachable(goal)
-            .or_else(|| self.split_boolean_alternatives(goal));
+            .or_else(|| self.split_boolean_alternatives(goal))
+            .or_else(|| self.split_integer_bound(goal));
         if fallback.is_none() && share_conjunction_split {
             self.case_combinations_exhausted = true;
             self.subgoal_case_exhausted = true;

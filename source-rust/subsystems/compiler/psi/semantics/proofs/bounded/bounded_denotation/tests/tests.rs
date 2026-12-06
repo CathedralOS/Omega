@@ -878,6 +878,20 @@ fn boolean_case_exhaustion_uses_only_the_scrutinee() {
 }
 
 #[test]
+fn boolean_cases_cover_a_computed_integer_comparison() {
+    let ty = u8_ty();
+    let ctx = ctx_int(&[0, 1], ty);
+    let comparison = ScalarTerm::integer_less_than(ty, val(0, ty), val(1, ty)).unwrap();
+    let cases = Proposition::Disjunction(
+        [false, true]
+            .map(|literal| eq(comparison.clone(), ScalarTerm::Boolean(literal)))
+            .into(),
+    );
+    let proof = node(cases.clone(), ProofRule::StructuralCaseExhaustion);
+    verify_and_forge(&ctx, &cases, &[], &[], &proof);
+}
+
+#[test]
 fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {
     let u8 = u8_ty();
     // Closed truth tables: empty signature + wrong-value rejection
