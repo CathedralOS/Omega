@@ -196,6 +196,32 @@ pub(super) fn hoist_loop_invariants(
         }
     }
 
+    // Stage 07 assigns every edge-transfer argument/parameter and every tied pair
+    // into one `SameHomeComponent` and rejects if any two members interfere.
+    // Never hoist an instruction whose defined register belongs to a
+    // `SameHomeComponent`, because hoisting extends its live range across the
+    // loop and can make it overlap its target block parameter or tied partner.
+    let mut protected_same_home_vregs: HashSet<VirtualRegisterId> = HashSet::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            for op in &inst.operands {
+                if let Some(tied_op) = op.tied_to {
+                    protected_same_home_vregs.insert(op.virtual_register);
+                    if let Some(used_op) = inst.operand(tied_op) {
+                        protected_same_home_vregs.insert(used_op.virtual_register);
+                    }
+                }
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, register| {
+                if matches!(role, EdgeRegister::Argument | EdgeRegister::Parameter) {
+                    protected_same_home_vregs.insert(register);
+                }
+            });
+        }
+    }
+
     let mut total_changed = false;
 
     for (header, loop_blocks) in loops_by_header {
@@ -296,6 +322,7 @@ pub(super) fn hoist_loop_invariants(
                         && inst.operands.iter().all(|o| match o.access {
                             RegisterOperandAccess::Def => {
                                 !multi_def_vregs.contains(&o.virtual_register)
+                                    && !protected_same_home_vregs.contains(&o.virtual_register)
                                     && def_counts.get(&o.virtual_register).copied() == Some(1)
                             }
                             RegisterOperandAccess::Use => !loop_defs.contains(&o.virtual_register),
