@@ -260,20 +260,24 @@ impl Program<'_> {
             ScalarTerm::value(result, ScalarType::Boolean),
             ScalarTerm::Boolean(false),
         );
-        let statement = Proposition::Conjunction(vec![
-            Proposition::Implication {
-                premise: Box::new(holds.clone()),
-                conclusion: Box::new(returned.clone()),
-            },
-            Proposition::Implication {
-                premise: Box::new(returned),
-                conclusion: Box::new(holds.clone()),
-            },
-            Proposition::Implication {
-                premise: Box::new(refuted),
-                conclusion: Box::new(crate::read::clauses::contracts::negated(holds)),
-            },
-        ]);
+        let statement = match holds {
+            Proposition::Truth => returned,
+            Proposition::Falsehood => refuted,
+            holds => Proposition::Conjunction(vec![
+                Proposition::Implication {
+                    premise: Box::new(holds.clone()),
+                    conclusion: Box::new(returned.clone()),
+                },
+                Proposition::Implication {
+                    premise: Box::new(returned),
+                    conclusion: Box::new(holds.clone()),
+                },
+                Proposition::Implication {
+                    premise: Box::new(refuted),
+                    conclusion: Box::new(crate::read::clauses::contracts::negated(holds)),
+                },
+            ]),
+        };
         let declaration = self.selected_clause_declaration(id, supplier, requirement, member)?;
         self.applied_operations.push(crate::read::AppliedOperation {
             owner: id,
@@ -552,7 +556,10 @@ impl Program<'_> {
         let implementation = table
             .name_path_node(call.receiver)
             .map(|name| name.symbol)
-            .filter(|&receiver| typed.conformance_by_symbol(receiver).is_some());
+            .filter(|&receiver| {
+                typed.conformance_by_symbol(receiver).is_some()
+                    || self.record_parameter(receiver).is_some()
+            });
         if !call.receiver.is_valid() || implementation.is_none() {
             let Ok(literal) = other else {
                 return Ok(None);
@@ -570,20 +577,6 @@ impl Program<'_> {
             }));
         }
         let mut term = self.clause_term(id, scope, applied, ClauseUse::Proposition)?;
-        let ClauseTerm::Proposition(Proposition::DeclarationIdentity(identity)) = &mut term else {
-            return Err(refuse_at(
-                id,
-                Unserved::Contract("applied comparison is not a Boolean result"),
-            ));
-        };
-        let mut identity = std::mem::replace(
-            identity,
-            semantic_vocabulary::ClauseIdentity {
-                values: Vec::new(),
-                left: 0,
-                right: 0,
-            },
-        );
         let stated_term = match other {
             Ok(literal) => ScalarTerm::Boolean(literal == (comparison == BinaryOperator::Equal)),
             Err(other) => match self.clause_term(
@@ -601,14 +594,63 @@ impl Program<'_> {
                 }
             },
         };
-        let stated = identity
-            .values
-            .get_mut(identity.right as usize)
-            .ok_or_else(|| {
-                crate::publication::identity(id, "applied comparison lost its result")
-            })?;
-        stated.operand = ClauseOperand::Scalar(stated_term);
-        Ok(Some(Proposition::DeclarationIdentity(identity)))
+        match &mut term {
+            ClauseTerm::Proposition(Proposition::DeclarationIdentity(identity)) => {
+                let mut identity = std::mem::replace(
+                    identity,
+                    semantic_vocabulary::ClauseIdentity {
+                        values: Vec::new(),
+                        left: 0,
+                        right: 0,
+                    },
+                );
+                let stated = identity
+                    .values
+                    .get_mut(identity.right as usize)
+                    .ok_or_else(|| {
+                        crate::publication::identity(id, "applied comparison lost its result")
+                    })?;
+                stated.operand = ClauseOperand::Scalar(stated_term);
+                Ok(Some(Proposition::DeclarationIdentity(identity)))
+            }
+            ClauseTerm::Proposition(Proposition::Truth) => Ok(Some(Proposition::Equal(
+                stated_term,
+                ScalarTerm::Boolean(comparison == BinaryOperator::Equal),
+            ))),
+            ClauseTerm::Proposition(Proposition::Falsehood) => Ok(Some(Proposition::Equal(
+                stated_term,
+                ScalarTerm::Boolean(comparison != BinaryOperator::Equal),
+            ))),
+            ClauseTerm::Proposition(predicate) => {
+                let predicate = std::mem::replace(predicate, Proposition::Truth);
+                let positive = Proposition::Equal(
+                    stated_term.clone(),
+                    ScalarTerm::Boolean(comparison == BinaryOperator::Equal),
+                );
+                let negative = Proposition::Equal(
+                    stated_term,
+                    ScalarTerm::Boolean(comparison != BinaryOperator::Equal),
+                );
+                Ok(Some(Proposition::Conjunction(vec![
+                    Proposition::Implication {
+                        premise: Box::new(predicate.clone()),
+                        conclusion: Box::new(positive.clone()),
+                    },
+                    Proposition::Implication {
+                        premise: Box::new(positive),
+                        conclusion: Box::new(predicate.clone()),
+                    },
+                    Proposition::Implication {
+                        premise: Box::new(negative),
+                        conclusion: Box::new(crate::read::clauses::contracts::negated(predicate)),
+                    },
+                ])))
+            }
+            _ => Err(refuse_at(
+                id,
+                Unserved::Contract("applied comparison is not a Boolean result"),
+            )),
+        }
     }
 
     pub(super) fn selected_clause_declaration(
@@ -661,21 +703,16 @@ impl Program<'_> {
         id: MachineId,
         (supplier, requirement, member): (SymbolHandle, SymbolHandle, SymbolHandle),
         declaration: ClauseDeclaration,
+        parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
         carriers: &[ClauseCarrier],
         result: ValueType,
     ) -> Checked<()> {
         let identity = |what: &'static str| crate::publication::identity(id, what);
-        let typed = self.typed;
         let result_carrier = match result {
             ValueType::Scalar(ty, _) => ClauseCarrier::Scalar(ty),
             ValueType::Record(record, _, _) => ClauseCarrier::Structural(record),
             ValueType::Rigid(_) => return Ok(()),
         };
-        let entry = typed
-            .machine_by_symbol(member)
-            .and_then(|machine| typed.machine_states(machine).first())
-            .ok_or_else(|| identity("clause application lost its member's entry"))?;
-        let parameters = typed.state_parameters(entry);
         if parameters.len() != carriers.len() {
             return Err(identity("clause application arity differs from its member"));
         }
