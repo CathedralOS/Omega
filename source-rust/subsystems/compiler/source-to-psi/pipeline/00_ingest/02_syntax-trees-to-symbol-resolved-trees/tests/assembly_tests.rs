@@ -899,7 +899,9 @@ fn prepares_mov_cr3_privilege_exits_and_fxstate_with_negative_twins() {
             buf: @mutable [u8; 512]
         ) {
             mutable saved: u64 = 0;
+            mutable fault_addr: u64 = 0;
             asm {
+                mov fault_addr, cr2;
                 mov saved, cr3;
                 mov cr3, root;
                 fxsave64 @mutable buf;
@@ -921,6 +923,18 @@ fn prepares_mov_cr3_privilege_exits_and_fxstate_with_negative_twins() {
 
     // Negative twins:
     for (bad_asm, expected_kind) in [
+        (
+            "mov cr2, root",
+            ResolutionRefusalKind::InvalidAssemblyOperand,
+        ),
+        (
+            "mov cr2, cr2",
+            ResolutionRefusalKind::InvalidAssemblyOperand,
+        ),
+        (
+            "mov cr3, cr2",
+            ResolutionRefusalKind::InvalidAssemblyOperand,
+        ),
         (
             "mov cr3, cr3",
             ResolutionRefusalKind::InvalidAssemblyOperand,

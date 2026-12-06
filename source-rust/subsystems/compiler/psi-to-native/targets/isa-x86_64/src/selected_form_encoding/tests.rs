@@ -1238,6 +1238,37 @@ fn system_call_conformance_and_callback_field_vectors() {
 fn encodes_cr3_privilege_exits_and_fxsave64_exact_opcodes() {
     let p = phys();
 
+    // `mov r10, cr2` = `41 0F 20 D2` (`0F 20 /2`)
+    let read_cr2 = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::SystemRead(SystemRegister::Control(ControlRegister::Cr2)),
+        },
+        Key {
+            family: Family::ControlRegisterRead,
+            variant: 0,
+        },
+        &views(p, &["rax"]),
+    )
+    .unwrap();
+    assert_eq!(&read_cr2.bytes()[..4], &[0x41, 0x0f, 0x20, 0xd2]);
+
+    // `write_cr2` is read-only and must refuse encoding.
+    let write_cr2 = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::SystemWrite(SystemRegister::Control(
+                ControlRegister::Cr2,
+            )),
+        },
+        Key {
+            family: Family::ControlRegisterWrite,
+            variant: 0,
+        },
+        &views(p, &["rdi"]),
+    );
+    assert!(write_cr2.is_err(), "CR2 write must refuse encoding");
+
     // `mov r10, cr3` = `41 0F 20 DA` (`0F 20 /3`)
     let read_cr3 = encode_x86_64_selected_form(
         p,
