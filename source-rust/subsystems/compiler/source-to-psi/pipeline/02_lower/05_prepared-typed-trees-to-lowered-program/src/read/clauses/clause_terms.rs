@@ -16,7 +16,6 @@ type. A refusal here states why the form has no term of that sort, or why
 the name has no meaning in that scope, never which reader the clause reached.
 */
 
-use crate::source_state::closed_numeric;
 use crate::source_state::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, UnaryOperator,
 };
@@ -127,5 +126,3 @@ impl ClauseTerm {
 mod applied_operations;
 mod mathematical_callees;
 mod term;
-
-use mathematical_callees::mathematical_literal;

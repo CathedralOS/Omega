@@ -265,46 +265,24 @@ impl Program<'_> {
                 // in mathematical `Int` or `Nat` without fractional-history
                 // acknowledgment". So `(7 / 2) * 2` is the integer 7 here,
                 // where a carrier landing would need an `as`.
-                ExpressionNode::Binary(_) if self.wholly_anonymous(expression) => {
-                    let mut operators = Vec::new();
-                    let evaluated = closed_numeric::evaluate_anonymous_value::<true>(
-                        typed,
-                        expression,
-                        &[],
-                        &mut |expression| {
-                            let admitted =
-                                closed_numeric::has_anonymous_operator_meaning(typed, expression);
-                            if admitted
-                                && typed
-                                    .expression_table
-                                    .authored_selection_occurrences(expression)
-                                    .next()
-                                    .is_some()
-                            {
-                                operators.push(expression);
-                            }
-                            admitted
-                        },
-                    )
-                    .ok_or_else(|| unavailable("anonymous operation without an exact meaning"))?;
+                ExpressionNode::Binary(_) | ExpressionNode::Float(_)
+                    if self.wholly_anonymous(expression) =>
+                {
+                    let (evaluated, operators) = self.anonymous_calculation(id, expression)?;
                     if !operators.is_empty() {
-                        let owner = self.machine_symbol(id)?;
+                        let owner = self.contract_operator_owner(id, scope)?;
                         self.complete_anonymous_operators(id, owner, &operators)?;
                     }
                     let value = evaluated.value.to_integer_exact().ok_or_else(|| {
                         violation("fractional anonymous value in a mathematical term")
                     })?;
-                    let literal = match (value.to_u64(), value.to_i64()) {
-                        (Some(magnitude), _) => mathematical_literal(false, magnitude),
-                        (None, Some(negative)) => {
-                            mathematical_literal(true, negative.unsigned_abs())
-                        }
-                        (None, None) => None,
-                    };
-                    IntegerMathTerm::IntegerLiteral(
-                        literal
-                            .ok_or_else(|| unavailable("mathematical literal beyond 64 bits"))?,
-                    )
+                    let negative = value.is_negative();
+                    let magnitude = value.abs().to_u128().ok_or_else(|| {
+                        unavailable("mathematical literal magnitude exceeds 128 bits")
+                    })?;
+                    IntegerMathLiteral::new(negative && magnitude != 0, magnitude)
+                        .map(IntegerMathTerm::IntegerLiteral)
+                        .map_err(|_| identity("invalid mathematical literal"))?
                 }
                 ExpressionNode::Binary(binary) => {
                     // `embed(a +% b)` is the wrapped sum, embedded:
@@ -384,6 +362,25 @@ impl Program<'_> {
         // consuming operation: a cast can remove a named domain; merely
         // naming the value cannot.
         if let ClauseUse::Scalar(expected) = usage {
+            let landed_integer_term = |source_type: Option<semantic_vocabulary::IntegerType>,
+                                       target_type: semantic_vocabulary::IntegerType,
+                                       value: bignum::BigInt|
+             -> Checked<(ScalarTerm, ValueType)> {
+                let term = match source_type {
+                    Some(source_type) => {
+                        let formed = ScalarTerm::integer_literal(source_type, value)
+                            .map_err(|_| identity("invalid landed integer term"))?;
+                        ScalarTerm::IntegerExactCast {
+                            source_type,
+                            target_type,
+                            operand: Box::new(formed),
+                        }
+                    }
+                    None => ScalarTerm::integer_literal(target_type, value)
+                        .map_err(|_| identity("invalid landed integer term"))?,
+                };
+                Ok((term, ValueType::plain(ScalarType::Integer(target_type))))
+            };
             let mut operands = [None, None];
             // A clause such as `requires value < LIMIT` reads the value
             // `LIMIT`'s declaration stores, as the body's value reader does.
@@ -1161,6 +1158,21 @@ impl Program<'_> {
                             ValueType::plain(ScalarType::IeeeFloat(format)),
                         )
                     }
+                    // Decimal literals are exact rationals (`numeric_values.md`):
+                    // `1.0e0` lands in an integer type as `1`, while `1.5` is
+                    // refused as fractional.
+                    ExpressionNode::Float(literal)
+                        if literal.landing().is_none()
+                            && matches!(expected, Some(ScalarType::Integer(_))) =>
+                    {
+                        let (source_type, target_type, value, _) = self.land_anonymous_integer(
+                            id,
+                            read,
+                            expected,
+                            crate::read::types::AnonymousLanding::Implicit,
+                        )?;
+                        landed_integer_term(source_type, target_type, value)?
+                    }
                     ExpressionNode::Float(literal) => {
                         let value = self.float_literal(
                             id,
@@ -1181,38 +1193,35 @@ impl Program<'_> {
                         let value = literal
                             .value_bignum()
                             .ok_or_else(|| identity("invalid integer literal"))?;
-                        let out_of_range = |carrier: semantic_vocabulary::IntegerType| {
-                            reject(
-                                id,
-                                literal_source,
-                                format!(
-                                    "this integer literal has value {value}, which does not fit \
-                                     in `{}`",
-                                    crate::read::rejections::scalar_named(ScalarType::Integer(
-                                        carrier
-                                    )),
-                                ),
-                            )
-                        };
-                        let term = if matches!(
+                        if matches!(
                             integer.width(),
                             Some(semantic_vocabulary::IntegerWidth::Parameter(_))
                         ) {
-                            let formed_type =
-                                semantic_vocabulary::IntegerType::new(integer.sign(), 64)
-                                    .map_err(|_| identity("integer literal carrier"))?;
-                            let formed = ScalarTerm::integer_literal(formed_type, value.clone())
-                                .map_err(|_| out_of_range(formed_type))?;
-                            ScalarTerm::IntegerExactCast {
-                                source_type: formed_type,
-                                target_type: integer,
-                                operand: Box::new(formed),
-                            }
+                            let source_type = self.land_parametric_integer(
+                                id,
+                                &value,
+                                integer,
+                                literal_source,
+                                "this integer literal has value",
+                            )?;
+                            landed_integer_term(Some(source_type), integer, value)?
                         } else {
-                            ScalarTerm::integer_literal(integer, value.clone())
-                                .map_err(|_| out_of_range(integer))?
-                        };
-                        (term, ValueType::plain(ScalarType::Integer(integer)))
+                            let term = ScalarTerm::integer_literal(integer, value.clone())
+                                .map_err(|_| {
+                                    reject(
+                                        id,
+                                        literal_source,
+                                        format!(
+                                            "this integer literal has value {value}, which does \
+                                             not fit in `{}`",
+                                            crate::read::rejections::scalar_named(
+                                                ScalarType::Integer(integer)
+                                            ),
+                                        ),
+                                    )
+                                })?;
+                            (term, ValueType::plain(ScalarType::Integer(integer)))
+                        }
                     }
                     ExpressionNode::Binary(_)
                         if self.wholly_anonymous(read)
@@ -1232,21 +1241,18 @@ impl Program<'_> {
                         )
                     }
                     ExpressionNode::Binary(_) if self.wholly_anonymous(read) => {
-                        let evaluated = self.anonymous_value(
-                            id,
-                            read,
-                            expected,
-                            crate::read::types::AnonymousLanding::Implicit,
-                        )?;
-                        if !evaluated.operators.is_empty() {
+                        let (source_type, target_type, value, operators) = self
+                            .land_anonymous_integer(
+                                id,
+                                read,
+                                expected,
+                                crate::read::types::AnonymousLanding::Implicit,
+                            )?;
+                        if !operators.is_empty() {
                             let owner = self.contract_operator_owner(id, scope)?;
-                            self.complete_anonymous_operators(id, owner, &evaluated.operators)?;
+                            self.complete_anonymous_operators(id, owner, &operators)?;
                         }
-                        (
-                            ScalarTerm::integer_literal(evaluated.integer, evaluated.value)
-                                .map_err(|_| identity("invalid landed integer term"))?,
-                            ValueType::plain(ScalarType::Integer(evaluated.integer)),
-                        )
+                        landed_integer_term(source_type, target_type, value)?
                     }
                     ExpressionNode::Boolean(value) => (
                         ScalarTerm::Boolean(*value),
@@ -1495,25 +1501,18 @@ impl Program<'_> {
                                     ExpressionNode::Integer(_)
                                 ) =>
                             {
-                                let evaluated = self.anonymous_value(
-                                    id,
-                                    cast.value,
-                                    Some(integer),
-                                    crate::read::types::AnonymousLanding::ExplicitAs,
-                                )?;
-                                if !evaluated.operators.is_empty() {
-                                    let owner = self.contract_operator_owner(id, scope)?;
-                                    self.complete_anonymous_operators(
+                                let (source_type, target_type, value, operators) = self
+                                    .land_anonymous_integer(
                                         id,
-                                        owner,
-                                        &evaluated.operators,
+                                        cast.value,
+                                        Some(integer),
+                                        crate::read::types::AnonymousLanding::ExplicitAs,
                                     )?;
+                                if !operators.is_empty() {
+                                    let owner = self.contract_operator_owner(id, scope)?;
+                                    self.complete_anonymous_operators(id, owner, &operators)?;
                                 }
-                                (
-                                    ScalarTerm::integer_literal(evaluated.integer, evaluated.value)
-                                        .map_err(|_| identity("invalid landed integer term"))?,
-                                    ValueType::plain(ScalarType::Integer(evaluated.integer)),
-                                )
+                                landed_integer_term(source_type, target_type, value)?
                             }
                             _ => self
                                 .clause_term(id, scope, cast.value, ClauseUse::Scalar(landing))?
