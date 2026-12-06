@@ -307,6 +307,13 @@ machine overwrite(raw: @mutable [u8; 4]) { raw[0] = 255; }
     for guarantee, octet, permitted in loans:
         helper = f"machine fill(value: @mutable [u8; 4] in Text) {guarantee} {{ (value as -Text)[0] = {octet}; }}\n"
         subjects.append(("fill(@mutable owner.text);", prelude + helper, permitted))
+    for guarantee, octet, permitted in [("ensures value in Text", 65, True), ("", 255, False)]:
+        helper = f"""machine write(value: @mutable [u8; 4] in Text) {guarantee} {{ (value as -Text)[0] = {octet}; }}
+machine maybe_write(value: @mutable [u8; 4] in Text, change: bool) ensures value in Text {{
+    match change {{ true -> write(value), _ -> {{}} }};
+}}
+"""
+        subjects.append(("maybe_write(@mutable owner.text, true); maybe_write(@mutable owner.text, false);", prelude + helper, permitted))
     with scratch_dir() as tmp:
         root = Path(tmp)
         for body, declarations, permitted in subjects:

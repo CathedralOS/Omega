@@ -274,6 +274,8 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
     cs.dirty_vals = 0;
     cs.cur_val_max = 0;
     cs.has_nonparam_loan = 0;
+    cs.ascii_inputs = 0;
+    cs.nonul_inputs = 0;
     cs.any_erased = 0;
     cs.has_subterm = 0;
     cs.tb_undo_active = 0;
@@ -9655,7 +9657,7 @@ machine entry_field_intact(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs:
         let handback: u64 = ir.field_borrows[i].restored_at as u64;
         let restored: bool = handback > i && handback < at && op.dst > 0 && op.dst < |fir|::MAX_VALS
             && (cs.nll_uses.val_last_use[op.dst] as u64) <= handback && field.bit < 64
-            && (ir.field_borrows[i].domains & (1u64 << field.bit)) != 0 && offset == field.start
+            && (ir.field_borrows[i].domains & |arena|::bit_u64(field.bit as u8)) != 0 && offset == field.start
             && (ir.field_borrows[i].carrier as u64) < |arena|::MAX_TYPES && field.start <= field.end
             && prog.types[ir.field_borrows[i].carrier as u64].array_len == field.end - field.start
             && |fir|::block_start(ir, i, 1) > 0 && |fir|::block_start(ir, i, 1) == |fir|::block_start(ir, handback, 1);
@@ -9681,7 +9683,7 @@ machine entry_field_intact(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs:
         };
         let before: bool = op.imm < field.start && width > 0 && width <= field.start - op.imm;
         let replacement: bool = ty == |fir|::TY_ARRAY && op.imm == field.start && field.start <= field.end && width == field.end - field.start
-            && field.bit < 64 && (|fir|::type_domain_mask(prog, op.type_id) & (1u64 << field.bit)) != 0;
+            && field.bit < 64 && (|fir|::type_domain_mask(prog, op.type_id) & |arena|::bit_u64(field.bit as u8)) != 0;
         op.imm >= field.end || before || replacement
     }
     machine stored_extent(ir: @|fir|::FlatIR, v: u64, before: u64) -> u64 terminates? {
@@ -11993,6 +11995,79 @@ machine known_observation(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, place: u64
     }
 }
 
+// A materialized whole reborrow has the same bytes as its source parameter.
+// Only an erased binding made for this particular observation is transparent.
+machine observed_byte_backing(ir: @|fir|::FlatIR, place: u64, at: u64) -> u64 terminates? {
+    transition place > 0 && place < |fir|::MAX_PLACES && (ir.place_flags[place] & |fir|::PLACE_ERASED) != 0
+        && at > 1 && at < |fir|::MAX_INSTS && (ir.inst_flags[at - 1] & |fir|::INST_ERASED) != 0 {
+        true -> erased_byte_binding(ir, place, at - 1), _ -> place
+    }
+}
+machine erased_byte_binding(ir: @|fir|::FlatIR, place: u64, i: u64) -> u64 requires i < |fir|::MAX_INSTS terminates? {
+    let store: |fir|::Inst = ir.insts[i];
+    let di: u64 = match store.op == |fir|::OP_STORE && store.dst == place { true -> |fir|::defining_inst(ir, store.arg0, i), _ -> 0 };
+    transition di > 0 && di < |fir|::MAX_INSTS {
+        true -> {
+            let loan: |fir|::Inst = ir.insts[di];
+            match loan.op == |fir|::OP_REBORROW && loan.arg1 == |fir|::FIELD_WHOLE && loan.arg0 > 0
+                && loan.arg0 < |fir|::MAX_PLACES && ir.borrowed_array_params[loan.arg0] {
+                true -> loan.arg0, _ -> place
+            }
+        },
+        _ -> place
+    }
+}
+// Only whole observations establish a universal predicate. Every checked
+// subrange of those same bytes can use it. A join intersects incoming facts.
+machine exclusive_byte_input(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, value: u64, at: u64, whole: bool) -> u64 terminates? {
+    let def: u64 = |fir|::view_producer(ir, value, |fir|::block_start(ir, at, 1), at);
+    transition def > 0 && def < |fir|::MAX_INSTS {
+        true -> {
+            let view: |fir|::Inst = ir.insts[def];
+            let backing: u64 = observed_byte_backing(ir, view.arg0, def);
+            match backing > 0 && backing < 64 && ir.borrowed_array_params[backing] && ir.places[backing].elem_type == |fir|::TY_U8
+                && |fir|::strip_domains(prog, ir.places[backing].type_id) == |fir|::TY_BORROW_MUT
+                && (!whole || (view.op == |fir|::OP_MAKE_SLICE && view.imm == ir.places[backing].field_count)) {
+                true -> (1u64 << backing), _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+machine update_byte_inputs(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState)
+requires idx < |fir|::MAX_INSTS terminates? {
+    transition {
+        ins.op == |fir|::OP_ASSUME && idx > 1 && (ir.inst_flags[idx] & |fir|::INST_FIELD_ASSUMPTION) == 0
+            -> remember(prog, ir, ins.arg0, idx - 1, cs),
+        cs.ascii_inputs == 0 && cs.nonul_inputs == 0 -> {},
+        ins.op == |fir|::OP_INDEX_WRITE && ins.imm == 0 && ins.type_id == |fir|::TY_U8 && ins.dst > 0 && ins.dst < 64
+            && ir.borrowed_array_params[ins.dst] -> write_byte(ins, cs),
+        // An argumentless ordinary call has no route to an exclusively lent input.
+        ins.op == |fir|::OP_CALL && ins.imm == 0 && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS
+            && prog.decls[ins.arg0].kind == |arena|::DECL_MACHINE && prog.decls[ins.arg0].param_count == 0
+            && prog.decls[ins.arg0].body_len > 0 && (prog.decls[ins.arg0].flags & |arena|::FLAG_ASM_BODY) == 0 -> {},
+        ins.op == |fir|::OP_STORE && ins.dst < |fir|::MAX_PLACES && ir.places[ins.dst].kind == |fir|::PLACE_LOCAL -> {},
+        ins.op == |fir|::OP_BRANCH || ins.op == |fir|::OP_JUMP || ins.op == |fir|::OP_NOP || |fir|::observed_place_unchanged(ir, idx, idx + 1) -> {},
+        _ -> { cs.ascii_inputs = 0; cs.nonul_inputs = 0; }
+    }
+    machine remember(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, value: u64, idx: u64, cs: @mutable |cst|::CheckState)
+    requires idx < |fir|::MAX_INSTS terminates? {
+        let obs: |fir|::Inst = ir.insts[idx];
+        let input: u64 = match obs.op == |fir|::OP_BYTE_OBS && obs.dst == value && (obs.imm == 1 || obs.imm == 4) {
+            true -> exclusive_byte_input(prog, ir, obs.arg0, idx, true), _ -> 0
+        };
+        match obs.imm == 4 { true -> { cs.ascii_inputs = cs.ascii_inputs | input; }, _ -> { cs.nonul_inputs = cs.nonul_inputs | input; } };
+    }
+    machine write_byte(ins: |fir|::Inst, cs: @mutable |cst|::CheckState) requires ins.dst < 64 terminates? {
+        let bit: u64 = 1u64 << ins.dst;
+        let v: u64 = ins.arg1;
+        let known: bool = v > 0 && v < |fir|::MAX_VALS && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0;
+        match !(known && v < |fir|::MAX_VALS && cs.val_hi[v] < 128) { true -> { cs.ascii_inputs = cs.ascii_inputs & (~bit); }, _ -> {} };
+        match !(known && v < |fir|::MAX_VALS && cs.val_lo[v] > 0) { true -> { cs.nonul_inputs = cs.nonul_inputs & (~bit); }, _ -> {} };
+    }
+}
+
 machine check_byte_obs_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
     let pred_ok: bool = ins.imm == 1 || ins.imm == 2 || ins.imm == 4 || ins.imm == 8;
     transition ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.type_id == |fir|::TY_BOOL && pred_ok {
@@ -12009,11 +12084,13 @@ machine check_byte_obs_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
             && |fir|::strip_domains(prog, ir.places[place].type_id) == |fir|::TY_SLICE && ir.places[place].elem_type == |fir|::TY_U8;
         let known: u64 = match fixed_input { true -> known_observation(ir, cs, place, ins.imm, idx), _ -> 2 };
         let literal: u64 = |constant_bytes|::observation(ir, a0, idx, ins.imm);
+        let available: u64 = match ins.imm == 4 { true -> cs.ascii_inputs, _ -> match ins.imm == 1 { true -> cs.nonul_inputs, _ -> 0 } };
+        let established: bool = available != 0 && (exclusive_byte_input(prog, ir, a0, idx, false) & available) != 0;
         transition {
             cs.val_known[a0] != 1 || bty != |fir|::TY_SLICE || view_element(ir, a0, idx) != |fir|::TY_U8 -> reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             literal <= 1 -> set_val_bounds(dst, SmInt { neg: 0, mag: literal }, SmInt { neg: 0, mag: literal }, cs),
             known <= 1 -> set_val_bounds(dst, SmInt { neg: 0, mag: known }, SmInt { neg: 0, mag: known }, cs),
-            subview_fact(ir, cs, a0, ins.imm, idx) -> set_val_bounds(dst, SmInt { neg: 0, mag: 1 }, SmInt { neg: 0, mag: 1 }, cs),
+            established || subview_fact(ir, cs, a0, ins.imm, idx) -> set_val_bounds(dst, SmInt { neg: 0, mag: 1 }, SmInt { neg: 0, mag: 1 }, cs),
             _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 1 }, cs)
         }
     }
@@ -12038,13 +12115,14 @@ machine check_byte_obs_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
             let observed: bool = op.op == |fir|::OP_BYTE_OBS && op.imm == bit && v > 0 && v < |fir|::MAX_VALS
                 && cs.val_known[v] == 1 && cs.val_lo[v] == 1 && cs.val_hi[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_hi_neg[v] == 0;
             let parent: u64 = match observed { true -> |fir|::view_producer(ir, op.arg0, first, i), _ -> 0 };
+            let backing: u64 = observed_byte_backing(ir, child.arg0, def);
             let whole: bool = parent > 0 && parent < |fir|::MAX_INSTS && ir.insts[parent].op == |fir|::OP_MAKE_SLICE
-                && ir.insts[parent].arg0 == child.arg0 && ir.insts[parent].imm == ir.places[child.arg0].field_count;
+                && observed_byte_backing(ir, ir.insts[parent].arg0, parent) == backing && ir.insts[parent].imm == ir.places[child.arg0].field_count;
             let earliest: u64 = match parent < def { true -> parent, _ -> def };
-            let stable: bool = whole && stable_to(ir, cs, child.arg0, bit, earliest, i);
+            let stable: bool = whole && stable_to(ir, cs, backing, bit, earliest, i);
             transition {
                 stable && (bit == 1 || bit == 4 || (child.op == |fir|::OP_MAKE_SLICE && child.imm == ir.places[child.arg0].field_count)) -> true,
-                preserves(ir, cs, child.arg0, bit, i) -> seek(ir, cs, first, i, child, def, bit),
+                preserves(ir, cs, backing, bit, i) -> seek(ir, cs, first, i, child, def, bit),
                 _ -> false
             }
         }
@@ -14105,6 +14183,7 @@ requires idx < |fir|::MAX_INSTS terminates? {
         && (cs.has_nonparam_loan == 0 || expire_nll_loans(ir, idx, cs));
     match ok {
         true -> {
+            update_byte_inputs(prog, ir, ins, idx, cs);
             match ins.dst > cs.cur_val_max && ins.dst < |fir|::MAX_VALS {
                 true -> { cs.cur_val_max = ins.dst; },
                 _ -> {}
@@ -14209,6 +14288,8 @@ requires slot < 16 terminates? {
     let lc: u64 = cs.loan_count;
     let sc: u64 = cs.sum_count;
     cs.cfg.val_max[slot] = match max_v < 1024 { true -> (max_v as u16), _ -> 1023 };
+    cs.cfg.ascii_inputs[slot] = cs.ascii_inputs;
+    cs.cfg.nonul_inputs[slot] = cs.nonul_inputs;
     cs.cfg.rel_count[slot] = cs.rel_count;
     cs.cfg.rel_le_count[slot] = cs.rel_le_count;
     cs.cfg.sum_count[slot] = sc;
@@ -14383,6 +14464,8 @@ requires slot < 16 terminates? {
     let br: u64 = slot * 32;
     let bs: u64 = slot * 16;
     let max_p: u64 = ir_max_p(ir);
+    cs.ascii_inputs = cs.cfg.ascii_inputs[slot];
+    cs.nonul_inputs = cs.cfg.nonul_inputs[slot];
     let cmv_raw: u64 = cs.cfg.val_max[slot] as u64;
     let cmv: u64 = match cmv_raw < ir.val_count { true -> cmv_raw, _ -> ir.val_count };
     let prev_v: u64 = match cs.cur_val_max < ir.val_count { true -> cs.cur_val_max, _ -> ir.val_count };
@@ -14659,6 +14742,8 @@ requires slot < 16 terminates? {
     let min_cv: u64 = match cmv < cs.cur_val_max { true -> cmv, _ -> cs.cur_val_max };
     let max_v: u64 = match min_cv < ir.val_count { true -> min_cv, _ -> ir.val_count };
     cs.cfg.val_max[slot] = match max_v < 1024 { true -> (max_v as u16), _ -> 1023 };
+    cs.cfg.ascii_inputs[slot] = cs.cfg.ascii_inputs[slot] & cs.ascii_inputs;
+    cs.cfg.nonul_inputs[slot] = cs.cfg.nonul_inputs[slot] & cs.nonul_inputs;
     let rcnt: u64 = cs.cfg.rel_count[slot];
     let rle_cnt: u64 = cs.cfg.rel_le_count[slot];
     let old_lc: u64 = cs.cfg.loan_count[slot];

@@ -2218,6 +2218,7 @@ machine lower_predicate_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex
                 let field: u64 = ir.field_borrows[di].view_place as u64;
                 let address: u64 = match {
                     field > 0 && (read.op == |fir|::OP_BORROW_FIELD || read.op == |fir|::OP_REBORROW) -> field,
+                    input && read.op == |fir|::OP_REBORROW && pid < |fir|::MAX_PLACES -> reference_place(read, ir.places[pid], pos, ir),
                     |fir|::is_borrow_type(ty) && (deref || input) -> pid,
                     owned && |fir|::observed_place_unchanged(ir, di + 1, end) -> pid,
                     _ -> 0
@@ -2230,6 +2231,18 @@ machine lower_predicate_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex
                     },
                     _ -> 0
                 }
+            }
+            // Observe the forwarded reference while its exclusive loan is active.
+            // The lender is temporarily unavailable until the callee hands it back.
+            machine reference_place(read: |fir|::Inst, input: |fir|::Place, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+                let old: u8 = ir.erased_mode;
+                ir.erased_mode = |fir|::INST_ERASED;
+                let place: u64 = |fir|::push_place_erased(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, type_id: read.type_id,
+                    elem_type: input.elem_type, field_count: input.field_count, copy_kind: |arena|::COPY_COPY, .. }, pos);
+                let stored: bool = place > 0 && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: read.type_id,
+                    dst: place, arg0: read.dst, src_tok: pos, .. }, pos) > 0;
+                ir.erased_mode = old;
+                match stored { true -> place, _ -> 0 }
             }
         }
     }
@@ -4136,7 +4149,7 @@ machine lower_borrow_arg(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::T
     }
     machine check_rb(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, pid: u64, want_bty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
     requires i < |lex|::TOK_LAST, pid < |fir|::MAX_PLACES terminates? {
-        let pty: u16 = ir.places[pid].type_id;
+        let pty: u16 = |fir|::strip_domains(prog, ir.places[pid].type_id);
         transition pty == |fir|::TY_BORROW_MUT || pty == |fir|::TY_BORROW_WRITE {
             true -> emit_reborrow_arg(prog, i + 1, pid, want_bty, pos, ir),
             _ -> lower_leaf(src, ts, i, base, want_bty, ir)
