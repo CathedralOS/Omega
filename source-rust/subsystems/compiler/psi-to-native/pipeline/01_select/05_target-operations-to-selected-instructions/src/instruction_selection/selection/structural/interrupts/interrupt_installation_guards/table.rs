@@ -54,7 +54,7 @@ pub(crate) fn validate_table(
         };
         let offset = entry.gate_byte_offset;
         let attributes = checks.load(builder, checks.anchor, table, offset + 5, 1, access)?;
-        checks.equal_constant(builder, attributes, 0x8e)?;
+        validate_gate_attributes(builder, checks, attributes)?;
         let reserved = checks.load(builder, checks.anchor, table, offset + 12, 4, access)?;
         checks.equal_constant(builder, reserved, 0)?;
         let ist = checks.load(builder, checks.anchor, table, offset + 4, 1, access)?;
@@ -142,4 +142,130 @@ pub(crate) fn validate_code_selector(
         mode_mask,
     )?;
     checks.equal_constant(builder, mode, 0x20)
+}
+
+/// Accepts a present 64-bit x86-64 interrupt gate at either `DPL = 0` (`0x8e`)
+/// or `DPL = 3` (`0xee`). Gate privilege policy belongs to the OS's
+/// `StaticInterruptTableValidation` validator; trap gates, non-present gates,
+/// and other descriptor types remain rejected.
+pub(crate) fn validate_gate_attributes(
+    builder: &mut Builder<'_>,
+    checks: &Checks<'_>,
+    attributes: VirtualRegisterId,
+) -> Result<(), SelectedInstructionError> {
+    let dpl0 = checks.constant(builder, 0x8e)?;
+    let is_dpl0 = checks.equal(builder, attributes, dpl0)?;
+    let dpl3 = checks.constant(builder, 0xee)?;
+    let is_dpl3 = checks.equal(builder, attributes, dpl3)?;
+    let permitted = checks.binary(
+        builder,
+        SelectedInstructionKind::BitwiseOrI64,
+        is_dpl0,
+        is_dpl3,
+    )?;
+    checks.require(builder, permitted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instruction_selection::selection::construction::scalar_graph::operation_control::{
+        self, OpenBlock,
+    };
+    use crate::instruction_selection::selection::construction::scalar_graph::structural::access_lifecycles::tests::with_builder;
+    use selected_instructions::{
+        SelectedBlockId, SelectedBlockOrigin, SelectedInstructionKind, SelectedTerminator,
+    };
+    use semantic_vocabulary::{BlockId, IntegerValue, PlaceId};
+    use std::collections::BTreeMap;
+    use target::NativeTarget;
+
+    #[test]
+    fn gate_attributes_accept_dpl0_and_dpl3_interrupt_gates_and_reject_all_other_bytes() {
+        let mut emitted = Vec::new();
+        let mut condition_reg = None;
+        let mut attr_reg = None;
+        with_builder(NativeTarget::linux_x64(), |builder, row| {
+            let source_block = BlockId::new(1).unwrap();
+            let anchor = PlaceId::new(1).unwrap();
+            builder.open_block = Some(OpenBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(source_block),
+                start: 0,
+            });
+            builder.next_block = 1;
+            let region = operation_control::begin_refusal_region(builder, row).unwrap();
+            let home = transport_register(builder, anchor, 0).unwrap();
+            let attributes = transport_register(builder, anchor, 5).unwrap();
+            let checks = Checks {
+                row,
+                region: &region,
+                anchor,
+                home,
+            };
+            validate_gate_attributes(builder, &checks, attributes).unwrap();
+            let sealed = builder
+                .implementation_blocks
+                .first()
+                .expect("validate_gate_attributes must seal the checking block");
+            match &sealed.terminator {
+                SelectedTerminator::ConditionalBranch {
+                    when_nonzero,
+                    when_zero,
+                    ..
+                } => {
+                    assert_ne!(when_nonzero.block, when_zero.block);
+                }
+                other => panic!("expected ConditionalBranch terminator, got {other:?}"),
+            }
+            let (last, body) = sealed
+                .instructions
+                .split_last()
+                .expect("checking block must end with CompareI64Zero");
+            assert_eq!(last.kind, SelectedInstructionKind::CompareI64Zero);
+            condition_reg = Some(last.operands[0].virtual_register);
+            emitted = body.to_vec();
+            attr_reg = Some(attributes);
+        });
+
+        let attr_reg = attr_reg.expect("attribute register");
+        let condition_reg = condition_reg.expect("branch condition register");
+
+        // Evaluate the emitted selected instructions on every possible byte value.
+        for byte in 0u8..=u8::MAX {
+            let mut regs = BTreeMap::new();
+            let mut last_compare = None;
+            regs.insert(attr_reg, u64::from(byte));
+            for ins in &emitted {
+                match ins.kind {
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(value),
+                    } => {
+                        regs.insert(ins.operands[0].virtual_register, value as u64);
+                    }
+                    SelectedInstructionKind::CompareI64 => {
+                        let lhs = regs[&ins.operands[0].virtual_register];
+                        let rhs = regs[&ins.operands[1].virtual_register];
+                        last_compare = Some((lhs, rhs));
+                    }
+                    SelectedInstructionKind::MaterializeBooleanEqual => {
+                        let (lhs, rhs) = last_compare.expect("CompareI64 must precede materialize");
+                        regs.insert(ins.operands[0].virtual_register, u64::from(lhs == rhs));
+                    }
+                    SelectedInstructionKind::BitwiseOrI64 => {
+                        let lhs = regs[&ins.operands[0].virtual_register];
+                        let rhs = regs[&ins.operands[1].virtual_register];
+                        regs.insert(ins.operands[2].virtual_register, lhs | rhs);
+                    }
+                    other => panic!("unexpected instruction in gate attribute guard: {other:?}"),
+                }
+            }
+            let accepted = regs[&condition_reg] != 0;
+            let expected = matches!(byte, 0x8e | 0xee);
+            assert_eq!(
+                accepted, expected,
+                "IDT gate attribute byte {byte:#04x}: expected accepted={expected}, got {accepted}"
+            );
+        }
+    }
 }
