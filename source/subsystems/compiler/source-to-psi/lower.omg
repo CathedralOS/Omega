@@ -7169,13 +7169,17 @@ machine lower_console_write_call(
     ts: @|lex|::TokenStream,
     arg_i: u64,
     is_line: bool,
+    is_error: bool,
     pos: u64,
     base: u64,
     expected_ty: u16,
     ir: @mutable |fir|::FlatIR
 ) -> ExprResult terminates? {
     let ok_ty: bool = expected_ty == |fir|::TY_NONE || expected_ty == |fir|::TY_UNIT;
-    let io_op: u64 = match is_line { true -> |fir|::IO_CONSOLE_WRITE_LINE, _ -> |fir|::IO_CONSOLE_WRITE };
+    let io_op: u64 = match is_error {
+        true -> match is_line { true -> |fir|::IO_ERROR_WRITE_LINE, _ -> |fir|::IO_ERROR_WRITE },
+        _ -> match is_line { true -> |fir|::IO_CONSOLE_WRITE_LINE, _ -> |fir|::IO_CONSOLE_WRITE }
+    };
     transition ok_ty && arg_i < 4094 && tok_kind(ts, arg_i) == |lex|::TOK_STRING && tok_kind(ts, arg_i + 1) == |lex|::TOK_RPAREN {
         true -> do_str_lit(src, prog, ts, arg_i, io_op, pos, base, ir),
         _ -> do_slice_arg(src, prog, mono, prov, ts, arg_i, io_op, pos, base, ok_ty, ir)
@@ -8097,7 +8101,8 @@ machine lower_path_call(
     let s_f32: [u8; 3] = "F32";
     let s_f64: [u8; 3] = "F64";
     let is_pe: bool = span_eq(src, base_s, base_l, @s_pe[..]) && span_eq(src, op_s, op_l, @s_ep[..]);
-    let is_con_w: bool = (span_eq(src, base_s, base_l, @s_con[..]) || span_eq(src, base_s, base_l, @s_econ[..])) && (span_eq(src, op_s, op_l, @s_wr[..]) || span_eq(src, op_s, op_l, @s_wrl[..]));
+    let is_error: bool = span_eq(src, base_s, base_l, @s_econ[..]);
+    let is_con_w: bool = (span_eq(src, base_s, base_l, @s_con[..]) || is_error) && (span_eq(src, op_s, op_l, @s_wr[..]) || span_eq(src, op_s, op_l, @s_wrl[..]));
     let is_con_r: bool = span_eq(src, base_s, base_l, @s_con[..]) && span_eq(src, op_s, op_l, @s_rdl[..]);
     let is_sq_new: bool = span_eq(src, base_s, base_l, @s_sq[..]) && span_eq(src, op_s, op_l, @s_new[..]);
     let is_sq_elim: bool = span_eq(src, base_s, base_l, @s_sq[..]) && span_eq(src, op_s, op_l, @s_elim[..]);
@@ -8115,7 +8120,7 @@ machine lower_path_call(
     let akind: u8 = match_atomic_kind(src, base_s, base_l);
     transition {
         is_pe -> lower_process_exit_call(src, prog, mono, prov, ts, arg_i, pos, base, ir),
-        is_con_w -> lower_console_write_call(src, prog, mono, prov, ts, arg_i, span_eq(src, op_s, op_l, @s_wrl[..]), pos, base, expected_ty, ir),
+        is_con_w -> lower_console_write_call(src, prog, mono, prov, ts, arg_i, span_eq(src, op_s, op_l, @s_wrl[..]), is_error, pos, base, expected_ty, ir),
         is_con_r -> lower_console_read_call(prog, ts, arg_i, pos, expected_ty, ir),
         is_sys_bnd -> lower_sys_bnd_call(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, pos, base, expected_ty, ir),
         is_sq_new -> lower_squash_op(src, ts, arg_i, |fir|::OP_SQUASH_INTRO, |fir|::TY_SQUASH, pos, base, ir),

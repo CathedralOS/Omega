@@ -1271,6 +1271,14 @@ public const IO_FS_REMOVE: u64 = 17;         // Filesystem::remove(path: @[u8]) 
 public const IO_FS_RENAME: u64 = 18;         // Filesystem::rename(from: @[u8], to: @[u8]) -> UnitResult
 public const IO_FS_METADATA: u64 = 19;       // Filesystem::metadata(file: File) / metadata_path(path: @[u8]) -> MetadataResult
 
+public const IO_ERROR_WRITE: u64 = 20;       // ErrorConsole::write(slice: @[u8]) -> Unit
+public const IO_ERROR_WRITE_LINE: u64 = 21;  // ErrorConsole::write_line(slice: @[u8]) -> Unit
+
+public machine is_stream_write(kind: u64) -> bool {
+    kind == IO_CONSOLE_WRITE || kind == IO_CONSOLE_WRITE_LINE
+        || kind == IO_ERROR_WRITE || kind == IO_ERROR_WRITE_LINE
+}
+
 // --- Flat POD records ---
 
 public data Place [copy] {
