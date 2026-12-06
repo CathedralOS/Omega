@@ -87,7 +87,6 @@ const PRODUCT_COORDINATOR: &str = "source-rust/subsystems/compiler";
 #[cfg(test)]
 const BUILD_COORDINATOR: &str = "source-rust/subsystems/compiler/build";
 const SOURCE_OPERATIONS: &str = "source-rust/subsystems/source";
-#[cfg(test)]
 const CLI_APPLICATION: &str = "source-rust/application";
 const REVIEW_EVIDENCE: &str = "source-rust/subsystems/package-manager/review/evidence";
 #[cfg(test)]
@@ -359,6 +358,22 @@ pub fn forbidden_rules() -> Vec<Rule> {
             vec!["source-rust/subsystems/compiler/source-to-psi/representations"],
             vec![],
             "source records cannot depend on the source driver",
+        )
+    });
+    rules.push(Rule {
+        forbidden_packages: vec![INTERPRETER],
+        ..rule(
+            vec![CLI_APPLICATION],
+            vec![],
+            "the CLI reaches interpretation through terminal-runtime, not terminal-interpreter directly",
+        )
+    });
+    rules.push(Rule {
+        forbidden_packages: vec![PRODUCT_COORDINATOR, PROVIDER_ADMISSION],
+        ..rule(
+            vec![RUNTIME_ROOT],
+            vec![],
+            "terminal-runtime cannot depend on the compiler facade or native provider admission",
         )
     });
     rules
@@ -674,6 +689,38 @@ fn transitive_violations(
                         .map_or_else(|| dependency.name.clone(), |package| package.name.clone()),
                 );
                 pending.push((rel, next));
+            }
+        }
+    }
+    Ok(violations)
+}
+
+fn exact_package_forbidden_dependencies(
+    metadata: &Metadata,
+    owner: &str,
+    forbidden: &[&str],
+    reason: &str,
+) -> Result<Vec<String>, String> {
+    let root = Path::new(&metadata.workspace_root);
+    let mut violations = Vec::new();
+    for package in &metadata.packages {
+        let Some(parent) = Path::new(&package.manifest_path).parent() else {
+            continue;
+        };
+        let rel = normalize_relative(root, parent)?;
+        if rel != owner {
+            continue;
+        }
+        for dependency in &package.dependencies {
+            if dependency.kind.as_deref() == Some("dev") {
+                continue;
+            }
+            let Some(path) = dependency.path.as_deref() else {
+                continue;
+            };
+            let dep_rel = normalize_relative(root, Path::new(path))?;
+            if forbidden.contains(&dep_rel.as_str()) {
+                violations.push(format!("{rel} -> {}: {reason}", dependency.name));
             }
         }
     }
@@ -1672,6 +1719,12 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             &metadata,
             NATIVE_PROVIDER_RUNTIME_ROOT,
             &native_provider_owners,
+        )?);
+        violations.extend(exact_package_forbidden_dependencies(
+            &metadata,
+            PRODUCT_COORDINATOR,
+            &[INTERPRETER, RUNTIME_ROOT],
+            "the compiler facade does not own runtime or interpreter integration",
         )?);
         Ok(violations)
     };
@@ -3007,6 +3060,60 @@ mod tests {
                 .iter()
                 .any(|v| v.contains("bad_interp.omg:1") && v.contains("{compiler_source_to_psi}")),
             "expected interpreter -> source-to-psi violation: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn compiler_cli_and_runtime_boundaries_are_enforced_by_metadata() {
+        let rules = forbidden_rules();
+        for (owner, dependency, kind, permitted) in [
+            (CLI_APPLICATION, INTERPRETER, None, false),
+            (CLI_APPLICATION, INTERPRETER, Some("dev"), true),
+            (CLI_APPLICATION, RUNTIME_ROOT, None, true),
+            (RUNTIME_ROOT, PRODUCT_COORDINATOR, None, false),
+            (RUNTIME_ROOT, PROVIDER_ADMISSION, None, false),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".to_owned(),
+                packages: vec![pkg("owner", owner, &[("dep", dependency, kind)])],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {dependency} ({kind:?}): {violations:?}"
+            );
+        }
+
+        let compiler_with_runtime = Metadata {
+            workspace_root: "/repo".to_owned(),
+            packages: vec![
+                pkg(
+                    "compiler",
+                    PRODUCT_COORDINATOR,
+                    &[
+                        ("terminal-interpreter", INTERPRETER, None),
+                        ("terminal-runtime", RUNTIME_ROOT, None),
+                    ],
+                ),
+                pkg(
+                    "subcrate",
+                    "source-rust/subsystems/compiler/source-to-psi",
+                    &[("terminal-interpreter", INTERPRETER, None)],
+                ),
+            ],
+        };
+        let violations = exact_package_forbidden_dependencies(
+            &compiler_with_runtime,
+            PRODUCT_COORDINATOR,
+            &[INTERPRETER, RUNTIME_ROOT],
+            "compiler facade does not own runtime",
+        )
+        .unwrap();
+        assert_eq!(
+            violations.len(),
+            2,
+            "expected exact facade violations: {violations:?}"
         );
     }
 }
