@@ -2160,12 +2160,42 @@ impl Program<'_> {
                                     "clause application result type differs from the expected carrier",
                                 ));
                             }
-                            let body = body.ok_or_else(|| {
-                                unavailable("called value machine in a clause is not one expression")
-                            })?;
-                            let position = program
-                                .clause_term(id, callee, body, ClauseUse::Operand(result, values))?
-                                .operand(id)?;
+                            let position = match body {
+                                Some(body) => program
+                                    .clause_term(
+                                        id,
+                                        callee,
+                                        body,
+                                        ClauseUse::Operand(result, values),
+                                    )?
+                                    .operand(id)?,
+                                None => {
+                                    let mut positions = program
+                                        .with_value_dispatch(
+                                            id,
+                                            callee,
+                                            callee.owner,
+                                            true,
+                                            |program, local_scope, expr, _premise| {
+                                                program
+                                                    .clause_term(
+                                                        id,
+                                                        local_scope,
+                                                        expr,
+                                                        ClauseUse::Operand(result, values),
+                                                    )?
+                                                    .operand(id)
+                                            },
+                                        )?
+                                        .filter(|positions| positions.len() == 1)
+                                        .ok_or_else(|| {
+                                            unavailable(
+                                                "called value machine in a clause is not one expression",
+                                            )
+                                        })?;
+                                    positions.pop().expect("single operand arm")
+                                }
+                            };
                             // The operands the body added name the callee's
                             // formals; the caller's table holds them at the
                             // caller's arguments.
@@ -3258,45 +3288,35 @@ impl Program<'_> {
         self.within_clause_call(id, source, unfolded, retain_inputs, |program, callee, body, expected, actual_places| {
             let value = match usage {
                 ClauseUse::Proposition => ClauseTerm::Proposition(program.predicate_body(id,callee,body,expected)?),
-                ClauseUse::Value(_) => {
-                    let (expr, premise) = match body {
-                        Some(body) => (body, None),
-                        None => {
-                            let (expr, premise) = program
-                                .closed_value_dispatch(id, callee, callee.owner)?
-                                .ok_or_else(|| {
-                                    unavailable(
-                                        "called value machine in a clause is not one expression",
+                ClauseUse::Value(_) => match body {
+                    Some(body) => {
+                        program.clause_term(id, callee, body, ClauseUse::Value(Some(expected)))?
+                    }
+                    None => {
+                        let mut values = program
+                            .with_value_dispatch(
+                                id,
+                                callee,
+                                callee.owner,
+                                true,
+                                |program, local_scope, expr, _premise| {
+                                    program.clause_term(
+                                        id,
+                                        local_scope,
+                                        expr,
+                                        ClauseUse::Value(Some(expected)),
                                     )
-                                })?;
-                            (expr, Some(premise))
-                        }
-                    };
-                    let reading_dispatch = premise.is_some();
-                    if let Some(premise) = premise {
-                        program.enclosing_requires.push(premise);
-                        program
-                            .unfolding_calls
-                            .last_mut()
-                            .expect("dispatch unfolds its owner")
-                            .reading_dispatch = true;
+                                },
+                            )?
+                            .filter(|values| values.len() == 1)
+                            .ok_or_else(|| {
+                                unavailable(
+                                    "called value machine in a clause is not one expression",
+                                )
+                            })?;
+                        values.pop().expect("single value arm")
                     }
-                    let read = program.clause_term(
-                        id,
-                        callee,
-                        expr,
-                        ClauseUse::Value(Some(expected)),
-                    );
-                    if reading_dispatch {
-                        program
-                            .unfolding_calls
-                            .last_mut()
-                            .expect("dispatch unfolds its owner")
-                            .reading_dispatch = false;
-                        program.enclosing_requires.pop();
-                    }
-                    read?
-                }
+                },
                 _ => unreachable!("every other use was read above"),
             };
             let admit_result = matches!(usage, ClauseUse::Value(_))
