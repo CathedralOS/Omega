@@ -54,7 +54,7 @@ the bundled system library standard input, standard output and process exit.
 On an ARM64 Mac, run from the repository root with the sample's default input:
 
 ```sh
-cd samples/cli/scientific/spatial_diffusion
+cd samples/programs/scientific/spatial_diffusion
 omega packages update --project . --target macos_arm64
 # Review the pending proposal and resume it after accepting its decisions.
 omega packages update --project . --resume
