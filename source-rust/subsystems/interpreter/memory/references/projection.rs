@@ -719,6 +719,39 @@ impl TerminalExecution<'_> {
                 (value.qualifications, value.projected_qualifications) = qualifications;
                 remaining = &remaining[boundary + 1..];
             } else {
+                if let Some(field_id) = endpoint_field
+                    && matches!(
+                        types.declaration(&value.structural_type)?.shape,
+                        StructuralTypeShape::PrimitiveScalar(_)
+                    )
+                    && let Some(field_qual) = self
+                        .program
+                        .catalogs
+                        .types
+                        .scalar_qualifications
+                        .fields
+                        .iter()
+                        .find(|row| row.field == field_id)
+                    && !field_qual.value_type.qualifications.is_empty()
+                {
+                    let value_decl = terminal_psi::ValueDeclaration {
+                        id: semantic_vocabulary::ValueId::new(1).expect("nonzero"),
+                        scalar_type: field_qual.value_type.scalar_type,
+                        qualifications: field_qual.value_type.qualifications,
+                    };
+                    let Some(mirrored) = terminal_semantics::primitive_scalar_memberships(
+                        types.values(),
+                        self.program.catalogs.types.structural_domains.iter(),
+                        &self.program.catalogs.types.scalar_qualifications,
+                        value.structural_type,
+                        &value_decl,
+                    ) else {
+                        return Err(malformed());
+                    };
+                    value.qualifications.extend(mirrored);
+                    value.qualifications.sort_unstable();
+                    value.qualifications.dedup();
+                }
                 if primitive_storage.is_none()
                     && endpoint_field.is_none()
                     && matches!(

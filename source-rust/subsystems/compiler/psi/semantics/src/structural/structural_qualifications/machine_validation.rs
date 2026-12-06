@@ -508,12 +508,20 @@ pub(super) fn validate_machine(
                             byte_establishments.push((edge, established));
                         }
                     }
-                    None => require_exact(
-                        &places,
-                        &places.argument(argument),
-                        &expected,
-                        "a structural successor does not deliver its parameter's exact domains",
-                    )?,
+                    None => {
+                        let actual = argument_memberships(
+                            module,
+                            &places,
+                            argument,
+                            parameter.structural_type,
+                        )?;
+                        require_exact(
+                            &places,
+                            &actual,
+                            &expected,
+                            "a structural successor does not deliver its parameter's exact domains",
+                        )?;
+                    }
                 }
             }
         }
@@ -590,6 +598,7 @@ pub(super) fn validate_machine(
                     Memberships::of(&result.qualifications, &result.projected_qualifications)
                 });
                 validate_call_memberships(
+                    module,
                     &places,
                     call.structural_arguments,
                     &contract.structural_parameters,
@@ -827,7 +836,15 @@ pub(super) fn validate_machine(
                 // the field's scalar qualifications live in `scalar_qualifications.fields`
                 // and mirror onto the reference's `PrimitiveScalar` referent.
                 OperationKind::EstablishReference { source, .. } => {
-                    let lent = places.argument(source);
+                    let lent = match result_type
+                        .and_then(|ty| module.structural_type(ty))
+                        .map(|row| &row.shape)
+                    {
+                        Some(StructuralTypeShape::Reference { referent, .. }) => {
+                            argument_memberships(module, &places, source, *referent)?
+                        }
+                        _ => places.argument(source),
+                    };
                     let mut expected = Memberships::default();
                     expected
                         .projected
@@ -846,49 +863,6 @@ pub(super) fn validate_machine(
                             path,
                             domain: row.domain,
                         });
-                    }
-                    if let Some(StructuralTypeShape::Reference { referent, .. }) = result_type
-                        .and_then(|ty| module.structural_type(ty))
-                        .map(|row| &row.shape)
-                        && let Some((_, root, _)) = places.row(source.place)
-                        && let Some(field) = crate::runtime_structural_field(
-                            module.types.structural_types.iter(),
-                            *root,
-                            &source.path,
-                        )
-                        && let Some(field_qual) = module
-                            .types
-                            .scalar_qualifications
-                            .fields
-                            .iter()
-                            .find(|row| row.field == field.id)
-                        && !field_qual.value_type.qualifications.is_empty()
-                    {
-                        let value_decl = terminal_psi::ValueDeclaration {
-                            id: semantic_vocabulary::ValueId::new(1).expect("nonzero"),
-                            scalar_type: field_qual.value_type.scalar_type,
-                            qualifications: field_qual.value_type.qualifications,
-                        };
-                        let Some(mirrored) = crate::primitive_scalar_memberships(
-                            module.types.structural_types.iter(),
-                            module.types.structural_domains.iter(),
-                            &module.types.scalar_qualifications,
-                            *referent,
-                            &value_decl,
-                        ) else {
-                            return malformed(
-                                id,
-                                "scalar field reference lost its exact scalar membership correspondence",
-                            );
-                        };
-                        expected
-                            .projected
-                            .extend(mirrored.into_iter().map(|domain| {
-                                StructuralPathQualification {
-                                    path: vec![StructuralPathSegment::Referent],
-                                    domain,
-                                }
-                            }));
                     }
                     let expected = Memberships::of(&expected.whole, &expected.projected);
                     require_exact(
@@ -1223,6 +1197,7 @@ pub(super) fn validate_arguments(
         }
     };
     validate_call_memberships(
+        module,
         places,
         inputs.structural_arguments,
         formals,
@@ -1231,7 +1206,60 @@ pub(super) fn validate_arguments(
     )
 }
 
+/// The memberships delivered by `argument` to a destination of `carrier`.
+/// When `argument` borrows a qualified scalar field of a record (`@mutable
+/// cell.value`) for a `PrimitiveScalar` destination, the field's domains live
+/// in `scalar_qualifications.fields` and mirror onto the destination's
+/// `PrimitiveScalar` carrier.
+fn argument_memberships(
+    module: &TerminalModule,
+    places: &Declared<'_>,
+    argument: &terminal_psi::StructuralArgument,
+    carrier: StructuralTypeId,
+) -> Judged<Memberships> {
+    let mut delivered = places.argument(argument);
+    if matches!(
+        module.structural_type(carrier).map(|row| &row.shape),
+        Some(StructuralTypeShape::PrimitiveScalar(_))
+    ) && let Some((_, root, _)) = places.row(argument.place)
+        && let Some(field) = crate::runtime_structural_field(
+            module.types.structural_types.iter(),
+            *root,
+            &argument.path,
+        )
+        && let Some(field_qual) = module
+            .types
+            .scalar_qualifications
+            .fields
+            .iter()
+            .find(|row| row.field == field.id)
+        && !field_qual.value_type.qualifications.is_empty()
+    {
+        let value_decl = terminal_psi::ValueDeclaration {
+            id: semantic_vocabulary::ValueId::new(1).expect("nonzero"),
+            scalar_type: field_qual.value_type.scalar_type,
+            qualifications: field_qual.value_type.qualifications,
+        };
+        let Some(mirrored) = crate::primitive_scalar_memberships(
+            module.types.structural_types.iter(),
+            module.types.structural_domains.iter(),
+            &module.types.scalar_qualifications,
+            carrier,
+            &value_decl,
+        ) else {
+            return malformed(
+                places.machine(),
+                "scalar field argument lost its exact scalar membership correspondence",
+            );
+        };
+        delivered.whole.extend(mirrored);
+        delivered = Memberships::of(&delivered.whole, &delivered.projected);
+    }
+    Ok(delivered)
+}
+
 pub(super) fn validate_call_memberships(
+    module: &TerminalModule,
     places: &Declared<'_>,
     arguments: &[terminal_psi::StructuralArgument],
     formals: &[terminal_psi::StructuralParameterDeclaration],
@@ -1243,9 +1271,10 @@ pub(super) fn validate_call_memberships(
         return malformed(id, "a structural call has a different formal roster");
     }
     for (argument, formal) in arguments.iter().zip(formals) {
+        let actual = argument_memberships(module, places, argument, formal.structural_type)?;
         require_exact(
             places,
-            &places.argument(argument),
+            &actual,
             &Memberships::of(&formal.qualifications, &formal.projected_qualifications),
             "a structural call argument does not deliver its formal's exact domains",
         )?;

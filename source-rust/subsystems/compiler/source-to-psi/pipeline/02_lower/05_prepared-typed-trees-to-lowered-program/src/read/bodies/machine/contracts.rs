@@ -984,11 +984,7 @@ impl<'t> Program<'t> {
         // Borrowed inputs arrive initialized; stores through mutable borrows
         // still owe data invariants and restore them on normal return.
         let home = match value_type {
-            ValueType::Rigid(_) => None,
-            ValueType::Scalar(_, qualification) if qualification.policy.is_some() => {
-                return unserved("reference to a policy-qualified integer");
-            }
-            ValueType::Record(_, _, _) => None,
+            ValueType::Rigid(_) | ValueType::Record(_, _, _) => None,
             ValueType::Scalar(scalar, _) => Some(
                 Some(self.typed.normalized_type_identity_text(
                     if Self::has_builtin_scalar_storage(scalar) {
