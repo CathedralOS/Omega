@@ -4166,6 +4166,141 @@ pub(super) fn emit_div_laws(
         },
     )?;
 
+    // Helper: given `q_le_k : int_le (int_quot (k * b) b) k` and `k_le_q : int_le k (int_quot (k * b) b)`,
+    // derive `Id Int (int_rem (k * b) b) int_zero`.
+    let rem_mul_zero_from_bounds = |b: &Builder<'_>,
+                                    k: TermHandle,
+                                    bb: TermHandle,
+                                    q_le_k: TermHandle,
+                                    k_le_q: TermHandle|
+     -> TermHandle {
+        let i = b.c0(c.int);
+        let kb = b.app2(c.int_mul, k, bb);
+        let q = b.app2(d.int_quot, kb, bb);
+        let r = b.app2(d.int_rem, kb, bb);
+        let qb = b.app2(c.int_mul, q, bb);
+        let q_eq_k = b.apps(b.c0(o.int_le_antisym), &[q, k, q_le_k, k_le_q]);
+        let mul_b = b.lam("_x", i, |b| {
+            b.app2(c.int_mul, b.var("_x"), b.shift(bb, 0, 1))
+        });
+        let qb_eq_kb = b.cong(i, i, mul_b, q, k, q_eq_k);
+        let add_r = b.lam("_x", i, |b| {
+            b.app2(c.int_add, b.var("_x"), b.shift(r, 0, 1))
+        });
+        let kb_plus_r_eq_qb_plus_r = b.cong(i, i, add_r, kb, qb, b.sym(i, qb, kb, qb_eq_kb));
+        let kb_plus_r_eq_kb = b.trans(
+            i,
+            b.app2(c.int_add, kb, r),
+            b.app2(c.int_add, qb, r),
+            kb,
+            kb_plus_r_eq_qb_plus_r,
+            b.app2(int_quot_rem_eq, kb, bb),
+        );
+        let r_plus_kb_eq_kb = b.trans(
+            i,
+            b.app2(c.int_add, r, kb),
+            b.app2(c.int_add, kb, r),
+            kb,
+            b.app2(o.int_add_comm, r, kb),
+            kb_plus_r_eq_kb,
+        );
+        let r_eq_sub = b.apps(b.c0(o.int_add_right_inv), &[r, kb, kb, r_plus_kb_eq_kb]);
+        b.trans(
+            i,
+            r,
+            b.app2(c.int_sub, kb, kb),
+            b.c0(c.int_zero),
+            r_eq_sub,
+            b.app1(o.int_sub_self_zero, kb),
+        )
+    };
+
+    // 23. int_rem_mul_zero_pos : Π(k b : Int). int_le int_one b -> Id Int (int_rem (int_mul k b) b) int_zero
+    let int_rem_mul_zero_pos = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("k", i, |b| {
+                b.pi("b", i, |b| {
+                    let k = b.var("k");
+                    let bb = b.var("b");
+                    b.arrow(
+                        b.app2(c.int_le, b.c0(c.int_one), bb),
+                        b.id(
+                            i,
+                            b.app2(d.int_rem, b.app2(c.int_mul, k, bb), bb),
+                            b.c0(c.int_zero),
+                        ),
+                    )
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("k", i, |b| {
+                b.lam("b", i, |b| {
+                    let bb = b.var("b");
+                    b.lam("hb", b.app2(c.int_le, b.c0(c.int_one), bb), |b| {
+                        let k = b.var("k");
+                        let bb = b.var("b");
+                        let hb = b.var("hb");
+                        let kb = b.app2(c.int_mul, k, bb);
+                        let refl_kb = b.app1(o.int_le_refl, kb);
+                        let q_le_k =
+                            b.apps(b.c0(int_quot_bound_pos_upper), &[bb, kb, k, hb, refl_kb]);
+                        let k_le_q =
+                            b.apps(b.c0(int_quot_bound_pos_lower), &[bb, kb, k, hb, refl_kb]);
+                        rem_mul_zero_from_bounds(b, k, bb, q_le_k, k_le_q)
+                    })
+                })
+            })
+        },
+    )?;
+
+    // 24. int_rem_mul_zero_neg : Π(k b : Int). int_le b int_neg_one -> Id Int (int_rem (int_mul k b) b) int_zero
+    let int_rem_mul_zero_neg = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("k", i, |b| {
+                b.pi("b", i, |b| {
+                    let k = b.var("k");
+                    let bb = b.var("b");
+                    b.arrow(
+                        b.app2(c.int_le, bb, b.c0(c.int_neg_one)),
+                        b.id(
+                            i,
+                            b.app2(d.int_rem, b.app2(c.int_mul, k, bb), bb),
+                            b.c0(c.int_zero),
+                        ),
+                    )
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("k", i, |b| {
+                b.lam("b", i, |b| {
+                    let bb = b.var("b");
+                    b.lam("hb", b.app2(c.int_le, bb, b.c0(c.int_neg_one)), |b| {
+                        let k = b.var("k");
+                        let bb = b.var("b");
+                        let hb = b.var("hb");
+                        let kb = b.app2(c.int_mul, k, bb);
+                        let refl_kb = b.app1(o.int_le_refl, kb);
+                        let q_le_k =
+                            b.apps(b.c0(int_quot_bound_neg_upper), &[bb, kb, k, hb, refl_kb]);
+                        let k_le_q =
+                            b.apps(b.c0(int_quot_bound_neg_lower), &[bb, kb, k, hb, refl_kb]);
+                        rem_mul_zero_from_bounds(b, k, bb, q_le_k, k_le_q)
+                    })
+                })
+            })
+        },
+    )?;
+
     Some(IntegerDivLaws {
         nat_add_zero_right,
         nat_add_succ_right,
@@ -4190,5 +4325,7 @@ pub(super) fn emit_div_laws(
         int_quot_bound_pos_lower,
         int_quot_bound_neg_upper,
         int_quot_bound_neg_lower,
+        int_rem_mul_zero_pos,
+        int_rem_mul_zero_neg,
     })
 }

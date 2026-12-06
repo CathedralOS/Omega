@@ -451,9 +451,10 @@ fn push_carrier_bounds(
 /// terms each have a divisible coefficient or a provably divisible factor,
 /// then `result == 0`.
 ///
-/// Provisional (`AcceptedProofRule::IntegerMultipleRemainder`): trusted by the
-/// kernel without derivation. Operations in `definition_axioms` already ran in
-/// their types; inline partial ops in `dividend` require type bounds in `root_bound`.
+/// Derived in the checked integer ring and `IntegerDivLaws` theory
+/// (`AcceptedProofRule::IntegerMultipleRemainder`). Operations in
+/// `definition_axioms` already ran in their types; inline partial ops in
+/// `dividend` require type bounds in `root_bound`.
 pub(super) fn check_multiple_witness(
     context: &PropositionContext,
     semantic_axioms: &[Proposition],

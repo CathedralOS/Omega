@@ -243,6 +243,8 @@ mod equality;
 mod forbidden_root_chains;
 #[path = "propositions/logical.rs"]
 mod logical;
+#[path = "arithmetic/multiple_remainder.rs"]
+mod multiple_remainder;
 #[path = "arithmetic/numerals.rs"]
 mod numerals;
 mod source_theories;

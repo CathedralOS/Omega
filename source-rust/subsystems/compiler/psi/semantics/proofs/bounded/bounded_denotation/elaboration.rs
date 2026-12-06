@@ -1312,6 +1312,16 @@ impl<'a> Elaboration<'a> {
                     self.rules.insert(rule);
                     return Ok(ev);
                 }
+                if rule == AcceptedProofRule::IntegerMultipleRemainder {
+                    let ev = self
+                        .denotation
+                        .multiple_remainder_evidence(rb, root, witness, &defs, &proof.conclusion)?
+                        .ok_or(BoundedDenotationError::Unsupported(
+                            "integer multiple remainder",
+                        ))?;
+                    self.rules.insert(rule);
+                    return Ok(ev);
+                }
                 let derived = if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
                     false,
                     rb,
