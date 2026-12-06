@@ -595,7 +595,7 @@ fn graph_refusal(
 use terminal_semantics::plain_affine::IndexSelector;
 
 /// Logical relation over array index selectors proved by the kernel at a cut.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum IndexRelation {
     /// Two captured index selectors denote distinct elements across points.
     Distinct,
@@ -609,6 +609,48 @@ pub(crate) enum IndexRelation {
 
 pub(super) type IndexProof<'p> =
     dyn FnMut(ProgramPoint, IndexRelation, IndexSelector, IndexSelector) -> Checked<bool> + 'p;
+
+pub(crate) trait IndexOracle {
+    fn prove_relation(
+        &mut self,
+        point: ProgramPoint,
+        relation: IndexRelation,
+        left: IndexSelector,
+        right: IndexSelector,
+    ) -> Checked<bool>;
+
+    fn prove_fixed_index(
+        &mut self,
+        point: ProgramPoint,
+        index: semantic_vocabulary::ValueId,
+        extent: u64,
+    ) -> Checked<Option<u64>>;
+}
+
+#[cfg(test)]
+struct NoIndexProof;
+
+#[cfg(test)]
+impl IndexOracle for NoIndexProof {
+    fn prove_relation(
+        &mut self,
+        _point: ProgramPoint,
+        _relation: IndexRelation,
+        _left: IndexSelector,
+        _right: IndexSelector,
+    ) -> Checked<bool> {
+        Ok(false)
+    }
+
+    fn prove_fixed_index(
+        &mut self,
+        _point: ProgramPoint,
+        _index: semantic_vocabulary::ValueId,
+        _extent: u64,
+    ) -> Checked<Option<u64>> {
+        Ok(None)
+    }
+}
 
 impl<'a> super::Storage<'a> {
     /// Translate an error from `terminal_semantics` loan-source resolution into
@@ -720,13 +762,7 @@ impl<'a> super::Storage<'a> {
         tables: &MachineTables,
         borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     ) -> Checked<(Vec<(ObligationId, Checked<()>)>, Vec<ConflictingLoan>)> {
-        self.loans_with_index_proof(
-            references,
-            analyses,
-            tables,
-            borrow_ends,
-            &mut |_, _, _, _| Ok(false),
-        )
+        self.loans_with_index_proof(references, analyses, tables, borrow_ends, &mut NoIndexProof)
     }
 
     pub(crate) fn loans_with_index_proof(
@@ -735,7 +771,7 @@ impl<'a> super::Storage<'a> {
         analyses: &terminal_semantics::ModuleAnalyses<'_>,
         tables: &MachineTables,
         borrow_ends: Option<&[(EdgeId, PlaceId)]>,
-        prove_index: &mut IndexProof<'_>,
+        prove_index: &mut dyn IndexOracle,
     ) -> Checked<(Vec<(ObligationId, Checked<()>)>, Vec<ConflictingLoan>)> {
         let module = analyses.module();
         self.reference_results(references, module)?;
@@ -783,7 +819,14 @@ impl<'a> super::Storage<'a> {
 
         let active_loans = ActiveLoanIndex::build(&formed, tables.obligations.len());
         self.parents(references, module, &mut formed, &active_loans)?;
-        self.successor_borrows(references, &formed, &active_loans, prove_index)?;
+        self.successor_borrows(
+            references,
+            &formed,
+            &active_loans,
+            &mut |point, relation, left, right| {
+                prove_index.prove_relation(point, relation, left, right)
+            },
+        )?;
         self.reference_completions(
             references,
             module,
@@ -860,7 +903,9 @@ impl<'a> super::Storage<'a> {
                     &cleanup_cohorts,
                     &mut prepared,
                     &mut events,
-                    prove_index,
+                    &mut |point, relation, left, right| {
+                        prove_index.prove_relation(point, relation, left, right)
+                    },
                 )?
                 .or_else(|| {
                     escaped_callables
@@ -931,7 +976,9 @@ impl<'a> super::Storage<'a> {
                             &loan.lineage,
                             &earlier.lineage,
                             loan.at,
-                            prove_index,
+                            &mut |point, relation, left, right| {
+                                prove_index.prove_relation(point, relation, left, right)
+                            },
                         )? {
                             continue;
                         }
