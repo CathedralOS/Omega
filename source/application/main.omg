@@ -36,6 +36,7 @@ use {omega}/language/core/filesystem_authority.omg as fsauth;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {system}/stderr.omg as stderr_svc;
 use {system}/time_host.omg as time_host;
 
 machine entry_start()
@@ -53,11 +54,18 @@ reaches |process_exit|::ProcessExit
       + |fsauth|::FilesystemNamespaceMutation
       + |time_host|::TimeHost {
     mutable av: |cli_spec|::CliArgv;
-    |cli_live|::read_os_argv(@mutable av);
+    let args_ok: bool = |cli_live|::read_os_argv(@mutable av);
     transition {
+        !args_ok -> invalid_arguments(),
         av.argc == 0 -> blocks? read_stdin_or_self_test(),
         |cli_live|::is_self_test_arg(@av) -> run_self_tests(),
         _ -> blocks? |cli_live|::run_os_argv(@av)
+    }
+
+    machine invalid_arguments()
+    reaches |process_authority|::StandardError + |process_exit|::ProcessExit terminates? {
+        |stderr_svc|::ErrorConsole::write_line("cannot read complete process arguments");
+        |process_exit|::ProcessExit::exit_process(64);
     }
 
     machine read_stdin_or_self_test()
