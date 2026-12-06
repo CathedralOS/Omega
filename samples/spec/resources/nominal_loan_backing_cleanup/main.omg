@@ -9,7 +9,7 @@ machine drop_room(room: Room) {
 machine main() crashes? Trap {
  mutable room: Room = Room { count: 10u32 as + |numeric_policy|::Wrapping };
  transition { _ -> observe(@mutable room) }
- machine observe(room: @mutable Room) { transition room.count == 10 { true -> done(), false -> bad() } }
+ machine observe(room: @mutable Room) crashes? Trap { transition room.count == 10 { true -> done(), false -> bad() } }
  machine done() {}
  machine bad() crashes Trap { crash Trap; }
 }
