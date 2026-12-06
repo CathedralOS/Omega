@@ -37,7 +37,7 @@ use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 
 use super::{
     ArithKind, ArithPolicy, BinaryOp, CORE_LAW_FORMULAS, CoreLaw, Denotation, IntegerOperation,
-    NumeralCtor, Term, TermHandle, UnaryOp,
+    NumeralCtor, ShiftOp, Term, TermHandle, UnaryOp,
 };
 
 const WINDOW: std::ops::RangeInclusive<i128> = -8..=8;
@@ -70,6 +70,11 @@ fn every_law() -> Vec<CoreLaw> {
         }
     }
     laws.extend(cast_operations().into_iter().map(CoreLaw::CastId));
+    laws.extend(
+        exact_binary_operations()
+            .into_iter()
+            .map(CoreLaw::ExactOperationId),
+    );
     for &law in &laws {
         let _ = family(law);
     }
@@ -84,6 +89,7 @@ enum Family {
     Division(IntegerType),
     Comparison(IntegerType),
     Cast(IntegerOperation),
+    ExactOperation(IntegerOperation),
 }
 
 fn family(law: CoreLaw) -> Family {
@@ -126,6 +132,7 @@ fn family(law: CoreLaw) -> Family {
         L::DivisorCaseSplit => Family::CaseSplit,
         L::DivBound { ty, .. } | L::QuotBound { ty, .. } => Family::Division(ty),
         L::CastId(op) => Family::Cast(op),
+        L::ExactOperationId(op) => Family::ExactOperation(op),
         L::IntegerComparison { ty, .. } | L::IntegerValueRoundTrip(ty) => Family::Comparison(ty),
     }
 }
@@ -160,6 +167,27 @@ fn cast_operations() -> Vec<IntegerOperation> {
         IntegerOperation::Unary(UnaryOp::ExactCast(u4), i8),
         IntegerOperation::Unary(UnaryOp::ExactCast(i4), u8),
         IntegerOperation::Unary(UnaryOp::ExactCast(i8), u8),
+    ]
+}
+
+fn exact_binary_operations() -> Vec<IntegerOperation> {
+    let (i4, u4) = (
+        int_ty(IntegerSign::Signed, 4),
+        int_ty(IntegerSign::Unsigned, 4),
+    );
+    vec![
+        IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Div, i4),
+        IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Div, u4),
+        IntegerOperation::Arith(ArithPolicy::Wrapping, ArithKind::Div, u4),
+        IntegerOperation::Arith(ArithPolicy::Saturating, ArithKind::Div, u4),
+        IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Rem, i4),
+        IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Rem, u4),
+        IntegerOperation::Arith(ArithPolicy::Wrapping, ArithKind::Rem, i4),
+        IntegerOperation::Arith(ArithPolicy::Wrapping, ArithKind::Rem, u4),
+        IntegerOperation::Arith(ArithPolicy::Saturating, ArithKind::Rem, i4),
+        IntegerOperation::Arith(ArithPolicy::Saturating, ArithKind::Rem, u4),
+        IntegerOperation::Shift(ShiftOp::ExactShl, i4, u4),
+        IntegerOperation::Shift(ShiftOp::ExactShl, u4, u4),
     ]
 }
 
@@ -200,6 +228,7 @@ enum Meaning {
     Less,
     LessOrEqual,
     Binary(BinaryOp),
+    Pow2,
     Constant(i128),
     Numeral(NumeralCtor),
     Operation(IntegerOperation),
@@ -246,6 +275,9 @@ impl<'a> Model<'a> {
             give(Some(core.int_one), Meaning::Constant(1));
             give(Some(core.int_neg_one), Meaning::Constant(-1));
             give(Some(core.int_neg_two), Meaning::Constant(-2));
+        }
+        if let Some(pow2) = t.integer_theory.pow2_laws() {
+            give(Some(pow2.int_pow2), Meaning::Pow2);
         }
         for c in [NumeralCtor::Double, NumeralCtor::Odd, NumeralCtor::Negate] {
             give(t.numeral_ctors[c.slot()], Meaning::Numeral(c));
@@ -417,6 +449,13 @@ impl<'a> Model<'a> {
                 }
                 match (self.meaning(head), &vals[..]) {
                     (Some(Meaning::Binary(op)), &[l, r]) => Some(op.eval_i128(l, r).unwrap()),
+                    (Some(Meaning::Pow2), &[x]) => {
+                        if x < 0 {
+                            Some(0)
+                        } else {
+                            u32::try_from(x).ok().and_then(|s| 1i128.checked_shl(s))
+                        }
+                    }
                     (Some(Meaning::Numeral(NumeralCtor::Double)), &[x]) => Some(2 * x),
                     (Some(Meaning::Numeral(NumeralCtor::Odd)), &[x]) => Some(2 * x + 1),
                     (Some(Meaning::Numeral(NumeralCtor::Negate)), &[x]) => Some(-x),
@@ -441,8 +480,14 @@ impl<'a> Model<'a> {
             (IntegerOperation::TypedEqual(ty), &[x, y], Arithmetic::Carriers) => {
                 Some(i128::from(in_carrier(ty, x)? == in_carrier(ty, y)?))
             }
+            (IntegerOperation::MathQuot, &[n, d], _) => (d != 0).then(|| n / d),
+            (IntegerOperation::MathRem, &[n, d], _) => (d != 0).then(|| n % d),
             (
-                IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Div, _),
+                IntegerOperation::Arith(
+                    ArithPolicy::Exact | ArithPolicy::Wrapping | ArithPolicy::Saturating,
+                    ArithKind::Div,
+                    _,
+                ),
                 &[n, d],
                 Arithmetic::Integers,
             ) => (d != 0).then(|| n / d),
@@ -452,6 +497,61 @@ impl<'a> Model<'a> {
                 Arithmetic::Carriers,
             ) => ty
                 .exact_div(in_carrier(ty, n)?, in_carrier(ty, d)?)
+                .map(to_i128),
+            (
+                IntegerOperation::Arith(ArithPolicy::Wrapping, ArithKind::Div, ty),
+                &[n, d],
+                Arithmetic::Carriers,
+            ) => ty
+                .wrapping_div(in_carrier(ty, n)?, in_carrier(ty, d)?)
+                .map(to_i128),
+            (
+                IntegerOperation::Arith(ArithPolicy::Saturating, ArithKind::Div, ty),
+                &[n, d],
+                Arithmetic::Carriers,
+            ) => ty
+                .saturating_div(in_carrier(ty, n)?, in_carrier(ty, d)?)
+                .map(to_i128),
+            (
+                IntegerOperation::Arith(
+                    ArithPolicy::Exact | ArithPolicy::Wrapping | ArithPolicy::Saturating,
+                    ArithKind::Rem,
+                    _,
+                ),
+                &[n, d],
+                Arithmetic::Integers,
+            ) => (d != 0).then(|| n % d),
+            (
+                IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Rem, ty),
+                &[n, d],
+                Arithmetic::Carriers,
+            ) => ty
+                .exact_rem(in_carrier(ty, n)?, in_carrier(ty, d)?)
+                .map(to_i128),
+            (
+                IntegerOperation::Arith(ArithPolicy::Wrapping, ArithKind::Rem, ty),
+                &[n, d],
+                Arithmetic::Carriers,
+            ) => ty
+                .wrapping_rem(in_carrier(ty, n)?, in_carrier(ty, d)?)
+                .map(to_i128),
+            (
+                IntegerOperation::Arith(ArithPolicy::Saturating, ArithKind::Rem, ty),
+                &[n, d],
+                Arithmetic::Carriers,
+            ) => ty
+                .saturating_rem(in_carrier(ty, n)?, in_carrier(ty, d)?)
+                .map(to_i128),
+            (IntegerOperation::Shift(ShiftOp::ExactShl, _, _), &[v, c], Arithmetic::Integers) => (c
+                >= 0)
+                .then(|| u32::try_from(c).ok().and_then(|s| v.checked_shl(s)))
+                .flatten(),
+            (
+                IntegerOperation::Shift(ShiftOp::ExactShl, v_ty, c_ty),
+                &[v, c],
+                Arithmetic::Carriers,
+            ) => v_ty
+                .exact_shift_left(in_carrier(v_ty, v)?, c_ty, in_carrier(c_ty, c)?)
                 .map(to_i128),
             (
                 IntegerOperation::Unary(UnaryOp::Widen(_) | UnaryOp::ExactCast(_), _),
@@ -547,7 +647,15 @@ fn every_integer_law_holds_over_the_integers() {
         .collect();
     let model = integers(&d);
     for (law, ty) in statements {
-        assert_holds(&model, ty, &format!("{law:?}"));
+        if matches!(family(law), Family::ExactOperation(_)) {
+            let outcome = model.evaluate(ty);
+            assert!(
+                outcome.failed == 0 && outcome.held > 0,
+                "{law:?} does not hold over computed arithmetic: {outcome:?}"
+            );
+        } else {
+            assert_holds(&model, ty, &format!("{law:?}"));
+        }
     }
 }
 
@@ -673,11 +781,54 @@ fn every_premise_of_every_integer_law_is_needed() {
         CoreLaw::DivisorCaseSplit,
     ];
     expected.extend(cast_operations().into_iter().map(CoreLaw::CastId));
+    expected.extend(
+        exact_binary_operations()
+            .into_iter()
+            .map(CoreLaw::ExactOperationId),
+    );
     expected.sort();
     assert_eq!(
         premise_free, expected,
         "each law with no premise has a wrong twin in `premise_free_laws_have_refuted_twins`"
     );
+}
+
+#[test]
+fn exact_binary_operation_laws_hold_at_every_value_of_their_carrier() {
+    for op in exact_binary_operations() {
+        let mut d = Denotation::new();
+        let statement = declared(&mut d, CoreLaw::ExactOperationId(op));
+        let values = match op {
+            IntegerOperation::Arith(_, _, ty) => carrier_values(ty),
+            IntegerOperation::Shift(_, v_ty, _) => carrier_values(v_ty),
+            _ => unreachable!("exact binary operations are div, rem, or exact shl"),
+        };
+        let model = Model::new(&d, Arithmetic::Carriers, values);
+        let outcome = model.evaluate(statement);
+        assert!(
+            outcome.failed == 0 && outcome.held > 0,
+            "{op:?} disagrees with mathematical integer arithmetic: {outcome:?}"
+        );
+    }
+    // Signed wrapping and saturating division overflow at MIN / -1 and must not
+    // admit a mathematical quotient correspondence law.
+    let i4 = int_ty(IntegerSign::Signed, 4);
+    for policy in [ArithPolicy::Wrapping, ArithPolicy::Saturating] {
+        let op = IntegerOperation::Arith(policy, ArithKind::Div, i4);
+        let mut d = Denotation::new();
+        assert!(d.law(CoreLaw::ExactOperationId(op), &[]).is_err());
+        let int = d.integer_constant().unwrap();
+        let (x, y) = (d.var(1), d.var(0));
+        let scalar = d.apply_integer_operation(op, x, Some(y)).unwrap();
+        let math = d
+            .apply_integer_operation(IntegerOperation::MathQuot, x, Some(y))
+            .unwrap();
+        let eq = d.id(int, scalar, math);
+        let inner = d.pi(int, eq);
+        let forged = d.pi(int, inner);
+        let model = Model::new(&d, Arithmetic::Carriers, carrier_values(i4));
+        assert_refuted(&model, forged, "signed wrapping/saturating division");
+    }
 }
 
 #[test]
@@ -739,6 +890,17 @@ fn premise_free_laws_have_refuted_twins() {
     let eq = d.id(int, app, doubled);
     let doubling_cast = d.pi(int, eq);
 
+    let exact_op = exact_binary_operations()[0];
+    let exact_law = declared(&mut d, CoreLaw::ExactOperationId(exact_op));
+    let (x2, y2) = (d.var(1), d.var(0));
+    let exact_app = d.apply_integer_operation(exact_op, x2, Some(y2)).unwrap();
+    let swapped = d
+        .apply_integer_operation(IntegerOperation::MathQuot, y2, Some(x2))
+        .unwrap();
+    let wrong_exact_eq = d.id(int, exact_app, swapped);
+    let wrong_exact_inner = d.pi(int, wrong_exact_eq);
+    let wrong_exact = d.pi(int, wrong_exact_inner);
+
     let model = integers(&d);
     for (law, law_ty, twin, twin_ty) in built {
         assert_holds(&model, law_ty, law);
@@ -748,6 +910,16 @@ fn premise_free_laws_have_refuted_twins() {
     assert_refuted(&model, split_without_zero, "DivisorCaseSplit without d = 0");
     assert_holds(&model, cast, "CastId");
     assert_refuted(&model, doubling_cast, "a cast that doubles");
+    let exact_outcome = model.evaluate(exact_law);
+    assert!(
+        exact_outcome.failed == 0 && exact_outcome.held > 0,
+        "ExactOperationId failed over computed arithmetic: {exact_outcome:?}"
+    );
+    let wrong_exact_outcome = model.evaluate(wrong_exact);
+    assert!(
+        wrong_exact_outcome.failed > 0,
+        "ExactOperationId with swapped operands was not refuted: {wrong_exact_outcome:?}"
+    );
 }
 
 #[test]

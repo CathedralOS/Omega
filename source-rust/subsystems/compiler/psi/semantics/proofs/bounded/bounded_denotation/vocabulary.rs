@@ -94,6 +94,8 @@ pub(super) enum IntegerOperation {
     Shift(ShiftOp, IntegerType, IntegerType),
     Arith(ArithPolicy, ArithKind, IntegerType),
     Rel(RelOp, IntegerType),
+    MathQuot,
+    MathRem,
 }
 
 impl IntegerOperation {
@@ -292,6 +294,7 @@ pub(super) enum CoreLaw {
     LeAntisym,
     DivisorCaseSplit,
     CastId(IntegerOperation),
+    ExactOperationId(IntegerOperation),
 }
 
 /// Declarative first-order schema table for `CoreLaw`.
