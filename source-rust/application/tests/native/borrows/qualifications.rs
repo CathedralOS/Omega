@@ -11,8 +11,12 @@ domain Token::Issued access TokenAccess;
 TokenAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
         reaches none {
-        |access|::new_plan(@schema,
-            |layout|::Issuance::Only { routes: [|reflect|::callable(issue)] })
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema,
+            |layout|::Issuance::Only { routes: [|reflect|::callable(issue)] },
+        );
+        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(issue)]);
+        plan
     }
 }
 machine issue(token: Token) -> Token in Token::Issued { token as +Token::Issued }
@@ -114,8 +118,8 @@ machine main() crashes? Trap {
     let detail = report(&denied);
     assert!(
         !denied.status.success()
-            && detail.contains("establishment routes")
-            && detail.contains("Token::Issued"),
+            && detail.contains("not allowed to write")
+            && detail.contains("in machine `change`"),
         "{detail}"
     );
 
@@ -129,8 +133,8 @@ machine main() crashes? Trap {
     let detail = report(&denied);
     assert!(
         !denied.status.success()
-            && detail.contains("establishment routes")
-            && detail.contains("Token::Issued"),
+            && detail.contains("not allowed to write")
+            && detail.contains("in machine `main`"),
         "{detail}"
     );
 
@@ -167,6 +171,19 @@ machine main() crashes? Trap {
     let program = Program::new(&format!("{ISSUED_TOKEN}{main}"), &[UPGRADE]);
     program.assert_psi_returns();
     program.assert_native_returns();
+
+    let unauthorized_write = format!("{ISSUED_TOKEN}{main}").replace(
+        "requires view.length == 2u64 { consume(view[0u64]) }",
+        "requires view.length == 2u64 { view[0u64].value = 23u32; consume(view[0u64]) }",
+    );
+    let denied = Program::new(&unauthorized_write, &[UPGRADE]).check();
+    let detail = report(&denied);
+    assert!(
+        !denied.status.success()
+            && detail.contains("not allowed to write")
+            && detail.contains("in machine `first`"),
+        "{detail}"
+    );
 }
 
 #[test]

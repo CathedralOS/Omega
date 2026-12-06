@@ -182,16 +182,6 @@ impl<'a> Permissions<'a> {
         include_contents: bool,
         requirements: &mut Vec<PolicyRequirement>,
     ) -> Judged<()> {
-        if query
-            .steps
-            .iter()
-            .any(|step| matches!(step, DescriptorContentsStep::Element { selector: None, .. }))
-        {
-            return Err(failure(
-                machine,
-                "the compiler cannot identify which element this operation uses",
-            ));
-        }
         let body = self.machine(machine)?;
         let contract = terminal_payload_contract(body, query.root).ok_or_else(|| {
             failure(
@@ -295,13 +285,27 @@ impl<'a> Permissions<'a> {
         requirements: &mut Vec<PolicyRequirement>,
     ) {
         let types = &self.module.types.structural_types;
-        if let Some(field) = crate::runtime_structural_field(types.iter(), carrier, selected) {
+        let (base_carrier, tail) = match selected
+            .iter()
+            .rposition(|segment| matches!(segment, StructuralPathSegment::AllElements))
+        {
+            Some(index) => {
+                let Some(resolved) =
+                    crate::qualification_path_carrier(types.iter(), carrier, &selected[..=index])
+                else {
+                    return;
+                };
+                (resolved, &selected[index + 1..])
+            }
+            None => (carrier, selected),
+        };
+        if let Some(field) = crate::runtime_structural_field(types.iter(), base_carrier, tail) {
             self.push_scalar_set(
                 crate::scalar_qualifications::field_qualifications(self.module, field.id),
                 requirements,
             );
         } else if let Some(tip) =
-            crate::runtime_structural_path_tip(types.iter(), carrier, selected)
+            crate::runtime_structural_path_tip(types.iter(), base_carrier, tail)
         {
             match &tip.shape {
                 StructuralTypeShape::PrimitiveScalar(_) => {
@@ -384,12 +388,23 @@ impl<'a> Permissions<'a> {
                 return Ok(());
             }
             let relative = if prefix.len() <= selected.len()
-                && StructuralPathQualification::selected_suffix(prefix, &selected[..prefix.len()])
+                && (StructuralPathQualification::selected_suffix(prefix, &selected[..prefix.len()])
                     .is_some()
+                    || StructuralPathQualification::selected_suffix(
+                        &selected[..prefix.len()],
+                        prefix,
+                    )
+                    .is_some())
             {
                 selected[prefix.len()..].to_vec()
             } else if include_contents
-                && StructuralPathQualification::selected_suffix(prefix, selected).is_some()
+                && selected.len() < prefix.len()
+                && (StructuralPathQualification::selected_suffix(prefix, selected).is_some()
+                    || StructuralPathQualification::selected_suffix(
+                        selected,
+                        &prefix[..selected.len()],
+                    )
+                    .is_some())
             {
                 // Observing a whole value also observes its governed parts.
                 Vec::new()
