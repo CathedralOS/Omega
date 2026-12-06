@@ -118,7 +118,10 @@ terminates?
     }
     machine cleanup() blocks? crashes? Trap terminates? {
         let opened: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir("portable_source.tmp" as + |paths|::Path);
-        transition opened { |filesystem|::OpenDirResult::Error { kind } -> blocks? remove_copies(), _ -> bad() }
+        transition opened {
+            |filesystem|::OpenDirResult::Error { kind } -> blocks? remove_copies(),
+            |filesystem|::OpenDirResult::Ok { directory } -> blocks? close_dir_bad(move directory)
+        }
     }
     machine remove_copies() blocks? crashes? Trap terminates? {
         let removed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove("portable_copy.tmp" as + |paths|::Path);
@@ -158,7 +161,10 @@ terminates?
     }
     machine missing_directory() blocks? crashes? Trap terminates? {
         let opened: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir("portable_names.tmp/absent" as + |paths|::Path);
-        transition opened { |filesystem|::OpenDirResult::Error { kind } -> blocks? missing(kind), _ -> bad() }
+        transition opened {
+            |filesystem|::OpenDirResult::Error { kind } -> blocks? missing(kind),
+            |filesystem|::OpenDirResult::Ok { directory } -> blocks? close_dir_bad(move directory)
+        }
     }
     machine missing(kind: |filesystem|::ErrorKind) blocks? crashes? Trap terminates? {
         transition kind { |filesystem|::ErrorKind::NotFound -> blocks? early_stream(), _ -> bad() }
@@ -182,7 +188,7 @@ terminates?
         let second: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir("portable_names.tmp" as + |paths|::Path);
         transition second {
             |filesystem|::OpenDirResult::Ok { directory } -> blocks? compare(move left, move directory),
-            _ -> bad()
+            _ -> blocks? close_dir_bad(move left)
         }
     }
     machine compare(first: |filesystem|::ReadDir, second: |filesystem|::ReadDir) blocks? crashes? Trap terminates? {
@@ -206,6 +212,10 @@ terminates?
         let removed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove("portable_names.tmp/ࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀ" as + |paths|::Path);
         let directory: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove_dir("portable_names.tmp" as + |paths|::Path);
         transition ok(removed) && ok(directory) { true -> done(), false -> bad() }
+    }
+    machine close_dir_bad(directory: |filesystem|::ReadDir) blocks? crashes? Trap terminates? {
+        _ = blocks? |filesystem|::Filesystem::close_dir(move directory);
+        bad()
     }
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
