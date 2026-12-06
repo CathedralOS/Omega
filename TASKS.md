@@ -69,8 +69,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Start a bullet with `mbx xtask sample-gate --source-only --filter samples/cli/facts/<core-or-extended>/<family>` on its largest family, and confirm the cause at your revision before repairing it. A shared diagnostic shows where the programs stop, not that they share one root cause.
   - A sector that says a session claimed it was being worked on 2026-12-04. Delete a bullet when its samples pass the full gate, and recount with `mbx xtask sample-gate --summarize build/source.json`.
 
-- **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** Verify the 9 remaining programs from the [plain-to-qualified argument failures](https://github.com/CathedralOS/Omega/pull/8509) against their own expectations. A later refusal may expose a different obligation.
-  - The [scientific programs](samples/programs/scientific) are `blackbody_band_radiometry`, `dose_response_fit`, `nonlinear_diode_sweep`, `orbital_dynamics`, `powder_diffraction_indexing` and [the register-pressure reproduction](samples/programs/scientific/operating_envelope/evidence/pressure_reproduction).
+- **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** Verify the 5 remaining programs from the [plain-to-qualified argument failures](https://github.com/CathedralOS/Omega/pull/8509) against their own expectations. A later refusal may expose a different obligation.
+  - The [scientific programs](samples/programs/scientific) are `blackbody_band_radiometry` and [the register-pressure reproduction](samples/programs/scientific/operating_envelope/evidence/pressure_reproduction).
   - [Task activation](samples/spec/language/task_activation_surface) checks a token across suspension and transfers a linear task to its lifecycle operation.
   - Replay two [retired probes](https://github.com/CathedralOS/Omega/pull/8780) from the parent of `5210ea784ff`. `calibration_monomial_power` stops at the recursive call to `show::tens`, and `decimal_state_contract` stops at `decimal::hundreds`. Both need a termination proof.
 
