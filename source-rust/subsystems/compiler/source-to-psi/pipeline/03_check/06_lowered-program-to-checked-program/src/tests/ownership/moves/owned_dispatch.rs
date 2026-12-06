@@ -259,7 +259,7 @@ fn a_dispatch_edge_disposes_of_exactly_what_the_schedule_says() {
     ] {
         assert!(matches!(
             edit(&|actions| actions.push(action.clone())),
-            Err(plain_affine::Error::Unsupported { detail, .. })
+            Err(plain_affine::Error::Malformed { detail, .. })
                 if detail == "disposal of storage the affine schedule does not own"
         ));
     }
@@ -372,8 +372,9 @@ machine done() {{ }}
     assert!(
         matches!(
             &verdict,
-            Ok(RouteVerdict::FallBack(refusal))
-                if refusal.detail == format!("{WRONG_CUSTODY} in machine `dispatch`")
+            Err(refusal)
+                if refusal.reason == terminal_check_tables::RefusalReason::ForeignIdentity
+                    && refusal.detail == format!("{WRONG_CUSTODY} in machine `dispatch`")
                     && refusal.site.in_machine().unwrap().0 == machine
                     && refusal.site.in_machine().unwrap().1 == terminal_check_tables::Construct::Edge(edge)
         ),
