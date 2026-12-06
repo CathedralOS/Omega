@@ -3906,3 +3906,154 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
         })
     ));
 }
+
+#[test]
+fn claim_custody_splits_open_vacancies_and_stable_discards_classify_as_violations() {
+    use terminal_psi::{Operation, OperationKind, OperationResult, TerminalAccessorKind};
+
+    // Outer record (id 1) owns an intrinsic linear claim on the whole record,
+    // and has a fixed-array field `f1` holding claimed elements.
+    let mut types = transfer_only_types(true);
+    types[0].owns_linear_claim = true;
+    types[1].shape = terminal_psi::StructuralTypeShape::FixedArray {
+        element: id(3),
+        length: terminal_psi::ArrayExtent::Literal(2),
+    };
+    let field_one = types[0].shape.direct_fields().unwrap()[0].identity;
+    let machine = transferring(&[id(1)], &[id(2)], Vec::new());
+    let (mut flow, mut state) =
+        claims::Flow::new(&machine, &types, claims::Mode::Publish, |_| None).unwrap();
+
+    // 1. Projected move out of a record with an intrinsic whole-record claim -> Violation.
+    let sub_field = StructuralArgument {
+        place: id(1),
+        path: vec![StructuralPathSegment::Field(field_one)],
+        access: StructuralAccess::Owned,
+    };
+    assert!(matches!(
+        flow.successor(&mut state, &machine, id(2), &[sub_field]),
+        Err(Error::Violation {
+            detail: "a projected move would split an intrinsic logical claim",
+            ..
+        })
+    ));
+
+    // 2. Stable Read targeting a local field holding a resident claim -> Violation.
+    let boundary_op = Operation {
+        id: id(20),
+        kind: OperationKind::BoundaryCall {
+            boundary: id(1),
+            arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            completion_receipts: Vec::new(),
+            requirement_obligations: Vec::new(),
+        },
+        result: OperationResult::Unit,
+        required_contract: None,
+        static_reach_binding: None,
+        suspension_crossing: None,
+    };
+    let whole_local = StructuralArgument::whole(id(1), StructuralAccess::Owned);
+    assert!(matches!(
+        flow.placed(
+            &mut state,
+            &boundary_op,
+            TerminalAccessorKind::Read,
+            claims::FieldCustody::Local {
+                resident: &whole_local,
+                incoming: false,
+                indexed: None,
+            },
+            true,
+        ),
+        Err(Error::Violation {
+            detail: "stable access would copy or discard a resident logical claim",
+            ..
+        })
+    ));
+
+    // 3. Runtime-indexed stable Take inside an array field whose enclosing record owns an
+    //    intrinsic logical claim -> Violation.
+    let indexed_arg = StructuralArgument {
+        place: id(1),
+        path: vec![
+            StructuralPathSegment::Field(field_one),
+            StructuralPathSegment::RuntimeIndex {
+                index: id(1),
+                obligation: id(1),
+            },
+        ],
+        access: StructuralAccess::Owned,
+    };
+    assert!(matches!(
+        flow.placed(
+            &mut state,
+            &boundary_op,
+            TerminalAccessorKind::Take,
+            claims::FieldCustody::Local {
+                resident: &indexed_arg,
+                incoming: false,
+                indexed: Some(claims::IndexedField {
+                    length: 1,
+                    structural_type: id(2),
+                    multiplicity: terminal_psi::StructuralMultiplicity::Linear,
+                }),
+            },
+            true,
+        ),
+        Err(Error::Violation {
+            detail: "a runtime-indexed transfer would split an intrinsic logical claim",
+            ..
+        })
+    ));
+
+    // 4. Opening a runtime-indexed vacancy on an unsplit array and returning normally -> Violation.
+    let mut array_types = transfer_only_types(true);
+    array_types[0].owns_linear_claim = false;
+    array_types[1].shape = terminal_psi::StructuralTypeShape::FixedArray {
+        element: id(3),
+        length: terminal_psi::ArrayExtent::Literal(2),
+    };
+    let mut take_op = boundary_op;
+    take_op.result = OperationResult::Structural(terminal_psi::StructuralOperationResult {
+        place: id(2),
+        structural_type: id(3),
+        multiplicity: terminal_psi::StructuralMultiplicity::Linear,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+        qualification_establishments: Vec::new(),
+        claims: Vec::new(),
+    });
+    let mut array_machine = transferring(&[id(1)], &[id(3)], Vec::new());
+    array_machine.blocks[0].operations.push(take_op.clone());
+    let (mut array_flow, mut array_state) =
+        claims::Flow::new(&array_machine, &array_types, claims::Mode::Publish, |_| {
+            None
+        })
+        .unwrap();
+    array_flow
+        .placed(
+            &mut array_state,
+            &take_op,
+            TerminalAccessorKind::Take,
+            claims::FieldCustody::Local {
+                resident: &indexed_arg,
+                incoming: false,
+                indexed: Some(claims::IndexedField {
+                    length: 1,
+                    structural_type: id(2),
+                    multiplicity: terminal_psi::StructuralMultiplicity::Linear,
+                }),
+            },
+            true,
+        )
+        .expect("runtime-indexed take of a linear array element opens a tracked vacancy");
+    assert!(matches!(
+        array_state.require_empty_return(),
+        Err(Error::Violation {
+            detail: "a normal return leaves a runtime-indexed vacancy open",
+            ..
+        })
+    ));
+}
