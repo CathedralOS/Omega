@@ -766,9 +766,9 @@ impl Program<'_> {
             .typed
             .static_const_literal_from_type_reference(reference)
             .ok_or_else(|| {
-                refuse_at(
+                crate::publication::identity(
                     id,
-                    Unserved::Call("descriptor control entry-count operand has no integer value"),
+                    "descriptor control entry-count operand has no integer value",
                 )
             })?;
         let value = literal
