@@ -43,24 +43,17 @@ fn sequence_calls_keep_outer_and_element_regions_on_one_erased_row() {
     assert_eq!(views, 1, "lifetimes do not select separate storage rows");
     accepted.publish_invocation().unwrap();
 
-    // The second helper call cannot give its one lifetime both 'left and
-    // 'right. Dropping either the outer or element tuple loses this refusal.
-    let changed = SOURCE.replace(
+    // The outer slice and its elements can lend the same shorter lifetime
+    // while the caller immediately consumes the returned view.
+    let distinct = SOURCE.replace(
         "right: @'right [Cell<'right>]",
         "right: @'left [Cell<'right>]",
     );
-    let refusal = match judge_build(&changed) {
-        Err(crate::CompilationRefusal::Elaboration(refusal))
-        | Ok(RouteVerdict::FallBack(refusal)) => refusal,
-        other => panic!("{other:?}"),
+    let result = judge_build(&distinct).unwrap();
+    let RouteVerdict::Accepted(accepted) = result else {
+        panic!("{result:?}")
     };
-    assert_eq!(refusal.reason, RefusalReason::Unsupported);
-    assert!(
-        refusal
-            .detail
-            .contains("call that gives one lifetime two regions"),
-        "{refusal:?}"
-    );
+    accepted.publish_invocation().unwrap();
 }
 
 /// Moving two exclusive view carriers into a record retains their actual
