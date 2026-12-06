@@ -90,7 +90,8 @@ Record unresolved changes outside the mandate in
 
 For the Omega-written product compiler in `source/subsystems/compiler/`, follow
 [compiler_pipeline_architecture.md](wiki/drafts/designs/compiler_pipeline_architecture.md):
-keep numbered `NN_x-to-y` / `NN_x-to-x` stages (including sub-stages), use
+keep numbered phase buckets (`00_ingest`..`03_check`, `00_admit`..`03_emit`)
+with uniform nested `NN_x-to-y` / `NN_x-to-x` stage packages, use
 disjoint additive zero-copy side-tables over frozen `Ast` and `TerminalPsi`
 instead of cloning full ASTs, keep `source-rust/` as the 1:1 differential
 oracle with self-hosting green, and backport measured wins (such as bug fixes,
