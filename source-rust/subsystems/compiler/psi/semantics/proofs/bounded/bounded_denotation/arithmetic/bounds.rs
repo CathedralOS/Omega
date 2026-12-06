@@ -263,6 +263,19 @@ impl Denotation {
         let lo_t = self.math_literal(lo.clone())?;
         let hi_t = self.math_literal(hi.clone())?;
         let x_t = self.math_literal(x.clone())?;
+        if x >= lo && x <= hi {
+            let Some(lo_le_x) = self.big_le_numeral(lo, x)? else {
+                return Ok(None);
+            };
+            let Some(x_le_hi) = self.big_le_numeral(x, hi)? else {
+                return Ok(None);
+            };
+            let id_fn = self.constant(clamp.int_clamp_range_id);
+            let eq = self
+                .arena
+                .apply_arguments(id_fn, &[lo_t, hi_t, x_t, lo_le_x, x_le_hi]);
+            return Ok(Some((x.clone(), x_t, eq)));
+        }
 
         // Step 1: x - lo == d1
         let d1 = x.sub(lo);

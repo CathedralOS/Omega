@@ -105,6 +105,7 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         clamp.int_clamp_nonneg_lt_of_lt,
         clamp.int_clamp_range,
         clamp.int_clamp_range_def_eq,
+        clamp.int_clamp_range_id,
         clamp.int_clamp_range_mono,
         clamp.int_sub_def_eq,
         clamp.int_sub_lt_monotone_antitone_left,
