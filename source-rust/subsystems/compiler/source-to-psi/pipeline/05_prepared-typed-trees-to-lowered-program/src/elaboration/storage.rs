@@ -614,7 +614,7 @@ fn expand_displaced_stores(
                         .ok()
                         .and_then(PlaceId::new)
                         .ok_or_else(|| Refusal {
-                            reason: RefusalReason::Unsupported,
+                            reason: RefusalReason::ForeignIdentity,
                             site: terminal_check_tables::RefusalSite::Machine(
                                 owner,
                                 Construct::Operation(operation.id),

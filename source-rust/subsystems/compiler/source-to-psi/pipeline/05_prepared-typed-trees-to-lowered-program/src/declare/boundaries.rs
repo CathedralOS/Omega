@@ -89,8 +89,15 @@ impl BoundaryNamespace {
             detail: detail.to_owned(),
             obligation: None,
         };
+        let foreign = |detail: &str| Refusal {
+            site: terminal_check_tables::RefusalSite::Machine(context, Construct::Machine),
+            reason: RefusalReason::ForeignIdentity,
+            source_span: None,
+            detail: detail.to_owned(),
+            obligation: None,
+        };
         if !module.interfaces.boundary_machines.is_empty() {
-            return Err(refusal("boundary declarations were already published"));
+            return Err(foreign("boundary declarations were already published"));
         }
         qualifications.identities = std::mem::take(&mut module.identities).into_builder();
         for (id, source) in self.rows.iter() {
@@ -192,7 +199,7 @@ impl BoundaryNamespace {
                 for domain in qualifications.members(context, parameter.qualifications)? {
                     scalar_domain_requirements.push(terminal_psi::ScalarDomainRequirement {
                         argument_index: u32::try_from(index)
-                            .map_err(|_| refusal("boundary scalar formal ordinal overflow"))?,
+                            .map_err(|_| foreign("boundary scalar formal ordinal overflow"))?,
                         domain: *domain,
                     });
                 }
@@ -200,7 +207,7 @@ impl BoundaryNamespace {
             let requires =
                 StructuralDomainRequirement::declared_roots(&header.structural_parameters)
                     .collect();
-            let reader = declarations.ok_or_else(|| refusal("boundary lost its source owner"))?;
+            let reader = declarations.ok_or_else(|| foreign("boundary lost its source owner"))?;
             let execution = match reader.typed.sealed_callable(source.source) {
                 Some(language_core::sealed_intrinsics::SealedIntrinsic::EmptyRunRelease) => {
                     CheckedBoundaryExecution::EmptyRunRelease
@@ -245,7 +252,7 @@ impl BoundaryNamespace {
                     let machine = reader
                         .typed
                         .machine_by_symbol(source.source)
-                        .ok_or_else(|| refusal("hosted primitive lost its declaration"))?;
+                        .ok_or_else(|| foreign("hosted primitive lost its declaration"))?;
                     let requirement = reader
                         .typed
                         .machine_trait_conformances(machine)
@@ -257,13 +264,13 @@ impl BoundaryNamespace {
                                 edge,
                             )
                         })
-                        .ok_or_else(|| refusal("hosted primitive lost its requirement"))?
+                        .ok_or_else(|| foreign("hosted primitive lost its requirement"))?
                         .symbol();
                     let requirement = self
                         .rows
                         .iter()
                         .find_map(|(id, row)| (row.source == requirement).then_some(id))
-                        .ok_or_else(|| refusal("hosted primitive requirement was not published"))?;
+                        .ok_or_else(|| foreign("hosted primitive requirement was not published"))?;
                     CheckedBoundaryExecution::HostedPrimitive {
                         operation,
                         requirement,
@@ -352,14 +359,14 @@ impl BoundaryNamespace {
                         reach.push(
                             services
                                 .identity(*service)
-                                .ok_or_else(|| refusal("boundary reach has no exact identity"))?,
+                                .ok_or_else(|| foreign("boundary reach has no exact identity"))?,
                         );
                     }
                     let mut entries = Vec::new();
                     for entry in &envelope.invocations {
                         if let terminal_psi::TerminalCallableInvocation::Service(service) = entry {
                             entries.push(services.identity(*service).ok_or_else(|| {
-                                refusal("boundary invocation has no exact identity")
+                                foreign("boundary invocation has no exact identity")
                             })?);
                         }
                     }
@@ -392,12 +399,12 @@ impl BoundaryNamespace {
                             });
                         let (Some(declared), None) = (declarations.next(), declarations.next())
                         else {
-                            return Err(refusal(
+                            return Err(foreign(
                                 "native boundary has no unique retained requirement association",
                             ));
                         };
                         self.row(declared.requirement)
-                            .ok_or_else(|| refusal("native boundary lost its required source row"))?
+                            .ok_or_else(|| foreign("native boundary lost its required source row"))?
                             .source
                     };
                     let owner = reader
@@ -410,7 +417,7 @@ impl BoundaryNamespace {
                                 .trait_machine_signature(required)
                                 .map(|(owner, _)| owner)
                         })
-                        .ok_or_else(|| refusal("boundary lost its exact service declaration"))?;
+                        .ok_or_else(|| foreign("boundary lost its exact service declaration"))?;
                     let service_declaration =
                         crate::source_state::service_declarations::service_declaration_commitment(
                             reader.typed,

@@ -137,8 +137,15 @@ impl CallableNamespace {
             detail: reason.to_owned(),
             obligation: None,
         };
+        let foreign = |reason: &str| Refusal {
+            source_span: None,
+            reason: RefusalReason::ForeignIdentity,
+            site: terminal_check_tables::RefusalSite::Machine(context, Construct::Machine),
+            detail: reason.to_owned(),
+            obligation: None,
+        };
         if module.execution.callables != TerminalCallableCatalog::default() {
-            return Err(refuse("callable catalog was already published"));
+            return Err(foreign("callable catalog was already published"));
         }
         let mut next_obligation = tables
             .machines
@@ -148,18 +155,18 @@ impl CallableNamespace {
             .max()
             .unwrap_or(0)
             .checked_add(1)
-            .ok_or_else(|| refuse("callable obligation identity overflow"))?;
+            .ok_or_else(|| foreign("callable obligation identity overflow"))?;
         let mut obligation = || {
             let id = ObligationId::new(next_obligation)
-                .ok_or_else(|| refuse("callable obligation identity is zero"))?;
+                .ok_or_else(|| foreign("callable obligation identity is zero"))?;
             next_obligation = next_obligation
                 .checked_add(1)
-                .ok_or_else(|| refuse("callable obligation identity overflow"))?;
+                .ok_or_else(|| foreign("callable obligation identity overflow"))?;
             Ok(id)
         };
         qualifications.identities = std::mem::take(&mut module.identities).into_builder();
         let machine_count = u64::try_from(module.machines.len())
-            .map_err(|_| refuse("callable contract namespace exceeds its identity width"))?;
+            .map_err(|_| foreign("callable contract namespace exceeds its identity width"))?;
         let mut catalog = TerminalCallableCatalog::default();
         for (id, contract) in self.contracts.iter() {
             let header = crate::lower::signature_header(
@@ -175,7 +182,7 @@ impl CallableNamespace {
             let mut proof = header.proof;
             proof.result_lifetimes = Some(
                 declarations
-                    .ok_or_else(|| refuse("callable result lifetimes have no prepared source"))?
+                    .ok_or_else(|| foreign("callable result lifetimes have no prepared source"))?
                     .declared_result_lifetimes(
                         context,
                         &contract.signature,
@@ -189,7 +196,7 @@ impl CallableNamespace {
             proof.id = machine_count
                 .checked_add(id.get())
                 .and_then(ContractId::new)
-                .ok_or_else(|| refuse("callable contract identity overflow"))?;
+                .ok_or_else(|| foreign("callable contract identity overflow"))?;
             proof.source_checked_requires = proof.requires.clone();
             for guarantee in &mut proof.ensures {
                 guarantee.obligation = obligation()?;
@@ -269,7 +276,7 @@ impl CallableNamespace {
             .collect::<Checked<Vec<_>>>()?;
         for (id, selection) in self.descriptors.iter() {
             if !matches!(self.envelopes.get(selection.machine), Some(Some(_))) {
-                return Err(refuse(
+                return Err(foreign(
                     "selected machine has no retained operational contract",
                 ));
             }
@@ -299,7 +306,7 @@ impl CallableNamespace {
                 .execution
                 .callables
                 .descriptor(id)
-                .ok_or_else(|| refuse("selected machine descriptor disappeared"))?;
+                .ok_or_else(|| foreign("selected machine descriptor disappeared"))?;
             let goals =
                 terminal_semantics::calls::callable_refinement::callable_contract_refinement_goals(
                     module,
@@ -316,7 +323,7 @@ impl CallableNamespace {
                 .callables
                 .descriptors
                 .get_mut((id.get() - 1) as usize)
-                .ok_or_else(|| refuse("selected machine descriptor lost its coordinate"))?;
+                .ok_or_else(|| foreign("selected machine descriptor lost its coordinate"))?;
             row.refinement_obligations = obligations;
         }
         Ok(())
@@ -364,4 +371,51 @@ fn progress_termination(
         termination_premises,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publish_rejects_already_published_catalog_as_foreign_identity() {
+        let context = MachineId::new(1).unwrap();
+        let types = IdTable::default();
+        let records = crate::lower::places::declare(
+            context,
+            &types,
+            &IdTable::default(),
+            std::iter::empty(),
+            &[],
+            None,
+            terminal_psi::TerminalIdentityTableBuilder::default(),
+        )
+        .unwrap();
+        let mut qualifications = crate::qualifications::Qualifications::declare(
+            context,
+            None,
+            terminal_psi::TerminalIdentityTable::default(),
+            records.structural_domains,
+            &[],
+        )
+        .unwrap();
+        let mut module = TerminalModule::for_entry(context);
+        module.execution.callables.machine_envelopes.push(None);
+        let refusal = CallableNamespace::default()
+            .publish(
+                context,
+                &IdTable::default(),
+                &IdTable::default(),
+                &records.records,
+                &crate::declare::boundaries::BoundaryNamespace::default(),
+                &CheckTables::default(),
+                &crate::publication::reach::ServiceMap::default(),
+                &mut qualifications,
+                &mut module,
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(refusal.detail, "callable catalog was already published");
+    }
 }
