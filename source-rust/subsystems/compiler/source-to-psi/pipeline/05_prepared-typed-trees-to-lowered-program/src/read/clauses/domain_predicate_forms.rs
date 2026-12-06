@@ -136,12 +136,12 @@ impl Program<'_> {
         use crate::source_state::expression::{BinaryOperator, ExpressionNode};
 
         let first = MachineId::new(1).expect("one is nonzero");
-        let invalid = |what| refuse_at(first, Unserved::Declaration(what));
+        let foreign = |what| crate::publication::identity(first, what);
         let typed = self.typed;
         self.served(first, domain.symbol)?;
         let binders = typed.domain_type_parameters(domain);
         if binders.len() != 1 {
-            return Err(invalid(
+            return Err(foreign(
                 "carrier-generic domain predicate without its carrier parameter",
             ));
         }
@@ -156,7 +156,7 @@ impl Program<'_> {
             let carrier = match family {
                 crate::read::carriers::CarrierFamily::Fixed(sign) => {
                     let width_value = ValueId::new(2)
-                        .ok_or_else(|| invalid("carrier-generic domain width identity"))?;
+                        .ok_or_else(|| foreign("carrier-generic domain width identity"))?;
                     let width_integer = semantic_vocabulary::IntegerType::width_binder();
                     let width_scalar = semantic_vocabulary::ScalarType::Integer(width_integer);
                     let scalar = semantic_vocabulary::ScalarType::Integer(
@@ -308,7 +308,7 @@ impl Program<'_> {
                     termination: terminal_psi::TerminalCallableTermination::NotGuaranteed,
                 },
             )
-            .map_err(invalid)?;
+            .map_err(foreign)?;
         self.admitted_declarations.include(domain.symbol);
         let carrier = slots[0].value_type;
         if matches!(family, crate::read::carriers::CarrierFamily::Other) {
@@ -394,12 +394,15 @@ impl Program<'_> {
 
     pub(crate) fn form_domain_predicate(&mut self, domain: &DomainDefinition) -> Checked<()> {
         let id = MachineId::new(1).expect("one is nonzero");
-        let invalid = |what| refuse_at(id, Unserved::Declaration(what));
+        let foreign = |what| crate::publication::identity(id, what);
         let typed = self.typed;
         self.served(id, domain.symbol)?;
         if !self.has_bound_scalar_predicate(id, domain) {
-            return Err(invalid(
-                "domain predicate without a supported scalar parameter telescope",
+            return Err(refuse_at(
+                id,
+                Unserved::Declaration(
+                    "domain predicate without a supported scalar parameter telescope",
+                ),
             ));
         }
         let binders = typed.domain_type_parameters(domain);
@@ -410,12 +413,12 @@ impl Program<'_> {
                 || typed.symbols.get(symbol).parent != domain.symbol
                 || bound.iter().any(|(existing, _)| *existing == symbol)
             {
-                return Err(invalid(
+                return Err(foreign(
                     "domain predicate input without a unique declaration-owned symbol",
                 ));
             }
             let value = ValueId::new(parameters.len() as u64 + 1)
-                .ok_or_else(|| invalid("too many domain predicate parameters"))?;
+                .ok_or_else(|| foreign("too many domain predicate parameters"))?;
             bound.push((symbol, ScalarTerm::value(value, scalar_type)));
             parameters.push(ValueDeclaration {
                 id: value,
@@ -427,7 +430,7 @@ impl Program<'_> {
         let width_carrier = match crate::source_state::domain::carrier_binding(typed, domain) {
             Some(crate::source_state::domain::DomainCarrierBinding::IntegerWidth(sign)) => {
                 let width_value = ValueId::new(2)
-                    .ok_or_else(|| invalid("width-indexed domain predicate parameter identity"))?;
+                    .ok_or_else(|| foreign("width-indexed domain predicate parameter identity"))?;
                 let sign = match sign {
                     numerics::integer_carrier::IntegerSign::Signed => {
                         semantic_vocabulary::IntegerSign::Signed
@@ -459,7 +462,7 @@ impl Program<'_> {
         input(domain.subject_symbol, subject_type)?;
         for binder in binders {
             let TypeParameterKind::Const { type_reference } = binder.kind else {
-                return Err(invalid("domain predicate index without a const carrier"));
+                return Err(foreign("domain predicate index without a const carrier"));
             };
             input(binder.symbol, self.scalar_type(id, type_reference)?)?;
             self.generic_binders.push(binder.symbol);
