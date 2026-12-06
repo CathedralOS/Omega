@@ -1779,31 +1779,43 @@ fn each_place_expression_outside_the_slice_is_refused_by_name() {
             case_variant,
         })
     };
-    let cases = [
+    let foreign_cases = [
         // A payload member is the payload field its symbol names; the
         // case it spells is never read, so one with no symbol is a
-        // spelling like any other member.
+        // foreign identity like any other unresolved member or literal.
         (
             member(Some(Default::default())),
-            "spelling member without a field symbol",
+            "member without a field symbol",
         ),
-        (member(None), "spelling member without a field symbol"),
+        (member(None), "member without a field symbol"),
         (
             ExpressionNode::StructLiteral(TableStructLiteral {
                 case_name: Some(Default::default()),
                 ..Default::default()
             }),
-            "spelling case literal without a case symbol",
+            "case literal without a case symbol",
         ),
         (
             ExpressionNode::StructLiteral(TableStructLiteral::default()),
-            "spelling record literal without a type symbol",
-        ),
-        (
-            ExpressionNode::SavedSubject(Default::default()),
-            "expression saved subject",
+            "record literal without a type symbol",
         ),
     ];
+    for (node, expected) in foreign_cases {
+        let mut typed = typed.clone();
+        let handle = typed.expression_table.insert(node);
+        let mut program = Program::new(&typed, false);
+        let id = program.reserve_row(caller).unwrap();
+        let refusal = program.expression(id, &[], handle, None).unwrap_err();
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
+        );
+        assert_eq!(refusal.detail, expected);
+    }
+    let cases = [(
+        ExpressionNode::SavedSubject(Default::default()),
+        "expression saved subject",
+    )];
     let wrong: Vec<_> = cases
         .into_iter()
         .map(|(node, expected)| (refused(&typed, Some(caller), node), expected))
@@ -1951,16 +1963,27 @@ fn each_place_statement_outside_the_slice_is_refused_by_name() {
     let mut program = Program::new(&typed, false);
     let id = program.reserve_row(caller).unwrap();
     program.push_record_row(plain_record(), Default::default());
+    let projected_refusal = program
+        .assignment(
+            id,
+            &slots,
+            &TableAssignment {
+                target: projected,
+                value,
+            },
+        )
+        .unwrap_err();
+    assert_eq!(
+        projected_refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(projected_refusal.detail, "member without a field symbol");
     let mut assigned = |target| {
         program
             .assignment(id, &slots, &TableAssignment { target, value })
             .unwrap_err()
             .detail
     };
-    assert_eq!(
-        assigned(projected),
-        "spelling member without a field symbol"
-    );
     assert_eq!(assigned(whole), "typing assigned value type");
     assert_eq!(assigned(value), "statement assignment to a projected place");
     // A binding that is not `mutable` is neither replaced nor stored into.
@@ -2192,38 +2215,51 @@ fn a_record_pattern_is_covered_by_field_symbols_never_by_spellings() {
         crate::body::ExpressionKind::Slot(0)
     ));
     assert_eq!(decomposed.result, Some(slots[0].value_type));
-    let mut detail = |pattern_subject, pattern_fields, initial_value| {
-        read(pattern_subject, pattern_fields, initial_value)
-            .unwrap_err()
-            .detail
+    let mut refusal = |pattern_subject, pattern_fields, initial_value| {
+        read(pattern_subject, pattern_fields, initial_value).unwrap_err()
     };
     assert_eq!(
-        detail(point, partial, subject),
+        refusal(point, partial, subject).detail,
         "statement record pattern that omits a field"
     );
     assert_eq!(
-        detail(point, duplicate, subject),
+        refusal(point, duplicate, subject).detail,
         "typing record pattern repeats a field"
     );
     assert_eq!(
-        detail(point, spelled, subject),
+        refusal(point, spelled, subject).detail,
         "spelling record pattern field without a symbol"
     );
     assert_eq!(
-        detail(point, foreign, subject),
+        refusal(point, foreign, subject).detail,
         "spelling record pattern field without a symbol"
     );
+    let unresolved = refusal(SymbolHandle::invalid(), full, subject);
     assert_eq!(
-        detail(SymbolHandle::invalid(), full, subject),
-        "spelling record pattern without a resolved subject"
+        unresolved.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
     assert_eq!(
-        detail(other, full, subject),
-        "typing record pattern resolved against another record"
+        unresolved.detail,
+        "record pattern without a resolved subject"
+    );
+    let wrong_record = refusal(other, full, subject);
+    assert_eq!(
+        wrong_record.reason,
+        terminal_check_tables::RefusalReason::Violation
     );
     assert_eq!(
-        detail(point, full, literal),
-        "statement record pattern over a value that is not a place"
+        wrong_record.detail,
+        "record pattern resolved against another record"
+    );
+    let not_a_place = refusal(point, full, literal);
+    assert_eq!(
+        not_a_place.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        not_a_place.detail,
+        "record pattern over a value that is not a place"
     );
 }
 

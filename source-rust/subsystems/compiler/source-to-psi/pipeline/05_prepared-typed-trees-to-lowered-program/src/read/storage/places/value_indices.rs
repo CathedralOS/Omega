@@ -1,3 +1,4 @@
+use super::members::{foreign, reject_unpositioned};
 use super::*;
 
 impl Program<'_> {
@@ -12,7 +13,7 @@ impl Program<'_> {
         for (symbol, erased) in source.erased.iter().zip(&data.erased) {
             if erased.value_index {
                 let scalar = erased.value_type.scalar().ok_or_else(|| {
-                    refuse_at(id, Unserved::Type("value index without a scalar carrier"))
+                    reject_unpositioned(id, "value index without a scalar carrier")
                 })?;
                 found.push((*symbol, erased.id, scalar));
             }
@@ -37,11 +38,11 @@ impl Program<'_> {
         if indices.is_empty() {
             return Ok(Vec::new());
         }
-        let unserved = |what| refuse_at(id, Unserved::Type(what));
+        let foreign_type = |what| foreign(id, what);
         let mut supplied = self
             .source_scope
             .supplied_type_reference(self.typed, reference)
-            .map_err(unserved)?;
+            .map_err(foreign_type)?;
         loop {
             let unconstrained = self
                 .typed
@@ -51,7 +52,7 @@ impl Program<'_> {
             let next = supplied
                 .scope
                 .supplied_type_reference(self.typed, semantic)
-                .map_err(unserved)?;
+                .map_err(foreign_type)?;
             match self
                 .typed
                 .type_reference_table
@@ -70,7 +71,7 @@ impl Program<'_> {
                         };
                         continue;
                     }
-                    return Err(unserved(
+                    return Err(foreign_type(
                         "value-indexed record application lost its generic arguments",
                     ));
                 }
@@ -83,7 +84,7 @@ impl Program<'_> {
                         .typed
                         .unique_data_definition_by_symbol(*base_symbol)
                         .ok_or_else(|| {
-                            unserved("value-indexed record application lost its template")
+                            foreign_type("value-indexed record application lost its template")
                         })?;
                     let parameters = self.typed.data_type_parameters(template);
                     let args = self
@@ -91,7 +92,7 @@ impl Program<'_> {
                         .type_reference_table
                         .type_reference_handles(*arguments);
                     if parameters.len() != args.len() {
-                        return Err(unserved(
+                        return Err(foreign_type(
                             "value-indexed record application has an incomplete argument tuple",
                         ));
                     }
@@ -102,14 +103,16 @@ impl Program<'_> {
                             .zip(args)
                             .find(|(parameter, _)| parameter.symbol == param_symbol)
                             .ok_or_else(|| {
-                                unserved("value-indexed record application missed a value binder")
+                                foreign_type(
+                                    "value-indexed record application missed a value binder",
+                                )
                             })?;
                         out.push((field_id, scalar_type, arg, next.scope.clone()));
                     }
                     return Ok(out);
                 }
                 _ => {
-                    return Err(unserved(
+                    return Err(foreign_type(
                         "value-indexed record application is not a generic record type",
                     ));
                 }
@@ -181,7 +184,7 @@ impl Program<'_> {
         let supplied = self
             .source_scope
             .supplied_type_reference(self.typed, argument)
-            .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
+            .map_err(|detail| foreign(id, detail))?;
         let reference = supplied.reference;
         match self.typed.type_reference_table.type_reference(reference) {
             TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
@@ -249,14 +252,16 @@ impl Program<'_> {
                         source,
                     });
                 }
-                Err(refuse_at(
+                Err(crate::reject(
                     id,
-                    Unserved::Type("value index references an unavailable scalar input"),
+                    source,
+                    "value index references an unavailable scalar input",
                 ))
             }
-            _ => Err(refuse_at(
+            _ => Err(crate::reject(
                 id,
-                Unserved::Type("value index did not resolve to a scalar term"),
+                source,
+                "value index did not resolve to a scalar term",
             )),
         }
     }
@@ -278,7 +283,7 @@ impl Program<'_> {
                 let supplied = self
                     .source_scope
                     .supplied_type_reference(self.typed, arg)
-                    .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
+                    .map_err(|detail| foreign(id, detail))?;
                 let reference = supplied.reference;
                 match self.typed.type_reference_table.type_reference(reference) {
                     TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
@@ -354,9 +359,9 @@ impl Program<'_> {
                     path,
                 },
                 _ => {
-                    return Err(refuse_at(
+                    return Err(reject_unpositioned(
                         id,
-                        Unserved::Type("value index has an unsupported scalar carrier"),
+                        "value index has an unsupported scalar carrier",
                     ));
                 }
             };
@@ -374,9 +379,7 @@ impl Program<'_> {
         literal: &TableStructLiteral,
         expected: Option<ValueType>,
     ) -> Checked<(ValueType, StructuralTypeId)> {
-        let unserved = |what| refuse_at(id, Unserved::Expression(what));
-        let typing = |what| refuse_at(id, Unserved::Typing(what));
-        let spelling = |what| refuse_at(id, Unserved::Spelling(what));
+        let source = SourceOrigin::of(self.typed.expression_table.source_span(expression));
         let applications = [
             literal.application_type,
             self.typed
@@ -384,7 +387,7 @@ impl Program<'_> {
                 .constructed_value_type_reference(expression),
             self.typed
                 .expression_const_declaration(expression)
-                .map_err(spelling)?
+                .map_err(|what| foreign(id, what))?
                 .map_or_else(
                     crate::source_state::types::TypeReferenceHandle::invalid,
                     |constant| constant.declared_type,
@@ -408,14 +411,17 @@ impl Program<'_> {
                         .data_application_definition(semantic)
                         .or_else(|| self.typed.closed_data_definition(semantic))
                         .ok_or_else(|| {
-                            unserved("literal without its exact retained record application")
+                            foreign(id, "literal without its exact retained record application")
                         })?;
                     if self
                         .typed
                         .data_constructor_definition(semantic, literal.type_symbol)
                         != Some(selected)
                     {
-                        return Err(typing("literal application changed its declared owner"));
+                        return Err(foreign(
+                            id,
+                            "literal application changed its declared owner",
+                        ));
                     }
                     self.record_at(id, reference)
                 }
@@ -427,13 +433,19 @@ impl Program<'_> {
         // A literal constructs the bare carrier: "Constructing a fresh valid
         // carrier precedes establishing its qualification" (domains.md).
         let ValueType::Record(record, Qualification::NONE, _) = result else {
-            return Err(typing("record literal of a scalar or a qualified type"));
+            return Err(crate::reject(
+                id,
+                source,
+                "record literal of a scalar or a qualified type",
+            ));
         };
         if matches!(
             self.data_type(id, record)?.shape,
             crate::StorageShape::Opaque | crate::StorageShape::BorrowingOpaque { .. }
         ) {
-            return Err(typing(
+            return Err(crate::reject(
+                id,
+                source,
                 "opaque literal requires its checked representation and supplied contents",
             ));
         }
@@ -456,7 +468,7 @@ impl Program<'_> {
         if literal.application_type.is_valid()
             && self.value_type(id, literal.application_type)?.erased() != result.erased()
         {
-            return Err(unserved("record literal of an applied type"));
+            return Err(foreign(id, "record literal of an applied type"));
         }
         Ok((result, record))
     }
@@ -481,7 +493,7 @@ impl Program<'_> {
             .data_type(id, record)?
             .erased
             .get(position)
-            .ok_or_else(|| refuse_at(id, Unserved::Typing("erased field position")))?;
+            .ok_or_else(|| foreign(id, "erased field position"))?;
         if erased.evidence {
             return Ok(None);
         }
@@ -493,7 +505,11 @@ impl Program<'_> {
         }
         let term = self.erased_term(id, slots, value, value_type.scalar())?;
         if term.result != Some(value_type) {
-            return Err(refuse_at(id, Unserved::Typing("record literal field type")));
+            return Err(crate::reject(
+                id,
+                SourceOrigin::of(self.typed.expression_table.source_span(value)),
+                "record literal field type",
+            ));
         }
         Ok(Some((field_id, term)))
     }
@@ -610,7 +626,7 @@ impl Program<'_> {
             .data_type(id, record)?
             .erased
             .get(position)
-            .ok_or_else(|| refuse_at(id, Unserved::Typing("erased field position")))?;
+            .ok_or_else(|| foreign(id, "erased field position"))?;
         let ValueType::Record(data, _, _) = erased.value_type else {
             return Ok(false);
         };
@@ -667,7 +683,7 @@ impl Program<'_> {
     ) -> Checked<Expression> {
         let plain = result
             .qualified(crate::body::Qualification::NONE)
-            .ok_or_else(|| refuse_at(id, Unserved::Expression("zero of a rigid type")))?;
+            .ok_or_else(|| crate::reject(id, source, "zero of a rigid type"))?;
         // A generated structural default has its own storage. Its declared
         // domains follow that storage into the mutable field, where the
         // checker can require each predicate at its exact path.
@@ -711,9 +727,10 @@ impl Program<'_> {
                 let data = self.data_type(id, record)?;
                 let zero_case = (!data.cases().is_empty()).then_some(0);
                 if data.erased.iter().any(|erased| erased.case == zero_case) {
-                    return Err(refuse_at(
+                    return Err(crate::reject(
                         id,
-                        Unserved::Statement("zero value of data with an erased field"),
+                        source,
+                        "zero value of data with an erased field",
                     ));
                 }
                 enum ZeroExpansion {
@@ -784,9 +801,8 @@ impl Program<'_> {
                         length,
                     } => match length {
                         terminal_psi::ArrayExtent::Literal(count) => {
-                            let count = usize::try_from(count).map_err(|_| {
-                                refuse_at(id, Unserved::Statement("zero array extent exceeds host"))
-                            })?;
+                            let count = usize::try_from(count)
+                                .map_err(|_| foreign(id, "zero array extent exceeds host"))?;
                             let element_type = crate::read::places::with_regions(
                                 self.storage_value_type(id, element, qualification)?,
                                 regions,

@@ -313,7 +313,7 @@ machine main() {{ let c: Capped = Capped {{ value: 3, cap: 5 }}; _ = read_value(
         verdict(&format!(
             "{tagged}machine main() {{ let tagged: Tagged = Tagged {{ value: 3, .. }}; }}"
         )),
-        "expression record literal that leaves an erased field to `..` while reading the local \
+        "violation: record literal that leaves an erased field to `..` while reading the local \
          binding of `build_entry::entry::tagged` while reading the body of `build_entry`"
     );
 }

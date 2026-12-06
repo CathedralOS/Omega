@@ -1,5 +1,26 @@
 use super::*;
 
+pub(super) fn foreign(id: MachineId, what: impl Into<String>) -> terminal_check_tables::Refusal {
+    terminal_check_tables::Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(id, Construct::Machine),
+        source_span: None,
+        detail: what.into(),
+        obligation: None,
+    }
+}
+
+pub(super) fn reject_unpositioned(
+    id: MachineId,
+    what: impl Into<String>,
+) -> terminal_check_tables::Refusal {
+    crate::reject(
+        id,
+        SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+        what,
+    )
+}
+
 impl Program<'_> {
     /// A selected consumer is an ordinary discovered callee. Drain new types
     /// once, after signatures have their identities, including types that a
@@ -9,16 +30,16 @@ impl Program<'_> {
             let diagnostic = self.next_identity()?;
             let definition = self.required_machine(diagnostic, executable, "selected cleanup")?;
             if !self.is_generic_check_form() && crate::is_generic_template(self.typed, definition) {
-                return Err(refuse_at(
+                return Err(reject_unpositioned(
                     diagnostic,
-                    Unserved::Declaration("selected cleanup needs a closed ordinary application"),
+                    "selected cleanup needs a closed ordinary application",
                 ));
             }
             let machine = self.machine(executable)?;
             let declaration = self
                 .records
                 .get_mut(record)
-                .ok_or_else(|| refuse_at(diagnostic, Unserved::Type("cleanup carrier identity")))?;
+                .ok_or_else(|| foreign(diagnostic, "cleanup carrier identity"))?;
             declaration.cleanup = Some(crate::body::RecordCleanup {
                 declaration_identity: declaration.identity.clone(),
                 machine,
@@ -56,14 +77,11 @@ impl Program<'_> {
                 }
                 DataMember::Variant(variant) => {
                     if !variant.symbol.is_valid() {
-                        return Err(refuse_at(id, Unserved::Spelling("case without a symbol")));
+                        return Err(foreign(id, "case without a symbol"));
                     }
                     let identity = variant.member_identity().spelling();
                     if identity.is_empty() {
-                        return Err(refuse_at(
-                            id,
-                            Unserved::Spelling("case without a declaration identity"),
-                        ));
+                        return Err(foreign(id, "case without a declaration identity"));
                     }
                     let mut payload = Vec::new();
                     let mut payload_symbols = Vec::new();
@@ -100,9 +118,8 @@ impl Program<'_> {
         case: Option<usize>,
         position: usize,
     ) -> Checked<DeclaredErased> {
-        let unserved = |what| refuse_at(id, Unserved::Type(what));
         if !field.symbol.is_valid() {
-            return Err(refuse_at(id, Unserved::Spelling("field without a symbol")));
+            return Err(foreign(id, "field without a symbol"));
         }
         // Evidence of indexed data has no layout and no term here: a
         // literal's evidence and every use of it are checked where the
@@ -111,7 +128,8 @@ impl Program<'_> {
         let mathematical_evidence = field.mathematical_type.is_some();
         let evidence = !mathematical_evidence && self.names_indexed_data(field.type_reference);
         if (evidence || mathematical_evidence) && case.is_some() {
-            return Err(unserved(
+            return Err(reject_unpositioned(
+                id,
                 "data with an erased payload field of data indexed by values",
             ));
         }
@@ -128,16 +146,14 @@ impl Program<'_> {
             ValueType::Scalar(_, Qualification::NONE)
                 | ValueType::Record(_, Qualification::NONE, crate::body::Regions::NONE)
         ) {
-            return Err(unserved(
+            return Err(reject_unpositioned(
+                id,
                 "data with an erased field of a qualified, borrowed or generic type",
             ));
         }
         let identity = field.member_identity().spelling();
         if identity.is_empty() {
-            return Err(refuse_at(
-                id,
-                Unserved::Spelling("field without a declaration identity"),
-            ));
+            return Err(foreign(id, "field without a declaration identity"));
         }
         let type_identity = if mathematical_evidence {
             format!("mathematical-evidence::{}", identity)
@@ -145,7 +161,7 @@ impl Program<'_> {
             self.typed
                 .type_identity_text(self.typed.normalized_type_identity(field.type_reference))
                 .filter(|identity| !identity.is_empty())
-                .ok_or_else(|| unserved("erased field without a type identity"))?
+                .ok_or_else(|| foreign(id, "erased field without a type identity"))?
         };
         Ok(DeclaredErased {
             identity,
@@ -167,7 +183,7 @@ impl Program<'_> {
         field: &DataField,
     ) -> Checked<(String, ValueType)> {
         if !field.symbol.is_valid() {
-            return Err(refuse_at(id, Unserved::Spelling("field without a symbol")));
+            return Err(foreign(id, "field without a symbol"));
         }
         // A field that names lifetime-parameterised data without its
         // lifetime arguments, directly or behind a reference, is refused
@@ -179,17 +195,14 @@ impl Program<'_> {
             let supplied = self
                 .source_scope
                 .supplied_type_reference(self.typed, field.type_reference)
-                .map_err(|reason| refuse_at(id, Unserved::Type(reason)))?;
+                .map_err(|reason| foreign(id, reason))?;
             self.parameter_storage(id, rigid, supplied.reference)?
         } else {
             value_type
         };
         let identity = field.member_identity().spelling();
         if identity.is_empty() {
-            return Err(refuse_at(
-                id,
-                Unserved::Spelling("field without a declaration identity"),
-            ));
+            return Err(foreign(id, "field without a declaration identity"));
         }
         Ok((identity, value_type))
     }
@@ -224,7 +237,7 @@ impl Program<'_> {
         let template = self
             .typed
             .unique_data_definition_by_symbol(declaration)
-            .ok_or_else(|| refuse_at(id, Unserved::Typing("applied data lost its template")))?;
+            .ok_or_else(|| foreign(id, "applied data lost its template"))?;
         let mut bound = Vec::new();
         let mut owner = None;
         for parameter in self.typed.data_type_parameters(template) {
@@ -243,9 +256,9 @@ impl Program<'_> {
             {
                 if !template.requires_facts.is_empty() {
                     let root = crate::body::self_place()
-                        .ok_or_else(|| refuse_at(id, Unserved::Type("self place identity")))?;
+                        .ok_or_else(|| foreign(id, "self place identity"))?;
                     let scalar_type = erased.value_type.scalar().ok_or_else(|| {
-                        refuse_at(id, Unserved::Type("value index without a scalar carrier"))
+                        reject_unpositioned(id, "value index without a scalar carrier")
                     })?;
                     let path = vec![semantic_vocabulary::CanonicalStructuralPathSegment::Field(
                         erased.id,
@@ -265,9 +278,9 @@ impl Program<'_> {
                             path,
                         },
                         _ => {
-                            return Err(refuse_at(
+                            return Err(reject_unpositioned(
                                 id,
-                                Unserved::Type("value index has an unsupported scalar carrier"),
+                                "value index has an unsupported scalar carrier",
                             ));
                         }
                     };
@@ -280,9 +293,9 @@ impl Program<'_> {
                 .iter()
                 .find(|(binder, _)| *binder == parameter.symbol)
             else {
-                return Err(refuse_at(
+                return Err(foreign(
                     id,
-                    Unserved::Typing("applied data without an argument for its value parameter"),
+                    "applied data without an argument for its value parameter",
                 ));
             };
             if let TypeReferenceNode::Named { symbol, .. } =
@@ -325,7 +338,7 @@ impl Program<'_> {
         let typed = self.typed;
         let template = typed
             .unique_data_definition_by_symbol(declaration)
-            .ok_or_else(|| refuse_at(id, Unserved::Typing("applied data lost its template")))?;
+            .ok_or_else(|| foreign(id, "applied data lost its template"))?;
         for (parameter, (_, argument)) in typed
             .data_type_parameters(template)
             .iter()
@@ -399,10 +412,7 @@ impl Program<'_> {
         symbol: SymbolHandle,
     ) -> Checked<Member> {
         if self.erased_member(id, record.record(), symbol)?.is_some() {
-            return Err(refuse_at(
-                id,
-                Unserved::Expression("read of an erased field of data"),
-            ));
+            return Err(reject_unpositioned(id, "read of an erased field of data"));
         }
         let source = self.source(id, record.record())?;
         if let Some(field) = source.fields.iter().position(|field| *field == symbol) {
@@ -413,9 +423,9 @@ impl Program<'_> {
                 return Ok(Member::Payload { case, field });
             }
         }
-        Err(refuse_at(
+        Err(reject_unpositioned(
             id,
-            Unserved::Typing("member is not a field of its receiver's data type"),
+            "member is not a field of its receiver's data type",
         ))
     }
 
@@ -438,9 +448,9 @@ impl Program<'_> {
         {
             return Ok(());
         }
-        Err(refuse_at(
+        Err(reject_unpositioned(
             id,
-            Unserved::Typing("`==` on data with no selected Equatable comparison"),
+            "`==` on data with no selected Equatable comparison",
         ))
     }
 
@@ -458,12 +468,7 @@ impl Program<'_> {
             .cases
             .iter()
             .position(|(case, _)| *case == symbol)
-            .ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Typing("case of another type than its subject's"),
-                )
-            })
+            .ok_or_else(|| reject_unpositioned(id, "case of another type than its subject's"))
     }
 
     /// A field's type as a value of `record` at `regions` sees it: the
@@ -492,12 +497,7 @@ impl Program<'_> {
             .fields()
             .get(field)
             .map(|field| field.value_type)
-            .ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Typing("field position past the record's declaration"),
-                )
-            })
+            .ok_or_else(|| foreign(id, "field position past the record's declaration"))
     }
 
     pub(in crate::read) fn payload_type(
@@ -526,11 +526,6 @@ impl Program<'_> {
             .get(case)
             .and_then(|case| case.fields.get(field))
             .map(|field| field.value_type)
-            .ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Typing("payload position past the case's declaration"),
-                )
-            })
+            .ok_or_else(|| foreign(id, "payload position past the case's declaration"))
     }
 }
