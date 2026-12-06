@@ -253,7 +253,7 @@ machine mixed(
         &["--check"],
     );
     assert!(!out.status.success(), "{report}");
-    assert!(report.contains("no operator `+` is declared"), "{report}");
+    assert!(report.contains("with no declared `+`"), "{report}");
 
     // A same-named local domain with no `+` declaration is refused instead of falling back to core.
     let (out, report) = invoke_source(
@@ -269,7 +269,7 @@ machine add_local(left: u32 in Saturating, right: u32 in Saturating) -> u32 in S
         &["--check"],
     );
     assert!(!out.status.success(), "{report}");
-    assert!(report.contains("no operator `+` is declared"), "{report}");
+    assert!(report.contains("with no declared `+`"), "{report}");
 }
 
 #[test]
@@ -289,7 +289,7 @@ machine mixed(
         &["--check"],
     );
     assert!(!out.status.success(), "{report}");
-    assert!(report.contains("no operator `+` is declared"), "{report}");
+    assert!(report.contains("with no declared `+`"), "{report}");
 
     // Non-fixed-width carriers reject as ineligible domain applications.
     for (carrier, expected) in [
