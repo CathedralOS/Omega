@@ -101,6 +101,10 @@ public data SpecCliPlan [copy] {
     dump_mask: u32;
     verbose: bool;
     disable_optimization: bool;
+    no_opt: bool;
+    has_disable_optimization: bool;
+    has_bare_disable_opt: bool;
+    input_is_psi: bool;
     disable_opt_mask: u64;
     validator_mask: u64;
     keep: bool;
@@ -326,6 +330,32 @@ requires idx < 32 terminates? {
     }
 }
 
+machine arg_ends_with_psi(av: @CliArgv, idx: u64) -> bool
+requires idx < 32 terminates? {
+    let s: u64 = av.arg_start[idx] as u64;
+    let l: u64 = av.arg_len[idx] as u64;
+    transition l >= 4 && s <= 2048 && l <= 2048 - s {
+        true -> calc_ext(av, s, l),
+        _ -> false
+    }
+    machine calc_ext(av: @CliArgv, s: u64, l: u64) -> bool
+    requires l >= 4, s <= 2048, l <= 2048 - s terminates? {
+        let e: u64 = s + (l - 4);
+        transition e <= 2044 {
+            true -> chk_ext(av, e),
+            _ -> false
+        }
+    }
+    machine chk_ext(av: @CliArgv, e: u64) -> bool
+    requires e <= 2044 terminates? {
+        let b0: u8 = av.buf[e];
+        let b1: u8 = av.buf[e + 1];
+        let b2: u8 = av.buf[e + 2];
+        let b3: u8 = av.buf[e + 3];
+        b0 == 46 && (b1 == 112 || b1 == 80) && (b2 == 115 || b2 == 83) && (b3 == 105 || b3 == 73)
+    }
+}
+
 public machine reset_spec_cli_plan(p: @mutable SpecCliPlan) terminates? {
     p.exit_code = EXIT_COMPLETE;
     p.cmd = SCMD_NONE;
@@ -341,6 +371,10 @@ public machine reset_spec_cli_plan(p: @mutable SpecCliPlan) terminates? {
     p.dump_mask = |pir|::DUMP_NONE;
     p.verbose = false;
     p.disable_optimization = false;
+    p.no_opt = false;
+    p.has_disable_optimization = false;
+    p.has_bare_disable_opt = false;
+    p.input_is_psi = false;
     p.disable_opt_mask = 0;
     p.validator_mask = 0;
     p.keep = false;
@@ -420,8 +454,12 @@ requires i < 32 terminates? {
         _ -> 0
     }
     machine parse_dopt(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8 terminates? {
+        p.has_disable_optimization = true;
         transition ni >= av.argc || ni >= 32 || arg_starts_with_dash(av, ni) {
-            true -> { p.disable_optimization = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 },
+            true -> match p.has_bare_disable_opt {
+                true -> 255,
+                _ -> { p.has_bare_disable_opt = true; p.disable_optimization = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 }
+            },
             _ -> do_dopt(av, ni, p)
         }
     }
@@ -430,7 +468,10 @@ requires i < 32 terminates? {
         let bit: u64 = |popt|::psi_opt_pass_bit_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64);
         transition {
             bit != 0 -> { p.disable_opt_mask = p.disable_opt_mask | bit; 2 },
-            arg_looks_like_source_or_psi(av, ni) -> { p.disable_optimization = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 },
+            arg_looks_like_source_or_psi(av, ni) -> match p.has_bare_disable_opt {
+                true -> 255,
+                _ -> { p.has_bare_disable_opt = true; p.disable_optimization = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 }
+            },
             _ -> 255
         }
     }
@@ -727,16 +768,46 @@ requires i < 32 terminates? {
     let f_dopt: [u8; 14] = "--dump-psi-opt";
     let f_dpub: [u8; 16] = "--dump-published";
     transition {
-        arg_eq(av, i, @f_sts[..])  -> { p.stats = true; 1 },
-        arg_eq(av, i, @f_nopt[..]) -> { p.disable_optimization = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 },
-        arg_eq(av, i, @f_dast[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_AST; 1 },
-        arg_eq(av, i, @f_dsym[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_SYMBOLS; 1 },
-        arg_eq(av, i, @f_dty[..])  -> { p.dump_mask = p.dump_mask | |pir|::DUMP_TYPES; 1 },
-        arg_eq(av, i, @f_dspc[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_SPECS; 1 },
-        arg_eq(av, i, @f_dpsi[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_PSI; 1 },
-        arg_eq(av, i, @f_dchk[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_CHECKED; 1 },
-        arg_eq(av, i, @f_dopt[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_PSI_OPT; 1 },
-        arg_eq(av, i, @f_dpub[..]) -> { p.dump_mask = p.dump_mask | |pir|::DUMP_PUBLISHED; 1 },
+        arg_eq(av, i, @f_sts[..])  -> match p.stats {
+            true -> 255,
+            _ -> { p.stats = true; 1 }
+        },
+        arg_eq(av, i, @f_nopt[..]) -> match p.no_opt {
+            true -> 255,
+            _ -> { p.no_opt = true; p.disable_optimization = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 }
+        },
+        arg_eq(av, i, @f_dast[..]) -> match (p.dump_mask & |pir|::DUMP_AST) != 0 {
+            true -> 255,
+            _ -> { p.dump_mask = p.dump_mask | |pir|::DUMP_AST; 1 }
+        },
+        arg_eq(av, i, @f_dsym[..]) -> match (p.dump_mask & |pir|::DUMP_SYMBOLS) != 0 {
+            true -> 255,
+            _ -> { p.dump_mask = p.dump_mask | |pir|::DUMP_SYMBOLS; 1 }
+        },
+        arg_eq(av, i, @f_dty[..])  -> match (p.dump_mask & |pir|::DUMP_TYPES) != 0 {
+            true -> 255,
+            _ -> { p.dump_mask = p.dump_mask | |pir|::DUMP_TYPES; 1 }
+        },
+        arg_eq(av, i, @f_dspc[..]) -> match (p.dump_mask & |pir|::DUMP_SPECS) != 0 {
+            true -> 255,
+            _ -> { p.dump_mask = p.dump_mask | |pir|::DUMP_SPECS; 1 }
+        },
+        arg_eq(av, i, @f_dpsi[..]) -> match (p.dump_mask & |pir|::DUMP_PSI) != 0 {
+            true -> 255,
+            _ -> { p.dump_mask = p.dump_mask | |pir|::DUMP_PSI; 1 }
+        },
+        arg_eq(av, i, @f_dchk[..]) -> match (p.dump_mask & |pir|::DUMP_CHECKED) != 0 {
+            true -> 255,
+            _ -> { p.dump_mask = p.dump_mask | |pir|::DUMP_CHECKED; 1 }
+        },
+        arg_eq(av, i, @f_dopt[..]) -> match (p.dump_mask & |pir|::DUMP_PSI_OPT) != 0 {
+            true -> 255,
+            _ -> { p.dump_mask = p.dump_mask | |pir|::DUMP_PSI_OPT; 1 }
+        },
+        arg_eq(av, i, @f_dpub[..]) -> match (p.dump_mask & |pir|::DUMP_PUBLISHED) != 0 {
+            true -> 255,
+            _ -> { p.dump_mask = p.dump_mask | |pir|::DUMP_PUBLISHED; 1 }
+        },
         _ -> 0
     }
 }
@@ -828,7 +899,14 @@ machine validate_plan_constraints(p: @mutable SpecCliPlan) terminates? {
     let bad_rev: bool = p.cmd == SCMD_PKG_AUDIT && p.pkg_rev_len > 0 && p.pkg_kind == PKG_KIND_NONE;
     let bad_rw: bool = p.cmd == SCMD_SOURCE_REWRITE;
     let bad_multi_out: bool = count_target_mask(p.target_mask) > 1 && p.output_len > 0;
-    match bad_net || bad_prog || bad_audit || bad_rev || bad_rw || bad_multi_out {
+    let bad_opt_combo: bool = p.no_opt && p.has_disable_optimization;
+    let bad_saved_psi: bool = p.input_is_psi
+        && (p.cmd == SCMD_BUILD || p.cmd == SCMD_RUN || p.cmd == SCMD_CHECK)
+        && (p.stats || p.no_opt || p.has_disable_optimization || p.disable_optimization
+            || p.disable_opt_mask != 0 || p.dump_mask != 0
+            || p.cmd == SCMD_CHECK || p.emit_psi || p.floor_only || p.verify
+            || p.timings || p.compare_tests || p.report_len > 0 || p.validator_mask != 0);
+    match bad_net || bad_prog || bad_audit || bad_rev || bad_rw || bad_multi_out || bad_opt_combo || bad_saved_psi {
         true -> { p.exit_code = EXIT_USAGE_ERROR; },
         _ -> {}
     };
@@ -856,6 +934,7 @@ public machine parse_spec_cli(av: @CliArgv, p: @mutable SpecCliPlan) -> u8 termi
             _ -> {
                 p.input_start = av.arg_start[i];
                 p.input_len = av.arg_len[i];
+                p.input_is_psi = arg_ends_with_psi(av, i);
                 walk(av, i + 1, after_dd, p)
             }
         }

@@ -84,6 +84,9 @@ public data RegAllocPlan {
     has_special_frame: u8;       // 1 B: 1 if any op needs an RBP/FP frame
     is_leaf_frameless: u8;       // 1 B: 1 if 0-byte prologue / 1-byte ret (x64) / 4-byte ret (A64)
     arch: u8;                    // 1 B: ARCH_X64_WIN / ARCH_X64_SYSV / ARCH_A64
+    self_sret: u8;               // 1 B: 1 if function uses hidden sret pointer (rcx/rdi on x64, x8 on AArch64)
+    sret_reg: u8;                // 1 B: physical sret reg (1=rcx, 7=rdi, 8=x8) or REG_NONE
+    frame_bytes: u32;            // 4 B: 16-byte aligned frame size (0 when is_leaf_frameless == 1)
 }
 
 // --- Helper predicates ---
@@ -163,6 +166,88 @@ public machine is_callee_saved(arch: u8, r: u8) -> bool terminates? {
         2 -> (r == 3 || r == 12 || r == 13 || r == 14 || r == 15),                      // SysV64: rbx, r12..r15
         _ -> (r >= 19 && r <= 28)                                                       // AArch64: x19..x28 (NEVER x18!)
     }
+}
+
+public machine abi_sret_reg(arch: u8, self_sret: bool) -> u8 terminates? {
+    transition !self_sret {
+        true -> REG_NONE,
+        _ -> match arch {
+            1 -> 1, // ARCH_X64_WIN: rcx
+            2 -> 7, // ARCH_X64_SYSV: rdi
+            _ -> 8  // ARCH_A64 (AAPCS64 / Darwin ARM64 / Windows ARM64): x8
+        }
+    }
+}
+
+public machine abi_needs_sret(arch: u8, aggregate_bytes: u64) -> bool terminates? {
+    transition arch {
+        1 -> (aggregate_bytes > 8),  // ARCH_X64_WIN
+        _ -> (aggregate_bytes > 16)  // ARCH_X64_SYSV & ARCH_A64
+    }
+}
+
+public machine type_byte_size(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
+    let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ty), _ -> ty };
+    transition {
+        |fir|::is_data_type(bty) -> lookup_d(prog, |fir|::data_decl_id(bty)),
+        bty == |fir|::TY_SLICE -> 16,
+        bty == |fir|::TY_UNIT || bty == |fir|::TY_NEVER -> 0,
+        _ -> |fir|::scalar_byte_size(bty)
+    }
+    machine lookup_d(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
+        transition did > 0 && did < |arena|::MAX_DECLS {
+            true -> read_sz(prog, did),
+            _ -> 0
+        }
+    }
+    machine read_sz(prog: @|arena|::ProgramArena, did: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        prog.decls[did].byte_size
+    }
+}
+
+public machine aggregate_carrier(ty: u16) -> bool terminates? {
+    |fir|::is_data_type(ty) || ty == |fir|::TY_SLICE || ty == |fir|::TY_ARRAY
+}
+
+public machine aggregate_result_size(prog: @|arena|::ProgramArena, decl_id: u64, ty: u16) -> u64 terminates? {
+    let carrier: u16 = |fir|::strip_domains(prog, ty);
+    transition {
+        carrier == |fir|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_d(prog, decl_id),
+        carrier != |fir|::TY_ARRAY && aggregate_carrier(carrier) -> type_byte_size(prog, carrier),
+        _ -> 0
+    }
+    machine read_d(prog: @|arena|::ProgramArena, decl_id: u64) -> u64
+    requires decl_id < |arena|::MAX_DECLS terminates? {
+        prog.decls[decl_id].align
+    }
+}
+
+public machine compute_self_sret(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8) -> bool terminates? {
+    abi_needs_sret(arch, aggregate_result_size(prog, ir.decl_id, ir.ret_type))
+}
+
+public machine align_frame_16(raw_bytes: u64) -> u64 terminates? {
+    transition raw_bytes <= 33554432 {
+        true -> (((raw_bytes + 15) / 16) * 16),
+        _ -> raw_bytes
+    }
+}
+
+public machine compute_cs_base(ir: @|fir|::FlatIR, self_sret: bool) -> u64
+ensures result <= 9224 terminates? {
+    let pc: u64 = match ir.place_count <= |fir|::MAX_PLACES { true -> ir.place_count, _ -> |fir|::MAX_PLACES };
+    let vc: u64 = match ir.val_count <= |fir|::MAX_VALS { true -> ir.val_count, _ -> |fir|::MAX_VALS };
+    let base: u64 = (pc + vc) * 8;
+    match self_sret { true -> (base + 8), _ -> base }
+}
+
+public machine compute_frame_bytes(ir: @|fir|::FlatIR, plan: @RegAllocPlan) -> u64 terminates? {
+    let cs_base: u64 = compute_cs_base(ir, plan.self_sret != 0);
+    let cs_cnt: u64 = match plan.callee_saved_count <= 32 { true -> (plan.callee_saved_count as u64), _ -> 32 };
+    let cs_bytes: u64 = cs_cnt * 8;
+    let raw: u64 = cs_base + cs_bytes + 16;
+    match plan.is_leaf_frameless != 0 { true -> 0, _ -> align_frame_16(raw) }
 }
 
 public machine const_signed_bits(ins: |fir|::Inst) -> u64 terminates? {
@@ -664,6 +749,16 @@ public machine is_self_tail_at(
 
 // --- Main Entry: Build `RegAllocPlan` in O(N) ---
 
+public machine plan_regalloc_auto(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    arch: u8,
+    plan: @mutable RegAllocPlan
+) terminates? {
+    let self_sret: bool = compute_self_sret(prog, ir, arch);
+    plan_regalloc(prog, ir, arch, self_sret, plan);
+}
+
 public machine plan_regalloc(
     prog: @|arena|::ProgramArena,
     ir: @|fir|::FlatIR,
@@ -671,7 +766,7 @@ public machine plan_regalloc(
     self_sret: bool,
     plan: @mutable RegAllocPlan
 ) terminates? {
-    init_plan(ir, arch, plan);
+    init_plan(ir, arch, self_sret, plan);
     classify_places(prog, ir, arch, self_sret, plan);
     scan_blocks(prog, ir, arch, self_sret, plan);
     extend_backedges(ir, plan);
@@ -681,7 +776,7 @@ public machine plan_regalloc(
     linear_scan_vals(prog, ir, arch, plan);
     finalize_frameless(ir, self_sret, plan);
 
-    machine init_plan(ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
+    machine init_plan(ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
         plan.callee_saved_mask = 0;
         plan.clobber_mask = 0;
         plan.callee_saved_count = 0;
@@ -696,6 +791,9 @@ public machine plan_regalloc(
         plan.has_special_frame = 0;
         plan.is_leaf_frameless = 0;
         plan.arch = arch;
+        plan.self_sret = match self_sret { true -> 1, _ -> 0 };
+        plan.sret_reg = abi_sret_reg(arch, self_sret);
+        plan.frame_bytes = 0;
         clear_vals(plan, 0, ir.val_count);
         clear_places(plan, 0, ir.place_count);
         clear_blocks(plan, 0, ir.block_count);
@@ -752,7 +850,8 @@ public machine plan_regalloc(
 
     // --- Pass 1: Classify Places ---
     machine classify_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
-        let start_k: u64 = match self_sret { true -> 1, _ -> 0 };
+        // On Win64/SysV64, sret consumes arg slot 0 (rcx/rdi); on AArch64, sret uses x8 so user params start at x0.
+        let start_k: u64 = match self_sret && arch != ARCH_A64 { true -> 1, _ -> 0 };
         walk_p(prog, ir, arch, 1, start_k, plan);
     }
     machine walk_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, reg_k: u64, plan: @mutable RegAllocPlan) terminates? {
@@ -902,9 +1001,27 @@ public machine plan_regalloc(
             || op == |fir|::OP_ACT_RELEASE
             || (op >= 140 && op <= 157);
         plan.has_special_frame = match needs_fr { true -> 1, _ -> plan.has_special_frame };
-        // Clobbered caller-saved GPRs on x86-64:
+        // Clobbered caller-saved GPRs on AArch64 and x86-64:
         let clob: u32 = match arch == ARCH_A64 {
-            true -> 0,
+            true -> match op {
+                21 -> 512,  // MOD: x9 scratch when lhs is spilled
+                4  -> match ins.imm != 0 { true -> 512, _ -> 0 }, // policy arith: x9
+                5  -> match ins.imm != 0 { true -> 512, _ -> 0 },
+                19 -> match ins.imm != 0 { true -> 512, _ -> 0 },
+                73 -> 192,  // ATOMIC_SWAP: x6, x7 (x8 scratch)
+                74 -> 192,  // ATOMIC_CAS: x6, x7
+                75 -> 192,  // ATOMIC_RMW: x6, x7
+                106 -> 1536, // SIMD_PACKED_MEM: x9, x10
+                110 -> 512,  // M16 ops: x9
+                111 -> 512,
+                115 -> 512,
+                116 -> 512,
+                117 -> 512,
+                120 -> 512,
+                150 -> 1536, // FOREIGN_CALL: x9, x10
+                177 -> 7680, // BYTE_OBS: x9..x12
+                _ -> 0
+            },
             _ -> match op {
                 20 -> 6,   // DIV: rcx, rdx
                 21 -> 6,   // MOD: rcx, rdx
@@ -1905,7 +2022,7 @@ public machine plan_regalloc(
         true
     }
 
-    // --- Pass 8: Frameless Leaf Decision ---
+    // --- Pass 8: Frameless Leaf Decision & 16-byte Frame Alignment ---
     machine finalize_frameless(ir: @|fir|::FlatIR, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
         let _bc: u64 = ir.block_count;
         let ok: bool = plan.has_call == 0
@@ -1916,5 +2033,6 @@ public machine plan_regalloc(
             && plan.has_special_frame == 0
             && !self_sret;
         plan.is_leaf_frameless = match ok { true -> 1, _ -> 0 };
+        plan.frame_bytes = (compute_frame_bytes(ir, plan) & 4294967295) as u32;
     }
 }

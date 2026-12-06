@@ -5200,19 +5200,14 @@ machine optimize_body_with_mask_prov_excl(
     disable_opt_mask: u64
 ) -> bool
 requires did < 512 terminates? {
-    let mid: u64 = prog.decls[did].mono_id as u64;
-    let sub: |mono|::TypeSubst = match mid > 0 {
-        true -> |mono|::load_subst(mt, mid),
-        _ -> |mono|::empty_subst()
-    };
-    let ok_unopt: bool = |lower|::lower_machine_mono_prov(src, prog, mt, prov, did, @sub, 0, ts, ir)
-        && |chk|::check_machine_prov(prog, prov, ir, cs);
+    let ok_unopt: bool = |driver|::compile_body_lower_prov(src, prog, mt, prov, did, ts, ir)
+        && |driver|::compile_body_check_unopt_prov(prog, prov, ir, cs);
     transition ok_unopt {
-        true -> run_opt_stage(src, prog, prov, ef, did, ir, cs, disable_opt_mask),
+        true -> opt_after_excl(src, prog, prov, ef, did, ir, cs, disable_opt_mask),
         _ -> false
     }
 
-    machine run_opt_stage(
+    machine opt_after_excl(
         psrc: @[u8],
         prog: @mutable |arena|::ProgramArena,
         prov: @|arena|::ProviderTable,
@@ -5223,68 +5218,10 @@ requires did < 512 terminates? {
         disable_opt_mask: u64
     ) -> bool
     requires did < 512 terminates? {
-        let pre_reaches: u64 = cs.derived_reaches;
-        let pre_crashes: u8 = cs.derived_crashes;
         record_excl_facts_from_ir(psrc, prog, ir, cs, did, ef);
-        let eff_mask: u32 = |popt|::psi_opt_effective_mask(|popt|::OPT_ALL_CORE, disable_opt_mask);
-        let did16: u16 = (ir.decl_id & 65535) as u16;
-        let _slot: u64 = |arena|::push_preopt_summary(prog, did16, pre_crashes, pre_reaches, 0, eff_mask, 1);
-        transition eff_mask == 0 {
-            true -> true,
-            _ -> run_passes(prog, prov, did, ir, cs, eff_mask, disable_opt_mask, pre_reaches)
-        }
-    }
-
-    machine run_passes(
-        prog: @mutable |arena|::ProgramArena,
-        prov: @|arena|::ProviderTable,
-        did: u64,
-        ir: @mutable |fir|::FlatIR,
-        cs: @mutable |cst|::CheckState,
-        eff_mask: u32,
-        disable_opt_mask: u64,
-        pre_reaches: u64
-    ) -> bool
-    requires did < 512 terminates? {
-        mutable st: |popt|::PsiOptStats = |popt|::empty_opt_stats();
-        let simd_disabled: bool = (disable_opt_mask & |popt|::OPT_SIMD_FUSION) != 0;
-        match (eff_mask & |popt|::OPT_CFG_CLEANUP) != 0 {
-            true -> { |popt|::opt_pass_cfg_cleanup(ir, @mutable st); },
-            _ -> {}
-        };
-        match (eff_mask & |popt|::OPT_SCCP) != 0 {
-            true -> { |popt|::opt_pass_sccp(ir, @mutable st); },
-            _ -> {}
-        };
-        match (eff_mask & |popt|::OPT_COPY_PROP) != 0 {
-            true -> { |popt|::opt_pass_copy_prop(ir, @mutable st); },
-            _ -> {}
-        };
-        match (eff_mask & |popt|::OPT_GVN) != 0 {
-            true -> { |popt|::opt_pass_gvn(ir, @mutable st); },
-            _ -> {}
-        };
-        match !simd_disabled {
-            true -> |popt|::opt_pass_simd_fusion(ir, @mutable st),
-            _ -> {}
-        };
-        match (eff_mask & |popt|::OPT_DEAD_PURE) != 0 {
-            true -> { |popt|::opt_pass_dead_pure(ir, @mutable st); },
-            _ -> {}
-        };
-        match (eff_mask & |popt|::OPT_PROOF_ELISION) != 0 {
-            true -> { |popt|::opt_pass_proof_elision(ir, cs, @mutable st); },
-            _ -> {}
-        };
-        let post_ok: bool = |chk|::check_machine_prov(prog, prov, ir, cs);
-        match post_ok {
-            true -> {
-                prog.effects.dirty = 1;
-                prog.effects.derived_reaches[did] = prog.effects.derived_reaches[did] | pre_reaches;
-            },
-            _ -> {}
-        };
-        post_ok
+        |driver|::compile_body_opt_recheck_prov_nostats(
+            prog, prov, did, ir, cs, |popt|::OPT_ALL_CORE, disable_opt_mask, false
+        )
     }
 }
 

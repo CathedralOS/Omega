@@ -27,6 +27,7 @@ the kernel input retains up to 256 KiB of mathematical declaration text across r
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
+use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/driver/declaration_proofs.omg as proofs;
@@ -6970,6 +6971,7 @@ public data StreamPassStats {
     fail_log_name_len: [u8; 512];
     fail_log_name_buf: [u8; 16384];
     plan: |ra|::RegAllocPlan;
+    pir: |pir|::PipelineStats;
 }
 
 data BatchRetryState {
@@ -6996,6 +6998,7 @@ public machine reset_stream_pass_stats(stats: @mutable StreamPassStats) terminat
     stats.fail_pos = 0;
     stats.fail_log_count = 0;
     stats.ok = true;
+    stats.pir = |pir|::pipeline_stats_init();
     clear_f(stats, 0);
     machine clear_f(stats: @mutable StreamPassStats, i: u64) terminates? {
         transition i < 256 {
@@ -7037,6 +7040,7 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     reset_stream_pass_stats(stats);
+    set_pir_opt_bypassed(@mutable stats.pir, disable_opt);
     |emit|::reset_output(out);
     mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
@@ -7129,6 +7133,7 @@ reaches |fsauth|::FilesystemContentRead
             true -> {
                 let ov: |slab|::OutputView = link.out_view;
                 stats.total_code_bytes = ov.len;
+                sync_pir_code_bytes(@mutable stats.pir, stats.total_code_bytes);
                 let final_ok: bool = all_ok && link.ok && !link.overflowed;
                 stats.ok = final_ok;
                 final_ok
@@ -7146,10 +7151,22 @@ reaches |fsauth|::FilesystemContentRead
                         };
                     }
                 };
+                sync_pir_code_bytes(@mutable stats.pir, stats.total_code_bytes);
                 stats.ok = all_ok;
                 all_ok
             }
         }
+    }
+
+    machine set_pir_opt_bypassed(st: @mutable |pir|::PipelineStats, dis: bool) terminates? {
+        st.opt_bypassed = dis;
+    }
+
+    machine sync_pir_code_bytes(st: @mutable |pir|::PipelineStats, code_bytes: u64) terminates? {
+        match code_bytes > st.code_bytes {
+            true -> { st.code_bytes = code_bytes; },
+            _ -> {}
+        };
     }
 
     machine run_one_file(
@@ -8096,7 +8113,8 @@ reaches |fsauth|::FilesystemContentRead
     requires fidx < MAX_LOADED_FILES, did < 512
     blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         let do_emit: bool = mode == STREAM_MODE_BUILD || mode == STREAM_MODE_SCAN;
-        let chk_ok: bool = match do_emit && ir.block_count < 256 {
+        let use_popt: bool = do_emit && ir.block_count < 256;
+        let chk_ok: bool = match use_popt {
             true -> |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, disable_opt).ok,
             _ -> |chk|::check_machine(prog, ir, cs)
         };
@@ -8123,6 +8141,7 @@ reaches |fsauth|::FilesystemContentRead
                 };
                 retry.round_passed = match retry.round_passed < 512 { true -> retry.round_passed + 1, _ -> retry.round_passed };
                 stats.pass3_machines = match stats.pass3_machines < 1000000000 { true -> stats.pass3_machines + 1, _ -> stats.pass3_machines };
+                |pir|::pipeline_stats_record_ir(@mutable stats.pir, ir.block_count, ir.inst_count, true, use_popt && !disable_opt);
                 match do_emit {
                     true -> blocks? run_pass4(pool, src, sidx, fidx, pkg_id, fhash, did, target, prog, ir, cs, out, stats, link, retry, fix_kind, fix_pos, fix_target),
                     _ -> {
@@ -8172,7 +8191,7 @@ reaches |fsauth|::FilesystemContentRead
             },
             _ -> true
         };
-        let emitted: bool = mid_ok && |native|::emit_body_with_plan(target, prog, ir, cs, @mutable stats.plan, out);
+        let emitted: bool = mid_ok && |native|::emit_body_with_plan_stats(target, prog, ir, cs, @mutable stats.plan, out, @mutable stats.pir);
         transition emitted {
             true -> {
                 match stats.pass4_machines < 1000000000 {
