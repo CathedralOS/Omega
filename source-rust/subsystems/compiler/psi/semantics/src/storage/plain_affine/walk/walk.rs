@@ -9,6 +9,33 @@ pub(super) struct Walked {
     pub(super) stops_without_claims: bool,
 }
 
+/// Exact membership of the extracted value and its replacement is checked by
+/// structural qualification validation. A domain with separate content custody
+/// or operation authority needs more than membership to restore the owner.
+fn whole_memberships_allow_restoration(
+    module: Option<&terminal_psi::TerminalModule>,
+    domains: &[semantic_vocabulary::StructuralDomainId],
+) -> bool {
+    let simple = |row: &terminal_psi::StructuralDomainDeclaration| {
+        row.content_projection.is_none()
+            && row
+                .access_policy
+                .as_ref()
+                .is_none_or(|plan| !plan.has_operation_rules())
+    };
+    domains.iter().all(|id| {
+        module.is_some_and(|module| {
+            module.structural_domain(*id).is_some_and(|row| {
+                simple(row)
+                    && (row.has_no_required_memberships()
+                        || row
+                            .required_domain_closure(&module.types.structural_domains)
+                            .is_some_and(|required| required.into_iter().all(simple)))
+            })
+        })
+    })
+}
+
 pub(super) fn walk(
     machine: &TerminalMachine,
     types: &[StructuralTypeDeclaration],
@@ -106,7 +133,9 @@ pub(super) fn walk(
         .chain(machine.block_structural_parameters())
     {
         if parameter.access != StructuralAccess::Owned
-            || !parameter.is_unqualified_root()
+            || parameter.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+            || !whole_memberships_allow_restoration(module, &parameter.qualifications)
+            || !parameter.projected_qualifications.is_empty()
             || !parameter.additional_input_qualifications.is_empty()
         {
             exclude_whole(parameter.place)?;
@@ -208,7 +237,10 @@ pub(super) fn walk(
                     }
                 }
             }
-            if !(result.is_affine_plain() || result.is_unrestricted_plain())
+            if result.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+                || !whole_memberships_allow_restoration(module, &result.qualifications)
+                || !result.projected_qualifications.is_empty()
+                || !result.claims.is_empty()
                 || !result.additional_input_qualifications.is_empty()
                 || !result.qualification_establishments.is_empty()
             {
