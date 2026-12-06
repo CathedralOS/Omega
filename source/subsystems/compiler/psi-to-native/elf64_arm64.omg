@@ -444,7 +444,7 @@ public machine emit_elf64_arm64_linked(
         let diff_fwd: u64 = match plt_tgt >= site_off && plt_tgt <= 131072 { true -> (plt_tgt - site_off) >> 2, _ -> 0 };
         let diff_bwd: u64 = match site_off > plt_tgt && site_off <= 131072 { true -> (site_off - plt_tgt) >> 2, _ -> 0 };
         let simm26: u32 = match plt_tgt >= site_off {
-            true -> diff_fwd as u32,
+            true -> match diff_fwd <= 131072 { true -> diff_fwd as u32, _ -> 0 },
             _ -> ((0u32 as + |numeric_policy|::Wrapping) - ((diff_bwd as u32) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
         };
         let ok: bool = (coff & 3) == 0 && coff <= 65536 && coff + 4 <= code_len && imp_i < (spec.import_count as u64)

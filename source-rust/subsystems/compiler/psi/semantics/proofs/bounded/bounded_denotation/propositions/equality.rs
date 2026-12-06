@@ -418,9 +418,57 @@ impl Denotation {
                     let one_left = self.app(one_left_head, pow);
                     return Ok(Some(self.transitivity(int, st, mul_pow, pow, eq, one_left)));
                 }
-                if eval_closed_math(math)?.is_some_and(|v| {
-                    closed_predicates::PredicateBudget::admits_literal_bits(v.bit_length())
-                }) {
+                if let Some(cv) = eval_closed_math(math)?
+                    && closed_predicates::PredicateBudget::admits_literal_bits(cv.bit_length())
+                {
+                    if let (Some((av, av_t, eq_v_norm)), Some((kv, exp_t, eq_c_norm))) = (
+                        self.source_integer_value(m_v, 0)?,
+                        self.source_integer_value(m_c, 0)?,
+                    ) && !kv.is_negative()
+                        && let Some(exp) = kv.to_u64()
+                        && exp <= 128
+                        && closed_predicates::PredicateBudget::admits_literal_bits(exp as usize + 1)
+                    {
+                        let (_, _, pow2_eq_exp) = self.pow2_binary_literal_eq(exp)?;
+                        let p2_val = BigInt::from_u64(1).shl_bits(exp as usize);
+                        let p2_t = self.math_literal(p2_val.clone())?;
+                        let pow2_eq = if self.arena.structurally_equal(m_c, exp_t) {
+                            pow2_eq_exp
+                        } else {
+                            let (_, _, _, pow2_laws) = self.ensure_integer_pow2_laws()?;
+                            let pow2_head = self.constant(pow2_laws.int_pow2);
+                            let pow2_exp = self.app(pow2_head, exp_t);
+                            let eq_mc = self.source_congruence(pow2_head, m_c, exp_t, eq_c_norm)?;
+                            self.transitivity(int, pow, pow2_exp, p2_t, eq_mc, pow2_eq_exp)
+                        };
+                        let mul_pos = self.binary_op_position(BinaryOp::Mul)?;
+                        let mul_head = self.constant(mul_pos);
+                        let (mul_p2, eq_p2) = self.source_binary_congruence(
+                            int, mul_head, mul_pow, m_v, pow, av_t, eq_v_norm, p2_t, pow2_eq,
+                        )?;
+                        let eq_to_p2 = self.transitivity(int, st, mul_pow, mul_p2, eq, eq_p2);
+                        if self.arena.structurally_equal(p2_t, mt) && av == BigInt::from_u64(1) {
+                            let (_, _, mul_laws) = self.ensure_integer_mul_laws()?;
+                            let one_left_head = self.constant(mul_laws.int_mul_one_left);
+                            let one_left = self.app(one_left_head, p2_t);
+                            return Ok(Some(
+                                self.transitivity(int, st, mul_p2, mt, eq_to_p2, one_left),
+                            ));
+                        }
+                        if let Some(eq_mul) = self.numeral_binary_equation_big(
+                            BinaryOp::Mul,
+                            av,
+                            p2_val,
+                            cv,
+                            av_t,
+                            p2_t,
+                            mt,
+                        )? {
+                            return Ok(Some(
+                                self.transitivity(int, st, mul_p2, mt, eq_to_p2, eq_mul),
+                            ));
+                        }
+                    }
                     return Ok(Some(eq));
                 }
                 Ok(None)

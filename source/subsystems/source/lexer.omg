@@ -858,8 +858,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
             let m0: u64 = n.hi >> 11; // 53 bits, bit 52 == 1
             let guard: u64 = (n.hi >> 10) & 1;
             let rs: bool = ((n.hi & 1023) != 0) || (n.lo != 0) || n.sticky;
-            let inc: u64 = match guard == 1 && (rs || (m0 & 1) == 1) { true -> 1, _ -> 0 };
-            let m1: u64 = m0 + inc;
+            let m1: u64 = match guard == 1 && (rs || (m0 & 1) == 1) && m0 <= 9007199254740991u64 { true -> m0 + 1, _ -> m0 };
             let ovf: bool = m1 >= 9007199254740992u64; // 1 << 53
             let mf: u64 = match ovf { true -> (m1 >> 1), _ -> m1 };
             let ef: i64 = match ovf { true -> (e + 1), _ -> e };
@@ -903,8 +902,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
             let m0: u64 = n.hi >> 40; // 24 bits, bit 23 == 1
             let guard: u64 = (n.hi >> 39) & 1;
             let rs: bool = ((n.hi & 549755813887u64) != 0) || (n.lo != 0) || n.sticky;
-            let inc: u64 = match guard == 1 && (rs || (m0 & 1) == 1) { true -> 1, _ -> 0 };
-            let m1: u64 = m0 + inc;
+            let m1: u64 = match guard == 1 && (rs || (m0 & 1) == 1) && m0 <= 16777215u64 { true -> m0 + 1, _ -> m0 };
             let ovf: bool = m1 >= 16777216u64; // 1 << 24
             let mf: u64 = match ovf { true -> (m1 >> 1), _ -> m1 };
             let ef: i64 = match ovf { true -> (e + 1), _ -> e };
@@ -1266,10 +1264,9 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
     requires start <= idx, idx < src.length terminates? {
         let c: u8 = src[idx];
         let is_ic: bool = tbl[c as u64] <= 1;
-        let exp_sign: bool = (c == 101 || c == 69) && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45);
         transition {
             c == 46 -> fail_at(ts, idx), // Reject multiple dots (e.g. `1.2.3`)
-            exp_sign -> check_float_exp_start(src, start, idx + 2, ts, tbl),
+            (c == 101 || c == 69) && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45) -> check_float_exp_start(src, start, idx + 2, ts, tbl),
             c == 101 || c == 69 -> check_float_exp_start(src, start, idx + 1, ts, tbl),
             is_ic -> check_float_frac(src, start, idx + 1, ts, tbl),
             _ -> emit_float(src, start, idx, ts, tbl)
