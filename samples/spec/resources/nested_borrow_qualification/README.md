@@ -7,10 +7,10 @@ The local program borrows a four-word array through two record fields,
 requires zero. [Qualified program](local/main.omg)
 
 The negative program stores the same four words through an ordinary array
-reference. The public consumer must work for every caller, so the compiler
-rejects the call to `final_word` with `cannot prove requires contract`. A
-private consumer can infer facts from known callers.
-[Unqualified program](invalid_local/main.omg) · [Private entry inference](../../../../wiki/spec/language/state_contracts.md#private-entry-inference)
+reference. The consumer's parameter gives it no proof that word 3 is zero.
+The checker therefore rejects its call to `final_word`. Making the consumer
+private leaves that obligation in place.
+[Unqualified program](invalid_local/main.omg) · [Explicit call contracts](../../../../wiki/spec/language/state_contracts.md#explicit-call-contracts)
 
 The positive program also reads the neighboring words through the nested
 references and checks for 11, 23 and 37. An incorrect address or element offset

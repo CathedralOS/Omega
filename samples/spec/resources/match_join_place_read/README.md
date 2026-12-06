@@ -174,15 +174,14 @@ obligation.
 
 ## Build-owned target-body migration
 
-The `target_body` place and its twin carry no source target prefix.
-Build-owned target selection replaces the prefixed family with ordinary named
-implementations (`X86...` and `Arm...`) of a boundary-trait requirement, selected
-by explicit target-keyed Build rows. The operation, inputs and exit oracle are
-unchanged. The requirement and both implementations state
-`requires chosen.kept == 17`: an implementation of a declared requirement must
-accept every input its contract admits
-([private entry inference](../../../../../wiki/spec/language/state_contracts.md#private-entry-inference)),
-so it cannot rely on what one caller happens to pass. The entry wrapper and each implementation check a tag
+In the archived `target_body` pair, Build selects an ordinary named
+implementation of a boundary-trait requirement for each target. The requirement
+and both implementations declare `requires chosen.kept == 17`. Each caller
+must prove the selected record field equals 17, and each implementation may rely
+on that fact when checking its body.
+[Archived program](https://github.com/CathedralOS/Omega/blob/228bbd85087/samples/cli/facts/core/match_join_place_read/target_body/main.omg) · [Explicit call contracts](../../../../wiki/spec/language/state_contracts.md#explicit-call-contracts)
+
+The entry wrapper and each implementation check a tag
 (17 for x86-64, 29 for AArch64), so a wrong Build row traps. Observed evidence is
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,

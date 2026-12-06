@@ -42,11 +42,12 @@ that breaks only this fact and still rejects during compile-time proof checking.
 the pinning arm at length 2 and change the arm that does not pin the pattern —
 `items[2..3]` instead of `items[2..4]` — so the two arms disagree on published
 length. `local`, `field` and `parameter` break the pinning arm instead: it ends at
-`which + 3`, so the arm the caller reaches publishes length 3. Their helper is
-private and declares no `requires`, so under
-[private entry inference](../../../../../wiki/spec/language/state_contracts.md#private-entry-inference)
-its only caller's `which == 0` is its entry condition and a defect in the other
-arm is unreachable, not an error. The remaining twins break the coordinate
+`which + 3`, so the arm the caller reaches publishes length 3. The helper declares no precondition on `which`, so it must keep
+its result-length promise for every `i64`. In the local twin, returning three
+bytes in the zero arm violates that promise.
+[Explicit call contracts](../../../../wiki/spec/language/state_contracts.md#explicit-call-contracts)
+
+The remaining twins break the coordinate
 transport itself: `call_result` makes the call's ensured result 3, `const_name`
 makes `SPAN` 3, `match_join` joins 3, and `other_machine` hands `open_end` the
 coordinate `which + 3` in the pinning arm while that machine requires `end == 2`.
