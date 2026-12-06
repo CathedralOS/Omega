@@ -90,7 +90,6 @@ impl ResolvedSourceActivation {
             .finish();
         let mut successor = predecessor.as_ref().clone();
         successor.symbols = symbols;
-        successor.resolution_indexes = Default::default();
         Ok(Self {
             predecessor,
             successor: Arc::new(successor),

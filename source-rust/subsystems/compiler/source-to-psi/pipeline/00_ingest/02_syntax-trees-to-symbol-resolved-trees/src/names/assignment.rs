@@ -248,7 +248,6 @@ pub(crate) fn assign_constant_expression_symbols(
     let mut scope = scopes::MachineScope {
         attached_machines: &attached_machines,
         binder_roles: &binder_roles,
-        resolution_indexes: &program.resolution_indexes,
         symbol: symbols::SymbolHandle::invalid(),
         lexical_requirements: scopes::LexicalRequirements::none(),
         type_parameters: &[],

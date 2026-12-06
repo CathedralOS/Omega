@@ -51,13 +51,9 @@ impl SymbolResolvedTrees {
     }
 
     /// The first data definition declared with `symbol`, read through the
-    /// position index the resolved program rebuilds whenever its data
-    /// definitions change.
+    /// position index eagerly maintained by `DataDefinitions`.
     pub fn data_definition_by_symbol(&self, symbol: SymbolHandle) -> Option<&DataDefinition> {
-        let position = self
-            .resolution_indexes
-            .data_definition_position(&self.data_definitions, symbol)?;
-        Some(&self.data_definitions[position as usize])
+        self.data_definitions.by_symbol(symbol)
     }
 
     pub fn authored_service_reach_rows_for(

@@ -1,11 +1,14 @@
 //! Ordered top-level declarations and machine roots.
 use crate::constant::ConstDeclaration;
 use crate::trait_definition::TraitDefinition;
-use crate::{OrderedRootArena, machine_declarations, mathematical, measure, proposition, wire};
+use crate::{
+    OrderedRootArena, data_definitions, machine_declarations, mathematical, measure, proposition,
+    wire,
+};
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct SymbolResolvedRoots {
     pub const_declarations: OrderedRootArena<crate::source_resolved::constant::ConstDeclaration>,
-    pub data_definitions: OrderedRootArena<crate::source_resolved::data::DataDefinition>,
+    pub data_definitions: data_definitions::DataDefinitions,
     pub domain_definitions: OrderedRootArena<crate::source_resolved::domain::DomainDefinition>,
     pub machines: machine_declarations::MachineDeclarations,
     pub measures: OrderedRootArena<measure::MeasureDefinition>,
@@ -38,7 +41,7 @@ impl SymbolResolvedRoots {
     ) -> Self {
         Self {
             const_declarations: OrderedRootArena::default(),
-            data_definitions,
+            data_definitions: data_definitions.into(),
             domain_definitions,
             machines: machines.into(),
             measures: OrderedRootArena::default(),

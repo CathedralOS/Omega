@@ -55,6 +55,9 @@ pub fn lower_symbol_resolved_trees(
             ..TypedTrees::default()
         },
         source_trees: symbol_resolved_trees,
+        generic_origins: crate::types::type_reference::generic_origins::GenericOriginIndex::build(
+            symbol_resolved_trees,
+        ),
         source_owner: SymbolHandle::invalid(),
         type_reference_exposure:
             Some(crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation),
@@ -984,6 +987,7 @@ pub(crate) fn declaration_exposure(
 pub(crate) struct Lowerer<'source> {
     pub(crate) typed_trees: TypedTrees,
     pub(crate) source_trees: &'source SymbolResolvedTrees,
+    pub(crate) generic_origins: crate::types::type_reference::generic_origins::GenericOriginIndex,
     pub(crate) source_owner: SymbolHandle,
     pub(crate) type_reference_exposure:
         Option<crate::declaration_selection::AuthoredDeclarationSelectionExposure>,

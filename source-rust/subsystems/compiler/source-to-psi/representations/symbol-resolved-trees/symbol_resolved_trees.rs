@@ -41,8 +41,8 @@ mod selections;
 pub mod tables;
 
 pub use nodes::{
-    callable_values, calls, control_flow, declarations, evidence, machine_declarations, names,
-    type_system, values,
+    callable_values, calls, control_flow, data_definitions, declarations, evidence,
+    machine_declarations, names, type_system, values,
 };
 pub use roots::SymbolResolvedRoots;
 /// The statement spans of block values inside resolved statements.
@@ -80,7 +80,6 @@ pub struct SymbolResolvedTrees {
     pub evidence_forwardings: Vec<statement::EvidenceForwarding>,
     pub generic_binding_overlaps: Vec<GenericBindingOverlap>,
     pub pending_token_shape_comparisons: Vec<PendingTokenShapeComparison>,
-    pub resolution_indexes: lookup_indexes::ResolvedIndexes,
 }
 
 /// Typing decides whether this visible generic's bound denotes a value or a type.
@@ -124,7 +123,6 @@ impl SymbolResolvedTrees {
             evidence_forwardings: Vec::new(),
             generic_binding_overlaps: Vec::new(),
             pending_token_shape_comparisons: Vec::new(),
-            resolution_indexes: lookup_indexes::ResolvedIndexes::default(),
         }
     }
 }

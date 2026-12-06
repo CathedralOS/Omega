@@ -560,7 +560,6 @@ impl Lowerer {
             evidence_forwardings,
             generic_binding_overlaps,
             pending_token_shape_comparisons,
-            resolution_indexes: _,
         } = self.symbol_resolved_trees;
         let mut trees = SymbolResolvedTrees::with_roots(roots, tables, symbols);
         trees.service_reaches = service_reaches;

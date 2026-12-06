@@ -1,3 +1,4 @@
+use super::generic_origins::GenericOriginIndex;
 use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
 use crate::source_resolved as resolved;
 use crate::source_resolved::SymbolResolvedTrees;
@@ -8,6 +9,7 @@ use diagnostics::Diagnostic;
 
 pub(crate) fn lower_type_constraint_node_span_from_table(
     source_trees: &SymbolResolvedTrees,
+    origins: Option<&GenericOriginIndex>,
     typed_trees: &mut typed::TypedTrees,
     constraints: HandleSpan<resolved::types::TypeConstraintNode>,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
@@ -26,6 +28,7 @@ pub(crate) fn lower_type_constraint_node_span_from_table(
                     .map(|argument| {
                         super::table::lower_type_reference_handle_from_table_with_context(
                             source_trees,
+                            origins,
                             typed_trees,
                             *argument,
                             exposure,
@@ -47,8 +50,9 @@ pub(crate) fn lower_type_constraint_node_span_from_table(
     Ok(span)
 }
 
-pub(crate) fn lower_type_constraint_node_span_with_context(
+pub(super) fn lower_type_constraint_node_span_with_origins(
     source_trees: &SymbolResolvedTrees,
+    origins: Option<&GenericOriginIndex>,
     typed_trees: &mut typed::TypedTrees,
     constraints: HandleSpan<resolved::types::TypeConstraint>,
     exposure: impl Into<Option<AuthoredDeclarationSelectionExposure>>,
@@ -59,6 +63,7 @@ pub(crate) fn lower_type_constraint_node_span_with_context(
     for constraint in type_constraints(source_trees).span_or_empty(constraints) {
         let constraint = lower_type_constraint_node_with_context(
             source_trees,
+            origins,
             typed_trees,
             constraint,
             exposure,
@@ -93,6 +98,7 @@ fn lower_domain_constraint_node(
 
 fn lower_type_constraint_node_with_context(
     source_trees: &SymbolResolvedTrees,
+    origins: Option<&GenericOriginIndex>,
     typed_trees: &mut typed::TypedTrees,
     constraint: &resolved::types::TypeConstraint,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
@@ -109,8 +115,9 @@ fn lower_type_constraint_node_with_context(
                 .span_or_empty(domain.arguments)
                 .iter()
                 .map(|argument| {
-                    crate::types::type_reference::lower_type_reference_into_trees_with_exposure(
+                    crate::types::type_reference::lower_type_reference_into_trees_with_origins(
                         source_trees,
+                        origins,
                         typed_trees,
                         argument,
                         exposure,

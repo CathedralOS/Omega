@@ -1232,7 +1232,6 @@ pub(crate) fn bind_service_application_arguments(
         let context = scopes::ContractScopeContext {
             attached_machines: &attached,
             binder_roles: &roles,
-            resolution_indexes: &program.resolution_indexes,
             data_definitions: &program.roots.data_definitions,
             type_aliases: &program.roots.type_aliases,
             conformances: &program.roots.conformances,
