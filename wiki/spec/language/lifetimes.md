@@ -124,6 +124,22 @@ this adds no runtime lifetime-polymorphic callables beyond
 bodyless requirement or admitted boundary promising a caller-chosen result must
 establish backing for every choice under its contract.
 
+### Call-site shared-view lifetime intersection
+
+When a call infers one lifetime binder from multiple independent read-only
+(covariant) shared views—across separate arguments or nested inside one
+argument, such as an outer shared slice view and shared views inside its
+elements—the call chooses their common shorter lifetime (the overlap in which
+every contributing input stays live). Every original loan remains active, and
+any returned view at that binder is bounded by every contributing input:
+returning or storing that result under one input's lifetime `'a` still rejects
+unless every other contributing input is proved to outlive `'a`.
+
+Shortening applies only to covariant read-only positions. A lifetime that
+appears behind a writable referent (`@mutable` or `@write`), in a contravariant
+callback-parameter position, or pinned by an explicit static lifetime argument
+(`::<'a>`) requires an exact match and never shortens to an intersection.
+
 ## Carried-loan transport
 
 Moving a borrow-carrying value transfers its exact loan paths and access.

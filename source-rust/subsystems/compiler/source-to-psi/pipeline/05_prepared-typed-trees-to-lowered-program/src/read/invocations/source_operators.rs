@@ -1,5 +1,5 @@
 //! Preserve an operator choice made by the actual body or contract reader.
-use crate::read::refuse_at;
+use super::calls::identity;
 
 use crate::declaration_selection::AuthoredDeclarationSelectionIntrinsic as Intrinsic;
 use crate::declaration_selection::AuthoredDeclarationSelectionKind as Kind;
@@ -14,7 +14,6 @@ use semantic_vocabulary::{MachineId, ScalarType};
 use symbols::{BuiltinTypeAtom, SymbolHandle};
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 
-use crate::Unserved;
 use crate::body::{Expression, ExpressionKind, Policy, Qualification, ValueType};
 use crate::read::Program;
 use crate::read::clause_terms::ClauseUse;
@@ -798,11 +797,9 @@ impl Program<'_> {
     ) -> Checked<()> {
         use numerics::intrinsics::{CoreIntegerOperand, CoreIntegerOperatorSignature};
         let mismatch = || {
-            refuse_at(
+            identity(
                 machine,
-                Unserved::Expression(
-                    "core operator application differs from its checked operand signature",
-                ),
+                "core operator application differs from its checked operand signature",
             )
         };
         let ExpressionNode::Binary(binary) = self.typed.expression_table.expression(expression)
@@ -844,7 +841,7 @@ impl Program<'_> {
         return_type: TypeReferenceHandle,
         expression: ExpressionHandle,
     ) -> Checked<Option<TypeReferenceHandle>> {
-        let unavailable = |detail| refuse_at(id, Unserved::Contract(detail));
+        let foreign = |detail| identity(id, detail);
         let typed = self.typed;
         match typed.expression_table.expression(expression) {
             ExpressionNode::Name(path) => {
@@ -897,7 +894,7 @@ impl Program<'_> {
                 }
                 let header = typed
                     .bodyless_machine_signature(call.target_symbol)
-                    .map_err(unavailable)?;
+                    .map_err(foreign)?;
                 let Some((owner, header)) = header else {
                     return Ok(None);
                 };
@@ -914,7 +911,7 @@ impl Program<'_> {
                     "typed source call parameter span",
                 )?;
                 if arguments.len() != call.arguments.len() || arguments.len() != parameters.len() {
-                    return Err(unavailable("typed source call has another argument roster"));
+                    return Err(foreign("typed source call has another argument roster"));
                 }
                 for (actual, formal) in arguments.iter().zip(parameters) {
                     let Some(actual) = actual else {
@@ -925,12 +922,12 @@ impl Program<'_> {
                             .type_reference_table
                             .contains_type_reference(formal.type_reference)
                     {
-                        return Err(unavailable("typed source call has a stale argument type"));
+                        return Err(foreign("typed source call has a stale argument type"));
                     }
                     let actual = typed.normalized_type_identity(*actual);
                     let expected = typed.normalized_type_identity(formal.type_reference);
                     if !actual.is_valid() || !expected.is_valid() || actual != expected {
-                        return Err(unavailable("typed source call changes its argument type"));
+                        return Err(foreign("typed source call changes its argument type"));
                     }
                 }
                 Ok(Some(header.return_type))
@@ -953,7 +950,7 @@ impl Program<'_> {
                     )?,
                 ];
                 let [Some(left), Some(right)] = operands else {
-                    return Err(unavailable(
+                    return Err(foreign(
                         "typed contract operator has no exact operand types",
                     ));
                 };
@@ -976,9 +973,7 @@ impl Program<'_> {
                     _ => false,
                 };
                 if !pure {
-                    return Err(unavailable(
-                        "typed contract has an unformed source operator",
-                    ));
+                    return Err(foreign("typed contract has an unformed source operator"));
                 }
                 self.complete_builtin_operator(id, scope.owner, expression, &operands)?;
                 Ok(self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)))
@@ -992,10 +987,10 @@ impl Program<'_> {
                     unary.operand,
                 )?;
                 let Some(reference) = operand else {
-                    return Err(unavailable("typed contract negation has no operand type"));
+                    return Err(foreign("typed contract negation has no operand type"));
                 };
                 if self.scalar_type(id, reference)? != ScalarType::Boolean {
-                    return Err(unavailable("typed contract negation is not Boolean"));
+                    return Err(foreign("typed contract negation is not Boolean"));
                 }
                 self.complete_builtin_operator(id, scope.owner, expression, &[operand])?;
                 Ok(operand)

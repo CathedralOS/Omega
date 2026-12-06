@@ -499,6 +499,64 @@ blocks? {
     );
 }
 
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn runtime_launcher_round_trips_exact_arguments_to_a_native_omega_reader() {
+    let directory = TemporaryDirectory::create("launch-indexed-arguments", false).unwrap();
+    let root = directory.path();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/arguments/run");
+    let child = root.join("child");
+    fs::create_dir(&child).unwrap();
+    // Both native providers must satisfy the same reader and byte comparisons.
+    fs::copy(
+        fixtures.join("windows_indexed/main.omg"),
+        child.join("main.omg"),
+    )
+    .unwrap();
+    let build = if cfg!(windows) {
+        "windows_indexed/build.omg"
+    } else {
+        "posix_bytes_and_chunks/build.omg"
+    };
+    fs::copy(fixtures.join(build), child.join("build.omg")).unwrap();
+    let images = root.join("images");
+    let compiled = run_omega(
+        &child,
+        &[
+            "build",
+            "--build-dir",
+            images.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    assert!(compiled.status.success(), "{}", show(&compiled));
+
+    let image = images.join(if cfg!(windows) {
+        "omega-program.exe"
+    } else {
+        "omega-program"
+    });
+    fs::copy(
+        fixtures.join("launcher_round_trip/main.omg"),
+        root.join("main.omg"),
+    )
+    .unwrap();
+    fs::write(root.join("build.omg"), LAUNCH_BUILD).unwrap();
+    let output = run_omega(
+        root,
+        &[
+            "run",
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-program",
+            "/tools/reader",
+            image.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    assert!(output.status.success(), "{}", show(&output));
+}
+
 #[test]
 fn omega_run_passes_guest_arguments_after_double_dash() {
     let dir = TemporaryDirectory::create("run-guest-args", false).unwrap();

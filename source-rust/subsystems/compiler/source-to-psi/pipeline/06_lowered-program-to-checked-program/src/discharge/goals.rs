@@ -269,7 +269,7 @@ pub(crate) fn stated_goal<'a>(
             .map_err(|unbound| unbound.refusal(id, concerns))
         }
         ObligationKind::PublishedGuarantee { .. } => Err(refusal(
-            RefusalReason::Unsupported,
+            RefusalReason::ForeignIdentity,
             id,
             concerns,
             "internal compiler error: exported clause must be decided from its exits, not proved",
@@ -311,7 +311,7 @@ pub(crate) fn stated_goal<'a>(
         | ObligationKind::ExecutableMembership { .. }
         | ObligationKind::IrrefutableCase { .. }
         | ObligationKind::WellFoundedness { .. } => Err(refusal(
-            RefusalReason::Unsupported,
+            RefusalReason::ForeignIdentity,
             id,
             concerns,
             "internal compiler error: unexpected proof requirement kind for this route",

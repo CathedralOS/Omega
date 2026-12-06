@@ -73,7 +73,9 @@ machine evaluate(plan: @|model|::Plan, tour: @mutable |model|::Tour) -> bool ter
             false -> finish(plan, tour)
         }
     }
-    machine apply(plan: @|model|::Plan, tour: @mutable |model|::Tour, index: u64) -> bool terminates? {
+    machine apply(plan: @|model|::Plan, tour: @mutable |model|::Tour, index: u64) -> bool
+    requires index < 4
+    terminates? {
         let event: u64 = tour.route[index];
         let valid: bool = |visit|::visit(plan, tour, event);
         transition valid {
@@ -81,7 +83,9 @@ machine evaluate(plan: @|model|::Plan, tour: @mutable |model|::Tour) -> bool ter
             false -> false
         }
     }
-    machine service(plan: @|model|::Plan, tour: @mutable |model|::Tour, index: u64) -> bool terminates? {
+    machine service(plan: @|model|::Plan, tour: @mutable |model|::Tour, index: u64) -> bool
+    requires index < 4
+    terminates? {
         tour.arrivals[index] = tour.time;
         tour.time = tour.time + 1;
         transition index < 4 {

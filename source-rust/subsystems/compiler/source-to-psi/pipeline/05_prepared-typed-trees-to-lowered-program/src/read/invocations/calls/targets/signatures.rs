@@ -1,3 +1,4 @@
+use super::callback_bindings::identity;
 use super::*;
 
 impl<'t> Program<'t> {
@@ -35,7 +36,7 @@ impl<'t> Program<'t> {
                     .conformance_by_symbol(callee)
                     .map(|declaration| (declaration.symbol, declaration.is_public))
             })
-            .ok_or_else(|| refuse_at(id, Unserved::Call("target has no callable declaration")))?;
+            .ok_or_else(|| identity(id, "target has no callable declaration"))?;
         self.visible_declaration_from(id, declaration, is_public, selection)
     }
 
@@ -94,9 +95,9 @@ impl<'t> Program<'t> {
         match (caller, package(callee)) {
             (Some(caller), Some(callee)) if caller == callee => Ok(()),
             (Some(_), Some(_)) => violation("cannot call a private machine of another package"),
-            _ => Err(refuse_at(
+            _ => Err(identity(
                 id,
-                Unserved::Call("call between declarations without a source file"),
+                "call between declarations without a source file",
             )),
         }
     }
@@ -146,23 +147,15 @@ impl<'t> Program<'t> {
         source: SourceOrigin,
         expected: Option<ValueType>,
     ) -> Checked<Expression> {
-        let context = self.machine_context(header).ok_or_else(|| {
-            refuse_at(
-                id,
-                Unserved::Call("requirement header has no machine context"),
-            )
-        })?;
+        let context = self
+            .machine_context(header)
+            .ok_or_else(|| identity(id, "requirement header has no machine context"))?;
         let mut operands = Vec::with_capacity(context.enclosing_inputs.len());
         for symbol in &context.enclosing_inputs {
             let slot = slots
                 .iter()
                 .position(|slot| slot.symbol == *symbol)
-                .ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Call("requirement has no matching enclosing const input"),
-                    )
-                })?;
+                .ok_or_else(|| identity(id, "requirement has no matching enclosing const input"))?;
             operands.push(Expression {
                 call_context: None,
                 kind: ExpressionKind::Slot(slot),
@@ -226,15 +219,15 @@ impl<'t> Program<'t> {
                 terminal_check_tables::row(&self.declarations, required, id, Construct::Machine)?;
             let Some(crate::read::DeclarationSelection { caller, body, .. }) = &contract.selection
             else {
-                return Err(refuse_at(
+                return Err(identity(
                     id,
-                    Unserved::Call("selected call has no exact public declaration association"),
+                    "selected call has no exact public declaration association",
                 ));
             };
             if *caller != id || !matches!(callee, CallTarget::Machine(machine) if machine == body) {
-                return Err(refuse_at(
+                return Err(identity(
                     id,
-                    Unserved::Call("selected call changes its public contract body or caller"),
+                    "selected call changes its public contract body or caller",
                 ));
             }
             return Ok(&contract.signature);
@@ -243,24 +236,17 @@ impl<'t> Program<'t> {
             CallTarget::Machine(machine) => {
                 terminal_check_tables::row(&self.signatures, *machine, id, Construct::Machine)
             }
-            CallTarget::Boundary { boundary, .. } => {
-                self.boundaries.signature(*boundary).ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Call("boundary has no exact retained signature"),
-                    )
-                })
-            }
+            CallTarget::Boundary { boundary, .. } => self
+                .boundaries
+                .signature(*boundary)
+                .ok_or_else(|| identity(id, "boundary has no exact retained signature")),
             CallTarget::Selected { contract, .. } => self
                 .callables
                 .contracts
                 .get(*contract)
                 .map(|row| &row.signature)
                 .ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Call("selected call has no exact retained contract signature"),
-                    )
+                    identity(id, "selected call has no exact retained contract signature")
                 }),
         }
     }
@@ -276,10 +262,7 @@ impl<'t> Program<'t> {
     ) -> Checked<Expression> {
         let scalar_type = self.callable_type(id, runtime.contract)?;
         let semantic_vocabulary::ScalarType::Callable(contract) = scalar_type else {
-            return Err(refuse_at(
-                id,
-                Unserved::Typing("runtime call has no callable contract"),
-            ));
+            return Err(identity(id, "runtime call has no callable contract"));
         };
         let callable = self.expression(
             id,
@@ -288,16 +271,17 @@ impl<'t> Program<'t> {
             Some(ValueType::plain(scalar_type)),
         )?;
         if callable.result != Some(ValueType::plain(scalar_type)) {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("runtime callee contract differs from the call"),
+                source,
+                "runtime callee contract differs from the call",
             ));
         }
         let signature = self
             .callables
             .contracts
             .get(contract)
-            .ok_or_else(|| refuse_at(id, Unserved::Call("runtime callable contract is missing")))?
+            .ok_or_else(|| identity(id, "runtime callable contract is missing"))?
             .signature
             .clone();
         self.call_with_signature(
@@ -404,7 +388,7 @@ impl<'t> Program<'t> {
         } else {
             self.typed
                 .specialization_type_argument_regions(target, application)
-                .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?
+                .map_err(|reason| identity(id, reason))?
                 .into_iter()
                 .map(|(formal, actual)| (formal, crate::read::regions::Region::Parameter(actual)))
                 .collect()
@@ -436,12 +420,7 @@ impl<'t> Program<'t> {
                 .declarations
                 .get(required)
                 .map(|contract| contract.source)
-                .ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Declaration("selected call lost its public requirement"),
-                    )
-                })?;
+                .ok_or_else(|| identity(id, "selected call lost its public requirement"))?;
             self.declared_call_regions(id, signature.symbol, source)?
         } else {
             match &callee {
@@ -457,16 +436,16 @@ impl<'t> Program<'t> {
                     let declaration = self
                         .boundaries
                         .row(*boundary)
-                        .ok_or_else(|| {
-                            refuse_at(id, Unserved::Call("boundary lifetime owner is absent"))
-                        })?
+                        .ok_or_else(|| identity(id, "boundary lifetime owner is absent"))?
                         .source;
                     self.declared_call_regions(id, declaration, source)?
                 }
                 CallTarget::Selected { contract, .. } => {
-                    let contract = self.callables.contracts.get(*contract).ok_or_else(|| {
-                        refuse_at(id, Unserved::Call("callable lifetime contract is absent"))
-                    })?;
+                    let contract = self
+                        .callables
+                        .contracts
+                        .get(*contract)
+                        .ok_or_else(|| identity(id, "callable lifetime contract is absent"))?;
                     (contract.lifetimes.clone(), Vec::new())
                 }
             }
@@ -481,20 +460,15 @@ impl<'t> Program<'t> {
                     return Err(self
                         .fixed_call_lifetime_rejection(id, source, *formal, *known, actual)
                         .unwrap_or_else(|| {
-                            refuse_at(
-                                id,
-                                Unserved::Typing("call that gives one lifetime two regions"),
-                            )
+                            crate::reject(id, source, "call that gives one lifetime two regions")
                         }));
                 }
                 Some(_) => {}
                 None if free.contains(formal) => bound.push((*formal, actual)),
                 None => {
-                    return Err(refuse_at(
+                    return Err(identity(
                         id,
-                        Unserved::Typing(
-                            "record actual fixes a lifetime the callee does not declare",
-                        ),
+                        "record actual fixes a lifetime the callee does not declare",
                     ));
                 }
             }
@@ -513,7 +487,7 @@ impl<'t> Program<'t> {
             .collect();
         let declared_result = signature.result;
         if formals.len() != arguments.len() + const_values.len() {
-            return Err(refuse_at(id, Unserved::Typing("argument count")));
+            return Err(crate::reject(id, source, "argument count"));
         }
         if !free.is_empty()
             && let (Some(result), Some(expected)) = (declared_result, expected)
@@ -699,7 +673,10 @@ impl<'t> Program<'t> {
             }
         }
         if formals.len() != read.len() {
-            return Err(refuse_at(id, Unserved::Typing("argument types")));
+            return Err(identity(
+                id,
+                "argument count changed while reading call arguments",
+            ));
         }
         let mut nominal_types = Vec::new();
         let mut structural_ordinal = 0;
@@ -824,10 +801,7 @@ impl<'t> Program<'t> {
                 )?
                 .filter(|row| row.agrees())
                 .ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Call("nominal result lost its complete type correspondence"),
-                    )
+                    identity(id, "nominal result lost its complete type correspondence")
                 })?;
             nominal_types.push(correspondence);
             result = Some(instantiated);
@@ -841,9 +815,10 @@ impl<'t> Program<'t> {
             .filter(|parameter| !bound.iter().any(|(known, _)| known == parameter))
             .collect();
         if declared_result.is_some_and(|result| self.names_any(result, &unbound)) {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("result lifetime that no argument supplies"),
+                source,
+                "result lifetime that no argument supplies",
             ));
         }
         if !nominal_types.is_empty() {

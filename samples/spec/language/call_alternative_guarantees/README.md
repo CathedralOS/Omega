@@ -33,11 +33,11 @@ the resulting unestablished guarantee.
 Every twin changes only Choice's left bound from 60 to 61. The selected callee
 still requires `left <= 60 || right <= 60`. The expected refusal names either
 that unsatisfied call or Counter construction, never parsing or a missing
-provider. In the local, const name, parameter, nested machine and another
-machine places, the machine that calls `select` declares `requires true` in both
-twins. Otherwise private entry inference would give it the caller's concrete
-`Choice` as an entry fact, which proves `select`'s requirement without Choice's
-domain.
+provider. In the local pair, `make` declares `requires true`, so it must
+handle every value admitted by `Choice`. The negative twin admits
+`left == 61` together with `right > 60`, which violates `select`'s requirement.
+The values constructed in `main` cannot narrow `make`'s contract.
+[Explicit call contracts](../../../../wiki/spec/language/state_contracts.md#explicit-call-contracts)
 
 ## Requirements and evidence
 

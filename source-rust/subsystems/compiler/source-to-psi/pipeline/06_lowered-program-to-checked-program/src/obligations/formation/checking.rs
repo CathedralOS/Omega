@@ -15,7 +15,7 @@ use terminal_semantics::content_transformations::declarations as content_guarant
 use terminal_semantics::substitution::clauses::substitute_clause;
 
 use super::content_projections;
-use super::scope::{Facts, Root, Scope};
+use super::scope::{BindingError, Facts, Root, Scope};
 
 fn borrows_indexed_input(clause: &Proposition) -> bool {
     let mut pending = Vec::new();
@@ -258,7 +258,7 @@ pub(crate) fn module(
             diagnostic,
             inputs: boundary.scalar_contract_parameters().ok_or_else(|| {
                 crate::refusal(
-                    RefusalReason::Unsupported,
+                    RefusalReason::ForeignIdentity,
                     diagnostic,
                     Construct::Machine,
                     "boundary contract formal identities overflow",
@@ -494,7 +494,7 @@ where
         // A finite inline value has no type repeated on one storage path.
         if subject.prefix.len() >= types.len() {
             return Err(scope.error(
-                "contract projection has a cyclic inline carrier".into(),
+                BindingError::Malformed("contract projection has a cyclic inline carrier"),
                 "data domain",
             ));
         }
@@ -532,7 +532,7 @@ where
             );
             if selected.is_none() {
                 return Err(scope.error(
-                    "contract projection has no exact inline carrier".into(),
+                    BindingError::Malformed("contract projection has no exact inline carrier"),
                     "data domain",
                 ));
             }

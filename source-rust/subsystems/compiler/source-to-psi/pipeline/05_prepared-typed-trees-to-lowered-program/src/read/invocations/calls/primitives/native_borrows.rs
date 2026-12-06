@@ -38,36 +38,50 @@ impl Program<'_> {
         else {
             return Ok(None);
         };
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
-        if call.unsupported || call.runtime_receiver {
-            return Err(unavailable("native borrow has unsupported call operands"));
+        let foreign = |reason| identity(id, reason);
+        if call.unsupported {
+            return Err(refuse_at(
+                id,
+                Unserved::Call("native borrow has unsupported call operands"),
+            ));
+        }
+        if call.runtime_receiver {
+            return Err(crate::reject(
+                id,
+                source,
+                "native borrow has unsupported call operands",
+            ));
         }
         self.visible_to(id, declaration.symbol)?;
         self.direct_selection(id, call.target, call.selection, call.binding)?;
         let header = typed
             .bodyless_callable_signature(call.application, call.target)
-            .map_err(unavailable)?
-            .ok_or_else(|| unavailable("native borrow lacks its checked applied declaration"))?;
+            .map_err(foreign)?
+            .ok_or_else(|| foreign("native borrow lacks its checked applied declaration"))?;
         if !self.owns_call_arguments(
             id,
             call.application,
             declaration.symbol,
             call.authored_arguments,
         ) {
-            return Err(unavailable(
+            return Err(foreign(
                 "native borrow operands belong to another application",
             ));
         }
         let [argument] = call.arguments else {
-            return Err(unavailable("native borrow needs one argument"));
+            return Err(crate::reject(
+                id,
+                source,
+                "native borrow needs one argument",
+            ));
         };
         let Some([formal]) = typed.state_signature_parameters(header).as_array() else {
-            return Err(unavailable("native borrow lost its applied formal"));
+            return Err(foreign("native borrow lost its applied formal"));
         };
         let formal_type = self.local_type(id, formal.type_reference)?;
         let declared = self.local_type(id, header.return_type)?;
         let Some((destination, access)) = self.native_borrow_storage(id, declared)? else {
-            return Err(unavailable("native borrow result has no reference carrier"));
+            return Err(foreign("native borrow result has no reference carrier"));
         };
         let expected_access = if operation == NativeBorrow::SharedAt {
             StructuralAccess::SharedBorrow
@@ -75,12 +89,16 @@ impl Program<'_> {
             StructuralAccess::MutableBorrow
         };
         if access != expected_access {
-            return Err(unavailable("native borrow changed its result access"));
+            return Err(foreign("native borrow changed its result access"));
         }
         let (operand, mut regions) = match operation {
             NativeBorrow::SharedAt | NativeBorrow::MutableAt => {
                 if !matches!(destination, BorrowedStorage::Value(_)) {
-                    return Err(unavailable("a raw address supplies no slice length"));
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "a raw address supplies no slice length",
+                    ));
                 }
                 let operand = self.expression(id, slots, *argument, Some(formal_type))?;
                 if !formal_type
@@ -88,13 +106,17 @@ impl Program<'_> {
                     .is_some_and(|ty| ty.as_integer().is_some_and(|i| i.is_address()))
                     || !self.same_type(operand.result, formal_type)
                 {
-                    return Err(unavailable("native borrow needs an address operand"));
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "native borrow needs an address operand",
+                    ));
                 }
                 (operand, self.region_tuple(declared.regions()).to_vec())
             }
             NativeBorrow::Upgrade => {
                 if !self.shared_upgrade_input(id, formal_type, destination)? {
-                    return Err(unavailable(
+                    return Err(foreign(
                         "upgrade changes the reference or its view geometry",
                     ));
                 }
@@ -110,9 +132,11 @@ impl Program<'_> {
                 };
                 let actual = operand
                     .result
-                    .ok_or_else(|| unavailable("upgrade operand has no reference"))?;
+                    .ok_or_else(|| crate::reject(id, source, "upgrade operand has no reference"))?;
                 if !self.shared_upgrade_input(id, actual, destination)? {
-                    return Err(unavailable(
+                    return Err(crate::reject(
+                        id,
+                        source,
                         "upgrade operand must be a shared borrow of the same storage type",
                     ));
                 }
@@ -121,7 +145,7 @@ impl Program<'_> {
         };
         let outer = regions
             .first_mut()
-            .ok_or_else(|| unavailable("native borrow has no backing lifetime"))?;
+            .ok_or_else(|| foreign("native borrow has no backing lifetime"))?;
         *outer = if operation == NativeBorrow::Upgrade {
             self.loan_region(*outer)
         } else {
@@ -132,7 +156,7 @@ impl Program<'_> {
         for &service in &services {
             let scope = typed
                 .service_reach_scope(service)
-                .ok_or_else(|| unavailable("native borrow lost its declared reach"))?;
+                .ok_or_else(|| foreign("native borrow lost its declared reach"))?;
             self.service(id, scope)?;
         }
         Ok(Some(Expression {
@@ -209,12 +233,10 @@ impl Program<'_> {
                 qualification,
                 access: Some(access),
             } => {
-                let (_, nested) = self.region_tuple(regions).split_first().ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Type("element view without its backing lifetime"),
-                    )
-                })?;
+                let (_, nested) = self
+                    .region_tuple(regions)
+                    .split_first()
+                    .ok_or_else(|| identity(id, "element view without its backing lifetime"))?;
                 let element =
                     ValueType::Record(element, qualification, self.intern_regions(nested.to_vec()));
                 (Window::Elements(element), access)

@@ -820,7 +820,7 @@ public const OP_PROCESS_EXIT: u8 = 58;     // arg0 = exit_code ValId (TY_I32)
 public const OP_ADMIT_DOMAIN: u8 = 59;     // dst = ValId, arg0 = src ValId, imm = added_mask, type_id = target TypeId
 public const OP_STRIP_DOMAIN: u8 = 60;     // dst = ValId, arg0 = src ValId, imm = removed_mask, type_id = target TypeId
 public const OP_DOMAIN_ASSERT: u8 = 61;    // INST_ERASED: arg0 = pred bool ValId, imm = domain_bit (must prove 1..=1)
-public const OP_RANK_CAPTURE: u8 = 62;     // INST_ERASED: arg0 = rank ValId, arg1 = comp_idx (0..3), imm = floor ValId (0 => const 0)
+public const OP_RANK_CAPTURE: u8 = 62;     // INST_ERASED: arg0 = rank ValId, arg1 = comp_idx (0..3), imm = floor ValId (0 => const 0) | (upper ValId << 16; 0 => no upper bound)
 public const OP_RANK_CHECK: u8 = 63;       // INST_ERASED: arg0 = callee_decl, arg1 = first call_args idx (next rank vals), imm = (edge_id << 8) | arity
 public const OP_EMBED: u8 = 64;            // INST_ERASED: dst = ValId(TY_INT), arg0 = comp_int ValId
 public const OP_MATH_BINOP: u8 = 65;       // INST_ERASED: dst = ValId, arg0 = lhs, arg1 = rhs, imm = MATH_OP_*

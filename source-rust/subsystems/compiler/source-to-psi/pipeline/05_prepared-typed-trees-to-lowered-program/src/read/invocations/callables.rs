@@ -1,7 +1,7 @@
 //! Resolve a stored machine once, keeping its contract separate from its body.
 //! Construction only records code selection. The checker later proves every
 //! obligation reconstructed from that selection and the published contract.
-use crate::read::refuse_at;
+use super::calls::identity as foreign_identity;
 use crate::read::unavailable;
 
 use crate::source_state::callable_values::{MachineValue, RuntimeCallableContractHandle};
@@ -13,10 +13,10 @@ use symbols::SymbolKind;
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 use terminal_psi::TerminalCallableTermination;
 
+use crate::SourceOrigin;
 use crate::body::{Expression, ExpressionKind, Termination, ValueType};
 use crate::callables::{CallableContract, MachineSelection};
 use crate::read::Program;
-use crate::{SourceOrigin, Unserved};
 
 impl<'t> Program<'t> {
     /// An alias names the contract, so its signature and clauses form with the
@@ -30,7 +30,7 @@ impl<'t> Program<'t> {
         let typed = self.typed;
         typed
             .runtime_callable_contract_identity(source, &[])
-            .map_err(|reason| unavailable(machine, reason.to_string()))?;
+            .map_err(|reason| foreign_identity(machine, reason.to_string()))?;
         let signature = &typed.runtime_callable_contract(source).signature;
         // A signature with its own proof parameters is a logical contract
         // only; no executable callable has that type. Read it as one. Any
@@ -106,7 +106,7 @@ impl<'t> Program<'t> {
         let clauses = typed
             .signature_contracts
             .span(declared.contracts)
-            .ok_or_else(|| unavailable(machine, "callable has a stale contract span"))?;
+            .ok_or_else(|| foreign_identity(machine, "callable has a stale contract span"))?;
         let site = SourceOrigin::of(
             typed
                 .symbols
@@ -135,7 +135,7 @@ impl<'t> Program<'t> {
             | (language_core::CrashAxis::Closed(language_core::CrashClauseBound::Routes), true) => {
                 Ok(())
             }
-            _ => Err(unavailable(
+            _ => Err(foreign_identity(
                 machine,
                 "callable contract crash axis disagrees with its authored clauses",
             )),
@@ -149,7 +149,7 @@ impl<'t> Program<'t> {
     ) -> Checked<ScalarType> {
         let typed = self.typed;
         if !typed.runtime_callable_contracts.is_valid(source) {
-            return Err(unavailable(
+            return Err(foreign_identity(
                 machine,
                 "callable type has no current signature",
             ));
@@ -157,13 +157,13 @@ impl<'t> Program<'t> {
         if let Some(contract) = self
             .callables
             .source_contract(source)
-            .map_err(|reason| unavailable(machine, reason))?
+            .map_err(|reason| foreign_identity(machine, reason))?
         {
             return Ok(ScalarType::Callable(contract));
         }
         let identity = typed
             .runtime_callable_contract_identity(source, &[])
-            .map_err(|reason| unavailable(machine, reason.to_string()))?;
+            .map_err(|reason| foreign_identity(machine, reason.to_string()))?;
         if self.callables.resolving.contains(&source) {
             return Err(unavailable(machine, "recursive runtime callable signature"));
         }
@@ -254,7 +254,7 @@ impl<'t> Program<'t> {
                 borrowed.regions = self.substituted_regions(borrowed.regions, &substitution);
             }
             let row = self.callables.contracts.get(id).ok_or_else(|| {
-                unavailable(machine, "canonical callable contract lost its retained row")
+                foreign_identity(machine, "canonical callable contract lost its retained row")
             })?;
             if row.signature != signature || row.envelope != envelope {
                 return Err(Refusal {
@@ -276,7 +276,7 @@ impl<'t> Program<'t> {
                             IndexIdentityArgument::Subject(declared.symbol),
                             &[],
                         )
-                        .map_err(|reason| unavailable(machine, reason.to_string()))
+                        .map_err(|reason| foreign_identity(machine, reason.to_string()))
                 })
                 .transpose()?;
             self.callables.contracts.push(CallableContract {
@@ -289,7 +289,7 @@ impl<'t> Program<'t> {
         };
         self.callables
             .bind_source(source, contract)
-            .map_err(|reason| unavailable(machine, reason))?;
+            .map_err(|reason| foreign_identity(machine, reason))?;
         Ok(ScalarType::Callable(contract))
     }
 
@@ -306,33 +306,33 @@ impl<'t> Program<'t> {
             .type_reference_table
             .contains_type_reference(value.type_reference)
         {
-            return Err(unavailable(
+            return Err(foreign_identity(
                 machine,
                 "machine value has no current callable type",
             ));
         }
         let value_type = self.value_type(machine, value.type_reference)?;
         let ValueType::Scalar(ScalarType::Callable(contract), _) = value_type else {
-            return Err(refuse_at(
+            return Err(foreign_identity(
                 machine,
-                Unserved::Typing("machine value without a callable type"),
+                "machine value without a callable type",
             ));
         };
         let selected = value.selected.symbol;
         if !typed.symbols.symbols().nodes().is_valid(selected) {
-            return Err(unavailable(
+            return Err(foreign_identity(
                 machine,
                 "machine value has no exact selected declaration",
             ));
         }
         if value.selected.const_literal.is_some() || value.selected.evidence_projection.is_some() {
-            return Err(unavailable(
+            return Err(foreign_identity(
                 machine,
                 "machine value is not a closed named selection",
             ));
         }
         if value.selected.application.is_some() && !value.application.is_valid() {
-            return Err(unavailable(
+            return Err(foreign_identity(
                 machine,
                 "machine value lost its closed application",
             ));
@@ -341,7 +341,7 @@ impl<'t> Program<'t> {
             SymbolKind::Machine => selected,
             SymbolKind::State => typed.symbols.get(selected).parent,
             _ => {
-                return Err(unavailable(
+                return Err(foreign_identity(
                     machine,
                     "machine value selects no concrete machine",
                 ));
@@ -349,7 +349,7 @@ impl<'t> Program<'t> {
         };
         let (_, entry) = self.declaration(machine, owner)?;
         if selected != owner && selected != entry.symbol {
-            return Err(unavailable(
+            return Err(foreign_identity(
                 machine,
                 "machine value selects another entry state",
             ));
@@ -375,14 +375,14 @@ impl<'t> Program<'t> {
         }
         let application = typed
             .runtime_machine_value_identity(value, &[])
-            .map_err(|reason| unavailable(machine, reason.to_string()))?;
+            .map_err(|reason| foreign_identity(machine, reason.to_string()))?;
         let TypeReferenceNode::Callable {
             contract: contract_source,
         } = typed
             .type_reference_table
             .type_reference(value.type_reference)
         else {
-            return Err(unavailable(
+            return Err(foreign_identity(
                 machine,
                 "machine value lost its exact signature source",
             ));
@@ -394,7 +394,7 @@ impl<'t> Program<'t> {
                     IndexIdentityArgument::Subject(symbol),
                     &[],
                 )
-                .map_err(|reason| unavailable(machine, reason.to_string()))
+                .map_err(|reason| foreign_identity(machine, reason.to_string()))
         };
         let (conformance, requirement) =
             match (value.conformance.is_valid(), value.requirement.is_valid()) {
@@ -405,7 +405,7 @@ impl<'t> Program<'t> {
                 (false, true) => (None, Some(identity(value.requirement)?)),
                 (false, false) => (None, None),
                 (true, false) => {
-                    return Err(unavailable(
+                    return Err(foreign_identity(
                         machine,
                         "machine value lost its conformance requirement",
                     ));
@@ -465,5 +465,48 @@ impl<'t> Program<'t> {
             conformance,
             requirement,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::types::TypeReferenceHandle;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    fn machine_id(raw: u64) -> MachineId {
+        MachineId::new(raw).expect("nonzero machine id")
+    }
+
+    #[test]
+    fn callable_type_and_machine_value_report_corrupt_handles_as_foreign_identity() {
+        let mut builder = SymbolTableBuilder::new();
+        let _root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let mut program = Program::new(&typed, false);
+        let id = machine_id(1);
+
+        let stale_contract = RuntimeCallableContractHandle::from_parts(999, 1);
+        let missing_sig = program
+            .callable_type(id, stale_contract)
+            .expect_err("stale runtime callable contract must be ForeignIdentity");
+        assert_eq!(missing_sig.reason, RefusalReason::ForeignIdentity);
+
+        let bad_value = program
+            .machine_value(
+                id,
+                &MachineValue {
+                    type_reference: TypeReferenceHandle::from_parts(999, 1),
+                    ..Default::default()
+                },
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            )
+            .expect_err("stale machine value type reference must be ForeignIdentity");
+        assert_eq!(bad_value.reason, RefusalReason::ForeignIdentity);
     }
 }

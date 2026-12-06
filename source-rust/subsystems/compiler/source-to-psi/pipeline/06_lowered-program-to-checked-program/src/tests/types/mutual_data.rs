@@ -92,8 +92,11 @@ fn refusals(verdicts: &[RouteVerdict]) -> Vec<String> {
     verdicts
         .iter()
         .filter(|verdict| !matches!(verdict, RouteVerdict::Accepted(_)))
-        .map(|verdict| match verdict {
-            RouteVerdict::FallBack(refusal) => refusal.detail.clone(),
+        .flat_map(|verdict| match verdict {
+            RouteVerdict::Rejected { violations, .. } if !violations.is_empty() => violations
+                .iter()
+                .map(|violation| violation.statement.clone())
+                .collect::<Vec<_>>(),
             other => panic!("the part must be refused: {other:?}"),
         })
         .collect()

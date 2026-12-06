@@ -62,7 +62,7 @@ pub(crate) fn derive_runtime_spill<'source>(
         })?;
     let unsigned = IntegerType::new(IntegerSign::Unsigned, 64)
         .map_err(|_| RuntimeSpillError::UnsupportedValue)?;
-    let mut scanned = uses::collect_victim_uses(function, register)?;
+    let mut scanned = uses::collect_victim_uses(function, register, environment)?;
     let checked =
         constraints::verify_spill_constraints(environment, scanned.victim, scanned.width)?;
     let packed = scanned.width.is_packed();
