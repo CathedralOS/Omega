@@ -2627,6 +2627,8 @@ impl Denotation {
             LeftClampRange(BinaryOp, IntegerType, &'a ScalarTerm),
             LeftWrapRange(BinaryOp, IntegerType, &'a ScalarTerm),
             LeftQuot(&'a ScalarTerm),
+            LeftWrapQuot(IntegerType, &'a ScalarTerm),
+            LeftClampQuot(IntegerType, &'a ScalarTerm),
             LeftRem(&'a ScalarTerm),
             LeftBitAnd(&'a ScalarTerm),
             LeftBitOr(&'a ScalarTerm),
@@ -2637,6 +2639,8 @@ impl Denotation {
             RightClampRange(BinaryOp, IntegerType, TermHandle),
             RightWrapRange(BinaryOp, IntegerType, TermHandle),
             RightQuot(TermHandle),
+            RightWrapQuot(IntegerType, TermHandle),
+            RightClampQuot(IntegerType, TermHandle),
             RightRem(TermHandle),
             RightBitAnd(TermHandle),
             RightBitOr(TermHandle),
@@ -2760,6 +2764,30 @@ impl Denotation {
                         cur = left;
                         continue 'enter;
                     }
+                    ScalarTerm::WrappingIntegerDivide {
+                        scalar_type,
+                        left,
+                        right,
+                    } if scalar_type.is_computational()
+                        && scalar_type.bits().is_some()
+                        && scalar_type.sign() == IntegerSign::Signed =>
+                    {
+                        pending.push(Pending::LeftWrapQuot(*scalar_type, right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::SaturatingIntegerDivide {
+                        scalar_type,
+                        left,
+                        right,
+                    } if scalar_type.is_computational()
+                        && scalar_type.bits().is_some()
+                        && scalar_type.sign() == IntegerSign::Signed =>
+                    {
+                        pending.push(Pending::LeftClampQuot(*scalar_type, right));
+                        cur = left;
+                        continue 'enter;
+                    }
                     ScalarTerm::ExactIntegerRemainder { left, right, .. }
                     | ScalarTerm::WrappingIntegerRemainder { left, right, .. }
                     | ScalarTerm::SaturatingIntegerRemainder { left, right, .. } => {
@@ -2844,6 +2872,16 @@ impl Denotation {
                         cur = r;
                         continue 'enter;
                     }
+                    Some(Pending::LeftWrapQuot(ty, r)) => {
+                        pending.push(Pending::RightWrapQuot(ty, val));
+                        cur = r;
+                        continue 'enter;
+                    }
+                    Some(Pending::LeftClampQuot(ty, r)) => {
+                        pending.push(Pending::RightClampQuot(ty, val));
+                        cur = r;
+                        continue 'enter;
+                    }
                     Some(Pending::LeftRem(r)) => {
                         pending.push(Pending::RightRem(val));
                         cur = r;
@@ -2893,6 +2931,23 @@ impl Denotation {
                         let lo_t = self.math_literal(lo)?;
                         let mod_t = self.math_literal(modulus)?;
                         val = self.wrap_range_term(lo_t, mod_t, raw)?;
+                    }
+                    Some(Pending::RightWrapQuot(ty, l)) => {
+                        let raw = self.int_quot_terms(l, val)?;
+                        let lo = ty.minimum_big().expect("fixed-width minimum");
+                        let hi = ty.maximum_big().expect("fixed-width maximum");
+                        let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                        let lo_t = self.math_literal(lo)?;
+                        let mod_t = self.math_literal(modulus)?;
+                        val = self.wrap_range_term(lo_t, mod_t, raw)?;
+                    }
+                    Some(Pending::RightClampQuot(ty, l)) => {
+                        let raw = self.int_quot_terms(l, val)?;
+                        let lo = ty.minimum_big().expect("fixed-width minimum");
+                        let hi = ty.maximum_big().expect("fixed-width maximum");
+                        let lo_t = self.math_literal(lo)?;
+                        let hi_t = self.math_literal(hi)?;
+                        val = self.clamp_range_term(lo_t, hi_t, raw)?;
                     }
                     Some(Pending::RightQuot(l)) => val = self.int_quot_terms(l, val)?,
                     Some(Pending::RightRem(l)) => val = self.int_rem_terms(l, val)?,
