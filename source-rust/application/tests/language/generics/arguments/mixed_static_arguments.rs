@@ -340,7 +340,10 @@ machine main() {}
 "#;
     let (output, report) = program::invoke(source, &["--check"]);
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("different callback contract"), "{report}");
+    assert!(
+        report.contains("the bounds do not decide the comparison"),
+        "{report}"
+    );
 }
 
 #[test]
@@ -965,7 +968,9 @@ machine drive<'back, 'exec, 'slot>(
     mut_slot: @'slot mutable |reply|::ReplySlot,
     retained: @'back mutable [u8],
     exec: @'exec mutable [u8]
-) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+) -> u32
+requires exec.length > 0
+blocks? crashes? Trap crashes? Abort terminates? {
     let shared_pair: |reply|::LeasePair<'slot, |reply|::SharedLease, Packet, |generator|::Decision> =
         |reply|::new_lease_pair::<|reply|::SharedLease, Packet, |generator|::Decision>(shared_slot);
     let mut_pair: |reply|::LeasePair<'slot, |reply|::MutableLease, Packet, |generator|::Decision> =
@@ -1309,7 +1314,9 @@ machine drive<'back, 'exec, 'slot>(
     retained: @'back mutable [u8],
     tiny_exec: @'exec mutable [u8],
     exec: @'exec mutable [u8]
-) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+) -> u32
+requires exec.length > 0
+blocks? crashes? Trap crashes? Abort terminates? {
     let shared_pair: |reply|::LeasePair<'slot, |reply|::SharedLease, Packet, |generator|::Decision> =
         |reply|::new_lease_pair::<|reply|::SharedLease, Packet, |generator|::Decision>(shared_slot);
     let mut_pair: |reply|::LeasePair<'slot, |reply|::MutableLease, Packet, |generator|::Decision> =

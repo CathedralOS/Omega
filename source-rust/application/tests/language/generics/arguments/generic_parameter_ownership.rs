@@ -20,7 +20,22 @@ fn an_unused_generic_declaration_cannot_discard_its_argument() {
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains(
-            "normal edge cannot implicitly dispose storage without an authorized disposition"
+            "a linear value is still held when this path leaves its storage, and nothing consumes it"
+        ),
+        "{report}"
+    );
+
+    // An affine generic template still rejects concrete linear instantiations without cleanup.
+    let concrete = r#"
+data Ticket [linear] { number: u64; }
+machine abandon<T>(value: T) {}
+machine main() { abandon::<Ticket>(Ticket { number: 1u64 }); }
+"#;
+    let (output, report) = program::invoke(concrete, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains(
+            "a linear value is still held when this path leaves its storage, and nothing consumes it"
         ),
         "{report}"
     );

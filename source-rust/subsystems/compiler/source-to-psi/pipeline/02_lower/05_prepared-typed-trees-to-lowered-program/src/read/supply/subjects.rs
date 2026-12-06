@@ -1433,14 +1433,35 @@ impl Program<'_> {
                 }
             }
         }
-        let target_parameters = typed.machine_callable_parameters(callee);
-        let static_arguments = if !call.machine_arguments.is_empty() {
-            call.machine_arguments.as_ref()
-        } else if call.authored_machine_application.is_valid() {
-            table.static_machine_application_arguments(call.authored_machine_application)
-        } else {
-            &[]
-        };
+        let (parameter_owner, target_parameters, static_arguments) =
+            if !call.machine_arguments.is_empty() {
+                (
+                    callee,
+                    typed.machine_callable_parameters(callee),
+                    call.machine_arguments.as_ref(),
+                )
+            } else if call.authored_machine_application.is_valid() {
+                // Stage 04 can specialize a closed static call inside a generic
+                // data declaration (such as `first::<5u64>(select::<11u64>(), K)`),
+                // clearing `machine_arguments` and retargeting `target_symbol` to
+                // the specialized machine while retaining `authored_machine_application`
+                // from the original template. Match authored arguments against the
+                // unspecialized template's parameters.
+                let mut owner = callee;
+                while let Some(instantiation) = typed
+                    .machine_instantiation(owner.symbol)
+                    .map_err(|reason| crate::publication::identity(machine, reason))?
+                {
+                    owner = self.declaration(machine, instantiation.template())?.0;
+                }
+                (
+                    owner,
+                    typed.machine_callable_parameters(owner),
+                    table.static_machine_application_arguments(call.authored_machine_application),
+                )
+            } else {
+                (callee, typed.machine_callable_parameters(callee), &[][..])
+            };
         if static_arguments.len() != target_parameters.len() {
             return Err(crate::reject(
                 machine,
@@ -1521,7 +1542,7 @@ impl Program<'_> {
                     }
                 }
                 TypeParameterKind::Implementation => {
-                    let Some(required_bound) = callee
+                    let Some(required_bound) = parameter_owner
                         .conformance_bounds
                         .iter()
                         .find(|bound| bound.binder == formal.symbol)
