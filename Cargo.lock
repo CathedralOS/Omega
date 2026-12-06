@@ -814,17 +814,16 @@ dependencies = [
  "installation-admission",
  "installation-binding-issuer",
  "installation-conditions",
- "machine-body",
  "machine-code",
  "operation-operands",
  "physical-program",
  "physical-recipes",
  "post-allocation-machine",
- "post-allocation-machine-to-framed-machine",
  "program-entry-contracts",
  "register-model",
  "runtime-abi",
  "selected-instructions",
+ "selected-instructions-to-register-homes",
  "semantic-vocabulary",
  "target",
  "target-aarch64",
@@ -996,7 +995,6 @@ dependencies = [
  "physical-program",
  "physical-recipes",
  "post-allocation-machine",
- "post-allocation-machine-to-framed-machine",
  "program-entry-contracts",
  "provider-cohorts",
  "psi-entry-memory",
@@ -1005,6 +1003,7 @@ dependencies = [
  "register-model",
  "runtime-abi",
  "selected-instructions",
+ "selected-instructions-to-register-homes",
  "semantic-vocabulary",
  "target",
  "target-aarch64",
@@ -1335,19 +1334,6 @@ name = "lowered-source-publication-issuer"
 version = "0.1.0"
 
 [[package]]
-name = "machine-body"
-version = "0.1.0"
-dependencies = [
- "machine-body-issuer",
- "physical-program",
- "post-allocation-machine",
-]
-
-[[package]]
-name = "machine-body-issuer"
-version = "0.1.0"
-
-[[package]]
 name = "machine-code"
 version = "0.1.0"
 dependencies = [
@@ -1545,7 +1531,6 @@ dependencies = [
  "physical-program",
  "platform-custody",
  "post-allocation-machine",
- "post-allocation-machine-to-framed-machine",
  "program-entry-contracts",
  "provider-admission",
  "provider-correspondence",
@@ -2109,38 +2094,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "post-allocation-machine-to-framed-machine"
-version = "0.1.0"
-dependencies = [
- "calling-conventions",
- "diagnostics",
- "frame-admission",
- "installation-admission",
- "machine-body",
- "machine-code",
- "operation-operands",
- "optimization-core",
- "physical-program",
- "physical-recipes",
- "post-allocation-machine",
- "rayon",
- "register-environment",
- "register-homes",
- "register-model",
- "runtime-abi",
- "selected-instructions",
- "semantic-vocabulary",
- "structural-storage-queries",
- "target",
- "target-aarch64",
- "target-vocabulary",
- "target-x86_64",
- "terminal-psi",
- "terminal-semantics",
- "worker-budget",
-]
-
-[[package]]
 name = "prepared-source"
 version = "0.1.0"
 dependencies = [
@@ -2618,7 +2571,6 @@ dependencies = [
  "optimization-core",
  "optimization-unit-semantics",
  "post-allocation-machine",
- "post-allocation-machine-to-framed-machine",
  "register-environment",
  "register-homes",
  "register-model",
@@ -2994,25 +2946,33 @@ dependencies = [
 name = "selected-instructions-to-register-homes"
 version = "0.1.0"
 dependencies = [
- "machine-body",
- "machine-body-issuer",
+ "calling-conventions",
+ "diagnostics",
+ "frame-admission",
+ "installation-admission",
+ "machine-code",
  "operation-evidence",
  "operation-operands",
  "optimization-core",
  "physical-program",
+ "physical-recipes",
  "post-allocation-machine",
  "rayon",
  "register-environment",
  "register-homes",
  "register-model",
+ "runtime-abi",
  "selected-body",
  "selected-instruction-analyses",
  "selected-instructions",
  "semantic-vocabulary",
+ "structural-storage-queries",
  "target",
+ "target-aarch64",
  "target-vocabulary",
  "target-x86_64",
  "terminal-psi",
+ "terminal-semantics",
  "worker-budget",
 ]
 

@@ -36,17 +36,17 @@ impl RetainedAllocation {
         }
     }
 
-    /// Lower the admitted allocation into a sealed `MachineBody` directly,
+    /// Lower the admitted allocation into a framed native body directly,
     /// retaining allocation and post-allocation replay evidence only when
     /// this compilation requested explicit verification.
-    pub(crate) fn publish(
-        self,
-    ) -> Result<AllocationResult, crate::post_allocation::OptimizedPostAllocationMachinePipelineError>
-    {
-        let machine = crate::post_allocation::stage_optimized_post_allocation_machine_plan(&self)?;
+    pub(crate) fn publish(self) -> Result<AllocationResult, crate::RegisterAllocationError> {
+        let machine = crate::post_allocation::stage_optimized_post_allocation_machine_plan(&self)
+            .map_err(crate::RegisterAllocationError::PostAllocationMachine)?;
+        let framed = crate::plan_function_frame(machine.body, machine.current)
+            .map_err(crate::RegisterAllocationError::Frame)?;
         let replay = self.body.retains_stage_inputs().then_some(self);
         Ok(AllocationResult {
-            program: machine.program,
+            program: framed,
             replay,
             machine_replay: machine.replay,
         })

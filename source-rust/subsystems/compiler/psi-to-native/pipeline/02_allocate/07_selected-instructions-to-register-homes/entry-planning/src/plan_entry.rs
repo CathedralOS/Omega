@@ -35,15 +35,10 @@
 //! let _ = entry_planning::plan(());
 //! ```
 //!
-//! Body planning requires a `MachineBody` issued by Stage 08:
+//! Body planning requires a `FramedNativeBody` issued by Stage 07:
 //! ```compile_fail,E0308
 //! fn bypass(bare: post_allocation_machine::PostAllocationMachineProgram) {
 //!     let _ = entry_planning::plan(entry_planning::FunctionBodyPlanning(bare));
-//! }
-//! ```
-//! ```compile_fail,E0308
-//! fn bypass_parts(parts: machine_body::MachineBodyParts) {
-//!     let _ = entry_planning::plan(entry_planning::FunctionBodyPlanning(parts));
 //! }
 //! ```
 //!
@@ -130,9 +125,9 @@ pub fn plan<R: PlanningRequest>(request: R) -> R::Output {
     request.execute()
 }
 
-/// Plan the frame layout, private references, import recipes, and emission facts
-/// for one Stage 08 machine body before cross-body handler measurement.
-pub struct FunctionBodyPlanning(pub machine_body::MachineBody);
+/// Plan the private references, import recipes, and emission facts for one
+/// Stage 07 framed body before cross-body handler measurement.
+pub struct FunctionBodyPlanning(pub frame_planning::FramedNativeBody);
 
 impl sealed::PlanningRequestSealed for FunctionBodyPlanning {
     type Output = Result<PreparedFunctionBody, BodyPreparationError>;
