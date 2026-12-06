@@ -91,7 +91,7 @@ enum IncomingAccess<'a> {
 struct Permissions<'a> {
     module: &'a TerminalModule,
     graph: DescriptorRowView<'a>,
-    // Each entry has one exact, checked body for every installed target.
+    // Each public requirement accounts for every selected target body.
     routed_providers: Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>,
     /// The same rows sorted by machine, for lookup and for checking callers
     /// in a fixed order.
@@ -1071,7 +1071,7 @@ impl<'a> Permissions<'a> {
             if let Some(op) = operation
                 && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
                 && let OperationKind::BoundaryCall { boundary, .. } = &op.kind
-                && boundary_accesses::routed_body(&self.routed_providers, *boundary).is_some()
+                && boundary_accesses::routed_bodies(&self.routed_providers, *boundary).is_some()
             {
                 // This exact installation's body is itself checked on the public
                 // argument lineage. Its private write frame never becomes the
@@ -1518,7 +1518,7 @@ pub(super) fn validate(
         // own places have no qualification. Only the former carry authority.
         roots.extend(module.machines.iter().filter_map(|machine| {
             (machine.operations().any(|operation| matches!(&operation.kind,
-                OperationKind::BoundaryCall { boundary, .. } if boundary_accesses::routed_body(&routed_providers, *boundary).is_some()))
+                OperationKind::BoundaryCall { boundary, .. } if boundary_accesses::routed_bodies(&routed_providers, *boundary).is_some()))
                 || machine.module_invocations().any(|call| bodies.contains(&call.inputs.callee)))
                 .then_some(machine.id)
         }));
@@ -1634,19 +1634,20 @@ pub(super) fn validate(
                 .get(position.1 as usize)
                 && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
                 && let OperationKind::BoundaryCall { boundary, .. } = &op.kind
-                && let Some(callee) =
-                    boundary_accesses::routed_body(&permissions.routed_providers, *boundary)
+                && let Some(bodies) = boundary_accesses::routed_bodies(&permissions.routed_providers, *boundary)
             {
-                permissions.incoming.push((
-                    callee,
-                    caller.id,
-                    *position,
-                    call.owner,
-                    IncomingAccess::Direct(
-                        Ok(Some(PublicRequirement::Boundary(*boundary))),
-                        call.actual_inputs(),
-                    ),
-                ));
+                for &(_, callee) in bodies {
+                    permissions.incoming.push((
+                        callee,
+                        caller.id,
+                        *position,
+                        call.owner,
+                        IncomingAccess::Direct(
+                            Ok(Some(PublicRequirement::Boundary(*boundary))),
+                            call.actual_inputs(),
+                        ),
+                    ));
+                }
             } else if let Some(ActivationAccess::Prepare(worker)) =
                 caller.activation_access(*position, call.owner)
             {

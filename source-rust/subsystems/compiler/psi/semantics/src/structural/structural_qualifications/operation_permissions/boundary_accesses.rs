@@ -115,7 +115,7 @@ impl Permissions<'_> {
         }
         let header = self.module.boundary_machine(*boundary)?;
         let declaration = header.declaration.as_ref()?;
-        let closed_envelope = || {
+        let closed_envelope = |may_wait| {
             self.module
                 .execution
                 .callables
@@ -124,11 +124,12 @@ impl Permissions<'_> {
                     ceiling.invocations.is_empty()
                         && ceiling.service_reach.is_empty()
                         && !ceiling.suspends
-                        && !ceiling.blocks
+                        && (may_wait || !ceiling.blocks)
                 })
         };
         if declaration.execution != terminal_psi::CheckedBoundaryExecution::Provider
-            || declaration.source.published_may_block
+            || (declaration.source.published_may_block
+                && (!structural_arguments.is_empty() || !closed_envelope(true)))
             || declaration.source.published_may_suspend
             || header.attachment.is_some()
             || arguments.len() != header.scalar_parameters.len()
@@ -151,7 +152,7 @@ impl Permissions<'_> {
             || !header.program_local_root_introductions.is_empty()
             || matches!(&header.result, terminal_psi::BoundaryMachineResult::Structural(result)
                 if !result.qualifications.is_empty() || !result.projected_qualifications.is_empty()
-                    || !closed_envelope() || type_has_governed_scalar(self.module, result.structural_type) || !inline_data(self.module, result.structural_type))
+                    || !closed_envelope(false) || type_has_governed_scalar(self.module, result.structural_type) || !inline_data(self.module, result.structural_type))
             || header.structural_parameters.len() != structural_arguments.len()
             || structural_arguments.len() != call.argument_contents.len()
         {
@@ -189,7 +190,7 @@ impl Permissions<'_> {
                     ) != crate::SharedMutation::None,
                     Some(ByteSequenceAccess::Bytes),
                 ),
-                _ if inline_data(self.module, formal.structural_type) && closed_envelope() => (
+                _ if inline_data(self.module, formal.structural_type) && closed_envelope(false) => (
                     crate::shared_mutation(
                         self.module.types.structural_types.iter(),
                         formal.structural_type,
@@ -263,45 +264,35 @@ pub(super) fn routed_provider_bodies(
             },
         ));
     }
-    let mut routed: Vec<_> = module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .filter_map(|header| {
-            let owner = &header.declaration.as_ref()?.source.state;
-            if !authorized.contains(&(owner, header.identity)) {
-                return None;
-            }
-            let body = crate::descriptor_results::boundary_calls::selected_checked_provider_body(
-                module, header,
-            )?;
-            // A body reachable through another boundary cannot inherit this
-            // authority solely because one of its callers selects this route.
-            if separately_callable.contains(&body)
-                || module
-                    .interfaces
-                    .provider_candidates
-                    .iter()
-                    .any(|row| row.candidate == body && row.boundary != header.id)
-            {
-                return None;
-            }
-            Some((header.id, body))
-        })
-        .collect();
-    routed.sort_unstable_by_key(|(boundary, _)| *boundary);
+    let mut routed = Vec::new();
+    for header in &module.interfaces.boundary_machines {
+        let Some(declaration) = &header.declaration else { continue; };
+        if !authorized.contains(&(&declaration.source.state, header.identity)) {
+            continue;
+        }
+        let Some(bodies) = crate::descriptor_results::boundary_calls::selected_checked_provider_bodies(module, header) else { continue; };
+        // An unaccounted entry into even one selected body leaves the
+        // requirement open. Check all targets before delegating its inputs.
+        if bodies.iter().any(|body| separately_callable.contains(body)
+            || module.interfaces.provider_candidates.iter()
+                .any(|row| row.candidate == *body && row.boundary != header.id)) {
+            continue;
+        }
+        routed.extend(bodies.into_iter().map(|body| (header.id, body)));
+    }
+    routed.sort_unstable();
     routed
 }
 
-// Rules normally name only a few of the installed requirements. Index this
-// sparse subset by its sorted boundary IDs without allocating all intervening IDs.
-pub(super) fn routed_body(
+// Every target selected for this public requirement must satisfy the same
+// access judgment on the actual inputs to this invocation.
+pub(super) fn routed_bodies(
     routed: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
     boundary: semantic_vocabulary::BoundaryMachineId,
-) -> Option<MachineId> {
-    let at = routed.partition_point(|(id, _)| *id < boundary);
-    let (id, body) = *routed.get(at)?;
-    (id == boundary && routed.get(at + 1).is_none_or(|(next, _)| *next != id)).then_some(body)
+) -> Option<&[(semantic_vocabulary::BoundaryMachineId, MachineId)]> {
+    let start = routed.partition_point(|(id, _)| *id < boundary);
+    let end = routed.partition_point(|(id, _)| *id <= boundary);
+    (start < end).then_some(&routed[start..end])
 }
 
 /// During source checking, the generated refinement entry directly calls the
