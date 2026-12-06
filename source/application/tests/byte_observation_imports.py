@@ -3,7 +3,8 @@
 import argparse
 from pathlib import Path
 
-from byte_observation import host_target, run_native, run_psi, scratch_dir, write_build
+from byte_observation import run_native, run_psi, scratch_dir, write_build
+from spec_parity import detect_host_target
 
 
 def check_imports(compilers):
@@ -38,10 +39,11 @@ use local.omg;
             run_psi(compiler, root, "build.omg")
         # The project's 224 KiB source window cannot retain the imports when
         # reading main. A second use of the same alias in local.omg must stay local.
-        (root / "main.omg").write_text(imports + "// window padding\n" * 14000 + body)
-        write_build(root, host_target())
+        (root / "main.omg").write_text(imports + "\n" * 245760 + body)
+        native_target = detect_host_target()
+        write_build(root, native_target)
         for compiler in compilers:
-            run_native(compiler, root, host_target())
+            run_native(compiler, root, native_target)
 
 
 if __name__ == "__main__":
