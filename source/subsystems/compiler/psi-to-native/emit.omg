@@ -854,6 +854,8 @@ requires src_v <= |fir|::MAX_VALS terminates? {
         let ins: |fir|::Inst = ir.insts[di];
         let pid: u64 = ins.arg0;
         transition {
+            (ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN) && pid > 0 && pid < |fir|::MAX_VALS
+                && ir.vals[pid].def_inst < di -> arr_val_byte_size(prog, ir, pid),
             (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && pid > 0 && pid < |fir|::MAX_PLACES -> place_arr_bytes(prog, ir, pid),
             (ins.op == |fir|::OP_FIELD_READ || ins.op == |fir|::OP_DEREF_FIELD_READ) && pid > 0 && pid < |fir|::MAX_PLACES -> from_field(prog, ir, pid, ins.op == |fir|::OP_DEREF_FIELD_READ, ins.imm),
             (ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_IO_CALL) && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS -> ret_type_byte_size(prog, ins.arg0, |fir|::TY_ARRAY),
@@ -6414,7 +6416,7 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb:
             29 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 9, 1, true, false),  // OP_LOG_OR
             30 -> emit_log_not_plan(ir, plan, out, vb, ins.dst, ins.arg0), // OP_LOG_NOT
             31 -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_DEREF_FIELD_READ
-            32 -> emit_deref_field_write(prog, ir, plan, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_DEREF_FIELD_WRITE
+            32 -> emit_deref_field_write(prog, ir, plan, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_DEREF_FIELD_WRITE
             33 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 1, 0, true, ins.type_id == |fir|::TY_U32_WRAP), // OP_ADD_WRAP
             34 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 41, 5, false, ins.type_id == |fir|::TY_U32_WRAP), // OP_SUB_WRAP
             35 -> emit_slice_len(ir, out, vb, ins.dst, ins.arg0), // OP_SLICE_LEN
