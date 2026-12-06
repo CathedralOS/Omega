@@ -1538,3 +1538,37 @@ ensures result == 10i32 || result == 20i32
         "an arm value outside the contract must fail it: {verdict:?}"
     );
 }
+
+/// A named constant is a value, so a contract can test its membership
+/// (`requires LEVEL in Small`) the way it tests a parameter's. A constant
+/// outside the domain fails the call requirement, and a constant on another
+/// carrier is rejected as ill-formed.
+#[test]
+fn a_contract_tests_a_named_constants_membership() {
+    let source = |carrier, value| {
+        format!(
+            "domain u16::Small requires self <= 10;
+             const LEVEL: {carrier} = {value};
+             machine headroom() -> {carrier} requires LEVEL in Small {{ 10 - LEVEL }}
+             machine entry() {{ let left: {carrier} = headroom(); }}"
+        )
+    };
+    let accepted = judge(invocation(&source("u16", 7))).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+    let out_of_domain = judge(invocation(&source("u16", 11))).unwrap();
+    assert!(
+        matches!(out_of_domain, RouteVerdict::Rejected { ref unproved, .. }
+            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. }))),
+        "a constant outside Small must fail headroom's requirement: {out_of_domain:?}"
+    );
+    let other_carrier = invocation(&source("u8", 7)).map(|_| ()).unwrap_err();
+    assert!(
+        other_carrier
+            .detail
+            .contains("uses a domain declared on another carrier `u16`"),
+        "{other_carrier:?}"
+    );
+}
