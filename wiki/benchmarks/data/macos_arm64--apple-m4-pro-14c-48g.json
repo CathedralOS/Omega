@@ -21,6 +21,7 @@
             "wall_ms": 1180.4,
             "cpu_ms": 4490.7,
             "rss_mib": 620.9,
+            "bin_kib": 32.3,
             "psi_stages": {
               "psi00_lex": 1.7,
               "psi01_parse": 19.6,
@@ -54,6 +55,7 @@
             "wall_ms": 55060.4,
             "cpu_ms": 108698.5,
             "rss_mib": 2272.8,
+            "bin_kib": 256.7,
             "psi_stages": {
               "psi00_lex": 2.7,
               "psi01_parse": 35.7,
@@ -87,6 +89,7 @@
             "wall_ms": 2184.6,
             "cpu_ms": 13880.8,
             "rss_mib": 723.9,
+            "bin_kib": null,
             "psi_stages": {
               "psi00_lex": 1.5,
               "psi01_parse": 19.5,
@@ -105,6 +108,7 @@
             "wall_ms": 6094.4,
             "cpu_ms": 22407.7,
             "rss_mib": 1488.3,
+            "bin_kib": 48.3,
             "psi_stages": {
               "psi00_lex": 2.1,
               "psi01_parse": 25.9,
@@ -138,6 +142,7 @@
             "wall_ms": 5736.5,
             "cpu_ms": 10517.0,
             "rss_mib": 1256.3,
+            "bin_kib": 32.3,
             "psi_stages": {
               "psi00_lex": 4.2,
               "psi01_parse": 41.7,
@@ -171,6 +176,7 @@
             "wall_ms": 2538.5,
             "cpu_ms": 7938.4,
             "rss_mib": 613.5,
+            "bin_kib": 32.3,
             "psi_stages": {
               "psi00_lex": 2.3,
               "psi01_parse": 29.1,
@@ -204,6 +210,7 @@
             "wall_ms": 7847.6,
             "cpu_ms": 25678.3,
             "rss_mib": 1485.2,
+            "bin_kib": 48.3,
             "psi_stages": {
               "psi00_lex": 3.2,
               "psi01_parse": 36.2,
@@ -237,6 +244,7 @@
             "wall_ms": 1373.4,
             "cpu_ms": 5330.7,
             "rss_mib": 613.1,
+            "bin_kib": 32.3,
             "psi_stages": {
               "psi00_lex": 1.6,
               "psi01_parse": 19.2,
@@ -270,6 +278,7 @@
             "wall_ms": 1265.1,
             "cpu_ms": 5305.9,
             "rss_mib": 619.4,
+            "bin_kib": 32.3,
             "psi_stages": {
               "psi00_lex": 1.7,
               "psi01_parse": 19.8,
@@ -303,6 +312,7 @@
             "wall_ms": 1358.2,
             "cpu_ms": 5340.6,
             "rss_mib": 617.1,
+            "bin_kib": 32.3,
             "psi_stages": {
               "psi00_lex": 1.6,
               "psi01_parse": 19.7,
@@ -336,6 +346,7 @@
             "wall_ms": 2050.9,
             "cpu_ms": 4754.7,
             "rss_mib": 576.9,
+            "bin_kib": 32.3,
             "psi_stages": {
               "psi00_lex": 2.3,
               "psi01_parse": 24.9,
@@ -369,6 +380,7 @@
             "wall_ms": 2094.0,
             "cpu_ms": 5671.7,
             "rss_mib": 619.8,
+            "bin_kib": 32.3,
             "psi_stages": {
               "psi00_lex": 2.0,
               "psi01_parse": 25.7,
@@ -402,6 +414,7 @@
             "wall_ms": 2012.9,
             "cpu_ms": 8933.7,
             "rss_mib": 638.4,
+            "bin_kib": 32.3,
             "psi_stages": {
               "psi00_lex": 1.9,
               "psi01_parse": 24.1,
