@@ -1063,13 +1063,14 @@ fn a_real_helper_cannot_supply_an_unresolved_requirements_service_reach() {
         crate::lowering::lower_generic(id(1), &bodies, &signatures, &IdTable::default(), &[id(3)])
             .unwrap();
     let verdict = judge(Ok(form)).unwrap();
-    let RouteVerdict::FallBack(refused) = verdict else {
+    let RouteVerdict::Rejected { exceeded, .. } = verdict else {
         panic!("{verdict:?}");
     };
-    assert_eq!(refused.site.in_machine().unwrap().0, id(1));
-    assert_eq!(refused.reason, RefusalReason::Unsupported);
+    assert_eq!(exceeded.len(), 1, "{exceeded:?}");
+    assert_eq!(exceeded[0].machine, id(1));
+    assert_eq!(exceeded[0].axis, crate::ceilings::Axis::Reach);
     assert_eq!(
-        refused.detail,
+        exceeded[0].statement,
         "open abstract service reach cannot establish a finite caller reach limit"
     );
 }
@@ -1799,15 +1800,16 @@ fn an_unselected_callback_cannot_prove_an_empty_reach_ceiling() {
     "#,
     ))
     .unwrap();
-    let RouteVerdict::FallBack(refusal) = verdict else {
+    let RouteVerdict::Rejected { exceeded, .. } = verdict else {
         panic!("{verdict:?}")
     };
-    assert_eq!(refusal.reason, RefusalReason::Unsupported, "{refusal:?}");
+    assert_eq!(exceeded.len(), 1, "{exceeded:?}");
+    assert_eq!(exceeded[0].axis, crate::ceilings::Axis::Reach);
     assert!(
-        refusal
-            .detail
+        exceeded[0]
+            .statement
             .contains("open abstract service reach cannot establish a finite caller reach limit"),
-        "{refusal:?}"
+        "{exceeded:?}"
     );
 }
 
@@ -1932,8 +1934,9 @@ fn a_runtime_callback_remains_finite_beside_an_open_static_requirement() {
     let finite = text.replace(" -> u64\n        {", " -> u64 reaches none\n        {");
     let verdict = judge(callback_form(&finite)).unwrap();
     assert!(
-        matches!(&verdict, RouteVerdict::FallBack(reason)
-        if reason.detail.contains("open abstract service reach cannot establish a finite caller reach limit")),
+        matches!(&verdict, RouteVerdict::Rejected { exceeded, .. }
+        if exceeded.iter().any(|entry| entry.axis == crate::ceilings::Axis::Reach
+            && entry.statement.contains("open abstract service reach cannot establish a finite caller reach limit"))),
         "the static callback still has open reach: {verdict:?}"
     );
     let omitted = text.replace("u64 reaches none;", "u64;");

@@ -232,7 +232,7 @@ pub(crate) fn form(
         && let Some(members) = actual.first()
     {
         return Err(refusal(
-            RefusalReason::Unsupported,
+            RefusalReason::Violation,
             machine.id,
             members
                 .first()
@@ -328,10 +328,8 @@ pub(crate) fn form(
                 .width()
                 .is_none_or(|width| matches!(width, semantic_vocabulary::IntegerWidth::Bits(0)))
         }) {
-            return Err(refusal(
-                RefusalReason::Unsupported,
+            return Err(foreign(
                 machine.id,
-                Construct::Machine,
                 "ranking requires finite integer carriers",
             ));
         }
@@ -818,12 +816,32 @@ enum RankBinaryOp {
     ExactAdd,
     SaturatingAdd,
     WrappingAdd,
+    TrappingAdd,
     ExactSubtract,
     SaturatingSubtract,
     WrappingSubtract,
+    TrappingSubtract,
     ExactMultiply,
     SaturatingMultiply,
     WrappingMultiply,
+    TrappingMultiply,
+    ExactDivide,
+    SaturatingDivide,
+    WrappingDivide,
+    TrappingDivide,
+    ExactRemainder,
+    SaturatingRemainder,
+    WrappingRemainder,
+    TrappingRemainder,
+    ExactShiftLeft,
+    WrappingShiftLeft,
+    TrappingShiftLeft,
+    ExactShiftRight,
+    WrappingShiftRight,
+    TrappingShiftRight,
+    BitwiseAnd,
+    BitwiseOr,
+    BitwiseXor,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -835,6 +853,15 @@ enum RankValue {
         to: IntegerType,
         operand: Box<RankValue>,
     },
+    TrappingConvert {
+        to: IntegerType,
+        operand: Box<RankValue>,
+    },
+    View {
+        to: IntegerType,
+        operand: Box<RankValue>,
+    },
+    BitwiseNot(Box<RankValue>),
     Binary {
         op: RankBinaryOp,
         left: Box<RankValue>,
@@ -1009,6 +1036,9 @@ impl Normalize<'_> {
                     .ok_or_else(|| foreign(self.machine.id, "rank producer is absent"))?;
                 match &operation.kind {
                     OperationKind::IntegerConstant { value } => Ok(RankValue::Integer(*value)),
+                    OperationKind::ReadScalarApplication { application } => {
+                        Ok(RankValue::Application(*application))
+                    }
                     OperationKind::FixedArrayLength { .. } => {
                         let extent = terminal_semantics::fixed_array_length(
                             self.declarations.iter(),
@@ -1049,7 +1079,16 @@ impl Normalize<'_> {
                     | OperationKind::WrappingIntegerSubtract { left, right }
                     | OperationKind::ExactIntegerMultiply { left, right, .. }
                     | OperationKind::SaturatingIntegerMultiply { left, right }
-                    | OperationKind::WrappingIntegerMultiply { left, right } => {
+                    | OperationKind::WrappingIntegerMultiply { left, right }
+                    | OperationKind::ExactIntegerDivide { left, right, .. }
+                    | OperationKind::SaturatingIntegerDivide { left, right, .. }
+                    | OperationKind::WrappingIntegerDivide { left, right, .. }
+                    | OperationKind::ExactIntegerRemainder { left, right, .. }
+                    | OperationKind::SaturatingIntegerRemainder { left, right, .. }
+                    | OperationKind::WrappingIntegerRemainder { left, right, .. }
+                    | OperationKind::IntegerBitwiseAnd { left, right }
+                    | OperationKind::IntegerBitwiseOr { left, right }
+                    | OperationKind::IntegerBitwiseXor { left, right } => {
                         let op = match operation.kind {
                             OperationKind::ExactIntegerAdd { .. } => RankBinaryOp::ExactAdd,
                             OperationKind::SaturatingIntegerAdd { .. } => {
@@ -1074,6 +1113,25 @@ impl Normalize<'_> {
                             OperationKind::WrappingIntegerMultiply { .. } => {
                                 RankBinaryOp::WrappingMultiply
                             }
+                            OperationKind::ExactIntegerDivide { .. } => RankBinaryOp::ExactDivide,
+                            OperationKind::SaturatingIntegerDivide { .. } => {
+                                RankBinaryOp::SaturatingDivide
+                            }
+                            OperationKind::WrappingIntegerDivide { .. } => {
+                                RankBinaryOp::WrappingDivide
+                            }
+                            OperationKind::ExactIntegerRemainder { .. } => {
+                                RankBinaryOp::ExactRemainder
+                            }
+                            OperationKind::SaturatingIntegerRemainder { .. } => {
+                                RankBinaryOp::SaturatingRemainder
+                            }
+                            OperationKind::WrappingIntegerRemainder { .. } => {
+                                RankBinaryOp::WrappingRemainder
+                            }
+                            OperationKind::IntegerBitwiseAnd { .. } => RankBinaryOp::BitwiseAnd,
+                            OperationKind::IntegerBitwiseOr { .. } => RankBinaryOp::BitwiseOr,
+                            OperationKind::IntegerBitwiseXor { .. } => RankBinaryOp::BitwiseXor,
                             _ => unreachable!(),
                         };
                         Ok(RankValue::Binary {
@@ -1086,6 +1144,166 @@ impl Normalize<'_> {
                             )?),
                             right: Box::new(self.value(
                                 *right,
+                                substitution,
+                                ProgramPoint::AfterOperation(producer),
+                                budget,
+                            )?),
+                        })
+                    }
+                    OperationKind::ExactIntegerShiftLeft {
+                        value: left,
+                        count: right,
+                        ..
+                    }
+                    | OperationKind::WrappingIntegerShiftLeft {
+                        value: left,
+                        count: right,
+                    }
+                    | OperationKind::ExactIntegerShiftRight {
+                        value: left,
+                        count: right,
+                        ..
+                    }
+                    | OperationKind::WrappingIntegerShiftRight {
+                        value: left,
+                        count: right,
+                    } => {
+                        let op = match operation.kind {
+                            OperationKind::ExactIntegerShiftLeft { .. } => {
+                                RankBinaryOp::ExactShiftLeft
+                            }
+                            OperationKind::WrappingIntegerShiftLeft { .. } => {
+                                RankBinaryOp::WrappingShiftLeft
+                            }
+                            OperationKind::ExactIntegerShiftRight { .. } => {
+                                RankBinaryOp::ExactShiftRight
+                            }
+                            OperationKind::WrappingIntegerShiftRight { .. } => {
+                                RankBinaryOp::WrappingShiftRight
+                            }
+                            _ => unreachable!(),
+                        };
+                        Ok(RankValue::Binary {
+                            op,
+                            left: Box::new(self.value(
+                                *left,
+                                substitution,
+                                ProgramPoint::AfterOperation(producer),
+                                budget,
+                            )?),
+                            right: Box::new(self.value(
+                                *right,
+                                substitution,
+                                ProgramPoint::AfterOperation(producer),
+                                budget,
+                            )?),
+                        })
+                    }
+                    OperationKind::TrappingInteger {
+                        operation: trapping,
+                    } => {
+                        use terminal_psi::TrappingIntegerOperation as Trapping;
+                        match *trapping {
+                            Trapping::Convert { operand } => {
+                                let Some(ScalarType::Integer(to)) =
+                                    self.tables.values.get(value).map(|row| row.scalar_type)
+                                else {
+                                    return Err(foreign(
+                                        self.machine.id,
+                                        "rank trapping cast result has no integer carrier",
+                                    ));
+                                };
+                                Ok(RankValue::TrappingConvert {
+                                    to,
+                                    operand: Box::new(self.value(
+                                        operand,
+                                        substitution,
+                                        ProgramPoint::AfterOperation(producer),
+                                        budget,
+                                    )?),
+                                })
+                            }
+                            Trapping::Add { left, right }
+                            | Trapping::Subtract { left, right }
+                            | Trapping::Multiply { left, right }
+                            | Trapping::Divide { left, right }
+                            | Trapping::Remainder { left, right } => {
+                                let op = match *trapping {
+                                    Trapping::Add { .. } => RankBinaryOp::TrappingAdd,
+                                    Trapping::Subtract { .. } => RankBinaryOp::TrappingSubtract,
+                                    Trapping::Multiply { .. } => RankBinaryOp::TrappingMultiply,
+                                    Trapping::Divide { .. } => RankBinaryOp::TrappingDivide,
+                                    Trapping::Remainder { .. } => RankBinaryOp::TrappingRemainder,
+                                    _ => unreachable!(),
+                                };
+                                Ok(RankValue::Binary {
+                                    op,
+                                    left: Box::new(self.value(
+                                        left,
+                                        substitution,
+                                        ProgramPoint::AfterOperation(producer),
+                                        budget,
+                                    )?),
+                                    right: Box::new(self.value(
+                                        right,
+                                        substitution,
+                                        ProgramPoint::AfterOperation(producer),
+                                        budget,
+                                    )?),
+                                })
+                            }
+                            Trapping::ShiftLeft {
+                                value: left,
+                                count: right,
+                            }
+                            | Trapping::ShiftRight {
+                                value: left,
+                                count: right,
+                            } => {
+                                let op = match *trapping {
+                                    Trapping::ShiftLeft { .. } => RankBinaryOp::TrappingShiftLeft,
+                                    Trapping::ShiftRight { .. } => RankBinaryOp::TrappingShiftRight,
+                                    _ => unreachable!(),
+                                };
+                                Ok(RankValue::Binary {
+                                    op,
+                                    left: Box::new(self.value(
+                                        left,
+                                        substitution,
+                                        ProgramPoint::AfterOperation(producer),
+                                        budget,
+                                    )?),
+                                    right: Box::new(self.value(
+                                        right,
+                                        substitution,
+                                        ProgramPoint::AfterOperation(producer),
+                                        budget,
+                                    )?),
+                                })
+                            }
+                        }
+                    }
+                    OperationKind::IntegerBitwiseNot { operand } => {
+                        Ok(RankValue::BitwiseNot(Box::new(self.value(
+                            *operand,
+                            substitution,
+                            ProgramPoint::AfterOperation(producer),
+                            budget,
+                        )?)))
+                    }
+                    OperationKind::ScalarRepresentationView { operand, .. } => {
+                        let Some(ScalarType::Integer(to)) =
+                            self.tables.values.get(value).map(|row| row.scalar_type)
+                        else {
+                            return Err(foreign(
+                                self.machine.id,
+                                "rank scalar view result has no integer carrier",
+                            ));
+                        };
+                        Ok(RankValue::View {
+                            to,
+                            operand: Box::new(self.value(
+                                *operand,
                                 substitution,
                                 ProgramPoint::AfterOperation(producer),
                                 budget,
@@ -1233,10 +1451,10 @@ impl Normalize<'_> {
                     }
                     _ if substitution.is_none() => Ok(RankValue::Scalar(value)),
                     _ => Err(refusal(
-                        RefusalReason::Unsupported,
+                        RefusalReason::ForeignIdentity,
                         self.machine.id,
                         Construct::Operation(producer),
-                        "ranking observation outside constants, integer arithmetic, field reads and descriptor length",
+                        "ranking observation names an operation outside pure integer ranking expressions",
                     )),
                 }
             }
@@ -1379,5 +1597,283 @@ impl Normalize<'_> {
             });
         }
         Ok(source)
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+    use crate::RouteVerdict;
+    use semantic_vocabulary::IntegerSign;
+
+    fn lower_entry(source: &str) -> terminal_check_tables::program::Elaboration {
+        let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
+        let frozen = crate::prepare_fixture(typed);
+        let root = frozen
+            .trees()
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == "entry")
+            .unwrap()
+            .symbol;
+        let prepared = crate::lowering::prepare_compilation(
+            &frozen,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[root],
+                subjects: &[],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("lower ranking test fixture")
+        .program;
+        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
+        else {
+            panic!("prepare ranking test fixture");
+        };
+        prepared
+            .closure
+            .unwrap_or_else(|refusal| panic!("{}", refusal.detail))
+    }
+
+    #[test]
+    fn unranked_cycle_with_termination_promise_rejects_as_violation() {
+        let source = r#"
+machine entry(n: u64) -> u64 terminates? {
+    transition n == 0u64 {
+        true -> 0u64,
+        false -> entry(n - 1u64)
+    }
+}
+"#;
+        // Positive twin: `terminates?` allows an unranked cycle.
+        let allowed = lower_entry(source);
+        assert!(
+            matches!(
+                crate::judge(Ok(allowed.clone())).unwrap(),
+                RouteVerdict::Accepted(_)
+            ),
+            "terminates? unranked cycle must accept"
+        );
+
+        // Negative twin: promising `Terminates` over an unranked cycle is a rule violation.
+        let mut promised = allowed;
+        promised.module.machines[0].contract.termination =
+            semantic_vocabulary::Termination::Terminates;
+        let verdict = crate::judge(Ok(promised)).unwrap();
+        let RouteVerdict::Rejected { violations, .. } = verdict else {
+            panic!("expected rule violation rejection, got {verdict:?}");
+        };
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert!(
+            violations[0]
+                .statement
+                .contains("contract termination promise over an unranked cycle"),
+            "{violations:?}"
+        );
+    }
+
+    #[test]
+    fn non_finite_carrier_and_non_ranking_operation_refuse_as_foreign_identity() {
+        let source = r#"
+machine entry(k: u64) -> u64 requires k <= 100u64 terminates by k + 1u64 {
+    transition k == 0u64 {
+        true -> 0u64,
+        false -> entry(k - 1u64)
+    }
+}
+"#;
+        // Positive twin: valid computed integer rank accepts.
+        let valid = lower_entry(source);
+        let verdict = crate::judge(Ok(valid.clone())).unwrap();
+        assert!(
+            matches!(verdict, RouteVerdict::Accepted(_)),
+            "valid computed integer rank must accept: {verdict:?}"
+        );
+
+        // Tampered non-finite carrier in TerminalNaturalCycle is a Stage 05 -> 06 IR defect.
+        let mut unbounded = valid.clone();
+        let Some(TerminalRankedScc::Natural(cycles)) = &mut unbounded.module.machines[0].ranked_scc
+        else {
+            panic!("expected natural ranking cycle");
+        };
+        let mut rebuilt = arena::Arena::default();
+        rebuilt.insert_many(cycles[0].observations.iter().map(|(_, observation)| {
+            TerminalIntegerRankValue {
+                integer_type: IntegerType::unbounded(IntegerSign::Unsigned),
+                value: observation.value,
+            }
+        }));
+        cycles[0].observations = rebuilt;
+        let err = crate::discharge(&mut unbounded, &mut crate::ProofSearchActivity::default())
+            .expect_err("unbounded rank carrier must refuse as IR defect");
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity, "{err:?}");
+        assert_eq!(err.detail, "ranking requires finite integer carriers");
+
+        // Tampered non-ranking operation producing a target rank observation is a Stage 05 -> 06 IR defect.
+        let mut impure = valid;
+        let machine = &mut impure.module.machines[0];
+        let Some(TerminalRankedScc::Natural(cycles)) = &machine.ranked_scc else {
+            panic!("expected natural ranking cycle");
+        };
+        let target_rank = cycles[0]
+            .ranks
+            .iter()
+            .find_map(|rank| {
+                cycles[0]
+                    .rank_values(rank.values)
+                    .and_then(|vals| vals.first().copied())
+                    .filter(|obs| {
+                        matches!(
+                            impure
+                                .tables
+                                .machines
+                                .get(machine.id)
+                                .unwrap()
+                                .values
+                                .get(obs.value)
+                                .map(|row| row.origin),
+                            Some(ValueOrigin::Operation(_))
+                        )
+                    })
+            })
+            .expect("computed rank observation must come from an operation");
+        let ValueOrigin::Operation(producer) = impure
+            .tables
+            .machines
+            .get(machine.id)
+            .unwrap()
+            .values
+            .get(target_rank.value)
+            .unwrap()
+            .origin
+        else {
+            unreachable!()
+        };
+        for block in &mut machine.blocks {
+            for op in &mut block.operations {
+                if op.id == producer {
+                    op.kind = OperationKind::PortWrite {
+                        service: semantic_vocabulary::ServiceId::new(1).unwrap(),
+                        port: 0,
+                        value: 0,
+                    };
+                }
+            }
+        }
+        let err = form(
+            &impure.module.machines[0],
+            impure
+                .tables
+                .machines
+                .get(impure.module.machines[0].id)
+                .unwrap(),
+            &Graph::new(
+                impure.module.machines[0].id,
+                &impure.module.machines[0],
+                impure
+                    .tables
+                    .machines
+                    .get(impure.module.machines[0].id)
+                    .unwrap(),
+            )
+            .unwrap(),
+            &impure.module.types.structural_types,
+        )
+        .err()
+        .expect("impure operation in target rank observation must refuse");
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity, "{err:?}");
+        assert!(
+            err.detail
+                .contains("outside pure integer ranking expressions"),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn trapping_integer_rank_observation_normalizes_and_judges() {
+        // Positive twin: `Normalize::value` handles `TrappingInteger` arithmetic in a
+        // computed rank expression (preserving policy identity).
+        let source = r#"
+machine entry(k: u64) -> u64 requires k <= 100u64 terminates by k + 1u64 {
+    transition k == 0u64 {
+        true -> 0u64,
+        false -> entry(k - 1u64)
+    }
+}
+"#;
+        let mut form_data = lower_entry(source);
+        let machine = &mut form_data.module.machines[0];
+        let mut converted = 0usize;
+        for block in &mut machine.blocks {
+            for op in &mut block.operations {
+                if let OperationKind::ExactIntegerAdd { left, right, .. } = op.kind {
+                    op.kind = OperationKind::TrappingInteger {
+                        operation: terminal_psi::TrappingIntegerOperation::Add { left, right },
+                    };
+                    converted += 1;
+                }
+            }
+        }
+        assert!(converted >= 2, "expected rank and successor add operations");
+        let tables = form_data
+            .tables
+            .machines
+            .get(machine.id)
+            .expect("machine tables");
+        let graph = Graph::new(machine.id, machine, tables).unwrap();
+        assert!(
+            form(
+                machine,
+                tables,
+                &graph,
+                &form_data.module.types.structural_types
+            )
+            .is_ok(),
+            "matching TrappingInteger target and successor rank computations must admit"
+        );
+
+        // Negative twin: changing only the successor's arithmetic policy from Trapping
+        // to Wrapping changes the normalized witness and is refused as ForeignIdentity.
+        let mut mismatched = form_data;
+        let machine = &mut mismatched.module.machines[0];
+        let Some(op) = machine
+            .blocks
+            .iter_mut()
+            .flat_map(|b| &mut b.operations)
+            .rev()
+            .find(|op| matches!(op.kind, OperationKind::TrappingInteger { .. }))
+        else {
+            panic!("expected trapping add operation");
+        };
+        let OperationKind::TrappingInteger {
+            operation: terminal_psi::TrappingIntegerOperation::Add { left, right },
+        } = op.kind
+        else {
+            unreachable!()
+        };
+        op.kind = OperationKind::WrappingIntegerAdd { left, right };
+        let tables = mismatched
+            .tables
+            .machines
+            .get(machine.id)
+            .expect("machine tables");
+        let graph = Graph::new(machine.id, machine, tables).unwrap();
+        let err = form(
+            machine,
+            tables,
+            &graph,
+            &mismatched.module.types.structural_types,
+        )
+        .err()
+        .expect("mismatched rank arithmetic policy must be refused");
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity, "{err:?}");
+        assert!(err.detail.contains("successor rank"), "{err:?}");
     }
 }
