@@ -1095,23 +1095,29 @@ fn scalar_type_inner(
                 expanding.pop();
                 return result;
             }
-            Err(
-                if matches!(
-                    typed.symbols.get(*symbol).kind,
-                    symbols::SymbolKind::Data
-                        | symbols::SymbolKind::TypeAlias
-                        | symbols::SymbolKind::TypeParameter
-                        | symbols::SymbolKind::Trait
-                ) {
+            let no_span = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+            Err(match typed.symbols.get(*symbol).kind {
+                symbols::SymbolKind::Data
+                | symbols::SymbolKind::TypeAlias
+                | symbols::SymbolKind::TypeParameter => {
                     refuse_at(machine, Unserved::Type("non-builtin mathematical formal"))
-                } else {
-                    identity(
-                        machine,
-                        "mathematical input carrier has no exact declaration",
-                    )
-                },
-            )
+                }
+                symbols::SymbolKind::Trait => crate::reject(
+                    machine,
+                    no_span,
+                    "expected a scalar type, not a boundary or trait declaration",
+                ),
+                _ => identity(
+                    machine,
+                    "mathematical input carrier has no exact declaration",
+                ),
+            })
         }
+        TypeReferenceNode::ConstExpression(_) => Err(crate::reject(
+            machine,
+            SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            "const expression cannot be used as a scalar type",
+        )),
         _ => Err(refuse_at(
             machine,
             Unserved::Type("non-scalar mathematical formal"),
@@ -1306,13 +1312,20 @@ impl Inputs {
                 member_arena,
                 expanding,
             )?,
-            TypeReferenceNode::Slice { .. }
-                if observed_through == Some(language_core::ReferenceAccess::Shared) =>
-            {
-                // Formation checked the exact slice type. Keep its source occurrence;
-                // an opaque shared slice contributes no scalar premise to refinement.
+            TypeReferenceNode::Slice { .. } => {
+                if observed_through.is_none() {
+                    return Err(crate::reject(
+                        machine,
+                        SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                        "a slice input must be borrowed behind a reference",
+                    ));
+                }
+                // Formation checked the exact slice type. Keep its source occurrence
+                // and mutability; an opaque slice contributes no scalar premise to
+                // refinement, while mutable slices still block post-state reuse.
                 observed_through
             }
+            TypeReferenceNode::FixedArray { .. } => observed_through,
             TypeReferenceNode::Unit => observed_through,
             TypeReferenceNode::Named { symbol, .. }
                 if typed.symbols.builtin_type_atom(*symbol).is_some() =>
@@ -1372,21 +1385,21 @@ impl Inputs {
                     expanding.pop();
                     result?
                 } else {
-                    return Err(
-                        if matches!(
-                            typed.symbols.get(*symbol).kind,
-                            symbols::SymbolKind::TypeAlias
-                                | symbols::SymbolKind::TypeParameter
-                                | symbols::SymbolKind::Trait
-                        ) {
+                    let no_span = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+                    return Err(match typed.symbols.get(*symbol).kind {
+                        symbols::SymbolKind::TypeAlias | symbols::SymbolKind::TypeParameter => {
                             refuse_at(
                                 machine,
                                 Unserved::Type("logical input without a data declaration"),
                             )
-                        } else {
-                            identity(machine, "logical input lost its data declaration")
-                        },
-                    );
+                        }
+                        symbols::SymbolKind::Trait => crate::reject(
+                            machine,
+                            no_span,
+                            "expected a value type, not a boundary or trait declaration",
+                        ),
+                        _ => identity(machine, "logical input lost its data declaration"),
+                    });
                 }
             }
             TypeReferenceNode::Generic { .. }
@@ -1446,6 +1459,13 @@ impl Inputs {
                 )?;
                 observed_through
             }
+            TypeReferenceNode::ConstExpression(_) => {
+                return Err(crate::reject(
+                    machine,
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "const expression cannot be used as a value type",
+                ));
+            }
             _ => {
                 return Err(refuse_at(machine, Unserved::Type("logical input shape")));
             }
@@ -1467,6 +1487,12 @@ impl Inputs {
         member_arena: &mut Arena<SymbolHandle>,
         expanding: &mut Vec<SymbolHandle>,
     ) -> Checked<()> {
+        if generic_instance.is_some() && !declaration.type_parameters.is_empty() {
+            return Err(identity(
+                machine,
+                "prepared generic logical data application retains unapplied type parameters",
+            ));
+        }
         if expanding.contains(&declaration.symbol)
             || declaration.quotient.is_some()
             || !declaration.type_parameters.is_empty()
@@ -1590,6 +1616,12 @@ impl Inputs {
             ));
         }
         if let Some(alias) = &definition.alias {
+            if !definition.type_parameters.is_empty() {
+                return Err(identity(
+                    machine,
+                    "prepared logical domain alias retains unapplied type parameters",
+                ));
+            }
             if alias.constituents.is_empty() {
                 return Err(crate::reject(
                     machine,
@@ -1600,8 +1632,7 @@ impl Inputs {
                     ),
                 ));
             }
-            if !definition.type_parameters.is_empty()
-                || !definition.index_arguments.is_empty()
+            if !definition.index_arguments.is_empty()
                 || !definition.facts.is_empty()
                 || definition.access_policy.is_some()
                 || definition.classification.is_some()
@@ -1653,7 +1684,13 @@ impl Inputs {
             expanding_domains.pop();
             return Ok(());
         }
-        if !definition.type_parameters.is_empty() || !definition.index_arguments.is_empty() {
+        if !definition.type_parameters.is_empty() {
+            return Err(identity(
+                machine,
+                "prepared logical domain theory retains unapplied type parameters",
+            ));
+        }
+        if !definition.index_arguments.is_empty() {
             return Err(refuse_at(
                 machine,
                 Unserved::Contract("applied or aliased logical domain theory"),
@@ -1924,7 +1961,22 @@ impl Inputs {
                     },
                 )
             }
-            TypeReferenceNode::Unit => Ok(()),
+            TypeReferenceNode::Unit | TypeReferenceNode::FixedArray { .. } => Ok(()),
+            TypeReferenceNode::Slice { .. } => {
+                if observed_through.is_none() {
+                    return Err(crate::reject(
+                        machine,
+                        SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                        "a slice domain carrier must be borrowed behind a reference",
+                    ));
+                }
+                Ok(())
+            }
+            TypeReferenceNode::ConstExpression(_) => Err(crate::reject(
+                machine,
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "const expression cannot be used as a domain carrier",
+            )),
             TypeReferenceNode::Generic { .. }
                 if typed.data_application_is_closed(carrier)
                     && typed.data_application_definition(carrier).is_some() =>
@@ -2173,6 +2225,12 @@ impl Inputs {
             ));
         }
         if let Some(alias) = &definition.alias {
+            if !definition.type_parameters.is_empty() {
+                return Err(identity(
+                    machine,
+                    "prepared logical domain alias retains unapplied type parameters",
+                ));
+            }
             if alias.constituents.is_empty() {
                 return Err(crate::reject(
                     machine,
@@ -2251,7 +2309,13 @@ impl Inputs {
                 membership.domain.name.as_str(),
             )
         } else {
-            if !definition.type_parameters.is_empty() || !definition.index_arguments.is_empty() {
+            if !definition.type_parameters.is_empty() {
+                return Err(identity(
+                    machine,
+                    "prepared logical domain theory retains unapplied type parameters",
+                ));
+            }
+            if !definition.index_arguments.is_empty() {
                 return Err(unserved("applied or aliased logical domain theory"));
             }
             if definition.semantic_id == semantic_vocabulary::SemanticDomainId::NULL
@@ -4128,6 +4192,309 @@ mod tests {
                 .membership_clause(&mut program, &scope, &x_secret)
                 .unwrap_err()
                 .reason,
+            ForeignIdentity
+        );
+    }
+
+    #[test]
+    fn logical_inputs_support_mutable_slices_and_fixed_arrays_and_reject_invalid_shapes() {
+        use crate::source_state::data::{TypeParameter, TypeParameterKind};
+        use crate::source_state::domain::DomainDefinition;
+        use crate::source_state::name::Identifier;
+        use crate::source_state::types::DomainConstraintSubject;
+        use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+        use symbols::{BuiltinTypeAtom, SymbolKind, SymbolNameRef};
+
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let builtins = builtin_type_symbols();
+        let base = builtins.len();
+        let children = builder.insert_children(
+            root,
+            builtins.into_iter().chain([
+                (SymbolKind::Parameter, SymbolNameRef::Static("mut_slice")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("fixed_arr")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("mut_arr")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("bare_slice")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("bad_trait")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("bad_const")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("bad_applied")),
+                (SymbolKind::Trait, SymbolNameRef::Static("ServiceBoundary")),
+                (SymbolKind::Domain, SymbolNameRef::Static("ArrDomain")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("arr_self")),
+                (SymbolKind::Domain, SymbolNameRef::Static("BareSliceDomain")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("slice_self")),
+                (SymbolKind::Domain, SymbolNameRef::Static("UnappliedDomain")),
+                (
+                    SymbolKind::Parameter,
+                    SymbolNameRef::Static("unapplied_self"),
+                ),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+            ]),
+        );
+        let p_mut_slice = children.handle_at(base as u32);
+        let p_fixed_arr = children.handle_at(base as u32 + 1);
+        let p_mut_arr = children.handle_at(base as u32 + 2);
+        let p_bare_slice = children.handle_at(base as u32 + 3);
+        let p_bad_trait = children.handle_at(base as u32 + 4);
+        let p_bad_const = children.handle_at(base as u32 + 5);
+        let p_bad_applied = children.handle_at(base as u32 + 6);
+        let trait_sym = children.handle_at(base as u32 + 7);
+        let arr_domain_sym = children.handle_at(base as u32 + 8);
+        let arr_self_sym = children.handle_at(base as u32 + 9);
+        let bare_slice_domain_sym = children.handle_at(base as u32 + 10);
+        let slice_self_sym = children.handle_at(base as u32 + 11);
+        let unapplied_domain_sym = children.handle_at(base as u32 + 12);
+        let unapplied_self_sym = children.handle_at(base as u32 + 13);
+        let type_t_sym = children.handle_at(base as u32 + 14);
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u8_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(
+                numerics::integer_carrier::FixedInteger::unsigned(8),
+            ))
+            .unwrap();
+        let u8_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u8_sym,
+            name: Identifier::generated("u8"),
+        });
+        let slice_u8 = typed.type_reference_table.insert(TypeReferenceNode::Slice {
+            element_type: u8_ref,
+        });
+        let mut_slice_u8 = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: slice_u8,
+                access: language_core::ReferenceAccess::Mutable,
+                lifetime: None,
+            });
+        let len_expr = typed.expression_table.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::from_value(4),
+        ));
+        let fixed_arr_u8 = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::FixedArray {
+                element_type: u8_ref,
+                length: crate::source_state::types::FixedArrayLength::Literal(4),
+            });
+        let mut_arr_u8 = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: fixed_arr_u8,
+                access: language_core::ReferenceAccess::Mutable,
+                lifetime: None,
+            });
+        let trait_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: trait_sym,
+            name: Identifier::generated("ServiceBoundary"),
+        });
+        let const_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::ConstExpression(len_expr));
+
+        // Domain over a fixed array carrier (`[u8; 4]`) succeeds.
+        let arr_domain_id = typed.semantic_domains.intern("ArrDomain");
+        typed.push_domain_definition(DomainDefinition {
+            symbol: arr_domain_sym,
+            name: Identifier::generated("ArrDomain"),
+            subject_name: Identifier::generated("self"),
+            subject_symbol: arr_self_sym,
+            target_type: fixed_arr_u8,
+            semantic_id: arr_domain_id,
+            ..Default::default()
+        });
+        let arr_constraint =
+            typed
+                .type_reference_table
+                .insert_constraints([TypeConstraintNode::Domain(DomainConstraint {
+                    subject: DomainConstraintSubject::Declared,
+                    symbol: arr_domain_sym,
+                    name: Identifier::generated("ArrDomain"),
+                    semantic_id: arr_domain_id,
+                    ..Default::default()
+                })]);
+        let constrained_fixed_arr =
+            typed
+                .type_reference_table
+                .insert(TypeReferenceNode::Constrained {
+                    base_type: fixed_arr_u8,
+                    constraints: arr_constraint,
+                });
+
+        // Domain over a bare unborrowed slice rejects as Violation.
+        let bare_slice_domain_id = typed.semantic_domains.intern("BareSliceDomain");
+        typed.push_domain_definition(DomainDefinition {
+            symbol: bare_slice_domain_sym,
+            name: Identifier::generated("BareSliceDomain"),
+            subject_name: Identifier::generated("self"),
+            subject_symbol: slice_self_sym,
+            target_type: slice_u8,
+            semantic_id: bare_slice_domain_id,
+            ..Default::default()
+        });
+        let bare_slice_constraint =
+            typed
+                .type_reference_table
+                .insert_constraints([TypeConstraintNode::Domain(DomainConstraint {
+                    subject: DomainConstraintSubject::Declared,
+                    symbol: bare_slice_domain_sym,
+                    name: Identifier::generated("BareSliceDomain"),
+                    semantic_id: bare_slice_domain_id,
+                    ..Default::default()
+                })]);
+        let constrained_mut_slice_bad_carrier =
+            typed
+                .type_reference_table
+                .insert(TypeReferenceNode::Constrained {
+                    base_type: u8_ref,
+                    constraints: bare_slice_constraint,
+                });
+
+        // Prepared applied domain whose theory still holds unapplied type_parameters -> ForeignIdentity.
+        let unapplied_domain_id = typed.semantic_domains.intern("UnappliedDomain");
+        let type_t_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: type_t_sym,
+            name: Identifier::generated("T"),
+        });
+        let type_params = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: type_t_sym,
+            name: Identifier::generated("T"),
+            kind: TypeParameterKind::Type,
+            bounds: Default::default(),
+        }]);
+        let unapplied_def = DomainDefinition {
+            symbol: unapplied_domain_sym,
+            name: Identifier::generated("UnappliedDomain"),
+            subject_name: Identifier::generated("self"),
+            subject_symbol: unapplied_self_sym,
+            type_parameters: type_params,
+            target_type: type_t_ref,
+            semantic_id: unapplied_domain_id,
+            ..Default::default()
+        };
+        typed.push_domain_definition(unapplied_def.clone());
+        let applied_id = typed
+            .retain_domain_application(unapplied_domain_sym, u8_ref, &[])
+            .expect("closed domain application");
+        typed.applied_domain_applications.set_theory(
+            0,
+            Ok(DomainDefinition {
+                semantic_id: applied_id,
+                ..unapplied_def
+            }),
+        );
+        let unapplied_constraint =
+            typed
+                .type_reference_table
+                .insert_constraints([TypeConstraintNode::Domain(DomainConstraint {
+                    subject: DomainConstraintSubject::Declared,
+                    symbol: unapplied_domain_sym,
+                    name: Identifier::generated("UnappliedDomain"),
+                    semantic_id: applied_id,
+                    ..Default::default()
+                })]);
+        let constrained_unapplied =
+            typed
+                .type_reference_table
+                .insert(TypeReferenceNode::Constrained {
+                    base_type: u8_ref,
+                    constraints: unapplied_constraint,
+                });
+
+        let machine = MachineId::new(1).unwrap();
+        let make_param = |symbol, name, type_reference| StateParameter {
+            symbol,
+            name: Identifier::generated(name),
+            type_reference,
+            is_const: false,
+            is_mutable: false,
+            relevance: language_core::BindingRelevance::Relevant,
+        };
+
+        // Positive: `@mutable [u8]`, `[u8; 4] in ArrDomain`, and `@mutable [u8; 4]` prepare cleanly.
+        let valid_params = [
+            make_param(p_mut_slice, "mut_slice", mut_slice_u8),
+            make_param(p_fixed_arr, "fixed_arr", constrained_fixed_arr),
+            make_param(p_mut_arr, "mut_arr", mut_arr_u8),
+        ];
+        let mut member_arena = Arena::new();
+        let Ok(prepared) = Inputs::prepare(
+            &typed,
+            machine,
+            arena::RootRows::from_slice(&valid_params),
+            &[0, 1, 2],
+            None,
+            &mut member_arena,
+        ) else {
+            panic!("@mutable slice and fixed-array inputs must prepare cleanly");
+        };
+        assert_eq!(prepared.parameter_mutable, vec![true, false, true]);
+
+        // Negative: bare unborrowed slice input, trait symbol, const expression, and bare slice
+        // domain carrier all reject with Violation.
+        for (sym, name, ty_ref) in [
+            (p_bare_slice, "bare_slice", slice_u8),
+            (p_bad_trait, "bad_trait", trait_ref),
+            (p_bad_const, "bad_const", const_ref),
+            (
+                p_mut_slice,
+                "bad_carrier",
+                constrained_mut_slice_bad_carrier,
+            ),
+        ] {
+            let param = [make_param(sym, name, ty_ref)];
+            let mut arena = Arena::new();
+            let err = Inputs::prepare(
+                &typed,
+                machine,
+                arena::RootRows::from_slice(&param),
+                &[0],
+                None,
+                &mut arena,
+            )
+            .err()
+            .expect("invalid logical input shape must reject");
+            assert_eq!(err.reason, Violation, "case {name} expected Violation");
+        }
+
+        // Negative: trait symbol and const expression in `scalar_type` reject with Violation.
+        for ty_ref in [trait_ref, const_ref] {
+            assert_eq!(
+                scalar_type(
+                    &typed,
+                    machine,
+                    ty_ref,
+                    MathematicalAddressContext::Ordinary
+                )
+                .unwrap_err()
+                .reason,
+                Violation
+            );
+        }
+
+        // Negative: prepared applied domain retaining unapplied type parameters reports ForeignIdentity.
+        let bad_applied_param = [make_param(
+            p_bad_applied,
+            "bad_applied",
+            constrained_unapplied,
+        )];
+        let mut arena = Arena::new();
+        assert_eq!(
+            Inputs::prepare(
+                &typed,
+                machine,
+                arena::RootRows::from_slice(&bad_applied_param),
+                &[0],
+                None,
+                &mut arena,
+            )
+            .err()
+            .unwrap()
+            .reason,
             ForeignIdentity
         );
     }
