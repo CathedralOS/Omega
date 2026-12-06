@@ -449,9 +449,12 @@ fn an_omitted_array_is_one_zeroing_and_an_omitted_float_is_its_formats_zero() {
 #[test]
 fn an_exact_calculation_lands_in_the_same_integer_type_in_a_clause_and_a_body() {
     const VALUE: &str = "340282366920938463463374607431768211455 + 1";
+    const EXACT: &str = "340282366920938463463374607431768211456";
     for source in [
-        format!("machine bound(x: u257) requires x <= ({VALUE}) {{}}"),
-        format!("machine value() -> u257 {{ {VALUE} }}"),
+        format!(
+            "machine bound(x: u257) -> u257 requires x == ({VALUE}) ensures result == {EXACT} {{ x }}"
+        ),
+        format!("machine value() -> u257 ensures result == {EXACT} {{ {VALUE} }}"),
     ] {
         Program::of(&source).judged(|_| {}).accepted();
     }
@@ -461,12 +464,7 @@ fn an_exact_calculation_lands_in_the_same_integer_type_in_a_clause_and_a_body() 
     ] {
         let refusal = refused(&source);
         assert!(refusal.message.starts_with("Violation:"), "{refusal:?}");
-        assert!(
-            refusal
-                .message
-                .contains("340282366920938463463374607431768211456"),
-            "{refusal:?}"
-        );
+        assert!(refusal.message.contains(EXACT), "{refusal:?}");
         assert!(
             refusal.message.contains("does not fit in `u128`"),
             "{refusal:?}"
