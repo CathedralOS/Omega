@@ -1046,6 +1046,8 @@ machine env_lookup_decl(src: @[u8], env: @MathNameEnv, ns: u32, nl: u32) -> u32 
 // Iterative explicit-stack expression lowerer: `src[pos..end]` -> `TermArena`.
 // Purely tail-recursive (`terminates?`), zero heap, fails closed on any syntax
 // error, unbound identifier, or stack overflow.
+const FRAME_IDENTITY_CARRIER: u8 = 14;
+
 data ParseStack [copy] {
     kind: [u8; 32];   // 1=LAM_DOM 2=LAM_BODY 3=NPI_DOM 4=NPI_COD 5=PI_COD 6=GROUP 7=APP_ARG 8=CALL1 9=C2_A1 10=C2_A2 11=C3_A1 12=C3_A2 13=C3_A3
     subop: [u8; 32];  // builtin op tag for CALL1/CALL2
@@ -1093,39 +1095,44 @@ machine lower_expr_iter(
             p >= end -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM },
             c == 92 -> start_lam(ks, env, st, src, u32_inc(p, 1), end), // '\'
             c == 40 -> start_lparen(ks, env, st, src, p, end),  // '('
-            env.authored && c == 124 -> qualified_sort(ks, env, st, src, p, end),
+            env.authored && c == 124 -> qualified_foundation(ks, env, st, src, p, end),
             is_ident_start(c) -> parse_ident(ks, env, st, src, p, end),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
-    machine qualified_sort(ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], p: u32, end: u32) -> ExprRes terminates? {
+    machine qualified_foundation(ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], p: u32, end: u32) -> ExprRes terminates? {
         let start: u32 = u32_inc(p, 1);
         let stop: u32 = scan_ident_end(src, start, end);
         transition stop > start && byte_at(src, stop, end) == 124 && byte_at(src, u32_inc(stop, 1), end) == 58
             && byte_at(src, u32_inc(stop, 2), end) == 58 && foundation_alias(src, env, start, stop - start, 0) {
-            true -> sort_member(ks, env, st, src, u32_inc(stop, 3), end),
+            true -> foundation_member(ks, env, st, src, u32_inc(stop, 3), end),
             false -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_UNBOUND_VARIABLE }
         }
     }
-    machine sort_member(ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], start: u32, end: u32) -> ExprRes terminates? {
+    machine foundation_member(ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], start: u32, end: u32) -> ExprRes terminates? {
         let stop: u32 = scan_ident_end(src, start, end);
         let len: u32 = match stop >= start { true -> stop - start, false -> 0 };
         let strict: bool = span_eq_lit(src, start, len, "Strict");
         let open: u32 = skip_ws(src, stop, end);
-        transition (strict || span_eq_lit(src, start, len, "Type")) && byte_at(src, open, end) == 60 {
+        transition {
+            span_eq_lit(src, start, len, "Identity") && byte_at(src, open, end) == 58
+                && byte_at(src, u32_inc(open, 1), end) == 58 && byte_at(src, u32_inc(open, 2), end) == 60
+                -> push_call(ks, env, st, src, u32_inc(open, 3), end, FRAME_IDENTITY_CARRIER, 0),
+            (strict || span_eq_lit(src, start, len, "Type")) && byte_at(src, open, end) == 60
+                -> foundation_sort(ks, env, st, src, open, end, strict),
+            _ -> ExprRes { handle: 0, next_pos: start, err: |lvl|::ERR_UNBOUND_VARIABLE }
+        }
+    }
+    machine foundation_sort(ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], open: u32, end: u32, strict: bool) -> ExprRes terminates? {
+        let level: ExprRes = scan_u32(src, skip_ws(src, u32_inc(open, 1), end), end);
+        let close: u32 = skip_ws(src, level.next_pos, end);
+        transition level.err == |lvl|::ERR_OK && byte_at(src, close, end) == 62 {
             true -> {
-                let level: ExprRes = scan_u32(src, skip_ws(src, u32_inc(open, 1), end), end);
-                let close: u32 = skip_ws(src, level.next_pos, end);
-                transition level.err == |lvl|::ERR_OK && byte_at(src, close, end) == 62 {
-                    true -> {
-                        let lv: u16 = |lvl|::level_const(@mutable ks.la, level.handle);
-                        let h: u32 = |tm|::term_sort(@ks.la, @mutable ks.ta, lv, strict);
-                        after_atom(ks, env, st, src, h, u32_inc(close, 1), end)
-                    },
-                    false -> ExprRes { handle: 0, next_pos: open, err: |lvl|::ERR_DUMMY_TERM }
-                }
+                let lv: u16 = |lvl|::level_const(@mutable ks.la, level.handle);
+                let h: u32 = |tm|::term_sort(@ks.la, @mutable ks.ta, lv, strict);
+                after_atom(ks, env, st, src, h, u32_inc(close, 1), end)
             },
-            false -> ExprRes { handle: 0, next_pos: start, err: |lvl|::ERR_DUMMY_TERM }
+            false -> ExprRes { handle: 0, next_pos: open, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
     machine start_lam(
@@ -1215,9 +1222,6 @@ machine lower_expr_iter(
         src: @[u8], ns: u32, nl: u32, ne: u32, end: u32
     ) -> ExprRes terminates? {
         transition {
-            !env.authored && span_eq_lit(src, ns, nl, "Type") -> do_sort(ks, env, st, src, ne, end, false),
-            !env.authored && (span_eq_lit(src, ns, nl, "Strict") || span_eq_lit(src, ns, nl, "Prop")) -> do_sort(ks, env, st, src, ne, end, true),
-            span_eq_lit(src, ns, nl, "Two") -> do_two(ks, env, st, src, ne, end),
             span_eq_lit(src, ns, nl, "bool") -> {
                 let h: u32 = |tm|::term_two(@mutable ks.ta);
                 after_atom(ks, env, st, src, h, ne, end)
@@ -1230,6 +1234,10 @@ machine lower_expr_iter(
                 let h: u32 = |tm|::term_two_one(@mutable ks.ta);
                 after_atom(ks, env, st, src, h, ne, end)
             },
+            env.authored -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_UNBOUND_VARIABLE },
+            span_eq_lit(src, ns, nl, "Type") -> do_sort(ks, env, st, src, ne, end, false),
+            span_eq_lit(src, ns, nl, "Strict") || span_eq_lit(src, ns, nl, "Prop") -> do_sort(ks, env, st, src, ne, end, true),
+            span_eq_lit(src, ns, nl, "Two") -> do_two(ks, env, st, src, ne, end),
             span_eq_lit(src, ns, nl, "Empty") || span_eq_lit(src, ns, nl, "Never") -> {
                 let h: u32 = |tm|::term_empty(@mutable ks.ta);
                 after_atom(ks, env, st, src, h, ne, end)
@@ -1401,6 +1409,7 @@ machine lower_expr_iter(
             11 -> cont_c3_a1(ks, env, st, src, val, p, end),
             12 -> cont_c3_a2(ks, env, st, src, val, p, end, a0),
             13 -> cont_c3_a3(ks, env, st, src, val, p, end, a0, a1),
+            14 -> identity_endpoints(ks, env, st, src, val, p, end),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
@@ -1527,6 +1536,15 @@ machine lower_expr_iter(
                 after_atom(ks, env, st, src, h, u32_inc(p, 1), end)
             },
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    // The type argument is explicit in Identity::<T>(x, y). Both endpoints
+    // use the ordinary identity formation rule already checked by the kernel.
+    machine identity_endpoints(ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], carrier: u32, pos: u32, end: u32) -> ExprRes terminates? {
+        let args: u32 = skip_ws(src, u32_inc(pos, 1), end);
+        transition byte_at(src, pos, end) == 62 && byte_at(src, args, end) == 40 && ps_push(st, 12, 0, carrier, 0) {
+            true -> parse_expr(ks, env, st, src, u32_inc(args, 1), end),
+            false -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_DUMMY_TERM }
         }
     }
     machine cont_c3_a1(

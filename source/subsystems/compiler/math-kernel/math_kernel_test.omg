@@ -618,7 +618,6 @@ machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |cert|::MathKerne
         && identity_verdict(ks, 47, 1) == |lvl|::ERR_OK
         && identity_verdict(ks, 45, 1) == |lvl|::ERR_TYPE_MISMATCH
         && identity_verdict(ks, 47, 2) == |lvl|::ERR_UNBOUND_VARIABLE
-
 }
 
 // In id(A: |foundation|::Type<0>, x: A): A, only x has the required type.
@@ -640,8 +639,36 @@ machine identity_verdict(ks: @mutable |cert|::MathKernelState, body: u32, import
     result.err
 }
 
+// Keep the mathematical type of an identity separate from evidence for it.
+// Even different Boolean endpoints form a type. Neither endpoint can be a type.
+machine test_authored_identity(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
+    verdict(ks, "f |f|::Type<0> |f|::Identity::<bool>(false,true)", 12) == |lvl|::ERR_OK
+        && verdict(ks, "f |f|::Strict<0> |f|::Identity::<bool>(false,true)", 14) == |lvl|::ERR_TYPE_MISMATCH
+        && verdict(ks, "f |f|::Type<0> |f|::Identity::<bool>(bool,true)", 12) != |lvl|::ERR_OK
+        && verdict(ks, "f |f|::Type<0> Two", 12) == |lvl|::ERR_UNBOUND_VARIABLE
+
+    machine verdict(ks: @mutable |cert|::MathKernelState, source: @[u8], type_length: u32) -> u8 terminates? {
+        let body: u64 = 3 + (type_length as u64);
+        transition body < source.length && source.length < 1024 {
+            true -> {
+                mutable definition: |cert|::MathDeclDesc = |cert|::math_decl_theorem(0, 1, 2, type_length,
+                    body as u32, (source.length - body) as u32);
+                definition.authored = true;
+                definition.file_id = 1;
+                let declarations: [|cert|::MathDeclDesc; 1] = [definition];
+                let aliases: [|cert|::FoundationAlias; 1] = [|cert|::FoundationAlias { file_id: 1, name_start: 0, name_len: 1 }];
+                mutable unused: [|cert|::MathParameter; 1];
+                mutable budget: |lvl|::Budget = |lvl|::budget_default();
+                let result: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, source, @declarations[..], @aliases[..], @unused[0..0], @mutable budget);
+                result.err
+            },
+            false -> |lvl|::ERR_DUMMY_TERM
+        }
+    }
+}
+
 // Leaf-frame dispatcher: allocates MathKernelState (~112 KiB) ONLY here and passes `@mutable ks`.
-// Returns 0 on all groups passing, or 1..12 identifying the first failing group.
+// Returns 0 on all groups passing, or 1..14 identifying the first failing group.
 public machine run_all_diag() -> u32 terminates? {
     mutable ks: |cert|::MathKernelState;
     transition test_g1_levels(@mutable ks) { true -> g2(@mutable ks), _ -> 1 }
@@ -679,7 +706,10 @@ public machine run_all_diag() -> u32 terminates? {
         transition test_g12_certificates_and_batch(ks) { true -> g13(ks), _ -> 12 }
     }
     machine g13(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_g13_ast_lowering_and_quotient_wiring(ks) { true -> 0, _ -> 12 }
+        transition test_g13_ast_lowering_and_quotient_wiring(ks) { true -> g14(ks), _ -> 13 }
+    }
+    machine g14(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
+        transition test_authored_identity(ks) { true -> 0, _ -> 14 }
     }
 }
 
