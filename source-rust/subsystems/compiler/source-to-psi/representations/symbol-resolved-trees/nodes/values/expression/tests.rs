@@ -244,15 +244,17 @@ fn expression_table_copies_table_payloads_without_tree_roundtrip() {
             value: open,
         },
     ]);
-    let root = source.insert(ExpressionNode::StructLiteral(TableStructLiteral {
-        zero_omitted_fields: false,
-        application_type: Default::default(),
-        type_name: DiagnosticName::generated("Room"),
-        type_symbol: SymbolHandle::from_arena_index(5),
-        case_name: None,
-        case_symbol: None,
-        fields,
-    }));
+    let root = source.insert(ExpressionNode::StructLiteral(Box::new(
+        TableStructLiteral {
+            zero_omitted_fields: false,
+            application_type: Default::default(),
+            type_name: DiagnosticName::generated("Room"),
+            type_symbol: SymbolHandle::from_arena_index(5),
+            case_name: None,
+            case_symbol: None,
+            fields,
+        },
+    )));
 
     let mut copied = ExpressionTable::new();
     let copied_root = copied.copy_from(&source, root);
@@ -615,7 +617,7 @@ fn insert_every_node_kind(table: &mut ExpressionTable) -> super::ExpressionHandl
         CompilerDerivedSelectionPartition::from_compiler_ordinal(9),
     );
     let arguments = table.insert_expression_handles([array, cast]);
-    let call = table.insert(ExpressionNode::Call(TableCallExpression {
+    let call = table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
         // This nominal call carries its declaration in target_symbol.
         callee: super::ExpressionHandle::invalid(),
         target_is_static: true,
@@ -629,7 +631,7 @@ fn insert_every_node_kind(table: &mut ExpressionTable) -> super::ExpressionHandl
         arguments,
         evidence_arguments: Box::from([DiagnosticName::generated("witness")]),
         operational_acknowledgement: Default::default(),
-    }));
+    })));
     table.set_source_span(call, span(30));
     table.attach_authored_selection_occurrences(call, [call_occurrence, root_occurrence]);
     table.set_authored_expression_exposure(
@@ -682,15 +684,17 @@ fn insert_every_node_kind(table: &mut ExpressionTable) -> super::ExpressionHandl
             value: cell,
         },
     ]);
-    let literal = table.insert(ExpressionNode::StructLiteral(TableStructLiteral {
-        zero_omitted_fields: false,
-        application_type: Default::default(),
-        type_name: DiagnosticName::generated("Room"),
-        type_symbol: SymbolHandle::from_arena_index(11),
-        case_name: Some(DiagnosticName::generated("Open")),
-        case_symbol: Some(SymbolHandle::from_arena_index(12)),
-        fields,
-    }));
+    let literal = table.insert(ExpressionNode::StructLiteral(Box::new(
+        TableStructLiteral {
+            zero_omitted_fields: false,
+            application_type: Default::default(),
+            type_name: DiagnosticName::generated("Room"),
+            type_symbol: SymbolHandle::from_arena_index(11),
+            case_name: Some(DiagnosticName::generated("Open")),
+            case_symbol: Some(SymbolHandle::from_arena_index(12)),
+            fields,
+        },
+    )));
     table.set_source_span(literal, span(60));
 
     let counter = insert_name(table, &["cell"], &[], SymbolHandle::invalid());
@@ -701,7 +705,7 @@ fn insert_every_node_kind(table: &mut ExpressionTable) -> super::ExpressionHandl
         qualifier_symbol: SymbolHandle::invalid(),
         member: DiagnosticName::generated("count"),
         position: None,
-        case_variant: Some(DiagnosticName::generated("Full")),
+        case_variant: Some(Box::new(DiagnosticName::generated("Full"))),
     }));
     let borrowed = table.insert(ExpressionNode::Borrow(TableBorrowExpression {
         target: count,

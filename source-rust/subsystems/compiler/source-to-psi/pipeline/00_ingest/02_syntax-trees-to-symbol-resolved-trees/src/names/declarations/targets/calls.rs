@@ -753,7 +753,7 @@ pub(in crate::names) fn assign_call_static_argument_symbol(
         && assign_projected_value_symbol(symbols, machine, subjects, argument)
         && let Some(field) = argument.evidence_projection.take()
     {
-        let value = projected_field_expression(symbols, machine, subjects, expressions, field);
+        let value = projected_field_expression(symbols, machine, subjects, expressions, *field);
         argument.type_reference = child_type_references.insert(value);
         return;
     }

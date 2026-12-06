@@ -408,7 +408,7 @@ impl CompletionScan {
         match trees.tables.bodies.expressions.expression(resolved) {
             ExpressionNode::Call(call) => Ok(self
                 .call(trees, call.target_symbol, &call.machine_arguments)?
-                .map(|index| (index, call))),
+                .map(|index| (index, call.as_ref()))),
             ExpressionNode::Name(path)
                 if self
                     .call_callees
