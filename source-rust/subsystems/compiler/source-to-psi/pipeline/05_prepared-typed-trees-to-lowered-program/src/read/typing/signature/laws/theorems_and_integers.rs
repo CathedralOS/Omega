@@ -4,16 +4,14 @@ impl<'p> Converter<'p, '_> {
     /// The laws of a theorem a quotient operation selects: a machine with
     /// no result.
     pub(super) fn theorem(&mut self, id: MachineId, theorem: MachineId) -> Checked<Vec<u32>> {
-        if self
-            .program
-            .signatures
-            .get(theorem)
-            .is_none_or(|signature| signature.result.is_some())
-        {
-            return Err(reject_signature(
+        let signature = self.program.signatures.get(theorem).ok_or_else(|| {
+            foreign_signature(
                 id,
-                "quotient operation that selects a theorem with a result",
-            ));
+                "quotient operation selected a theorem without a signature",
+            )
+        })?;
+        if signature.result.is_some() {
+            return Err(self.violation(id, "quotient operation must select a resultless theorem"));
         }
         self.laws(theorem)
     }
@@ -39,9 +37,9 @@ impl<'p> Converter<'p, '_> {
                 .zip(binders)
                 .all(|(&formal, &binder)| self.signature.arena.structurally_equal(formal, binder))
         {
-            return Err(reject_signature(
+            return Err(self.violation(
                 machine,
-                "theorem of a quotient operation over other than two representatives of each class and one value of each other argument",
+                "theorem of a quotient operation must take two representatives of each class and one value of each other argument",
             ));
         }
         let extra = (stated.formals.len() - binders.len()) as u32;
@@ -425,5 +423,219 @@ impl<'p> Converter<'p, '_> {
     /// The propositions as one type: each paired with the rest.
     pub(super) fn conjunction(&mut self, components: &[TermHandle]) -> Option<TermHandle> {
         self.signature.arena.product_type(components)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::laws::test_support::*;
+    use super::*;
+    use crate::body::Signature;
+    use semantic_vocabulary::{IntegerSign, IntegerType, ValueId};
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn theorems_and_integers_positive_violations_foreign_identities_and_rejections() {
+        let (typed, syms) = build_typed_trees();
+        let mut program = new_program(&typed);
+        let nat = add_nat_record(&mut program, &syms);
+        let mut bodies = IdTable::default();
+
+        let lift_span = sample_span(10, 25);
+        let thm_span = sample_span(30, 50);
+
+        let mut lift_sig = Signature::unread();
+        lift_sig.parameters = vec![ValueType::record(nat)];
+        lift_sig.result = Some(ValueType::record(nat));
+        let m_lift = add_machine(
+            &mut program,
+            &mut bodies,
+            syms.m1,
+            lift_sig,
+            empty_body(vec![ValueType::record(nat)]),
+            "lifted",
+            Some(lift_span),
+        );
+
+        let mut res_sig = Signature::unread();
+        res_sig.result = Some(ValueType::record(nat));
+        let m_with_result = add_machine(
+            &mut program,
+            &mut bodies,
+            syms.m2,
+            res_sig,
+            empty_body(Vec::new()),
+            "returns_value",
+            None,
+        );
+
+        let mut thm_sig = Signature::unread();
+        thm_sig.parameters = vec![ValueType::record(nat)];
+        let m_thm = add_machine(
+            &mut program,
+            &mut bodies,
+            syms.m3,
+            thm_sig,
+            empty_body(vec![ValueType::record(nat)]),
+            "congruence",
+            Some(thm_span),
+        );
+
+        let mut converter = new_converter(&program, &bodies, &[]);
+        let nat_entry = converter.data(m_lift, nat).expect("declare Nat");
+        let bool_entry = converter.boolean(m_lift).expect("declare bool");
+        let nat_ty = converter.constant(nat_entry);
+        let bool_ty = converter.constant(bool_entry);
+
+        // Positive: resultless theorem succeeds.
+        assert_eq!(
+            converter.theorem(m_lift, m_thm).expect("resultless"),
+            vec![]
+        );
+
+        // Violation (spec-invalid): quotient operation selecting a theorem with a result.
+        let err = converter.theorem(m_lift, m_with_result).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+        assert_eq!(err.source_span, Some(lift_span));
+
+        // ForeignIdentity: selecting a theorem MachineId without a signature row.
+        let missing_id = MachineId::new(99).expect("nonzero");
+        let err = converter.theorem(m_lift, missing_id).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // Push a law over [nat_ty] to exercise `seal`.
+        let var0 = converter.variable(0);
+        let goal_a = converter.signature.arena.insert(Term::Id {
+            ty: nat_ty,
+            left: var0,
+            right: var0,
+        });
+        let two_zero = converter.signature.arena.insert(Term::TwoZero);
+        let two_one = converter.signature.arena.insert(Term::TwoOne);
+        let goal_b = converter.signature.arena.insert(Term::Id {
+            ty: bool_ty,
+            left: two_zero,
+            right: two_one,
+        });
+        converter.signature.laws.push(Law {
+            machine: syms.m3,
+            clause: 0,
+            statement: 0,
+            formals: vec![nat_ty],
+            premises: Vec::new(),
+            goal: goal_a,
+            declared: None,
+            proof: LawProof::Direct(LawCase::default()),
+            formal_names: vec!["a".to_owned()],
+            machine_name: "congruence".to_owned(),
+            text: String::new(),
+            source: Some(thm_span),
+        });
+
+        // Violation (spec-invalid): wrong binder type or too few binders in `seal`.
+        let err = converter
+            .seal(m_thm, 0, &[bool_ty], &[], goal_a, "wrong type".to_owned())
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+        assert_eq!(err.source_span, Some(thm_span));
+
+        let err = converter
+            .seal(
+                m_thm,
+                0,
+                &[nat_ty, nat_ty],
+                &[],
+                goal_a,
+                "too few binders".to_owned(),
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+        assert_eq!(err.source_span, Some(thm_span));
+
+        // Positive: sealing with matching binders succeeds (and re-sealing same statement succeeds).
+        converter
+            .seal(m_thm, 0, &[nat_ty], &[], goal_a, "ok".to_owned())
+            .expect("matching seal");
+        converter
+            .seal(m_thm, 0, &[nat_ty], &[], goal_a, "ok".to_owned())
+            .expect("identical re-seal");
+
+        // Honest Unsupported: re-sealing same law with a structurally different statement.
+        let err = converter
+            .seal(m_thm, 0, &[nat_ty], &[], goal_b, "conflict".to_owned())
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        // ForeignIdentity: integer vocabulary/literal requested before `declare_integers`.
+        let err = converter.integer_vocabulary(m_lift).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        let err = converter
+            .integer_literal(m_lift, bignum::BigInt::from_i128(1))
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // Positive: declare integers and translate scalar, math term, and order proposition.
+        converter
+            .declare_integers(m_lift)
+            .expect("declare integer vocabulary");
+        let idx0 = converter.variable(0);
+        let scope = Integers {
+            indices: &[idx0],
+            payload: None,
+            inputs: &[],
+        };
+        let i32_ty = IntegerType::new(IntegerSign::Signed, 32).expect("i32");
+        let prop = Proposition::IntegerMathLessOrEqual(
+            IntegerMathTerm::Add(
+                Box::new(IntegerMathTerm::MathValue {
+                    value: ValueId::new(1).expect("nonzero"),
+                    source_type: i32_ty,
+                }),
+                Box::new(IntegerMathTerm::Embed(Box::new(ScalarTerm::Integer {
+                    value: IntegerValue::Signed(1),
+                    scalar_type: i32_ty,
+                }))),
+            ),
+            IntegerMathTerm::Embed(Box::new(ScalarTerm::Integer {
+                value: IntegerValue::Signed(10),
+                scalar_type: i32_ty,
+            })),
+        );
+        let mut components = Vec::new();
+        converter
+            .integer_proposition(m_lift, &prop, &scope, &mut components)
+            .expect("translate integer order");
+        assert_eq!(components.len(), 1);
+
+        // Honest Unsupported: out-of-range value, non-order proposition, and quotient term.
+        let bad_val = ScalarTerm::Value {
+            id: ValueId::new(9).expect("nonzero"),
+            scalar_type: ScalarType::Integer(i32_ty),
+        };
+        let err = converter
+            .integer_scalar(m_lift, &bad_val, &scope)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let quot_term = IntegerMathTerm::Quotient(
+            Box::new(IntegerMathTerm::Embed(Box::new(ScalarTerm::Integer {
+                value: IntegerValue::Signed(6),
+                scalar_type: i32_ty,
+            }))),
+            Box::new(IntegerMathTerm::Embed(Box::new(ScalarTerm::Integer {
+                value: IntegerValue::Signed(2),
+                scalar_type: i32_ty,
+            }))),
+        );
+        let err = converter
+            .integer_term(m_lift, &quot_term, &scope)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let non_order = Proposition::Disjunction(Vec::new());
+        let err = converter
+            .integer_proposition(m_lift, &non_order, &scope, &mut components)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
     }
 }

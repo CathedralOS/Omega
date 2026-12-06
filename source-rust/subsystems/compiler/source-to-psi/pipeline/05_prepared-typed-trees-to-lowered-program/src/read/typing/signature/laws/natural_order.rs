@@ -31,7 +31,9 @@ impl<'p> Converter<'p, '_> {
         let ExpressionKind::Slot(measure) = measure.kind else {
             return Err(not_ranked());
         };
-        let &(_, data) = formals.get(measure).ok_or_else(not_ranked)?;
+        let &(_, data) = formals
+            .get(measure)
+            .ok_or_else(|| foreign_signature(id, "ranking measure slot outside machine formals"))?;
         let order = self.natural_order(id, data)?;
         let [exhausted, step, sub_self] = self.within_lemmas(id, data, order)?;
         let count = formals.len();
@@ -82,7 +84,7 @@ impl<'p> Converter<'p, '_> {
             (0..shape.cases()).find(|&case| shape.arity(case) == 0),
             (0..shape.cases()).find(|&case| shape.arity(case) == 1),
         ) else {
-            return Err(reject_signature(id, "fuel without a zero and a successor"));
+            return Err(foreign_signature(id, "fuel without a zero and a successor"));
         };
         let all = types.len();
         let count = self.formals(id)?.len();
@@ -379,9 +381,13 @@ impl<'p> Converter<'p, '_> {
         data: u32,
         order: u32,
     ) -> Checked<([TermHandle; 2], TermHandle, TermHandle)> {
-        let SignatureEntryKind::Data { shape, .. } = &self.signature.entries[data as usize].kind
+        let Some(SignatureEntryKind::Data { shape, .. }) = self
+            .signature
+            .entries
+            .get(data as usize)
+            .map(|entry| &entry.kind)
         else {
-            return Err(reject_signature(
+            return Err(foreign_signature(
                 id,
                 "natural order over a value without cases",
             ));
@@ -390,7 +396,7 @@ impl<'p> Converter<'p, '_> {
             (0..shape.cases()).find(|&case| shape.arity(case) == 0),
             (0..shape.cases()).find(|&case| shape.arity(case) == 1),
         ) else {
-            return Err(reject_signature(
+            return Err(foreign_signature(
                 id,
                 "natural order over data without zero and successor",
             ));
@@ -731,7 +737,7 @@ impl<'p> Converter<'p, '_> {
                 }
                 let (&last, before) = values
                     .split_last()
-                    .ok_or_else(|| reject_signature(id, "mathematical record with no field"))?;
+                    .ok_or_else(|| foreign_signature(id, "mathematical record with no field"))?;
                 Ok(before.iter().rev().fold(last, |second, &first| {
                     self.signature.arena.insert(Term::Pair { first, second })
                 }))
@@ -741,5 +747,232 @@ impl<'p> Converter<'p, '_> {
                 "mathematical machine recursing on fuel with a result that is no data",
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::laws::test_support::*;
+    use super::*;
+    use crate::body::{Ranking, Signature};
+    use terminal_check_tables::RefusalReason;
+
+    fn slot_expr(slot: usize) -> Expression {
+        Expression {
+            call_context: None,
+            kind: ExpressionKind::Slot(slot),
+            result: None,
+            source: crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+        }
+    }
+
+    #[test]
+    fn natural_order_positive_foreign_identities_and_violations() {
+        let (typed, syms) = build_typed_trees();
+        let mut program = new_program(&typed);
+        let nat = add_nat_record(&mut program, &syms);
+        let mut bodies = IdTable::default();
+
+        // Unranked machine.
+        let mut unranked_sig = Signature::unread();
+        unranked_sig.parameters = vec![ValueType::record(nat)];
+        let m_unranked = add_machine(
+            &mut program,
+            &mut bodies,
+            syms.m1,
+            unranked_sig,
+            empty_body(vec![ValueType::record(nat)]),
+            "unranked",
+            None,
+        );
+        // Machine with out-of-range ranking slot.
+        let mut bad_rank_sig = Signature::unread();
+        bad_rank_sig.parameters = vec![ValueType::record(nat)];
+        bad_rank_sig.ranking = Some(Ranking::without_range(vec![slot_expr(5)]));
+        let m_bad_rank = add_machine(
+            &mut program,
+            &mut bodies,
+            syms.m2,
+            bad_rank_sig,
+            empty_body(vec![ValueType::record(nat)]),
+            "bad_rank",
+            None,
+        );
+        // Machine with two ranking measures.
+        let mut multi_rank_sig = Signature::unread();
+        multi_rank_sig.parameters = vec![ValueType::record(nat)];
+        multi_rank_sig.ranking = Some(Ranking::without_range(vec![slot_expr(0), slot_expr(0)]));
+        let m_multi = add_machine(
+            &mut program,
+            &mut bodies,
+            syms.m3,
+            multi_rank_sig,
+            empty_body(vec![ValueType::record(nat)]),
+            "multi_rank",
+            None,
+        );
+
+        let mut converter = new_converter(&program, &bodies, &[]);
+        let nat_entry = converter.data(m_unranked, nat).expect("declare Nat");
+        let bool_entry = converter.boolean(m_unranked).expect("declare bool");
+        let nat_ty = converter.constant(nat_entry);
+
+        // Positive: natural_terms on valid Peano Nat succeeds.
+        assert!(
+            converter
+                .natural_terms(m_unranked, nat_entry, nat_entry)
+                .is_ok()
+        );
+
+        // Positive: inhabitant on Boolean and nullary Data succeeds.
+        assert!(converter.inhabitant(m_unranked, bool_entry).is_ok());
+        assert!(converter.inhabitant(m_unranked, nat_entry).is_ok());
+
+        // ForeignIdentity: ranking measure slot outside formals.
+        let err = converter
+            .within(m_bad_rank, &[(nat_ty, nat_entry)])
+            .err()
+            .expect("ranking measure slot outside formals");
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: natural_terms on non-Data entry (Boolean).
+        let err = converter
+            .natural_terms(m_unranked, bool_entry, nat_entry)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: natural_terms & within_law on Data without zero and successor.
+        let no_zero_shape = PlainData::new(vec![vec![PlainField::Recursive]]).expect("1-case data");
+        let no_zero_entry = converter.push(
+            Declaration::assumption(0, nat_ty),
+            SignatureEntryKind::Data {
+                declaration: syms.nat,
+                shape: no_zero_shape,
+                type_identity: "NoZero".to_owned(),
+            },
+            "NoZero".to_owned(),
+        );
+        let err = converter
+            .natural_terms(m_unranked, no_zero_entry, nat_entry)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        let bad_within = Within {
+            data: no_zero_entry,
+            order: nat_entry,
+            measure: 0,
+            zero: LawCase::default(),
+            successor: LawCase::default(),
+            sub_self: 0,
+        };
+        let dummy_law = Law {
+            machine: syms.m1,
+            clause: 0,
+            statement: 0,
+            formals: Vec::new(),
+            premises: Vec::new(),
+            goal: nat_ty,
+            declared: None,
+            proof: LawProof::Direct(LawCase::default()),
+            formal_names: Vec::new(),
+            machine_name: "unranked".to_owned(),
+            text: String::new(),
+            source: None,
+        };
+        let err = converter
+            .within_law(m_unranked, &bad_within, &[nat_ty], dummy_law)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: mathematical Record entry with zero fields in inhabitant.
+        let empty_rec = converter.push(
+            Declaration::assumption(0, nat_ty),
+            SignatureEntryKind::Record {
+                declaration: syms.pair,
+                fields: Vec::new(),
+                strict_conditions: 0,
+                type_identity: "EmptyRec".to_owned(),
+            },
+            "EmptyRec".to_owned(),
+        );
+        let err = converter.inhabitant(m_unranked, empty_rec).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // Honest Unsupported: unranked or multi-measure `within`, missing natural order,
+        // missing natural lemma, non-nullary Data inhabitant, constrained Record inhabitant,
+        // dependent Record field inhabitant, and non-data TypeParameter inhabitant.
+        let err = converter
+            .within(m_unranked, &[(nat_ty, nat_entry)])
+            .err()
+            .expect("unranked within");
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let err = converter
+            .within(m_multi, &[(nat_ty, nat_entry)])
+            .err()
+            .expect("multi-measure within");
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let err = converter.natural_order(m_unranked, nat_entry).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let err = converter
+            .natural_lemma(
+                m_unranked,
+                nat_ty,
+                NaturalLemma {
+                    name: "sub_self",
+                    formals: 1,
+                    premises: &[],
+                    goal: nat_ty,
+                    refused: "missing sub_self",
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let err = converter.inhabitant(m_unranked, no_zero_entry).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let constrained_rec = converter.push(
+            Declaration::assumption(0, nat_ty),
+            SignatureEntryKind::Record {
+                declaration: syms.pair,
+                fields: vec![nat_ty],
+                strict_conditions: 1,
+                type_identity: "ConstrainedRec".to_owned(),
+            },
+            "ConstrainedRec".to_owned(),
+        );
+        let err = converter
+            .inhabitant(m_unranked, constrained_rec)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let dep_field = converter.variable(0);
+        let dep_rec = converter.push(
+            Declaration::assumption(0, nat_ty),
+            SignatureEntryKind::Record {
+                declaration: syms.pair,
+                fields: vec![dep_field],
+                strict_conditions: 0,
+                type_identity: "DepRec".to_owned(),
+            },
+            "DepRec".to_owned(),
+        );
+        let err = converter.inhabitant(m_unranked, dep_rec).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let type_param_entry = converter.push(
+            Declaration::assumption(0, nat_ty),
+            SignatureEntryKind::TypeParameter {
+                declaration: syms.mparam,
+            },
+            "T".to_owned(),
+        );
+        let err = converter
+            .inhabitant(m_unranked, type_param_entry)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
     }
 }

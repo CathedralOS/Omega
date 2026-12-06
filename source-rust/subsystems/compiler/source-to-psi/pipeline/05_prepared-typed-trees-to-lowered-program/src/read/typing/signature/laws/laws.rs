@@ -1,6 +1,18 @@
 use super::*;
 
 impl<'p> Converter<'p, '_> {
+    pub(super) fn violation(&self, id: MachineId, rule: impl Into<String>) -> Refusal {
+        let origin = self
+            .program
+            .machine_context(id)
+            .and_then(|row| row.names.declared)
+            .map_or(
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                crate::SourceOrigin::Authored,
+            );
+        crate::reject(id, origin, rule)
+    }
+
     /// The laws a machine with no result states, declaring them the first
     /// time. A machine that states none only cites; it is read at its call.
     pub(super) fn laws(&mut self, id: MachineId) -> Checked<Vec<u32>> {
@@ -14,7 +26,12 @@ impl<'p> Converter<'p, '_> {
             None => {}
             Some(Read::Laws(laws)) => return Ok(laws),
             Some(Read::Cites { .. }) => return Ok(Vec::new()),
-            Some(_) => return Err(reject_signature(id, "citation of a machine with a result")),
+            Some(_) => {
+                return Err(foreign_signature(
+                    id,
+                    "law table holds a non-law reading state for this machine",
+                ));
+            }
         }
         let outer = (
             std::mem::take(&mut self.callable_scope),
@@ -149,12 +166,6 @@ impl<'p> Converter<'p, '_> {
         let within = self.within.take();
         let mut over_fuel = Vec::new();
         if matches!(proof, LawProof::Fuel { .. }) {
-            if !own {
-                return Err(reject_signature(
-                    id,
-                    "law of a machine defined on fuel that only its requirement states",
-                ));
-            }
             let &(_, definition, ..) = self
                 .fueled
                 .iter()
@@ -169,11 +180,21 @@ impl<'p> Converter<'p, '_> {
             operands.extend(open.iter().copied());
             let result = self.signature.arena.apply_arguments(head, &operands);
             self.result_as = Some((id, result));
-            let read: Checked<Vec<_>> = signature
-                .ensures
-                .iter()
-                .map(|proposition| self.equality(id, proposition, &open, None))
-                .collect();
+            let read: Checked<Vec<_>> = if own {
+                signature
+                    .ensures
+                    .iter()
+                    .map(|proposition| self.equality(id, proposition, &open, None))
+                    .collect()
+            } else {
+                let satisfaction = satisfaction
+                    .expect("non-empty goals without own ensures come from a satisfaction");
+                satisfaction
+                    .ensures
+                    .iter()
+                    .map(|proposition| self.equality(id, proposition, &open, Some(satisfaction)))
+                    .collect()
+            };
             self.result_as = None;
             over_fuel = read?;
         }
@@ -445,12 +466,12 @@ impl<'p> Converter<'p, '_> {
             let codomain = codomain?;
             return Ok(self.signature.arena.insert(Term::Pi { domain, codomain }));
         }
-        let Proposition::DeclarationIdentity(clause) = proposition else {
-            return Err(reject_signature(id, "law guarantee other than an Identity"));
+        let clause = match proposition {
+            Proposition::DeclarationIdentity(clause) if !clause.is_float_meaning() => clause,
+            _ => {
+                return Err(reject_signature(id, "law guarantee other than an Identity"));
+            }
         };
-        if clause.is_float_meaning() {
-            return Err(reject_signature(id, "law guarantee other than an Identity"));
-        }
         clause
             .validate()
             .map_err(|_| foreign_signature(id, "malformed declaration Identity"))?;
@@ -598,7 +619,7 @@ impl<'p> Converter<'p, '_> {
             .template(machine)
             .map_or(&[][..], |template| template.callables.as_slice());
         if operands.len() < passed.len() {
-            return Err(reject_signature(
+            return Err(foreign_signature(
                 id,
                 "generic machine applied to too few machines",
             ));
@@ -750,7 +771,9 @@ impl<'p> Converter<'p, '_> {
                     .flatten()
                     .and_then(|formal| formals.get(formal))
                     .copied()
-                    .ok_or_else(|| reject_signature(id, "law names storage outside its formals"))?,
+                    .ok_or_else(|| {
+                        foreign_signature(id, "law names storage outside its formals")
+                    })?,
                 ClauseOperand::MathematicalApplication { machine, arguments } => {
                     let head = self.function(*machine)?;
                     let mut actuals: Vec<_> = arguments
@@ -813,7 +836,7 @@ impl<'p> Converter<'p, '_> {
                             return Err(foreign_signature(id, "quotient lost its declaration"));
                         };
                         let &[representative] = operands.as_slice() else {
-                            return Err(reject_signature(
+                            return Err(foreign_signature(
                                 id,
                                 "quotient applied to other than one value",
                             ));
@@ -853,7 +876,7 @@ impl<'p> Converter<'p, '_> {
                     ) =>
                 {
                     *formals.get(*position as usize).ok_or_else(|| {
-                        reject_signature(id, "callable argument outside its formals")
+                        foreign_signature(id, "callable argument outside its formals")
                     })?
                 }
                 // An integer formal denotes the exact value it holds.
@@ -953,7 +976,7 @@ impl<'p> Converter<'p, '_> {
                 let SignatureEntryKind::Data { shape, .. } =
                     &self.signature.entries[entry as usize].kind
                 else {
-                    return Err(reject_signature(id, "case of data without cases"));
+                    return Err(foreign_signature(id, "case of data without cases"));
                 };
                 return Ok(shape.constructor_entry(entry, case));
             }
@@ -1033,5 +1056,635 @@ impl<'p> Converter<'p, '_> {
             })? = Some(bound);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(super) mod test_support {
+    use super::*;
+    use crate::body::{CaseType, RecordField, RecordType, Signature, StorageShape};
+    use crate::read::places::RecordSource;
+    use crate::source_state::TypedTrees;
+    use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+    use source_provenance::DependencyScope;
+    use source_text::{SourceId, SourceSpan, Span};
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    pub(in super::super) struct FixtureSymbols {
+        pub(in super::super) nat: SymbolHandle,
+        pub(in super::super) zero: SymbolHandle,
+        pub(in super::super) succ: SymbolHandle,
+        pub(in super::super) prev: SymbolHandle,
+        pub(in super::super) pair: SymbolHandle,
+        pub(in super::super) pair_a: SymbolHandle,
+        pub(in super::super) quot: SymbolHandle,
+        pub(in super::super) rel: SymbolHandle,
+        pub(in super::super) trait_sym: SymbolHandle,
+        pub(in super::super) req_sym: SymbolHandle,
+        pub(in super::super) m1: SymbolHandle,
+        pub(in super::super) m2: SymbolHandle,
+        pub(in super::super) m3: SymbolHandle,
+        pub(in super::super) mparam: SymbolHandle,
+        pub(in super::super) external: SymbolHandle,
+    }
+
+    pub(in super::super) fn record_type(identity: &str, shape: StorageShape) -> RecordType {
+        RecordType {
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            cleanup: None,
+            identity: identity.to_owned(),
+            shape,
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        }
+    }
+
+    pub(in super::super) fn build_typed_trees() -> (TypedTrees, FixtureSymbols) {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let decls = builder.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Data, SymbolNameRef::Static("Nat")),
+                (SymbolKind::Data, SymbolNameRef::Static("Pair")),
+                (SymbolKind::Data, SymbolNameRef::Static("Quot")),
+                (SymbolKind::Machine, SymbolNameRef::Static("rel")),
+                (SymbolKind::Trait, SymbolNameRef::Static("OrderTrait")),
+                (SymbolKind::Machine, SymbolNameRef::Static("m1")),
+                (SymbolKind::Machine, SymbolNameRef::Static("m2")),
+                (SymbolKind::Machine, SymbolNameRef::Static("m3")),
+                (SymbolKind::Machine, SymbolNameRef::Static("external")),
+            ]),
+        );
+        let base = symbols::BUILTIN_TYPE_COUNT as u32;
+        let nat = decls.handle_at(base);
+        let pair = decls.handle_at(base + 1);
+        let quot = decls.handle_at(base + 2);
+        let rel = decls.handle_at(base + 3);
+        let trait_sym = decls.handle_at(base + 4);
+        let m1 = decls.handle_at(base + 5);
+        let m2 = decls.handle_at(base + 6);
+        let m3 = decls.handle_at(base + 7);
+        let external = decls.handle_at(base + 8);
+
+        let nat_cases = builder.insert_children(
+            nat,
+            [
+                (SymbolKind::Variant, SymbolNameRef::Static("Zero")),
+                (SymbolKind::Variant, SymbolNameRef::Static("Succ")),
+            ],
+        );
+        let zero = nat_cases.handle_at(0);
+        let succ = nat_cases.handle_at(1);
+        let prev = builder
+            .insert_children(succ, [(SymbolKind::Field, SymbolNameRef::Static("prev"))])
+            .handle_at(0);
+        let pair_a = builder
+            .insert_children(pair, [(SymbolKind::Field, SymbolNameRef::Static("a"))])
+            .handle_at(0);
+        let req_sym = builder
+            .insert_children(
+                trait_sym,
+                [(SymbolKind::Machine, SymbolNameRef::Static("req"))],
+            )
+            .handle_at(0);
+        let mparam = builder
+            .insert_children(
+                m1,
+                [(SymbolKind::MachineParameter, SymbolNameRef::Static("F"))],
+            )
+            .handle_at(0);
+
+        let typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        (
+            typed,
+            FixtureSymbols {
+                nat,
+                zero,
+                succ,
+                prev,
+                pair,
+                pair_a,
+                quot,
+                rel,
+                trait_sym,
+                req_sym,
+                m1,
+                m2,
+                m3,
+                mparam,
+                external,
+            },
+        )
+    }
+
+    pub(in super::super) fn new_program<'t>(typed: &'t TypedTrees) -> Program<'t> {
+        let mut program = Program::with_captures(
+            typed,
+            false,
+            DependencyScope::Product,
+            crate::shared_reading(typed),
+        );
+        program.mathematical = true;
+        program
+    }
+
+    pub(in super::super) fn add_nat_record(
+        program: &mut Program<'_>,
+        syms: &FixtureSymbols,
+    ) -> StructuralTypeId {
+        let nat_id = StructuralTypeId::new(program.records.len() as u64 + 1).expect("nonzero");
+        let record = record_type(
+            "Nat",
+            StorageShape::Sum(vec![
+                CaseType {
+                    id: StructuralCaseId::new(1).expect("nonzero"),
+                    identity: "Zero".to_owned(),
+                    fields: Vec::new(),
+                },
+                CaseType {
+                    id: StructuralCaseId::new(2).expect("nonzero"),
+                    identity: "Succ".to_owned(),
+                    fields: vec![RecordField {
+                        id: StructuralFieldId::new(1).expect("nonzero"),
+                        identity: "prev".to_owned(),
+                        value_type: ValueType::record(nat_id),
+                        byte_predicates: Default::default(),
+                    }],
+                },
+            ]),
+        );
+        let source = RecordSource {
+            declaration: syms.nat,
+            cases: vec![(syms.zero, Vec::new()), (syms.succ, vec![syms.prev])],
+            ..RecordSource::default()
+        };
+        program.records.push(record);
+        program.record_sources.push(source);
+        program.self_containing.push(nat_id);
+        program.self_containing.sort_unstable();
+        nat_id
+    }
+
+    pub(in super::super) fn add_machine(
+        program: &mut Program<'_>,
+        bodies: &mut IdTable<MachineId, Body>,
+        symbol: SymbolHandle,
+        signature: Signature,
+        body: Body,
+        name: &str,
+        declared: Option<SourceSpan>,
+    ) -> MachineId {
+        let id = program.reserve_row(symbol).expect("reserve machine");
+        *program.signatures.get_mut(id).expect("signature row") = signature;
+        if let Some(names) = program.machine_names_mut(id) {
+            names.machine = name.to_owned();
+            names.declared = declared;
+        }
+        bodies.push(body);
+        id
+    }
+
+    pub(in super::super) fn sample_span(start: usize, end: usize) -> SourceSpan {
+        SourceSpan::new(SourceId(1), Span::new(start, end))
+    }
+
+    pub(in super::super) fn empty_body(slots: Vec<ValueType>) -> Body {
+        Body {
+            assembly_target_requirement: Default::default(),
+            slots,
+            statements: Vec::new(),
+        }
+    }
+
+    pub(in super::super) fn new_converter<'p, 't>(
+        program: &'p Program<'t>,
+        bodies: &'p IdTable<MachineId, Body>,
+        satisfactions: &'p [Satisfaction],
+    ) -> Converter<'p, 't> {
+        let mut machines = IdTable::default();
+        let mut functions = IdTable::default();
+        for _ in program.symbols.iter() {
+            machines.push(Read::Unread);
+            functions.push(Read::Unread);
+        }
+        Converter {
+            type_parameters: vec![None; program.mathematical_type_binders.len()],
+            program,
+            bodies,
+            satisfactions,
+            signature: MathematicalSignature::default(),
+            named_definitions: vec![Read::Unread; program.typed.mathematical_definitions().len()],
+            named_machine_families: Vec::new(),
+            data: Vec::new(),
+            boolean: None,
+            function_types: Vec::new(),
+            machines,
+            functions,
+            fueled: Vec::new(),
+            equations: Vec::new(),
+            unfolding: None,
+            within: None,
+            result_as: None,
+            callable_scope: Vec::new(),
+            bound_values: Vec::new(),
+            generic_premises: Vec::new(),
+            held: Vec::new(),
+            witness_functions: Vec::new(),
+            pointwise_laws: Vec::new(),
+            stating_premises: false,
+            integers: None,
+            families: Vec::new(),
+            generic: Vec::new(),
+            named_records: Vec::new(),
+            declaring: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::*;
+    use super::*;
+    use crate::body::Signature;
+    use semantic_vocabulary::{
+        ClauseDeclaration, ClauseIdentity, IeeeFloatFormat, PlaceId, ScalarType,
+    };
+    use terminal_check_tables::RefusalReason;
+
+    fn nat_place_identity(nat: StructuralTypeId, left_place: u64, right_place: u64) -> Proposition {
+        Proposition::DeclarationIdentity(ClauseIdentity {
+            values: vec![
+                ClauseValue {
+                    carrier: ClauseCarrier::Structural(nat),
+                    operand: ClauseOperand::Input(StructuralCaseSubject::new(
+                        PlaceId::new(left_place).expect("nonzero"),
+                        Vec::new(),
+                    )),
+                },
+                ClauseValue {
+                    carrier: ClauseCarrier::Structural(nat),
+                    operand: ClauseOperand::Input(StructuralCaseSubject::new(
+                        PlaceId::new(right_place).expect("nonzero"),
+                        Vec::new(),
+                    )),
+                },
+            ],
+            left: 0,
+            right: 1,
+        })
+    }
+
+    #[test]
+    fn fuel_law_from_requirement_only_lowers_with_fuel_result() {
+        let (typed, syms) = build_typed_trees();
+        let mut program = new_program(&typed);
+        let nat = add_nat_record(&mut program, &syms);
+        let mut bodies = IdTable::default();
+        let mut sig = Signature::unread();
+        sig.parameters = vec![ValueType::record(nat)];
+        sig.result = Some(ValueType::record(nat));
+        let m1 = add_machine(
+            &mut program,
+            &mut bodies,
+            syms.m1,
+            sig,
+            empty_body(vec![ValueType::record(nat)]),
+            "fueled_op",
+            None,
+        );
+        let satisfactions = vec![Satisfaction {
+            machine: m1,
+            declaring_trait: syms.trait_sym,
+            requirement: syms.req_sym,
+            scope: vec![ValueType::record(nat)],
+            group: None,
+            ensures: vec![nat_place_identity(nat, 2, 1)],
+        }];
+
+        let mut converter = new_converter(&program, &bodies, &satisfactions);
+        let nat_entry = converter.data(m1, nat).expect("declare Nat");
+        let shape = converter.shape(nat_entry);
+        let pred_body = converter.canonical_pred(&shape, nat_entry, 0, 1);
+        let nat_ty = converter.constant(nat_entry);
+        let unary_ty = converter.signature.arena.insert(Term::Pi {
+            domain: nat_ty,
+            codomain: nat_ty,
+        });
+        let pred_entry = converter.push(
+            Declaration::definition(0, unary_ty, pred_body),
+            SignatureEntryKind::Function {
+                machine: syms.m2,
+                cases: None,
+            },
+            "pred".to_owned(),
+        );
+        let monus_body = converter.canonical_monus(&shape, nat_entry, 0, 1, pred_entry);
+        let binary_ty = converter.signature.arena.insert(Term::Pi {
+            domain: nat_ty,
+            codomain: unary_ty,
+        });
+        let _monus_entry = converter.push(
+            Declaration::definition(0, binary_ty, monus_body),
+            SignatureEntryKind::Function {
+                machine: syms.m3,
+                cases: None,
+            },
+            "saturating_sub".to_owned(),
+        );
+        let over_fuel = converter.push(
+            Declaration::assumption(0, binary_ty),
+            SignatureEntryKind::Function {
+                machine: syms.m1,
+                cases: None,
+            },
+            "fueled_op over fuel".to_owned(),
+        );
+        let fn_entry = converter.push(
+            Declaration::assumption(0, unary_ty),
+            SignatureEntryKind::Function {
+                machine: syms.m1,
+                cases: None,
+            },
+            "fueled_op".to_owned(),
+        );
+        *converter.functions.get_mut(m1).expect("fn row") = Read::Function(fn_entry);
+        converter.fueled.push((m1, over_fuel, nat_entry, 0));
+
+        let laws = converter
+            .read_laws(m1)
+            .expect("fuel law stated only by its requirement lowers");
+        assert_eq!(laws.len(), 1);
+        assert!(matches!(
+            converter.signature.laws[laws[0] as usize].proof,
+            LawProof::Fuel { .. }
+        ));
+    }
+
+    #[test]
+    fn laws_distinguishes_foreign_identities_and_violations() {
+        let (typed, syms) = build_typed_trees();
+        let mut program = new_program(&typed);
+        let nat = add_nat_record(&mut program, &syms);
+        let mut bodies = IdTable::default();
+
+        let mut sig1 = Signature::unread();
+        sig1.parameters = vec![ValueType::record(nat)];
+        let m1 = add_machine(
+            &mut program,
+            &mut bodies,
+            syms.m1,
+            sig1,
+            empty_body(vec![ValueType::record(nat)]),
+            "m1",
+            None,
+        );
+        let mut sig2 = Signature::unread();
+        sig2.parameters = vec![ValueType::record(nat)];
+        sig2.requires = vec![nat_place_identity(nat, 1, 1)];
+        let m2 = add_machine(
+            &mut program,
+            &mut bodies,
+            syms.m2,
+            sig2,
+            empty_body(vec![ValueType::record(nat)]),
+            "m2",
+            None,
+        );
+        program.template_bodies.push((
+            m1,
+            crate::read::templates::TemplateBody {
+                callables: vec![crate::read::templates::Callable {
+                    symbol: syms.mparam,
+                    name: "F".to_owned(),
+                    parameters: vec![ValueType::record(nat)],
+                    result: ValueType::record(nat),
+                }],
+                values: Vec::new(),
+                value: None,
+                citations: vec![(syms.external, Vec::new())],
+                lowered: false,
+            },
+        ));
+        program.template_bodies.push((
+            m2,
+            crate::read::templates::TemplateBody {
+                callables: vec![crate::read::templates::Callable {
+                    symbol: syms.mparam,
+                    name: "F".to_owned(),
+                    parameters: vec![ValueType::record(nat)],
+                    result: ValueType::record(nat),
+                }],
+                values: Vec::new(),
+                value: None,
+                citations: Vec::new(),
+                lowered: false,
+            },
+        ));
+        program
+            .quotients
+            .push(crate::read::quotients::QuotientRecord {
+                record: nat,
+                declaration: syms.quot,
+                identity: "Quot".to_owned(),
+                carrier: nat,
+                relation: syms.rel,
+                relation_name: "rel".to_owned(),
+                formula: nat_place_identity(nat, 1, 2),
+                rows: Vec::new(),
+            });
+
+        let mut converter = new_converter(&program, &bodies, &[]);
+        let nat_entry = converter.boolean(m1).expect("declare bool placeholder");
+        let nat_var = converter.variable(0);
+
+        // ForeignIdentity: non-law reading state in `self.machines`.
+        *converter.machines.get_mut(m1).expect("row") = Read::Function(0);
+        let err = converter.laws(m1).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        *converter.machines.get_mut(m1).expect("row") = Read::Unread;
+
+        // ForeignIdentity: template citation symbol missing from `program.symbols`.
+        let mut sig_with_goal = Signature::unread();
+        sig_with_goal.parameters = vec![ValueType::record(nat)];
+        sig_with_goal.ensures = vec![Proposition::DeclarationIdentity(ClauseIdentity {
+            values: vec![ClauseValue {
+                carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
+            }],
+            left: 0,
+            right: 0,
+        })];
+        let mut program_missing_cite = new_program(&typed);
+        let nat_missing = add_nat_record(&mut program_missing_cite, &syms);
+        let mut sig_missing = Signature::unread();
+        sig_missing.parameters = vec![ValueType::record(nat_missing)];
+        sig_missing.ensures = sig_with_goal.ensures;
+        let mut bodies_missing_cite = IdTable::default();
+        let m_cite = add_machine(
+            &mut program_missing_cite,
+            &mut bodies_missing_cite,
+            syms.m1,
+            sig_missing,
+            empty_body(Vec::new()),
+            "m_cite",
+            None,
+        );
+        program_missing_cite.template_bodies.push((
+            m_cite,
+            crate::read::templates::TemplateBody {
+                callables: Vec::new(),
+                values: Vec::new(),
+                value: None,
+                citations: vec![(syms.external, Vec::new())],
+                lowered: false,
+            },
+        ));
+        let mut conv_cite = new_converter(&program_missing_cite, &bodies_missing_cite, &[]);
+        let err = conv_cite.read_laws(m_cite).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: malformed DeclarationIdentity (out-of-bounds left/right).
+        let malformed = Proposition::DeclarationIdentity(ClauseIdentity {
+            values: Vec::new(),
+            left: 0,
+            right: 0,
+        });
+        let err = converter
+            .equality(m1, &malformed, &[nat_var], None)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: generic machine applied to too few machines in owed_by_machine.
+        let err = converter.owed_by_machine(m1, m2, &[]).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: ClauseOperand::Input naming storage outside formals.
+        let outside_storage = [ClauseValue {
+            carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+            operand: ClauseOperand::Input(StructuralCaseSubject::new(
+                PlaceId::new(9).expect("nonzero"),
+                Vec::new(),
+            )),
+        }];
+        let err = converter
+            .operands(m1, &outside_storage, &[nat_var], None)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: quotient entry is not SignatureEntryKind::Quotient.
+        converter.data.push((nat, nat_entry));
+        let quot_app = [ClauseValue {
+            carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+            operand: ClauseOperand::Application {
+                declaration: ClauseDeclaration::Source {
+                    supplier: None,
+                    member: (syms.quot.arena_index(), syms.quot.generation()),
+                },
+                arguments: Vec::new(),
+            },
+        }];
+        let err = converter
+            .operands(m1, &quot_app, &[nat_var], None)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: quotient applied to != 1 value.
+        let quot_entry = converter.push(
+            Declaration::assumption(0, nat_var),
+            SignatureEntryKind::Quotient {
+                declaration: syms.quot,
+                carrier: nat_entry,
+                relation: nat_entry,
+                laws: [0; 4],
+                type_identity: "Quot".to_owned(),
+            },
+            "Quot".to_owned(),
+        );
+        converter.data[0] = (nat, quot_entry);
+        let err = converter
+            .operands(m1, &quot_app, &[nat_var], None)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: callable Formal position outside formals.
+        let bad_callable = [ClauseValue {
+            carrier: ClauseCarrier::Scalar(ScalarType::Callable(
+                semantic_vocabulary::CallableContractId::new(1).expect("nonzero"),
+            )),
+            operand: ClauseOperand::Formal(5),
+        }];
+        // Declare a dummy function_type cache hit so carrier resolves first.
+        let contract = semantic_vocabulary::CallableContractId::new(1).expect("nonzero");
+        converter.function_types.push((contract, nat_entry));
+        let err = converter
+            .operands(m1, &bad_callable, &[nat_var], None)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: case of data whose entry is not SignatureEntryKind::Data.
+        let err = converter
+            .declaration(m1, syms.zero, Some(nat), None)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: Bind slot outside body slots.
+        let bind_out = Statement::Bind {
+            slot: 99,
+            value: Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(true),
+                result: Some(ValueType::plain(ScalarType::Boolean)),
+                source: crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            },
+        };
+        let mut slots = vec![None; 1];
+        let err = converter
+            .locals(m1, &[&bind_out], &mut slots, &[0])
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // Honest Unsupported: non-Identity proposition and float-meaning Identity.
+        let non_id = Proposition::Equal(ScalarTerm::Boolean(true), ScalarTerm::Boolean(true));
+        let err = converter
+            .equality(m1, &non_id, &[nat_var], None)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let float_id = Proposition::DeclarationIdentity(ClauseIdentity {
+            values: vec![ClauseValue {
+                carrier: ClauseCarrier::FloatMeaning(IeeeFloatFormat::Binary64),
+                operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
+            }],
+            left: 0,
+            right: 0,
+        });
+        let err = converter
+            .equality(m1, &float_id, &[nat_var], None)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        // Honest Unsupported: float carrier, missing machine parameter, unknown declaration.
+        let float_carrier = [ClauseValue {
+            carrier: ClauseCarrier::Scalar(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
+            operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
+        }];
+        let err = converter
+            .operands(m1, &float_carrier, &[nat_var], None)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let err = converter.callable_term(m1, syms.mparam, 0).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        let err = converter
+            .declaration(m1, syms.external, None, None)
+            .unwrap_err();
+        assert_eq!(err.reason, RefusalReason::Violation);
     }
 }
