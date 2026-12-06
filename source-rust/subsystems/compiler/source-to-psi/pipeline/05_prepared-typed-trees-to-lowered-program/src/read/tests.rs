@@ -616,11 +616,11 @@ fn both_runtime_call_forms_refuse_a_static_target_before_reading_the_callee() {
         let refusal = read.unwrap_err();
         assert_eq!(
             refusal.reason,
-            terminal_check_tables::RefusalReason::Unsupported
+            terminal_check_tables::RefusalReason::ForeignIdentity
         );
         assert_eq!(
             refusal.detail,
-            "call runtime call with static dispatch or evidence"
+            "runtime call with static dispatch or evidence"
         );
     }
 }

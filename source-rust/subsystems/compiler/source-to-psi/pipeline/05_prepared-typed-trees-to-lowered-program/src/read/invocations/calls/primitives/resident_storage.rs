@@ -2,7 +2,7 @@
 //! independent layout selection for the exact semantic value being stored.
 use crate::read::refuse_at;
 
-use super::{Checked, MachineId, Program, SourceOrigin, StaticInvocation, Unserved};
+use super::{Checked, MachineId, Program, SourceOrigin, StaticInvocation, Unserved, identity};
 use crate::source_state::{
     AccessContentShape, AccessExecutionDeclaration, AccessLifecycleOperation,
 };
@@ -23,6 +23,7 @@ impl Program<'_> {
             return Ok(());
         }
         let typed = self.typed;
+        let foreign = |reason| identity(id, reason);
         let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let Some(operation) = AccessExecutionDeclaration::authenticate(typed, invocation.target)
             .map_err(|error| crate::reject(id, source, error.message))?
@@ -44,45 +45,57 @@ impl Program<'_> {
             invocation.selection,
             invocation.binding,
         )?;
-        if invocation.unsupported || invocation.runtime_receiver {
+        if invocation.unsupported {
             return Err(unavailable(
                 "resident placement requires a direct source call to its sealed declaration",
             ));
         }
-        typed.bodyless_callable_signature(invocation.application, invocation.target)
-            .map_err(unavailable)?
-            .ok_or_else(|| unavailable("resident placement needs the prepared source call and its closed type arguments"))?;
+        if invocation.runtime_receiver {
+            return Err(crate::reject(
+                id,
+                source,
+                "resident placement requires a direct source call to its sealed declaration",
+            ));
+        }
+        typed
+            .bodyless_callable_signature(invocation.application, invocation.target)
+            .map_err(foreign)?
+            .ok_or_else(|| {
+                foreign(
+                    "resident placement needs the prepared source call and its closed type arguments",
+                )
+            })?;
         if !self.owns_call_arguments(
             id,
             invocation.application,
             operation.template(),
             invocation.authored_arguments,
         ) {
-            return Err(unavailable(
+            return Err(foreign(
                 "resident placement lost the operands of its source call",
             ));
         }
         let template = typed
             .machine(operation.template())
-            .ok_or_else(|| unavailable("resident placement lost its sealed declaration"))?;
+            .ok_or_else(|| foreign("resident placement lost its sealed declaration"))?;
         let Some([placement, schema, storage, _]) =
             typed.machine_type_parameters(template).as_array()
         else {
-            return Err(unavailable(
+            return Err(foreign(
                 "resident placement lost its source and storage binders",
             ));
         };
         let selected = |parameter| self.bound_type_argument(invocation.application, parameter);
         let (Some(schema), Some(storage)) = (selected(schema.symbol), selected(storage.symbol))
         else {
-            return Err(unavailable(
+            return Err(foreign(
                 "resident placement needs the selected source and storage type arguments",
             ));
         };
         let storage = self
             .source_scope
             .supplied_type_reference(typed, storage)
-            .map_err(unavailable)?;
+            .map_err(foreign)?;
         let Some(layout) = typed.layout_storage_arguments(storage.reference) else {
             // A closed checked data shape or primitive cannot be the opaque layout
             // constructor. An unresolved argument still needs preparation.
@@ -107,11 +120,11 @@ impl Program<'_> {
         let stored = storage
             .scope
             .supplied_type_reference(typed, layout.semantic_type)
-            .map_err(unavailable)?;
+            .map_err(foreign)?;
         let supplied = self
             .source_scope
             .supplied_type_reference(typed, schema)
-            .map_err(unavailable)?;
+            .map_err(foreign)?;
         let stored_id = stored.scope.index_identity(typed, stored.reference);
         let supplied_id = supplied.scope.index_identity(typed, supplied.reference);
         let (Some(stored_id), Some(supplied_id)) = (stored_id, supplied_id) else {
@@ -134,7 +147,7 @@ impl Program<'_> {
         // resident. Read both through the normal source type judgment so a
         // transparent alias and an inherited domain keep their identities.
         let placement = selected(placement.symbol)
-            .ok_or_else(|| unavailable("resident placement needs its selected type index"))?;
+            .ok_or_else(|| foreign("resident placement needs its selected type index"))?;
         self.resident_index(id, source, placement, schema)?;
         Err(unavailable(
             "resident placement needs evaluated layout, access policy, live content and the selected resource profile for this grant",

@@ -1,9 +1,23 @@
 use crate::read::refuse_at;
+use terminal_check_tables::{Refusal, RefusalReason, RefusalSite};
 /*
 The call family of the reader: which callee a call names, the static
 application and authored selection it must leave unused, and the call itself
 with its arguments.
 */
+
+pub(in crate::read::invocations) fn identity(
+    machine: MachineId,
+    detail: impl Into<String>,
+) -> Refusal {
+    Refusal {
+        reason: RefusalReason::ForeignIdentity,
+        site: RefusalSite::Machine(machine, Construct::Machine),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
 
 #[path = "static_arguments/callback_bindings.rs"]
 mod callback_bindings;
@@ -170,13 +184,10 @@ impl<'t> Program<'t> {
         selection: Option<StaticMachineTarget>,
     ) -> Checked<Expression> {
         if selection.is_some_and(|selection| selection.target != target) {
-            return Err(refuse_at(
-                id,
-                Unserved::Call("static call changed its selected target"),
-            ));
+            return Err(identity(id, "static call changed its selected target"));
         }
         if !target.is_valid() {
-            return Err(refuse_at(id, Unserved::Spelling("callee without a symbol")));
+            return Err(identity(id, "callee without a symbol"));
         }
         // Resolve executable entries to their machine owner. Trait requirements
         // also use state symbols, but keep their own signature identity.
@@ -192,10 +203,7 @@ impl<'t> Program<'t> {
                     .authored_declaration_selections()
                     .get(selection.occurrence)
                     .ok_or_else(|| {
-                        refuse_at(
-                            id,
-                            Unserved::Call("static call argument lost its authored selection"),
-                        )
+                        identity(id, "static call argument lost its authored selection")
                     })?;
                 self.visible_to_from(id, target, Some(*occurrence))?;
             }

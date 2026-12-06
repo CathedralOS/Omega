@@ -36,22 +36,30 @@ impl Program<'_> {
         else {
             return Ok(None);
         };
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
+        let foreign = |reason| identity(id, reason);
         let Some((CompilerPrimitive::Collection(checked), _)) = typed
             .compiler_primitive_schema(template_symbol)
-            .map_err(|_| unavailable("core indexing declaration lacks an authenticated schema"))?
+            .map_err(|_| foreign("core indexing declaration lacks an authenticated schema"))?
         else {
-            return Err(unavailable(
+            return Err(foreign(
                 "core indexing declaration lacks exact catalog custody",
             ));
         };
         if checked != primitive {
-            return Err(unavailable(
+            return Err(foreign(
                 "core indexing declaration schema differs from its primitive",
             ));
         }
-        if call.unsupported || call.runtime_receiver {
-            return Err(unavailable(
+        if call.unsupported {
+            return Err(refuse_at(
+                id,
+                Unserved::Call("core indexing call has unsupported call operands"),
+            ));
+        }
+        if call.runtime_receiver {
+            return Err(crate::reject(
+                id,
+                source,
                 "core indexing call has unsupported call operands",
             ));
         }
@@ -70,9 +78,9 @@ impl Program<'_> {
         } else {
             let header = typed
                 .bodyless_callable_signature(call.application, call.target)
-                .map_err(unavailable)?
+                .map_err(foreign)?
                 .ok_or_else(|| {
-                    unavailable("core indexing call lacks its checked applied declaration")
+                    foreign("core indexing call lacks its checked applied declaration")
                 })?;
             if !self.owns_call_arguments(
                 id,
@@ -80,7 +88,7 @@ impl Program<'_> {
                 declaration.symbol,
                 call.authored_arguments,
             ) {
-                return Err(unavailable(
+                return Err(foreign(
                     "core indexing operands belong to another application",
                 ));
             }
@@ -107,7 +115,11 @@ impl Program<'_> {
             | CollectionPrimitive::WriteArray => 3,
         };
         if formal_types.len() != expected_arity || call.arguments.len() != expected_arity {
-            return Err(unavailable("core indexing argument count mismatch"));
+            return Err(crate::reject(
+                id,
+                source,
+                "core indexing argument count mismatch",
+            ));
         }
 
         let access = match primitive {
@@ -140,7 +152,7 @@ impl Program<'_> {
         let (base, lent0_expr) = if is_array_op {
             let formal0_type = self.local_type(id, formal_types[0])?;
             let Some((referent_array, _)) = self.reference_referent(id, formal0_type)? else {
-                return Err(unavailable(
+                return Err(foreign(
                     "fixed-array core indexing operation lost its array reference formal",
                 ));
             };
@@ -154,7 +166,7 @@ impl Program<'_> {
             };
             let (lent, _) = self.lent(id, slots, call.arguments[0], &formal0, referent_array)?;
             let ExpressionKind::Borrow { place, .. } = &lent.kind else {
-                return Err(unavailable(
+                return Err(foreign(
                     "fixed-array core indexing operand did not form a borrow",
                 ));
             };
@@ -166,9 +178,7 @@ impl Program<'_> {
                     formal_types[0],
                     access == ReferenceAccess::Mutable,
                 )?
-                .ok_or_else(|| {
-                    unavailable("slice core indexing operation lost its slice formal")
-                })?;
+                .ok_or_else(|| foreign("slice core indexing operation lost its slice formal"))?;
             let formal0 = crate::Borrowed {
                 proof_fields: Vec::new(),
                 position: 0,
@@ -179,7 +189,7 @@ impl Program<'_> {
             };
             let (lent, _) = self.lent(id, slots, call.arguments[0], &formal0, formal0_type)?;
             let ExpressionKind::Borrow { place, .. } = &lent.kind else {
-                return Err(unavailable(
+                return Err(foreign(
                     "slice core indexing operand did not form a slice borrow",
                 ));
             };
@@ -188,9 +198,7 @@ impl Program<'_> {
         self.check_lent_actuals(id, slots, &[lent0_expr])?;
 
         let Some(base_type @ ValueType::Record(backing_row, _, _)) = base.result else {
-            return Err(unavailable(
-                "core indexing operand has no collection storage",
-            ));
+            return Err(foreign("core indexing operand has no collection storage"));
         };
         let u64_scalar =
             ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"));
@@ -198,7 +206,7 @@ impl Program<'_> {
         match primitive {
             CollectionPrimitive::ArrayView | CollectionPrimitive::ArrayViewMut => {
                 let Some(ValueType::Record(result_row, _, _)) = declared_result else {
-                    return Err(unavailable("core view operation lost its view result type"));
+                    return Err(foreign("core view operation lost its view result type"));
                 };
                 let (element, _, extent) = self.array_element(
                     id,
@@ -245,9 +253,7 @@ impl Program<'_> {
             }
             CollectionPrimitive::Range | CollectionPrimitive::RangeMut => {
                 let Some(ValueType::Record(result_row, _, _)) = declared_result else {
-                    return Err(unavailable(
-                        "core range operation lost its view result type",
-                    ));
+                    return Err(foreign("core range operation lost its view result type"));
                 };
                 let start = self.expression(
                     id,
@@ -264,7 +270,11 @@ impl Program<'_> {
                 if start.result != Some(ValueType::plain(u64_scalar))
                     || end.result != Some(ValueType::plain(u64_scalar))
                 {
-                    return Err(unavailable("core range endpoint must be a plain u64"));
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "core range endpoint must be a plain u64",
+                    ));
                 }
                 let desired_access = if primitive == CollectionPrimitive::RangeMut {
                     StructuralAccess::MutableBorrow
@@ -290,7 +300,7 @@ impl Program<'_> {
                             self.storage_type(id, elem_ref, val)?
                         }
                         _ => {
-                            return Err(unavailable(
+                            return Err(foreign(
                                 "core range operand is not a readable slice descriptor",
                             ));
                         }
@@ -328,7 +338,7 @@ impl Program<'_> {
                 };
                 let subslice_type = subslice_base
                     .result
-                    .ok_or_else(|| unavailable("core range lost its descriptor type"))?;
+                    .ok_or_else(|| foreign("core range lost its descriptor type"))?;
                 let contract = self.read_collection_contract(
                     id,
                     template_symbol,
@@ -364,13 +374,25 @@ impl Program<'_> {
                 let Some(index_scalar @ ScalarType::Integer(index_int)) =
                     index.result.and_then(ValueType::scalar)
                 else {
-                    return Err(unavailable("core index selector is not a fixed integer"));
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "core index selector is not a fixed integer",
+                    ));
                 };
                 if index_int.is_address() || !self.same_type(index.result, index_expected) {
-                    return Err(unavailable("core index selector carrier mismatch"));
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "core index selector carrier mismatch",
+                    ));
                 }
                 if !is_array_op && index_scalar != u64_scalar {
-                    return Err(unavailable("slice index selector must be u64"));
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "slice index selector must be u64",
+                    ));
                 }
 
                 let byte_view = !is_array_op && self.is_readable_byte_view(id, backing_row)?;
@@ -440,7 +462,9 @@ impl Program<'_> {
                 match primitive {
                     CollectionPrimitive::Read | CollectionPrimitive::ReadArray => {
                         if !self.data_type(id, element_storage)?.is_copyable() {
-                            return Err(unavailable(
+                            return Err(crate::reject(
+                                id,
+                                source,
                                 "reading a collection element by copy requires a copyable element type",
                             ));
                         }
@@ -451,7 +475,7 @@ impl Program<'_> {
                     | CollectionPrimitive::BorrowArray
                     | CollectionPrimitive::BorrowArrayMut => {
                         let expected_ref = declared_result.ok_or_else(|| {
-                            unavailable("core borrow operation lost its reference result type")
+                            foreign("core borrow operation lost its reference result type")
                         })?;
                         let borrow_expr = Expression {
                             call_context: None,
