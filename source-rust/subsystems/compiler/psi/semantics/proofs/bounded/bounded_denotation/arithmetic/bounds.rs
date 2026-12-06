@@ -563,19 +563,212 @@ impl Denotation {
                 .apply_arguments(id_head, &[lo_t, mod_t, x_t, lo_le_x, x_lt_lom]);
             return Ok(Some((x.clone(), x_t, eq)));
         }
-        let Some((_, mut r)) = x.sub(lo).div_rem(modulus) else {
+        let diff = x.sub(lo);
+        if !closed_predicates::PredicateBudget::admits_literal_bits(diff.bit_length()) {
+            return Ok(None);
+        }
+        let diff_t = self.math_literal(diff.clone())?;
+        let sub_eq = self.rem_eval_sub_big(x, lo)?;
+        let Some((rem_trunc, rem_t, rem_eq)) =
+            self.prove_closed_int_rem(&diff, modulus, diff_t, mod_t)?
+        else {
             return Ok(None);
         };
-        if r.is_negative() {
-            r = r.add(modulus);
-        }
-        let res = lo.add(&r);
-        let res_t = self.math_literal(res.clone())?;
-        let (core, _) = self.integer_div_ops()?;
+        let (core, div_ops) = self.integer_div_ops()?;
+        let (_, _, wrap_laws) = self.integer_wrap_laws()?;
         let int = self.constant(core.int);
-        let term = self.wrap_range_term(lo_t, mod_t, x_t)?;
-        let eq = self.id(int, term, res_t);
-        let evidence = self.decision(eq)?;
+        let add_fn = self.constant(core.int_add);
+        let sub_fn = self.constant(core.int_sub);
+        let rem_fn = self.constant(div_ops.int_rem);
+        let adj_fn = self.constant(div_ops.int_euc_mod_adjust);
+        let wrap_fn = self.constant(div_ops.int_wrap_range);
+        let sub_t = self.binary_terms(BinaryOp::Sub, x_t, lo_t)?;
+        let rem_sub_t = self.arena.apply_binary(rem_fn, sub_t, mod_t);
+        let rem_diff_t = self.arena.apply_binary(rem_fn, diff_t, mod_t);
+        // Unfold `int_wrap_range` under bound variables so WHNF stops at stuck
+        // `lo` instead of reducing closed `int_rem` on large numerals.
+        let wrap_def_eq = {
+            let v_lo = self.var(2);
+            let v_mv = self.var(1);
+            let v_x = self.var(0);
+            let w_v = self.arena.apply_arguments(wrap_fn, &[v_lo, v_mv, v_x]);
+            let s_v = self.arena.apply_binary(sub_fn, v_x, v_lo);
+            let r_v = self.arena.apply_binary(rem_fn, s_v, v_mv);
+            let a_v = self.arena.apply_binary(adj_fn, r_v, v_mv);
+            let rhs_v = self.arena.apply_binary(add_fn, v_lo, a_v);
+            let eq_ty = self.id(int, w_v, rhs_v);
+            let refl_v = self.refl(int, w_v);
+            let inner = self.lam(int, refl_v);
+            let mid = self.lam(int, inner);
+            let outer = self.lam(int, mid);
+            let pi_inner = self.pi(int, eq_ty);
+            let pi_mid = self.pi(int, pi_inner);
+            let pi_outer = self.pi(int, pi_mid);
+            let pos = self.position()?;
+            self.declarations
+                .push(Declaration::definition(0, pi_outer, outer));
+            let head = self.constant(pos);
+            self.arena.apply_arguments(head, &[lo_t, mod_t, x_t])
+        };
+        // Transport `int_sub x lo = diff` into `int_rem (_) mod_t` and compose with `rem_eq`.
+        let step_rem_sub = {
+            let shifted_lhs = shift(&mut self.arena, rem_sub_t, 0, 2);
+            let shifted_mod = shift(&mut self.arena, mod_t, 0, 2);
+            let v1 = self.var(1);
+            let rhs = self.arena.apply_binary(rem_fn, v1, shifted_mod);
+            let body = self.id(int, shifted_lhs, rhs);
+            let base = self.refl(int, rem_sub_t);
+            self.id_elim(int, sub_t, diff_t, sub_eq, base, body)
+        };
+        let full_rem_eq =
+            self.transitivity(int, rem_sub_t, rem_diff_t, rem_t, step_rem_sub, rem_eq);
+        // Transport `int_rem (int_sub x lo) mod_t = rem_t` into `int_add lo (int_euc_mod_adjust (_) mod_t)`.
+        let wrap_t = self.wrap_range_term(lo_t, mod_t, x_t)?;
+        let adj_rem_t = self.arena.apply_binary(adj_fn, rem_t, mod_t);
+        let add_adj_t = self.arena.apply_binary(add_fn, lo_t, adj_rem_t);
+        let step_wrap = {
+            let shifted_wrap = shift(&mut self.arena, wrap_t, 0, 2);
+            let shifted_lo = shift(&mut self.arena, lo_t, 0, 2);
+            let shifted_mod = shift(&mut self.arena, mod_t, 0, 2);
+            let v1 = self.var(1);
+            let adj_v1 = self.arena.apply_binary(adj_fn, v1, shifted_mod);
+            let rhs = self.arena.apply_binary(add_fn, shifted_lo, adj_v1);
+            let body = self.id(int, shifted_wrap, rhs);
+            self.id_elim(int, rem_sub_t, rem_t, full_rem_eq, wrap_def_eq, body)
+        };
+        let (r, r_t, adj_eq) = if !rem_trunc.is_negative() {
+            let Some(zero_le_rem) = self.big_le_numeral(&BigInt::zero(), &rem_trunc)? else {
+                return Ok(None);
+            };
+            let head = self.constant(wrap_laws.int_euc_mod_adjust_of_nonneg);
+            let eq = self
+                .arena
+                .apply_arguments(head, &[rem_t, mod_t, zero_le_rem]);
+            (rem_trunc, rem_t, eq)
+        } else {
+            // `int_euc_mod_adjust (NegSucc k) mv = int_add (NegSucc k) mv` via
+            // bound `(k, mv)` so WHNF never unfolds `int_add`.
+            let r = rem_trunc.add(modulus);
+            if !closed_predicates::PredicateBudget::admits_literal_bits(r.bit_length()) {
+                return Ok(None);
+            }
+            let r_t = self.math_literal(r.clone())?;
+            // Prove `Π(r mv : Int). int_lt r 0 -> Id Int (int_euc_mod_adjust r mv) (int_add r mv)`
+            // via `int_rec` so WHNF never unfolds `int_add` on closed numerals.
+            let (_, order, _) = self.integer_wrap_laws()?;
+            let Some(rem_lt_zero) = self.big_lt_numeral(&rem_trunc, &BigInt::zero())? else {
+                return Ok(None);
+            };
+            let adj_def_eq = {
+                let nat = self.constant(core.nat);
+                let zero = self.constant(core.int_zero);
+                let nonneg = self.constant(core.int_nonneg);
+                let negsucc = self.constant(core.int_negsucc);
+                let lt_fn = self.constant(core.int_lt);
+                let irec0 = self.arena.insert(Term::Constant {
+                    declaration: core.int_rec,
+                    levels: vec![mathematical_kernel::Level::Constant(0)],
+                });
+                let add_zero_left = self.constant(order.int_add_zero_left);
+                let le_lt_trans = self.constant(order.int_le_lt_trans);
+                let lt_irrefl = self.constant(order.int_lt_irrefl);
+                // Under `(r, mv)`:
+                // motive : λx. int_lt x 0 -> Id Int (int_euc_mod_adjust x mv) (int_add x mv)
+                let motive = {
+                    let x = self.var(0);
+                    let mv = self.var(1);
+                    let lt_x_0 = self.arena.apply_binary(lt_fn, x, zero);
+                    let adj_x = self.arena.apply_binary(adj_fn, x, mv);
+                    let add_x = self.arena.apply_binary(add_fn, x, mv);
+                    let eq_x = self.id(int, adj_x, add_x);
+                    let eq_x_shifted = shift(&mut self.arena, eq_x, 0, 1);
+                    let arr = self.pi(lt_x_0, eq_x_shifted);
+                    self.lam(int, arr)
+                };
+                // nonneg : λk. λh : int_lt (NonNeg k) 0. empty_elim target (int_lt_irrefl 0 (int_le_lt_trans 0 (NonNeg k) 0 (k, int_add_zero_left (NonNeg k)) h))
+                let nonneg_branch = {
+                    let k = self.var(1);
+                    let h = self.var(0);
+                    let mv = self.var(2);
+                    let nk = self.app(nonneg, k);
+                    let z_plus_nk_eq = self.app(add_zero_left, nk);
+                    let z_le_nk = self.pair(k, z_plus_nk_eq);
+                    let z_lt_z = self
+                        .arena
+                        .apply_arguments(le_lt_trans, &[zero, nk, zero, z_le_nk, h]);
+                    let absurd = self.arena.apply_binary(lt_irrefl, zero, z_lt_z);
+                    let adj_nk = self.arena.apply_binary(adj_fn, nk, mv);
+                    let add_nk = self.arena.apply_binary(add_fn, nk, mv);
+                    let target = self.id(int, adj_nk, add_nk);
+                    let body = self.empty_elim(target, absurd);
+                    let k0 = self.var(0);
+                    let nk0 = self.app(nonneg, k0);
+                    let h_ty = self.arena.apply_binary(lt_fn, nk0, zero);
+                    let lam_h = self.lam(h_ty, body);
+                    self.lam(nat, lam_h)
+                };
+                // negsucc : λk. λ_h : int_lt (NegSucc k) 0. Refl (int_add (NegSucc k) mv)
+                let negsucc_branch = {
+                    let k = self.var(1);
+                    let mv = self.var(2);
+                    let nk = self.app(negsucc, k);
+                    let add_nk = self.arena.apply_binary(add_fn, nk, mv);
+                    let body = self.refl(int, add_nk);
+                    let k0 = self.var(0);
+                    let nk0 = self.app(negsucc, k0);
+                    let h_ty = self.arena.apply_binary(lt_fn, nk0, zero);
+                    let lam_h = self.lam(h_ty, body);
+                    self.lam(nat, lam_h)
+                };
+                let r_v = self.var(1);
+                let applied_rec = self
+                    .arena
+                    .apply_arguments(irec0, &[motive, nonneg_branch, negsucc_branch, r_v]);
+                let lam_mv = self.lam(int, applied_rec);
+                let lam_r = self.lam(int, lam_mv);
+                // Type: Π(r mv : Int). int_lt r 0 -> Id Int (int_euc_mod_adjust r mv) (int_add r mv)
+                let ty = {
+                    let r_v = self.var(1);
+                    let mv_v = self.var(0);
+                    let lt_r_0 = self.arena.apply_binary(lt_fn, r_v, zero);
+                    let adj_r = self.arena.apply_binary(adj_fn, r_v, mv_v);
+                    let add_r = self.arena.apply_binary(add_fn, r_v, mv_v);
+                    let eq_r = self.id(int, adj_r, add_r);
+                    let eq_r_shifted = shift(&mut self.arena, eq_r, 0, 1);
+                    let arr = self.pi(lt_r_0, eq_r_shifted);
+                    let pi_mv = self.pi(int, arr);
+                    self.pi(int, pi_mv)
+                };
+                let pos = self.position()?;
+                self.declarations
+                    .push(Declaration::definition(0, ty, lam_r));
+                let head = self.constant(pos);
+                self.arena
+                    .apply_arguments(head, &[rem_t, mod_t, rem_lt_zero])
+            };
+            let add_rem_mod = self.arena.apply_binary(add_fn, rem_t, mod_t);
+            let add_eq = self.rem_eval_add_big(&rem_trunc, modulus)?;
+            let eq = self.transitivity(int, adj_rem_t, add_rem_mod, r_t, adj_def_eq, add_eq);
+            (r, r_t, eq)
+        };
+        let add_r_t = self.arena.apply_binary(add_fn, lo_t, r_t);
+        let step_adj = {
+            let shifted_lhs = shift(&mut self.arena, add_adj_t, 0, 2);
+            let shifted_lo = shift(&mut self.arena, lo_t, 0, 2);
+            let v1 = self.var(1);
+            let rhs = self.arena.apply_binary(add_fn, shifted_lo, v1);
+            let body = self.id(int, shifted_lhs, rhs);
+            let base = self.refl(int, add_adj_t);
+            self.id_elim(int, adj_rem_t, r_t, adj_eq, base, body)
+        };
+        let step_to_add_r = self.transitivity(int, wrap_t, add_adj_t, add_r_t, step_wrap, step_adj);
+        let res = lo.add(&r);
+        if !closed_predicates::PredicateBudget::admits_literal_bits(res.bit_length()) {
+            return Ok(None);
+        }
+        let res_t = self.math_literal(res.clone())?;
+        let final_add_eq = self.rem_eval_add_big(lo, &r)?;
+        let evidence = self.transitivity(int, wrap_t, add_r_t, res_t, step_to_add_r, final_add_eq);
         Ok(Some((res, res_t, evidence)))
     }
 
@@ -2329,7 +2522,7 @@ impl Denotation {
     }
 
     /// Prove `Id Int (int_mul a_term b_term) r_term` for arbitrary signed `BigInt`s without assumptions.
-    fn rem_eval_mul_big(
+    pub(super) fn rem_eval_mul_big(
         &mut self,
         a: &BigInt,
         b: &BigInt,
@@ -3950,7 +4143,7 @@ impl Denotation {
 
     /// Prove `Id Int (int_add applied_signed(a) applied_signed(b)) applied_signed(a + b)`
     /// for arbitrary signed `BigInt`s with zero assumptions.
-    fn rem_eval_add_big(
+    pub(super) fn rem_eval_add_big(
         &mut self,
         a: &BigInt,
         b: &BigInt,
@@ -4103,7 +4296,7 @@ impl Denotation {
 
     /// Prove `Id Int (int_sub applied_signed(a) applied_signed(b)) applied_signed(a - b)`
     /// for arbitrary signed `BigInt`s with zero assumptions.
-    fn rem_eval_sub_big(
+    pub(super) fn rem_eval_sub_big(
         &mut self,
         a: &BigInt,
         b: &BigInt,
