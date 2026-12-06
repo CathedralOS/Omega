@@ -26,7 +26,7 @@ So the walk reads the stores from the operations themselves
   operand into the fresh home.
 
 An operation that is none of these, reads no storage and has no scalar
-semantics is refused as `Unsupported`: it may store somewhere, and an
+semantics is refused as `ForeignIdentity`: it may store somewhere, and an
 operation left out here would be a store nothing reaches.
 
 The walk reads only this derived log; nothing else states what storage

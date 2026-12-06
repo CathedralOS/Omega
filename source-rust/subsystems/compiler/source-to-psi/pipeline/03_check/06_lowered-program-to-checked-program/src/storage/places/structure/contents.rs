@@ -888,6 +888,58 @@ impl crate::Bindings for EntryOwner<'_, '_> {
         self.observation(&leaf, ScalarType::Integer(scalar_type))
     }
 
+    fn byte_predicate(
+        &mut self,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let actual = self.beneath(root, path)?;
+        let readable = terminal_psi::StructuralParameterDeclaration::find_by_place(
+            &self.storage.lowered.structural_parameters,
+            actual.root,
+        )
+        .is_some_and(|formal| {
+            terminal_psi::structural_access_covers(
+                formal.access,
+                terminal_psi::StructuralAccess::SharedBorrow,
+            )
+        });
+        let shared_view = match self
+            .storage
+            .shape(&actual, Construct::Machine)
+            .map_err(crate::Unbound::Refused)?
+        {
+            Shape::View => true,
+            Shape::Typed(ty) => self
+                .storage
+                .module
+                .structural_type(ty)
+                .is_some_and(|ty| ty.shape.is_shared_readable_byte_view()),
+            _ => false,
+        };
+        if !readable || !shared_view {
+            return Err(crate::Unbound::Unproved(
+                "a byte predicate at entry requires a readable formal's shared byte view",
+            ));
+        }
+        let Some(canonical) = actual
+            .segments
+            .iter()
+            .map(super::super::bindings::canonical_segment)
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Err(crate::Unbound::Unproved(
+                "a byte predicate at entry requires a canonical storage path",
+            ));
+        };
+        Ok(ScalarTerm::byte_sequence_predicate(
+            predicate,
+            actual.root,
+            canonical,
+        ))
+    }
+
     fn case(
         &mut self,
         root: PlaceId,
@@ -1030,6 +1082,139 @@ mod tests {
                         .any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
             )),
             "writing a mutable parameter must not preserve its entry alignment premise: {mutated_verdict:?}"
+        );
+    }
+
+    fn judge_with_byte_observation(source: &str) -> Vec<crate::RouteVerdict> {
+        use std::sync::Arc;
+        let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../../../../source/library/core");
+        let full =
+            format!("use {{omega}}/language/core/byte_observation/byte_observation.omg;\n{source}");
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let user = sources
+            .add_checked_instance(
+                "contents/source.omg".into(),
+                full.as_str(),
+                "contents".into(),
+                Some(semantic_vocabulary::PackageKeyIdentity::from_digest([0x75; 32]).unwrap()),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let byte_obs_text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../../../source/library/core/byte_observation/byte_observation.omg"
+        ));
+        let byte_obs = sources
+            .add_checked_instance(
+                core_root.join("byte_observation/byte_observation.omg"),
+                byte_obs_text,
+                core_root.clone(),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let indexing_text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../../../source/library/core/indexing/indexing.omg"
+        ));
+        let indexing = sources
+            .add_checked_instance(
+                core_root.join("indexing/indexing.omg"),
+                indexing_text,
+                core_root.clone(),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(&full)
+            .tokenize()
+            .unwrap();
+        let mut syntax =
+            crate::frontend_fixture::parse_syntax_trees_with_id(user, &tokens).unwrap();
+        for (id, text) in [(byte_obs, byte_obs_text), (indexing, indexing_text)] {
+            let tokens = crate::frontend_fixture::Lexer::new(text)
+                .tokenize()
+                .unwrap();
+            crate::frontend_fixture::parse(&mut syntax, id, &tokens).unwrap();
+        }
+        let bindings = crate::resolution::test_support::fixture_local_and_core_imports(
+            &syntax, &sources, &core_root,
+        );
+        let resolved = crate::resolution::test_support::resolve_complete(
+            crate::resolution::ResolutionRequest {
+                syntax,
+                sources: Some(Arc::new(sources)),
+                top_level_bindings: bindings,
+                retained_base: None,
+            },
+        )
+        .expect("resolve contents byte observation fixture");
+        let typed = crate::typing::lower_symbol_resolved_trees(&resolved)
+            .expect("type contents byte observation fixture");
+        let typed = crate::prepare_fixture(typed);
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("lower contents byte observation fixture")
+        .program;
+        crate::judge_compilation(prepared)
+            .into_iter()
+            .map(|result| result.expect("judge contents byte observation fixture"))
+            .collect()
+    }
+
+    #[test]
+    fn data_requires_byte_predicate_supplies_entry_premise_and_rejects_unconstrained_twin() {
+        let constrained = r#"
+            public data AsciiWrap<'a>
+            requires |byte_observation|::ascii_only(self.bytes) {
+                bytes: @'a [u8];
+                count: u64;
+            }
+            public machine preserve<'a>(w: @AsciiWrap<'a>) -> u64
+            ensures |byte_observation|::ascii_only(w.bytes) {
+                w.count
+            }
+        "#;
+        let positive = judge_with_byte_observation(constrained);
+        assert!(
+            positive
+                .iter()
+                .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "data requires byte predicate must supply entry premise on shared formal: {positive:?}"
+        );
+
+        let unconstrained =
+            constrained.replace("requires |byte_observation|::ascii_only(self.bytes)", "");
+        let negative = judge_with_byte_observation(&unconstrained);
+        assert!(
+            negative.iter().any(|verdict| matches!(
+                verdict,
+                crate::RouteVerdict::Rejected { unproved, .. }
+                    if unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
+            )),
+            "unconstrained wrapper must reject at NormalGuarantee: {negative:?}"
         );
     }
 }

@@ -60,13 +60,36 @@ impl<'a> Storage<'a> {
         ordinal: u32,
         concerns: Construct,
     ) -> Checked<Backing> {
+        self.optional_cleanup_backing(references, place, edge, ordinal, concerns)?
+            .ok_or_else(|| {
+                crate::refusal(
+                    crate::storage::owned_cleanup::storage_family_refusal_reason(
+                        "captured storage family is empty",
+                    ),
+                    self.machine,
+                    concerns,
+                    "captured storage family is empty",
+                )
+            })
+    }
+
+    /// Like `cleanup_backing`, returning `Ok(None)` when every arrival of the
+    /// reference slot came from an inactive sum case (`Empty`).
+    pub(in crate::storage::places) fn optional_cleanup_backing(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        place: &Lineage,
+        edge: EdgeId,
+        ordinal: u32,
+        concerns: Construct,
+    ) -> Checked<Option<Backing>> {
         let (block, before) = self.graph.locate(ProgramPoint::BeforeCleanup {
             edge,
             action_ordinal: ordinal,
         })?;
         let borrowed_arrival = self.is_borrowed_arrival(place.root, concerns)?;
         if !borrowed_arrival && !place.segments.contains(&Segment::Referent) {
-            return Ok(Backing::direct(place.clone()));
+            return Ok(Some(Backing::direct(place.clone())));
         }
         let split = place
             .segments
@@ -91,24 +114,26 @@ impl<'a> Storage<'a> {
                 "cleanup observation needs an exact captured storage path",
             )
         })?;
-        let addresses = references
-            .captured_storage_family_at(
-                self.machine,
-                (block, crate::position(before, self.machine)?),
-                terminal_psi::InvocationOwner::Cleanup {
-                    edge,
-                    action_ordinal: ordinal,
-                },
-                &descriptor,
-            )
-            .map_err(|detail| {
-                crate::refusal(
+        let addresses = match references.captured_storage_family_at(
+            self.machine,
+            (block, crate::position(before, self.machine)?),
+            terminal_psi::InvocationOwner::Cleanup {
+                edge,
+                action_ordinal: ordinal,
+            },
+            &descriptor,
+        ) {
+            Ok(addresses) => addresses,
+            Err("captured storage family is empty") => return Ok(None),
+            Err(detail) => {
+                return Err(crate::refusal(
                     crate::storage::owned_cleanup::storage_family_refusal_reason(detail),
                     self.machine,
                     concerns,
                     detail,
-                )
-            })?;
+                ));
+            }
+        };
         let owner = if borrowed_arrival && !place.segments.contains(&Segment::Referent) {
             match self.root_kind(place.root, concerns)? {
                 StructuralPlaceKind::BlockParameter { block, .. } => Some(block),
@@ -118,6 +143,7 @@ impl<'a> Storage<'a> {
             None
         };
         self.captured_backing(place, suffix, addresses, owner, concerns)
+            .map(Some)
     }
 
     fn cleanup_untouched(
