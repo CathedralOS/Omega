@@ -133,7 +133,7 @@ pub(crate) fn parse_member_suffix<'tokens, 'source>(
         .insert(ExpressionNode::Member(TableMemberExpression {
             receiver: expression,
             access_source_span,
-            qualifier,
+            qualifier: qualifier.map(Box::new),
             member,
             position: None,
             case_variant: None,

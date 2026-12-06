@@ -283,10 +283,10 @@ pub enum TypeReferenceNode {
     },
     // The existing selection carrier preserves which path component
     // owns an application, before namespace resolution assigns its kind.
-    StaticSelection(crate::expression::StaticMachineArgument),
+    StaticSelection(Box<crate::expression::StaticMachineArgument>),
     /// The nominal type constructed by an applied literal. Resolution selects the
     /// declaration and removes a final case from the written path when present.
-    ConstructorCarrier(crate::expression::StaticMachineArgument),
+    ConstructorCarrier(Box<crate::expression::StaticMachineArgument>),
     Callable {
         signature: crate::item::StateSignatureHandle,
     },
@@ -307,7 +307,7 @@ impl TypeReferenceNode {
         use crate::expression::{StaticMachineArgument, StaticSymbolApplication};
         let (name, application) = match self {
             Self::StaticSelection(path) | Self::ConstructorCarrier(path) => {
-                return Some(path.clone());
+                return Some((**path).clone());
             }
             Self::Named(name) => (name, None),
             Self::Generic {
