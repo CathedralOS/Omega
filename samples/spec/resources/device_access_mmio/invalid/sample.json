@@ -1,1 +1,12 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["read"]}
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "field `command` is not readable under its access policy"
+  ],
+  "rejection_at": {
+    "file": "main.omg",
+    "line": 29,
+    "column": 74
+  }
+}
