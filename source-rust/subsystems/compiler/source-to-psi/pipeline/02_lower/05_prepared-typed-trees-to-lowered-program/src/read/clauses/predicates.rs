@@ -747,9 +747,6 @@ impl<'t> Program<'t> {
                     let ValueType::Scalar(scalar_type, _) = slot.value_type else {
                         unreachable!("Record handled above and Rigid has Qualification::NONE");
                     };
-                    if slot.erased {
-                        return unserved("erased formal in a domain with predicates");
-                    }
                     let Some(value) = entry.values.get(position).copied().flatten() else {
                         return Err(foreign_at(
                             id,
@@ -1594,14 +1591,38 @@ mod tests {
             erased: true,
             ..missing_val_slot[0]
         }];
-        let erased_scope = ClauseScope {
+        let erased_missing_val_scope = ClauseScope {
             slots: &erased_slot,
             values: &[None],
             ..empty_scope
         };
         assert_eq!(
             program
-                .signature_predicates(id, &erased_scope, &erased_scope, None)
+                .signature_predicates(
+                    id,
+                    &erased_missing_val_scope,
+                    &erased_missing_val_scope,
+                    None
+                )
+                .err()
+                .unwrap()
+                .reason,
+            ForeignIdentity
+        );
+
+        let erased_borrowed_slot = [Slot {
+            erased: true,
+            borrowed: Some(language_core::ReferenceAccess::Shared),
+            ..missing_val_slot[0]
+        }];
+        let erased_borrowed_scope = ClauseScope {
+            slots: &erased_borrowed_slot,
+            values: &[None],
+            ..empty_scope
+        };
+        assert_eq!(
+            program
+                .signature_predicates(id, &erased_borrowed_scope, &erased_borrowed_scope, None)
                 .err()
                 .unwrap()
                 .reason,

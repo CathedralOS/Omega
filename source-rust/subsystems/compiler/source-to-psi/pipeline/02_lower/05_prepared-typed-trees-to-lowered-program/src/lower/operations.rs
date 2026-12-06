@@ -288,6 +288,15 @@ impl Lowering<'_> {
                 self.erased_applications.push(term);
                 Ok(Witness::Application(index))
             }
+            (
+                ExpressionKind::Float(value),
+                Some(ValueType::Scalar(ScalarType::IeeeFloat(_), _)),
+            ) => {
+                let index = self.erased_applications.len();
+                self.erased_applications
+                    .push(semantic_vocabulary::ScalarTerm::IeeeFloatLiteral(*value));
+                Ok(Witness::Application(index))
+            }
             (ExpressionKind::Boolean(value), _) => Ok(Witness::Boolean(*value)),
             (ExpressionKind::ErasedApplication(term), _) => {
                 use semantic_vocabulary::ScalarTerm;

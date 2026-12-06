@@ -257,31 +257,115 @@ impl<'t> Program<'t> {
         let node = self.node(id, handle)?;
         let source = SourceOrigin::of(self.typed.expression_table.source_span(handle));
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
-        let (kind, result) = match node {
+        let (kind, result, qualification) = match node {
             ExpressionNode::MachineValue(_) => {
                 return Err(reject(id, source, "erased runtime machine construction"));
             }
+            ExpressionNode::Integer(literal)
+                if literal.landing().is_none()
+                    && matches!(expected, Some(ScalarType::IeeeFloat(_))) =>
+            {
+                let Some(ScalarType::IeeeFloat(format)) = expected else {
+                    unreachable!("float destination selected this landing");
+                };
+                let (value, _) = self.anonymous_float(id, handle, format)?;
+                (
+                    ExpressionKind::Float(value),
+                    ScalarType::IeeeFloat(format),
+                    Qualification::NONE,
+                )
+            }
             ExpressionNode::Integer(literal) => {
-                let (value, integer) = self.literal(id, literal, expected, source)?;
-                (ExpressionKind::Integer(value), ScalarType::Integer(integer))
+                Self::require_exact_integer_literal(id, literal)?;
+                let (kind, integer) =
+                    self.integer_literal_expression(id, literal, expected, source)?;
+                (kind, ScalarType::Integer(integer), Qualification::NONE)
             }
-            ExpressionNode::Boolean(value) => {
-                (ExpressionKind::Boolean(*value), ScalarType::Boolean)
+            ExpressionNode::Float(literal)
+                if literal.landing().is_none()
+                    && matches!(expected, Some(ScalarType::Integer(_))) =>
+            {
+                let landed = self.anonymous_value(
+                    id,
+                    handle,
+                    expected,
+                    crate::read::types::AnonymousLanding::Implicit,
+                )?;
+                let kind = match landed.integer.compact_literal(&landed.value) {
+                    Some(value) => ExpressionKind::Integer(value),
+                    None => ExpressionKind::WideInteger(Box::new(landed.value)),
+                };
+                (
+                    kind,
+                    ScalarType::Integer(landed.integer),
+                    Qualification::NONE,
+                )
             }
+            ExpressionNode::Float(literal) => {
+                let value = self.float_literal(id, literal, expected, source)?;
+                (
+                    ExpressionKind::Float(value),
+                    ScalarType::IeeeFloat(value.format()),
+                    Qualification::NONE,
+                )
+            }
+            ExpressionNode::Binary(_)
+                if self.wholly_anonymous(handle)
+                    && matches!(expected, Some(ScalarType::IeeeFloat(_))) =>
+            {
+                let Some(ScalarType::IeeeFloat(format)) = expected else {
+                    unreachable!("float destination selected this landing");
+                };
+                let (value, operators) = self.anonymous_float(id, handle, format)?;
+                if !operators.is_empty() {
+                    let owner = self.machine_symbol(id)?;
+                    self.complete_anonymous_operators(id, owner, &operators)?;
+                }
+                (
+                    ExpressionKind::Float(value),
+                    ScalarType::IeeeFloat(format),
+                    Qualification::NONE,
+                )
+            }
+            ExpressionNode::Binary(_) if self.wholly_anonymous(handle) => {
+                let landed = self.anonymous_value(
+                    id,
+                    handle,
+                    expected,
+                    crate::read::types::AnonymousLanding::Implicit,
+                )?;
+                if !landed.operators.is_empty() {
+                    let owner = self.machine_symbol(id)?;
+                    self.complete_anonymous_operators(id, owner, &landed.operators)?;
+                }
+                let kind = match landed.integer.compact_literal(&landed.value) {
+                    Some(value) => ExpressionKind::Integer(value),
+                    None => ExpressionKind::WideInteger(Box::new(landed.value)),
+                };
+                (
+                    kind,
+                    ScalarType::Integer(landed.integer),
+                    Qualification::NONE,
+                )
+            }
+            ExpressionNode::Boolean(value) => (
+                ExpressionKind::Boolean(*value),
+                ScalarType::Boolean,
+                Qualification::NONE,
+            ),
             ExpressionNode::Name(path) => {
                 self.enclosing_value_capture(id, path, source)?;
                 self.undeclared_data_member(id, path, source)?;
                 let slot = self.slot_of(id, slots, path)?;
                 let bound = &slots[slot];
                 match bound.value_type {
-                    ValueType::Scalar(scalar_type, Qualification::NONE) if !bound.homed => {
-                        (ExpressionKind::Slot(slot), scalar_type)
-                    }
-                    ValueType::Scalar(_, Qualification::NONE) => {
-                        return unserved("erased term that reads storage");
+                    ValueType::Scalar(scalar_type, qualification)
+                        if !bound.homed && bound.borrowed.is_none() =>
+                    {
+                        (ExpressionKind::Slot(slot), scalar_type, qualification)
                     }
                     ValueType::Scalar(..) => {
-                        return unserved("erased term of a qualified type");
+                        return unserved("erased term that reads storage");
                     }
                     ValueType::Record(_, _, _) | ValueType::Rigid(_) => {
                         return unserved("erased term of a data type");
@@ -298,7 +382,7 @@ impl<'t> Program<'t> {
                     .map(|(index, slot)| {
                         if slot.homed
                             || slot.borrowed.is_some()
-                            || !matches!(slot.value_type, ValueType::Scalar(_, Qualification::NONE))
+                            || !matches!(slot.value_type, ValueType::Scalar(..))
                         {
                             None
                         } else {
@@ -365,10 +449,14 @@ impl<'t> Program<'t> {
                         ExpressionKind::Slot(id.get() as usize - 1)
                     }
                     Some(ScalarTerm::Integer { value, .. }) => ExpressionKind::Integer(value),
+                    Some(ScalarTerm::WideInteger { ref value, .. }) => {
+                        ExpressionKind::WideInteger(value.clone())
+                    }
+                    Some(ScalarTerm::IeeeFloatLiteral(value)) => ExpressionKind::Float(value),
                     Some(ScalarTerm::Boolean(value)) => ExpressionKind::Boolean(value),
                     _ => return unserved("erased call without a denotational term"),
                 };
-                (kind, scalar)
+                (kind, scalar, Qualification::NONE)
             }
             // Evidence held in an erased field of data (`measured.evidence`)
             // is passed as the witness an erased local of evidence is
@@ -399,14 +487,18 @@ impl<'t> Program<'t> {
                 if !evidence {
                     return unserved("erased term other than a literal or a binding");
                 }
-                (ExpressionKind::Boolean(true), ScalarType::Boolean)
+                (
+                    ExpressionKind::Boolean(true),
+                    ScalarType::Boolean,
+                    Qualification::NONE,
+                )
             }
             _ => return unserved("erased term other than a literal or a binding"),
         };
         Ok(Expression {
             call_context: None,
             kind,
-            result: Some(ValueType::Scalar(result, Qualification::NONE)),
+            result: Some(ValueType::Scalar(result, qualification)),
             source,
         })
     }
