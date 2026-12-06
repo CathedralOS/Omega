@@ -965,36 +965,37 @@ pub(crate) fn discharge_inner(
     activity: &mut ProofSearchActivity,
 ) -> Checked<Discharge> {
     let mut prepared = prepare_discharge(elaboration, laws, None, activity)?;
-    let module = &elaboration.module;
-    let analyses = prepared
-        .take_analyses(module, &elaboration.nominal_calls)
-        .map_err(|error| {
-            refusal(
-                RefusalReason::ForeignIdentity,
-                error.machine(),
-                error
-                    .operation(module)
-                    .map(Construct::Operation)
-                    .unwrap_or(Construct::Machine),
-                &error.in_module(module),
-            )
-        })?;
-    let discharged = finish_discharge(
-        ElaborationView {
-            module: &elaboration.module,
-            sources: &elaboration.sources,
-            requirements: &elaboration.requirements,
-            nominal_calls: &elaboration.nominal_calls,
-            schemas: &elaboration.static_schemas,
-        },
-        &mut elaboration.tables,
-        prepared,
-        carried,
-        None,
-        &analyses,
-        activity,
-    )?;
-    drop(analyses);
+    let discharged = elaboration.with_provisional_provider_candidates(|elaboration| {
+        let module = &elaboration.module;
+        let analyses = prepared
+            .take_analyses(module, &elaboration.nominal_calls)
+            .map_err(|error| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    error.machine(),
+                    error
+                        .operation(module)
+                        .map(Construct::Operation)
+                        .unwrap_or(Construct::Machine),
+                    &error.in_module(module),
+                )
+            })?;
+        finish_discharge(
+            ElaborationView {
+                module: &elaboration.module,
+                sources: &elaboration.sources,
+                requirements: &elaboration.requirements,
+                nominal_calls: &elaboration.nominal_calls,
+                schemas: &elaboration.static_schemas,
+            },
+            &mut elaboration.tables,
+            prepared,
+            carried,
+            None,
+            &analyses,
+            activity,
+        )
+    })?;
     publish_rankings(&mut elaboration.module, &discharged.machines)?;
     Ok(discharged)
 }

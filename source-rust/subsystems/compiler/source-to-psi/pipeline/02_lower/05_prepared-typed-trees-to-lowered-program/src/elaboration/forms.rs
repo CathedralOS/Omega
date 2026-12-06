@@ -538,24 +538,20 @@ fn prepare_form<'source>(
     program.publication = publication;
     let entry_symbol = entry;
     let entry = program.machine(entry_symbol)?;
-    let boundary_requirement_callable = typed
-        .owned_conformance_realization(typed.lifetime_declaration_owner(entry_symbol))
-        .and_then(|(_, row)| {
-            let req_template = typed
-                .closed_requirement_application(row.requirement)
-                .map_or(row.requirement, |closed| closed.template);
-            typed
-                .trait_machine_signature(req_template)
-                .filter(|(owner, _)| owner.is_boundary)
-                .map(|(owner, declared)| {
-                    program.witness_boundary_requirement = Some((entry, req_template));
-                    (
-                        req_template,
-                        typed.trait_requirement_callable_identity_text(owner, declared),
-                    )
-                })
-        });
-    let mut prepared = finish_reading(
+    if let Some((_, row)) =
+        typed.owned_conformance_realization(typed.lifetime_declaration_owner(entry_symbol))
+    {
+        let req_template = typed
+            .closed_requirement_application(row.requirement)
+            .map_or(row.requirement, |closed| closed.template);
+        if typed
+            .trait_machine_signature(req_template)
+            .is_some_and(|(owner, _)| owner.is_boundary)
+        {
+            program.witness_boundary_requirement = Some((entry, req_template));
+        }
+    }
+    finish_reading(
         program,
         Some(entry),
         IdTable::default(),
@@ -563,17 +559,5 @@ fn prepare_form<'source>(
         None,
         None,
         parallel_machines,
-    )?;
-    if let Some((req_template, callable_text)) =
-        boundary_requirement_callable.filter(|(_, text)| !text.is_empty())
-    {
-        super::witnesses::record_witness_boundary_conformance(
-            typed,
-            &mut prepared.program,
-            entry,
-            req_template,
-            &callable_text,
-        );
-    }
-    Ok(prepared)
+    )
 }

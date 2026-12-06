@@ -639,6 +639,89 @@ impl Elaboration {
                 .map(move |arm| (machine, *arm))
         })
     }
+
+    /// Temporarily exposes prepared provider candidates and isolated witness
+    /// boundary conformances on `self.module` before `static_contracts::publish`
+    /// finalizes the canonical candidate table, then restores the original
+    /// module tables before returning.
+    pub fn with_provisional_provider_candidates<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved_provider_candidates =
+            std::mem::take(&mut self.module.interfaces.provider_candidates);
+        let saved_closed_conformances = self.module.proofs.closed_conformance_applications.len();
+        self.module
+            .proofs
+            .closed_conformance_applications
+            .extend(self.witness_boundary_conformances.iter().cloned());
+        if saved_provider_candidates.is_empty() {
+            self.module
+                .interfaces
+                .provider_candidates
+                .extend(self.provider_candidate_intents.iter().cloned());
+            for question in &self.static_conformances {
+                let Some(source) = &question.provider else {
+                    continue;
+                };
+                let crate::contracts::StaticImplementation::Machine(candidate) =
+                    question.implementation
+                else {
+                    continue;
+                };
+                let Some(boundary) = self.module.boundary_machine(source.boundary) else {
+                    continue;
+                };
+                let requirement = boundary.identity;
+                let callable = self
+                    .module
+                    .machine(candidate)
+                    .and_then(|machine| machine.declaration.as_ref())
+                    .map_or(terminal_psi::TerminalIdentityIndex::ABSENT, |decl| {
+                        decl.callable
+                    });
+                let provider_identity = self
+                    .module
+                    .identities
+                    .index_of(&source.provider_identity)
+                    .unwrap_or(terminal_psi::TerminalIdentityIndex::ABSENT);
+                self.module.interfaces.provider_candidates.push(
+                    terminal_psi::ProviderCandidateConformance {
+                        boundary: source.boundary,
+                        requirement_identity: requirement,
+                        source_requirement_identity: requirement,
+                        declaration_application: terminal_psi::TerminalIdentityIndex::ABSENT,
+                        receiving_application: terminal_psi::TerminalIdentityIndex::ABSENT,
+                        receiving_region_arguments: Vec::new(),
+                        provider_identity,
+                        provider_declaration: source.declaration.clone(),
+                        candidate_identity: callable,
+                        source_candidate_identity: callable,
+                        source_candidate_package_identity: None,
+                        candidate,
+                        signature: terminal_psi::ProviderSignature::empty(),
+                        refinement: terminal_psi::ProviderRefinement::empty(),
+                    },
+                );
+            }
+        } else {
+            self.module.interfaces.provider_candidates = saved_provider_candidates.clone();
+        }
+        // Final publication excludes ambiguous native/Omega bindings from closed
+        // provider proofs. Preserve the same refusal while the native candidate
+        // has only a checked-source intent and its published table is still empty.
+        for native in &self.external_provider_candidates {
+            for candidate in &mut self.module.interfaces.provider_candidates {
+                if candidate.boundary == native.requirement {
+                    candidate.provider_identity = terminal_psi::TerminalIdentityIndex::ABSENT;
+                }
+            }
+        }
+        let result = f(self);
+        self.module.interfaces.provider_candidates = saved_provider_candidates;
+        self.module
+            .proofs
+            .closed_conformance_applications
+            .truncate(saved_closed_conformances);
+        result
+    }
 }
 
 /// Borrows authored source groups without searching every declaration for every
