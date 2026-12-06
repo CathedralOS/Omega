@@ -9,7 +9,7 @@ pub(super) struct Elaboration<'a> {
     pub(super) context: &'a PropositionContext,
     pub(super) ambient_assumptions: &'a [Proposition],
     pub(super) axioms: &'a [Proposition],
-    pub(super) machine_parameter_values: &'a BTreeSet<ValueId>,
+    pub(super) machine_parameter_values: &'a [ValueId],
     pub(super) ambient: usize,
     pub(super) context_bindings: Vec<TermHandle>,
     pub(super) expected: TermHandle,
@@ -320,7 +320,7 @@ impl<'a> Elaboration<'a> {
         goal: &Proposition,
         assumptions: &'a [Proposition],
         semantic_axioms: &'a [Proposition],
-        machine_parameter_values: &'a BTreeSet<ValueId>,
+        machine_parameter_values: &'a [ValueId],
         prevalidated: bool,
     ) -> Result<Self, BoundedDenotationError> {
         if !prevalidated {

@@ -6,7 +6,7 @@ use semantic_vocabulary::{
 use std::slice::from_ref;
 
 use super::{
-    AcceptedPremise, AcceptedProofRule, BTreeSet, IntegerAffineBoundConversionError,
+    AcceptedPremise, AcceptedProofRule, IntegerAffineBoundConversionError,
     IntegerAffineWitnessError, IntegerCastBoundConversionError, IntegerCastChainWitnessError,
     IntegerCorrelatedForbiddenRootConversionError, IntegerCorrelatedForbiddenRootWitnessError,
     MathematicalCoreDecision, ProofError, ProofNode, ProofRule, Proposition, PropositionContext,
@@ -1319,7 +1319,7 @@ fn correlated_division_fixture() -> (
     PropositionContext,
     Vec<Proposition>,
     Vec<Proposition>,
-    BTreeSet<ValueId>,
+    Vec<ValueId>,
     ProofNode,
 ) {
     let integer_type = IntegerType::new(IntegerSign::Signed, 8).expect("signed carrier");
@@ -1385,7 +1385,7 @@ fn correlated_division_fixture() -> (
         context,
         semantic_axioms,
         requirements,
-        BTreeSet::from([ValueId::new(100).expect("root")]),
+        vec![ValueId::new(100).expect("root")],
         proof,
     )
 }
@@ -1434,7 +1434,7 @@ fn correlated_forbidden_root_rule_rejects_nonparameter_root_and_forged_conclusio
             &proof.conclusion,
             &requirements,
             &axioms,
-            &BTreeSet::from([ValueId::new(999).expect("unrelated parameter")]),
+            &[ValueId::new(999).expect("unrelated parameter")],
             &proof,
         ),
         Err(ProofError::IntegerCorrelatedForbiddenRootWitness(
@@ -1449,7 +1449,7 @@ fn correlated_forbidden_root_rule_rejects_nonparameter_root_and_forged_conclusio
             &forged.conclusion,
             &requirements,
             &axioms,
-            &BTreeSet::from([ValueId::new(100).expect("root")]),
+            &[ValueId::new(100).expect("root")],
             &forged,
         ),
         Err(ProofError::IntegerCorrelatedForbiddenRootConversion(
@@ -1515,7 +1515,7 @@ fn deep_logical_assumption_admission_uses_default_stack_and_exact_premise() {
         context.validate(&goal).expect("the whole source goal is admitted");
         eprintln!("8192-node assumption prepared; begin complete current-thread admission valid={valid}");
         let before = bounded_verification_entries();
-        let result = super::accept_certificate_with_machine_parameters(&context, &goal, &assumptions, &[], &BTreeSet::new(), &proof);
+        let result = super::accept_certificate_with_machine_parameters(&context, &goal, &assumptions, &[], &[], &proof);
         if valid {
             let accepted = result.expect("exact logical assumption is independently kernel judged");
             assert_eq!(accepted.assumptions.len(), 1);
@@ -1590,7 +1590,7 @@ fn deep_scalar_assumption_admission_uses_default_stack_and_exact_premise() {
         let assumptions = [statement(depth, true)];
         let proof = ProofNode { conclusion: statement(depth, valid), rule: ProofRule::Assumption { index: 0 } };
         let before = bounded_verification_entries();
-        let result = super::accept_certificate_with_machine_parameters(&context, &goal, &assumptions, &[], &BTreeSet::new(), &proof);
+        let result = super::accept_certificate_with_machine_parameters(&context, &goal, &assumptions, &[], &[], &proof);
         if valid {
             let accepted = result.expect("within the kernel's existing allowance, the complete exact scalar premise is kernel judged");
             assert_eq!(accepted.assumptions.len(), 1);
@@ -1657,7 +1657,7 @@ fn deep_open_integer_admission_preserves_exact_premises_on_default_stack() {
                 &goal,
                 &assumptions,
                 &[],
-                &BTreeSet::new(),
+                &[],
                 &proof,
             );
             if valid {
