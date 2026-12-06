@@ -5269,4 +5269,26 @@ fn spec_ruled_family_and_float_meaning_refusals_reject_as_violations() {
             .unwrap_err(),
         "float meaning call returns a different declared type",
     );
+
+    // 4. `evidence_field_indices` and `family_record`: valid indexed field succeeds; unapplied
+    //    reference and non-case family member reject as `Violation`.
+    let family_data = typed
+        .unique_data_definition_by_symbol(indexed_family)
+        .unwrap();
+    let family_params = typed.data_type_parameters(family_data);
+    assert!(
+        program
+            .evidence_field_indices(id, family_params, indexed_ref)
+            .is_ok()
+    );
+    expect_violation(
+        program
+            .evidence_field_indices(id, family_params, plain_ref)
+            .unwrap_err(),
+        "indexed data named without its indices",
+    );
+    expect_violation(
+        program.family_record(id, family_data).unwrap_err(),
+        "indexed data with a field outside a case",
+    );
 }
