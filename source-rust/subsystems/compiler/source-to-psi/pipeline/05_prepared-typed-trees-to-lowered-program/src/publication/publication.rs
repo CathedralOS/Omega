@@ -9,6 +9,25 @@ pub(crate) mod selection_questions;
 
 use crate::Elaboration;
 use semantic_vocabulary::MachineId;
+use terminal_check_tables::{Construct, Refusal, RefusalReason, RefusalSite};
+
+pub(crate) fn identity(machine: MachineId, detail: impl Into<String>) -> Refusal {
+    identity_at(machine, Construct::Machine, detail)
+}
+
+pub(crate) fn identity_at(
+    machine: MachineId,
+    concerns: Construct,
+    detail: impl Into<String>,
+) -> Refusal {
+    Refusal {
+        reason: RefusalReason::ForeignIdentity,
+        site: RefusalSite::Machine(machine, concerns),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
 
 pub use lowered_source_publication::DesignatedOperands;
 pub(crate) use lowered_source_publication::{
@@ -61,7 +80,7 @@ impl PreparedProgram<'_> {
                 .as_ref()
                 .is_some_and(|prepared| !prepared.rows.is_empty());
             if calling || providers {
-                return Err(crate::read::services::unavailable(
+                return Err(identity(
                     pending.context,
                     format!(
                         "a check form still owes source publication (calling declarations: {calling}; provider declarations: {providers}); actual proof-scope publication is required"
@@ -70,7 +89,7 @@ impl PreparedProgram<'_> {
             }
         }
         if let Some(selected) = self.selected_calls.first() {
-            return Err(crate::read::services::unavailable(
+            return Err(identity(
                 selected.key.0,
                 "a check form still has exact selected-call publication associations",
             ));
@@ -80,7 +99,7 @@ impl PreparedProgram<'_> {
 
     pub(crate) fn finalize_check_form(mut self) -> terminal_check_tables::Checked<Self> {
         if let Some((owner, _)) = self.prepared_applications.first() {
-            return Err(crate::read::services::unavailable(
+            return Err(identity(
                 *owner,
                 "check-form source publication needs its completed specialization headers",
             ));
@@ -124,7 +143,7 @@ pub(crate) fn finalize_source(
     if let Some(pending) = &pending
         && !std::ptr::eq(typed, pending.source)
     {
-        return Err(crate::read::services::unavailable(
+        return Err(identity(
             pending.context,
             "pending source publication belongs to another frozen source owner",
         ));

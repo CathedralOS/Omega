@@ -15,6 +15,7 @@ use terminal_psi::{
 };
 
 use crate::body::{DomainInstance, DomainSet, Policy, Qualification, ValueType};
+use crate::publication::{identity, identity_at};
 use crate::{Unserved, refuse};
 
 /// Structural domain declarations paired with the source instance and type that
@@ -63,13 +64,7 @@ pub(crate) fn publish_access_plans(
     source: &crate::read::Program<'_>,
     module: &mut terminal_psi::TerminalModule,
 ) -> Checked<()> {
-    let unavailable = |detail| {
-        refuse(
-            diagnostic,
-            Construct::Machine,
-            Unserved::Declaration(detail),
-        )
-    };
+    let foreign = |detail| identity(diagnostic, detail);
     let typed = source.typed;
     let mut identities = std::mem::take(&mut module.identities).into_builder();
     let result = (|| {
@@ -78,7 +73,13 @@ pub(crate) fn publish_access_plans(
         ) {
             Ok(sources) => sources,
             Err(_) if identities.is_invocation_scoped() => Vec::new(),
-            Err(_) => return Err(unavailable("access rules lost their source identity")),
+            Err(_) => {
+                return Err(refuse(
+                    diagnostic,
+                    Construct::Machine,
+                    Unserved::Declaration("access rules lost their source identity"),
+                ));
+            }
         };
         let domains = source
             .declared_domains
@@ -125,18 +126,18 @@ pub(crate) fn publish_access_plans(
                 continue;
             }
             let identity =
-                domain_identity(typed, &sources, instance, &mut identities).map_err(unavailable)?;
+                domain_identity(typed, &sources, instance, &mut identities).map_err(foreign)?;
             let identity = if byte_domain {
                 let carrier_identity = module
                     .structural_type(carrier)
-                    .ok_or_else(|| unavailable("byte access rules lost their exact carrier"))?
+                    .ok_or_else(|| foreign("byte access rules lost their exact carrier"))?
                     .identity;
                 crate::lower::places::byte_domain_identity(
                     &mut identities,
                     identity,
                     carrier_identity,
                 )
-                .map_err(unavailable)?
+                .map_err(foreign)?
             } else {
                 identity
             };
@@ -147,24 +148,24 @@ pub(crate) fn publish_access_plans(
                 .filter(|row| row.identity == identity && row.carrier == carrier);
             let domain = matches
                 .next()
-                .ok_or_else(|| unavailable("access rules lost their exact declared domain"))?;
+                .ok_or_else(|| foreign("access rules lost their exact declared domain"))?;
             if matches.next().is_some() || domain.access_policy.is_some() {
-                return Err(unavailable(
+                return Err(foreign(
                     "access rules have more than one canonical domain owner",
                 ));
             }
             let subject = typed
                 .data_application_definition(definition.target_type)
                 .or_else(|| typed.closed_data_definition(definition.target_type))
-                .ok_or_else(|| unavailable("access rules have no exact subject declaration"))?;
+                .ok_or_else(|| foreign("access rules have no exact subject declaration"))?;
             let authority = crate::source_state::reflection::construction::schema_query_authority(
                 typed,
                 definition.symbol,
                 subject.symbol,
             )
-            .map_err(|_| unavailable("access rules lost their original query author"))?;
+            .map_err(|_| foreign("access rules lost their original query author"))?;
             if checked.normalized.schema.authority() != &authority {
-                return Err(unavailable(
+                return Err(foreign(
                     "access rules changed their subject query's original visibility",
                 ));
             }
@@ -184,7 +185,7 @@ pub(crate) fn publish_access_plans(
                 &mut identities,
                 &checked.normalized,
                 &regions,
-                &unavailable,
+                &foreign,
             )?;
             domain.access_policy = Some(bound);
         }
@@ -203,7 +204,7 @@ fn bind_access_plan(
         schema_reflection::SchemaNodeHandle,
         Option<Vec<terminal_psi::StructuralPathSegment>>,
     )],
-    unavailable: &impl Fn(&'static str) -> terminal_check_tables::Refusal,
+    foreign: &impl Fn(&'static str) -> terminal_check_tables::Refusal,
 ) -> Checked<terminal_psi::StructuralDomainAccessPlan> {
     let mut requested = Vec::new();
     requested.extend(normalized.issuance.iter().flatten().cloned());
@@ -215,11 +216,11 @@ fn bind_access_plan(
     let bindings = crate::source_state::reflection::construction::callable_description_sources(
         typed, &requested,
     )
-    .map_err(|_| unavailable("access caller descriptions lost their exact source applications"))?;
+    .map_err(|_| foreign("access caller descriptions lost their exact source applications"))?;
     let mut callers = Vec::with_capacity(bindings.len());
     for (description, selected, _) in bindings {
         let route = crate::declare::access_caller_route(typed, sources, &selected, identities)
-            .map_err(unavailable)?;
+            .map_err(foreign)?;
         callers.push((description.clone(), route));
     }
     callers.sort_unstable_by(|left, right| left.0.cmp(&right.0));
@@ -228,13 +229,13 @@ fn bind_access_plan(
             regions
                 .binary_search_by_key(&node, |(node, _)| *node)
                 .map(|index| regions[index].clone())
-                .map_err(|_| unavailable("access rule has no exact canonical region"))
+                .map_err(|_| foreign("access rule has no exact canonical region"))
         },
         |description| {
             callers
                 .binary_search_by(|(candidate, _)| candidate.cmp(&description))
                 .map(|index| callers[index].clone())
-                .map_err(|_| unavailable("access rule has no complete canonical caller"))
+                .map_err(|_| foreign("access rule has no complete canonical caller"))
         },
     )
 }
@@ -266,19 +267,24 @@ struct EstablishmentRoutes {
 /// its route ordinal. `None` allows anyone; `Some([])` allows nobody. Shared by
 /// scalar and record domains.
 fn establishment_routes(
+    diagnostic: MachineId,
     typed: &crate::source_state::TypedTrees,
     source: &crate::read::Program<'_>,
     sources: &[(source_text::SourceId, [u8; 32])],
     builder: &mut TerminalIdentityTableBuilder,
     definition: &crate::source_state::domain::DomainDefinition,
-    unavailable: &impl Fn(&'static str) -> terminal_check_tables::Refusal,
 ) -> Checked<Option<EstablishmentRoutes>> {
+    let foreign = |detail| identity(diagnostic, detail);
     let routes = match definition.issuance() {
         crate::source_state::domain::DomainIssuance::Unrestricted => return Ok(None),
         crate::source_state::domain::DomainIssuance::Planned(policy) => {
             return Err(explain_policy_refusal(
                 policy,
-                unavailable("domain access plan has no closed issuance declaration"),
+                refuse(
+                    diagnostic,
+                    Construct::Machine,
+                    Unserved::Declaration("domain access plan has no closed issuance declaration"),
+                ),
             ));
         }
         crate::source_state::domain::DomainIssuance::Only(routes) => routes,
@@ -286,8 +292,8 @@ fn establishment_routes(
     let mut retained = Vec::with_capacity(routes.len());
     let mut issuers = Vec::new();
     for route in routes {
-        let ordinal = u32::try_from(retained.len())
-            .map_err(|_| unavailable("domain issuer ordinal overflow"))?;
+        let ordinal =
+            u32::try_from(retained.len()).map_err(|_| foreign("domain issuer ordinal overflow"))?;
         match route {
             source_declarations::DomainEstablishmentRoute::ExactMachine { machine } => {
                 for (body, symbol) in source.symbols.iter() {
@@ -296,21 +302,21 @@ fn establishment_routes(
                     if symbol == machine
                         || typed
                             .executable_application_template(*symbol)
-                            .map_err(unavailable)?
+                            .map_err(foreign)?
                             == Some(*machine)
                     {
                         issuers.push((body, ordinal));
                     }
                 }
-                let declaration = crate::declare::semantic_identity(typed, *machine, builder)
-                    .map_err(unavailable)?;
+                let declaration =
+                    crate::declare::semantic_identity(typed, *machine, builder).map_err(foreign)?;
                 let machine = typed
                     .machine_by_symbol(*machine)
-                    .ok_or_else(|| unavailable("domain issuer has no declaration"))?;
+                    .ok_or_else(|| foreign("domain issuer has no declaration"))?;
                 let callable = typed
                     .machine_callable_identity_text(machine)
                     .filter(|text| !text.is_empty())
-                    .ok_or_else(|| unavailable("domain issuer has no callable identity"))?;
+                    .ok_or_else(|| foreign("domain issuer has no callable identity"))?;
                 retained.push(StructuralEstablishmentRoute::ExactMachine {
                     declaration: NominalDeclarationIdentity::new(declaration),
                     machine_identity: builder.intern(&callable),
@@ -334,15 +340,15 @@ fn establishment_routes(
                         owner.symbol == *trait_definition && owner.is_boundary == boundary
                     })
                     .ok_or_else(|| {
-                        unavailable("domain route lost its exact requirement declaration")
+                        foreign("domain route lost its exact requirement declaration")
                     })?;
                 let callable = typed.trait_requirement_callable_identity_text(owner, declared);
                 if callable.is_empty() {
-                    return Err(unavailable("domain requirement has no callable identity"));
+                    return Err(foreign("domain requirement has no callable identity"));
                 }
                 let declaration = NominalDeclarationIdentity::new(
                     crate::declare::nominal(typed, sources, *requirement, builder)
-                        .map_err(unavailable)?,
+                        .map_err(foreign)?,
                 );
                 let requirement_identity = builder.intern(&callable);
                 if boundary {
@@ -372,7 +378,7 @@ fn establishment_routes(
                 for (body, symbol) in source.symbols.iter() {
                     let template = typed
                         .executable_application_template(*symbol)
-                        .map_err(unavailable)?
+                        .map_err(foreign)?
                         .unwrap_or(*symbol);
                     if typed.machine_declares_requirement(template, *trait_definition, *requirement)
                         && (!boundary || !issuers.iter().any(|(existing, _)| *existing == body))
@@ -397,16 +403,16 @@ fn establishment_routes(
     let mut ordered: Vec<_> = retained.into_iter().enumerate().collect();
     ordered.sort_unstable_by(|(_, left), (_, right)| left.cmp(right));
     if ordered.windows(2).any(|pair| pair[0].1 == pair[1].1) {
-        return Err(unavailable("domain repeats an establishment route"));
+        return Err(foreign("domain repeats an establishment route"));
     }
     for (_, ordinal) in &mut issuers {
         *ordinal = u32::try_from(
             ordered
                 .iter()
                 .position(|(original, _)| *original == *ordinal as usize)
-                .ok_or_else(|| unavailable("domain issuer order lost its route"))?,
+                .ok_or_else(|| foreign("domain issuer order lost its route"))?,
         )
-        .map_err(|_| unavailable("domain issuer ordinal overflow"))?;
+        .map_err(|_| foreign("domain issuer ordinal overflow"))?;
     }
     Ok(Some(EstablishmentRoutes {
         routes: ordered.into_iter().map(|(_, route)| route).collect(),
@@ -468,11 +474,10 @@ impl Qualifications {
         membership: &crate::body::RuntimeMembership,
     ) -> Checked<terminal_psi::RuntimeDomainMembership> {
         use crate::body::RuntimeMembershipSubject;
-        let unavailable = |what| refuse(machine, Construct::Machine, Unserved::Contract(what));
         Ok(match &membership.subject {
             RuntimeMembershipSubject::Scalar(subject) => {
                 let domain = self.scalar_domain_id(membership.domain).ok_or_else(|| {
-                    unavailable("runtime scalar membership lost its exact domain")
+                    identity(machine, "runtime scalar membership lost its exact domain")
                 })?;
                 terminal_psi::RuntimeDomainMembership::Scalar {
                     subject: subject.clone(),
@@ -488,7 +493,8 @@ impl Qualifications {
                 let domain = self
                     .structural_domain_id(membership.domain, *carrier)
                     .ok_or_else(|| {
-                        unavailable(
+                        identity(
+                            machine,
                             "runtime structural membership lost its exact domain and carrier",
                         )
                     })?;
@@ -544,6 +550,7 @@ impl Qualifications {
                 });
             }
         };
+        let foreign = |detail| identity(diagnostic, detail);
         let unavailable = |detail| {
             refuse(
                 diagnostic,
@@ -573,7 +580,7 @@ impl Qualifications {
                 let row = result
                     .structural
                     .binary_search_by_key(&id, |row| row.id)
-                    .map_err(|_| unavailable("byte domain lost its declaration"))?;
+                    .map_err(|_| foreign("byte domain lost its declaration"))?;
                 Ok((result.structural[row].semantic_domain, application))
             })
             .collect::<Checked<Vec<_>>>()?;
@@ -589,7 +596,7 @@ impl Qualifications {
                 .map(|required| {
                     result
                         .semantic_domain_on(declared.carrier, required)
-                        .ok_or_else(|| unavailable("domain carrier lost a required membership"))
+                        .ok_or_else(|| foreign("domain carrier lost a required membership"))
                 })
                 .collect::<Checked<Vec<_>>>()?;
             required_memberships.sort_unstable();
@@ -599,12 +606,12 @@ impl Qualifications {
                     let position = structural_semantics
                         .binary_search_by_key(&symbol.coordinates(), |(instance, _)| *instance)
                         .map_err(|_| {
-                            unavailable("structural domain lost its prepared semantic identity")
+                            foreign("structural domain lost its prepared semantic identity")
                         })?;
                     let semantic_domain = match structural_semantics[position].1 {
                         Some(id) => id,
                         None => {
-                            let id = result.next_semantic_domain(&unavailable)?;
+                            let id = result.next_semantic_domain(&foreign)?;
                             structural_semantics[position].1 = Some(id);
                             applications.push((id, symbol));
                             id
@@ -624,11 +631,11 @@ impl Qualifications {
                     return Err(unavailable("domain retains an unresolved carrier"));
                 }
             };
-            let semantic_domain = result.next_semantic_domain(&unavailable)?;
+            let semantic_domain = result.next_semantic_domain(&foreign)?;
             applications.push((semantic_domain, symbol));
             let builder = &mut result.identities;
             let id = ScalarDomainId::new(result.catalog.domains.len() as u64 + 1)
-                .ok_or_else(|| unavailable("scalar domain identity overflow"))?;
+                .ok_or_else(|| foreign("scalar domain identity overflow"))?;
             let definition =
                 source.domain_theory_in_scope(diagnostic, symbol, declared.schema_source())?;
             let access_policy = match definition
@@ -642,20 +649,16 @@ impl Qualifications {
                             typed,
                             definition.target_type,
                         )
-                        .map_err(|_| {
-                            unavailable("access rules have no exact subject declaration")
-                        })?;
+                        .map_err(|_| foreign("access rules have no exact subject declaration"))?;
                     let authority =
                         crate::source_state::reflection::construction::schema_query_authority(
                             typed,
                             definition.symbol,
                             subject,
                         )
-                        .map_err(|_| {
-                            unavailable("access rules lost their original query author")
-                        })?;
+                        .map_err(|_| foreign("access rules lost their original query author"))?;
                     if checked.normalized.schema.authority() != &authority {
-                        return Err(unavailable(
+                        return Err(foreign(
                             "access rules changed their subject query's original visibility",
                         ));
                     }
@@ -666,13 +669,12 @@ impl Qualifications {
                         builder,
                         &checked.normalized,
                         &regions,
-                        &unavailable,
+                        &foreign,
                     )?)
                 }
                 _ => None,
             };
-            let identity =
-                domain_identity(typed, &sources, symbol, builder).map_err(unavailable)?;
+            let identity = domain_identity(typed, &sources, symbol, builder).map_err(foreign)?;
             let mut predicate =
                 declared
                     .predicate
@@ -682,12 +684,7 @@ impl Qualifications {
                         proposition,
                     });
             let (establishment_routes, scalar_issuers) = match establishment_routes(
-                typed,
-                source,
-                &sources,
-                builder,
-                definition,
-                &unavailable,
+                diagnostic, typed, source, &sources, builder, definition,
             )? {
                 None => (None, Vec::new()),
                 Some(EstablishmentRoutes { routes, issuers }) => {
@@ -710,7 +707,7 @@ impl Qualifications {
             }
             let primitive_predicate = if let Some(scalar_predicate) = &predicate {
                 let subject = crate::body::self_place()
-                    .ok_or_else(|| unavailable("primitive domain subject identity"))?;
+                    .ok_or_else(|| foreign("primitive domain subject identity"))?;
                 if scalar_predicate.proposition == semantic_vocabulary::Proposition::Truth {
                     Some(StructuralDomainPredicate {
                         subject,
@@ -734,7 +731,7 @@ impl Qualifications {
             } else if declared.complete_predicate_theory {
                 Some(StructuralDomainPredicate {
                     subject: crate::body::self_place()
-                        .ok_or_else(|| unavailable("primitive domain subject identity"))?,
+                        .ok_or_else(|| foreign("primitive domain subject identity"))?,
                     proposition: semantic_vocabulary::Proposition::Truth,
                 })
             } else {
@@ -743,7 +740,7 @@ impl Qualifications {
             let subject_identity = if plain_primitives.iter().any(|&(c, _)| c == carrier) {
                 let text = typed.normalized_type_identity_text(definition.target_type);
                 if text.is_empty() {
-                    return Err(unavailable("scalar domain lost its subject type identity"));
+                    return Err(foreign("scalar domain lost its subject type identity"));
                 }
                 Some(result.identities.intern(&text))
             } else {
@@ -765,7 +762,7 @@ impl Qualifications {
                     continue;
                 }
                 let struct_id = StructuralDomainId::new(result.structural.len() as u64 + 1)
-                    .ok_or_else(|| unavailable("primitive domain identity overflow"))?;
+                    .ok_or_else(|| foreign("primitive domain identity overflow"))?;
                 result.structural_issuers.extend(
                     scalar_issuers
                         .iter()
@@ -809,7 +806,7 @@ impl Qualifications {
             let mut needed = Vec::new();
             for symbol in qualification.domains.members() {
                 let Some(scalar_id) = result.scalar_domain_id(symbol) else {
-                    return Err(unavailable(
+                    return Err(foreign(
                         "primitive scalar storage lost its scalar domain declaration",
                     ));
                 };
@@ -819,12 +816,12 @@ impl Qualifications {
                     .iter()
                     .find(|row| row.id == scalar_id)
                     .ok_or_else(|| {
-                        unavailable("primitive scalar storage lost its scalar domain row")
+                        foreign("primitive scalar storage lost its scalar domain row")
                     })?;
                 let closure = scalar_row
                     .required_domain_closure(&result.catalog.domains)
                     .ok_or_else(|| {
-                        unavailable("primitive scalar storage lost its required domain closure")
+                        foreign("primitive scalar storage lost its required domain closure")
                     })?;
                 for node in closure {
                     if !needed.contains(&node.id) {
@@ -840,10 +837,10 @@ impl Qualifications {
                     .find(|row| row.id == scalar_id)
                     .cloned()
                     .ok_or_else(|| {
-                        unavailable("primitive scalar storage lost its scalar domain row")
+                        foreign("primitive scalar storage lost its scalar domain row")
                     })?;
                 if scalar_row.carrier != scalar_type {
-                    return Err(unavailable(
+                    return Err(foreign(
                         "primitive scalar storage has a different scalar carrier",
                     ));
                 }
@@ -853,15 +850,15 @@ impl Qualifications {
                     continue;
                 }
                 let id = StructuralDomainId::new(result.structural.len() as u64 + 1)
-                    .ok_or_else(|| unavailable("primitive scalar domain identity overflow"))?;
+                    .ok_or_else(|| foreign("primitive scalar domain identity overflow"))?;
                 let identity = crate::lower::places::byte_domain_identity(
                     &mut result.identities,
                     scalar_row.identity,
                     carrier_identity,
                 )
-                .map_err(unavailable)?;
+                .map_err(foreign)?;
                 let subject = crate::body::self_place()
-                    .ok_or_else(|| unavailable("primitive scalar domain subject identity"))?;
+                    .ok_or_else(|| foreign("primitive scalar domain subject identity"))?;
                 let proposition = match &scalar_row.predicate {
                     Some(predicate) => {
                         terminal_semantics::lift_scalar_predicate_to_primitive_place(
@@ -929,20 +926,20 @@ impl Qualifications {
                     },
                 )
             }))
-            .map_err(|_| unavailable("domain source identities are not dense"))?;
+            .map_err(|_| foreign("domain source identities are not dense"))?;
         Ok(result)
     }
 
     fn next_semantic_domain(
         &mut self,
-        unavailable: &impl Fn(&'static str) -> terminal_check_tables::Refusal,
+        foreign: &impl Fn(&'static str) -> terminal_check_tables::Refusal,
     ) -> Checked<DomainSemanticId> {
         self.last_semantic_domain = self
             .last_semantic_domain
             .checked_add(1)
-            .ok_or_else(|| unavailable("semantic domain identity overflow"))?;
+            .ok_or_else(|| foreign("semantic domain identity overflow"))?;
         DomainSemanticId::new(self.last_semantic_domain)
-            .ok_or_else(|| unavailable("semantic domain identity overflow"))
+            .ok_or_else(|| foreign("semantic domain identity overflow"))
     }
 
     /// Records scalar return and cast-completion qualification entries for
@@ -969,33 +966,27 @@ impl Qualifications {
             .catalog
             .coercions
             .get(coercions_start..)
-            .ok_or_else(|| {
-                refuse(
-                    machine.id,
-                    Construct::Machine,
-                    Unserved::Type("qualification slice is outside its producer"),
-                )
-            })?;
+            .ok_or_else(|| identity(machine.id, "qualification slice is outside its producer"))?;
         for coercion in coercions {
             if coercion.machine != machine.id {
-                return Err(refuse(
+                return Err(identity_at(
                     machine.id,
                     Construct::Edge(coercion.edge),
-                    Unserved::Type("qualification slice contains another machine"),
+                    "qualification slice contains another machine",
                 ));
             }
             let source = value(coercion.source).ok_or_else(|| {
-                refuse(
+                identity_at(
                     machine.id,
                     Construct::Edge(coercion.edge),
-                    Unserved::Type("qualification source"),
+                    "qualification source",
                 )
             })?;
             let destination = value(coercion.destination).ok_or_else(|| {
-                refuse(
+                identity_at(
                     machine.id,
                     Construct::Edge(coercion.edge),
-                    Unserved::Type("qualification destination"),
+                    "qualification destination",
                 )
             })?;
             let before = self.members(machine.id, source.qualifications)?;
@@ -1010,10 +1001,10 @@ impl Qualifications {
                     .iter()
                     .find(|domain| domain.id == *id)
                     .ok_or_else(|| {
-                        refuse(
+                        identity_at(
                             machine.id,
                             Construct::Edge(coercion.edge),
-                            Unserved::Type("qualification domain"),
+                            "qualification domain",
                         )
                     })?;
                 let origin = if domain.establishment_routes.is_some() {
@@ -1089,16 +1080,10 @@ impl Qualifications {
         required_memberships: Vec<DomainSemanticId>,
     ) -> Checked<()> {
         let typed = source.typed;
-        let unavailable = |detail| {
-            refuse(
-                diagnostic,
-                Construct::Machine,
-                Unserved::Declaration(detail),
-            )
-        };
+        let foreign = |detail| identity(diagnostic, detail);
         let symbol = declared.instance;
         let ValueType::Record(carrier, _, _) = declared.carrier else {
-            return Err(unavailable("structural domain has a nonstructural carrier"));
+            return Err(foreign("structural domain has a nonstructural carrier"));
         };
         let definition =
             source.domain_theory_in_scope(diagnostic, symbol, declared.schema_source())?;
@@ -1114,15 +1099,15 @@ impl Qualifications {
             .map(|proposition| {
                 Ok::<_, terminal_check_tables::Refusal>(StructuralDomainPredicate {
                     subject: crate::body::self_place()
-                        .ok_or_else(|| unavailable("record domain subject identity"))?,
+                        .ok_or_else(|| foreign("record domain subject identity"))?,
                     proposition,
                 })
             })
             .transpose()?;
         let id = StructuralDomainId::new(self.structural.len() as u64 + 1)
-            .ok_or_else(|| unavailable("record domain identity overflow"))?;
+            .ok_or_else(|| foreign("record domain identity overflow"))?;
         let identity =
-            domain_identity(typed, sources, symbol, &mut self.identities).map_err(unavailable)?;
+            domain_identity(typed, sources, symbol, &mut self.identities).map_err(foreign)?;
         let identity = if source.access_view_for_carrier(carrier).is_some()
             || source.records.get(carrier).is_some_and(|record| {
                 record.authored_layout.is_some()
@@ -1135,7 +1120,7 @@ impl Qualifications {
                 &source
                     .records
                     .get(carrier)
-                    .ok_or_else(|| unavailable("domain lost its descriptor carrier"))?
+                    .ok_or_else(|| foreign("domain lost its descriptor carrier"))?
                     .identity,
             );
             crate::lower::places::byte_domain_identity(
@@ -1143,7 +1128,7 @@ impl Qualifications {
                 identity,
                 carrier_identity,
             )
-            .map_err(unavailable)?
+            .map_err(foreign)?
         } else {
             identity
         };
@@ -1157,12 +1142,12 @@ impl Qualifications {
             Some(Vec::new())
         } else {
             match establishment_routes(
+                diagnostic,
                 typed,
                 source,
                 sources,
                 &mut self.identities,
                 definition,
-                &unavailable,
             )? {
                 None => None,
                 Some(EstablishmentRoutes { routes, issuers }) => {
@@ -1183,7 +1168,7 @@ impl Qualifications {
             definition.target_type,
             subject_owner,
         )
-        .map_err(|_| unavailable("domain lost its exact selected subject application"))?;
+        .map_err(|_| foreign("domain lost its exact selected subject application"))?;
         self.structural.push(StructuralDomainDeclaration {
             subject_identity: self.identities.intern(&subject_identity),
             access_policy: None,
@@ -1200,7 +1185,7 @@ impl Qualifications {
                 .map(|projection| {
                     let domain = semantic_vocabulary::ContentDomainId::new(semantic_domain.get())
                         .ok_or_else(|| {
-                        unavailable("content projection lost its semantic domain")
+                        foreign("content projection lost its semantic domain")
                     })?;
                     Ok(terminal_psi::StructuralContentProjection {
                         identity: semantic_vocabulary::ContentProjectionIdentity {
@@ -1228,22 +1213,22 @@ impl Qualifications {
         carrier: StructuralTypeId,
         qualification: Qualification,
     ) -> Checked<Vec<StructuralDomainId>> {
-        let unavailable = |detail| refuse(machine, Construct::Machine, Unserved::Type(detail));
+        let foreign = |detail| identity(machine, detail);
         if qualification.policy.is_some() {
-            return Err(unavailable("arithmetic policy on a data type"));
+            return Err(foreign("arithmetic policy on a data type"));
         }
         let mut domains = Vec::with_capacity(DomainSet::CAPACITY);
         for symbol in qualification.domains.members() {
-            let id = self.structural_domain_id(symbol, carrier).ok_or_else(|| {
-                unavailable("data qualification has no retained domain declaration")
-            })?;
+            let id = self
+                .structural_domain_id(symbol, carrier)
+                .ok_or_else(|| foreign("data qualification has no retained domain declaration"))?;
             if self
                 .structural
                 .iter()
                 .find(|domain| domain.id == id)
                 .is_none_or(|domain| domain.carrier != carrier)
             {
-                return Err(unavailable("data qualification has another carrier"));
+                return Err(foreign("data qualification has another carrier"));
             }
             domains.push(id);
         }
@@ -1301,13 +1286,7 @@ impl Qualifications {
             .iter()
             .find(|row| row.id == set)
             .map(|row| row.domains.as_slice())
-            .ok_or_else(|| {
-                refuse(
-                    machine,
-                    Construct::Machine,
-                    Unserved::Type("scalar qualification set has no declaration"),
-                )
-            })
+            .ok_or_else(|| identity(machine, "scalar qualification set has no declaration"))
     }
 
     fn resolve_scalar_domains(
@@ -1316,7 +1295,7 @@ impl Qualifications {
         carrier: ScalarType,
         qualification: Qualification,
     ) -> Checked<Vec<ScalarDomainId>> {
-        let unavailable = |detail| refuse(machine, Construct::Machine, Unserved::Type(detail));
+        let foreign = |detail| identity(machine, detail);
         let mut domains = Vec::with_capacity(DomainSet::CAPACITY);
         for symbol in qualification.domains.members() {
             let id = self
@@ -1325,7 +1304,7 @@ impl Qualifications {
                 .find(|(declared, _)| *declared == symbol)
                 .map(|(_, id)| *id)
                 .ok_or_else(|| {
-                    unavailable("scalar qualification has no retained domain declaration")
+                    foreign("scalar qualification has no retained domain declaration")
                 })?;
             if self
                 .catalog
@@ -1334,12 +1313,12 @@ impl Qualifications {
                 .find(|domain| domain.id == id)
                 .is_none_or(|domain| domain.carrier != carrier)
             {
-                return Err(unavailable("scalar qualification has another carrier"));
+                return Err(foreign("scalar qualification has another carrier"));
             }
             domains.push(id);
         }
         if qualification.policy.is_some() && !matches!(carrier, ScalarType::Integer(_)) {
-            return Err(unavailable("arithmetic policy on a noninteger carrier"));
+            return Err(foreign("arithmetic policy on a noninteger carrier"));
         }
         domains.sort_unstable();
         Ok(domains)
@@ -1371,7 +1350,7 @@ impl Qualifications {
         carrier: ScalarType,
         qualification: Qualification,
     ) -> Checked<ScalarQualificationSetId> {
-        let unavailable = |detail| refuse(machine, Construct::Machine, Unserved::Type(detail));
+        let foreign = |detail| identity(machine, detail);
         if qualification.is_none() {
             return Ok(ScalarQualificationSetId::ZERO);
         }
@@ -1383,7 +1362,7 @@ impl Qualifications {
                 .find(|(declared, _)| *declared == symbol)
                 .map(|(_, id)| *id)
                 .ok_or_else(|| {
-                    unavailable("scalar qualification has no retained domain declaration")
+                    foreign("scalar qualification has no retained domain declaration")
                 })?;
             if self
                 .catalog
@@ -1392,7 +1371,7 @@ impl Qualifications {
                 .find(|domain| domain.id == id)
                 .is_none_or(|domain| domain.carrier != carrier)
             {
-                return Err(unavailable("scalar qualification has another carrier"));
+                return Err(foreign("scalar qualification has another carrier"));
             }
             domains.push(id);
         }
@@ -1405,17 +1384,17 @@ impl Qualifications {
                 Some((_, _, id)) => *id,
                 None => {
                     let ScalarType::Integer(_) = carrier else {
-                        return Err(unavailable("arithmetic policy on a noninteger carrier"));
+                        return Err(foreign("arithmetic policy on a noninteger carrier"));
                     };
                     let id = ScalarDomainId::new(self.catalog.domains.len() as u64 + 1)
-                        .ok_or_else(|| unavailable("scalar policy identity overflow"))?;
+                        .ok_or_else(|| foreign("scalar policy identity overflow"))?;
                     let arithmetic = Policy::domain(Some(policy));
                     let identity =
                         terminal_semantics::scalar_qualifications::arithmetic_policy_identity(
                             arithmetic,
                         )
-                        .ok_or_else(|| unavailable("arithmetic policy identity"))?;
-                    let semantic_domain = self.next_semantic_domain(&unavailable)?;
+                        .ok_or_else(|| foreign("arithmetic policy identity"))?;
+                    let semantic_domain = self.next_semantic_domain(&foreign)?;
                     self.catalog.domains.push(ScalarDomainDeclaration {
                         required_memberships: Some(Vec::new()),
                         predicate: None,
@@ -1441,5 +1420,55 @@ impl Qualifications {
             .sets
             .push(ScalarQualificationSet { id, domains });
         Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn missing_sets_and_mismatched_policy_carriers_refuse_as_foreign_identity() {
+        let mut qualifications = Qualifications::default();
+        let machine = MachineId::new(1).unwrap();
+
+        let missing_set = qualifications
+            .members(machine, ScalarQualificationSetId::new(1))
+            .unwrap_err();
+        assert_eq!(missing_set.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            missing_set.detail,
+            "scalar qualification set has no declaration"
+        );
+
+        let policy_on_data = qualifications
+            .structural(
+                machine,
+                StructuralTypeId::new(1).unwrap(),
+                Qualification {
+                    policy: Some(Policy::Wrapping),
+                    domains: DomainSet::EMPTY,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(policy_on_data.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(policy_on_data.detail, "arithmetic policy on a data type");
+
+        let policy_on_bool = qualifications
+            .scalar(
+                machine,
+                ScalarType::Boolean,
+                Qualification {
+                    policy: Some(Policy::Wrapping),
+                    domains: DomainSet::EMPTY,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(policy_on_bool.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            policy_on_bool.detail,
+            "arithmetic policy on a noninteger carrier"
+        );
     }
 }
