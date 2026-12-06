@@ -127,15 +127,29 @@ machine main() {
 
 #[test]
 fn target_layout_const_array_extent_refuses_out_of_bounds_index_at_closure() {
-    let source = target_const_array_program("[10u8, 20u8, 30u8, 40u8, 50u8, 60u8, 70u8, 80u8]", 8);
-    let (check_output, check_report) = invoke(&source, &["--check"]);
+    let source = r#"const SIZE: u64 = size_of::<u64>();
+
+machine read_at(a: @[u8; SIZE], i: u64) -> u8 requires i < SIZE {
+    a[i]
+}
+
+machine check(items: @[u8; SIZE]) -> u8 requires 8u64 < SIZE {
+    read_at(items, 8u64)
+}
+
+machine main() {
+    let items: [u8; SIZE] = [10u8, 20u8, 30u8, 40u8, 50u8, 60u8, 70u8, 80u8];
+    let _: u8 = check(@items);
+}
+"#;
+    let (check_output, check_report) = invoke(source, &["--check"]);
     assert!(!check_output.status.success(), "{check_report}");
     assert!(
         check_report.contains("scalar predicate is false"),
         "expected target-closure predicate refusal:\n{check_report}"
     );
     for command in ["run", "build"] {
-        let (output, report) = invoke(&source, &[command]);
+        let (output, report) = invoke(source, &[command]);
         assert!(
             !output.status.success(),
             "expected {command} refusal for out-of-bounds index:\n{report}"
