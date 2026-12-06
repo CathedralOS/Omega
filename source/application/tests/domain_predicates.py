@@ -90,6 +90,7 @@ def guarded_contracts(compilers, directory):
         ("10u16 / v > 0 && v != 0", 2, True),
         ("10u16 / v > 0 && v != 0", 0, False),
         ("10u16 / v > 0 && v != 0", 11, False),
+        ("(10u16 / v > 0 && (v < 10 && v != 0))", 2, True),
         ("(v != 0 && (10u16 / v > 0 && v < 10))", 2, True),
         ("v == 0 && v == 1 || v == 2", 2, True),
         ("!(v == 0 && v == 1)", 0, True),
