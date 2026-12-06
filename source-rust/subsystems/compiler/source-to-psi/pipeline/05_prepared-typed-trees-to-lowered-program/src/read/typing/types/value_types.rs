@@ -127,7 +127,7 @@ impl Program<'_> {
         match typed.type_reference_table.type_reference(handle) {
             TypeReferenceNode::Named { symbol, .. } => {
                 if !symbol.is_valid() {
-                    return Err(refuse_at(id, Unserved::Spelling("type without a symbol")));
+                    return Err(foreign_at(id, "scalar type reference without a symbol"));
                 }
                 match typed.symbols.builtin_type_atom(*symbol) {
                     Some(atom) => atom_type(atom, id),
