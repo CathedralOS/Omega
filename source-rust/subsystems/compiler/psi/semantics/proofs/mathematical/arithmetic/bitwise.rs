@@ -8026,6 +8026,802 @@ pub(super) fn emit_bitwise_laws(
         },
     )?;
 
+    // nat_and_not_fuel_le_left : Π(f a y : Nat). NonNeg (nat_bit_op bool_and_not f a y) <= NonNeg a
+    let nat_and_not_fuel_le_left = push_def(
+        arena,
+        declarations,
+        |b| {
+            let n = b.c0(c.nat);
+            b.pi("f", n, |b| {
+                b.pi("a", n, |b| {
+                    b.pi("y", n, |b| {
+                        let f = b.var("f");
+                        let a = b.var("a");
+                        let y = b.var("y");
+                        b.app2(
+                            c.int_le,
+                            b.app1(
+                                c.int_nonneg,
+                                b.apps(b.c0(bw.nat_bit_op), &[b.c0(bw.bool_and_not), f, a, y]),
+                            ),
+                            b.app1(c.int_nonneg, a),
+                        )
+                    })
+                })
+            })
+        },
+        |b| {
+            let n = b.c0(c.nat);
+            let i = b.c0(c.int);
+            let two = b.two();
+            let nrec = b.c_level(c.nat_rec, 0);
+            let motive = b.lam("f", n, |b| {
+                b.pi("a", n, |b| {
+                    b.pi("y", n, |b| {
+                        let f = b.var("f");
+                        let a = b.var("a");
+                        let y = b.var("y");
+                        b.app2(
+                            c.int_le,
+                            b.app1(
+                                c.int_nonneg,
+                                b.apps(b.c0(bw.nat_bit_op), &[b.c0(bw.bool_and_not), f, a, y]),
+                            ),
+                            b.app1(c.int_nonneg, a),
+                        )
+                    })
+                })
+            });
+            let z = b.lam("a", n, |b| {
+                b.lam("_y", n, |b| {
+                    let a = b.var("a");
+                    let na = b.app1(c.int_nonneg, a);
+                    b.ascribe(
+                        b.app2(c.int_le, b.c0(c.int_zero), na),
+                        b.pair(a, b.app1(o.int_add_zero_left, na)),
+                    )
+                })
+            });
+            let s = b.lam("f", n, |b| {
+                let f = b.var("f");
+                let ih_ty = b.apps(motive, &[f]);
+                b.lam("ih", ih_ty, |b| {
+                    b.lam("a", n, |b| {
+                        b.lam("y", n, |b| {
+                            let f = b.var("f");
+                            let ih = b.var("ih");
+                            let a = b.var("a");
+                            let y = b.var("y");
+                            let la = b.app1(bw.nat_lsb, a);
+                            let ly = b.app1(bw.nat_lsb, y);
+                            let ha = b.app1(bw.nat_half, a);
+                            let hy = b.app1(bw.nat_half, y);
+                            let hi =
+                                b.apps(b.c0(bw.nat_bit_op), &[b.c0(bw.bool_and_not), f, ha, hy]);
+                            let h_hi = b.apps(ih, &[ha, hy]); // NonNeg hi <= NonNeg ha
+                            let h_dbl = b.apps(b.c0(nat_le_double), &[hi, ha, h_hi]);
+                            // bool_and_not tx ty: ty = 0 => tx, ty = 1 => 0
+                            let cm_y = b.lam("ty", two, |b| {
+                                let ty = b.var("ty");
+                                let la1 = b.shift(la, 0, 1);
+                                let hi1 = b.shift(hi, 0, 1);
+                                let ha1 = b.shift(ha, 0, 1);
+                                b.app2(
+                                    c.int_le,
+                                    b.app1(
+                                        c.int_nonneg,
+                                        b.app2(
+                                            bw.nat_bit_cons,
+                                            b.app2(bw.bool_and_not, la1, ty),
+                                            hi1,
+                                        ),
+                                    ),
+                                    b.app1(c.int_nonneg, b.app2(bw.nat_bit_cons, la1, ha1)),
+                                )
+                            });
+                            let b0 = {
+                                let cm_a = b.lam("tx", two, |b| {
+                                    let tx = b.var("tx");
+                                    let hi1 = b.shift(hi, 0, 1);
+                                    let ha1 = b.shift(ha, 0, 1);
+                                    b.app2(
+                                        c.int_le,
+                                        b.app1(c.int_nonneg, b.app2(bw.nat_bit_cons, tx, hi1)),
+                                        b.app1(c.int_nonneg, b.app2(bw.nat_bit_cons, tx, ha1)),
+                                    )
+                                });
+                                let a1_le = b.apps(
+                                    b.c0(nat_le_succ_mono),
+                                    &[b.app1(c.nat_double, hi), b.app1(c.nat_double, ha), h_dbl],
+                                );
+                                b.case_two(cm_a, h_dbl, a1_le, la)
+                            };
+                            let b1 = {
+                                let cm_a = b.lam("tx", two, |b| {
+                                    let tx = b.var("tx");
+                                    let hi1 = b.shift(hi, 0, 1);
+                                    let ha1 = b.shift(ha, 0, 1);
+                                    b.app2(
+                                        c.int_le,
+                                        b.app1(c.int_nonneg, b.app1(c.nat_double, hi1)),
+                                        b.app1(c.int_nonneg, b.app2(bw.nat_bit_cons, tx, ha1)),
+                                    )
+                                });
+                                let a1_le = b.apps(
+                                    b.c0(o.int_le_trans),
+                                    &[
+                                        b.app1(c.int_nonneg, b.app1(c.nat_double, hi)),
+                                        b.app1(c.int_nonneg, b.app1(c.nat_double, ha)),
+                                        b.app1(
+                                            c.int_nonneg,
+                                            b.app1(c.nat_succ, b.app1(c.nat_double, ha)),
+                                        ),
+                                        h_dbl,
+                                        b.app1(nat_le_succ_self, b.app1(c.nat_double, ha)),
+                                    ],
+                                );
+                                b.case_two(cm_a, h_dbl, a1_le, la)
+                            };
+                            let raw = b.case_two(cm_y, b0, b1, ly);
+                            let eq_a = b.cong(
+                                n,
+                                i,
+                                b.c0(c.int_nonneg),
+                                b.app2(bw.nat_bit_cons, la, ha),
+                                a,
+                                b.app1(nat_reconstruct, a),
+                            );
+                            b.apps(
+                                b.c0(o.int_le_subst_right),
+                                &[
+                                    b.app1(
+                                        c.int_nonneg,
+                                        b.app2(
+                                            bw.nat_bit_cons,
+                                            b.app2(bw.bool_and_not, la, ly),
+                                            hi,
+                                        ),
+                                    ),
+                                    b.app1(c.int_nonneg, b.app2(bw.nat_bit_cons, la, ha)),
+                                    b.app1(c.int_nonneg, a),
+                                    eq_a,
+                                    raw,
+                                ],
+                            )
+                        })
+                    })
+                })
+            });
+            b.lam("f", n, |b| {
+                let f = b.var("f");
+                b.apps(nrec, &[motive, z, s, f])
+            })
+        },
+    )?;
+
+    // int_negsucc_le_of_nat_le : Π(m k : Nat). NonNeg m <= NonNeg k -> NegSucc k <= NegSucc m
+    let int_negsucc_le_of_nat_le = push_def(
+        arena,
+        declarations,
+        |b| {
+            let n = b.c0(c.nat);
+            b.pi("m", n, |b| {
+                b.pi("k", n, |b| {
+                    let m = b.var("m");
+                    let k = b.var("k");
+                    b.arrow(
+                        b.app2(c.int_le, b.app1(c.int_nonneg, m), b.app1(c.int_nonneg, k)),
+                        b.app2(c.int_le, b.app1(c.int_negsucc, k), b.app1(c.int_negsucc, m)),
+                    )
+                })
+            })
+        },
+        |b| {
+            let n = b.c0(c.nat);
+            let z = b.c0(c.int_zero);
+            b.lam("m", n, |b| {
+                b.lam("k", n, |b| {
+                    let h_ty = b.app2(
+                        c.int_le,
+                        b.app1(c.int_nonneg, b.var("m")),
+                        b.app1(c.int_nonneg, b.var("k")),
+                    );
+                    b.lam("h", h_ty, |b| {
+                        let m = b.var("m");
+                        let k = b.var("k");
+                        let h = b.var("h");
+                        let sm = b.app1(c.nat_succ, m);
+                        let sk = b.app1(c.nat_succ, k);
+                        let h_succ = b.apps(b.c0(nat_le_succ_mono), &[m, k, h]);
+                        let nsm = b.app1(c.int_nonneg, sm);
+                        let nsk = b.app1(c.int_nonneg, sk);
+                        let sub_le = b.apps(
+                            b.c0(o.int_sub_monotone_antitone),
+                            &[z, z, nsk, nsm, b.app1(o.int_le_refl, z), h_succ],
+                        );
+                        let neg_k = b.app1(c.int_negsucc, k);
+                        let neg_m = b.app1(c.int_negsucc, m);
+                        let sub_zk = b.app2(c.int_sub, z, nsk);
+                        let sub_zm = b.app2(c.int_sub, z, nsm);
+                        // int_sub z (NonNeg (S x)) = int_add z (NegSucc x)
+                        let s1 = b.apps(
+                            b.c0(o.int_le_subst_left),
+                            &[
+                                sub_zk,
+                                neg_k,
+                                sub_zm,
+                                b.app1(o.int_add_zero_left, neg_k),
+                                sub_le,
+                            ],
+                        );
+                        b.apps(
+                            b.c0(o.int_le_subst_right),
+                            &[neg_k, sub_zm, neg_m, b.app1(o.int_add_zero_left, neg_m), s1],
+                        )
+                    })
+                })
+            })
+        },
+    )?;
+
+    // int_and_nonneg_any_left : Π(a y : Int). 0 <= y -> 0 <= int_and a y
+    let int_and_nonneg_any_left = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            let z = b.c0(c.int_zero);
+            b.pi("a", i, |b| {
+                b.pi("y", i, |b| {
+                    let a = b.var("a");
+                    let y = b.var("y");
+                    b.arrow(
+                        b.app2(c.int_le, z, y),
+                        b.app2(c.int_le, z, b.app2(bw.int_and, a, y)),
+                    )
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            let n = b.c0(c.nat);
+            let z = b.c0(c.int_zero);
+            let irec = b.c_level(c.int_rec, 0);
+            b.lam("a", i, |b| {
+                b.lam("y", i, |b| {
+                    let hy_ty = b.app2(c.int_le, z, b.var("y"));
+                    b.lam("hy", hy_ty, |b| {
+                        let a = b.var("a");
+                        let y = b.var("y");
+                        let hy = b.var("hy");
+                        let ky = b.fst(hy);
+                        let nky = b.app1(c.int_nonneg, ky);
+                        let ey = b.trans(
+                            i,
+                            nky,
+                            b.app2(c.int_add, z, nky),
+                            y,
+                            b.sym(
+                                i,
+                                b.app2(c.int_add, z, nky),
+                                nky,
+                                b.app1(o.int_add_zero_left, nky),
+                            ),
+                            b.snd(hy),
+                        );
+                        let motive = b.lam("t", i, |b| {
+                            b.app2(
+                                c.int_le,
+                                z,
+                                b.app2(bw.int_and, b.var("t"), b.shift(nky, 0, 1)),
+                            )
+                        });
+                        let b_nn = b.lam("na", n, |b| {
+                            let na = b.var("na");
+                            let ky1 = b.shift(ky, 0, 1);
+                            let res = b.app2(bw.nat_and, na, ky1);
+                            let nres = b.app1(c.int_nonneg, res);
+                            b.ascribe(
+                                b.app2(c.int_le, z, nres),
+                                b.pair(res, b.app1(o.int_add_zero_left, nres)),
+                            )
+                        });
+                        let b_ns = b.lam("na", n, |b| {
+                            let na = b.var("na");
+                            let ky1 = b.shift(ky, 0, 1);
+                            let res = b.app2(bw.nat_and_not, ky1, na);
+                            let nres = b.app1(c.int_nonneg, res);
+                            b.ascribe(
+                                b.app2(c.int_le, z, nres),
+                                b.pair(res, b.app1(o.int_add_zero_left, nres)),
+                            )
+                        });
+                        let at_nky = b.apps(irec, &[motive, b_nn, b_ns, a]);
+                        b.transport(
+                            i,
+                            b.lam("t", i, |b| {
+                                b.app2(
+                                    c.int_le,
+                                    z,
+                                    b.app2(bw.int_and, b.shift(a, 0, 1), b.var("t")),
+                                )
+                            }),
+                            nky,
+                            y,
+                            ey,
+                            at_nky,
+                        )
+                    })
+                })
+            })
+        },
+    )?;
+
+    // int_and_le_right_any_left : Π(a y : Int). 0 <= y -> int_and a y <= y
+    let int_and_le_right_any_left = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            let z = b.c0(c.int_zero);
+            b.pi("a", i, |b| {
+                b.pi("y", i, |b| {
+                    let a = b.var("a");
+                    let y = b.var("y");
+                    b.arrow(
+                        b.app2(c.int_le, z, y),
+                        b.app2(c.int_le, b.app2(bw.int_and, a, y), y),
+                    )
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            let n = b.c0(c.nat);
+            let z = b.c0(c.int_zero);
+            let irec = b.c_level(c.int_rec, 0);
+            b.lam("a", i, |b| {
+                b.lam("y", i, |b| {
+                    let hy_ty = b.app2(c.int_le, z, b.var("y"));
+                    b.lam("hy", hy_ty, |b| {
+                        let a = b.var("a");
+                        let y = b.var("y");
+                        let hy = b.var("hy");
+                        let ky = b.fst(hy);
+                        let nky = b.app1(c.int_nonneg, ky);
+                        let ey = b.trans(
+                            i,
+                            nky,
+                            b.app2(c.int_add, z, nky),
+                            y,
+                            b.sym(
+                                i,
+                                b.app2(c.int_add, z, nky),
+                                nky,
+                                b.app1(o.int_add_zero_left, nky),
+                            ),
+                            b.snd(hy),
+                        );
+                        let motive = b.lam("t", i, |b| {
+                            let nky1 = b.shift(nky, 0, 1);
+                            b.app2(c.int_le, b.app2(bw.int_and, b.var("t"), nky1), nky1)
+                        });
+                        let b_nn = b.lam("na", n, |b| {
+                            let na = b.var("na");
+                            let ky1 = b.shift(ky, 0, 1);
+                            b.apps(
+                                b.c0(nat_and_fuel_le_right),
+                                &[b.app2(c.nat_add, na, ky1), na, ky1],
+                            )
+                        });
+                        let b_ns = b.lam("na", n, |b| {
+                            let na = b.var("na");
+                            let ky1 = b.shift(ky, 0, 1);
+                            b.apps(
+                                b.c0(nat_and_not_fuel_le_left),
+                                &[b.app2(c.nat_add, ky1, na), ky1, na],
+                            )
+                        });
+                        let at_nky = b.apps(irec, &[motive, b_nn, b_ns, a]);
+                        b.transport(
+                            i,
+                            b.lam("t", i, |b| {
+                                let t = b.var("t");
+                                b.app2(c.int_le, b.app2(bw.int_and, b.shift(a, 0, 1), t), t)
+                            }),
+                            nky,
+                            y,
+                            ey,
+                            at_nky,
+                        )
+                    })
+                })
+            })
+        },
+    )?;
+
+    // int_or_ge_left_any_left : Π(a y : Int). 0 <= y -> a <= int_or a y
+    let int_or_ge_left_any_left = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            let z = b.c0(c.int_zero);
+            b.pi("a", i, |b| {
+                b.pi("y", i, |b| {
+                    let a = b.var("a");
+                    let y = b.var("y");
+                    b.arrow(
+                        b.app2(c.int_le, z, y),
+                        b.app2(c.int_le, a, b.app2(bw.int_or, a, y)),
+                    )
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            let n = b.c0(c.nat);
+            let z = b.c0(c.int_zero);
+            let irec = b.c_level(c.int_rec, 0);
+            b.lam("a", i, |b| {
+                b.lam("y", i, |b| {
+                    let hy_ty = b.app2(c.int_le, z, b.var("y"));
+                    b.lam("hy", hy_ty, |b| {
+                        let a = b.var("a");
+                        let y = b.var("y");
+                        let hy = b.var("hy");
+                        let ky = b.fst(hy);
+                        let nky = b.app1(c.int_nonneg, ky);
+                        let ey = b.trans(
+                            i,
+                            nky,
+                            b.app2(c.int_add, z, nky),
+                            y,
+                            b.sym(
+                                i,
+                                b.app2(c.int_add, z, nky),
+                                nky,
+                                b.app1(o.int_add_zero_left, nky),
+                            ),
+                            b.snd(hy),
+                        );
+                        let motive = b.lam("t", i, |b| {
+                            let t = b.var("t");
+                            b.app2(c.int_le, t, b.app2(bw.int_or, t, b.shift(nky, 0, 1)))
+                        });
+                        let b_nn = b.lam("na", n, |b| {
+                            let na = b.var("na");
+                            let nna = b.app1(c.int_nonneg, na);
+                            let nky1 = b.shift(nky, 0, 1);
+                            let ky1 = b.shift(ky, 0, 1);
+                            let h_na = b.ascribe(
+                                b.app2(c.int_le, z, nna),
+                                b.pair(na, b.app1(o.int_add_zero_left, nna)),
+                            );
+                            let h_ky = b.ascribe(
+                                b.app2(c.int_le, z, nky1),
+                                b.pair(ky1, b.app1(o.int_add_zero_left, nky1)),
+                            );
+                            b.apps(b.c0(int_or_ge_left), &[nna, nky1, h_na, h_ky])
+                        });
+                        let b_ns = b.lam("na", n, |b| {
+                            let na = b.var("na");
+                            let ky1 = b.shift(ky, 0, 1);
+                            let res = b.app2(bw.nat_and_not, na, ky1);
+                            let le_na = b.apps(
+                                b.c0(nat_and_not_fuel_le_left),
+                                &[b.app2(c.nat_add, na, ky1), na, ky1],
+                            );
+                            b.apps(b.c0(int_negsucc_le_of_nat_le), &[res, na, le_na])
+                        });
+                        let at_nky = b.apps(irec, &[motive, b_nn, b_ns, a]);
+                        b.transport(
+                            i,
+                            b.lam("t", i, |b| {
+                                let a1 = b.shift(a, 0, 1);
+                                b.app2(c.int_le, a1, b.app2(bw.int_or, a1, b.var("t")))
+                            }),
+                            nky,
+                            y,
+                            ey,
+                            at_nky,
+                        )
+                    })
+                })
+            })
+        },
+    )?;
+
+    // int_or_neg_le_neg_one : Π(a y : Int). a < 0 -> 0 <= y -> int_or a y <= int_neg int_one
+    let int_or_neg_le_neg_one = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            let z = b.c0(c.int_zero);
+            let neg1 = b.app1(c.int_neg, b.c0(c.int_one));
+            b.pi("a", i, |b| {
+                b.pi("y", i, |b| {
+                    let a = b.var("a");
+                    let y = b.var("y");
+                    b.arrow(
+                        b.app2(c.int_lt, a, z),
+                        b.arrow(
+                            b.app2(c.int_le, z, y),
+                            b.app2(c.int_le, b.app2(bw.int_or, a, y), neg1),
+                        ),
+                    )
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            let n = b.c0(c.nat);
+            let z = b.c0(c.int_zero);
+            let nz = b.c0(c.nat_zero);
+            let neg1 = b.app1(c.int_neg, b.c0(c.int_one));
+            let irec = b.c_level(c.int_rec, 0);
+            b.lam("a", i, |b| {
+                b.lam("y", i, |b| {
+                    let ha_ty = b.app2(c.int_lt, b.var("a"), z);
+                    b.lam("ha", ha_ty, |b| {
+                        let hy_ty = b.app2(c.int_le, z, b.var("y"));
+                        b.lam("hy", hy_ty, |b| {
+                            let a = b.var("a");
+                            let y = b.var("y");
+                            let ha = b.var("ha");
+                            let hy = b.var("hy");
+                            let ky = b.fst(hy);
+                            let nky = b.app1(c.int_nonneg, ky);
+                            let ey = b.trans(
+                                i,
+                                nky,
+                                b.app2(c.int_add, z, nky),
+                                y,
+                                b.sym(
+                                    i,
+                                    b.app2(c.int_add, z, nky),
+                                    nky,
+                                    b.app1(o.int_add_zero_left, nky),
+                                ),
+                                b.snd(hy),
+                            );
+                            let motive = b.lam("t", i, |b| {
+                                let t = b.var("t");
+                                b.arrow(
+                                    b.app2(c.int_lt, t, z),
+                                    b.app2(
+                                        c.int_le,
+                                        b.app2(bw.int_or, t, b.shift(nky, 0, 1)),
+                                        neg1,
+                                    ),
+                                )
+                            });
+                            let b_nn = b.lam("na", n, |b| {
+                                let na = b.var("na");
+                                let nna = b.app1(c.int_nonneg, na);
+                                let lt_ty = b.app2(c.int_lt, nna, z);
+                                b.lam("hlt", lt_ty, |b| {
+                                    let na1 = b.var("na");
+                                    let nna1 = b.app1(c.int_nonneg, na1);
+                                    let hlt = b.var("hlt");
+                                    let z_le_na = b.ascribe(
+                                        b.app2(c.int_le, z, nna1),
+                                        b.pair(na1, b.app1(o.int_add_zero_left, nna1)),
+                                    );
+                                    let z_lt_z = b
+                                        .apps(b.c0(o.int_le_lt_trans), &[z, nna1, z, z_le_na, hlt]);
+                                    let absurd = b.apps(b.c0(o.int_lt_irrefl), &[z, z_lt_z]);
+                                    let nky2 = b.shift(nky, 0, 2);
+                                    let goal_ty =
+                                        b.app2(c.int_le, b.app2(bw.int_or, nna1, nky2), neg1);
+                                    b.empty_elim(goal_ty, absurd)
+                                })
+                            });
+                            let b_ns = b.lam("na", n, |b| {
+                                let na = b.var("na");
+                                let lt_ty = b.app2(c.int_lt, b.app1(c.int_negsucc, na), z);
+                                b.lam("_hlt", lt_ty, |b| {
+                                    let na1 = b.var("na");
+                                    let ky2 = b.shift(ky, 0, 2);
+                                    let res = b.app2(bw.nat_and_not, na1, ky2);
+                                    let nres = b.app1(c.int_nonneg, res);
+                                    let z_le_res = b.ascribe(
+                                        b.app2(c.int_le, z, nres),
+                                        b.pair(res, b.app1(o.int_add_zero_left, nres)),
+                                    );
+                                    b.apps(b.c0(int_negsucc_le_of_nat_le), &[nz, res, z_le_res])
+                                })
+                            });
+                            let at_nky = b.apps(b.apps(irec, &[motive, b_nn, b_ns, a]), &[ha]);
+                            b.transport(
+                                i,
+                                b.lam("t", i, |b| {
+                                    b.app2(
+                                        c.int_le,
+                                        b.app2(bw.int_or, b.shift(a, 0, 1), b.var("t")),
+                                        neg1,
+                                    )
+                                }),
+                                nky,
+                                y,
+                                ey,
+                                at_nky,
+                            )
+                        })
+                    })
+                })
+            })
+        },
+    )?;
+
+    // int_or_lt_pow2_any_left :
+    //     Π(k : Nat) (a y : Int). a < nat_pow2 k -> 0 <= y -> y < nat_pow2 k -> int_or a y < nat_pow2 k
+    let int_or_lt_pow2_any_left = push_def(
+        arena,
+        declarations,
+        |b| {
+            let n = b.c0(c.nat);
+            let i = b.c0(c.int);
+            let z = b.c0(c.int_zero);
+            b.pi("k", n, |b| {
+                b.pi("a", i, |b| {
+                    b.pi("y", i, |b| {
+                        let k = b.var("k");
+                        let a = b.var("a");
+                        let y = b.var("y");
+                        let pk = b.app1(p.nat_pow2, k);
+                        b.arrow(
+                            b.app2(c.int_lt, a, pk),
+                            b.arrow(
+                                b.app2(c.int_le, z, y),
+                                b.arrow(
+                                    b.app2(c.int_lt, y, pk),
+                                    b.app2(c.int_lt, b.app2(bw.int_or, a, y), pk),
+                                ),
+                            ),
+                        )
+                    })
+                })
+            })
+        },
+        |b| {
+            let n = b.c0(c.nat);
+            let i = b.c0(c.int);
+            let z = b.c0(c.int_zero);
+            let one = b.c0(c.int_one);
+            let neg1 = b.app1(c.int_neg, one);
+            let irec = b.c_level(c.int_rec, 0);
+            b.lam("k", n, |b| {
+                b.lam("a", i, |b| {
+                    b.lam("y", i, |b| {
+                        let pk = b.app1(p.nat_pow2, b.var("k"));
+                        let lta_ty = b.app2(c.int_lt, b.var("a"), pk);
+                        b.lam("lta", lta_ty, |b| {
+                            let hy_ty = b.app2(c.int_le, z, b.var("y"));
+                            b.lam("hy", hy_ty, |b| {
+                                let pk2 = b.app1(p.nat_pow2, b.var("k"));
+                                let lty_ty = b.app2(c.int_lt, b.var("y"), pk2);
+                                b.lam("lty", lty_ty, |b| {
+                                    let k = b.var("k");
+                                    let a = b.var("a");
+                                    let y = b.var("y");
+                                    let lta = b.var("lta");
+                                    let hy = b.var("hy");
+                                    let lty = b.var("lty");
+                                    let pk = b.app1(p.nat_pow2, k);
+                                    let motive = b.lam("t", i, |b| {
+                                        let t = b.var("t");
+                                        let pk1 = b.shift(pk, 0, 1);
+                                        let y1 = b.shift(y, 0, 1);
+                                        b.arrow(
+                                            b.app2(c.int_lt, t, pk1),
+                                            b.app2(c.int_lt, b.app2(bw.int_or, t, y1), pk1),
+                                        )
+                                    });
+                                    let b_nn = b.lam("na", n, |b| {
+                                        let na = b.var("na");
+                                        let nna = b.app1(c.int_nonneg, na);
+                                        let pk1 = b.shift(pk, 0, 1);
+                                        let h_ty = b.app2(c.int_lt, nna, pk1);
+                                        b.lam("hlta", h_ty, |b| {
+                                            let na1 = b.var("na");
+                                            let nna1 = b.app1(c.int_nonneg, na1);
+                                            let hlta = b.var("hlta");
+                                            let k2 = b.shift(k, 0, 2);
+                                            let y2 = b.shift(y, 0, 2);
+                                            let hy2 = b.shift(hy, 0, 2);
+                                            let lty2 = b.shift(lty, 0, 2);
+                                            let z_le_na = b.ascribe(
+                                                b.app2(c.int_le, z, nna1),
+                                                b.pair(na1, b.app1(o.int_add_zero_left, nna1)),
+                                            );
+                                            b.apps(
+                                                b.c0(int_or_lt_pow2),
+                                                &[k2, nna1, y2, z_le_na, hlta, hy2, lty2],
+                                            )
+                                        })
+                                    });
+                                    let b_ns = b.lam("na", n, |b| {
+                                        let na = b.var("na");
+                                        let nsa = b.app1(c.int_negsucc, na);
+                                        let pk1 = b.shift(pk, 0, 1);
+                                        let h_ty = b.app2(c.int_lt, nsa, pk1);
+                                        b.lam("_hlta", h_ty, |b| {
+                                            let na1 = b.var("na");
+                                            let nsa1 = b.app1(c.int_negsucc, na1);
+                                            let k2 = b.shift(k, 0, 2);
+                                            let y2 = b.shift(y, 0, 2);
+                                            let hy2 = b.shift(hy, 0, 2);
+                                            let pk2 = b.shift(pk, 0, 2);
+                                            // NegSucc na1 < 0: 0 < NonNeg (S na1), negate order => NegSucc na1 < 0
+                                            let sna = b.app1(c.nat_succ, na1);
+                                            let nna1 = b.app1(c.int_nonneg, na1);
+                                            let nsna = b.app1(c.int_nonneg, sna);
+                                            let z_lt_sna = b.ascribe(
+                                                b.app2(c.int_lt, z, nsna),
+                                                b.pair(na1, b.app2(o.int_add_comm, one, nna1)),
+                                            );
+                                            let raw_lt = b.apps(
+                                                b.c0(o.int_negate_order),
+                                                &[z, nsna, z_lt_sna],
+                                            );
+                                            let nsa_lt_z = b.apps(
+                                                b.c0(o.int_lt_subst_right),
+                                                &[
+                                                    nsa1,
+                                                    b.app1(c.int_neg, z),
+                                                    z,
+                                                    b.c0(o.int_negate_zero),
+                                                    raw_lt,
+                                                ],
+                                            );
+                                            let or_le_neg1 = b.apps(
+                                                b.c0(int_or_neg_le_neg_one),
+                                                &[nsa1, y2, nsa_lt_z, hy2],
+                                            );
+                                            // -1 < 0: 0 < 1, negate order => -1 < 0
+                                            let nz = b.c0(c.nat_zero);
+                                            let z_lt_one = b.ascribe(
+                                                b.app2(c.int_lt, z, one),
+                                                b.pair(nz, b.refl(i, one)),
+                                            );
+                                            let raw_neg1 = b.apps(
+                                                b.c0(o.int_negate_order),
+                                                &[z, one, z_lt_one],
+                                            );
+                                            let neg1_lt_z = b.apps(
+                                                b.c0(o.int_lt_subst_right),
+                                                &[
+                                                    neg1,
+                                                    b.app1(c.int_neg, z),
+                                                    z,
+                                                    b.c0(o.int_negate_zero),
+                                                    raw_neg1,
+                                                ],
+                                            );
+                                            let or_t = b.app2(bw.int_or, nsa1, y2);
+                                            let or_lt_z = b.apps(
+                                                b.c0(o.int_le_lt_trans),
+                                                &[or_t, neg1, z, or_le_neg1, neg1_lt_z],
+                                            );
+                                            let z_le_pk = b.app1(p.nat_pow2_nonneg, k2);
+                                            b.apps(
+                                                b.c0(o.int_lt_le_trans),
+                                                &[or_t, z, pk2, or_lt_z, z_le_pk],
+                                            )
+                                        })
+                                    });
+                                    b.apps(b.apps(irec, &[motive, b_nn, b_ns, a]), &[lta])
+                                })
+                            })
+                        })
+                    })
+                })
+            })
+        },
+    )?;
+
     Some(IntegerBitwiseLaws {
         int_and_comm,
         int_or_comm,
@@ -8051,6 +8847,11 @@ pub(super) fn emit_bitwise_laws(
         int_or_ge_left,
         int_or_ge_right,
         int_or_lt_pow2,
+        int_and_nonneg_any_left,
+        int_and_le_right_any_left,
+        int_or_ge_left_any_left,
+        int_or_neg_le_neg_one,
+        int_or_lt_pow2_any_left,
         int_and_split_pow2,
         int_or_split_pow2,
         int_sub_add_one,
