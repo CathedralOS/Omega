@@ -46,6 +46,13 @@ impl<'t> Program<'t> {
         let Some([value, count]) = self.typed.state_parameters(entry).as_array() else {
             return Ok(None);
         };
+        if crate::source_state::operator::operator_operand_is_qualified(
+            self.typed,
+            value.type_reference,
+        ) != Some(false)
+        {
+            return Ok(None);
+        }
         let value_type = self.value_type(id, value.type_reference)?;
         let count_type = self.value_type(id, count.type_reference)?;
         // Only a plain fixed integer shifted by a policy-qualified count uses
@@ -65,20 +72,23 @@ impl<'t> Program<'t> {
         else {
             return Ok(None);
         };
-        let left = self.expression(id, slots, *left_expr, Some(value_type))?;
-        let right = self.expression(id, slots, *right_expr, Some(count_type))?;
-        for (argument, formal) in [(&left, value_type), (&right, count_type)] {
-            if !self.same_type(argument.result, formal) {
-                return Err(self.mistyped(
+        let mut argument = |operand, formal| {
+            let read = self.expression(id, slots, operand, Some(formal))?;
+            if self.same_type(read.result, formal) {
+                Ok(read)
+            } else {
+                Err(self.mistyped(
                     id,
-                    argument.source,
+                    read.source,
                     crate::read::rejections::Destination::Parameter,
                     Some(formal),
-                    argument.result,
+                    read.result,
                     "shift operand differs from its declared parameter",
-                ));
+                ))
             }
-        }
+        };
+        let left = argument(*left_expr, value_type)?;
+        let right = argument(*right_expr, count_type)?;
         let right_result = right
             .result
             .and_then(|ty| ty.qualified(Qualification::NONE));
