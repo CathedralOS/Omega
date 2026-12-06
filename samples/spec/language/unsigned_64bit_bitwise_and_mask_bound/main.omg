@@ -18,10 +18,10 @@ machine exercise(raw: u64) -> u64 crashes? Trap {
         true -> step(masked),
         _ -> bad()
     }
-    machine step(m: u64) -> u64 {
+    machine step(m: u64) -> u64 requires m >= 40u64 && m <= 63u64 {
         verify_masked(m)
     }
-    machine bad() -> u64 crashes Trap {
+    machine bad() -> u64 crashes Trap ensures false {
         crash Trap;
     }
 }

@@ -321,6 +321,81 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
     let mut activity = ProofSearchActivity::default();
     let prover = Prover::new(&context, &facts, &[], &values, &mut activity);
     assert!(prover.order_counterexample(&goal).is_none());
+
+    // A match-join disjunction over an open Boolean discriminant still yields a
+    // validated counterexample when an arm violates the required bound, and none
+    // when every arm satisfies it.
+    let mut join_rows: Vec<(ValueId, ValueRow)> = (1..=2)
+        .map(|position| {
+            (
+                ValueId::new(position).unwrap(),
+                ValueRow {
+                    scalar_type: ScalarType::Integer(u64_ty),
+                    origin: ValueOrigin::MachineParameter {
+                        position: (position - 1) as u32,
+                    },
+                    rigid: None,
+                },
+            )
+        })
+        .collect();
+    join_rows.push((
+        ValueId::new(3).unwrap(),
+        ValueRow {
+            scalar_type: ScalarType::Boolean,
+            origin: ValueOrigin::MachineParameter { position: 2 },
+            rigid: None,
+        },
+    ));
+    let join_values = IdTable::from_rows(join_rows).unwrap();
+    let join_context = PropositionContext::from_value_types(
+        join_values.iter().map(|(id, row)| (id, row.scalar_type)),
+    )
+    .unwrap();
+    let m = v(1);
+    let joined = v(2);
+    let flag =
+        semantic_vocabulary::ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Boolean);
+    let lit = |n: u128| {
+        semantic_vocabulary::ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(n)).unwrap()
+    };
+    let join_disjunction = Proposition::Disjunction(vec![
+        Proposition::Conjunction(vec![
+            Proposition::Equal(flag.clone(), semantic_vocabulary::ScalarTerm::Boolean(true)),
+            Proposition::Equal(joined.clone(), m.clone()),
+        ]),
+        Proposition::Conjunction(vec![
+            Proposition::Equal(flag, semantic_vocabulary::ScalarTerm::Boolean(false)),
+            Proposition::Equal(joined.clone(), m.clone()),
+        ]),
+    ]);
+    let bad_facts = [
+        Proposition::LessOrEqual(lit(40), m.clone()),
+        Proposition::LessOrEqual(m.clone(), lit(64)),
+        join_disjunction.clone(),
+    ];
+    let goal = Proposition::Conjunction(vec![
+        Proposition::LessOrEqual(lit(40), joined.clone()),
+        Proposition::LessOrEqual(joined.clone(), lit(63)),
+    ]);
+    let mut activity = ProofSearchActivity::default();
+    let prover = Prover::new(&join_context, &bad_facts, &[], &join_values, &mut activity);
+    let cx = prover
+        .order_counterexample(&goal)
+        .expect("open-discriminant match join reports counterexample 64");
+    assert_eq!(find(&cx, 2), BigInt::from_u64(64));
+
+    let good_facts = [
+        Proposition::LessOrEqual(lit(40), m.clone()),
+        Proposition::LessOrEqual(m, lit(63)),
+        join_disjunction,
+    ];
+    let mut activity = ProofSearchActivity::default();
+    let prover = Prover::new(&join_context, &good_facts, &[], &join_values, &mut activity);
+    assert!(
+        prover.order_counterexample(&goal).is_none(),
+        "valid match-join bound has no counterexample"
+    );
 }
 
 #[test]

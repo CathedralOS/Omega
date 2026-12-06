@@ -18,14 +18,14 @@ machine exercise(raw: u64) -> u64 crashes? Trap {
         true -> step(masked, true),
         _ -> bad()
     }
-    machine step(m: u64, flag: bool) -> u64 {
+    machine step(m: u64, flag: bool) -> u64 requires m >= 40u64 && m <= 63u64 {
         let joined: u64 = match flag {
             true -> m,
             false -> m
         };
         verify_masked(joined)
     }
-    machine bad() -> u64 crashes Trap { crash Trap; }
+    machine bad() -> u64 crashes Trap ensures false { crash Trap; }
 }
 
 machine main() crashes? Trap {
