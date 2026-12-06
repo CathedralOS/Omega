@@ -313,6 +313,36 @@ machine report_compiler_fail(
     }
 }
 
+machine stream_failure_stage(stage: u8) -> @[u8] terminates? {
+    transition {
+        stage == |loader|::STREAM_FAIL_IO -> "io",
+        stage == |loader|::STREAM_FAIL_INDEX -> "index",
+        stage == |loader|::STREAM_FAIL_LOWER || stage == |loader|::STREAM_FAIL_LOWER_DETAIL -> "lower",
+        stage == |loader|::STREAM_FAIL_CHECK -> "check",
+        stage == |loader|::STREAM_FAIL_EMIT -> "emit",
+        _ -> "unknown"
+    }
+}
+
+machine write_stream_failure_message(stage: u8, code: u8)
+reaches |process_authority|::StandardError terminates? {
+    transition {
+        stage == |loader|::STREAM_FAIL_LOWER_DETAIL -> |stderr_svc|::ErrorConsole::write_line(lowering_detail(code)),
+        code != 0 -> |stderr_svc|::ErrorConsole::write_line(|diag|::chk_message(code)),
+        _ -> |stderr_svc|::ErrorConsole::write_line("failed")
+    }
+    machine lowering_detail(code: u8) -> @[u8] terminates? {
+        transition code {
+            123 -> "could not lower the value with the expected type",
+            142 -> "could not lower the call",
+            174 -> "could not lower the expression with the expected type",
+            177 -> "could not lower the statement in this block",
+            193 -> "could not lower the local declaration",
+            _ -> "could not lower this source construct"
+        }
+    }
+}
+
 machine report_simple_fail(
     cmd_name: @[u8],
     path: @[u8],
@@ -3897,23 +3927,13 @@ reaches |process_authority|::StandardOutput
                 _ -> |stderr_svc|::ErrorConsole::write("?")
             };
             |stderr_svc|::ErrorConsole::write(" stage=");
-            match st.fail_stage {
-                1 -> |stderr_svc|::ErrorConsole::write("io"),
-                2 -> |stderr_svc|::ErrorConsole::write("index"),
-                3 -> |stderr_svc|::ErrorConsole::write("lower"),
-                4 -> |stderr_svc|::ErrorConsole::write("check"),
-                5 -> |stderr_svc|::ErrorConsole::write("emit"),
-                _ -> |stderr_svc|::ErrorConsole::write("unknown")
-            };
+            |stderr_svc|::ErrorConsole::write(stream_failure_stage(st.fail_stage));
             |stderr_svc|::ErrorConsole::write(" err=");
             write_err_u64(st.fail_err_kind as u64);
             |stderr_svc|::ErrorConsole::write(" pos=");
             write_err_u64(st.fail_pos);
             |stderr_svc|::ErrorConsole::write(" msg=");
-            match st.fail_err_kind != 0 {
-                true -> |stderr_svc|::ErrorConsole::write_line(|diag|::chk_message(st.fail_err_kind)),
-                _ -> |stderr_svc|::ErrorConsole::write_line("failed")
-            }
+            write_stream_failure_message(st.fail_stage, st.fail_err_kind)
         }
     }
 
@@ -3973,14 +3993,7 @@ reaches |process_authority|::StandardOutput
                 _ -> |stderr_svc|::ErrorConsole::write("?")
             };
             |stderr_svc|::ErrorConsole::write(" stage=");
-            match fst {
-                1 -> |stderr_svc|::ErrorConsole::write("io"),
-                2 -> |stderr_svc|::ErrorConsole::write("index"),
-                3 -> |stderr_svc|::ErrorConsole::write("lower"),
-                4 -> |stderr_svc|::ErrorConsole::write("check"),
-                5 -> |stderr_svc|::ErrorConsole::write("emit"),
-                _ -> |stderr_svc|::ErrorConsole::write("unknown")
-            };
+            |stderr_svc|::ErrorConsole::write(stream_failure_stage(fst));
             |stderr_svc|::ErrorConsole::write(" err=");
             write_err_u64(ek as u64);
             |stderr_svc|::ErrorConsole::write(" pos=");
@@ -4044,24 +4057,14 @@ reaches |process_authority|::StandardOutput
             |stderr_svc|::ErrorConsole::write(" fail=");
             write_err_u64(st.file_fail_cnt[fi] as u64);
             |stderr_svc|::ErrorConsole::write(" stage=");
-            match fst {
-                1 -> |stderr_svc|::ErrorConsole::write("io"),
-                2 -> |stderr_svc|::ErrorConsole::write("index"),
-                3 -> |stderr_svc|::ErrorConsole::write("lower"),
-                4 -> |stderr_svc|::ErrorConsole::write("check"),
-                5 -> |stderr_svc|::ErrorConsole::write("emit"),
-                _ -> |stderr_svc|::ErrorConsole::write("unknown")
-            };
+            |stderr_svc|::ErrorConsole::write(stream_failure_stage(fst));
             let ek: u8 = st.file_fail_err[fi];
             |stderr_svc|::ErrorConsole::write(" err=");
             write_err_u64(ek as u64);
             |stderr_svc|::ErrorConsole::write(" pos=");
             write_err_u64(st.file_fail_pos[fi]);
             |stderr_svc|::ErrorConsole::write(" msg=");
-            match ek != 0 {
-                true -> |stderr_svc|::ErrorConsole::write_line(|diag|::chk_message(ek)),
-                _ -> |stderr_svc|::ErrorConsole::write_line("failed")
-            }
+            write_stream_failure_message(fst, ek)
         }
     }
 
@@ -5092,14 +5095,11 @@ reaches |process_authority|::StandardOutput
             },
             _ -> {
                 let code: u64 = st.fail_err_kind as u64;
-                match st.fail_stage {
-                    1 -> emit_batch_line("FAIL", "io", code, path),
-                    2 -> emit_batch_line("FAIL", "index", code, path),
-                    3 -> emit_batch_line("FAIL", "lower", code, path),
-                    4 -> emit_batch_line("FAIL", "check", code, path),
-                    5 -> emit_batch_line("FAIL", "emit", code, path),
-                    _ -> emit_batch_line("FAIL", "stream", code, path)
+                let stage: @[u8] = match st.fail_stage == |loader|::STREAM_FAIL_NONE {
+                    true -> "stream",
+                    _ -> stream_failure_stage(st.fail_stage)
                 };
+                emit_batch_line("FAIL", stage, code, path);
                 false
             }
         }
