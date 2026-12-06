@@ -1,0 +1,14 @@
+use {omega}/language/core/program_launch.omg as authority;
+use {system}/program_launch.omg as launch;
+
+machine main() reaches |authority|::ProgramLaunch blocks? crashes? Trap {
+    let args: [@[u8]; 5] = ["notes draft", "", "a\"b", "trail \\", "é😀"];
+    let outcome: |launch|::RunResult = blocks? |launch|::ProgramLauncher::launch_program("/tools/reader", @args[..], 0);
+    let ok: bool = match outcome {
+        |launch|::RunResult::Exited { status } -> status == 0,
+        _ -> false
+    };
+    transition ok { true -> passed(), false -> failed() }
+    machine passed() {}
+    machine failed() crashes? Trap { crash Trap; }
+}
