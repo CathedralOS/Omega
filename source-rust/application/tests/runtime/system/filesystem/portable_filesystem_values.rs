@@ -121,7 +121,12 @@ fn stage_adapter_operations(project: &Project, library: &Path) {
         ),
         (
             "targets/windows_x86_64/filesystem/directory.omg",
-            &["machine windows_filesystem_directory_entry("][..],
+            &[
+                "machine windows_filesystem_directory_entry(",
+                "data WindowsDirectoryRow ",
+                "machine windows_directory_u32(",
+                "machine windows_directory_row(",
+            ][..],
         ),
     ];
     for (file, headings) in files {

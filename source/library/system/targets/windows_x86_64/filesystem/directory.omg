@@ -134,6 +134,35 @@ requires offset <= 1020 {
         | ((bytes[offset + 2] as u32) << 16) | ((bytes[offset + 3] as u32) << 24)
 }
 
+// FILE_FULL_DIR_INFO ends its chain with a zero NextEntryOffset. A nonzero
+// offset must leave space for the next header beyond this entire UTF-16 name.
+data WindowsDirectoryRow {
+    case Invalid;
+    case Entry(next: u64, name: u64, units: u64, attributes: u32);
+}
+
+machine windows_directory_row(bytes: @[u8; 1024], start: u64) -> WindowsDirectoryRow {
+    transition start <= 956 { true -> header(bytes, start), false -> WindowsDirectoryRow::Invalid }
+    machine header(bytes: @[u8; 1024], start: u64) -> WindowsDirectoryRow requires start <= 956 {
+        let step: u64 = windows_directory_u32(bytes, start) as u64;
+        let size: u64 = windows_directory_u32(bytes, start + 60) as u64;
+        let attributes: u32 = windows_directory_u32(bytes, start + 56);
+        transition size >= 2 && size <= 510 && (size & 1) == 0 && size <= 956 - start {
+            true -> extent(start, step, size, attributes),
+            false -> WindowsDirectoryRow::Invalid
+        }
+    }
+    machine extent(start: u64, step: u64, size: u64, attributes: u32) -> WindowsDirectoryRow
+    requires start <= 956 && size <= 510 {
+        transition {
+            step == 0 -> (WindowsDirectoryRow::Entry { next: 0, name: start + 68, units: size / 2, attributes: attributes }),
+            step >= 68 + size && (step & 7) == 0 && step <= 956 - start ->
+                (WindowsDirectoryRow::Entry { next: start + step, name: start + 68, units: size / 2, attributes: attributes }),
+            _ -> WindowsDirectoryRow::Invalid
+        }
+    }
+}
+
 machine windows_filesystem_read_dir_next(directory: @mutable |filesystem|::DirectoryCursor) -> |filesystem|::DirEntryResult
 blocks? terminates? reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
     transition directory.finished { true -> |filesystem|::DirEntryResult::End, false -> blocks? next(directory) }
@@ -158,44 +187,27 @@ blocks? terminates? reaches |authority|::DirectoryEnumeration + |authority|::Fil
         transition { _ -> blocks? row(directory) }
     }
     machine row(directory: @mutable |filesystem|::DirectoryCursor) -> |filesystem|::DirEntryResult blocks? terminates? {
-        let start: u64 = directory.offset;
-        transition directory.length == 1024 && start <= 956 {
-            true -> blocks? header(directory, start),
-            false -> invalid()
+        let record: WindowsDirectoryRow = windows_directory_row(@directory.records, directory.offset);
+        transition record {
+            WindowsDirectoryRow::Invalid -> invalid(),
+            WindowsDirectoryRow::Entry { next, name, units, attributes } -> blocks? child(directory, next, name, units, attributes)
         }
     }
-    machine header(directory: @mutable |filesystem|::DirectoryCursor, start: u64) -> |filesystem|::DirEntryResult
-    requires start <= 956 blocks? terminates? {
-        let step: u64 = windows_directory_u32(@directory.records, start) as u64;
-        let name_bytes: u64 = windows_directory_u32(@directory.records, start + 60) as u64;
-        let attributes: u32 = windows_directory_u32(@directory.records, start + 56);
-        transition name_bytes >= 2 && name_bytes <= 510 && (name_bytes & 1) == 0 && name_bytes <= 956 - start
-            && (step == 0 || (step >= 68 + name_bytes && (step & 7) == 0 && step <= 956 - start)) {
-            true -> blocks? child(directory, start, step, name_bytes, attributes),
-            false -> invalid()
-        }
-    }
-    machine child(directory: @mutable |filesystem|::DirectoryCursor, start: u64, step: u64, name_bytes: u64, attributes: u32) -> |filesystem|::DirEntryResult
-    requires start <= 956 && step <= 956 && name_bytes >= 2 && name_bytes <= 510 && name_bytes <= 956 - start blocks? terminates? {
+    machine child(directory: @mutable |filesystem|::DirectoryCursor, next: u64, name: u64, units: u64, attributes: u32) -> |filesystem|::DirEntryResult blocks? terminates? {
         mutable entry: |native_directory|::WindowsNativeDirectoryEntryInfo;
         entry.attributes = attributes;
-        entry.name_bytes = name_bytes as u32;
-        windows_directory_copy_characters(@directory.records, start + 68, @mutable entry, 0, name_bytes / 2);
-        transition step == 0 { true -> blocks? last(directory, @entry, name_bytes), false -> blocks? advance(directory, start, step, @entry, name_bytes) }
+        windows_directory_copy_characters(@directory.records, name, @mutable entry, 0, units);
+        directory.offset = next;
+        transition next == 0 { true -> blocks? last(directory, @entry, units), false -> blocks? emit(directory, @entry, units) }
     }
-    machine last(directory: @mutable |filesystem|::DirectoryCursor, entry: @|native_directory|::WindowsNativeDirectoryEntryInfo, name_bytes: u64) -> |filesystem|::DirEntryResult blocks? terminates? {
+    machine last(directory: @mutable |filesystem|::DirectoryCursor, entry: @|native_directory|::WindowsNativeDirectoryEntryInfo, units: u64) -> |filesystem|::DirEntryResult blocks? terminates? {
         directory.length = 0;
-        transition { _ -> blocks? emit(directory, entry, name_bytes) }
+        transition { _ -> blocks? emit(directory, entry, units) }
     }
-    machine advance(directory: @mutable |filesystem|::DirectoryCursor, start: u64, step: u64, entry: @|native_directory|::WindowsNativeDirectoryEntryInfo, name_bytes: u64) -> |filesystem|::DirEntryResult
-    requires start <= 956 && step <= 956 blocks? terminates? {
-        directory.offset = start + step;
-        transition { _ -> blocks? emit(directory, entry, name_bytes) }
-    }
-    machine emit(directory: @mutable |filesystem|::DirectoryCursor, entry: @|native_directory|::WindowsNativeDirectoryEntryInfo, name_bytes: u64) -> |filesystem|::DirEntryResult blocks? terminates? {
-        transition |native_entry|::windows_directory_entry_dot(entry, name_bytes / 2) {
+    machine emit(directory: @mutable |filesystem|::DirectoryCursor, entry: @|native_directory|::WindowsNativeDirectoryEntryInfo, units: u64) -> |filesystem|::DirEntryResult blocks? terminates? {
+        transition |native_entry|::windows_directory_entry_dot(entry, units) {
             true -> blocks? next(directory),
-            false -> decoded(|native_entry|::windows_directory_encode_entry(entry, name_bytes / 2))
+            false -> decoded(|native_entry|::windows_directory_encode_entry(entry, units))
         }
     }
     machine decoded(result: |win_fs|::WindowsDirectoryEntryResult) -> |filesystem|::DirEntryResult {
