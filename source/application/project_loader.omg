@@ -327,8 +327,8 @@ requires win_len <= STREAM_WIN_CAP terminates? {
     machine one(pool: @ProjectPool, src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, i: u64) -> bool
     requires i < 128 terminates? {
         let imp: SavedImport = pool.saved_imports[i];
-        transition imp.start < imp.end && imp.end <= src.length {
-            true -> |index|::scan_stream_item(src, imp.start, imp.end, ts, prog) && replay(pool, src, ts, prog, i + 1),
+        transition imp.start < imp.end && imp.end <= src.length && |index|::scan_stream_item(src, imp.start, imp.end, ts, prog) {
+            true -> replay(pool, src, ts, prog, i + 1),
             _ -> false
         }
     }
