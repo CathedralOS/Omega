@@ -289,6 +289,28 @@ fn a_whole_qualified_owned_home_requires_an_equally_qualified_replacement() {
 }
 
 #[test]
+fn qualified_whole_repair_preserves_the_removed_and_installed_values() {
+    execute_restoration(
+        r#"
+data Inner { value: u32; }
+domain Inner::Bounded requires self.value <= 9u32;
+
+machine main() crashes? Trap {
+    mutable owner: Inner in Bounded = Inner { value: 3u32 } as +Bounded;
+    let next: Inner in Bounded = Inner { value: 7u32 } as +Bounded;
+    let loan: @mutable Inner in Bounded = @mutable owner;
+    let displaced: Inner in Bounded = move $loan;
+    $loan = next;
+    let correct: bool = displaced.value == 3u32 && owner.value == 7u32;
+    transition correct { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#,
+    );
+}
+
+#[test]
 fn a_local_owned_field_is_restored_before_its_reference_is_released() {
     let program = |restore: &str| {
         format!(
