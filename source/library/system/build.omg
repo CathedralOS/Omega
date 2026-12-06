@@ -6,6 +6,7 @@ use {omega}/language/core/extent.omg as extent;
 use {omega}/language/core/wait_wake.omg as core_wait;
 
 use arguments.omg;
+use windows_arguments_native.omg as windows_argv;
 use clock.omg;
 use console.omg;
 use cpu_topology.omg;
@@ -1296,6 +1297,26 @@ machine configure_stderr(builder: @mutable BuildPlan) {
 
 // Process command-line providers and Win32 Kernel32 bindings.
 machine configure_arguments(builder: @mutable BuildPlan) {
+    Build::bind_native::<|windows_argv|::WindowsWideCommandLine::get>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetCommandLineW"
+        } });
+    Build::bind_native::<|windows_argv|::WindowsWideCommandLine::copy>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "lstrcpynW"
+        } });
+    Build::select_provider::<|arguments|::ProcessArgumentReader, |windows_argv|::WindowsProcessArguments>(builder, windows_x86_64);
+
+    Build::bind_native::<|windows_argv|::WindowsWideCommandLine::get>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetCommandLineW"
+        } });
+    Build::bind_native::<|windows_argv|::WindowsWideCommandLine::copy>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "lstrcpynW"
+        } });
+    Build::select_provider::<|arguments|::ProcessArgumentReader, |windows_argv|::WindowsProcessArguments>(builder, windows_arm64);
+
     Build::bind_native::<|windows_x86_64_arguments_impl|::WindowsX64CommandLineIo::get_command_line_a>(builder, windows_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
             library: "kernel32.dll", export: "GetCommandLineA"
