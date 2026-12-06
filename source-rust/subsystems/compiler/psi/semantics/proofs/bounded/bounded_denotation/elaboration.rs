@@ -768,7 +768,13 @@ impl<'a> Elaboration<'a> {
                 for (premise, &ev) in ps.iter().zip(&evs) {
                     identities.push((self.denotation.denote(&premise.conclusion)?, ev));
                 }
-                if let Some(term) = self.denotation.identity_chain_evidence(goal, &identities) {
+                let term = match self.denotation.identity_chain_evidence(goal, &identities) {
+                    Some(term) => Some(term),
+                    None => self
+                        .denotation
+                        .congruent_meaning_evidence(goal, ps, &identities)?,
+                };
+                if let Some(term) = term {
                     self.rules
                         .insert(AcceptedProofRule::FloatMeaningNormalization);
                     Ok(term)

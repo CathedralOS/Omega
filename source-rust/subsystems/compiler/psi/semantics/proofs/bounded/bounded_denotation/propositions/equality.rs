@@ -17,6 +17,61 @@ pub(super) struct Replacement {
     pub(super) context: TermHandle,
 }
 
+struct IdentityGraph {
+    terms: Vec<TermHandle>,
+    neighbors: Vec<Vec<(usize, Equation)>>,
+}
+
+impl IdentityGraph {
+    fn new(edges: &[Equation]) -> Self {
+        // Only cited endpoints need graph rows, even in a large term arena.
+        let mut terms: Vec<_> = edges.iter().flat_map(|e| [e.from, e.to]).collect();
+        terms.sort_unstable_by_key(|t| t.arena_index());
+        terms.dedup();
+        let mut graph = Self {
+            neighbors: vec![Vec::new(); terms.len()],
+            terms,
+        };
+        for &edge in edges {
+            let from = graph.index(edge.from).unwrap();
+            let to = graph.index(edge.to).unwrap();
+            graph.neighbors[from].push((to, edge));
+            graph.neighbors[to].push((from, edge));
+        }
+        graph
+    }
+
+    fn index(&self, term: TermHandle) -> Option<usize> {
+        self.terms
+            .binary_search_by_key(&term.arena_index(), |t| t.arena_index())
+            .ok()
+    }
+
+    // Search from the end so each predecessor leads toward the desired endpoint.
+    fn paths_to(
+        &self,
+        end: usize,
+        stop: Option<usize>,
+        paths: &mut [Option<(usize, Equation)>],
+    ) -> Vec<usize> {
+        let mut visited = vec![end];
+        let mut cursor = 0;
+        while let Some(&at) = visited.get(cursor) {
+            if Some(at) == stop {
+                break;
+            }
+            cursor += 1;
+            for &(next, edge) in &self.neighbors[at] {
+                if next != end && paths[next].is_none() {
+                    paths[next] = Some((at, edge));
+                    visited.push(next);
+                }
+            }
+        }
+        visited
+    }
+}
+
 impl Denotation {
     pub(super) fn symmetry_evidence(
         &mut self,
@@ -64,47 +119,49 @@ impl Denotation {
         if start == end {
             return Some(self.refl(carrier, start));
         }
-        let mut neighbors = HashMap::<_, Vec<_>>::new();
+        let mut edges = Vec::new();
         for &(ty, evidence) in identities {
-            let Some((c, from, to)) = self.identity_parts(ty) else {
-                continue;
-            };
-            if c == carrier && from != to {
-                let edge = Equation {
+            if let Some((c, from, to)) = self.identity_parts(ty)
+                && c == carrier
+                && from != to
+            {
+                edges.push(Equation {
                     carrier,
                     from,
                     to,
                     evidence,
-                };
-                neighbors.entry(from).or_default().push((to, edge));
-                neighbors.entry(to).or_default().push((from, edge));
+                });
             }
         }
+        let graph = IdentityGraph::new(&edges);
+        let start = graph.index(start)?;
+        let end = graph.index(end)?;
+        let mut paths = vec![None; graph.terms.len()];
+        graph.paths_to(end, Some(start), &mut paths);
+        let mut remaining = MAX_ELABORATION_NODES;
+        Some(
+            self.joined_identity(&graph, start, end, &paths, &mut remaining)?
+                .evidence,
+        )
+    }
 
-        // Search from the end so the recorded edges lead from start to end.
-        let mut pending = std::collections::VecDeque::from([end]);
-        let mut toward_end = HashMap::new();
-        while let Some(at) = pending.pop_front() {
-            if at == start {
-                break;
-            }
-            for &(next, edge) in neighbors.get(&at).into_iter().flatten() {
-                if next != end
-                    && let std::collections::hash_map::Entry::Vacant(slot) = toward_end.entry(next)
-                {
-                    slot.insert(edge);
-                    pending.push_back(next);
-                }
-            }
-        }
+    fn joined_identity(
+        &mut self,
+        graph: &IdentityGraph,
+        start: usize,
+        end: usize,
+        paths: &[Option<(usize, Equation)>],
+        remaining: &mut u64,
+    ) -> Option<Equation> {
         let mut path = Vec::new();
         let mut at = start;
         while at != end {
-            let edge = self.equality_starting_at(*toward_end.get(&at)?, at)?;
-            at = edge.to;
-            path.push(edge);
+            *remaining = remaining.checked_sub(1)?;
+            let (next, edge) = paths[at]?;
+            path.push(self.equality_starting_at(edge, graph.terms[at])?);
+            at = next;
         }
-        Some(self.join_identity_path(&path).evidence)
+        Some(self.join_identity_path(&path))
     }
 
     /// Balanced composition keeps kernel term depth logarithmic in path length.
@@ -127,6 +184,102 @@ impl Denotation {
             ),
             ..left
         }
+    }
+
+    /// Substitute the cited projection equalities in the goal and in the
+    /// operation results used to prove it. Reversing the goal substitutions
+    /// takes the resulting identity back to the two original expressions.
+    pub(super) fn congruent_meaning_evidence(
+        &mut self,
+        goal: TermHandle,
+        premises: &[ProofNode],
+        identities: &[(TermHandle, TermHandle)],
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let mut edges = Vec::new();
+        let mut results = Vec::new();
+        for (premise, &(statement, evidence)) in premises.iter().zip(identities) {
+            if matches!(&premise.conclusion, Proposition::DeclarationIdentity(clause)
+                if clause.float_projection_pair().is_some())
+            {
+                if let Some((carrier, from, to)) = self.identity_parts(statement)
+                    && from != to
+                {
+                    edges.push(Equation {
+                        carrier,
+                        from,
+                        to,
+                        evidence,
+                    });
+                }
+            } else {
+                results.push((statement, evidence));
+            }
+        }
+        if edges.is_empty() {
+            return Ok(None);
+        }
+
+        // Replace only the projections that occur in the goal or a cited
+        // operation result. A long path contributes one balanced equality
+        // proof, without rewriting the operation once for each link.
+        let mut used = BTreeSet::new();
+        self.collect_reachable_handles(goal, &mut used);
+        for &(statement, _) in &results {
+            self.collect_reachable_handles(statement, &mut used);
+        }
+        let graph = IdentityGraph::new(&edges);
+        let mut paths = vec![None; graph.terms.len()];
+        let mut projections = Vec::new();
+        let mut remaining = MAX_ELABORATION_NODES;
+        for (root, term) in graph.terms.iter().enumerate() {
+            if paths[root].is_some() || !used.contains(&term.arena_index()) {
+                continue;
+            }
+            for next in graph.paths_to(root, None, &mut paths).into_iter().skip(1) {
+                if used.contains(&graph.terms[next].arena_index()) {
+                    let Some(joined) =
+                        self.joined_identity(&graph, next, root, &paths, &mut remaining)
+                    else {
+                        return Ok(None);
+                    };
+                    projections.push(joined);
+                }
+            }
+        }
+        if projections.is_empty() {
+            return Ok(None);
+        }
+        let Some((normal, replacements)) =
+            self.expand_equations(goal, &projections, &mut remaining)?
+        else {
+            return Ok(None);
+        };
+        let Some((carrier, left, right)) = self.identity_parts(normal) else {
+            return Ok(None);
+        };
+        let mut proof = if left == right {
+            self.refl(carrier, left)
+        } else {
+            for (statement, evidence) in &mut results {
+                let Some((rewritten, substitutions)) =
+                    self.expand_equations(*statement, &projections, &mut remaining)?
+                else {
+                    return Ok(None);
+                };
+                *statement = rewritten;
+                for substitution in substitutions {
+                    *evidence = self.replace_evidence(substitution, *evidence, false);
+                }
+            }
+            let Some(proof) = self.identity_chain_evidence(normal, &results) else {
+                return Ok(None);
+            };
+            proof
+        };
+        for replacement in replacements.into_iter().rev() {
+            proof = self.replace_evidence(replacement, proof, true);
+        }
+        Ok(Some(proof))
     }
 
     /// Substitute cited conversion results, then cancel checked narrowing after
