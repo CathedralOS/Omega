@@ -252,7 +252,7 @@ data Permit<'slot> =
 data Received<'slot> { item: u32; permit: Permit<'slot>; }
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap {
+machine expect(ok: bool) reaches none crashes? Trap ensures ok {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }
@@ -429,7 +429,7 @@ data Mismatched<'back, 'work, 'wrong> {
 }
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap {
+machine expect(ok: bool) reaches none crashes? Trap ensures ok {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }
@@ -784,7 +784,7 @@ data Parked<'back, 'slot> =
     |activation|::SuspendedActivation<'back, StreamWork<'slot>, u32, stream_worker, |task|::ActivationStorage::Fixed>;
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap {
+machine expect(ok: bool) reaches none crashes? Trap ensures ok {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }
@@ -807,8 +807,14 @@ blocks? crashes? Trap crashes? Abort {
         |activation|::ActivationStep::Returned { value, retained } -> mark_back(retained, value, mark)
     }
     machine mark_back(retained: @mutable [u8], value: u32, mark: u8) -> u32 crashes? Trap {
-        retained[0] = mark;
-        value
+        transition retained.length >= 1u64 {
+            true -> write(retained, value, mark),
+            false -> failed()
+        }
+        machine write(retained: @mutable [u8], value: u32, mark: u8) -> u32 requires retained.length >= 1u64 {
+            retained[0] = mark;
+            value
+        }
     }
 }
 
@@ -1164,7 +1170,7 @@ data Parked<'back, 'slot> =
     |activation|::SuspendedActivation<'back, TaskJob<'slot>, u32, coop_worker, |task|::ActivationStorage::Fixed>;
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap {
+machine expect(ok: bool) reaches none crashes? Trap ensures ok {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }
@@ -1184,9 +1190,18 @@ machine recover_rejected<'slot>(
         job: TaskJob<'slot>,
         retained: @mutable [u8]
     ) -> TaskJob<'slot> crashes? Trap {
-        expect(retained.length == 2u64 && retained[0] == 11u8);
-        retained[1] = 99u8;
-        move job
+        transition retained.length == 2u64 {
+            true -> mark(move job, retained),
+            false -> failed()
+        }
+        machine mark<'slot>(
+            job: TaskJob<'slot>,
+            retained: @mutable [u8]
+        ) -> TaskJob<'slot> requires retained.length == 2u64 crashes? Trap {
+            expect(retained[0] == 11u8);
+            retained[1] = 99u8;
+            move job
+        }
     }
 }
 
@@ -1223,10 +1238,21 @@ blocks? crashes? Trap crashes? Abort {
         value: u32,
         mark: u8
     ) -> |task|::TaskOutcome<u32> crashes? Trap {
-        retained[0] = mark;
-        match audit.cancelled.load(Receive) == 0u32 {
-            true -> |task|::TaskOutcome::Returned { value: value },
-            false -> |task|::TaskOutcome::Cancelled
+        transition retained.length >= 1u64 {
+            true -> finish(retained, audit, value, mark),
+            false -> failed()
+        }
+        machine finish<'slot>(
+            retained: @mutable [u8],
+            audit: @'slot Audit,
+            value: u32,
+            mark: u8
+        ) -> |task|::TaskOutcome<u32> requires retained.length >= 1u64 {
+            retained[0] = mark;
+            match audit.cancelled.load(Receive) == 0u32 {
+                true -> |task|::TaskOutcome::Returned { value: value },
+                false -> |task|::TaskOutcome::Cancelled
+            }
         }
     }
 }
@@ -1517,7 +1543,7 @@ data Permit<'slot> =
 data Received<'slot> { item: u32; permit: Permit<'slot>; }
 
 machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes? Trap {
+machine expect(ok: bool) reaches none crashes? Trap ensures ok {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }

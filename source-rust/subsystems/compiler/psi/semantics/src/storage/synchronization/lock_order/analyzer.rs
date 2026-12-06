@@ -569,6 +569,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     let (call_may_diverge, call_may_crash) = self.step_declared_call(
                         machine,
                         op,
+                        alloc_base + op_idx,
                         &call,
                         &mut places,
                         &mut held,
@@ -910,13 +911,27 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         &init.value
                                         && let Some(field_decl) =
                                             terminal_psi::live_field_by_id(direct, init.field)
-                                        && let Some(target) =
-                                            resolve_resource(&places, src.place, &src.path)
+                                        && let Some(binding) =
+                                            capture_argument_binding(&places, src)
                                     {
-                                        field_refs.push((
-                                            vec![StructuralPathSegment::Field(field_decl.identity)],
-                                            target,
-                                        ));
+                                        let seg = StructuralPathSegment::Field(field_decl.identity);
+                                        match binding {
+                                            LockBinding::Resource(target)
+                                            | LockBinding::Reference(target) => {
+                                                field_refs.push((vec![seg], target));
+                                            }
+                                            LockBinding::Record {
+                                                fields: sub_fields, ..
+                                            } => {
+                                                for (sub_path, target) in sub_fields {
+                                                    let mut full =
+                                                        Vec::with_capacity(1 + sub_path.len());
+                                                    full.push(seg.clone());
+                                                    full.extend(sub_path);
+                                                    field_refs.push((full, target));
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -928,13 +943,23 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         guard: None,
                                     },
                                 );
+                            } else if super::transfer::structural_type_is_purely_owned(
+                                self.module,
+                                res.structural_type,
+                            ) {
+                                places.insert(
+                                    res.place,
+                                    LockBinding::Resource(LockTargets::One(LockResource::local(
+                                        alloc_base + op_idx,
+                                        Vec::new(),
+                                    ))),
+                                );
                             }
                         }
                     }
                     OperationKind::MoveStructuralValue { source } => {
                         if let Some(res) = op.result.structural()
-                            && source.path.is_empty()
-                            && let Some(binding) = places.get(&source.place).cloned()
+                            && let Some(binding) = capture_argument_binding(&places, source)
                         {
                             places.insert(res.place, binding);
                         }
@@ -967,7 +992,27 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         } else {
                             // Replacing a field invalidates its previous backing, including
                             // a cleanup derived from the old reference. Siblings stay known.
-                            let target = resolve_resource(&places, value.place, &value.path);
+                            let mut additions = Vec::new();
+                            if let Some(binding) = capture_argument_binding(&places, value) {
+                                match binding {
+                                    LockBinding::Resource(target)
+                                    | LockBinding::Reference(target) => {
+                                        additions.push((full_path.clone(), target));
+                                    }
+                                    LockBinding::Record {
+                                        fields: sub_fields, ..
+                                    } => {
+                                        for (sub_path, target) in sub_fields {
+                                            let mut joined = Vec::with_capacity(
+                                                full_path.len() + sub_path.len(),
+                                            );
+                                            joined.extend(full_path.iter().cloned());
+                                            joined.extend(sub_path);
+                                            additions.push((joined, target));
+                                        }
+                                    }
+                                }
+                            }
                             if let Some(LockBinding::Record { fields, guard }) =
                                 places.get_mut(destination)
                             {
@@ -975,18 +1020,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     !path.starts_with(&full_path) && !full_path.starts_with(path)
                                 });
                                 *guard = None;
-                                if let Some(target) = target {
-                                    fields.push((full_path, target));
-                                }
+                                fields.extend(additions);
                             } else {
-                                let fields = target
-                                    .into_iter()
-                                    .map(|target| (full_path.clone(), target))
-                                    .collect();
                                 places.insert(
                                     *destination,
                                     LockBinding::Record {
-                                        fields,
+                                        fields: additions,
                                         guard: None,
                                     },
                                 );
@@ -1011,8 +1050,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             {
                                 full_path.push(StructuralPathSegment::Field(decl.identity));
                             }
-                            if let Some(target) = resolve_resource(&places, *source, &full_path) {
-                                places.insert(res.place, LockBinding::Reference(target));
+                            if let Some(binding) =
+                                places.get(source).and_then(|b| b.project(&full_path))
+                            {
+                                places.insert(res.place, binding);
                             }
                         }
                     }
@@ -1915,6 +1956,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         &mut self,
         machine: &TerminalMachine,
         op: &Operation,
+        alloc_id: usize,
         call: &terminal_psi::ModuleInvocationInputs<'_, TargetMachineCallable>,
         places: &mut Facts<PlaceId, LockBinding>,
         held: &mut Vec<(LockResource, SpinCondition)>,
@@ -2020,9 +2062,15 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 );
             }
             // `OwnedActivation::Prepare`: record worker entry and actual structural arguments.
+            // `prepare(work, backing)` passes only the leading input arguments to `worker_entry`;
+            // the trailing stack backing slice is retained by the activation owner, never passed
+            // into the worker body.
             if let Some(&worker_entry) = self.prepared_by_boundary.get(&slot) {
-                let arguments: Vec<Option<LockBinding>> = call
+                let worker_inputs = call
                     .structural_arguments
+                    .split_last()
+                    .map_or(&[][..], |(_, inputs)| inputs);
+                let arguments: Vec<Option<LockBinding>> = worker_inputs
                     .iter()
                     .map(|arg| capture_argument_binding(places, arg))
                     .collect();
@@ -2168,7 +2216,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         );
                     }
                     *callee_prepares_workers |= callee.summary.prepares_workers;
-                    bind_returned_value(&callee.summary, op, call.structural_arguments, places);
+                    bind_returned_value(
+                        self.module,
+                        &callee.summary,
+                        op,
+                        alloc_id,
+                        call.structural_arguments,
+                        places,
+                    );
                     if !callee.prepared_workers.is_empty() {
                         let caller_args: Vec<Option<LockBinding>> = call
                             .structural_arguments
@@ -2498,7 +2553,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         places,
                     );
                 }
-                bind_returned_value(&summary, op, call.structural_arguments, places);
+                bind_returned_value(
+                    self.module,
+                    &summary,
+                    op,
+                    alloc_id,
+                    call.structural_arguments,
+                    places,
+                );
                 return (summary.may_diverge, summary.may_crash);
             }
             Some(SelectedCall::ImportedEffects(_, None)) => {

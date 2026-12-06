@@ -34,16 +34,44 @@ impl LockBinding {
             Self::Record { fields, .. } => match_record_field(fields, path),
         }
     }
+
+    pub(super) fn project(&self, path: &[StructuralPathSegment]) -> Option<Self> {
+        if path.is_empty() {
+            return Some(self.clone());
+        }
+        match self {
+            Self::Resource(base) => base.extended(path).map(Self::Resource),
+            Self::Reference(target) => target
+                .extended(
+                    path.strip_prefix(&[StructuralPathSegment::Referent])
+                        .unwrap_or(path),
+                )
+                .map(Self::Reference),
+            Self::Record { fields, .. } => {
+                if let Some(target) = match_record_field(fields, path) {
+                    return Some(Self::Reference(target));
+                }
+                let nested: Vec<_> = fields
+                    .iter()
+                    .filter_map(|(prefix, target)| {
+                        let rest = prefix.strip_prefix(path)?;
+                        Some((rest.to_vec(), target.clone()))
+                    })
+                    .collect();
+                (!nested.is_empty()).then_some(Self::Record {
+                    fields: nested,
+                    guard: None,
+                })
+            }
+        }
+    }
 }
 
 pub(super) fn capture_argument_binding(
     places: &Facts<PlaceId, LockBinding>,
     arg: &StructuralArgument,
 ) -> Option<LockBinding> {
-    if arg.path.is_empty() {
-        return places.get(&arg.place).cloned();
-    }
-    resolve_resource(places, arg.place, &arg.path).map(LockBinding::Resource)
+    places.get(&arg.place)?.project(&arg.path)
 }
 
 pub(super) fn substitute_in_bindings(
@@ -122,6 +150,12 @@ pub(super) fn substitute_binding(
     binding: &LockBinding,
     caller_actuals: &[Option<LockBinding>],
 ) -> Option<LockBinding> {
+    if let LockBinding::Resource(LockTargets::One(LockResource::Formal(subject))) = binding {
+        return caller_actuals
+            .get(subject.parameter)?
+            .as_ref()?
+            .project(&subject.path);
+    }
     let concrete = |target: &LockResource| match target {
         LockResource::Formal(subject) => substitute_in_bindings(subject, caller_actuals),
         LockResource::Local { .. } | LockResource::ProviderResult { .. } => None,
@@ -297,9 +331,84 @@ pub(super) fn apply_callee_summary(
     Ok(())
 }
 
+pub(super) fn structural_type_is_purely_owned(
+    module: &TerminalModule,
+    root: semantic_vocabulary::StructuralTypeId,
+) -> bool {
+    use terminal_psi::{ByteSequenceCarrier, StructuralFieldType, StructuralTypeShape};
+    let mut pending = vec![root];
+    let mut visited = Facts::<semantic_vocabulary::StructuralTypeId, ()>::default();
+    while let Some(current) = pending.pop() {
+        if visited.insert(current, ()).is_some() {
+            continue;
+        }
+        let Some(decl) = module.structural_type(current) else {
+            return false;
+        };
+        if decl.has_erased_lifetimes {
+            return false;
+        }
+        let mut queue_fields = |fields: &[terminal_psi::StructuralFieldDeclaration]| -> bool {
+            for field in fields {
+                if field.relevance.is_erased() {
+                    continue;
+                }
+                match &field.field_type {
+                    StructuralFieldType::Structural(nested) => pending.push(*nested),
+                    StructuralFieldType::ByteSequence(
+                        ByteSequenceCarrier::BorrowedView { .. }
+                        | ByteSequenceCarrier::BoundedView { .. },
+                    )
+                    | StructuralFieldType::PredicateByteSequence {
+                        carrier:
+                            ByteSequenceCarrier::BorrowedView { .. }
+                            | ByteSequenceCarrier::BoundedView { .. },
+                        ..
+                    } => return false,
+                    _ => {}
+                }
+            }
+            true
+        };
+        match &decl.shape {
+            StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. }) => {}
+            StructuralTypeShape::FixedArray { element, .. } => pending.push(*element),
+            StructuralTypeShape::Record { fields, .. } => {
+                if !queue_fields(fields) {
+                    return false;
+                }
+            }
+            StructuralTypeShape::Sum { cases } => {
+                if !cases.iter().all(|case| queue_fields(&case.fields)) {
+                    return false;
+                }
+            }
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                if !queue_fields(fields) || !cases.iter().all(|case| queue_fields(&case.fields)) {
+                    return false;
+                }
+            }
+            StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::ByteSequence(
+                ByteSequenceCarrier::BorrowedView { .. } | ByteSequenceCarrier::BoundedView { .. },
+            )
+            | StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::TypeParameter => return false,
+        }
+    }
+    true
+}
+
 pub(super) fn bind_returned_value(
+    module: &TerminalModule,
     callee: &LockOrderSummary,
     op: &Operation,
+    alloc_id: usize,
     actuals: &[StructuralArgument],
     places: &mut Facts<PlaceId, LockBinding>,
 ) {
@@ -307,6 +416,12 @@ pub(super) fn bind_returned_value(
         return;
     };
     if callee.returned_references.is_empty() && callee.returned_guard.is_none() {
+        if structural_type_is_purely_owned(module, result.structural_type) {
+            places.insert(
+                result.place,
+                LockBinding::Resource(LockTargets::One(LockResource::local(alloc_id, Vec::new()))),
+            );
+        }
         return;
     }
     let bindings: Vec<_> = actuals
@@ -774,4 +889,48 @@ pub(super) fn rpo_reachable_blocks(
     }
     postorder.reverse();
     postorder
+}
+
+#[cfg(test)]
+mod nested_record_tests {
+    use super::*;
+    use terminal_psi::TerminalIdentityIndex;
+
+    #[test]
+    fn project_and_substitute_preserve_nested_record_fields() {
+        let field = |n| StructuralPathSegment::Field(TerminalIdentityIndex(n));
+        let endpoint = LockTargets::One(LockResource::formal(2, vec![field(9)]));
+        let audit = LockTargets::One(LockResource::formal(3, Vec::new()));
+        let pair = LockBinding::Record {
+            fields: vec![
+                (vec![field(1), field(2)], endpoint.clone()),
+                (vec![field(4)], audit.clone()),
+            ],
+            guard: None,
+        };
+
+        // Projecting a nested sub-record keeps its relative fields intact.
+        assert!(
+            pair.project(&[field(1)])
+                == Some(LockBinding::Record {
+                    fields: vec![(vec![field(2)], endpoint.clone())],
+                    guard: None,
+                })
+        );
+        // Projecting a leaf reference returns that reference target.
+        assert!(pair.project(&[field(4)]) == Some(LockBinding::Reference(audit.clone())));
+        // Forwarding a whole formal parameter through a helper preserves the caller's record.
+        let formal_zero = LockBinding::Resource(LockTargets::One(LockResource::formal(0, vec![])));
+        assert!(substitute_binding(&formal_zero, &[Some(pair.clone())]) == Some(pair.clone()));
+        // Forwarding a nested field of a formal parameter projects into the caller's record.
+        let formal_sub =
+            LockBinding::Resource(LockTargets::One(LockResource::formal(0, vec![field(1)])));
+        assert!(
+            substitute_binding(&formal_sub, &[Some(pair)])
+                == Some(LockBinding::Record {
+                    fields: vec![(vec![field(2)], endpoint)],
+                    guard: None,
+                })
+        );
+    }
 }
