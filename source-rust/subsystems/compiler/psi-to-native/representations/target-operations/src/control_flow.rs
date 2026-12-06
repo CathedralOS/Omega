@@ -130,6 +130,13 @@ pub enum TargetControlTerminator {
         site_guard: Vec<terminal_psi::CrashPredicateTerm>,
         frontier_lower_bound: Vec<semantic_vocabulary::ClaimId>,
     },
+    PrivilegeExit {
+        psi_edge: EdgeId,
+        machine_control: semantic_vocabulary::ServiceId,
+        interrupt_control: semantic_vocabulary::ServiceId,
+        kind: terminal_psi::PrivilegeExitKind,
+        operands: Vec<crate::TargetUnitScalarArgumentSource>,
+    },
     ReturnStructural {
         psi_edge: EdgeId,
         source: TargetStructuralReturnSource,

@@ -169,6 +169,12 @@ pub(crate) fn read_geometry(
         path,
         indices,
         ..
+    }
+    | Instruction::FxState {
+        source: place,
+        path,
+        indices,
+        ..
     } = &row.kind
     {
         source.structural.as_ref()?;

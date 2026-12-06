@@ -200,8 +200,19 @@ impl FrameTypeMap {
                     self.rebind_expression(input);
                 }
             }
-            Statement::GlobalDescriptorTable { operand, .. } => {
+            Statement::GlobalDescriptorTable { operand, .. }
+            | Statement::FxState { operand, .. } => {
                 self.rebind_expression(operand);
+            }
+            Statement::PrivilegeExit {
+                operands, frame, ..
+            } => {
+                for operand in operands {
+                    self.rebind_expression(operand);
+                }
+                if let Some((frame_expr, _)) = frame {
+                    self.rebind_expression(frame_expr);
+                }
             }
             Statement::AssemblyAdjacent { requires, .. } => {
                 for clause in requires {

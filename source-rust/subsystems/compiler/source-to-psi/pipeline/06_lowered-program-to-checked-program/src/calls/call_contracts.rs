@@ -99,7 +99,8 @@ pub(crate) fn terminator_site(terminator: &Terminator) -> Option<InvocationSite>
         | Terminator::Return { .. }
         | Terminator::ReturnUnit { .. }
         | Terminator::ReturnStructural { .. }
-        | Terminator::Crash { .. } => None,
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. } => None,
     }
 }
 

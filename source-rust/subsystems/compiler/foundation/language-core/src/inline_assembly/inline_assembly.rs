@@ -98,6 +98,8 @@ pub enum AsmInstructionShape {
     CacheOperation(AsmCacheOperationKind),
     DescriptorTableLoad,
     GlobalDescriptorTable(AsmGlobalDescriptorTableOperation),
+    FxState(AsmFxStateOperation),
+    PrivilegeExit(AsmPrivilegeExitKind),
     // An x86-64 packed-integer instruction over typed array places. Its operand
     // contract is the matching declaration in core `assembly_packed_integer.omg`.
     PackedInteger(crate::sealed_intrinsics::PackedIntegerPrimitive),
@@ -260,6 +262,119 @@ impl AsmGlobalDescriptorTableOperation {
     pub const fn writes_operand(self) -> bool {
         matches!(self, Self::Store)
     }
+}
+
+/// Unprivileged 64-bit x86-64 FPU/SSE/MXCSR state save/restore (`fxsave64`/`fxrstor64`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum AsmFxStateOperation {
+    Save,
+    Restore,
+}
+
+instruction_kinds! {
+    AsmFxStateOperation {
+        Save => "fxsave64",
+        Restore => "fxrstor64",
+    }
+}
+
+impl AsmFxStateOperation {
+    /// `fxsave64` writes the 512-byte buffer; `fxrstor64` reads it.
+    pub const fn writes_operand(self) -> bool {
+        matches!(self, Self::Save)
+    }
+}
+
+/// Privileged x86-64 non-local trap/privilege-transition block exit (`iretq`, `sysret`/`sysretq`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum AsmPrivilegeExitKind {
+    InterruptReturn,
+    SystemReturn,
+}
+
+instruction_kinds! {
+    AsmPrivilegeExitKind {
+        InterruptReturn => "iretq",
+        SystemReturn => "sysretq",
+    }
+}
+
+impl AsmPrivilegeExitKind {
+    pub const fn input_count(self) -> usize {
+        match self {
+            Self::InterruptReturn => 5,
+            Self::SystemReturn => 2,
+        }
+    }
+}
+
+/// Architectural x86-64 checked-assembly contract constants for privilege,
+/// trap-frame, and FPU/SSE instructions (`wiki/spec/language/assembly.md`).
+pub const X86_CR3_PAGE_ALIGNMENT_MASK: u64 = 0xfff;
+pub const X86_CR3_MAX_PHYSICAL_ADDRESS: u64 = 0x000f_ffff_ffff_f000;
+pub const X86_CANONICAL_LOW_MAX: u64 = 0x0000_7fff_ffff_ffff;
+pub const X86_CANONICAL_HIGH_MIN: u64 = 0xffff_8000_0000_0000;
+/// Safe `RFLAGS` bits permitted across `iretq`/`sysretq`:
+/// CF(0), fixed-1(1), PF(2), AF(4), ZF(6), SF(7), IF(9), DF(10), OF(11),
+/// RF(16), AC(18), ID(21). Forbids TF, IOPL, NT, VM, VIF, VIP, and reserved bits.
+pub const X86_SAFE_TRAP_RFLAGS_MASK: u64 = 0x0025_0ed7;
+pub const X86_MSR_IA32_STAR: u32 = 0xc000_0081;
+pub const X86_MSR_IA32_LSTAR: u32 = 0xc000_0082;
+pub const X86_FXSAVE_BYTE_COUNT: u64 = 512;
+pub const X86_FXSAVE_ALIGNMENT: u64 = 16;
+pub const X86_CANONICAL_X87_FCW: u16 = 0x037f;
+pub const X86_CANONICAL_MXCSR: u32 = 0x0000_1f80;
+pub const X86_MXCSR_CONTROL_MASK: u32 = 0xffff_ffc0;
+
+pub const fn is_valid_x86_cr3_root(value: u64) -> bool {
+    (value & X86_CR3_PAGE_ALIGNMENT_MASK) == 0 && value <= X86_CR3_MAX_PHYSICAL_ADDRESS
+}
+
+pub const fn is_canonical_x86_address(value: u64) -> bool {
+    value <= X86_CANONICAL_LOW_MAX || value >= X86_CANONICAL_HIGH_MIN
+}
+
+pub const fn is_canonical_x86_user_address(value: u64) -> bool {
+    value <= X86_CANONICAL_LOW_MAX
+}
+
+pub const fn is_safe_x86_trap_rflags(rflags: u64) -> bool {
+    (rflags & 2) == 2 && (rflags & !X86_SAFE_TRAP_RFLAGS_MASK) == 0
+}
+
+pub const fn is_valid_x86_iret_selectors(cs: u64, ss: u64) -> bool {
+    if cs > 0xffff || ss > 0xffff {
+        return false;
+    }
+    // Both selectors must target the GDT (TI bit 2 == 0) and CS must be non-null.
+    if (cs & 4) != 0 || (ss & 4) != 0 || (cs & 0xfff8) == 0 {
+        return false;
+    }
+    let cs_rpl = cs & 3;
+    let ss_rpl = ss & 3;
+    // Ring-0 return (SS may be null or a Ring-0 GDT selector) or Ring-3 return (non-null Ring-3 SS).
+    (cs_rpl == 0 && ss_rpl == 0) || (cs_rpl == 3 && ss_rpl == 3 && (ss & 0xfff8) != 0)
+}
+
+pub const fn is_valid_x86_star_msr(star: u64) -> bool {
+    let kernel_cs = (star >> 32) & 0xffff;
+    let sysret_base = (star >> 48) & 0xffff;
+    // Kernel CS: non-null Ring-0 GDT selector.
+    // SYSRET base: GDT selector base that does not wrap 16 bits at +16.
+    (kernel_cs & 7) == 0
+        && (kernel_cs & 0xfff8) != 0
+        && (sysret_base & 4) == 0
+        && sysret_base <= 0xffef
+}
+
+pub const fn is_valid_x86_lstar_msr(lstar: u64) -> bool {
+    lstar != 0 && is_canonical_x86_address(lstar)
+}
+
+pub const fn is_canonical_fxsave_control_state(bytes: &[u8; 512]) -> bool {
+    let fcw = u16::from_le_bytes([bytes[0], bytes[1]]);
+    let mxcsr = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
+    fcw == X86_CANONICAL_X87_FCW && (mxcsr & X86_MXCSR_CONTROL_MASK) == X86_CANONICAL_MXCSR
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -466,6 +581,7 @@ impl AsmTargetApplicability {
 pub enum AsmAuthorityRequirement {
     None,
     MachineOwner,
+    MachineAndInterruptControl,
     PortIo,
     IdtControl,
 }
@@ -757,6 +873,29 @@ const IDT_DESCRIPTOR_OPERANDS: &[AsmOperandConstraint] = &[AsmOperandConstraint:
     "IdtDescriptor",
 )];
 const IDT_DESCRIPTOR_CLOBBERS: &[&str] = &["r10"];
+const FXSAVE_OPERANDS: &[AsmOperandConstraint] = &[AsmOperandConstraint::read_place(
+    "destination",
+    "r10",
+    "@mutable [u8; 512]",
+)];
+const FXRSTOR_OPERANDS: &[AsmOperandConstraint] = &[AsmOperandConstraint::read_place(
+    "source",
+    "r10",
+    "@[u8; 512]",
+)];
+const FXSTATE_CLOBBERS: &[&str] = &["r10"];
+const IRETQ_OPERANDS: &[AsmOperandConstraint] = &[
+    AsmOperandConstraint::read("rip", "rip", "u64", u64::MAX),
+    AsmOperandConstraint::read("cs", "cs", "u64", u64::MAX),
+    AsmOperandConstraint::read("rflags", "rflags", "u64", u64::MAX),
+    AsmOperandConstraint::read("rsp", "rsp", "u64", u64::MAX),
+    AsmOperandConstraint::read("ss", "ss", "u64", u64::MAX),
+];
+const SYSRET_OPERANDS: &[AsmOperandConstraint] = &[
+    AsmOperandConstraint::read("rip", "rcx", "u64", u64::MAX),
+    AsmOperandConstraint::read("rflags", "r11", "u64", u64::MAX),
+];
+const SYSRET_CLOBBERS: &[&str] = &["rcx", "r10", "r11"];
 
 /*
 The packed-integer instruction contracts live in core
@@ -801,6 +940,10 @@ pub fn asm_intrinsic_mnemonic(intrinsic_name: &str) -> Option<&'static str> {
         "asm#hlt" => Some("hlt"),
         "asm#sgdt" => Some("sgdt"),
         "asm#lgdt" => Some("lgdt"),
+        "asm#fxsave64" => Some("fxsave64"),
+        "asm#fxrstor64" => Some("fxrstor64"),
+        "asm#iretq" => Some("iretq"),
+        "asm#sysretq" => Some("sysretq"),
         "asm#port_out" => Some("out"),
         "asm#port_in" => Some("in"),
         "asm#pushfq" => Some("pushfq"),
@@ -813,8 +956,8 @@ pub fn asm_intrinsic_mnemonic(intrinsic_name: &str) -> Option<&'static str> {
 
 pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
     use AsmAuthorityRequirement::{
-        IdtControl as IdtControlAuthority, MachineOwner, None as NoAuthority,
-        PortIo as PortIoAuthority,
+        IdtControl as IdtControlAuthority, MachineAndInterruptControl, MachineOwner,
+        None as NoAuthority, PortIo as PortIoAuthority,
     };
     use AsmCatalogEntry::{Contract, Refused};
     use AsmFenceKind::{Full, Load, Store};
@@ -1114,16 +1257,49 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
             flags_data_flow: NoFlagsDataFlow,
             clobbers: IDT_DESCRIPTOR_CLOBBERS,
         }),
-        "iretq" | "sysret" | "sysretq" => Contract(AsmInstructionContract {
-            availability: DeriverOnly,
-            shape: DerivedExit,
+        "fxsave64" => Contract(AsmInstructionContract {
+            availability: UserChecked,
+            shape: AsmInstructionShape::FxState(AsmFxStateOperation::Save),
             target: X86_64,
-            required_authority: MachineOwner,
-            operands: NO_OPERANDS,
+            required_authority: NoAuthority,
+            operands: FXSAVE_OPERANDS,
             memory_ordering: NoOrdering,
             interrupt_flag_effect: NoInterruptChange,
             flags_data_flow: NoFlagsDataFlow,
+            clobbers: FXSTATE_CLOBBERS,
+        }),
+        "fxrstor64" => Contract(AsmInstructionContract {
+            availability: UserChecked,
+            shape: AsmInstructionShape::FxState(AsmFxStateOperation::Restore),
+            target: X86_64,
+            required_authority: NoAuthority,
+            operands: FXRSTOR_OPERANDS,
+            memory_ordering: NoOrdering,
+            interrupt_flag_effect: NoInterruptChange,
+            flags_data_flow: NoFlagsDataFlow,
+            clobbers: FXSTATE_CLOBBERS,
+        }),
+        "iretq" => Contract(AsmInstructionContract {
+            availability: UserChecked,
+            shape: AsmInstructionShape::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturn),
+            target: X86_64,
+            required_authority: MachineAndInterruptControl,
+            operands: IRETQ_OPERANDS,
+            memory_ordering: NoOrdering,
+            interrupt_flag_effect: RestoreInterruptFlag,
+            flags_data_flow: RestoreFlags,
             clobbers: NO_CLOBBERS,
+        }),
+        "sysret" | "sysretq" => Contract(AsmInstructionContract {
+            availability: UserChecked,
+            shape: AsmInstructionShape::PrivilegeExit(AsmPrivilegeExitKind::SystemReturn),
+            target: X86_64,
+            required_authority: MachineAndInterruptControl,
+            operands: SYSRET_OPERANDS,
+            memory_ordering: NoOrdering,
+            interrupt_flag_effect: RestoreInterruptFlag,
+            flags_data_flow: RestoreFlags,
+            clobbers: SYSRET_CLOBBERS,
         }),
         "eret" => Contract(AsmInstructionContract {
             availability: DeriverOnly,

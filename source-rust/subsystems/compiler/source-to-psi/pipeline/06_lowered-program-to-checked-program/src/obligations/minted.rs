@@ -416,7 +416,8 @@ fn successors(terminator: &Terminator) -> Vec<(EdgeId, Destination)> {
         Terminator::InvokeNoNormal { edge, .. }
         | Terminator::ExternalCompletion { edge, .. }
         | Terminator::EliminateEmpty { edge, .. }
-        | Terminator::Crash { edge, .. } => vec![(*edge, Destination::NoNormal)],
+        | Terminator::Crash { edge, .. }
+        | Terminator::PrivilegeExit { edge, .. } => vec![(*edge, Destination::NoNormal)],
     }
 }
 
@@ -425,6 +426,10 @@ enum OwedKey {
     CrashCoverage {
         site: CrashSite,
         cause: CrashCause,
+    },
+    AssemblyInstructionContract {
+        site: terminal_check_tables::obligations::ExecutionSite,
+        check: terminal_check_tables::obligations::AssemblyInstructionCheck,
     },
     ArrivalInvariant {
         edge: EdgeId,
@@ -443,6 +448,9 @@ impl OwedKey {
         match kind {
             ObligationKind::CrashCoverage { site, cause } => {
                 Some(Self::CrashCoverage { site, cause })
+            }
+            ObligationKind::AssemblyInstructionContract { site, check } => {
+                Some(Self::AssemblyInstructionContract { site, check })
             }
             ObligationKind::ArrivalInvariant { edge } => Some(Self::ArrivalInvariant { edge }),
             ObligationKind::WellFoundedness { component } => {
@@ -1339,6 +1347,43 @@ pub(crate) fn follow_the_lowered_form(
                     Construct::Operation(operation.id),
                 )?;
             }
+            if matches!(
+                operation.kind,
+                OperationKind::RegisterAccess {
+                    event: terminal_psi::RegisterAccessEvent::Write {
+                        register: terminal_psi::SystemRegister::Control(
+                            terminal_psi::ControlRegister::Cr3
+                        ),
+                        ..
+                    },
+                    ..
+                }
+            ) {
+                minted.owed(
+                    ObligationKind::AssemblyInstructionContract {
+                        site: terminal_check_tables::obligations::ExecutionSite::Operation(
+                            operation.id,
+                        ),
+                        check:
+                            terminal_check_tables::obligations::AssemblyInstructionCheck::Cr3RootAddress,
+                    },
+                    before,
+                    Construct::Operation(operation.id),
+                )?;
+            }
+            if matches!(operation.kind, OperationKind::FxState { .. }) {
+                minted.owed(
+                    ObligationKind::AssemblyInstructionContract {
+                        site: terminal_check_tables::obligations::ExecutionSite::Operation(
+                            operation.id,
+                        ),
+                        check:
+                            terminal_check_tables::obligations::AssemblyInstructionCheck::FxStateBufferAlignment,
+                    },
+                    before,
+                    Construct::Operation(operation.id),
+                )?;
+            }
             let site = InvocationSite::Operation(operation.id);
             if let Some(inputs) = call_contracts::operation_inputs(operation) {
                 minted.call_owing_crashes(
@@ -1414,6 +1459,30 @@ pub(crate) fn follow_the_lowered_form(
             };
             minted.owed(kind, before, concerns)?;
         }
+        if let Terminator::PrivilegeExit { kind, .. } = &block.terminator {
+            use terminal_check_tables::obligations::AssemblyInstructionCheck as Check;
+            let checks: &[Check] = match kind {
+                terminal_psi::PrivilegeExitKind::InterruptReturn => &[
+                    Check::IretCanonicalRip,
+                    Check::IretCanonicalRsp,
+                    Check::IretSelectors,
+                    Check::TrapSafeRflags,
+                ],
+                terminal_psi::PrivilegeExitKind::SystemReturn => &[
+                    Check::SysretCanonicalUserRip,
+                    Check::TrapSafeRflags,
+                    Check::SysretStarConfiguration,
+                    Check::SysretLstarConfiguration,
+                ],
+            };
+            for &check in checks {
+                minted.owed(
+                    ObligationKind::AssemblyInstructionContract { site, check },
+                    before,
+                    concerns,
+                )?;
+            }
+        }
         // Argument-passing edges and non-dispatch edges entering a block
         // invariant require an arrival check at the edge, where incoming values are visible.
         let is_dispatch = matches!(block.terminator, Terminator::StructuralCase { .. });
@@ -1470,6 +1539,7 @@ pub(crate) fn follow_the_lowered_form(
                 }
             }
             ObligationKind::OperationSafety { .. }
+            | ObligationKind::AssemblyInstructionContract { .. }
             | ObligationKind::TheoremRequirement { .. }
             | ObligationKind::CallRequirement { .. }
             | ObligationKind::CollectionRequirement { .. }

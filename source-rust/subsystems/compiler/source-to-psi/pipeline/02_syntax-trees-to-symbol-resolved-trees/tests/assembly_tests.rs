@@ -305,7 +305,7 @@ fn rejects_asm_availability_and_unmodeled_operation_classes() {
     use diagnostics::{RefusalKind, ResolutionRefusalKind};
 
     for (instruction, expected_span) in [
-        ("iretq", "iretq"),
+        ("eret", "eret"),
         ("lidt main.value", "lidt"),
         ("ret", "ret"),
         ("ldrb x0, main.value", "ldrb"),
@@ -878,6 +878,114 @@ fn full_and_deferred_resolution_check_the_authored_instruction_catalog() {
                     == Some(diagnostics::ResolutionRefusalKind::UnknownAssemblyMnemonic.into())
             }),
             "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn prepares_mov_cr3_privilege_exits_and_fxstate_with_negative_twins() {
+    use diagnostics::{RefusalKind, ResolutionRefusalKind};
+
+    // Positive: `mov cr3, root`, `mov saved, cr3`, `fxsave64`, `fxrstor64`, `iretq` (5-word and `@frame`), `sysret`/`sysretq`.
+    let positive = r#"
+        machine test_all(
+            root: u64,
+            user_rip: u64,
+            user_cs: u64,
+            user_flags: u64,
+            user_stack: u64,
+            user_ss: u64,
+            frame: @[u64; 5],
+            buf: @mutable [u8; 512]
+        ) {
+            mutable saved: u64 = 0;
+            asm {
+                mov saved, cr3;
+                mov cr3, root;
+                fxsave64 @mutable buf;
+                fxrstor64 @buf;
+            }
+            asm { iretq user_rip, user_cs, user_flags, user_stack, user_ss }
+            asm { iretq @frame }
+            asm { sysret user_rip, user_flags }
+            asm { sysretq user_rip, user_flags }
+        }
+    "#;
+    let parsed = prepare_source(positive).expect("valid privilege/fxstate asm must prepare");
+    let machine = root_machine(&parsed);
+    let entry = parsed.items.state_handles(machine.states)[0];
+    assert_eq!(
+        parsed.items.state(entry).assembly_target_requirement,
+        language_core::inline_assembly::AsmTargetApplicability::X86_64
+    );
+
+    // Negative twins:
+    for (bad_asm, expected_kind) in [
+        (
+            "mov cr3, cr3",
+            ResolutionRefusalKind::InvalidAssemblyOperand,
+        ),
+        ("iretq", ResolutionRefusalKind::InvalidAssemblyOperand),
+        (
+            "iretq user_rip, user_cs, user_flags",
+            ResolutionRefusalKind::InvalidAssemblyOperand,
+        ),
+        ("sysret", ResolutionRefusalKind::InvalidAssemblyOperand),
+        (
+            "sysretq user_rip",
+            ResolutionRefusalKind::InvalidAssemblyOperand,
+        ),
+        (
+            "iretq user_rip, user_cs, user_flags, user_stack, user_ss; nop",
+            ResolutionRefusalKind::InvalidAssemblyControlFlow,
+        ),
+        (
+            "sysretq user_rip, user_flags; nop",
+            ResolutionRefusalKind::InvalidAssemblyControlFlow,
+        ),
+        (
+            "fxsave64 [buf]",
+            ResolutionRefusalKind::UnsupportedAssemblyAddressing,
+        ),
+        (
+            "fxrstor64 [buf]",
+            ResolutionRefusalKind::UnsupportedAssemblyAddressing,
+        ),
+        (
+            "fxsave @mutable buf",
+            ResolutionRefusalKind::UnsupportedAssemblyInstruction,
+        ),
+    ] {
+        let source = format!(
+            "machine bad(user_rip: u64, user_cs: u64, user_flags: u64, user_stack: u64, user_ss: u64, buf: @mutable [u8; 512]) {{ asm {{ {bad_asm} }} }}"
+        );
+        let errors =
+            prepare_source(&source).expect_err(&format!("expected refusal for `{bad_asm}`"));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.refusal_kind == Some(RefusalKind::Resolution(expected_kind))),
+            "for `{bad_asm}`, expected {expected_kind:?}, got {errors:?}"
+        );
+    }
+
+    // Negative twin: `ensures` on a block terminating with `iretq` or `sysretq` must reject.
+    for exit in [
+        "iretq user_rip, user_cs, user_flags, user_stack, user_ss",
+        "sysretq user_rip, user_flags",
+    ] {
+        let source = format!(
+            "machine bad(user_rip: u64, user_cs: u64, user_flags: u64, user_stack: u64, user_ss: u64) {{ asm ensures user_rip == user_rip {{ {exit} }} }}"
+        );
+        let errors = prepare_source(&source).expect_err("ensures on non-local exit must reject");
+        assert!(
+            errors.iter().any(|e| {
+                e.refusal_kind
+                    == Some(RefusalKind::Resolution(
+                        ResolutionRefusalKind::InvalidAssemblyControlFlow,
+                    ))
+            }),
+            "expected InvalidAssemblyControlFlow for `{exit}`, got {errors:?}"
         );
     }
 }

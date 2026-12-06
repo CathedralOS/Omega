@@ -403,6 +403,7 @@ pub fn check_mask_operation(
             operation,
             RegisterOperation::InterruptControl(InterruptControlKind::Enable)
                 | RegisterOperation::SystemWrite(SystemRegister::Rflags)
+                | RegisterOperation::PrivilegeExit(_)
         )
     {
         return Err(Error::Unsupported(

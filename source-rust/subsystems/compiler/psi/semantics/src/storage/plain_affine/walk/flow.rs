@@ -618,7 +618,83 @@ impl<'a> Analysis<'a> {
             | Terminator::Conditional { .. }
             | Terminator::Return { .. }
             | Terminator::ReturnUnit { .. }
-            | Terminator::Crash { .. } => {}
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => {}
+        }
+        if let Terminator::PrivilegeExit { edge, .. } = block.terminator {
+            // Non-local trap/privilege exits (`iretq`, `sysretq`) do not run
+            // ordinary drop cleanups, and they must honor every open
+            // restoration window and linear obligation (including an enclosing
+            // interrupt-entry acknowledgement obligation) before leaving.
+            for (raw, root) in self.roots.iter().enumerate() {
+                let lent = root.as_ref().is_some_and(|root| {
+                    root.parameter && !root.owned && (root.affine || self.placed_transfers)
+                });
+                let borrowed_initializer = root.as_ref().is_some_and(|root| !root.owned)
+                    && state.regions[raw]
+                        .as_ref()
+                        .is_some_and(|region| region.initializing_at(&[]));
+                if (lent || borrowed_initializer)
+                    && state.regions[raw]
+                        .as_ref()
+                        .is_some_and(|region| !region.available(&[]))
+                {
+                    let place = u64::try_from(raw)
+                        .ok()
+                        .and_then(|raw| raw.checked_add(1))
+                        .and_then(PlaceId::new)
+                        .ok_or(Error::malformed("place position is outside its identity"))?;
+                    self.unavailable.push(Unavailable {
+                        site: Site::Edge(edge),
+                        place,
+                        reason: if borrowed_initializer {
+                            UnavailableReason::Uninitialized
+                        } else {
+                            UnavailableReason::Unrestored
+                        },
+                    });
+                }
+            }
+            let block_index = index(block_id.get())?;
+            let can_assembly_dispose = self
+                .must_effect_out
+                .get(block_index)
+                .copied()
+                .unwrap_or(false);
+            let mut assembly_disposed = Vec::new();
+            for place in std::mem::take(&mut state.active).into_iter().rev() {
+                let raw = index(place.get())?;
+                if let Some(region) = &state.regions[raw] {
+                    let root = self
+                        .root(place)?
+                        .ok_or(Error::malformed("allocated home has no ownership row"))?;
+                    if !root.affine {
+                        continue;
+                    }
+                    if can_assembly_dispose
+                        && region.whole
+                        && self.assembly_disposed_parameters.contains(place)
+                    {
+                        state.regions[raw] = None;
+                        assembly_disposed.push(place);
+                    } else {
+                        let _ = self
+                            .dispose(place, region, 0)
+                            .map_err(|error| error.at(Site::Edge(edge)))?;
+                        state.regions[raw] = None;
+                    }
+                }
+            }
+            if let Some(_flow) = &mut self.claim_flow {
+                for place in assembly_disposed {
+                    state.claims.retire_assembly_disposed(place);
+                }
+                state
+                    .claims
+                    .require_empty_return()
+                    .map_err(|error| error.at(Site::Edge(edge)))?;
+            }
+            return Ok(Vec::new());
         }
         if matches!(
             block.terminator,

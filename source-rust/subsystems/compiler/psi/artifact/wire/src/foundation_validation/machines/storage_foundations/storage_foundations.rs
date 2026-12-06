@@ -579,6 +579,38 @@ pub(crate) fn validate_global_descriptor_table(
     validate_hardware_array_loan(module, machine, source, writes, 8, 10)
 }
 
+pub(crate) fn validate_fx_state(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    operation: &Operation,
+) -> Result<(), CodecError> {
+    let OperationKind::FxState {
+        operation: action,
+        source,
+    } = &operation.kind
+    else {
+        return malformed("fx-state validator received another operation");
+    };
+    let writes = action.writes_operand();
+    let access_matches = if writes {
+        matches!(
+            source.access,
+            StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+        )
+    } else {
+        matches!(
+            source.access,
+            StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+        )
+    };
+    if operation.result != OperationResult::Unit || !access_matches {
+        return malformed(
+            "fx-state operation requires Unit and the declared 512-byte buffer borrow",
+        );
+    }
+    validate_hardware_array_loan(module, machine, source, writes, 8, 512)
+}
+
 fn validate_hardware_array_loan(
     module: &TerminalModule,
     machine: &TerminalMachine,

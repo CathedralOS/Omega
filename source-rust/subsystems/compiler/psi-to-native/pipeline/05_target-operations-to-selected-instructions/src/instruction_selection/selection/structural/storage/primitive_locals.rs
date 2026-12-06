@@ -368,7 +368,8 @@ fn projected_address(
     })?;
     let indices = match &row.kind {
         LegalizedScalarInstructionKind::ObserveStorageLocation { indices, .. }
-        | LegalizedScalarInstructionKind::GlobalDescriptorTable { indices, .. } => indices,
+        | LegalizedScalarInstructionKind::GlobalDescriptorTable { indices, .. }
+        | LegalizedScalarInstructionKind::FxState { indices, .. } => indices,
         _ => return Err(invalid()),
     };
     resolve_projected_address(source, builder, row, place, byte_offset, indices, &slots)
@@ -444,33 +445,67 @@ pub(crate) fn global_descriptor_table(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
 ) -> Result<bool, SelectedInstructionError> {
-    let LegalizedScalarInstructionKind::GlobalDescriptorTable {
-        operation,
-        source: place,
-        ..
-    } = row.kind
-    else {
-        return Ok(false);
+    let (operation, place, key, byte_count, role) = match row.kind {
+        LegalizedScalarInstructionKind::GlobalDescriptorTable {
+            operation,
+            source: place,
+            ..
+        } => {
+            let key = builder
+                .constraints
+                .keys
+                .global_descriptor_table
+                .ok_or_else(invalid)?;
+            let role = match operation {
+                terminal_psi::GlobalDescriptorTableOperation::Store => {
+                    SelectedMemoryAccessRole::WritePlace
+                }
+                terminal_psi::GlobalDescriptorTableOperation::Load => {
+                    SelectedMemoryAccessRole::ReadPlace
+                }
+            };
+            (
+                terminal_psi::RegisterOperation::GlobalDescriptorTable(operation),
+                place,
+                key,
+                10,
+                role,
+            )
+        }
+        LegalizedScalarInstructionKind::FxState {
+            operation,
+            source: place,
+            ..
+        } => {
+            let key = match operation {
+                terminal_psi::FxStateOperation::Save => builder.constraints.keys.fx_state_save,
+                terminal_psi::FxStateOperation::Restore => {
+                    builder.constraints.keys.fx_state_restore
+                }
+            }
+            .ok_or_else(invalid)?;
+            let role = match operation {
+                terminal_psi::FxStateOperation::Save => SelectedMemoryAccessRole::WritePlace,
+                terminal_psi::FxStateOperation::Restore => SelectedMemoryAccessRole::ReadPlace,
+            };
+            (
+                terminal_psi::RegisterOperation::FxState(operation),
+                place,
+                key,
+                512,
+                role,
+            )
+        }
+        _ => return Ok(false),
     };
     if row.result.is_some() {
         return Err(invalid());
     }
-    let key = builder
-        .constraints
-        .keys
-        .global_descriptor_table
-        .ok_or_else(invalid)?;
     let address = projected_address(source, builder, row)?;
     let (_, offset, _) = read_geometry(source, row).ok_or_else(invalid)?;
-    let role = match operation {
-        terminal_psi::GlobalDescriptorTableOperation::Store => SelectedMemoryAccessRole::WritePlace,
-        terminal_psi::GlobalDescriptorTableOperation::Load => SelectedMemoryAccessRole::ReadPlace,
-    };
-    memory(builder, row, place, offset, 10, role)?;
+    memory(builder, row, place, offset, byte_count, role)?;
     builder.emit(
-        selected_instructions::SelectedInstructionKind::RegisterAccess {
-            operation: terminal_psi::RegisterOperation::GlobalDescriptorTable(operation),
-        },
+        selected_instructions::SelectedInstructionKind::RegisterAccess { operation },
         key,
         &[address],
         super::super::provenance(row),

@@ -2226,8 +2226,10 @@ machine entry() -> u32 { default_folder().id }
     );
     assert_ne!(uncast, text);
     let typed = boundary_calls::typed(&uncast);
-    let violation =
-        routed_result_violation(entryless::judged_typed_result(&typed, false), "uncast issuer");
+    let violation = routed_result_violation(
+        entryless::judged_typed_result(&typed, false),
+        "uncast issuer",
+    );
     let issuer = uncast.find("machine default_folder").unwrap() + "machine ".len();
     assert_eq!(violation.site.unwrap().span.start, issuer, "{violation:?}");
 }

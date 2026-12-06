@@ -685,6 +685,7 @@ fn validate_machine_transfers(
                 | OperationKind::StorageAlignment { .. }
                 | OperationKind::FixedArrayLength { .. }
                 | OperationKind::GlobalDescriptorTable { .. }
+                | OperationKind::FxState { .. }
                 | OperationKind::EstablishAccessReference { .. }
                 | OperationKind::EstablishReference { .. }
                 | OperationKind::ReleaseReference { .. }

@@ -645,6 +645,8 @@ fn bindings(statement: &Statement, slot_names: &[String], out: &mut Vec<(SourceS
         | Statement::AssemblyGraph { .. }
         | Statement::RegisterAccess { .. }
         | Statement::GlobalDescriptorTable { .. }
+        | Statement::FxState { .. }
+        | Statement::PrivilegeExit { .. }
         | Statement::CaptureReference { .. }
         | Statement::Decompose { .. }
         | Statement::ProveCase { .. }
@@ -671,6 +673,8 @@ fn value_exits(statement: &Statement, exits: &mut Vec<(SourceSpan, usize)>) {
         | Statement::AssemblyGraph { .. }
         | Statement::RegisterAccess { .. }
         | Statement::GlobalDescriptorTable { .. }
+        | Statement::FxState { .. }
+        | Statement::PrivilegeExit { .. }
         | Statement::CaptureReference { .. }
         | Statement::Decompose { .. }
         | Statement::ProveCase { .. }

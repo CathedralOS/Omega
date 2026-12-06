@@ -2594,6 +2594,505 @@ reaches |assembly|::PortIo
 }
 
 #[test]
+fn checked_inline_assembly_cr3_trap_exits_and_fxstate_contracts() {
+    use terminal_check_tables::obligations::{AssemblyInstructionCheck as Check, ObligationKind};
+
+    const ASSEMBLY_CORE: &str =
+        include_str!("../../../../../../../../../../source/library/core/assembly.omg");
+    const ASSEMBLY_MODEL_CORE: &str =
+        include_str!("../../../../../../../../../../source/library/core/assembly_model.omg");
+    let check_source = |source: &str| {
+        let typed = crate::tests::build_purpose::frontier_with_core(
+            source,
+            "machine build_entry() {}",
+            source_provenance::DependencyScope::Product,
+            &[
+                ("assembly.omg", "assembly", ASSEMBLY_CORE),
+                ("assembly_model.omg", "assembly_model", ASSEMBLY_MODEL_CORE),
+            ],
+        );
+        judge_observed(&typed)
+    };
+    let assert_accepted = |label: &str, source: &str| {
+        let verdicts = check_source(source);
+        assert!(!verdicts.is_empty(), "{label}: no verdicts");
+        for verdict in verdicts {
+            let Ok(crate::RouteVerdict::Accepted(accepted)) = verdict else {
+                panic!("{label} must pass: {verdict:?}");
+            };
+            let _publication = accepted
+                .publish_invocation()
+                .expect("published checked-assembly module must validate");
+        }
+    };
+    let assert_unproved_check = |label: &str, source: &str, expected: Check| {
+        let verdicts = check_source(source);
+        assert!(
+            verdicts.iter().any(|v| matches!(
+                v,
+                Ok(crate::RouteVerdict::Rejected { unproved, .. }
+                    | crate::RouteVerdict::Incomplete(unproved))
+                    if unproved.iter().any(|row| matches!(
+                        row.kind,
+                        ObligationKind::AssemblyInstructionContract { check, .. } if check == expected
+                    ))
+            )),
+            "{label} must reject with unproved {expected:?}: {verdicts:?}"
+        );
+    };
+    let assert_rejected = |label: &str, source: &str| {
+        let verdicts = check_source(source);
+        assert!(
+            verdicts
+                .iter()
+                .any(|v| matches!(v, Ok(crate::RouteVerdict::Rejected { .. }))),
+            "{label} must reject: {verdicts:?}"
+        );
+    };
+
+    // 1. `mov cr3, reg` / `mov reg, cr3`: positive and negative twins.
+    assert_accepted(
+        "mov cr3 round-trip and proved page-aligned physical root",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(root: u64) -> u64
+requires (root & 4095u64) == 0u64 && root <= 4503599627366400u64
+reaches |assembly|::MachineControl
+{
+    mutable cur: u64 = 0;
+    asm { mov cur, cr3 }
+    asm { mov cr3, cur }
+    asm { mov cr3, root }
+    cur
+}
+"#,
+    );
+    assert_unproved_check(
+        "mov cr3 unaligned root",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    let bad: u64 = 4097;
+    asm { mov cr3, bad }
+}
+"#,
+        Check::Cr3RootAddress,
+    );
+    assert_unproved_check(
+        "mov cr3 out-of-range physical root",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    let bad: u64 = 18446603336221196288;
+    asm { mov cr3, bad }
+}
+"#,
+        Check::Cr3RootAddress,
+    );
+    assert_rejected(
+        "mov cr3 without MachineControl reach",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::PortIo
+{
+    let root: u64 = 4096;
+    asm { mov cr3, root }
+}
+"#,
+    );
+
+    // 2. `iretq`: Ring-0, Ring-3, `@frame`, linear ack, and negative twins.
+    assert_accepted(
+        "iretq Ring-0 5-operand exit",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let target_rip: u64 = 18446603336221196288;
+    let code_sel: u64 = 8;
+    let rflags_val: u64 = 514;
+    let stack_ptr: u64 = 18446603336221200384;
+    let stack_sel: u64 = 16;
+    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+}
+"#,
+    );
+    assert_accepted(
+        "iretq Ring-3 @frame exit",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
+    asm { iretq @frame }
+}
+"#,
+    );
+    assert_unproved_check(
+        "iretq non-canonical RIP",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let target_rip: u64 = 140737488355328;
+    let code_sel: u64 = 8;
+    let rflags_val: u64 = 514;
+    let stack_ptr: u64 = 4096;
+    let stack_sel: u64 = 16;
+    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+}
+"#,
+        Check::IretCanonicalRip,
+    );
+    assert_unproved_check(
+        "iretq non-canonical RSP",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let target_rip: u64 = 4096;
+    let code_sel: u64 = 8;
+    let rflags_val: u64 = 514;
+    let stack_ptr: u64 = 140737488355328;
+    let stack_sel: u64 = 16;
+    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+}
+"#,
+        Check::IretCanonicalRsp,
+    );
+    assert_unproved_check(
+        "iretq invalid Ring-1 selector",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let target_rip: u64 = 4096;
+    let code_sel: u64 = 9;
+    let rflags_val: u64 = 514;
+    let stack_ptr: u64 = 8192;
+    let stack_sel: u64 = 17;
+    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+}
+"#,
+        Check::IretSelectors,
+    );
+    assert_unproved_check(
+        "iretq LDT selector",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let target_rip: u64 = 4096;
+    let code_sel: u64 = 12;
+    let rflags_val: u64 = 514;
+    let stack_ptr: u64 = 8192;
+    let stack_sel: u64 = 20;
+    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+}
+"#,
+        Check::IretSelectors,
+    );
+    assert_unproved_check(
+        "iretq Ring-3 selector with kernel RIP",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let target_rip: u64 = 18446603336221196288;
+    let code_sel: u64 = 27;
+    let rflags_val: u64 = 514;
+    let stack_ptr: u64 = 8192;
+    let stack_sel: u64 = 35;
+    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+}
+"#,
+        Check::IretSelectors,
+    );
+    assert_unproved_check(
+        "iretq unsafe RFLAGS with IOPL",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let target_rip: u64 = 4096;
+    let code_sel: u64 = 8;
+    let rflags_val: u64 = 12802;
+    let stack_ptr: u64 = 8192;
+    let stack_sel: u64 = 16;
+    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+}
+"#,
+        Check::TrapSafeRflags,
+    );
+    assert_rejected(
+        "iretq missing InterruptControl reach",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl
+{
+    let target_rip: u64 = 4096;
+    let code_sel: u64 = 8;
+    let rflags_val: u64 = 514;
+    let stack_ptr: u64 = 8192;
+    let stack_sel: u64 = 16;
+    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+}
+"#,
+    );
+    assert_accepted(
+        "iretq honors consumed linear interrupt acknowledgement",
+        r#"use {omega}/language/core/assembly.omg;
+
+data IrqAck [linear] { vector: u8; }
+
+machine finish_ack(ack: IrqAck) -> u8 {
+    let IrqAck { vector } = ack;
+    vector
+}
+
+machine main(ack: IrqAck)
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let _: u8 = finish_ack(ack);
+    let target_rip: u64 = 4096;
+    let code_sel: u64 = 8;
+    let rflags_val: u64 = 514;
+    let stack_ptr: u64 = 8192;
+    let stack_sel: u64 = 16;
+    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+}
+"#,
+    );
+    assert_rejected(
+        "iretq rejects unconsumed linear interrupt acknowledgement",
+        r#"use {omega}/language/core/assembly.omg;
+
+data IrqAck [linear] { vector: u8; }
+
+machine main(ack: IrqAck)
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let target_rip: u64 = 4096;
+    let code_sel: u64 = 8;
+    let rflags_val: u64 = 514;
+    let stack_ptr: u64 = 8192;
+    let stack_sel: u64 = 16;
+    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+}
+"#,
+    );
+
+    // 3. `sysret` / `sysretq`: positive and negative twins.
+    // STAR: kernel CS = 0x0008 (bits 47..32), sysret base = 0x0013 (bits 63..48) -> 0x0013_0008_0000_0000 = 5348058917240832
+    // LSTAR: 0xffff_8000_0000_1000 = 18446603336221196288
+    assert_accepted(
+        "sysretq with valid STAR/LSTAR, canonical user RCX, and safe R11",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    let lstar: u64 = 18446603336221196288;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, lstar }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    asm { sysretq user_rip, user_flags }
+}
+"#,
+    );
+    assert_unproved_check(
+        "sysret kernel upper-half RCX rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    let lstar: u64 = 18446603336221196288;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, lstar }
+    let user_rip: u64 = 18446603336221196288;
+    let user_flags: u64 = 514;
+    asm { sysret user_rip, user_flags }
+}
+"#,
+        Check::SysretCanonicalUserRip,
+    );
+    assert_unproved_check(
+        "sysret unsafe R11 rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let star: u64 = 5348058917240832;
+    let lstar: u64 = 18446603336221196288;
+    asm { wrmsr star_msr, star }
+    asm { wrmsr lstar_msr, lstar }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 512;
+    asm { sysretq user_rip, user_flags }
+}
+"#,
+        Check::TrapSafeRflags,
+    );
+    assert_unproved_check(
+        "sysret missing STAR configuration rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let lstar_msr: u32 = 3221225602;
+    let lstar: u64 = 18446603336221196288;
+    asm { wrmsr lstar_msr, lstar }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    asm { sysretq user_rip, user_flags }
+}
+"#,
+        Check::SysretStarConfiguration,
+    );
+    assert_unproved_check(
+        "sysret missing LSTAR configuration rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let star: u64 = 5348058917240832;
+    asm { wrmsr star_msr, star }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    asm { sysretq user_rip, user_flags }
+}
+"#,
+        Check::SysretLstarConfiguration,
+    );
+    assert_unproved_check(
+        "sysret stale STAR overwritten by invalid write rejected",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    let star_msr: u32 = 3221225601;
+    let lstar_msr: u32 = 3221225602;
+    let good_star: u64 = 5348058917240832;
+    let bad_star: u64 = 0;
+    let lstar: u64 = 18446603336221196288;
+    asm { wrmsr star_msr, good_star }
+    asm { wrmsr lstar_msr, lstar }
+    asm { wrmsr star_msr, bad_star }
+    let user_rip: u64 = 4096;
+    let user_flags: u64 = 514;
+    asm { sysretq user_rip, user_flags }
+}
+"#,
+        Check::SysretStarConfiguration,
+    );
+
+    // 4. `fxsave64` / `fxrstor64`: unprivileged (`reaches none`), 16-byte alignment, and control restoration.
+    assert_accepted(
+        "fxsave64/fxrstor64 canonical round-trip under reaches none",
+        r#"machine main(saved: @mutable [u8; 512], user: @[u8; 512])
+requires align_of(saved) >= 16u64 && align_of(user) >= 16u64
+reaches none
+{
+    asm clobbers r10 { fxsave64 @mutable saved }
+    asm clobbers r10 { fxrstor64 @user }
+    asm clobbers r10 { fxrstor64 @saved }
+}
+"#,
+    );
+    assert_accepted(
+        "fxrstor64 arbitrary controls followed by iretq non-local exit",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main(user: @[u8; 512])
+requires align_of(user) >= 16u64
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    asm clobbers r10 { fxrstor64 @user }
+    let target_rip: u64 = 4096;
+    let code_sel: u64 = 27;
+    let rflags_val: u64 = 514;
+    let stack_ptr: u64 = 65536;
+    let stack_sel: u64 = 35;
+    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+}
+"#,
+    );
+    assert_unproved_check(
+        "fxsave64 unaligned buffer rejected",
+        r#"machine main(buf: @mutable [u8; 512])
+reaches none
+{
+    asm clobbers r10 { fxsave64 @mutable buf }
+}
+"#,
+        Check::FxStateBufferAlignment,
+    );
+    assert_unproved_check(
+        "fxsave64 plain local byte array alignment 1 rejected",
+        r#"machine main()
+reaches none
+{
+    mutable buf: [u8; 512];
+    asm clobbers r10 { fxsave64 @mutable buf }
+}
+"#,
+        Check::FxStateBufferAlignment,
+    );
+    assert_rejected(
+        "fxrstor64 arbitrary controls resuming ordinary return rejected",
+        r#"machine main(user: @[u8; 512])
+requires align_of(user) >= 16u64
+reaches none
+{
+    asm clobbers r10 { fxrstor64 @user }
+}
+"#,
+    );
+    assert_rejected(
+        "fxsave64 mutated before fxrstor64 cannot re-establish canonical controls",
+        r#"machine main(saved: @mutable [u8; 512], user: @[u8; 512])
+requires align_of(saved) >= 16u64 && align_of(user) >= 16u64
+reaches none
+{
+    asm clobbers r10 { fxsave64 @mutable saved }
+    asm clobbers r10 { fxrstor64 @user }
+    saved[0u64] = 0u8;
+    asm clobbers r10 { fxrstor64 @saved }
+}
+"#,
+    );
+}
+
+#[test]
 fn checked_descriptor_control_operations_publish_and_enforce_authority_and_bounds() {
     const ASSEMBLY_CORE: &str =
         include_str!("../../../../../../../../../../source/library/core/assembly.omg");

@@ -662,6 +662,17 @@ pub(crate) fn project(
             path: source.path.clone(),
             indices: indices(selectors)?,
         },
+        Operation::FxState {
+            operation,
+            source,
+            indices: selectors,
+            ..
+        } => Kind::FxState {
+            operation: *operation,
+            source: source.place,
+            path: source.path.clone(),
+            indices: indices(selectors)?,
+        },
         Operation::ObserveStorageLocation {
             query,
             source,

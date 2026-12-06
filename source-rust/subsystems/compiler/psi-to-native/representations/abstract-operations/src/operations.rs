@@ -180,6 +180,11 @@ define_abstract_operations! {
         operation: terminal_psi::GlobalDescriptorTableOperation,
         source: StructuralArgument,
     },
+    FxState {
+        psi_operation: OperationId,
+        operation: terminal_psi::FxStateOperation,
+        source: StructuralArgument,
+    },
     ObserveStorageLocation {
         query: terminal_psi::StorageLocationQuery,
         psi_operation: OperationId,
@@ -800,6 +805,13 @@ define_abstract_operations! {
         site_guard: Vec<terminal_psi::CrashPredicateTerm>,
         frontier_lower_bound: Vec<ClaimId>,
     },
+    PrivilegeExit {
+        psi_edge: EdgeId,
+        machine_control: ServiceId,
+        interrupt_control: ServiceId,
+        kind: terminal_psi::PrivilegeExitKind,
+        operands: Vec<ValueId>,
+    },
 }
 
 // Every structural path an operation reads or writes, in a fixed order. One
@@ -841,6 +853,7 @@ macro_rules! structural_paths_of {
             | AbstractOperation::ReadSegmentSelector { .. } => vec![],
             AbstractOperation::IntegerConstant { observed: Some(source), .. }
             | AbstractOperation::GlobalDescriptorTable { source, .. }
+            | AbstractOperation::FxState { source, .. }
             | AbstractOperation::PackedIntegerUnary { source, .. }
             | AbstractOperation::PackedFloatUnary { source, .. } => vec![source.path.$as()],
             AbstractOperation::PackedIntegerBinary { left, right, .. }
@@ -1306,6 +1319,7 @@ impl AbstractOperation {
             | Self::PrimitiveLocalStore { psi_operation, .. }
             | Self::ObserveStorageLocation { psi_operation, .. }
             | Self::GlobalDescriptorTable { psi_operation, .. }
+            | Self::FxState { psi_operation, .. }
             | Self::ActivateTaskRegister { psi_operation, .. }
             | Self::ReadTaskRegister { psi_operation, .. }
             | Self::ReloadSegmentDescriptors { psi_operation, .. }
@@ -1391,7 +1405,8 @@ impl AbstractOperation {
             | Self::ExternalCompletion { .. }
             | Self::InvokeNoNormal { .. }
             | Self::EliminateEmpty { .. }
-            | Self::Crash { .. } => None,
+            | Self::Crash { .. }
+            | Self::PrivilegeExit { .. } => None,
         }
     }
 

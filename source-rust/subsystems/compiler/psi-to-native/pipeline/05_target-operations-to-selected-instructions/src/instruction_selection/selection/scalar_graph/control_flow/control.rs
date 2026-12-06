@@ -78,6 +78,58 @@ pub(crate) fn build(
                 frontier_lower_bound: frontier_lower_bound.clone(),
             })
         }
+        LegalizedScalarTerminator::PrivilegeExit {
+            psi_edge,
+            kind,
+            operands,
+            work,
+            ..
+        } => {
+            let key = match kind {
+                terminal_psi::PrivilegeExitKind::InterruptReturn => {
+                    builder.constraints.keys.privilege_interrupt_return
+                }
+                terminal_psi::PrivilegeExitKind::SystemReturn => {
+                    builder.constraints.keys.privilege_system_return
+                }
+            }
+            .ok_or_else(invalid)?;
+            let mut selected_operands = Vec::with_capacity(operands.len());
+            for value in operands {
+                let (_, register, _, scalar) = builder
+                    .resolve(*value)
+                    .ok_or_else(SelectedInstructionError::custody)?;
+                if !matches!(
+                    scalar,
+                    semantic_vocabulary::ClosedScalarType::Integer(integer)
+                        if !integer.is_address()
+                            && integer.bits() == 64
+                            && integer.sign() == IntegerSign::Unsigned
+                ) {
+                    return Err(SelectedInstructionError::custody());
+                }
+                selected_operands.push(register);
+            }
+            Ok(SelectedTerminator::PrivilegeExit {
+                instruction: terminal(
+                    builder,
+                    SelectedInstructionKind::RegisterAccess {
+                        operation: terminal_psi::RegisterOperation::PrivilegeExit(*kind),
+                    },
+                    key,
+                    &selected_operands,
+                    SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            edges: vec![*psi_edge],
+                            work: work.clone(),
+                            ..Default::default()
+                        },
+                    ),
+                )?,
+                psi_edge: *psi_edge,
+                kind: *kind,
+            })
+        }
         LegalizedScalarTerminator::StructuralCase { .. } => {
             super::super::structural_case::build(source, block, selected_positions, builder)
         }

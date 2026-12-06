@@ -145,8 +145,19 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
                     expression(machine, input)?;
                 }
             }
-            Statement::GlobalDescriptorTable { operand, .. } => {
+            Statement::GlobalDescriptorTable { operand, .. }
+            | Statement::FxState { operand, .. } => {
                 expression(machine, operand)?;
+            }
+            Statement::PrivilegeExit {
+                operands, frame, ..
+            } => {
+                for operand in operands {
+                    expression(machine, operand)?;
+                }
+                if let Some((frame_expr, _)) = frame {
+                    expression(machine, frame_expr)?;
+                }
             }
             Statement::AssemblyRegister { .. }
             | Statement::AssemblyAdjacent { .. }

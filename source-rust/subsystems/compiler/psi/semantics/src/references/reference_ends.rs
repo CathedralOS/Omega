@@ -113,7 +113,8 @@ fn terminator_edge(terminator: &Terminator) -> Option<EdgeId> {
         | Terminator::Return { edge, .. }
         | Terminator::ReturnUnit { edge, .. }
         | Terminator::ReturnStructural { edge, .. }
-        | Terminator::Crash { edge, .. } => Some(*edge),
+        | Terminator::Crash { edge, .. }
+        | Terminator::PrivilegeExit { edge, .. } => Some(*edge),
         Terminator::Conditional { when_true, .. } => Some(when_true.edge),
         Terminator::StructuralCase { cases, .. } => cases.first().map(|case| case.edge),
     }

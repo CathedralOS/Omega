@@ -45,6 +45,8 @@ pub(crate) fn decode_register_access(
     }
     let event = match operation {
         RegisterOperation::GlobalDescriptorTable(_)
+        | RegisterOperation::FxState(_)
+        | RegisterOperation::PrivilegeExit(_)
         | RegisterOperation::TaskRegisterActivate
         | RegisterOperation::TaskRegisterRead
         | RegisterOperation::SegmentReload(_)

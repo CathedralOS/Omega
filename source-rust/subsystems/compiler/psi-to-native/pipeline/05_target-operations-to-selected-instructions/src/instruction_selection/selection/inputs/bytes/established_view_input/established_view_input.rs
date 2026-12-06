@@ -57,6 +57,7 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                     [gdt, scratch].into_iter().any(|argument| argument.place == place && !argument.path.is_empty()),
                 LegalizedScalarInstructionKind::ObserveStorageLocation { source, path, .. }
                 | LegalizedScalarInstructionKind::GlobalDescriptorTable { source, path, .. }
+                | LegalizedScalarInstructionKind::FxState { source, path, .. }
                 | LegalizedScalarInstructionKind::PrimitiveScalarRead { source, path, .. } =>
                     *source == place && !path.is_empty(),
                 LegalizedScalarInstructionKind::EstablishRecord { fields, .. }
@@ -99,6 +100,7 @@ pub(in super::super) fn transferred_places(
     let successors = match terminator {
         legalized_operations::LegalizedScalarTerminator::EliminateEmpty { .. }
         | legalized_operations::LegalizedScalarTerminator::Crash { .. }
+        | legalized_operations::LegalizedScalarTerminator::PrivilegeExit { .. }
         | legalized_operations::LegalizedScalarTerminator::InvokeNoNormal { .. }
         | legalized_operations::LegalizedScalarTerminator::ExternalCompletion { .. }
         | legalized_operations::LegalizedScalarTerminator::Return(_)

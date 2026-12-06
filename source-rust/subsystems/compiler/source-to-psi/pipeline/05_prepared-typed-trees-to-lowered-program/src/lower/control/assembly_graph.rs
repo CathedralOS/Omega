@@ -128,7 +128,7 @@ impl Lowering<'_> {
                     visit_edge(Some(target));
                     visit_edge(fallthrough);
                 }
-                AssemblyGraphExit::Return => {}
+                AssemblyGraphExit::Return | AssemblyGraphExit::PrivilegeExit => {}
             }
         }
 
@@ -620,6 +620,11 @@ impl Lowering<'_> {
                     } else {
                         self.return_unit(block.source)?;
                     }
+                }
+                AssemblyGraphExit::PrivilegeExit => {
+                    return Err(self.internal(
+                        "privilege-exit block did not terminate in its instruction stream",
+                    ));
                 }
             }
         }

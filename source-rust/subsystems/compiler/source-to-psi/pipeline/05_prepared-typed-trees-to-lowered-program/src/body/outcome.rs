@@ -501,10 +501,27 @@ impl<'b> Walk<'b> {
                         }
                     }
                 }
-                Statement::GlobalDescriptorTable { operand, .. } => {
+                Statement::GlobalDescriptorTable { operand, .. }
+                | Statement::FxState { operand, .. } => {
                     if !self.expression(machine, operand)? {
                         return Ok(normal);
                     }
+                }
+                Statement::PrivilegeExit {
+                    operands, frame, ..
+                } => {
+                    for operand in operands {
+                        if !self.expression(machine, operand)? {
+                            return Ok(normal);
+                        }
+                    }
+                    if let Some((frame_expr, _)) = frame
+                        && !self.expression(machine, frame_expr)?
+                    {
+                        return Ok(normal);
+                    }
+                    // Non-local privilege exit never falls through to subsequent statements.
+                    return Ok(normal);
                 }
                 Statement::Store {
                     destination, value, ..

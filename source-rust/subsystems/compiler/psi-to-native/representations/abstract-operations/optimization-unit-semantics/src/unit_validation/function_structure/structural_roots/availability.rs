@@ -15,7 +15,7 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
             vec![gdt.place, scratch.place]
         }
         O::ReadTaskRegister { .. } | O::ReadSegmentSelector { .. } => vec![],
-        O::GlobalDescriptorTable { source, .. } => vec![source.place],
+        O::GlobalDescriptorTable { source, .. } | O::FxState { source, .. } => vec![source.place],
         O::AtomicEvent { event, .. } => event.place().into_iter().collect(),
         O::EstablishByteSequenceConcatenation { left, right, .. } => {
             vec![left.source(), right.source()]
@@ -174,7 +174,8 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
         | O::Return { .. }
         | O::ReturnUnit { .. }
         | O::EliminateEmpty { .. }
-        | O::Crash { .. } => Vec::new(),
+        | O::Crash { .. }
+        | O::PrivilegeExit { .. } => Vec::new(),
     }
 }
 

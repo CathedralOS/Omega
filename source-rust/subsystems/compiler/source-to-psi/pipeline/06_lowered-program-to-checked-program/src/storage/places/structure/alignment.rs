@@ -5,7 +5,91 @@ use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Static, ScalarReadProjection as Projection,
 };
 
-impl Storage<'_> {
+impl<'a> Storage<'a> {
+    /// Builds the 16-byte buffer alignment goal (`16 <= align_of(buffer)`) for
+    /// `fxsave64` / `fxrstor64` (`wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions`).
+    pub(crate) fn fx_state_buffer_alignment_goal(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        operation: OperationId,
+        concerns: Construct,
+    ) -> Checked<Proposition> {
+        let Some(op) = self.lowered.operation(operation) else {
+            return Err(self.foreign(concerns, "fx-state obligation names no operation"));
+        };
+        let OperationKind::FxState { source, .. } = &op.kind else {
+            return Err(self.foreign(
+                concerns,
+                "fx-state alignment obligation does not name an fx-state operation",
+            ));
+        };
+        let (block, after) = self.graph.locate(ProgramPoint::AfterOperation(operation))?;
+        let up_to = after.saturating_sub(1);
+        let actual = self.argument(source, concerns)?;
+        let backed = self.backing(references, &actual, block, up_to, concerns)?;
+        let u64_ty =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64 is a supported carrier");
+        let scalar_u64 = ScalarType::Integer(u64_ty);
+        let min_term = ScalarTerm::integer(
+            u64_ty,
+            semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                language_core::inline_assembly::X86_FXSAVE_ALIGNMENT,
+            )),
+        )
+        .expect("16 fits in u64");
+        if let Some(backed_place) = backed.single_place() {
+            if let Some(steps) = backed_place
+                .segments
+                .iter()
+                .map(|segment| match segment {
+                    Segment::Field(field) => Some(Static::Field(*field)),
+                    Segment::Case(case) => Some(Static::Case(*case)),
+                    Segment::FixedIndex(index) => Some(Static::FixedIndex(*index)),
+                    Segment::Referent => Some(Static::Referent),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+                && let Ok(root_type) = self.root_type(backed_place.root, concerns)
+                && let Some(path) = terminal_semantics::canonical_structural_storage_path(
+                    self.types.iter(),
+                    root_type,
+                    &steps,
+                )
+            {
+                let (minimum, _) = terminal_semantics::storage_alignment_bounds(
+                    self.types,
+                    self.lowered,
+                    backed_place.root,
+                    &path,
+                );
+                if minimum >= language_core::inline_assembly::X86_FXSAVE_ALIGNMENT {
+                    let proven = ScalarTerm::integer(
+                        u64_ty,
+                        semantic_vocabulary::IntegerValue::Unsigned(u128::from(minimum)),
+                    )
+                    .expect("alignment fits in u64");
+                    return Ok(Proposition::LessOrEqual(min_term, proven));
+                }
+                if let Some(known) = self.known_alignment_term(backed_place.root, &path, scalar_u64)
+                {
+                    return Ok(Proposition::LessOrEqual(min_term, known));
+                }
+            }
+            if let Some(term) = self.alignment_term(tables, backed_place, &[], scalar_u64)? {
+                return Ok(Proposition::LessOrEqual(min_term, term));
+            }
+        }
+        if let Some(term) = self.alignment_term(tables, &actual, &[], scalar_u64)? {
+            return Ok(Proposition::LessOrEqual(min_term, term));
+        }
+        let fallback_alignment =
+            ScalarTerm::integer(u64_ty, semantic_vocabulary::IntegerValue::Unsigned(1))
+                .expect("1 fits in u64");
+        Ok(Proposition::LessOrEqual(min_term, fallback_alignment))
+    }
+
     pub(in crate::storage::places) fn bind_alignment(
         &self,
         tables: &MachineTables,

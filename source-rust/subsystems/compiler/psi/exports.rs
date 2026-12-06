@@ -141,10 +141,12 @@ pub use language_core::BindingRelevance;
 pub use language_core::descriptor_tables::{SegmentRegister, SegmentReload};
 pub use language_core::inline_assembly::{
     AsmControlRegister as ControlRegister, AsmFenceKind as MemoryFenceKind,
+    AsmFxStateOperation as FxStateOperation,
     AsmGlobalDescriptorTableOperation as GlobalDescriptorTableOperation,
-    AsmInterruptControlKind as InterruptControlKind, AsmRegisterCarrier as RegisterCarrier,
-    AsmRegisterOperation as RegisterOperation, AsmRegisterView,
-    AsmSystemRegister as SystemRegister, AsmTargetApplicability as RegisterTargetApplicability,
+    AsmInterruptControlKind as InterruptControlKind, AsmPrivilegeExitKind as PrivilegeExitKind,
+    AsmRegisterCarrier as RegisterCarrier, AsmRegisterOperation as RegisterOperation,
+    AsmRegisterView, AsmSystemRegister as SystemRegister,
+    AsmTargetApplicability as RegisterTargetApplicability,
 };
 pub use psi_effect_contracts::{
     ContractDependency, PortableWriteEntry, PortableWriteFrameDependency,

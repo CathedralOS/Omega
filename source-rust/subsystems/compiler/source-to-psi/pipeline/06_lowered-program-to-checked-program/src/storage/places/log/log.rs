@@ -1057,6 +1057,33 @@ impl<'a> Storage<'a> {
                     ));
                 }
             }
+            // `fxsave64` overwrites a borrowed 512-byte area; `fxrstor64` reads it.
+            OperationKind::FxState {
+                operation: action,
+                source,
+            } if matches!(operation.result, terminal_psi::OperationResult::Unit) => {
+                let place = self.argument(source, concerns)?;
+                if action.writes_operand() {
+                    if !matches!(
+                        source.access,
+                        StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+                    ) {
+                        return Err(self.foreign(
+                            concerns,
+                            "fxsave64 requires a mutable or write-only 512-byte array loan",
+                        ));
+                    }
+                    rows.push((place, Stored::Established));
+                } else if !matches!(
+                    source.access,
+                    StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                ) {
+                    return Err(self.foreign(
+                        concerns,
+                        "fxrstor64 requires a readable 512-byte array loan",
+                    ));
+                }
+            }
             OperationKind::ReadTaskRegister { .. } | OperationKind::ReadSegmentSelector { .. }
                 if matches!(operation.result, terminal_psi::OperationResult::Scalar(_)) => {}
             OperationKind::ReloadSegmentDescriptors { gdt, scratch, .. }

@@ -352,6 +352,7 @@ impl Carry<'_> {
                     if *e == exit && *c == clause)
             }),
             ObligationKind::OperationSafety { .. }
+            | ObligationKind::AssemblyInstructionContract { .. }
             | ObligationKind::CollectionRequirement { .. }
             | ObligationKind::DataDomain { .. }
             | ObligationKind::RecordIndexCompatibility { .. } => {

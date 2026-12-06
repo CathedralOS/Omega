@@ -71,6 +71,38 @@ pub(crate) fn unproved(
         ObligationKind::RecordIndexCompatibility { .. } => {
             String::from("cannot prove same-family record indices are equal")
         }
+        ObligationKind::AssemblyInstructionContract { check, .. } => {
+            use terminal_check_tables::obligations::AssemblyInstructionCheck as Check;
+            String::from(match check {
+                Check::Cr3RootAddress => {
+                    "cannot prove mov cr3 operand is a 4 KiB page-aligned canonical physical page-table root address"
+                }
+                Check::IretCanonicalRip => {
+                    "cannot prove iretq return RIP is a canonical x86-64 address"
+                }
+                Check::IretCanonicalRsp => {
+                    "cannot prove iretq return RSP is a canonical x86-64 address"
+                }
+                Check::IretSelectors => {
+                    "cannot prove iretq CS and SS are valid Ring-0 or Ring-3 GDT segment selectors matching the return privilege level"
+                }
+                Check::TrapSafeRflags => {
+                    "cannot prove trap-exit RFLAGS satisfies the safe flag mask (bit 1 set, no IOPL, NT, VM, TF, or reserved bits)"
+                }
+                Check::SysretCanonicalUserRip => {
+                    "cannot prove sysret user RIP (RCX) is a canonical lower-half user address"
+                }
+                Check::SysretStarConfiguration => {
+                    "cannot prove IA32_STAR (MSR 0xC0000081) holds a valid privilege-transition selector configuration before sysret"
+                }
+                Check::SysretLstarConfiguration => {
+                    "cannot prove IA32_LSTAR (MSR 0xC0000082) holds a non-zero canonical entry address before sysret"
+                }
+                Check::FxStateBufferAlignment => {
+                    "cannot prove fxsave64/fxrstor64 512-byte buffer is at least 16-byte aligned"
+                }
+            })
+        }
         ObligationKind::TheoremRequirement { clause, .. } => format!(
             "cannot prove premise {} of the supplied theorem",
             u64::from(clause) + 1
