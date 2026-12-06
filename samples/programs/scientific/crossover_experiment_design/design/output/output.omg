@@ -44,7 +44,7 @@ public machine emit(request: @|model|::Request, allocation: @|model|::Allocation
             false -> done()
         }
     }
-    machine cell_write(request: @|model|::Request, allocation: @|model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine cell_write(request: @|model|::Request, allocation: @|model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 18 terminates? {
         |console|::Console::write(" "); digit(allocation.cells[index as - |numeric_policy|::Wrapping]);
         transition { _ -> cell(request, allocation, subject, period + 1) }
     }
@@ -74,17 +74,17 @@ public machine emit(request: @|model|::Request, allocation: @|model|::Allocation
             false -> done()
         }
     }
-    machine matrix_value(request: @|model|::Request, allocation: @|model|::Allocation, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping, carry: bool, index: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine matrix_value(request: @|model|::Request, allocation: @|model|::Allocation, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping, carry: bool, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 9 terminates? {
         transition carry {
             true -> carry_write(request, allocation, row, column, carry, index),
             false -> period_write(request, allocation, row, column, carry, index)
         }
     }
-    machine carry_write(request: @|model|::Request, allocation: @|model|::Allocation, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping, carry: bool, index: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine carry_write(request: @|model|::Request, allocation: @|model|::Allocation, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping, carry: bool, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 9 terminates? {
         digit(allocation.carryover[index as - |numeric_policy|::Wrapping]); |console|::Console::write(" ");
         transition { _ -> matrix_column(request, allocation, row, column + 1, carry) }
     }
-    machine period_write(request: @|model|::Request, allocation: @|model|::Allocation, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping, carry: bool, index: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine period_write(request: @|model|::Request, allocation: @|model|::Allocation, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping, carry: bool, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 9 terminates? {
         digit(allocation.periods[index as - |numeric_policy|::Wrapping]); |console|::Console::write(" ");
         transition { _ -> matrix_column(request, allocation, row, column + 1, carry) }
     }
