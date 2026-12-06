@@ -1,6 +1,6 @@
 # Domain-selected cleanup
 
-Owning item: **STATIC-MACHINE-MIGRATION**. This fact exercises
+This fact exercises
 [domain-selected automatic cleanup](../../../../../wiki/spec/language/domains.md#domain-selected-automatic-cleanup)
 and the cleanup obligations in the ownership specification. It does not close
 the entire migration item.

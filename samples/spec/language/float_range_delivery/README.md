@@ -5,7 +5,7 @@ proves the wider requirement `0.0 <= value && value <= 0.5` at `admit(value)`.
 No conversion is inserted. The root witness and nine place witnesses use canonical
 `requires`, `ensures`, and established flow facts.
 
-The current [LOWERED-FORM-CHECKER](../../../../../TASKS.md) qualification covers
+The current lowered-form checker qualification covers
 [`local/main.omg`](local/main.omg), unchanged, on `macos_arm64`: source
 `2daea63892d` runs with exit 0 in both Psi and native execution. Its narrower
 stored range survives the local read and proves `admit`'s wider input bound.

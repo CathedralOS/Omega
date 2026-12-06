@@ -2,8 +2,7 @@
 
 **Fact and operation:** Selected<Base + 4> at Base = 3 supplies at least seven before exact value - 7.
 
-This row advances `STATIC-MACHINE-MIGRATION` in
-[TASKS.md](../../../../../TASKS.md). Its distinct mechanism is an open, typed const
+This row exercises static-machine conformances. Its distinct mechanism is an open, typed const
 expression in a selected named implementation's explicit argument tuple. The
 compiler must preserve the expected `u64` carrier, exact binder declarations,
 complete selected application, and public result contract through outer

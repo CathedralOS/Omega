@@ -1,7 +1,6 @@
 # Named conformance dispatch
 
-Owning task: **NAMED-IMPLEMENTATION-CONFORMANCE-MIGRATION** in
-[TASKS.md](../../../../../TASKS.md). The requirement is that a named
+Scope: named implementation conformances. The requirement is that a named
 implementation's inline member preserves its public ensures through generic
 dispatch.
 
@@ -115,8 +114,7 @@ Retained: producer `7fc0404c1bcc`, target `macos_arm64`, recorded native and
 Terminal exit 0 for the root and nine places before that check-tier regression.
 That host was not re-executed here.
 
-Remaining on **NAMED-IMPLEMENTATION-CONFORMANCE-MIGRATION**: const-expression
-closure and package projection outside the qualified scalar inline path;
+Remaining host-qualification note: const-expression closure and package projection outside the qualified scalar inline path;
 calling-policy and member kinds beyond the closed inline path; product-producer
 parity for evidence binders; other hosts for this row and the earlier binder,
 open-const, and calling-policy rows. `open_record_const_implementation` is a

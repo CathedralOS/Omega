@@ -4,7 +4,7 @@ A linear Token [linear] carries its exact payload across the place and retires t
 
 ## Owning requirement and capability
 
-- **Parent task**: `STATIC-MACHINE-MIGRATION` (claim ticket: `339ebefd000346a4915c9689f8350b11`)
+- **Scope**: static-machine conformances (claim ticket: `339ebefd000346a4915c9689f8350b11`)
 - **Requirement**: Explicit linear claim transport and terminal retirement through static consuming machines across all nine language transport places, ensuring exact-once consumption without implicit discard or duplicate consumption.
 
 ## The nine transport places
@@ -77,7 +77,7 @@ Full 8-layer specification and lowering evidence:
 ## Discrimination and Acceptance
 
 - **Discrimination**: The oracle is not vacuous. Changing the retired claim's own payload in `local/main.omg` from `Token { value: 42 }` to `Token { value: 41 }` survives checking and reaches runtime, where both engines observe the failure: native reports `signal 5` (SIGTRAP) and the Terminal Psi interpreter reports `crash: Trap (host presentation agrees)`. This is the corruption the instruction asks for -- the claim's own value, not a caller guard. Corrupting the retire operation's input instead (`retire(place_token) + 1`) is refused earlier by the static arithmetic proof obligation, so it cannot serve as a runtime discriminator.
-- **Acceptance status**: This completed 9-place fact row proves transport and explicit retirement of linear claims across all carrier places under static machine semantics. Remaining open in `STATIC-MACHINE-MIGRATION` are the legacy `Binding<R>` receiver carrier removals, memory canaries, and static provider slot demands.
+- **Acceptance status**: This completed 9-place fact row proves transport and explicit retirement of linear claims across all carrier places under static machine semantics. Historical note: legacy `Binding<R>` receiver carrier removals, memory canaries, and static provider slot demands were tracked separately.
 
 ## Recorded evidence
 

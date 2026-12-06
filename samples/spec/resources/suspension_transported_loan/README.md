@@ -1,6 +1,6 @@
 # Transported loans across suspension
 
-Parent: `STATIC-MACHINE-MIGRATION` in [TASKS.md](../../../../../TASKS.md).
+Scope: static-machine conformances.
 Requirement: checked per-value loan carry evidence for suspension production,
 for descriptors transported into a record (the remaining lineages stay on the
 board).

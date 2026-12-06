@@ -84,7 +84,7 @@ the run’s engine observations supply runtime evidence.
 
 ## Source migration and remaining work
 
-`STATIC-MACHINE-MIGRATION` owns the client helper correction. The examples use
+Static-machine conformances govern the client helper correction. The examples use
 free `packet_fields` and `encode_packet` machines, rather than declaring code
 under an empty data type. Explicit arguments, encoding bodies and runtime checks
 are retained. The [machines contract](../../../../../wiki/spec/language/machines.md#static-declarations-and-explicit-state)

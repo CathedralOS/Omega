@@ -1,6 +1,6 @@
 # Computed record window
 
-Parent task: **state-local value frontier** / **SAMPLE-CORPUS** (`TASKS.md`).
+Scope: state-local value frontier.
 
 ## Governing requirement
 
@@ -60,7 +60,7 @@ The second row shows the write through the returned record field is observable r
 
 ## Requirements and Evidence
 
-Owning task: **state-local value frontier** / **SAMPLE-CORPUS** (`TASKS.md`).
+Scope: state-local value frontier.
 The requirement established is that a record window / subview computed at runtime from a matched arm and carried out through a returned record field is proved from the matched branch hypothesis rather than a literal `[0..2]` spelling, and that writes through the returned field are observable and preserve disjoint sibling elements across all nine places.
 
 - **Establishment:** Computing or borrowing a record window / subview (`@mutable samples[0..which + 2]`) from an underlying backing array (`samples: [f64; 4]`) inside the matched branch `which == 0` establishes the window's extent (`result.length == 2`) directly from the branch hypothesis (`which == 0` implies `which + 2 == 2`). Machine `hold<'samples>(samples: @'samples mutable [f64]) -> Held<'samples>` consumes the slice view under `requires samples.length == 2` and republishes `ensures result.values.length == 2` on the returned `Held` record. The length-2 invariant is established directly by the callee contracts and match facts without any post-hoc caller equality guard (`transition x == 100`).

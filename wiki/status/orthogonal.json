@@ -107,7 +107,7 @@
         "A3:A7": { "status": "covered", "label": "Gen own", "summary": "Generic containers and callbacks preserve affine and linear ownership obligations.", "spec": "wiki/spec/language/generics.md" },
         "A3:A8": { "status": "partial", "label": "Placed lin", "summary": "Basic placed linear values work; nested placed-field refill windows remain tracked in `TASKS.md`.", "spec": "wiki/spec/resources/storage.md" },
         "A3:A9": { "status": "partial", "label": "Quotient", "summary": "Quotient (`MereEquivalence`) works on copy/erased carriers; affine quotient interactions need dedicated twins.", "spec": "wiki/spec/proofs/quotients.md" },
-        "A3:A10": { "status": "partial", "label": "Opaque lin", "summary": "Remaining attached `machine Data::op` cleanup definitions are migrating under `STATIC-MACHINE-MIGRATION`.", "spec": "wiki/spec/language/conformances.md" },
+        "A3:A10": { "status": "partial", "label": "Opaque lin", "summary": "Checked operation-record cleanup (`dropped by`) is implemented; Windows ARM64 and macOS x86-64 host verification remains in `rust_compiler_completion.md`.", "spec": "wiki/spec/language/conformances.md" },
 
         "A4:A4": { "status": "covered", "label": "Lifetimes", "summary": "Input-related, elided, and caller-chosen lifetimes enforced with field-level loan tracking.", "spec": "wiki/spec/language/lifetimes.md", "sample": "samples/spec/language/caller_chosen_lifetime" },
         "A4:A5": { "status": "covered", "label": "Borrow+Susp", "summary": "Shared borrow held across `suspends?` call vs conflicting mutation passes native + Psi twins.", "spec": "wiki/spec/resources/suspension.md", "sample": "samples/spec/resources/borrow_across_suspension" },

@@ -7,9 +7,10 @@ and the [command-line contract](../../spec/build/command_line.md), including
 [required acceptance](../../spec/build/command_line.md#required-acceptance).
 This note tracks only the implementation plan. The CLI parses
 `omega source rewrite` but reports it unimplemented
-(`omega-rust/omega/application/src/arguments/mod.rs`). **STATIC-MACHINE-MIGRATION**
-tracks marker work and **RC-RELEASE-RECORD-AND-CLOSURE** tracks source rewrite
-and CLI work in [TASKS.md](../../../TASKS.md). Delete this note when both close.
+(`omega-rust/omega/application/src/arguments/mod.rs`). Release-gate
+verification is tracked in
+[Rust compiler completion](../reference/rust_compiler_completion.md). Delete
+this note when the remaining CLI work closes.
 
 ## Implementation route
 
