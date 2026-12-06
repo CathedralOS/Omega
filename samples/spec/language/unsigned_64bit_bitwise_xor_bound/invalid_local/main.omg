@@ -3,6 +3,7 @@
 
 machine compute_xor(raw: u64) -> u64
     requires raw >= 59 && raw <= 59
+    ensures result >= 40 && result <= 68
 {
     raw ^ 127u64
 }

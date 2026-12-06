@@ -2,11 +2,15 @@
 // and the caller reads the record.
 // Place: local.
 // Expected exit: 0
-machine same<T>(left: T, right: T) -> bool {
+machine same<T>(left: T, right: T) -> bool
+ensures result == true
+{
     true
 }
 
-machine compare<T>(left: T, right: T) -> bool {
+machine compare<T>(left: T, right: T) -> bool
+ensures result == true
+{
     same::<T>(left, right)
 }
 

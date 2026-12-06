@@ -3,6 +3,7 @@
 
 machine compute_shift(val: i64) -> i64
     requires val >= 300 && val <= 300
+    ensures result >= 75 && result <= 75
 {
     val >> 2u64
 }
