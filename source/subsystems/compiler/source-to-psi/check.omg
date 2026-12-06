@@ -99,6 +99,7 @@ public const CHK_DOMAIN_CONFLICT: u8 = 50;
 public const CHK_DOMAIN_MISMATCH: u8 = 51;
 public const CHK_DOMAIN_CLEANUP_FAIL: u8 = 52;
 public const CHK_TERM_NONNEGATIVE: u8 = 53;
+public const CHK_TERM_UPPER_BOUND: u8 = 235;
 public const CHK_TERM_NO_DECREASE: u8 = 54;
 public const CHK_TERM_CALLS_NONTERM: u8 = 55;
 public const CHK_TERM_MISSING_MEASURE: u8 = 56;
@@ -10082,21 +10083,23 @@ machine stored_rank_component(ir: @|fir|::FlatIR, cs: @CheckState, slot: u64, v:
 machine check_rank_capture_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool terminates? {
     let rv: u64 = ins.arg0;
     let k: u64 = ins.arg1;
-    let fv: u64 = ins.imm;
-    transition rv > 0 && rv < 1024 && k < 4 {
-        true -> verify(ir, ins, idx, rv, k, fv, cs),
+    let fv: u64 = ins.imm & 65535;
+    let upper: u64 = ins.imm >> 16;
+    transition rv > 0 && rv < 1024 && k < 4 && fv < |fir|::MAX_VALS && upper < |fir|::MAX_VALS {
+        true -> verify(ir, ins, idx, rv, k, fv, upper, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine verify(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, rv: u64, k: u64, fv: u64, cs: @mutable CheckState) -> bool
+    machine verify(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, rv: u64, k: u64, fv: u64, upper: u64, cs: @mutable CheckState) -> bool
     requires rv < 1024, k < 4 terminates? {
         let is_sum_r: bool = |fir|::is_data_type(ir.vals[rv].type_id);
         let nn_ok: bool = is_sum_r || (cs.val_known[rv] == 1 && match fv == 0 {
             true -> cs.val_lo_neg[rv] == 0,
             _ -> prove_val_le(cs, ir, fv, rv)
         });
-        transition nn_ok {
-            true -> commit(ir, idx, rv, k, fv, cs),
-            _ -> reject(cs, CHK_TERM_NONNEGATIVE, idx, ins.src_tok)
+        transition {
+            !nn_ok -> reject(cs, CHK_TERM_NONNEGATIVE, idx, ins.src_tok),
+            upper != 0 && !prove_val_le(cs, ir, rv, upper) -> reject(cs, CHK_TERM_UPPER_BOUND, idx, ins.src_tok),
+            _ -> commit(ir, idx, rv, k, fv, cs)
         }
     }
     machine commit(ir: @|fir|::FlatIR, idx: u64, rv: u64, k: u64, fv: u64, cs: @mutable CheckState) -> bool

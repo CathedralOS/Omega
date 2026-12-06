@@ -2260,7 +2260,7 @@ data RankTupleRes [copy] {
 }
 
 machine empty_rank_comp() -> |arena|::RankCompSpan terminates? {
-    |arena|::RankCompSpan { projection_decl: 0, start: 0, len: 0, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0 }
+    |arena|::RankCompSpan { projection_decl: 0, start: 0, len: 0, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0, upper_start: 0, upper_len: 0 }
 }
 
 machine scan_rank_tuple(ts: @|lex|::TokenStream, lparen_i: u64) -> RankTupleRes terminates? {
@@ -2282,7 +2282,7 @@ machine scan_rank_tuple(ts: @|lex|::TokenStream, lparen_i: u64) -> RankTupleRes 
     requires end_i > cur, end_i < |lex|::TOK_LAST, cnt < 4 terminates? {
         let s: u64 = tok_start(ts, cur);
         let e: u64 = tok_end(ts, end_i - 1);
-        let comp: |arena|::RankCompSpan = |arena|::RankCompSpan { projection_decl: 0, start: s, len: match e >= s { true -> e - s, _ -> 0 }, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0 };
+        let comp: |arena|::RankCompSpan = |arena|::RankCompSpan { projection_decl: 0, start: s, len: match e >= s { true -> e - s, _ -> 0 }, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0, upper_start: 0, upper_len: 0 };
         let nc0: |arena|::RankCompSpan = match cnt == 0 { true -> comp, _ -> c0 };
         let nc1: |arena|::RankCompSpan = match cnt == 1 { true -> comp, _ -> c1 };
         let nc2: |arena|::RankCompSpan = match cnt == 2 { true -> comp, _ -> c2 };
@@ -2357,17 +2357,19 @@ data RankInRes [copy] {
     next_tok: u64; // 0 = error
     floor_s: u64;
     floor_l: u64;
+    upper_s: u64;
+    upper_l: u64;
 }
 
 machine scan_rank_in_bounds(ts: @|lex|::TokenStream, in_i: u64, allow_semi: bool) -> RankInRes terminates? {
     transition in_i < 4094 {
         true -> walk_lo(ts, in_i + 1, in_i + 1, allow_semi),
-        _ -> RankInRes { next_tok: 0, floor_s: 0, floor_l: 0 }
+        _ -> RankInRes { next_tok: 0, floor_s: 0, floor_l: 0, upper_s: 0, upper_l: 0 }
     }
     machine walk_lo(ts: @|lex|::TokenStream, start_i: u64, cur: u64, allow_semi: bool) -> RankInRes terminates? {
         transition cur <= ts.count && cur < 4094 {
             true -> step_lo(ts, start_i, cur, allow_semi),
-            _ -> RankInRes { next_tok: 0, floor_s: 0, floor_l: 0 }
+            _ -> RankInRes { next_tok: 0, floor_s: 0, floor_l: 0, upper_s: 0, upper_l: 0 }
         }
     }
     machine step_lo(ts: @|lex|::TokenStream, start_i: u64, cur: u64, allow_semi: bool) -> RankInRes
@@ -2376,7 +2378,7 @@ machine scan_rank_in_bounds(ts: @|lex|::TokenStream, in_i: u64, allow_semi: bool
         transition {
             k == |lex|::TOK_DOT2EQ && cur > start_i -> finish_hi(ts, start_i, cur, allow_semi),
             k == |lex|::TOK_LBRACE || k == |lex|::TOK_SEMI || k == |lex|::TOK_EOF || is_header_clause_kw(k)
-                -> RankInRes { next_tok: 0, floor_s: 0, floor_l: 0 },
+                -> RankInRes { next_tok: 0, floor_s: 0, floor_l: 0, upper_s: 0, upper_l: 0 },
             _ -> walk_lo(ts, start_i, cur + 1, allow_semi)
         }
     }
@@ -2386,8 +2388,15 @@ machine scan_rank_in_bounds(ts: @|lex|::TokenStream, in_i: u64, allow_semi: bool
         let fl_e: u64 = tok_end(ts, dd_i - 1);
         let hi_end: u64 = scan_rank_expr_end(ts, dd_i + 1, false, allow_semi);
         transition hi_end > dd_i + 1 && fl_e >= fl_s {
-            true -> RankInRes { next_tok: hi_end, floor_s: fl_s, floor_l: fl_e - fl_s },
-            _ -> RankInRes { next_tok: 0, floor_s: 0, floor_l: 0 }
+            true -> {
+                let hi_s: u64 = tok_start(ts, dd_i + 1);
+                let hi_e: u64 = tok_end(ts, hi_end - 1);
+                match hi_e > hi_s {
+                    true -> RankInRes { next_tok: hi_end, floor_s: fl_s, floor_l: fl_e - fl_s, upper_s: hi_s, upper_l: hi_e - hi_s },
+                    false -> RankInRes { .. }
+                }
+            },
+            _ -> RankInRes { next_tok: 0, floor_s: 0, floor_l: 0, upper_s: 0, upper_l: 0 }
         }
     }
 }
@@ -2430,7 +2439,7 @@ requires cur < 4092 terminates? {
     machine from_single(src: @[u8], ts: @|lex|::TokenStream, rk_s: u64, m_i: u64, allow_semi: bool, prog: @mutable |arena|::ProgramArena) -> TermScanRes terminates? {
         let end_i: u64 = scan_rank_expr_end(ts, m_i, false, allow_semi);
         let e: u64 = match end_i > m_i { true -> tok_end(ts, end_i - 1), _ -> rk_s };
-        let c0: |arena|::RankCompSpan = |arena|::RankCompSpan { projection_decl: 0, start: rk_s, len: match e >= rk_s { true -> e - rk_s, _ -> 0 }, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0 };
+        let c0: |arena|::RankCompSpan = |arena|::RankCompSpan { projection_decl: 0, start: rk_s, len: match e >= rk_s { true -> e - rk_s, _ -> 0 }, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0, upper_start: 0, upper_len: 0 };
         transition end_i > m_i {
             true -> parse_view_and_in(src, ts, rk_s, end_i, 1, c0, empty_rank_comp(), empty_rank_comp(), empty_rank_comp(), allow_semi, prog),
             _ -> err_ts()
@@ -2458,9 +2467,9 @@ requires cur < 4092 terminates? {
         let has_in: bool = vr.next_tok > 0 && tok_kind(ts, vr.next_tok) == |lex|::TOK_IN;
         let ir: RankInRes = match has_in {
             true -> scan_rank_in_bounds(ts, vr.next_tok, allow_semi),
-            _ -> RankInRes { next_tok: vr.next_tok, floor_s: 0, floor_l: 0 }
+            _ -> RankInRes { next_tok: vr.next_tok, floor_s: 0, floor_l: 0, upper_s: 0, upper_l: 0 }
         };
-        let nc0: |arena|::RankCompSpan = |arena|::RankCompSpan { projection_decl: 0, start: c0.start, len: c0.len, aux_start: eff_aux_s, aux_len: eff_aux_l, floor_start: ir.floor_s, floor_len: ir.floor_l };
+        let nc0: |arena|::RankCompSpan = |arena|::RankCompSpan { projection_decl: 0, start: c0.start, len: c0.len, aux_start: eff_aux_s, aux_len: eff_aux_l, floor_start: ir.floor_s, floor_len: ir.floor_l, upper_start: ir.upper_s, upper_len: ir.upper_l };
         transition vr.next_tok > 0 && !bd_bad && ir.next_tok > 0 {
             true -> commit_comps(ts, rk_s, ir.next_tok, eff_arity, vr.view, nc0, c1, c2, c3, prog),
             _ -> err_ts()
@@ -8499,7 +8508,7 @@ machine resolve_named_ranks(src: @[u8], prog: @mutable |arena|::ProgramArena, di
         let sep: bool = t == fs.count || fs.tokens[t + 1].kind == |lex|::TOK_COMMA;
         transition f.kind == |lex|::TOK_IDENT && f.start <= 18446744073709551615 - base && sep && |arena|::push_rank_comp(prog, |arena|::RankCompSpan {
             start: comp.start, len: comp.len, aux_start: base + f.start, aux_len: f.len,
-            floor_start: comp.floor_start, floor_len: comp.floor_len, projection_decl: owner
+            floor_start: comp.floor_start, floor_len: comp.floor_len, upper_start: comp.upper_start, upper_len: comp.upper_len, projection_decl: owner
         }, comp.start) > 0 { true -> fields(fs, prog, comp, base, owner, n, k + 1), false -> false }
     }
 }

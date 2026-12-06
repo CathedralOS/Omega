@@ -135,6 +135,7 @@ public const CHK_DOMAIN_CONFLICT: u8 = 50;
 public const CHK_DOMAIN_MISMATCH: u8 = 51;
 public const CHK_DOMAIN_CLEANUP_FAIL: u8 = 52;
 public const CHK_TERM_NONNEGATIVE: u8 = 53;
+public const CHK_TERM_UPPER_BOUND: u8 = 235;
 public const CHK_TERM_NO_DECREASE: u8 = 54;
 public const CHK_TERM_CALLS_NONTERM: u8 = 55;
 public const CHK_TERM_MISSING_MEASURE: u8 = 56;
@@ -314,6 +315,8 @@ public data RankCompSpan [copy] {
     aux_len: u64;
     floor_start: u64; // Optional `in lower..=upper` lower-bound expr (0 => default 0)
     floor_len: u64;
+    upper_start: u64;
+    upper_len: u64;
 }
 
 public data TermTable {
