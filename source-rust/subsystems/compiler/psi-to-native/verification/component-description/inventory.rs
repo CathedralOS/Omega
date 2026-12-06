@@ -2,7 +2,7 @@
 use crate::records::*;
 use ::wire::digest_encoder::hex;
 use semantic_vocabulary::{BoundaryMachineId, ServiceId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use terminal_psi::{OperationKind, TerminalIdentityIndex, TerminalModule};
 
 const DESCRIPTION_IDENTITY_DOMAIN: &[u8] = b"omega-component-description-v1";
@@ -97,7 +97,7 @@ pub struct DerivedInventory {
     pub custody: Vec<CustodyConstraint>,
     pub port_writes: BTreeSet<(ServiceId, u16, u8)>,
     pub register_accesses: BTreeSet<(ServiceId, terminal_psi::RegisterOperation)>,
-    pub concrete_service_reach: BTreeSet<ServiceId>,
+    pub concrete_service_reach: Vec<ServiceId>,
     pub service_bounds: Vec<InstallationServiceBound>,
 }
 
@@ -298,19 +298,31 @@ pub fn derive_component_inventory(
         }
     }
 
-    let declarations: BTreeMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration> =
+    let mut declarations: Vec<(BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration)> =
         module
             .interfaces
             .boundary_machines
             .iter()
             .map(|declaration| (declaration.id, declaration))
             .collect();
+    declarations.sort_by_key(|(id, _)| *id);
+    let mut write = 0;
+    for read in 0..declarations.len() {
+        if write > 0 && declarations[write - 1].0 == declarations[read].0 {
+            declarations[write - 1] = declarations[read];
+        } else {
+            declarations[write] = declarations[read];
+            write += 1;
+        }
+    }
+    declarations.truncate(write);
 
     let mut called_requirement_identities = Vec::new();
     for boundary in &called_boundaries {
-        let declaration = declarations
-            .get(boundary)
-            .ok_or(DescribeError::UndeclaredBoundary(*boundary))?;
+        let index = declarations
+            .binary_search_by_key(boundary, |(id, _)| *id)
+            .map_err(|_| DescribeError::UndeclaredBoundary(*boundary))?;
+        let declaration = declarations[index].1;
         called_requirement_identities.push(identity_text(module, declaration.identity).to_string());
         for schema in &declaration.program_local_root_introductions {
             custody.push(CustodyConstraint {
@@ -391,13 +403,10 @@ pub fn derive_component_inventory(
         });
     }
 
-    let concrete_service_reach: BTreeSet<ServiceId> = module
-        .interfaces
-        .root_service_reach
-        .concrete
-        .iter()
-        .copied()
-        .collect();
+    let mut concrete_service_reach: Vec<ServiceId> =
+        module.interfaces.root_service_reach.concrete.clone();
+    concrete_service_reach.sort_unstable();
+    concrete_service_reach.dedup();
     let mut service_bounds: Vec<InstallationServiceBound> = module
         .interfaces
         .root_service_reach
