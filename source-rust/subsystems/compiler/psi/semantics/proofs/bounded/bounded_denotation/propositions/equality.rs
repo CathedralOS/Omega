@@ -2229,6 +2229,40 @@ impl Denotation {
                     evidence,
                 }));
             }
+            // Reassociate `(x + c1) + c2` to `x + (c1 + c2)` when both offsets
+            // are closed numerals, so the next rewrite step folds `c1 + c2`
+            // (and drops `+ 0` if they cancel) without falling back to an
+            // unbound primitive decision assumption on `x`.
+            if bin_op == BinaryOp::Add
+                && self.closed_math_value(right).is_some()
+                && let Term::Apply {
+                    function: inner_fn,
+                    argument: inner_right,
+                } = self.arena.get(left)
+                && let Term::Apply {
+                    function: inner_head,
+                    argument: inner_left,
+                } = self.arena.get(inner_fn)
+                && matches!(
+                    self.arena.get(inner_head),
+                    Term::Constant { declaration: d, .. } if d == declaration
+                )
+                && self.closed_math_value(inner_right).is_some()
+            {
+                let (_, order) = self.ensure_integer_order_laws()?;
+                let assoc = self.constant(order.int_add_assoc);
+                let evidence = self
+                    .arena
+                    .apply_arguments(assoc, &[inner_left, inner_right, right]);
+                let rhs_sum = self.arena.apply_binary(head, inner_right, right);
+                let to = self.arena.apply_binary(head, inner_left, rhs_sum);
+                return Ok(Some(Equation {
+                    carrier: int,
+                    from: term,
+                    to,
+                    evidence,
+                }));
+            }
             if bin_op == BinaryOp::Sub && self.closed_math_value(right).is_some_and(|v| v.is_zero())
             {
                 let (_, order) = self.ensure_integer_order_laws()?;
