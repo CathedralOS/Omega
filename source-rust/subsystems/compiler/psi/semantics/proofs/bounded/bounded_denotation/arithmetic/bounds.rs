@@ -1410,7 +1410,7 @@ impl Denotation {
 
     /// Prove `Id Int (int_add applied(n) int_one) applied(n + 1)` without assumptions.
     fn rem_succ_applied_u128(&mut self, n: u128) -> Result<TermHandle, BoundedDenotationError> {
-        let (core, order, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
+        let (core, order, bw_laws) = self.integer_binary_add_laws()?;
         let int = self.constant(core.int);
         let next = n.checked_add(1).ok_or(BoundedDenotationError::Unsupported(
             "u128 successor overflow",
@@ -1972,7 +1972,7 @@ impl Denotation {
                     self.ord_subst(true, false, neg_rlo, abs_rlo, rem, nn_eq, rem_lt_neg_rlo)?;
                 (rem_lt_abs, abs_rlo)
             };
-            let (_, _, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
+            let (_, _, bw_laws) = self.integer_binary_add_laws()?;
             let to_add1 = self.constant(order.int_lt_to_add_one_le);
             let rem1_le_cap = self
                 .arena
@@ -2018,7 +2018,7 @@ impl Denotation {
 
     /// Prove `Id Int (int_add applied(n) int_one) applied(n + 1)` for any nonnegative `BigInt`.
     fn rem_succ_applied_big(&mut self, n: &BigInt) -> Result<TermHandle, BoundedDenotationError> {
-        let (core, order, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
+        let (core, order, bw_laws) = self.integer_binary_add_laws()?;
         let int = self.constant(core.int);
         let one_big = BigInt::from_u64(1);
         let next = n.add(&one_big);
@@ -2061,7 +2061,7 @@ impl Denotation {
         a: &BigInt,
         b: &BigInt,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let (core, order, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
+        let (core, order, bw_laws) = self.integer_binary_add_laws()?;
         let int = self.constant(core.int);
         let a_t = self.rem_applied_big(a)?;
         let b_t = self.rem_applied_big(b)?;
@@ -3117,7 +3117,7 @@ impl Denotation {
         a: &BigInt,
         b: &BigInt,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let (core, order, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
+        let (core, order, bw_laws) = self.integer_binary_add_laws()?;
         let int = self.constant(core.int);
         let zero = self.constant(core.int_zero);
         let neg_fn = self.constant(core.int_neg);
@@ -3184,9 +3184,15 @@ impl Denotation {
                         let base = self.refl(int, s0);
                         self.id_elim(int, a_s, db, sym_db, base, body)
                     };
+                    let (_, _, clamp) = self.integer_clamp_laws()?;
+                    let sub_def_fn = self.constant(clamp.int_sub_def_eq);
+                    let sub_db = self.binary_terms(BinaryOp::Sub, db, b_app)?;
+                    let def_eq = self.arena.apply_binary(sub_def_fn, db, b_app);
+                    let sym_def = self.symmetry(int, sub_db, s1, def_eq);
                     let cancel_fn = self.constant(bw_laws.int_sub_add_cancel_right);
                     let e2 = self.arena.apply_binary(cancel_fn, d_app, b_app);
-                    Ok(self.transitivity(int, s0, s1, d_app, e1, e2))
+                    let s1_eq_d = self.transitivity(int, s1, sub_db, d_app, sym_def, e2);
+                    Ok(self.transitivity(int, s0, s1, d_app, e1, s1_eq_d))
                 } else {
                     // b_abs = a + d => a + (-b_abs) = a + ((-a) + (-d)) = (a + (-a)) + (-d) = 0 + (-d) = -d
                     let d = b_abs.sub(a);
@@ -3393,9 +3399,160 @@ impl Denotation {
         Ok((cur_nat, cur_lit, cur_eq))
     }
 
+    /// Prove `Id Int (int_wrap_range lo modulus exact_t) exact_t` for `exact_t = operand ± raw_val`
+    /// using carrier bounds, optional headroom conjunction premises, and an optional current bound
+    /// on `operand`.
+    #[allow(clippy::too_many_arguments)]
+    fn prove_wrap_no_wrap_eq(
+        &mut self,
+        ity: IntegerType,
+        operand: &ScalarTerm,
+        raw_val: &BigInt,
+        is_sub: bool,
+        extra_evidences: &[(&Proposition, TermHandle)],
+        current_bound: Option<(bool, bool, &BigInt, TermHandle)>,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+            return Ok(None);
+        };
+        let delta = if is_sub {
+            raw_val.negate()
+        } else {
+            raw_val.clone()
+        };
+        let (_, order) = self.ensure_integer_order_laws()?;
+        let op_t = self.fixed_scalar_term(operand)?;
+        let raw_t = self.math_literal(raw_val.clone())?;
+        let exact_t = self.binary_terms(
+            if is_sub { BinaryOp::Sub } else { BinaryOp::Add },
+            op_t,
+            raw_t,
+        )?;
+        let raw_le_raw = self.le_refl(raw_t)?;
+
+        // Find lower bound `op_lo_val <= op_t` with `op_lo_val + delta >= lo`.
+        let op_lo = if lo.add(&delta) >= lo {
+            let (_, ev) = self.carrier_bound(operand, true, &ity)?;
+            Some((lo.clone(), ev))
+        } else if let Some((v, ev)) = extra_evidences.iter().find_map(|(prop, ev)| {
+            let Proposition::LessOrEqual(l, r) = prop else {
+                return None;
+            };
+            if r != operand {
+                return None;
+            }
+            let (ty, val) = l.integer_big()?;
+            (ty == ity && val.add(&delta) >= lo).then_some((val, *ev))
+        }) {
+            Some((v, ev))
+        } else if let Some((true, strict, cur_val, cur_ev)) = current_bound
+            && cur_val.add(&delta) >= lo
+        {
+            let le_ev = if strict {
+                let cv_t = self.math_literal(cur_val.clone())?;
+                let lt_to_le = self.constant(order.int_lt_to_le);
+                self.arena.apply_arguments(lt_to_le, &[cv_t, op_t, cur_ev])
+            } else {
+                cur_ev
+            };
+            Some((cur_val.clone(), le_ev))
+        } else {
+            None
+        };
+        let Some((op_lo_val, op_lo_ev)) = op_lo else {
+            return Ok(None);
+        };
+
+        // Find upper bound `op_t <= op_hi_val` with `op_hi_val + delta <= hi`.
+        let op_hi = if hi.add(&delta) <= hi {
+            let (_, ev) = self.carrier_bound(operand, false, &ity)?;
+            Some((hi.clone(), ev))
+        } else if let Some((v, ev)) = extra_evidences.iter().find_map(|(prop, ev)| {
+            let Proposition::LessOrEqual(l, r) = prop else {
+                return None;
+            };
+            if l != operand {
+                return None;
+            }
+            let (ty, val) = r.integer_big()?;
+            (ty == ity && val.add(&delta) <= hi).then_some((val, *ev))
+        }) {
+            Some((v, ev))
+        } else if let Some((false, strict, cur_val, cur_ev)) = current_bound
+            && cur_val.add(&delta) <= hi
+        {
+            let le_ev = if strict {
+                let cv_t = self.math_literal(cur_val.clone())?;
+                let lt_to_le = self.constant(order.int_lt_to_le);
+                self.arena.apply_arguments(lt_to_le, &[op_t, cv_t, cur_ev])
+            } else {
+                cur_ev
+            };
+            Some((cur_val.clone(), le_ev))
+        } else {
+            None
+        };
+        let Some((op_hi_val, op_hi_ev)) = op_hi else {
+            return Ok(None);
+        };
+
+        let min_val = op_lo_val.add(&delta);
+        let max_val = op_hi_val.add(&delta);
+        let min_t = self.math_literal(min_val.clone())?;
+        let max_t = self.math_literal(max_val.clone())?;
+        let op_lo_t = self.math_literal(op_lo_val.clone())?;
+        let op_hi_t = self.math_literal(op_hi_val.clone())?;
+        let (mono_fn, op_kind) = if is_sub {
+            (
+                self.constant(order.int_sub_monotone_antitone),
+                BinaryOp::Sub,
+            )
+        } else {
+            (self.constant(order.int_add_monotone_both), BinaryOp::Add)
+        };
+        let lo_op_raw = self.binary_terms(op_kind, op_lo_t, raw_t)?;
+        let hi_op_raw = self.binary_terms(op_kind, op_hi_t, raw_t)?;
+        let raw_min_le = self.arena.apply_arguments(
+            mono_fn,
+            &[op_lo_t, op_t, raw_t, raw_t, op_lo_ev, raw_le_raw],
+        );
+        let raw_le_max = self.arena.apply_arguments(
+            mono_fn,
+            &[op_t, op_hi_t, raw_t, raw_t, op_hi_ev, raw_le_raw],
+        );
+        let eq_min = if is_sub {
+            self.rem_eval_sub_big(&op_lo_val, raw_val)?
+        } else {
+            self.rem_eval_add_big(&op_lo_val, raw_val)?
+        };
+        let eq_max = if is_sub {
+            self.rem_eval_sub_big(&op_hi_val, raw_val)?
+        } else {
+            self.rem_eval_add_big(&op_hi_val, raw_val)?
+        };
+        let min_le_exact =
+            self.ord_subst(false, true, lo_op_raw, min_t, exact_t, eq_min, raw_min_le)?;
+        let exact_le_max =
+            self.ord_subst(false, false, hi_op_raw, max_t, exact_t, eq_max, raw_le_max)?;
+        let Some((_, wrap_eq)) = self.wrap_range_identity(
+            ity,
+            exact_t,
+            &min_val,
+            min_t,
+            min_le_exact,
+            &max_val,
+            max_t,
+            exact_le_max,
+        )?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(wrap_eq))
+    }
+
     /// Derive a `BoundRoute::Chain` (or `Truth`-rooted or relative-translation) bound
-    /// composed of exact arithmetic (`+`, `-`, `*`, `/`, `%`) and bitwise (`&`, `|`)
-    /// steps directly in the checked mathematical kernel without rule assumptions.
+    /// composed of exact, saturating, wrapping, and bitwise steps directly in the checked
+    /// mathematical kernel without rule assumptions.
     pub(super) fn chain_bound_evidence(
         &mut self,
         root_bound: &Proposition,
@@ -3412,6 +3569,18 @@ impl Denotation {
             Rem(BigInt),
             BitAnd(BigInt),
             BitOr(BigInt),
+            SaturatingAdd(BigInt),
+            SaturatingSubUnsigned(BigInt),
+            SaturatingSubSigned(BigInt),
+            WrappingAdd {
+                raw_val: BigInt,
+                is_sub: bool,
+                operand: ScalarTerm,
+            },
+            WrappingAddBackward {
+                val: BigInt,
+                operand: ScalarTerm,
+            },
         }
         struct ParsedStep {
             op: ChainOp,
@@ -3504,7 +3673,7 @@ impl Denotation {
                 Ok(Some((val, lit_t, Some(eq_var_lit))))
             };
 
-            let (core, order, mul_laws, _, _, bw_laws) = this.integer_bitwise_laws()?;
+            let (core, order) = this.ensure_integer_order_laws()?;
             let int = this.constant(core.int);
             let cur_t = this.fixed_scalar_term(current)?;
 
@@ -3605,6 +3774,7 @@ impl Denotation {
                     let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
                         return Ok(None);
                     };
+                    let (_, _, mul_laws) = this.ensure_integer_mul_laws()?;
                     let sib_t = this.fixed_scalar_term(sibling)?;
                     let op_fn = this.constant(core.int_mul);
                     let (canon, eq) = subst_rhs(
@@ -3667,7 +3837,7 @@ impl Denotation {
                     if val.is_negative() {
                         return Ok(None);
                     }
-                    let (_, bw_ops) = this.integer_bitwise_ops()?;
+                    let (_, _, _, _, bw_ops, bw_laws) = this.integer_bitwise_laws()?;
                     let sib_t = this.fixed_scalar_term(sibling)?;
                     let op_fn = this.constant(bw_ops.int_and);
                     let (canon, eq) = subst_rhs(
@@ -3696,7 +3866,7 @@ impl Denotation {
                     if val.is_negative() {
                         return Ok(None);
                     }
-                    let (_, bw_ops) = this.integer_bitwise_ops()?;
+                    let (_, _, _, _, bw_ops, bw_laws) = this.integer_bitwise_laws()?;
                     let sib_t = this.fixed_scalar_term(sibling)?;
                     let op_fn = this.constant(bw_ops.int_or);
                     let (canon, eq) = subst_rhs(
@@ -3710,6 +3880,218 @@ impl Denotation {
                     );
                     Ok(Some((ChainOp::BitOr(val), canon, eq)))
                 }
+                ScalarTerm::SaturatingIntegerAdd {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity
+                    && ity.bits().is_some()
+                    && (left.as_ref() == current || right.as_ref() == current) =>
+                {
+                    let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                        return Ok(None);
+                    };
+                    let swapped = left.as_ref() != current;
+                    let sibling = if swapped { left } else { right };
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    let sib_t = this.fixed_scalar_term(sibling)?;
+                    let op_fn = this.constant(core.int_add);
+                    let (inner_canon, eq_inner) = subst_rhs(
+                        this,
+                        op_fn,
+                        swapped,
+                        lit_t,
+                        sib_t,
+                        eq_vl,
+                        Some(order.int_add_comm),
+                    );
+                    let lo_t = this.math_literal(lo)?;
+                    let hi_t = this.math_literal(hi)?;
+                    let (_, _, clamp_laws) = this.integer_clamp_laws()?;
+                    let clamp_fn = this.constant(clamp_laws.int_clamp_range);
+                    let canon = this
+                        .arena
+                        .apply_arguments(clamp_fn, &[lo_t, hi_t, inner_canon]);
+                    let expr_inner = if swapped {
+                        this.arena.apply_binary(op_fn, sib_t, cur_t)
+                    } else {
+                        this.arena.apply_binary(op_fn, cur_t, sib_t)
+                    };
+                    let eq = {
+                        let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                        let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
+                        let shifted_hi = shift(&mut this.arena, hi_t, 0, 2);
+                        let v1 = this.var(1);
+                        let rhs = this
+                            .arena
+                            .apply_arguments(clamp_fn, &[shifted_lo, shifted_hi, v1]);
+                        let body = this.id(int, shifted_c, rhs);
+                        let base = this.refl(int, canon);
+                        this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                    };
+                    Ok(Some((ChainOp::SaturatingAdd(val), canon, eq)))
+                }
+                ScalarTerm::SaturatingIntegerSubtract {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity && ity.bits().is_some() && left.as_ref() == current => {
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, right, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    let sib_t = this.fixed_scalar_term(right)?;
+                    let op_fn = this.constant(core.int_sub);
+                    let (inner_canon, eq_inner) =
+                        subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
+                    let expr_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
+                    let (_, _, clamp_laws) = this.integer_clamp_laws()?;
+                    if ity.sign() == IntegerSign::Unsigned {
+                        let clamp_fn = this.constant(clamp_laws.int_clamp_nonneg);
+                        let canon = this.app(clamp_fn, inner_canon);
+                        let eq = {
+                            let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                            let v1 = this.var(1);
+                            let rhs = this.app(clamp_fn, v1);
+                            let body = this.id(int, shifted_c, rhs);
+                            let base = this.refl(int, canon);
+                            this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                        };
+                        Ok(Some((ChainOp::SaturatingSubUnsigned(val), canon, eq)))
+                    } else {
+                        let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                            return Ok(None);
+                        };
+                        let lo_t = this.math_literal(lo)?;
+                        let hi_t = this.math_literal(hi)?;
+                        let clamp_fn = this.constant(clamp_laws.int_clamp_range);
+                        let canon = this
+                            .arena
+                            .apply_arguments(clamp_fn, &[lo_t, hi_t, inner_canon]);
+                        let eq = {
+                            let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                            let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
+                            let shifted_hi = shift(&mut this.arena, hi_t, 0, 2);
+                            let v1 = this.var(1);
+                            let rhs = this
+                                .arena
+                                .apply_arguments(clamp_fn, &[shifted_lo, shifted_hi, v1]);
+                            let body = this.id(int, shifted_c, rhs);
+                            let base = this.refl(int, canon);
+                            this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                        };
+                        Ok(Some((ChainOp::SaturatingSubSigned(val), canon, eq)))
+                    }
+                }
+                ScalarTerm::WrappingIntegerAdd {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity
+                    && ity.bits().is_some()
+                    && (left.as_ref() == current || right.as_ref() == current) =>
+                {
+                    let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                        return Ok(None);
+                    };
+                    let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                    let swapped = left.as_ref() != current;
+                    let sibling = if swapped { left } else { right };
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    let sib_t = this.fixed_scalar_term(sibling)?;
+                    let op_fn = this.constant(core.int_add);
+                    let (inner_canon, eq_inner) = subst_rhs(
+                        this,
+                        op_fn,
+                        swapped,
+                        lit_t,
+                        sib_t,
+                        eq_vl,
+                        Some(order.int_add_comm),
+                    );
+                    let lo_t = this.math_literal(lo)?;
+                    let mod_t = this.math_literal(modulus)?;
+                    let (_, div_ops) = this.integer_div_ops()?;
+                    let wrap_fn = this.constant(div_ops.int_wrap_range);
+                    let canon = this
+                        .arena
+                        .apply_arguments(wrap_fn, &[lo_t, mod_t, inner_canon]);
+                    let expr_inner = if swapped {
+                        this.arena.apply_binary(op_fn, sib_t, cur_t)
+                    } else {
+                        this.arena.apply_binary(op_fn, cur_t, sib_t)
+                    };
+                    let eq = {
+                        let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                        let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
+                        let shifted_mod = shift(&mut this.arena, mod_t, 0, 2);
+                        let v1 = this.var(1);
+                        let rhs = this
+                            .arena
+                            .apply_arguments(wrap_fn, &[shifted_lo, shifted_mod, v1]);
+                        let body = this.id(int, shifted_c, rhs);
+                        let base = this.refl(int, canon);
+                        this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                    };
+                    Ok(Some((
+                        ChainOp::WrappingAdd {
+                            raw_val: val,
+                            is_sub: false,
+                            operand: current.clone(),
+                        },
+                        canon,
+                        eq,
+                    )))
+                }
+                ScalarTerm::WrappingIntegerSubtract {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity && ity.bits().is_some() && left.as_ref() == current => {
+                    let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                        return Ok(None);
+                    };
+                    let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, right, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    let sib_t = this.fixed_scalar_term(right)?;
+                    let op_fn = this.constant(core.int_sub);
+                    let (inner_canon, eq_inner) =
+                        subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
+                    let lo_t = this.math_literal(lo)?;
+                    let mod_t = this.math_literal(modulus)?;
+                    let (_, div_ops) = this.integer_div_ops()?;
+                    let wrap_fn = this.constant(div_ops.int_wrap_range);
+                    let canon = this
+                        .arena
+                        .apply_arguments(wrap_fn, &[lo_t, mod_t, inner_canon]);
+                    let expr_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
+                    let eq = {
+                        let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                        let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
+                        let shifted_mod = shift(&mut this.arena, mod_t, 0, 2);
+                        let v1 = this.var(1);
+                        let rhs = this
+                            .arena
+                            .apply_arguments(wrap_fn, &[shifted_lo, shifted_mod, v1]);
+                        let body = this.id(int, shifted_c, rhs);
+                        let base = this.refl(int, canon);
+                        this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                    };
+                    Ok(Some((
+                        ChainOp::WrappingAdd {
+                            raw_val: val,
+                            is_sub: true,
+                            operand: current.clone(),
+                        },
+                        canon,
+                        eq,
+                    )))
+                }
                 _ => Ok(None),
             }
         };
@@ -3717,7 +4099,7 @@ impl Denotation {
         // Parse each definition step in order (including inverse exact add `cur = next + c`).
         let mut parsed = Vec::with_capacity(raw_steps.len() + 1);
         let mut current = witness.root.clone();
-        let (core, order, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
+        let (core, order, bw_laws) = self.integer_binary_add_laws()?;
         let int = self.constant(core.int);
         let add_fn = self.constant(core.int_add);
         let sub_fn = self.constant(core.int_sub);
@@ -3883,6 +4265,146 @@ impl Denotation {
                         break;
                     }
                 }
+                // Inverse wrapping add: `current = wrap_add(next, c)` (or `wrap_add(c, next)`).
+                if cand_next == &current
+                    && let ScalarTerm::WrappingIntegerAdd {
+                        scalar_type,
+                        left,
+                        right,
+                    } = cand_expr
+                    && *scalar_type == ity
+                    && ity.bits().is_some()
+                    && let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big())
+                {
+                    let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                    for (cand_op, sibling, swapped) in [(left, right, false), (right, left, true)] {
+                        if !matches!(cand_op.as_ref(), ScalarTerm::Value { .. }) {
+                            continue;
+                        }
+                        let lit_info = if let Some((ty, val)) = sibling.integer_big() {
+                            if ty != ity || opt_lit.is_some() {
+                                None
+                            } else {
+                                Some((val, self.fixed_scalar_term(sibling)?, None))
+                            }
+                        } else if let Some((lp, lev)) = opt_lit
+                            && let Proposition::Equal(a, b) = lp
+                        {
+                            let lt = if a == sibling.as_ref() {
+                                Some(b)
+                            } else if b == sibling.as_ref() {
+                                Some(a)
+                            } else {
+                                None
+                            };
+                            if let Some(lt) = lt
+                                && let Some((ty, val)) = lt.integer_big()
+                                && ty == ity
+                            {
+                                let vt = self.fixed_scalar_term(sibling)?;
+                                let ltt = self.fixed_scalar_term(lt)?;
+                                self.directed_prop_eq(lp, *lev, vt, ltt)?
+                                    .map(|e| (val, ltt, Some(e)))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some((val, lit_t, eq_vl)) = lit_info {
+                            // Build `Id Int (int_wrap_range lo mod (next_t + lit_t)) cur_t`.
+                            let cur_t = self.fixed_scalar_term(&current)?;
+                            let expr_t = self.fixed_scalar_term(cand_expr)?;
+                            let next_t = self.fixed_scalar_term(cand_op)?;
+                            let sib_t = self.fixed_scalar_term(sibling)?;
+                            let Some(expr_eq_cur) =
+                                self.directed_prop_eq(def_prop, *def_ev, expr_t, cur_t)?
+                            else {
+                                return Ok(None);
+                            };
+                            let inner_canon = self.binary_terms(BinaryOp::Add, next_t, lit_t)?;
+                            let with_lit = if swapped {
+                                let swapped_lit =
+                                    self.binary_terms(BinaryOp::Add, lit_t, next_t)?;
+                                let comm_fn = self.constant(order.int_add_comm);
+                                let comm_eq = self.arena.apply_binary(comm_fn, next_t, lit_t);
+                                (swapped_lit, comm_eq)
+                            } else {
+                                (inner_canon, self.refl(int, inner_canon))
+                            };
+                            let expr_inner = if swapped {
+                                self.binary_terms(BinaryOp::Add, sib_t, next_t)?
+                            } else {
+                                self.binary_terms(BinaryOp::Add, next_t, sib_t)?
+                            };
+                            let eq_inner = if let Some(eq_vl) = eq_vl {
+                                let sym_lit = self.symmetry(int, sib_t, lit_t, eq_vl);
+                                let e_lit = {
+                                    let shifted_l = shift(&mut self.arena, with_lit.0, 0, 2);
+                                    let shifted_n = shift(&mut self.arena, next_t, 0, 2);
+                                    let v1 = self.var(1);
+                                    let rhs = if swapped {
+                                        self.arena.apply_binary(add_fn, v1, shifted_n)
+                                    } else {
+                                        self.arena.apply_binary(add_fn, shifted_n, v1)
+                                    };
+                                    let body = self.id(int, shifted_l, rhs);
+                                    let base = self.refl(int, with_lit.0);
+                                    self.id_elim(int, lit_t, sib_t, sym_lit, base, body)
+                                };
+                                self.transitivity(
+                                    int,
+                                    inner_canon,
+                                    with_lit.0,
+                                    expr_inner,
+                                    with_lit.1,
+                                    e_lit,
+                                )
+                            } else {
+                                with_lit.1
+                            };
+                            let lo_t = self.math_literal(lo.clone())?;
+                            let mod_t = self.math_literal(modulus.clone())?;
+                            let (_, div_ops) = self.integer_div_ops()?;
+                            let wrap_fn = self.constant(div_ops.int_wrap_range);
+                            let wrap_canon = self
+                                .arena
+                                .apply_arguments(wrap_fn, &[lo_t, mod_t, inner_canon]);
+                            let eq_wrap_expr = {
+                                let shifted_c = shift(&mut self.arena, wrap_canon, 0, 2);
+                                let shifted_lo = shift(&mut self.arena, lo_t, 0, 2);
+                                let shifted_mod = shift(&mut self.arena, mod_t, 0, 2);
+                                let v1 = self.var(1);
+                                let rhs = self
+                                    .arena
+                                    .apply_arguments(wrap_fn, &[shifted_lo, shifted_mod, v1]);
+                                let body = self.id(int, shifted_c, rhs);
+                                let base = self.refl(int, wrap_canon);
+                                self.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                            };
+                            let full_eq = self.transitivity(
+                                int,
+                                wrap_canon,
+                                expr_t,
+                                cur_t,
+                                eq_wrap_expr,
+                                expr_eq_cur,
+                            );
+                            found = Some(ParsedStep {
+                                op: ChainOp::WrappingAddBackward {
+                                    val,
+                                    operand: cand_op.as_ref().clone(),
+                                },
+                                next: cand_op.as_ref().clone(),
+                                eq_expr_next: full_eq,
+                            });
+                            break;
+                        }
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
             }
             let Some(step) = found else {
                 return Ok(None);
@@ -3905,8 +4427,32 @@ impl Denotation {
             return Ok(None);
         }
 
+        // Unpack `root_bound` when wrapping headroom premises are conjoined after the main bound.
+        let (main_root_bound, main_root_ev, extra_evidences): (
+            &Proposition,
+            TermHandle,
+            Vec<(&Proposition, TermHandle)>,
+        ) = match root_bound {
+            Proposition::Conjunction(parts) if parts.len() == 1 => (&parts[0], root_ev, Vec::new()),
+            Proposition::Conjunction(parts) if parts.len() >= 2 => {
+                let main_ev = self.fst(root_ev);
+                let mut rest = self.snd(root_ev);
+                let mut extras = Vec::with_capacity(parts.len() - 1);
+                for (idx, part) in parts.iter().enumerate().skip(1) {
+                    if idx + 1 < parts.len() {
+                        extras.push((part, self.fst(rest)));
+                        rest = self.snd(rest);
+                    } else {
+                        extras.push((part, rest));
+                    }
+                }
+                (&parts[0], main_ev, extras)
+            }
+            _ => (root_bound, root_ev, Vec::new()),
+        };
+
         // Branch R: Relative translation (`root <= root` => `root < target` or `target < root`).
-        if let Proposition::LessOrEqual(rl, rr) = root_bound
+        if let Proposition::LessOrEqual(rl, rr) = main_root_bound
             && rl == &witness.root
             && rr == &witness.root
             && matches!(goal, Proposition::LessThan(..))
@@ -3919,12 +4465,102 @@ impl Denotation {
             let assoc_fn = self.constant(order.int_add_assoc);
             let neg_fn = self.constant(core.int_neg);
             for step in &parsed {
-                let (delta, is_sub) = match &step.op {
-                    ChainOp::Add(v) => (v.clone(), false),
-                    ChainOp::Sub(v) => (v.clone(), true),
+                let next_t = self.fixed_scalar_term(&step.next)?;
+                let (delta, is_sub, step_eq) = match &step.op {
+                    ChainOp::Add(v) => (v.clone(), false, step.eq_expr_next),
+                    ChainOp::Sub(v) => (v.clone(), true, step.eq_expr_next),
+                    ChainOp::WrappingAdd {
+                        raw_val,
+                        is_sub,
+                        operand,
+                    } => {
+                        let Some(wrap_eq) = self.prove_wrap_no_wrap_eq(
+                            ity,
+                            operand,
+                            raw_val,
+                            *is_sub,
+                            &extra_evidences,
+                            None,
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                            return Ok(None);
+                        };
+                        let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                        let lo_t = self.math_literal(lo)?;
+                        let mod_t = self.math_literal(modulus)?;
+                        let raw_t = self.math_literal(raw_val.clone())?;
+                        let exact_t = self.binary_terms(
+                            if *is_sub {
+                                BinaryOp::Sub
+                            } else {
+                                BinaryOp::Add
+                            },
+                            cur_t,
+                            raw_t,
+                        )?;
+                        let wrap_t = self.wrap_range_term(lo_t, mod_t, exact_t)?;
+                        let sym_wrap = self.symmetry(int, wrap_t, exact_t, wrap_eq);
+                        let exact_eq_next = self.transitivity(
+                            int,
+                            exact_t,
+                            wrap_t,
+                            next_t,
+                            sym_wrap,
+                            step.eq_expr_next,
+                        );
+                        (raw_val.clone(), *is_sub, exact_eq_next)
+                    }
+                    ChainOp::WrappingAddBackward { val, operand } => {
+                        let Some(wrap_eq) = self.prove_wrap_no_wrap_eq(
+                            ity,
+                            operand,
+                            val,
+                            false,
+                            &extra_evidences,
+                            None,
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                            return Ok(None);
+                        };
+                        let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                        let lo_t = self.math_literal(lo)?;
+                        let mod_t = self.math_literal(modulus)?;
+                        let c_t = self.math_literal(val.clone())?;
+                        let next_plus_c = self.binary_terms(BinaryOp::Add, next_t, c_t)?;
+                        let wrap_t = self.wrap_range_term(lo_t, mod_t, next_plus_c)?;
+                        let cur_eq_wrap = self.symmetry(int, wrap_t, cur_t, step.eq_expr_next);
+                        let cur_eq_npc = self.transitivity(
+                            int,
+                            cur_t,
+                            wrap_t,
+                            next_plus_c,
+                            cur_eq_wrap,
+                            wrap_eq,
+                        );
+                        let cur_sub_c = self.binary_terms(BinaryOp::Sub, cur_t, c_t)?;
+                        let npc_sub_c = self.binary_terms(BinaryOp::Sub, next_plus_c, c_t)?;
+                        let e1 = {
+                            let shifted_l = shift(&mut self.arena, cur_sub_c, 0, 2);
+                            let shifted_c = shift(&mut self.arena, c_t, 0, 2);
+                            let v1 = self.var(1);
+                            let v1_sub = self.arena.apply_binary(sub_fn, v1, shifted_c);
+                            let body = self.id(int, shifted_l, v1_sub);
+                            let base = self.refl(int, cur_sub_c);
+                            self.id_elim(int, cur_t, next_plus_c, cur_eq_npc, base, body)
+                        };
+                        let cancel_fn = self.constant(bw_laws.int_sub_add_cancel_right);
+                        let e2 = self.arena.apply_binary(cancel_fn, next_t, c_t);
+                        let eq_sub = self.transitivity(int, cur_sub_c, npc_sub_c, next_t, e1, e2);
+                        (val.clone(), true, eq_sub)
+                    }
                     _ => return Ok(None),
                 };
-                let next_t = self.fixed_scalar_term(&step.next)?;
                 let d_t = self.math_literal(disp.clone())?;
                 let c_t = self.math_literal(delta.clone())?;
                 let new_disp = if is_sub {
@@ -3970,7 +4606,7 @@ impl Denotation {
                 };
                 let t1 = self.transitivity(int, s0, s1, s2, e01, e12);
                 let t2 = self.transitivity(int, s0, s2, s3, t1, e23);
-                eq_disp = self.transitivity(int, s0, s3, next_t, t2, step.eq_expr_next);
+                eq_disp = self.transitivity(int, s0, s3, next_t, t2, step_eq);
                 disp = new_disp;
                 cur_t = next_t;
             }
@@ -4064,7 +4700,7 @@ impl Denotation {
             return Ok(None);
         }
 
-        let is_truth_root = *root_bound == Proposition::Truth;
+        let is_truth_root = *main_root_bound == Proposition::Truth;
         let (mut cur_val, mut cur_lower, strict, mut cur_ev) = if is_truth_root {
             if goal_strict {
                 return Ok(None);
@@ -4083,7 +4719,7 @@ impl Denotation {
             };
             (val, start_lower, false, ord)
         } else {
-            let (rb_strict, rl, rr) = match root_bound {
+            let (rb_strict, rl, rr) = match main_root_bound {
                 Proposition::LessOrEqual(l, r) => (false, l, r),
                 Proposition::LessThan(l, r) => (true, l, r),
                 _ => return Ok(None),
@@ -4101,11 +4737,9 @@ impl Denotation {
             if b_ty != ity {
                 return Ok(None);
             }
-            (b_val, lower, rb_strict, root_ev)
+            (b_val, lower, rb_strict, main_root_ev)
         };
 
-        let (_, _, mul_laws, pow2, _, bw_laws) = self.integer_bitwise_laws()?;
-        let (_, _, _, _, div_laws) = self.integer_div_laws()?;
         let zero_big = BigInt::zero();
         let one_big = BigInt::from_i64(1);
         let neg_one_big = BigInt::from_i64(-1);
@@ -4218,6 +4852,7 @@ impl Denotation {
                     cur_val = next_val;
                 }
                 ChainOp::Mul(c) => {
+                    let (_, _, mul_laws) = self.ensure_integer_mul_laws()?;
                     if strict {
                         return Ok(None);
                     }
@@ -4294,6 +4929,7 @@ impl Denotation {
                     }
                 }
                 ChainOp::Div(c) => {
+                    let (_, _, _, _, div_laws) = self.integer_div_laws()?;
                     if strict {
                         return Ok(None);
                     }
@@ -4574,6 +5210,7 @@ impl Denotation {
                     cur_val = q_val;
                 }
                 ChainOp::Rem(c) => {
+                    let (_, _, _, _, div_laws) = self.integer_div_laws()?;
                     if strict {
                         return Ok(None);
                     }
@@ -4745,6 +5382,7 @@ impl Denotation {
                     cur_val = next_val;
                 }
                 ChainOp::BitAnd(mask) => {
+                    let (_, _, _, _, _, bw_laws) = self.integer_bitwise_laws()?;
                     if strict {
                         return Ok(None);
                     }
@@ -4780,6 +5418,7 @@ impl Denotation {
                     cur_val = next_val;
                 }
                 ChainOp::BitOr(lit) => {
+                    let (_, _, _, pow2, _, bw_laws) = self.integer_bitwise_laws()?;
                     if strict {
                         return Ok(None);
                     }
@@ -4866,6 +5505,639 @@ impl Denotation {
                         next_val_t,
                         step.eq_expr_next,
                         raw,
+                    )?;
+                    cur_val = next_val;
+                }
+                ChainOp::SaturatingAdd(c) => {
+                    if strict {
+                        return Ok(None);
+                    }
+                    let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                        return Ok(None);
+                    };
+                    let (_, _, clamp_laws) = self.integer_clamp_laws()?;
+                    let c_t = self.math_literal(c.clone())?;
+                    let sum_val = cur_val.add(&c);
+                    let sum_t = self.math_literal(sum_val.clone())?;
+                    let cur_op = self.binary_terms(BinaryOp::Add, cur_t, c_t)?;
+                    let val_op = self.binary_terms(BinaryOp::Add, cur_val_t, c_t)?;
+                    let mono_add = self.constant(order.int_add_monotone_both);
+                    let c_le_c = self.le_refl(c_t)?;
+                    let ord_raw = if cur_lower {
+                        self.arena.apply_arguments(
+                            mono_add,
+                            &[cur_val_t, cur_t, c_t, c_t, cur_ev, c_le_c],
+                        )
+                    } else {
+                        self.arena.apply_arguments(
+                            mono_add,
+                            &[cur_t, cur_val_t, c_t, c_t, cur_ev, c_le_c],
+                        )
+                    };
+                    let val_eq = self.rem_eval_add_big(&cur_val, &c)?;
+                    let s1 =
+                        self.ord_subst(false, cur_lower, val_op, sum_t, cur_op, val_eq, ord_raw)?;
+                    let lo_t = self.math_literal(lo.clone())?;
+                    let hi_t = self.math_literal(hi.clone())?;
+                    let mono_clamp = self.constant(clamp_laws.int_clamp_range_mono);
+                    let clamped_ord = if cur_lower {
+                        self.arena
+                            .apply_arguments(mono_clamp, &[lo_t, hi_t, sum_t, cur_op, s1])
+                    } else {
+                        self.arena
+                            .apply_arguments(mono_clamp, &[lo_t, hi_t, cur_op, sum_t, s1])
+                    };
+                    let Some((clamped_val, clamped_t, clamped_eq)) =
+                        self.clamp_range_numeral_eq(&lo, &hi, &sum_val)?
+                    else {
+                        return Ok(None);
+                    };
+                    let clamp_fn = self.constant(clamp_laws.int_clamp_range);
+                    let clamp_val_t = self.arena.apply_arguments(clamp_fn, &[lo_t, hi_t, sum_t]);
+                    let clamp_cur_t = self.arena.apply_arguments(clamp_fn, &[lo_t, hi_t, cur_op]);
+                    let s2 = self.ord_subst(
+                        false,
+                        cur_lower,
+                        clamp_val_t,
+                        clamped_t,
+                        clamp_cur_t,
+                        clamped_eq,
+                        clamped_ord,
+                    )?;
+                    cur_ev = self.ord_subst(
+                        false,
+                        !cur_lower,
+                        clamp_cur_t,
+                        next_t,
+                        clamped_t,
+                        step.eq_expr_next,
+                        s2,
+                    )?;
+                    cur_val = clamped_val;
+                }
+                ChainOp::SaturatingSubUnsigned(c) => {
+                    if strict {
+                        return Ok(None);
+                    }
+                    let (_, _, clamp_laws) = self.integer_clamp_laws()?;
+                    let c_t = self.math_literal(c.clone())?;
+                    let diff_val = cur_val.sub(&c);
+                    let diff_t = self.math_literal(diff_val.clone())?;
+                    let cur_op = self.binary_terms(BinaryOp::Sub, cur_t, c_t)?;
+                    let val_op = self.binary_terms(BinaryOp::Sub, cur_val_t, c_t)?;
+                    let mono_sub = self.constant(order.int_sub_monotone_antitone);
+                    let c_le_c = self.le_refl(c_t)?;
+                    let ord_raw = if cur_lower {
+                        self.arena.apply_arguments(
+                            mono_sub,
+                            &[cur_val_t, cur_t, c_t, c_t, cur_ev, c_le_c],
+                        )
+                    } else {
+                        self.arena.apply_arguments(
+                            mono_sub,
+                            &[cur_t, cur_val_t, c_t, c_t, cur_ev, c_le_c],
+                        )
+                    };
+                    let val_eq = self.rem_eval_sub_big(&cur_val, &c)?;
+                    let s1 =
+                        self.ord_subst(false, cur_lower, val_op, diff_t, cur_op, val_eq, ord_raw)?;
+                    let mono_clamp = self.constant(clamp_laws.int_clamp_nonneg_mono);
+                    let clamped_ord = if cur_lower {
+                        self.arena
+                            .apply_arguments(mono_clamp, &[diff_t, cur_op, s1])
+                    } else {
+                        self.arena
+                            .apply_arguments(mono_clamp, &[cur_op, diff_t, s1])
+                    };
+                    let Some((clamped_val, clamped_t, clamped_eq)) =
+                        self.clamp_nonneg_numeral_eq(&diff_val)?
+                    else {
+                        return Ok(None);
+                    };
+                    let clamp_fn = self.constant(clamp_laws.int_clamp_nonneg);
+                    let clamp_val_t = self.app(clamp_fn, diff_t);
+                    let clamp_cur_t = self.app(clamp_fn, cur_op);
+                    let s2 = self.ord_subst(
+                        false,
+                        cur_lower,
+                        clamp_val_t,
+                        clamped_t,
+                        clamp_cur_t,
+                        clamped_eq,
+                        clamped_ord,
+                    )?;
+                    cur_ev = self.ord_subst(
+                        false,
+                        !cur_lower,
+                        clamp_cur_t,
+                        next_t,
+                        clamped_t,
+                        step.eq_expr_next,
+                        s2,
+                    )?;
+                    cur_val = clamped_val;
+                }
+                ChainOp::SaturatingSubSigned(c) => {
+                    if strict {
+                        return Ok(None);
+                    }
+                    let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                        return Ok(None);
+                    };
+                    let (_, _, clamp_laws) = self.integer_clamp_laws()?;
+                    let c_t = self.math_literal(c.clone())?;
+                    let diff_val = cur_val.sub(&c);
+                    let diff_t = self.math_literal(diff_val.clone())?;
+                    let cur_op = self.binary_terms(BinaryOp::Sub, cur_t, c_t)?;
+                    let val_op = self.binary_terms(BinaryOp::Sub, cur_val_t, c_t)?;
+                    let mono_sub = self.constant(order.int_sub_monotone_antitone);
+                    let c_le_c = self.le_refl(c_t)?;
+                    let ord_raw = if cur_lower {
+                        self.arena.apply_arguments(
+                            mono_sub,
+                            &[cur_val_t, cur_t, c_t, c_t, cur_ev, c_le_c],
+                        )
+                    } else {
+                        self.arena.apply_arguments(
+                            mono_sub,
+                            &[cur_t, cur_val_t, c_t, c_t, cur_ev, c_le_c],
+                        )
+                    };
+                    let val_eq = self.rem_eval_sub_big(&cur_val, &c)?;
+                    let s1 =
+                        self.ord_subst(false, cur_lower, val_op, diff_t, cur_op, val_eq, ord_raw)?;
+                    let lo_t = self.math_literal(lo.clone())?;
+                    let hi_t = self.math_literal(hi.clone())?;
+                    let mono_clamp = self.constant(clamp_laws.int_clamp_range_mono);
+                    let clamped_ord = if cur_lower {
+                        self.arena
+                            .apply_arguments(mono_clamp, &[lo_t, hi_t, diff_t, cur_op, s1])
+                    } else {
+                        self.arena
+                            .apply_arguments(mono_clamp, &[lo_t, hi_t, cur_op, diff_t, s1])
+                    };
+                    let Some((clamped_val, clamped_t, clamped_eq)) =
+                        self.clamp_range_numeral_eq(&lo, &hi, &diff_val)?
+                    else {
+                        return Ok(None);
+                    };
+                    let clamp_fn = self.constant(clamp_laws.int_clamp_range);
+                    let clamp_val_t = self.arena.apply_arguments(clamp_fn, &[lo_t, hi_t, diff_t]);
+                    let clamp_cur_t = self.arena.apply_arguments(clamp_fn, &[lo_t, hi_t, cur_op]);
+                    let s2 = self.ord_subst(
+                        false,
+                        cur_lower,
+                        clamp_val_t,
+                        clamped_t,
+                        clamp_cur_t,
+                        clamped_eq,
+                        clamped_ord,
+                    )?;
+                    cur_ev = self.ord_subst(
+                        false,
+                        !cur_lower,
+                        clamp_cur_t,
+                        next_t,
+                        clamped_t,
+                        step.eq_expr_next,
+                        s2,
+                    )?;
+                    cur_val = clamped_val;
+                }
+                ChainOp::WrappingAdd {
+                    raw_val,
+                    is_sub,
+                    operand,
+                } => {
+                    let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                        return Ok(None);
+                    };
+                    let delta = if is_sub {
+                        raw_val.negate()
+                    } else {
+                        raw_val.clone()
+                    };
+                    let next_val = cur_val.add(&delta);
+                    let next_val_t = self.math_literal(next_val.clone())?;
+                    if let Some(wrap_eq) = self.prove_wrap_no_wrap_eq(
+                        ity,
+                        &operand,
+                        &raw_val,
+                        is_sub,
+                        &extra_evidences,
+                        Some((cur_lower, strict, &cur_val, cur_ev)),
+                    )? {
+                        let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                        let lo_t = self.math_literal(lo)?;
+                        let mod_t = self.math_literal(modulus)?;
+                        let raw_t = self.math_literal(raw_val.clone())?;
+                        let op_kind = if is_sub { BinaryOp::Sub } else { BinaryOp::Add };
+                        let cur_op = self.binary_terms(op_kind, cur_t, raw_t)?;
+                        let val_op = self.binary_terms(op_kind, cur_val_t, raw_t)?;
+                        let wrap_t = self.wrap_range_term(lo_t, mod_t, cur_op)?;
+                        let sym_wrap = self.symmetry(int, wrap_t, cur_op, wrap_eq);
+                        let exact_eq_next = self.transitivity(
+                            int,
+                            cur_op,
+                            wrap_t,
+                            next_t,
+                            sym_wrap,
+                            step.eq_expr_next,
+                        );
+                        let ord_raw = if strict {
+                            let shift_t = if is_sub {
+                                self.app(neg_fn, raw_t)
+                            } else {
+                                raw_t
+                            };
+                            if cur_lower {
+                                self.int_add_lt_mono_right(cur_val_t, cur_t, shift_t, cur_ev)?
+                            } else {
+                                self.int_add_lt_mono_right(cur_t, cur_val_t, shift_t, cur_ev)?
+                            }
+                        } else {
+                            let mono = self.constant(if is_sub {
+                                order.int_sub_monotone_antitone
+                            } else {
+                                order.int_add_monotone_both
+                            });
+                            let r_le_r = self.le_refl(raw_t)?;
+                            if cur_lower {
+                                self.arena.apply_arguments(
+                                    mono,
+                                    &[cur_val_t, cur_t, raw_t, raw_t, cur_ev, r_le_r],
+                                )
+                            } else {
+                                self.arena.apply_arguments(
+                                    mono,
+                                    &[cur_t, cur_val_t, raw_t, raw_t, cur_ev, r_le_r],
+                                )
+                            }
+                        };
+                        let val_eq = if is_sub {
+                            self.rem_eval_sub_big(&cur_val, &raw_val)?
+                        } else {
+                            self.rem_eval_add_big(&cur_val, &raw_val)?
+                        };
+                        let s1 = self.ord_subst(
+                            strict, cur_lower, val_op, next_val_t, cur_op, val_eq, ord_raw,
+                        )?;
+                        cur_ev = self.ord_subst(
+                            strict,
+                            !cur_lower,
+                            cur_op,
+                            next_t,
+                            next_val_t,
+                            exact_eq_next,
+                            s1,
+                        )?;
+                        cur_val = next_val;
+                    } else if !strict && !cur_lower && next_val >= hi {
+                        let (_, next_le_hi) = self.carrier_bound(&step.next, false, &ity)?;
+                        let hi_t = self.math_literal(hi.clone())?;
+                        let Some(hi_le_nv) = self.big_le_numeral(&hi, &next_val)? else {
+                            return Ok(None);
+                        };
+                        cur_ev = self.ord_trans(
+                            false, false, next_t, hi_t, next_val_t, next_le_hi, hi_le_nv,
+                        )?;
+                        cur_val = next_val;
+                    } else if !strict && cur_lower && next_val <= lo {
+                        let (_, lo_le_next) = self.carrier_bound(&step.next, true, &ity)?;
+                        let lo_t = self.math_literal(lo.clone())?;
+                        let Some(nv_le_lo) = self.big_le_numeral(&next_val, &lo)? else {
+                            return Ok(None);
+                        };
+                        cur_ev = self.ord_trans(
+                            false, false, next_val_t, lo_t, next_t, nv_le_lo, lo_le_next,
+                        )?;
+                        cur_val = next_val;
+                    } else {
+                        return Ok(None);
+                    }
+                }
+                ChainOp::WrappingAddBackward { val, operand } => {
+                    let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                        return Ok(None);
+                    };
+                    let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                    let lo_t = self.math_literal(lo.clone())?;
+                    let hi_t = self.math_literal(hi.clone())?;
+                    let mod_t = self.math_literal(modulus.clone())?;
+                    let c_t = self.math_literal(val.clone())?;
+                    let next_plus_c = self.binary_terms(BinaryOp::Add, next_t, c_t)?;
+                    let wrap_t = self.wrap_range_term(lo_t, mod_t, next_plus_c)?;
+                    let cur_eq_wrap = self.symmetry(int, wrap_t, cur_t, step.eq_expr_next);
+                    let ord_sum = if let Some(wrap_eq) = self.prove_wrap_no_wrap_eq(
+                        ity,
+                        &operand,
+                        &val,
+                        false,
+                        &extra_evidences,
+                        None,
+                    )? {
+                        let cur_eq_sum = self.transitivity(
+                            int,
+                            cur_t,
+                            wrap_t,
+                            next_plus_c,
+                            cur_eq_wrap,
+                            wrap_eq,
+                        );
+                        self.ord_subst(
+                            strict,
+                            !cur_lower,
+                            cur_t,
+                            next_plus_c,
+                            cur_val_t,
+                            cur_eq_sum,
+                            cur_ev,
+                        )?
+                    } else if (val > zero_big && cur_lower && cur_val <= hi)
+                        || (val < zero_big && !cur_lower && cur_val >= lo)
+                    {
+                        let (_, _, cmp_ops, cmp_laws) = self.integer_compare_laws()?;
+                        let (_, _, wrap_laws) = self.integer_wrap_laws()?;
+                        let hi_plus_1 = lo.add(&modulus);
+                        let hi1_t = self.math_literal(hi_plus_1.clone())?;
+                        let lom_t = self.binary_terms(BinaryOp::Add, lo_t, mod_t)?;
+                        let Some(hi_lt_hi1) = self.big_lt_numeral(&hi, &hi_plus_1)? else {
+                            return Ok(None);
+                        };
+                        let lom_eq = self.rem_eval_add_big(&lo, &modulus)?;
+                        let sym_lom = self.symmetry(int, lom_t, hi1_t, lom_eq);
+                        let hi_lt_lom =
+                            self.ord_subst(true, false, hi1_t, lom_t, hi_t, sym_lom, hi_lt_hi1)?;
+
+                        let le_bool_fn = self.constant(cmp_ops.int_le_bool);
+                        let true_to_le = self.constant(cmp_laws.int_le_bool_true_to_le);
+                        let false_to_lt = self.constant(cmp_laws.int_le_bool_false_to_lt);
+                        let le_lt_trans = self.constant(order.int_le_lt_trans);
+                        let lt_le_trans = self.constant(order.int_lt_le_trans);
+                        let lt_to_le = self.constant(order.int_lt_to_le);
+                        let wrap_id = self.constant(wrap_laws.int_wrap_range_id);
+                        let rel_fn = self.constant(if strict { core.int_lt } else { core.int_le });
+                        let goal_ty = if cur_lower {
+                            self.arena.apply_binary(rel_fn, cur_val_t, next_plus_c)
+                        } else {
+                            self.arena.apply_binary(rel_fn, next_plus_c, cur_val_t)
+                        };
+
+                        let (scrut, zero_branch, one_branch) = if cur_lower {
+                            // `val > 0 && cur_val <= hi`: we already know `lo <= next_plus_c`.
+                            let (_, lo_le_next) = self.carrier_bound(&operand, true, &ity)?;
+                            let lo_plus_c_val = lo.add(&val);
+                            let lo_plus_c_t = self.math_literal(lo_plus_c_val.clone())?;
+                            let lo_op_c = self.binary_terms(BinaryOp::Add, lo_t, c_t)?;
+                            let c_le_c = self.le_refl(c_t)?;
+                            let mono_add = self.constant(order.int_add_monotone_both);
+                            let raw_lo = self.arena.apply_arguments(
+                                mono_add,
+                                &[lo_t, next_t, c_t, c_t, lo_le_next, c_le_c],
+                            );
+                            let eq_lpc = self.rem_eval_add_big(&lo, &val)?;
+                            let lpc_le_sum = self.ord_subst(
+                                false,
+                                true,
+                                lo_op_c,
+                                lo_plus_c_t,
+                                next_plus_c,
+                                eq_lpc,
+                                raw_lo,
+                            )?;
+                            let Some(lo_le_lpc) = self.big_le_numeral(&lo, &lo_plus_c_val)? else {
+                                return Ok(None);
+                            };
+                            let lo_le_sum = self.ord_trans(
+                                false,
+                                false,
+                                lo_t,
+                                lo_plus_c_t,
+                                next_plus_c,
+                                lo_le_lpc,
+                                lpc_le_sum,
+                            )?;
+                            let Some(cv_le_hi) = self.big_le_numeral(&cur_val, &hi)? else {
+                                return Ok(None);
+                            };
+
+                            let scrut = self.arena.apply_binary(le_bool_fn, next_plus_c, hi_t);
+                            // one_branch (`next_plus_c <= hi`): `wrap_range_id` rewrites `cur = next_plus_c`.
+                            let one_dom = self.id(self.two, scrut, self.two_one);
+                            let s_sum = shift(&mut self.arena, next_plus_c, 0, 1);
+                            let s_hi = shift(&mut self.arena, hi_t, 0, 1);
+                            let s_lo = shift(&mut self.arena, lo_t, 0, 1);
+                            let s_mod = shift(&mut self.arena, mod_t, 0, 1);
+                            let s_lom = shift(&mut self.arena, lom_t, 0, 1);
+                            let s_hi_lt_lom = shift(&mut self.arena, hi_lt_lom, 0, 1);
+                            let s_lo_le_sum = shift(&mut self.arena, lo_le_sum, 0, 1);
+                            let s_cur = shift(&mut self.arena, cur_t, 0, 1);
+                            let s_wrap = shift(&mut self.arena, wrap_t, 0, 1);
+                            let s_cur_eq_wrap = shift(&mut self.arena, cur_eq_wrap, 0, 1);
+                            let s_cv = shift(&mut self.arena, cur_val_t, 0, 1);
+                            let s_cur_ev = shift(&mut self.arena, cur_ev, 0, 1);
+                            let v0 = self.var(0);
+                            let sum_le_hi =
+                                self.arena.apply_arguments(true_to_le, &[s_sum, s_hi, v0]);
+                            let sum_lt_lom = self.arena.apply_arguments(
+                                le_lt_trans,
+                                &[s_sum, s_hi, s_lom, sum_le_hi, s_hi_lt_lom],
+                            );
+                            let wrap_eq_sum = self.arena.apply_arguments(
+                                wrap_id,
+                                &[s_lo, s_mod, s_sum, s_lo_le_sum, sum_lt_lom],
+                            );
+                            let cur_eq_sum = self.transitivity(
+                                int,
+                                s_cur,
+                                s_wrap,
+                                s_sum,
+                                s_cur_eq_wrap,
+                                wrap_eq_sum,
+                            );
+                            let one_body = self.ord_subst(
+                                strict, false, s_cur, s_sum, s_cv, cur_eq_sum, s_cur_ev,
+                            )?;
+                            let one_branch = self.arena.insert(Term::Lambda {
+                                domain: one_dom,
+                                body: one_body,
+                            });
+
+                            // zero_branch (`hi < next_plus_c`): `cur_val <= hi < next_plus_c`.
+                            let zero_dom = self.id(self.two, scrut, self.two_zero);
+                            let s_cv_le_hi = shift(&mut self.arena, cv_le_hi, 0, 1);
+                            let hi_lt_sum =
+                                self.arena.apply_arguments(false_to_lt, &[s_sum, s_hi, v0]);
+                            let cv_lt_sum = self.arena.apply_arguments(
+                                le_lt_trans,
+                                &[s_cv, s_hi, s_sum, s_cv_le_hi, hi_lt_sum],
+                            );
+                            let zero_body = if strict {
+                                cv_lt_sum
+                            } else {
+                                self.arena
+                                    .apply_arguments(lt_to_le, &[s_cv, s_sum, cv_lt_sum])
+                            };
+                            let zero_branch = self.arena.insert(Term::Lambda {
+                                domain: zero_dom,
+                                body: zero_body,
+                            });
+                            (scrut, zero_branch, one_branch)
+                        } else {
+                            // `val < 0 && lo <= cur_val`: we already know `next_plus_c <= hi`.
+                            let (_, next_le_hi) = self.carrier_bound(&operand, false, &ity)?;
+                            let hi_plus_c_val = hi.add(&val);
+                            let hi_plus_c_t = self.math_literal(hi_plus_c_val.clone())?;
+                            let hi_op_c = self.binary_terms(BinaryOp::Add, hi_t, c_t)?;
+                            let c_le_c = self.le_refl(c_t)?;
+                            let mono_add = self.constant(order.int_add_monotone_both);
+                            let raw_hi = self.arena.apply_arguments(
+                                mono_add,
+                                &[next_t, hi_t, c_t, c_t, next_le_hi, c_le_c],
+                            );
+                            let eq_hpc = self.rem_eval_add_big(&hi, &val)?;
+                            let sum_le_hpc = self.ord_subst(
+                                false,
+                                false,
+                                hi_op_c,
+                                hi_plus_c_t,
+                                next_plus_c,
+                                eq_hpc,
+                                raw_hi,
+                            )?;
+                            let Some(hpc_le_hi) = self.big_le_numeral(&hi_plus_c_val, &hi)? else {
+                                return Ok(None);
+                            };
+                            let sum_le_hi = self.ord_trans(
+                                false,
+                                false,
+                                next_plus_c,
+                                hi_plus_c_t,
+                                hi_t,
+                                sum_le_hpc,
+                                hpc_le_hi,
+                            )?;
+                            let sum_lt_lom = self.arena.apply_arguments(
+                                le_lt_trans,
+                                &[next_plus_c, hi_t, lom_t, sum_le_hi, hi_lt_lom],
+                            );
+                            let Some(lo_le_cv) = self.big_le_numeral(&lo, &cur_val)? else {
+                                return Ok(None);
+                            };
+
+                            let scrut = self.arena.apply_binary(le_bool_fn, lo_t, next_plus_c);
+                            // one_branch (`lo <= next_plus_c`): `wrap_range_id` rewrites `cur = next_plus_c`.
+                            let one_dom = self.id(self.two, scrut, self.two_one);
+                            let s_sum = shift(&mut self.arena, next_plus_c, 0, 1);
+                            let s_lo = shift(&mut self.arena, lo_t, 0, 1);
+                            let s_mod = shift(&mut self.arena, mod_t, 0, 1);
+                            let s_sum_lt_lom = shift(&mut self.arena, sum_lt_lom, 0, 1);
+                            let s_cur = shift(&mut self.arena, cur_t, 0, 1);
+                            let s_wrap = shift(&mut self.arena, wrap_t, 0, 1);
+                            let s_cur_eq_wrap = shift(&mut self.arena, cur_eq_wrap, 0, 1);
+                            let s_cv = shift(&mut self.arena, cur_val_t, 0, 1);
+                            let s_cur_ev = shift(&mut self.arena, cur_ev, 0, 1);
+                            let v0 = self.var(0);
+                            let lo_le_sum =
+                                self.arena.apply_arguments(true_to_le, &[s_lo, s_sum, v0]);
+                            let wrap_eq_sum = self.arena.apply_arguments(
+                                wrap_id,
+                                &[s_lo, s_mod, s_sum, lo_le_sum, s_sum_lt_lom],
+                            );
+                            let cur_eq_sum = self.transitivity(
+                                int,
+                                s_cur,
+                                s_wrap,
+                                s_sum,
+                                s_cur_eq_wrap,
+                                wrap_eq_sum,
+                            );
+                            let one_body = self.ord_subst(
+                                strict, true, s_cur, s_sum, s_cv, cur_eq_sum, s_cur_ev,
+                            )?;
+                            let one_branch = self.arena.insert(Term::Lambda {
+                                domain: one_dom,
+                                body: one_body,
+                            });
+
+                            // zero_branch (`next_plus_c < lo`): `next_plus_c < lo <= cur_val`.
+                            let zero_dom = self.id(self.two, scrut, self.two_zero);
+                            let s_lo_le_cv = shift(&mut self.arena, lo_le_cv, 0, 1);
+                            let sum_lt_lo =
+                                self.arena.apply_arguments(false_to_lt, &[s_lo, s_sum, v0]);
+                            let sum_lt_cv = self.arena.apply_arguments(
+                                lt_le_trans,
+                                &[s_sum, s_lo, s_cv, sum_lt_lo, s_lo_le_cv],
+                            );
+                            let zero_body = if strict {
+                                sum_lt_cv
+                            } else {
+                                self.arena
+                                    .apply_arguments(lt_to_le, &[s_sum, s_cv, sum_lt_cv])
+                            };
+                            let zero_branch = self.arena.insert(Term::Lambda {
+                                domain: zero_dom,
+                                body: zero_body,
+                            });
+                            (scrut, zero_branch, one_branch)
+                        };
+
+                        let scrut_s1 = shift(&mut self.arena, scrut, 0, 1);
+                        let goal_s2 = shift(&mut self.arena, goal_ty, 0, 2);
+                        let v0 = self.var(0);
+                        let eq_scrut_v0 = self.id(self.two, scrut_s1, v0);
+                        let motive_body = self.pi(eq_scrut_v0, goal_s2);
+                        let motive = self.arena.insert(Term::Lambda {
+                            domain: self.two,
+                            body: motive_body,
+                        });
+                        let split_fn = self.arena.insert(Term::CaseTwo {
+                            motive,
+                            zero_branch,
+                            one_branch,
+                            scrutinee: scrut,
+                        });
+                        let scrut_refl = self.refl(self.two, scrut);
+                        self.app(split_fn, scrut_refl)
+                    } else {
+                        return Ok(None);
+                    };
+
+                    // Subtract `c_t` from both sides and cancel `(next_t + c_t) - c_t = next_t`.
+                    let next_val = cur_val.sub(&val);
+                    let next_val_t = self.math_literal(next_val.clone())?;
+                    let sum_sub_c = self.binary_terms(BinaryOp::Sub, next_plus_c, c_t)?;
+                    let val_sub_c = self.binary_terms(BinaryOp::Sub, cur_val_t, c_t)?;
+                    let ord_sub = if strict {
+                        let neg_c = self.app(neg_fn, c_t);
+                        if cur_lower {
+                            self.int_add_lt_mono_right(cur_val_t, next_plus_c, neg_c, ord_sum)?
+                        } else {
+                            self.int_add_lt_mono_right(next_plus_c, cur_val_t, neg_c, ord_sum)?
+                        }
+                    } else {
+                        let mono_sub = self.constant(order.int_sub_monotone_antitone);
+                        let c_le_c = self.le_refl(c_t)?;
+                        if cur_lower {
+                            self.arena.apply_arguments(
+                                mono_sub,
+                                &[cur_val_t, next_plus_c, c_t, c_t, ord_sum, c_le_c],
+                            )
+                        } else {
+                            self.arena.apply_arguments(
+                                mono_sub,
+                                &[next_plus_c, cur_val_t, c_t, c_t, ord_sum, c_le_c],
+                            )
+                        }
+                    };
+                    let val_eq = self.rem_eval_sub_big(&cur_val, &val)?;
+                    let s1 = self.ord_subst(
+                        strict, cur_lower, val_sub_c, next_val_t, sum_sub_c, val_eq, ord_sub,
+                    )?;
+                    let cancel_fn = self.constant(bw_laws.int_sub_add_cancel_right);
+                    let cancel_eq = self.arena.apply_binary(cancel_fn, next_t, c_t);
+                    cur_ev = self.ord_subst(
+                        strict, !cur_lower, sum_sub_c, next_t, next_val_t, cancel_eq, s1,
                     )?;
                     cur_val = next_val;
                 }
@@ -7169,6 +8441,281 @@ mod tests {
                 &mut Budget::default(),
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn chain_saturating_and_wrapping_bounds_derive_without_rule_axioms() {
+        use crate::{Budget, verify_bounded_certificate};
+        let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+        let ux = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty));
+        let uy = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty));
+        let uctx = PropositionContext::from_value_types([
+            (ValueId::new(1).unwrap(), ScalarType::Integer(u8_ty)),
+            (ValueId::new(2).unwrap(), ScalarType::Integer(u8_ty)),
+        ])
+        .unwrap();
+        let ix = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty));
+        let iy = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty));
+        let ictx = PropositionContext::from_value_types([
+            (ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty)),
+            (ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty)),
+        ])
+        .unwrap();
+        let u = |v: u128| ScalarTerm::integer(u8_ty, IntegerValue::Unsigned(v)).unwrap();
+        let s = |v: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(v)).unwrap();
+
+        let assert_chain_clean = |label: &str,
+                                  ctx: &PropositionContext,
+                                  root: &ScalarTerm,
+                                  target: &ScalarTerm,
+                                  def: Proposition,
+                                  prem: Proposition,
+                                  goal: Proposition,
+                                  expected_carrier_bounds: usize| {
+            let assumptions = [prem.clone()];
+            let semantic_axioms = [def];
+            let proof = ProofNode {
+                conclusion: goal.clone(),
+                rule: ProofRule::IntegerAffineBound {
+                    root_bound: Box::new(ProofNode {
+                        conclusion: prem,
+                        rule: ProofRule::Assumption { index: 0 },
+                    }),
+                    witness: IntegerAffineWitness {
+                        root: root.clone(),
+                        target: target.clone(),
+                        definition_axioms: vec![0],
+                        literal_axioms: vec![None],
+                    },
+                },
+            };
+            let checked = verify_bounded_certificate(
+                ctx,
+                &goal,
+                &assumptions,
+                &semantic_axioms,
+                &proof,
+                &mut Budget::default(),
+            )
+            .unwrap_or_else(|err| panic!("{label} failed: {err:?}"));
+            assert!(
+                checked
+                    .rules
+                    .contains(&AcceptedProofRule::IntegerAffineBound),
+                "{label}: expected IntegerAffineBound in rules"
+            );
+            let closure = certificate_assumption_closure(&checked.arena, &checked.certificate);
+            assert_eq!(
+                closure.len(),
+                2 + expected_carrier_bounds,
+                "{label}: expected 2 variables + {expected_carrier_bounds} carrier bound(s) in assumption closure (zero rule/numeral axioms), got {closure:?}",
+            );
+            for &decl_idx in &closure {
+                let decl = &checked.certificate.signature[decl_idx as usize];
+                assert!(
+                    !matches!(
+                        checked.arena.get(decl.ty),
+                        mathematical_kernel::Term::Pi { .. }
+                    ),
+                    "{label}: unexpected rule_instance Pi assumption at decl {decl_idx}"
+                );
+            }
+        };
+
+        // 1. Unsigned SaturatingIntegerAdd chain (clamped upper & unclamped lower).
+        let u_sat_add_def = Proposition::Equal(
+            uy.clone(),
+            ScalarTerm::SaturatingIntegerAdd {
+                scalar_type: u8_ty,
+                left: Box::new(ux.clone()),
+                right: Box::new(u(50)),
+            },
+        );
+        assert_chain_clean(
+            "u8 sat_add clamped upper",
+            &uctx,
+            &ux,
+            &uy,
+            u_sat_add_def.clone(),
+            Proposition::LessOrEqual(ux.clone(), u(220)),
+            Proposition::LessOrEqual(uy.clone(), u(255)),
+            0,
+        );
+        assert_chain_clean(
+            "u8 sat_add unclamped lower",
+            &uctx,
+            &ux,
+            &uy,
+            u_sat_add_def,
+            Proposition::LessOrEqual(u(10), ux.clone()),
+            Proposition::LessOrEqual(u(60), uy.clone()),
+            0,
+        );
+
+        // 2. Unsigned SaturatingIntegerSubtract chain (clamped lower & unclamped upper).
+        let u_sat_sub_def = Proposition::Equal(
+            uy.clone(),
+            ScalarTerm::SaturatingIntegerSubtract {
+                scalar_type: u8_ty,
+                left: Box::new(ux.clone()),
+                right: Box::new(u(20)),
+            },
+        );
+        assert_chain_clean(
+            "u8 sat_sub clamped lower",
+            &uctx,
+            &ux,
+            &uy,
+            u_sat_sub_def.clone(),
+            Proposition::LessOrEqual(u(10), ux.clone()),
+            Proposition::LessOrEqual(u(0), uy.clone()),
+            0,
+        );
+        assert_chain_clean(
+            "u8 sat_sub unclamped upper",
+            &uctx,
+            &ux,
+            &uy,
+            u_sat_sub_def,
+            Proposition::LessOrEqual(ux.clone(), u(100)),
+            Proposition::LessOrEqual(uy.clone(), u(80)),
+            0,
+        );
+
+        // 3. Signed SaturatingIntegerSubtract chain (clamped lower).
+        let i_sat_sub_def = Proposition::Equal(
+            iy.clone(),
+            ScalarTerm::SaturatingIntegerSubtract {
+                scalar_type: i8_ty,
+                left: Box::new(ix.clone()),
+                right: Box::new(s(50)),
+            },
+        );
+        assert_chain_clean(
+            "i8 sat_sub clamped lower",
+            &ictx,
+            &ix,
+            &iy,
+            i_sat_sub_def,
+            Proposition::LessOrEqual(s(-100), ix.clone()),
+            Proposition::LessOrEqual(s(-128), iy.clone()),
+            0,
+        );
+
+        // 4. Forward WrappingIntegerAdd chain (safe upper, and lower with headroom).
+        let u_wrap_add_def = Proposition::Equal(
+            uy.clone(),
+            ScalarTerm::WrappingIntegerAdd {
+                scalar_type: u8_ty,
+                left: Box::new(ux.clone()),
+                right: Box::new(u(10)),
+            },
+        );
+        assert_chain_clean(
+            "u8 wrap_add safe upper",
+            &uctx,
+            &ux,
+            &uy,
+            u_wrap_add_def.clone(),
+            Proposition::LessOrEqual(ux.clone(), u(200)),
+            Proposition::LessOrEqual(uy.clone(), u(210)),
+            1,
+        );
+        assert_chain_clean(
+            "u8 wrap_add lower with headroom",
+            &uctx,
+            &ux,
+            &uy,
+            u_wrap_add_def.clone(),
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(u(10), ux.clone()),
+                Proposition::LessOrEqual(ux.clone(), u(245)),
+            ]),
+            Proposition::LessOrEqual(u(20), uy.clone()),
+            1,
+        );
+
+        // 5. Forward WrappingIntegerSubtract chain (safe lower, and upper with headroom).
+        let u_wrap_sub_def = Proposition::Equal(
+            uy.clone(),
+            ScalarTerm::WrappingIntegerSubtract {
+                scalar_type: u8_ty,
+                left: Box::new(ux.clone()),
+                right: Box::new(u(10)),
+            },
+        );
+        assert_chain_clean(
+            "u8 wrap_sub safe lower",
+            &uctx,
+            &ux,
+            &uy,
+            u_wrap_sub_def.clone(),
+            Proposition::LessOrEqual(u(20), ux.clone()),
+            Proposition::LessOrEqual(u(10), uy.clone()),
+            1,
+        );
+        assert_chain_clean(
+            "u8 wrap_sub upper with headroom",
+            &uctx,
+            &ux,
+            &uy,
+            u_wrap_sub_def,
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(ux.clone(), u(200)),
+                Proposition::LessOrEqual(u(10), ux.clone()),
+            ]),
+            Proposition::LessOrEqual(uy.clone(), u(190)),
+            1,
+        );
+
+        // 6. Backward WrappingAddBackward chain: `ux = uy.wrapping_add(10)`.
+        let u_wrap_back_def = Proposition::Equal(
+            ux.clone(),
+            ScalarTerm::WrappingIntegerAdd {
+                scalar_type: u8_ty,
+                left: Box::new(uy.clone()),
+                right: Box::new(u(10)),
+            },
+        );
+        assert_chain_clean(
+            "u8 wrap_add_backward safe lower via case split",
+            &uctx,
+            &ux,
+            &uy,
+            u_wrap_back_def.clone(),
+            Proposition::LessOrEqual(u(30), ux.clone()),
+            Proposition::LessOrEqual(u(20), uy.clone()),
+            1,
+        );
+        assert_chain_clean(
+            "u8 wrap_add_backward upper with headroom",
+            &uctx,
+            &ux,
+            &uy,
+            u_wrap_back_def,
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(ux.clone(), u(200)),
+                Proposition::LessOrEqual(uy.clone(), u(245)),
+            ]),
+            Proposition::LessOrEqual(uy.clone(), u(190)),
+            1,
+        );
+
+        // 7. Relative translation (`Branch R`) with WrappingIntegerAdd + headroom.
+        assert_chain_clean(
+            "u8 wrap_add relative translation",
+            &uctx,
+            &ux,
+            &uy,
+            u_wrap_add_def,
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(ux.clone(), ux.clone()),
+                Proposition::LessOrEqual(ux.clone(), u(245)),
+            ]),
+            Proposition::LessThan(ux.clone(), uy.clone()),
+            1,
         );
     }
 }

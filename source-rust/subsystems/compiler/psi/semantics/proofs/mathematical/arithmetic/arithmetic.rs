@@ -345,6 +345,18 @@ pub struct IntegerBitwiseLaws {
     pub int_add_oo: u32,
 }
 
+/// Checked binary-numeral addition and add/sub cancellation lemmas over `IntegerOrderLaws`.
+#[derive(Debug, Clone, Copy)]
+pub struct IntegerBinaryAddLaws {
+    pub int_sub_add_cancel_right: u32,
+    pub int_succ_double: u32,
+    pub int_succ_odd: u32,
+    pub int_add_dd: u32,
+    pub int_add_do: u32,
+    pub int_add_od: u32,
+    pub int_add_oo: u32,
+}
+
 /// Lazily-emitted checked integer theory in a caller's `(TermArena, Vec<Declaration>)`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IntegerTheory {
@@ -353,6 +365,7 @@ pub struct IntegerTheory {
     div_ops: Option<IntegerDivOps>,
     bitwise_ops: Option<IntegerBitwiseOps>,
     order: Option<IntegerOrderLaws>,
+    binary_add: Option<IntegerBinaryAddLaws>,
     clamp: Option<IntegerClampLaws>,
     compare: Option<IntegerCompareLaws>,
     mul: Option<IntegerMulLaws>,
@@ -538,6 +551,20 @@ impl IntegerTheory {
         Some((c, o, laws))
     }
 
+    pub fn ensure_binary_add_laws(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(IntegerCore, IntegerOrderLaws, IntegerBinaryAddLaws)> {
+        let (c, o) = self.ensure_order_laws(arena, declarations)?;
+        if let Some(laws) = self.binary_add {
+            return Some((c, o, laws));
+        }
+        let laws = bitwise::emit_binary_add_laws(arena, declarations, c, o)?;
+        self.binary_add = Some(laws);
+        Some((c, o, laws))
+    }
+
     pub fn ensure_pow2_laws(
         &mut self,
         arena: &mut TermArena,
@@ -584,11 +611,12 @@ impl IntegerTheory {
         IntegerBitwiseLaws,
     )> {
         let (_, ops) = self.ensure_bitwise_ops(arena, declarations)?;
+        let (_, _, ba) = self.ensure_binary_add_laws(arena, declarations)?;
         let (c, o, m, p) = self.ensure_pow2_laws(arena, declarations)?;
         if let Some(laws) = self.bitwise {
             return Some((c, o, m, p, ops, laws));
         }
-        let laws = bitwise::emit_bitwise_laws(arena, declarations, c, o, m, p, ops)?;
+        let laws = bitwise::emit_bitwise_laws(arena, declarations, c, o, m, p, ops, ba)?;
         self.bitwise = Some(laws);
         Some((c, o, m, p, ops, laws))
     }
