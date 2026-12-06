@@ -6,13 +6,17 @@ An issued required-output path survives ordinary byte-view transport, so Build s
 an authenticated host-result boundary. Build carries its read-only view, resolves
 that path under its issued Output facet, writes and closes the file, and completes
 the original linear obligation against that sealed member. Observing the expected
-first byte selects the normal product entry; another byte selects a trapping
-entry. Every positive binds all four hosted targets and expects exit zero in
-native and Terminal execution.
+first byte of `answer.dat`’s path selects the normal product entry. Another byte
+selects a trapping entry. The maintained [local Build](local/build.omg) binds
+six hosted targets. For `windows_x86_64`, its published `files/answer.dat`
+should contain the nine bytes `forty-two`. The [invalid local Build](invalid_local/build.omg)
+lends the same read-only path to a helper that requires mutable access.
 
 This differs from `build_activation_borrow`, which carries a loan of the original
 Build activation, and `recorded_build_role`, which consumes an executed package
 name. Neither exercises a host-produced byte view from a linear output marker.
+
+The [archived fixtures](https://github.com/CathedralOS/Omega/tree/172886096d0380a68dd1d7d5d1419194c326a559/samples/cli/facts/extended/required_output_path) contain the nine positive and negative pairs listed below. The maintained pair uses the local transport.
 
 | Place | Transport |
 | --- | --- |
@@ -27,7 +31,7 @@ name. Neither exercises a host-produced byte view from a linear output marker.
 | Selected implementation | Build selects an ordinary named implementation for the product entry. |
 
 Each readonly reject twin changes only the consumer parameter to `@mutable [u8]`.
-The [wrong-join control](controls/wrong_join_path/build.omg) selects the alternate
+The [archived wrong-join control](https://github.com/CathedralOS/Omega/blob/77008b70bc89343c1dae968586e9572577bf4116/samples/cli/facts/required_output_path/controls/wrong_join_path/build.omg) selects the alternate
 path: its file cannot satisfy the original obligation. Thus an inverted join arm
 cannot silently pass. Sealing and exact settlement check the complete path, in
 addition to the product selection's first-byte observation.
