@@ -116,7 +116,7 @@ impl Program {
                     (
                         concat!("core/", $file),
                         include_str!(concat!(
-                            "../../../../../../../../source/library/core/",
+                            "../../../../../../../../../source/library/core/",
                             $file
                         )),
                     )
