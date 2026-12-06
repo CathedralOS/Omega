@@ -765,7 +765,10 @@ public machine plan_regalloc(
     requires pid < 128, reg_k < 256 terminates? {
         let p: |fir|::Place = ir.places[pid];
         let erased: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
-        let bty: u16 = |fir|::strip_domains(prog, p.type_id);
+        let bty: u16 = match p.type_id > |fir|::TY_QUAL_BASE || p.type_id == |fir|::TY_U32_WRAP || p.type_id == |fir|::TY_U64_WRAP {
+            true -> |fir|::strip_domains(prog, p.type_id),
+            _ -> p.type_id
+        };
         let is_param: bool = p.kind == |fir|::PLACE_PARAM;
         let is_flt: bool = is_fp_or_vec_type(arch, bty);
         let is_gpr: bool = is_scalar_gpr_type(bty);
@@ -840,7 +843,7 @@ public machine plan_regalloc(
     requires idx < 1024 terminates? {
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let ins: |fir|::Inst = ir.insts[idx];
-        let is_st: bool = !erased && is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
+        let is_st: bool = !erased && ins.op == |fir|::OP_CALL && is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
         let _u: bool = match erased {
             true -> true,
             _ -> process_inst(prog, ir, arch, bi, idx, ins, is_st, plan)
@@ -867,7 +870,11 @@ public machine plan_regalloc(
     }
     machine rec_def(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, idx: u16, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool
     requires vid < 1024 terminates? {
-        let bty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
+        let raw_ty: u16 = ir.vals[vid].type_id;
+        let bty: u16 = match raw_ty > |fir|::TY_QUAL_BASE || raw_ty == |fir|::TY_U32_WRAP || raw_ty == |fir|::TY_U64_WRAP {
+            true -> |fir|::strip_domains(prog, raw_ty),
+            _ -> raw_ty
+        };
         plan.val_def[vid] = idx;
         plan.val_last_use[vid] = idx;
         let fl: u8 = (match is_fp_or_vec_type(plan.arch, bty) { true -> VF_FLOAT, _ -> 0 })
