@@ -95,7 +95,6 @@ pub mod identity {
     }
 }
 pub mod name {
-    use std::borrow::Cow;
     use std::fmt;
     use std::ops::Deref;
     use std::sync::Arc;
@@ -105,25 +104,75 @@ pub mod name {
         text: IdentifierText,
     }
 
-    #[derive(Clone, Default, PartialEq, Eq, record_storage::Record)]
+    #[derive(Clone, Default, PartialEq, Eq)]
     enum IdentifierText {
         #[default]
         Missing,
-        Static(Cow<'static, str>),
+        Static(&'static str),
         Generated(Arc<str>),
+    }
+
+    impl record_storage::Record for IdentifierText {
+        fn write(
+            &self,
+            output: &mut record_storage::RecordWriter,
+        ) -> Result<(), record_storage::RecordError> {
+            match self {
+                Self::Missing => 0u8.write(output),
+                Self::Static(text) => {
+                    1u8.write(output)?;
+                    output.sequence(text.len())?;
+                    output.extend(text.as_bytes())
+                }
+                Self::Generated(text) => {
+                    2u8.write(output)?;
+                    text.write(output)
+                }
+            }
+        }
+
+        fn read<Context>(
+            input: &mut record_storage::RecordReader<'_, Context>,
+        ) -> Result<Self, record_storage::RecordError> {
+            match u8::read(input)? {
+                0 => Ok(Self::Missing),
+                1 => {
+                    let text = String::read(input)?;
+                    if text.is_empty() {
+                        Ok(Self::Missing)
+                    } else {
+                        let layout = std::alloc::Layout::array::<u8>(text.len())
+                            .ok()
+                            .and_then(record_storage::shared_allocation_bytes)
+                            .ok_or_else(|| input.error("shared text allocation layout overflow"))?;
+                        input.allocate(layout)?;
+                        Ok(Self::Generated(Arc::from(text)))
+                    }
+                }
+                2 => Ok(Self::Generated(Arc::<str>::read(input)?)),
+                tag => Err(input.error(format!("invalid identifier text tag {tag}"))),
+            }
+        }
     }
 
     impl Identifier {
         pub fn generated(text: impl Into<String>) -> Self {
-            Self {
-                text: IdentifierText::Generated(Arc::from(text.into().into_boxed_str())),
-            }
+            let text = text.into();
+            let text = if text.is_empty() {
+                IdentifierText::Missing
+            } else {
+                IdentifierText::Generated(Arc::from(text))
+            };
+            Self { text }
         }
 
         pub fn generated_static(text: &'static str) -> Self {
-            Self {
-                text: IdentifierText::Static(Cow::Borrowed(text)),
-            }
+            let text = if text.is_empty() {
+                IdentifierText::Missing
+            } else {
+                IdentifierText::Static(text)
+            };
+            Self { text }
         }
 
         #[inline]
@@ -146,7 +195,12 @@ pub mod name {
 
     impl From<&str> for Identifier {
         fn from(text: &str) -> Self {
-            Self::generated(text)
+            let text = if text.is_empty() {
+                IdentifierText::Missing
+            } else {
+                IdentifierText::Generated(Arc::from(text))
+            };
+            Self { text }
         }
     }
 
@@ -174,6 +228,33 @@ pub mod name {
         #[inline]
         fn eq(&self, other: &Self) -> bool {
             self.as_str() == other.as_str()
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::Identifier;
+
+        #[test]
+        fn record_round_trip_preserves_missing_static_and_generated_identifiers() {
+            let samples = [
+                Identifier::default(),
+                Identifier::generated_static(""),
+                Identifier::from(""),
+                Identifier::generated_static("static_ident"),
+                Identifier::from("borrowed_ident"),
+                Identifier::generated("generated_ident"),
+            ];
+            for sample in samples {
+                let encoded =
+                    record_storage::encode(&sample, record_storage::RecordLimits::default())
+                        .unwrap();
+                let decoded: Identifier =
+                    record_storage::decode(&encoded, record_storage::RecordLimits::default())
+                        .unwrap();
+                assert_eq!(decoded, sample);
+                assert_eq!(decoded.as_str(), sample.as_str());
+            }
         }
     }
 }

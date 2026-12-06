@@ -1361,6 +1361,11 @@ mod layout_size_tests {
     #[test]
     fn symbol_resolved_nodes_stay_compact() {
         assert!(
+            size_of::<DiagnosticName>() <= 48,
+            "DiagnosticName grew to {} bytes",
+            size_of::<DiagnosticName>()
+        );
+        assert!(
             size_of::<ExpressionNode>() <= 96,
             "ExpressionNode grew to {} bytes",
             size_of::<ExpressionNode>()
@@ -1371,12 +1376,12 @@ mod layout_size_tests {
             size_of::<crate::source_resolved::statement::StatementNode>()
         );
         assert!(
-            size_of::<StaticMachineArgument>() <= 152,
+            size_of::<StaticMachineArgument>() <= 144,
             "StaticMachineArgument grew to {} bytes",
             size_of::<StaticMachineArgument>()
         );
         assert!(
-            size_of::<crate::source_resolved::data::DataDefinition>() <= 464,
+            size_of::<crate::source_resolved::data::DataDefinition>() <= 440,
             "DataDefinition grew to {} bytes",
             size_of::<crate::source_resolved::data::DataDefinition>()
         );
