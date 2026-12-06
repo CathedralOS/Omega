@@ -614,7 +614,7 @@ impl<'t> Program<'t> {
             }
             ExpressionNode::Cast(cast) => return self.cast(id, slots, handle, cast, source),
             ExpressionNode::Float(literal) => {
-                let value = self.float_literal(id, literal, expected_scalar)?;
+                let value = self.float_literal(id, literal, expected_scalar, source)?;
                 (
                     ExpressionKind::Float(value),
                     ScalarType::IeeeFloat(value.format()),

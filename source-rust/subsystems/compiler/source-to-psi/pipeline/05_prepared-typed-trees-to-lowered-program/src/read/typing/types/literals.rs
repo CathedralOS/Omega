@@ -32,6 +32,26 @@ pub(in crate::read) enum AnonymousLanding {
     ExplicitAs,
 }
 
+/// Only authored destinations can establish a type error. An absent context leaves
+/// the carrier open, and a scratch carrier used to construct a proof is internal.
+fn require_numeric_destination(
+    id: MachineId,
+    expected: Option<ScalarType>,
+    source: SourceOrigin,
+) -> Checked<()> {
+    if let Some(destination @ (ScalarType::Boolean | ScalarType::Callable(_))) = expected {
+        let destination = crate::read::rejections::scalar_named(destination);
+        return Err(crate::reject(
+            id,
+            source,
+            format!(
+                "this numeric value cannot land in `{destination}`: it requires a numeric destination"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 impl Program<'_> {
     /// An integer literal that stage 04 left without a landed type: it lands
     /// in the type its context expects (`wiki/spec/language/domains.md`,
@@ -126,6 +146,11 @@ impl Program<'_> {
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
         let typed = self.typed;
         let (evaluated, operators) = self.anonymous_calculation(id, expression)?;
+        require_numeric_destination(
+            id,
+            expected,
+            SourceOrigin::of(typed.expression_table.source_span(expression)),
+        )?;
         // Only an integer destination makes these errors in the program;
         // without one the reader cannot say what the value lands as.
         let Some(ScalarType::Integer(integer)) = expected else {
@@ -206,6 +231,11 @@ impl Program<'_> {
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
         let typed = self.typed;
         let (evaluated, operators) = self.anonymous_calculation(id, expression)?;
+        require_numeric_destination(
+            id,
+            expected,
+            SourceOrigin::of(typed.expression_table.source_span(expression)),
+        )?;
         let Some(ScalarType::Integer(integer)) = expected else {
             return match evaluated.value.to_integer_exact() {
                 None => unserved("fractional anonymous value"),
@@ -286,10 +316,14 @@ impl Program<'_> {
         id: MachineId,
         literal: &numeric_literals::FloatLiteral,
         expected: Option<ScalarType>,
+        source: SourceOrigin,
     ) -> Checked<semantic_vocabulary::IeeeFloatValue> {
         use numeric_literals::FloatFormat as Landing;
         use numerics::float_semantics::{FloatFormat, FloatSemantics};
         use semantic_vocabulary::{IeeeFloatFormat, IeeeFloatValue};
+        if literal.landing().is_none() {
+            require_numeric_destination(id, expected, source)?;
+        }
         let format = literal
             .landing()
             .or(match expected {
@@ -366,18 +400,8 @@ impl Program<'_> {
             (Some(scalar_type), _) | (None, Some(scalar_type)) => scalar_type,
             (None, None) => return unserved("anonymous integer literal without an expected type"),
         };
-        if let Some(source) = destination
-            && matches!(scalar_type, ScalarType::Boolean | ScalarType::Callable(_))
-        {
-            let destination = crate::read::rejections::scalar_named(scalar_type);
-            return Err(crate::reject(
-                id,
-                source,
-                format!(
-                    "integer literal `{}` cannot land in `{destination}`: a numeric literal requires a numeric destination",
-                    literal.canonical_spelling().as_str()
-                ),
-            ));
+        if let Some(source) = destination {
+            require_numeric_destination(id, Some(scalar_type), source)?;
         }
         let ScalarType::Integer(integer) = scalar_type else {
             return Err(refuse_at(

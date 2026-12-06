@@ -1005,7 +1005,12 @@ impl Program<'_> {
                         )
                     }
                     ExpressionNode::Float(literal) => {
-                        let value = self.float_literal(id, literal, expected)?;
+                        let value = self.float_literal(
+                            id,
+                            literal,
+                            expected,
+                            SourceOrigin::of(table.source_span(read)),
+                        )?;
                         (
                             ScalarTerm::IeeeFloatLiteral(value),
                             ValueType::plain(ScalarType::IeeeFloat(value.format())),

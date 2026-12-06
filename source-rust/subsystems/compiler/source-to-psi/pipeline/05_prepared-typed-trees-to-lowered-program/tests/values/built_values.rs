@@ -458,6 +458,18 @@ fn an_integer_literal_lands_in_its_receiving_type_or_reports_the_exact_operand()
         ),
         ("machine pick() -> bool { 7 }", "7", "cannot land in `bool`"),
         (
+            "machine pick() -> bool { 1.5 }",
+            "1.5",
+            "cannot land in `bool`",
+        ),
+        (
+            "machine pick() -> bool { 1 + 2 }",
+            "1 + 2",
+            "cannot land in `bool`",
+        ),
+        ("machine pick() -> i8 { -129 }", "-129", "is outside `i8`"),
+        ("machine pick() -> u8 { -1 }", "-1", "is outside `u8`"),
+        (
             "machine pick(x: u8) requires x < 256 {}",
             "256",
             "is outside `u8`",
@@ -482,6 +494,7 @@ fn an_integer_literal_lands_in_its_receiving_type_or_reports_the_exact_operand()
     for source in [
         "machine byte() -> u8 { 255 }",
         "machine signed() -> i8 { 127 }",
+        "machine signed() -> i8 { -128 }",
         "machine flag() -> bool { true }",
         "machine call(x: u8) {} machine pick() { call(255); }",
         "machine bounded(x: u8) requires x <= 255 {}",
