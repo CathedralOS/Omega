@@ -1937,15 +1937,19 @@ public machine push_prop(ir: @mutable FlatIR, kind: u8, aux: u16, a: u32, b: u32
 }
 
 public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 terminates? {
+    push_place_for_carrier(ir, p, p.type_id, err_pos)
+}
+
+public machine push_place_for_carrier(ir: @mutable FlatIR, p: Place, carrier: u16, err_pos: u64) -> u64 terminates? {
     let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
     let es: u64 = scalar_byte_size(p.elem_type);
     transition {
-        p.type_id == TY_ARRAY && es <= 1 && fc <= 16777216 -> push_place_sized(ir, p, fc, scalar_align(p.elem_type), err_pos),
-        p.type_id == TY_ARRAY && fc <= 2097152 && es <= 8  -> push_place_sized(ir, p, es * fc, scalar_align(p.elem_type), err_pos),
-        is_simd_type(p.type_id)                         -> push_place_sized(ir, p, 16, 16, err_pos),
-        p.type_id == TY_SLICE && p.kind == PLACE_PARAM  -> push_place_sized(ir, p, 24, 8, err_pos),
-        p.type_id == TY_SLICE                           -> push_place_sized(ir, p, 16, 8, err_pos),
-        _                                               -> push_place_sized(ir, p, scalar_byte_size(p.type_id), scalar_align(p.type_id), err_pos)
+        carrier == TY_ARRAY && es <= 1 && fc <= 16777216 -> push_place_sized(ir, p, fc, scalar_align(p.elem_type), err_pos),
+        carrier == TY_ARRAY && fc <= 2097152 && es <= 8  -> push_place_sized(ir, p, es * fc, scalar_align(p.elem_type), err_pos),
+        is_simd_type(carrier)                         -> push_place_sized(ir, p, 16, 16, err_pos),
+        carrier == TY_SLICE && p.kind == PLACE_PARAM  -> push_place_sized(ir, p, 24, 8, err_pos),
+        carrier == TY_SLICE                           -> push_place_sized(ir, p, 16, 8, err_pos),
+        _                                               -> push_place_sized(ir, p, scalar_byte_size(carrier), scalar_align(carrier), err_pos)
     }
 }
 

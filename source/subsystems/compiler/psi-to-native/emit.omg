@@ -452,10 +452,16 @@ machine type_byte_size(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates?
     }
 }
 
-machine ret_type_byte_size(prog: @|arena|::ProgramArena, decl_id: u64, ty: u16) -> u64 terminates? {
-    transition ty == |fir|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS {
-        true -> read_d(prog, decl_id),
-        _ -> type_byte_size(prog, ty)
+machine aggregate_carrier(ty: u16) -> bool {
+    |fir|::is_data_type(ty) || ty == |fir|::TY_SLICE || ty == |fir|::TY_ARRAY
+}
+
+machine aggregate_result_size(prog: @|arena|::ProgramArena, decl_id: u64, ty: u16) -> u64 terminates? {
+    let carrier: u16 = |fir|::strip_domains(prog, ty);
+    transition {
+        carrier == |fir|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_d(prog, decl_id),
+        carrier != |fir|::TY_ARRAY && aggregate_carrier(carrier) -> type_byte_size(prog, carrier),
+        _ -> 0
     }
     machine read_d(prog: @|arena|::ProgramArena, decl_id: u64) -> u64
     requires decl_id < |arena|::MAX_DECLS terminates? {
@@ -463,11 +469,8 @@ machine ret_type_byte_size(prog: @|arena|::ProgramArena, decl_id: u64, ty: u16) 
     }
 }
 
-machine needs_sret(abi: u8, ret_ty: u16, ret_bytes: u64) -> bool terminates? {
-    transition |fir|::is_data_type(ret_ty) || ret_ty == |fir|::TY_SLICE || ret_ty == |fir|::TY_ARRAY {
-        true -> match abi == ABI_WIN64 { true -> (ret_bytes > 8), _ -> (ret_bytes > 16) },
-        _ -> false
-    }
+machine needs_sret(abi: u8, aggregate_bytes: u64) -> bool terminates? {
+    match abi == ABI_WIN64 { true -> aggregate_bytes > 8, _ -> aggregate_bytes > 16 }
 }
 
 // Emit `48 <op> 85 <disp32>` targeting rax at byte offset `byte_off`.
@@ -858,7 +861,7 @@ requires src_v <= |fir|::MAX_VALS terminates? {
                 && ir.vals[pid].def_inst < di -> arr_val_byte_size(prog, ir, pid),
             (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && pid > 0 && pid < |fir|::MAX_PLACES -> place_arr_bytes(prog, ir, pid),
             (ins.op == |fir|::OP_FIELD_READ || ins.op == |fir|::OP_DEREF_FIELD_READ) && pid > 0 && pid < |fir|::MAX_PLACES -> from_field(prog, ir, pid, ins.op == |fir|::OP_DEREF_FIELD_READ, ins.imm),
-            (ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_IO_CALL) && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS -> ret_type_byte_size(prog, ins.arg0, |fir|::TY_ARRAY),
+            (ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_IO_CALL) && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS -> aggregate_result_size(prog, ins.arg0, |fir|::TY_ARRAY),
             ins.op == |fir|::OP_SIMD_PACKED && (ins.imm & 255) != 59 -> 16,
             _ -> 0
         }
@@ -1250,7 +1253,7 @@ machine emit_select(out: @mutable OutputBuffer, vb: u64, dst_v: u64, cond_v: u64
 // and all non-erased args simple scalars, non-local borrows, or Win64 incoming-param slices.
 machine is_tail_eligible(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, abi: u8, caller_sret: bool) -> bool terminates? {
     let reg_cnt: u64 = abi_reg_count(abi);
-    let callee_sret: bool = needs_sret(abi, ins.type_id, ret_type_byte_size(prog, ins.arg0, ins.type_id));
+    let callee_sret: bool = needs_sret(abi, aggregate_result_size(prog, ins.arg0, ins.type_id));
     let first_a: u64 = ins.arg1;
     let argc: u64 = ins.imm;
     let c_stk: u64 = caller_stk_slots(prog, ir, abi, reg_cnt);
@@ -1972,16 +1975,16 @@ machine emit_wrap_binop(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64
 
 machine emit_return(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ret_v: u64, abi: u8, sret_save_off: u64) -> bool terminates? {
     let rty: u16 = match ir.ret_type > |fir|::TY_QUAL_BASE || ir.ret_type == |fir|::TY_U32_WRAP || ir.ret_type == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ir.ret_type), _ -> ir.ret_type };
-    let rsz: u64 = ret_type_byte_size(prog, ir.decl_id, rty);
+    let rsz: u64 = aggregate_result_size(prog, ir.decl_id, rty);
     transition {
         ret_v == 0 -> (push_u8(out, 49) && push_u8(out, 192) && emit_epilogue(out)),
-        vb <= 16777216 && ret_v <= |fir|::MAX_VALS && (|fir|::is_data_type(rty) || rty == |fir|::TY_SLICE || rty == |fir|::TY_ARRAY) -> emit_agg_return(ir, out, vb, ret_v, abi, rsz, sret_save_off),
+        vb <= 16777216 && ret_v <= |fir|::MAX_VALS && aggregate_carrier(rty) -> emit_agg_return(ir, out, vb, ret_v, abi, rsz, sret_save_off),
         vb <= 16777216 && ret_v <= |fir|::MAX_VALS -> (emit_rbp_byte(out, 139, val_off(vb, ret_v)) && emit_epilogue(out)),
         _ -> false
     }
     machine emit_agg_return(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ret_v: u64, abi: u8, rsz: u64, sret_save_off: u64) -> bool
     requires vb <= 16777216, ret_v <= |fir|::MAX_VALS terminates? {
-        let use_sret: bool = needs_sret(abi, |fir|::TY_DATA_BASE + 1, rsz);
+        let use_sret: bool = needs_sret(abi, rsz);
         let is_zero_const: bool = ret_v < |fir|::MAX_VALS && ir.vals[ret_v].kind == |fir|::VAL_CONST_INT;
         transition {
             use_sret && sret_save_off > 0 && is_zero_const -> (
@@ -2423,8 +2426,8 @@ requires vb <= 16777216, vid < |fir|::MAX_VALS, reg_k <= 64, stk_k <= X64_STACK_
 machine emit_call(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, out: @mutable OutputBuffer) -> bool terminates? {
     let first_a: u64 = ins.arg1;
     let argc: u64 = ins.imm;
-    let ret_sz: u64 = ret_type_byte_size(prog, ins.arg0, ins.type_id);
-    let use_sret: bool = needs_sret(abi, ins.type_id, ret_sz);
+    let ret_sz: u64 = aggregate_result_size(prog, ins.arg0, ins.type_id);
+    let use_sret: bool = needs_sret(abi, ret_sz);
     let ok_sret: bool = match use_sret {
         true -> (call_sret_off > 0 && emit_rbp_rex_byte(out, arg_reg_rex(abi, 0), 141, arg_reg_modrm(abi, 0), call_sret_off)),
         _ -> true
@@ -2439,7 +2442,7 @@ machine emit_call(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins
         transition {
             k < argc && first_a + k < 512 && reg_k <= 64 && stk_k <= X64_STACK_WORDS -> step(prog, ir, vb, ins, abi, call_sret_off, ret_sz, use_sret, first_a, k, first_a + k, argc, reg_k, stk_k, out),
             k < argc && first_a + k < 512 -> false,
-            _ -> do_call(vb, ins, abi, call_sret_off, ret_sz, use_sret, out)
+            _ -> do_call(prog, vb, ins, abi, call_sret_off, ret_sz, use_sret, out)
         }
     }
     machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, first_a: u64, k: u64, slot: u64, argc: u64, reg_k: u64, stk_k: u64, out: @mutable OutputBuffer) -> bool
@@ -2458,12 +2461,12 @@ machine emit_call(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins
             _ -> false
         }
     }
-    machine do_call(vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer) -> bool
+    machine do_call(prog: @|arena|::ProgramArena, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable OutputBuffer) -> bool
     requires vb <= 16777216 terminates? {
         let ok_op: bool = push_u8(out, 232); // 0xE8: call rel32
         let p_call: u64 = out.len;
         let ok_call: bool = ok_op && push_u32_le(out, 0) && push_fixup(out, FIXUP_CALL, p_call, ins.arg0);
-        let is_agg_ret: bool = |fir|::is_data_type(ins.type_id) || ins.type_id == |fir|::TY_SLICE || ins.type_id == |fir|::TY_ARRAY;
+        let is_agg_ret: bool = aggregate_carrier(|fir|::strip_domains(prog, ins.type_id));
         transition {
             !ok_call -> false,
             ins.dst == 0 -> true,
@@ -3256,8 +3259,8 @@ ensures result <= X64_FRAME_BYTES + 32 terminates? {
 
 machine count_call_stack_slots(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, abi: u8) -> u64 terminates? {
     let reg_cnt: u64 = abi_reg_count(abi);
-    let ret_sz: u64 = ret_type_byte_size(prog, ins.arg0, ins.type_id);
-    let start_rk: u64 = match needs_sret(abi, ins.type_id, ret_sz) { true -> 1, _ -> 0 };
+    let ret_sz: u64 = aggregate_result_size(prog, ins.arg0, ins.type_id);
+    let start_rk: u64 = match needs_sret(abi, ret_sz) { true -> 1, _ -> 0 };
     let first_a: u64 = ins.arg1;
     let argc: u64 = ins.imm;
     transition first_a <= 512 && argc <= 512 && first_a + argc <= 512 {
@@ -3327,9 +3330,8 @@ requires rk <= 64, sk <= X64_STACK_WORDS terminates? {
 
 machine call_sret_slot_size(prog: @|arena|::ProgramArena, ins: |fir|::Inst, erased: bool) -> u64 terminates? {
     let is_agg_call: bool = !erased
-        && (ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_IO_CALL)
-        && (|fir|::is_data_type(ins.type_id) || ins.type_id == |fir|::TY_SLICE || ins.type_id == |fir|::TY_ARRAY);
-    let rsz: u64 = match is_agg_call { true -> ret_type_byte_size(prog, ins.arg0, ins.type_id), _ -> 0 };
+        && (ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_IO_CALL);
+    let rsz: u64 = match is_agg_call { true -> aggregate_result_size(prog, ins.arg0, ins.type_id), _ -> 0 };
     match rsz > 0 && rsz <= 16777216 {
         true -> (((rsz + 7) / 8) * 8),
         _ -> 0
@@ -4579,7 +4581,7 @@ machine emit_return_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan:
     let is_fp: bool = |ra|::is_scalar_float_type(rty);
     transition {
         ret_v == 0 -> (push_u8(out, 49) && push_u8(out, 192) && emit_epilogue_plan(plan, cs_base_off, out)),
-        |fir|::is_data_type(rty) || rty == |fir|::TY_SLICE || rty == |fir|::TY_ARRAY -> (emit_callee_saved_x64(plan, cs_base_off, true, out) && emit_return(prog, ir, out, vb, ret_v, abi, sret_save_off)),
+        aggregate_carrier(rty) -> (emit_callee_saved_x64(plan, cs_base_off, true, out) && emit_return(prog, ir, out, vb, ret_v, abi, sret_save_off)),
         is_fp && |ra|::get_val_reg(plan, ret_v) != |ra|::REG_NONE -> (x64_movq_gpr_xmm(out, 0, |ra|::get_val_reg(plan, ret_v)) && emit_epilogue_plan(plan, cs_base_off, out)),
         _ -> (x64_load_val_gpr(ir, plan, out, vb, ret_v, 0) && emit_epilogue_plan(plan, cs_base_off, out))
     }
@@ -4664,8 +4666,8 @@ machine emit_float_binop_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out
 machine emit_call_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, out: @mutable OutputBuffer) -> bool terminates? {
     let first_a: u64 = ins.arg1;
     let argc: u64 = ins.imm;
-    let ret_sz: u64 = ret_type_byte_size(prog, ins.arg0, ins.type_id);
-    let use_sret: bool = needs_sret(abi, ins.type_id, ret_sz);
+    let ret_sz: u64 = aggregate_result_size(prog, ins.arg0, ins.type_id);
+    let use_sret: bool = needs_sret(abi, ret_sz);
     let start_rk: u64 = match use_sret { true -> 1, _ -> 0 };
     mutable pc: ParCopySet;
     pc.count = 0;
@@ -4850,7 +4852,7 @@ machine emit_call_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @
         let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
         let is_fp: bool = |ra|::is_scalar_float_type(bty);
         let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
-        let is_agg_ret: bool = |fir|::is_data_type(ins.type_id) || ins.type_id == |fir|::TY_SLICE || ins.type_id == |fir|::TY_ARRAY;
+        let is_agg_ret: bool = aggregate_carrier(bty);
         transition {
             !ok_call -> false,
             ins.dst == 0 -> true,
@@ -4994,8 +4996,8 @@ public machine emit_x64_append_plan(prog: @|arena|::ProgramArena, ir: @|fir|::Fl
     machine alloc_frame(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, start_fix: u64, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool
     requires vb <= 16777216, ir.val_count <= |fir|::MAX_VALS terminates? {
         let fp: FramePlan = scan_frame_plan(prog, ir, abi);
-        let ret_sz: u64 = ret_type_byte_size(prog, ir.decl_id, ir.ret_type);
-        let self_sret: bool = needs_sret(abi, ir.ret_type, ret_sz);
+        let ret_sz: u64 = aggregate_result_size(prog, ir.decl_id, ir.ret_type);
+        let self_sret: bool = needs_sret(abi, ret_sz);
         let arch: u8 = match abi == ABI_WIN64 { true -> |ra|::ARCH_X64_WIN, _ -> |ra|::ARCH_X64_SYSV };
         |ra|::plan_regalloc(prog, ir, arch, self_sret, plan);
         let vals_end: u64 = vb + ir.val_count * 8;
@@ -6685,8 +6687,8 @@ public machine emit_x64_append_debug(
     ) -> bool
     requires vb <= 16777216, ir.val_count <= |fir|::MAX_VALS, start_off <= OUT_BUF_CAP, code_len <= OUT_BUF_CAP terminates? {
         let fp: FramePlan = scan_frame_plan(prog, ir, abi);
-        let ret_sz: u64 = ret_type_byte_size(prog, ir.decl_id, ir.ret_type);
-        let self_sret: bool = needs_sret(abi, ir.ret_type, ret_sz);
+        let ret_sz: u64 = aggregate_result_size(prog, ir.decl_id, ir.ret_type);
+        let self_sret: bool = needs_sret(abi, ret_sz);
         let arch: u8 = match abi == ABI_WIN64 { true -> |ra|::ARCH_X64_WIN, _ -> |ra|::ARCH_X64_SYSV };
         mutable plan: |ra|::RegAllocPlan;
         |ra|::plan_regalloc(prog, ir, arch, self_sret, @mutable plan);

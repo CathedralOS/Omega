@@ -166,7 +166,11 @@ machine push_named_place_typed(src: @[u8], prog: @|arena|::ProgramArena, ir: @mu
     transition {
         d_did > 0 && d_did < |arena|::MAX_DECLS -> alloc_d(src, prog, ir, p, d_did, err_pos),
         bty == |fir|::TY_ARRAY -> alloc_a(src, prog, ir, p, err_pos),
-        _ -> push_named_place(src, ir, p, err_pos)
+        _ -> {
+            let pid: u64 = |fir|::push_place_for_carrier(ir, p, bty, err_pos);
+            |fir|::index_place(src, ir, pid);
+            pid
+        }
     }
     machine alloc_d(src: @[u8], prog: @|arena|::ProgramArena, ir: @mutable |fir|::FlatIR, p: |fir|::Place, d_did: u64, err_pos: u64) -> u64
     requires d_did < |arena|::MAX_DECLS terminates? {
@@ -18042,10 +18046,7 @@ machine seed_params(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mut
             true -> match parsed_arr_ety != |fir|::TY_NONE { true -> parsed_arr_ety, _ -> |fir|::TY_U8 },
             _ -> pti.elem_type
         };
-        let pid: u64 = match |fir|::is_qual_type(pti.type_id) {
-            true -> push_named_place_sized(src, ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: pti.is_mut, copy_kind: ck, lifetime_origin: orig, type_id: pti.type_id, elem_type: eff_ety, name_start: p.name_start, name_len: p.name_len, byte_offset: 0, check_slot: 0, field_count: eff_fc }, |fir|::scalar_byte_size(bty), |fir|::scalar_align(bty), p.name_start),
-            _ -> push_named_place(src, ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: pti.is_mut, copy_kind: ck, lifetime_origin: orig, type_id: pti.type_id, elem_type: eff_ety, name_start: p.name_start, name_len: p.name_len, byte_offset: 0, check_slot: 0, field_count: eff_fc }, p.name_start)
-        };
+        let pid: u64 = push_named_place_typed(src, prog, ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: pti.is_mut, copy_kind: ck, lifetime_origin: orig, type_id: pti.type_id, elem_type: eff_ety, name_start: p.name_start, name_len: p.name_len, byte_offset: 0, check_slot: 0, field_count: eff_fc }, p.name_start);
         transition pid > 0 && pid < |fir|::MAX_PLACES {
             true -> {
                 ir.borrowed_array_params[pid] = |fir|::is_borrow_type(bty) && pti.elem_type == |fir|::TY_ARRAY;

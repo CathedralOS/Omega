@@ -310,7 +310,8 @@ machine overwrite(raw: @mutable [u8; 4]) { raw[0] = 255; }
     for guarantee, octet, permitted in [("ensures value in Text", 65, True), ("", 255, False)]:
         helper = f"""machine write(value: @mutable [u8; 4] in Text) {guarantee} {{ (value as -Text)[0] = {octet}; }}
 machine maybe_write(value: @mutable [u8; 4] in Text, change: bool) ensures value in Text {{
-    match change {{ true -> write(value), _ -> {{}} }};
+    transition change {{ true -> write(value), _ -> done() }}
+    machine done() {{}}
 }}
 """
         subjects.append(("maybe_write(@mutable owner.text, true); maybe_write(@mutable owner.text, false);", prelude + helper, permitted))
