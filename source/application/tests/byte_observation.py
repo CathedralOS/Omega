@@ -294,15 +294,24 @@ machine overwrite(raw: @mutable [u8; 4]) { raw[0] = 255; }
         ('overwrite(@mutable owner.text);', False),
         ('overwrite(@mutable owner.text as -Text);', False),
     ]
+    loans = [
+        ("ensures value in Text", 65, True),
+        ("ensures value in Text", 255, False),
+        ("", 255, False),
+    ]
+    subjects = [(body, prelude, permitted) for body, permitted in assignments]
+    for guarantee, octet, permitted in loans:
+        helper = f"machine fill(value: @mutable [u8; 4] in Text) {guarantee} {{ (value as -Text)[0] = {octet}; }}\n"
+        subjects.append(("fill(@mutable owner.text);", prelude + helper, permitted))
     with scratch_dir() as tmp:
         root = Path(tmp)
-        for body, permitted in assignments:
-            (root / "main.omg").write_text(prelude + "machine assign(owner: @mutable Owner) { " + body + " }\nmachine main() {}\n")
+        for body, declarations, permitted in subjects:
+            (root / "main.omg").write_text(declarations + "machine assign(owner: @mutable Owner) { " + body + " }\nmachine main() {}\n")
             for compiler in compilers:
                 result = subprocess.run([compiler, "--check", "--target", "linux_x86_64", "main.omg"],
                                         cwd=root, capture_output=True, text=True, timeout=120)
                 if result.returncode != int(not permitted):
-                    raise AssertionError(f"{body} ({compiler}): exit {result.returncode}\n{result.stdout}{result.stderr}")
+                    raise AssertionError(f"{declarations}{body} ({compiler}): exit {result.returncode}\n{result.stdout}{result.stderr}")
 
 
 def check_contracts(compilers):

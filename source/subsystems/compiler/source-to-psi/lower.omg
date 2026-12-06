@@ -310,6 +310,22 @@ machine trim_span_ws_end(src: @[u8], s: u64, e: u64) -> u64 terminates? {
     }
 }
 
+// Domain conversions preserve the address and the storage debt of a field loan.
+machine field_loan_origin(ir: @|fir|::FlatIR, value: u64, before: u64) -> u64 terminates? {
+    let di: u64 = |fir|::defining_inst(ir, value, before);
+    transition di > 0 && di < |fir|::MAX_INSTS {
+        true -> {
+            let op: |fir|::Inst = ir.insts[di];
+            match {
+                ir.field_borrows[di].view_place > 0 -> di,
+                op.op == |fir|::OP_STRIP_DOMAIN || op.op == |fir|::OP_ADMIT_DOMAIN -> field_loan_origin(ir, op.arg0, di),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 machine field_domain_mask(src: @[u8], prog: @|arena|::ProgramArena, field: |arena|::Member, file: u64, carrier: u16) -> u64 terminates? {
     let at: u64 = |fir|::find_in_kw_offset(src, field.type_start, field.type_len);
     match file > 0 && at > 0 && at < 1000000000 && field.type_start <= src.length && field.type_len <= src.length - field.type_start {
@@ -1762,7 +1778,8 @@ machine lower_contract_cmp(
         }
         machine borrowed_carrier(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64) -> u16
         requires vid < |fir|::MAX_VALS terminates? {
-            let iid: u64 = ir.vals[vid].def_inst;
+            let projected: u64 = field_loan_origin(ir, vid, |fir|::MAX_INSTS);
+            let iid: u64 = match projected > 0 { true -> projected, _ -> ir.vals[vid].def_inst };
             transition iid > 0 && iid < |fir|::MAX_INSTS {
                 true -> {
                     let ins: |fir|::Inst = ir.insts[iid];
@@ -2176,7 +2193,12 @@ machine lower_predicate_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex
         // The contract observes the bound aggregate value. Its source slot still
         // represents that value only while the intervening instructions preserve it.
         machine array_view(prog: @|arena|::ProgramArena, value: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
-            let di: u64 = match value > 0 && value < |fir|::MAX_VALS { true -> ir.vals[value].def_inst, _ -> 0 };
+            let projected: u64 = field_loan_origin(ir, value, |fir|::MAX_INSTS);
+            let di: u64 = match {
+                projected > 0 -> projected,
+                value > 0 && value < |fir|::MAX_VALS -> ir.vals[value].def_inst,
+                _ -> 0
+            };
             transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS && ir.inst_count < |fir|::MAX_INSTS {
                 true -> {
                     let read: |fir|::Inst = ir.insts[di];
@@ -3767,8 +3789,13 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
                 true -> |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: match access == |fir|::ACCESS_MUT { true -> 1, _ -> 0 }, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 2 }, pos),
                 _ -> 0
             };
-            let shared: bool = p.kind == |fir|::PLACE_PARAM && p.type_id == |fir|::TY_BORROW && access == |fir|::ACCESS_SHARED;
-            let ready: bool = hdr_p > 0 && (!shared || assume_array_field(src, prog, fp, carrier, tmp_p, pos, ir));
+            let source_ty: u16 = |fir|::strip_domains(prog, p.type_id);
+            let input: bool = p.kind == |fir|::PLACE_PARAM && (source_ty == |fir|::TY_BORROW || source_ty == |fir|::TY_BORROW_MUT) && access == |fir|::ACCESS_SHARED;
+            let anchor: u64 = match input && source_ty == |fir|::TY_BORROW_MUT { true -> bvid, _ -> 0 };
+            match bvid > 0 && bvid < |fir|::MAX_VALS && ir.vals[bvid].def_inst < |fir|::MAX_INSTS {
+                true -> { ir.field_borrows[ir.vals[bvid].def_inst].carrier = carrier; }, _ -> {}
+            };
+            let ready: bool = hdr_p > 0 && (!input || assume_array_field(src, prog, fp, carrier, tmp_p, anchor, pos, ir));
             transition ready && rp_i < 4090 {
                 true -> finish_ps(src, prog, ts, rp_i + 2, tmp_p, hdr_p, arr_len, pos, base, ir),
                 _ -> err_expr_d(ir, 125, pos)
@@ -3776,24 +3803,28 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
         }
         // The shared parameter supplies the declared invariant on the complete
         // field. A subsequent subslice has to establish its own predicate.
-        machine assume_array_field(src: @[u8], prog: @|arena|::ProgramArena, fp: FieldPathResult, carrier: u16, backing: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+        machine assume_array_field(src: @[u8], prog: @|arena|::ProgramArena, fp: FieldPathResult, carrier: u16, backing: u64, anchor: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
             transition fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS {
-                true -> field_predicates(src, prog, prog.members[fp.member_slot], prog.decls[fp.owner_did].file_id, carrier, backing, pos, ir),
+                true -> field_predicates(src, prog, prog.members[fp.member_slot], prog.decls[fp.owner_did].file_id, carrier, backing, anchor, pos, ir),
                 _ -> false
             }
         }
-        machine field_predicates(src: @[u8], prog: @|arena|::ProgramArena, field: |arena|::Member, file: u64, carrier: u16, backing: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+        machine field_predicates(src: @[u8], prog: @|arena|::ProgramArena, field: |arena|::Member, file: u64, carrier: u16, backing: u64, anchor: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
             let mask: u64 = field_domain_mask(src, prog, field, file, carrier);
             transition mask > 0 {
-                true -> assume_full(src, prog, mask, backing, pos, ir), _ -> true
+                true -> assume_full(src, prog, mask, backing, anchor, pos, ir), _ -> true
             }
         }
-        machine assume_full(src: @[u8], prog: @|arena|::ProgramArena, mask: u64, backing: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+        machine assume_full(src: @[u8], prog: @|arena|::ProgramArena, mask: u64, backing: u64, anchor: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
             let old: u8 = ir.erased_mode;
             ir.erased_mode = |fir|::INST_ERASED;
             let full: u64 = emit_val_inst_local(|fir|::OP_DEREF_READ, |fir|::TY_ARRAY, backing, 0, 0, pos, ir);
             ir.erased_mode = old;
-            full > 0 && emit_mask_domain_preds(src, prog, mask, |fir|::OP_ASSUME, full, pos, ir)
+            let before: u64 = ir.inst_count;
+            let ok: bool = full > 0 && emit_mask_domain_preds(src, prog, mask, |fir|::OP_ASSUME, full, pos, ir);
+            transition ok && anchor > 0 && before < |fir|::MAX_INSTS {
+                true -> mark_field_assumptions(ir, before + 1, anchor), _ -> ok
+            }
         }
         machine skip_to_rparen(ts: @|lex|::TokenStream, cur: u64) -> u64 terminates? {
             transition {
@@ -3906,7 +3937,7 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
                         && fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS {
                         true -> {
                             let mask: u64 = field_domain_mask(src, prog, prog.members[fp.member_slot], prog.decls[fp.owner_did].file_id, member);
-                            bind_field_array(src, loan, cur_ic + 1, mask, prog.types[member as u64].array_len, pos, ir)
+                            bind_field_array(src, prog, loan, cur_ic + 1, mask, prog.types[member as u64].array_len, pos, ir)
                         },
                         _ -> loan
                     }
@@ -3916,7 +3947,7 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
     }
     // Keep one erased address for the borrowed field, so preconditions,
     // postconditions and the lender's handback observe the same current bytes.
-    machine bind_field_array(src: @[u8], loan: ExprResult, iid: u64, mask: u64, extent: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine bind_field_array(src: @[u8], prog: @|arena|::ProgramArena, loan: ExprResult, iid: u64, mask: u64, extent: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         transition mask > 0 && iid > 0 && iid < |fir|::MAX_INSTS {
             true -> {
                 let old: u8 = ir.erased_mode;
@@ -3928,7 +3959,10 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
                 ir.erased_mode = old;
                 ir.field_borrows[iid].view_place = addr as u16;
                 ir.field_borrows[iid].domains = mask;
-                match stored { true -> loan, _ -> err_expr_d(ir, 125, pos) }
+                let before: u64 = ir.inst_count;
+                let seeded: bool = stored && before < |fir|::MAX_INSTS && emit_mask_domain_preds(src, prog, mask, |fir|::OP_ASSUME, loan.val_id, pos, ir)
+                    && mark_field_assumptions(ir, before + 1, loan.val_id);
+                match seeded { true -> loan, _ -> err_expr_d(ir, 125, pos) }
             },
             _ -> loan
         }
@@ -4050,17 +4084,45 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
 // Lower a borrow call argument `@[mutable|write] ...` or pass-through borrow variable `r`.
 // Passing an affine `@mutable`/`@write` variable to a borrow parameter implicitly reborrows
 // it for the duration of the call (instead of destructively moving the binding).
+machine mark_field_assumptions(ir: @mutable |fir|::FlatIR, i: u64, anchor: u64) -> bool terminates? {
+    transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+        true -> {
+            match ir.insts[i].op == |fir|::OP_ASSUME {
+                true -> { ir.insts[i].arg1 = anchor; ir.inst_flags[i] = ir.inst_flags[i] | |fir|::INST_FIELD_ASSUMPTION; }, _ -> {}
+            };
+            mark_field_assumptions(ir, i + 1, anchor)
+        },
+        _ -> true
+    }
+}
+
 machine lower_borrow_arg(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, want_bty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
     let loan: ExprResult = match tok_kind(ts, i) == |lex|::TOK_AT {
         true -> lower_borrow_expr(src, prog, ts, i, base, want_bty, ir),
         _ -> lower_pass_through(src, prog, ts, i, want_bty, base, ir)
     };
     let di: u64 = match loan.val_id > 0 && loan.val_id < |fir|::MAX_VALS { true -> ir.vals[loan.val_id].def_inst, _ -> 0 };
-    let borrowed: u64 = match di > 0 && di < |fir|::MAX_INSTS { true -> ir.field_borrows[di].domains, _ -> 0 };
-    transition want_bty != |fir|::TY_NONE && borrowed > 0 && loan.next_tok < |lex|::TOK_LAST && tok_kind(ts, loan.next_tok) != |lex|::TOK_AS
-        && borrowed != |fir|::type_domain_mask(prog, want_bty) {
-        true -> { _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, tok_abs_start(ts, i, base)); ExprResult { .. } },
+    let field: bool = di > 0 && di < |fir|::MAX_INSTS && ir.field_borrows[di].view_place > 0;
+    let borrowed: u64 = match field && di < |fir|::MAX_INSTS { true -> ir.field_borrows[di].domains, _ -> 0 };
+    let wanted: u64 = |fir|::type_domain_mask(prog, want_bty);
+    let cast: bool = loan.next_tok < |lex|::TOK_LAST && tok_kind(ts, loan.next_tok) == |lex|::TOK_AS;
+    transition {
+        want_bty != |fir|::TY_NONE && field && !cast && borrowed != wanted -> {
+            _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, tok_abs_start(ts, i, base)); ExprResult { .. }
+        },
+        loan.val_id > 0 && wanted > 0 && !cast && di > 0 && di < |fir|::MAX_INSTS
+            -> prove_array_argument(src, prog, loan, di, field, wanted, tok_abs_start(ts, i, base), ir),
         _ -> loan
+    }
+    machine prove_array_argument(src: @[u8], prog: @|arena|::ProgramArena, loan: ExprResult, di: u64, field: bool, mask: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires di < |fir|::MAX_INSTS terminates? {
+        let op: |fir|::Inst = ir.insts[di];
+        let p: u64 = op.arg0;
+        let parameter: bool = p > 0 && p < |fir|::MAX_PLACES && ir.borrowed_array_params[p] && ir.places[p].elem_type == |fir|::TY_U8
+            && (op.op == |fir|::OP_READ || (op.op == |fir|::OP_REBORROW && op.arg1 == |fir|::FIELD_WHOLE));
+        transition (!field && !parameter) || emit_mask_domain_preds(src, prog, mask, |fir|::OP_DOMAIN_ASSERT, loan.val_id, pos, ir) {
+            true -> loan, _ -> err_expr_d(ir, 125, pos)
+        }
     }
     machine lower_pass_through(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, want_bty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let is_id: bool = i < |lex|::TOK_LAST && tok_kind(ts, i) == |lex|::TOK_IDENT;
@@ -5833,13 +5895,17 @@ machine restore_field_args(src: @[u8], prog: @|arena|::ProgramArena, cur: u64, l
         left == 0 -> true,
         cur > 0 && cur <= ir.call_arg_count && cur < |fir|::MAX_CALL_ARGS -> {
             let vid: u64 = ir.call_args[cur];
-            let di: u64 = match vid > 0 && vid < |fir|::MAX_VALS { true -> ir.vals[vid].def_inst, _ -> 0 };
-            let owed: u64 = match di > 0 && di < |fir|::MAX_INSTS && (ir.insts[di].type_id == |fir|::TY_BORROW_MUT || ir.insts[di].type_id == |fir|::TY_BORROW_WRITE) {
+            let di: u64 = field_loan_origin(ir, vid, |fir|::MAX_INSTS);
+            let ty: u16 = match di > 0 && di < |fir|::MAX_INSTS { true -> |fir|::strip_domains(prog, ir.insts[di].type_id), _ -> |fir|::TY_NONE };
+            let owed: u64 = match di > 0 && di < |fir|::MAX_INSTS && (ty == |fir|::TY_BORROW_MUT || ty == |fir|::TY_BORROW_WRITE) {
                 true -> ir.field_borrows[di].domains, _ -> 0
             };
-            match owed == 0 || emit_mask_domain_preds(src, prog, owed, |fir|::OP_DOMAIN_ASSERT, vid, pos, ir) {
-                true -> restore_field_args(src, prog, cur + 1, left - 1, pos, ir), _ -> false
-            }
+            let subject: u64 = match di > 0 && di < |fir|::MAX_INSTS { true -> ir.insts[di].dst, _ -> 0 };
+            let ok: bool = owed == 0 || emit_mask_domain_preds(src, prog, owed, |fir|::OP_DOMAIN_ASSERT, subject, pos, ir);
+            match ok && owed > 0 && di < |fir|::MAX_INSTS && ir.inst_count < |fir|::MAX_INSTS {
+                true -> { ir.field_borrows[di].restored_at = ir.inst_count as u16; }, _ -> {}
+            };
+            match ok { true -> restore_field_args(src, prog, cur + 1, left - 1, pos, ir), _ -> false }
         },
         _ -> false
     }
@@ -9916,19 +9982,27 @@ requires lhs.next_tok < 4093 terminates? {
 
     machine cast_domains(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, src_v: u64, src_ty: u16, start_i: u64, expected_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let base_ty: u16 = |fir|::strip_domains(prog, src_ty);
-        let src_mask: u64 = |fir|::type_domain_mask(prog, src_ty);
+
         let di: u64 = match src_v > 0 && src_v < |fir|::MAX_VALS { true -> ir.vals[src_v].def_inst, _ -> 0 };
         let pid: u64 = match base_ty == |fir|::TY_ARRAY && di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_READ {
             true -> ir.insts[di].arg0, _ -> 0
         };
-        let carrier: u16 = match pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].type_id == |fir|::TY_ARRAY {
-            true -> array_type(prog, ir.places[pid].elem_type, ir.places[pid].field_count, 1), _ -> base_ty
+        let projected: u64 = field_loan_origin(ir, src_v, |fir|::MAX_INSTS);
+        let carrier: u16 = match {
+            projected > 0 && projected < |fir|::MAX_INSTS -> ir.field_borrows[projected].carrier,
+            pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].type_id == |fir|::TY_ARRAY -> array_type(prog, ir.places[pid].elem_type, ir.places[pid].field_count, 1),
+            _ -> base_ty
         };
+        let actual: u16 = match di > 0 && di == projected && di < |fir|::MAX_INSTS && src_v > 0 && src_v < |fir|::MAX_VALS {
+            true -> field_borrow_type(prog, ir, di, src_v, base_ty), _ -> src_ty
+        };
+        let src_mask: u64 = |fir|::type_domain_mask(prog, actual);
         let sc: DomCastScan = scan_domain_cast_ops(src, prog, ts, start_i, carrier, src_mask, base);
         let survive_m: u64 = sc.keep_mask | sc.imp_keep_mask | sc.add_mask;
         let target_m: u64 = (src_mask & (~sc.rem_mask)) | sc.add_mask;
         let target_cl: u64 = |fir|::resolve_mask_cleanup(prog, base_ty, target_m);
         transition {
+            actual == |fir|::TY_NONE -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
             !sc.ok -> fail_k(ir, sc.err_code, sc.err_pos),
             sc.next_tok <= start_i -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
             (sc.keep_mask | sc.rem_mask | sc.imp_keep_mask) != src_mask -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
@@ -9940,6 +10014,24 @@ requires lhs.next_tok < 4093 terminates? {
         }
     }
 
+    machine field_borrow_type(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, di: u64, value: u64, base: u16) -> u16
+    requires di < |fir|::MAX_INSTS, value < |fir|::MAX_VALS terminates? {
+        let field: |fir|::FieldBorrow = ir.field_borrows[di];
+        let addr: u64 = field.view_place as u64;
+        let cleanup: u64 = |fir|::resolve_mask_cleanup(prog, base, field.domains);
+        let ty: u16 = |fir|::intern_qual_type(prog, base, field.domains, cleanup);
+        transition addr > 0 && addr < |fir|::MAX_PLACES && di + 1 < |fir|::MAX_INSTS && ir.insts[di + 1].op == |fir|::OP_STORE
+            && ir.insts[di + 1].dst == addr && ir.insts[di + 1].arg0 == value && (ir.inst_flags[di + 1] & |fir|::INST_ERASED) != 0 && ty != |fir|::TY_NONE {
+            true -> {
+                ir.vals[value].type_id = ty;
+                ir.insts[di].type_id = ty;
+                ir.places[addr].type_id = ty;
+                ir.insts[di + 1].type_id = ty;
+                ty
+            },
+            _ -> |fir|::TY_NONE
+        }
+    }
     machine emit_dom_ops(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, src_v: u64, base_ty: u16, src_mask: u64, rem_m: u64, add_m: u64, target_m: u64, target_cl: u64, next_i: u64, expected_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let mid_m: u64 = src_mask & (~rem_m);
         let mid_cl: u64 = |fir|::resolve_mask_cleanup(prog, base_ty, mid_m);

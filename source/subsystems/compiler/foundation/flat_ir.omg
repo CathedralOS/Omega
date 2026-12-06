@@ -97,6 +97,7 @@ public const ARITH_TRAP: u64 = 3;  // Trapping (runtime `ud2` + CRASH_TRAP site)
 
 public const CLEANUP_CONFLICT: u64 = 18446744073709551615;
 
+public const INST_FIELD_ASSUMPTION: u8 = 128; // OP_ASSUME arg1 names the projected loan whose field supplies this predicate.
 public const INST_ERASED: u8 = 1; // Proof-only instruction (checked in Pass 3, skipped in Pass 4).
 public const INST_ACK_SUSPEND: u8 = 2;      // Call site written with `suspends` / `suspends?`.
 public const INST_ACK_BLOCK: u8 = 4;        // Call site written with `blocks` / `blocks?`.
@@ -1363,6 +1364,7 @@ public data FieldBorrow [copy] {
     carrier: u16;
     view_place: u16; // Erased address of the actual field for post-call observations.
     domains: u64;
+    restored_at: u16; // Last proof at a direct writable call handback.
 }
 
 public data FlatIR {
@@ -2225,6 +2227,7 @@ public machine observed_place_unchanged(ir: @FlatIR, first: u64, end: u64) -> bo
         let reads: bool = erased_snap || op == OP_READ || op == OP_FIELD_READ || op == OP_DEREF_READ || op == OP_DEREF_FIELD_READ
             || op == OP_INDEX_READ || op == OP_SLICE_READ || op == OP_SLICE_LEN || op == OP_MAKE_SLICE || op == OP_MAKE_SUBSLICE || op == OP_BYTE_OBS
             || op == OP_BORROW || op == OP_BORROW_FIELD || op == OP_REBORROW
+            || op == OP_DOMAIN_ASSERT || op == OP_PROOF_ASSUME || op == OP_PROOF_ASSERT
             || op == OP_ADMIT_DOMAIN || op == OP_STRIP_DOMAIN || op == OP_ASSUME || op == OP_ASSERT_REQ || op == OP_ASSERT_ENS;
         let scalar: bool = op == OP_CONST_INT || op == OP_CMP_LT || op == OP_CMP_LE || op == OP_CMP_EQ || op == OP_CMP_NEQ
             || op == OP_LOG_AND || op == OP_LOG_OR || op == OP_LOG_NOT || op == OP_CAST
