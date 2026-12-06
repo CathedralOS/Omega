@@ -1270,10 +1270,10 @@ mod header_reading_tests {
                             )
                 }));
             } else {
-                let refused = requested.expect_err("a demanded unsupported header must refuse");
+                let refused = requested.expect_err("a demanded invalid header must refuse");
                 assert_eq!(
                     refused.reason,
-                    terminal_check_tables::RefusalReason::Unsupported
+                    terminal_check_tables::RefusalReason::Violation
                 );
                 assert_eq!(program.boundaries.rows.len(), 1);
                 assert_eq!(program.admitted_signature_views.len(), 1);
@@ -1382,12 +1382,12 @@ mod header_reading_tests {
         };
         assert_eq!(
             refused.reason,
-            terminal_check_tables::RefusalReason::Unsupported
+            terminal_check_tables::RefusalReason::Violation
         );
         assert!(
             refused
                 .detail
-                .contains("clause that is not a comparison or conjunction")
+                .contains("a contract predicate must have type bool")
         );
         assert!(refused.detail.contains("the Calling header"));
         assert!(refused.detail.contains("Raw::read"));
@@ -1560,10 +1560,10 @@ mod header_reading_tests {
                 }));
             } else {
                 let refusal =
-                    header.expect_err("identity registration cannot admit an unsupported contract");
+                    header.expect_err("identity registration cannot admit an invalid contract");
                 assert_eq!(
                     refusal.reason,
-                    terminal_check_tables::RefusalReason::Unsupported
+                    terminal_check_tables::RefusalReason::Violation
                 );
                 assert!(program.admitted_signature_views.is_empty());
             }
@@ -1665,7 +1665,7 @@ mod header_reading_tests {
             );
         assert_eq!(
             refusal.reason,
-            terminal_check_tables::RefusalReason::Unsupported
+            terminal_check_tables::RefusalReason::Violation
         );
         assert!(program.admitted_signature_views.is_empty());
         assert!(program.boundaries.rows.is_empty());
