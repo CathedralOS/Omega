@@ -166,7 +166,7 @@ fn adapt_flow(
             })
             .map(|_| Vec::new()),
         places: Vec::new(),
-        place_types: BTreeMap::new(),
+        place_types: FlatIdMap::new(),
         entry: (machine.entry, 0),
         flow: BTreeMap::new(),
         case_constructors: BTreeMap::new(),
@@ -209,7 +209,7 @@ fn adapt_flow(
         unsigned_index_literals: Vec::new(),
         payload_scalar_definitions: BTreeMap::new(),
         payload_scalar_postconditions: BTreeMap::new(),
-        payload_scalar_parameters: BTreeMap::new(),
+        payload_scalar_parameters: FlatIdMap::new(),
         payload_edge_predicates: BTreeMap::new(),
         payload_scalar_bindings: BTreeMap::new(),
         private_storage: super::private_parameters::across_closed_observations(module, machine),

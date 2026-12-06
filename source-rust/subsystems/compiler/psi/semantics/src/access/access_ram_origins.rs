@@ -46,7 +46,7 @@ pub struct AccessRamOriginAnalysis<'a> {
     module: &'a TerminalModule,
     graph: &'a [DescriptorMachine],
     analysis: DescriptorAnalysis<'a>,
-    reachable: &'a BTreeSet<MachineId>,
+    reachable: Vec<MachineId>,
     entry: MachineId,
     private_entry_roots: Vec<terminal_psi::TerminalAccessViewInput>,
 }
@@ -54,9 +54,12 @@ impl<'a> AccessRamOriginAnalysis<'a> {
     pub fn new(
         module: &'a TerminalModule,
         graph: &'a [DescriptorMachine],
-        reachable: &'a BTreeSet<MachineId>,
+        reachable: impl IntoIterator<Item = &'a MachineId>,
         entry: MachineId,
     ) -> Self {
+        let mut reachable = reachable.into_iter().copied().collect::<Vec<_>>();
+        reachable.sort_unstable();
+        reachable.dedup();
         Self {
             module,
             graph,
@@ -334,7 +337,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                     let callers = self
                         .graph
                         .iter()
-                        .filter(|caller| self.reachable.contains(&caller.id))
+                        .filter(|caller| self.reachable.binary_search(&caller.id).is_ok())
                         .flat_map(|caller| {
                             caller
                                 .known_invocations()

@@ -9,14 +9,6 @@
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/integer_bound_rules.rs
 4 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/proof.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/traversal.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/access/access_ram_origins.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/descriptor_results.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/invocation/invocation.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/invocation/provider.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/owned_shape.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/history/history.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/predicates.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/reachability.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/synchronous_calls/synchronous_calls.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/scalars/leaf_operations/semantics.rs
 10 source-rust/subsystems/compiler/psi/semantics/src/storage/activation_storage/flow.rs
