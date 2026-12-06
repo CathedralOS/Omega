@@ -94,14 +94,11 @@ pub(super) enum IntegerOperation {
     Bitwise(BitwiseOp, IntegerType),
     Shift(ShiftOp, IntegerType, IntegerType),
     Arith(ArithPolicy, ArithKind, IntegerType),
+    #[cfg(test)]
     MathQuot,
-    MathRem,
 }
 
 impl IntegerOperation {
-    pub(super) const fn exact_divide(ty: IntegerType) -> Self {
-        Self::Arith(ArithPolicy::Exact, ArithKind::Div, ty)
-    }
     pub(super) const fn arity(self) -> usize {
         if matches!(
             self,
@@ -280,6 +277,7 @@ pub(super) enum CoreLaw {
     MulDistributeAdd,
     MulMonotonePos,
     MulAntitoneNeg,
+    #[cfg(test)]
     DivBound {
         ty: IntegerType,
         lower: bool,
@@ -342,6 +340,7 @@ pub(super) const CORE_LAW_FORMULAS: [(CoreLaw, u8, &str); 33] = [
     (CoreLaw::LeAntisym, 2, "0<=1 -> 1<=0 -> 0=1"),
 ];
 
+#[cfg(test)]
 pub(super) const DIV_BOUND_FORMULAS: [[&str; 2]; 2] = [
     [
         "#0<=0 -> 1<=#-1 -> ((0/1)*1)<=0",

@@ -608,14 +608,13 @@ impl Denotation {
         let Some(eside) = self.substitute_endpoint_order(lower, epeq, litt, ept, zero, num)? else {
             return Ok(None);
         };
-        let res = self.law(
-            CoreLaw::DivBound {
-                ty: *ty,
-                lower,
-                positive,
-            },
-            &[ept, rt, eside, sign_t],
-        )?;
+        let (_, _, _, _, div_laws) = self.integer_div_laws()?;
+        let res_head = self.constant(if lower {
+            div_laws.int_div_bound_nonpos
+        } else {
+            div_laws.int_div_bound_nonneg
+        });
+        let res = self.arena.apply_arguments(res_head, &[ept, rt, eside]);
         let (a, b) = if lower == positive {
             (et, lt)
         } else {
@@ -636,6 +635,187 @@ impl Denotation {
             self.ord_trans(false, false, op_prod, eprod, ept, mono, res)?
         };
         self.substitute_endpoint_order(lower, epeq, ept, litt, op_prod, comb)
+    }
+
+    /// Derive `result <= dividend` or `result < dividend` from the checked
+    /// `IntegerDivLaws` theorems (`int_quot_le_dividend` / `int_quot_lt_dividend`)
+    /// without a provisional rule instance.
+    pub(super) fn quotient_at_most_dividend_evidence(
+        &mut self,
+        root_bound: &Proposition,
+        root_ev: TermHandle,
+        defs: &[(Proposition, TermHandle)],
+        goal: &Proposition,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let [(Proposition::Equal(result, expr), def_eq)] = defs else {
+            return Ok(None);
+        };
+        let ScalarTerm::ExactIntegerDivide {
+            scalar_type: ty,
+            left: dividend,
+            right: divisor,
+        } = expr
+        else {
+            return Ok(None);
+        };
+        let Proposition::Conjunction(parts) = root_bound else {
+            return Ok(None);
+        };
+        let [p1, p2] = parts.as_slice() else {
+            return Ok(None);
+        };
+        let (int, a, b, res, quot) = (
+            self.integer_constant()?,
+            self.fixed_scalar_term(dividend)?,
+            self.fixed_scalar_term(divisor)?,
+            self.fixed_scalar_term(result)?,
+            self.fixed_scalar_term(expr)?,
+        );
+        let sym_def = self.symmetry(int, res, quot, *def_eq);
+        let (ev1, ev2) = (self.fst(root_ev), self.snd(root_ev));
+        let (_, _, _, _, div_laws) = self.integer_div_laws()?;
+        match (p1, p2, goal) {
+            (
+                Proposition::LessOrEqual(lower, num),
+                Proposition::LessThan(zero_term, den),
+                Proposition::LessOrEqual(g_res, g_div),
+            ) if num == dividend.as_ref()
+                && den == divisor.as_ref()
+                && g_res == result
+                && g_div == dividend.as_ref() =>
+            {
+                let Some((_, lv)) = lower.integer_value() else {
+                    return Ok(None);
+                };
+                let zero_val = IntegerValue::Unsigned(0);
+                let z = self.fixed_scalar_term(zero_term)?;
+                let h_0_le_a = if lower == zero_term {
+                    ev1
+                } else {
+                    let lt_term = self.fixed_scalar_term(lower)?;
+                    let Some(z_le_l) = self.integer_le_numeral(zero_val, lv)? else {
+                        return Ok(None);
+                    };
+                    self.ord_trans(false, false, z, lt_term, a, z_le_l, ev1)?
+                };
+                let head = self.constant(div_laws.int_quot_le_dividend);
+                let raw = self.arena.apply_arguments(head, &[a, b, h_0_le_a, ev2]);
+                let _ = ty;
+                Ok(Some(
+                    self.ord_subst(false, true, quot, res, a, sym_def, raw)?,
+                ))
+            }
+            (
+                Proposition::LessThan(_, num),
+                Proposition::LessThan(_, den),
+                Proposition::LessThan(g_res, g_div),
+            ) if num == dividend.as_ref()
+                && den == divisor.as_ref()
+                && g_res == result
+                && g_div == dividend.as_ref() =>
+            {
+                let head = self.constant(div_laws.int_quot_lt_dividend);
+                let raw = self.arena.apply_arguments(head, &[a, b, ev1, ev2]);
+                Ok(Some(
+                    self.ord_subst(true, true, quot, res, a, sym_def, raw)?,
+                ))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Derive `result <= max(U, 0)` or `min(L, 0) <= result` from the checked
+    /// `IntegerDivLaws` theorems (`int_rem_le_upper` / `int_rem_ge_lower`)
+    /// without a provisional rule instance.
+    pub(super) fn remainder_within_dividend_evidence(
+        &mut self,
+        root_bound: &Proposition,
+        root_ev: TermHandle,
+        defs: &[(Proposition, TermHandle)],
+        goal: &Proposition,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let [(Proposition::Equal(result, expr), def_eq)] = defs else {
+            return Ok(None);
+        };
+        let ScalarTerm::ExactIntegerRemainder {
+            left: dividend,
+            right: divisor,
+            ..
+        } = expr
+        else {
+            return Ok(None);
+        };
+        let Proposition::Conjunction(parts) = root_bound else {
+            return Ok(None);
+        };
+        let [Proposition::LessOrEqual(bl, br), _] = parts.as_slice() else {
+            return Ok(None);
+        };
+        let Proposition::LessOrEqual(gl, gr) = goal else {
+            return Ok(None);
+        };
+        let (int, a, b, res, rem) = (
+            self.integer_constant()?,
+            self.fixed_scalar_term(dividend)?,
+            self.fixed_scalar_term(divisor)?,
+            self.fixed_scalar_term(result)?,
+            self.fixed_scalar_term(expr)?,
+        );
+        let sym_def = self.symmetry(int, res, rem, *def_eq);
+        let ev_div = self.fst(root_ev);
+        let (_, _, _, _, div_laws) = self.integer_div_laws()?;
+        let zero_val = IntegerValue::Unsigned(0);
+        if bl == dividend.as_ref() && gl == result {
+            // Upper bound: dividend <= U  ==>  result <= U' where U' = max(U, 0).
+            let (Some((_, uv)), Some((_, gv))) = (br.integer_value(), gr.integer_value()) else {
+                return Ok(None);
+            };
+            let (u_term, g_term) = (self.fixed_scalar_term(br)?, self.fixed_scalar_term(gr)?);
+            let h_a_g = if br == gr {
+                ev_div
+            } else {
+                let Some(u_le_g) = self.integer_le_numeral(uv, gv)? else {
+                    return Ok(None);
+                };
+                self.ord_trans(false, false, a, u_term, g_term, ev_div, u_le_g)?
+            };
+            let Some(h_0_g) = self.integer_le_numeral(zero_val, gv)? else {
+                return Ok(None);
+            };
+            let head = self.constant(div_laws.int_rem_le_upper);
+            let raw = self
+                .arena
+                .apply_arguments(head, &[a, b, g_term, h_a_g, h_0_g]);
+            return Ok(Some(
+                self.ord_subst(false, true, rem, res, g_term, sym_def, raw)?,
+            ));
+        }
+        if br == dividend.as_ref() && gr == result {
+            // Lower bound: L <= dividend  ==>  L' <= result where L' = min(L, 0).
+            let (Some((_, lv)), Some((_, gv))) = (bl.integer_value(), gl.integer_value()) else {
+                return Ok(None);
+            };
+            let (l_term, g_term) = (self.fixed_scalar_term(bl)?, self.fixed_scalar_term(gl)?);
+            let h_g_a = if bl == gl {
+                ev_div
+            } else {
+                let Some(g_le_l) = self.integer_le_numeral(gv, lv)? else {
+                    return Ok(None);
+                };
+                self.ord_trans(false, false, g_term, l_term, a, g_le_l, ev_div)?
+            };
+            let Some(h_g_0) = self.integer_le_numeral(gv, zero_val)? else {
+                return Ok(None);
+            };
+            let head = self.constant(div_laws.int_rem_ge_lower);
+            let raw = self
+                .arena
+                .apply_arguments(head, &[a, b, g_term, h_g_a, h_g_0]);
+            return Ok(Some(
+                self.ord_subst(false, false, rem, res, g_term, sym_def, raw)?,
+            ));
+        }
+        Ok(None)
     }
 
     pub(super) fn unsigned_subtract_bound_evidence(
@@ -1516,5 +1696,191 @@ impl Denotation {
             bty = sg;
         }
         Ok(self.arena.structurally_equal(bty, goal).then_some(bd))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::AcceptedProofRule;
+    use crate::bounded_denotation::denote_bounded_certificate;
+    use mathematical_kernel::certificate_assumption_closure;
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
+        ScalarType, ValueId,
+    };
+    use terminal_psi::{IntegerAffineWitness, ProofNode, ProofRule};
+
+    #[test]
+    fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
+        let i16_ty = IntegerType::new(IntegerSign::Signed, 16).unwrap();
+        let a_id = ValueId::new(1).unwrap();
+        let b_id = ValueId::new(2).unwrap();
+        let r_id = ValueId::new(3).unwrap();
+        let a = ScalarTerm::value(a_id, ScalarType::Integer(i16_ty));
+        let b = ScalarTerm::value(b_id, ScalarType::Integer(i16_ty));
+        let r = ScalarTerm::value(r_id, ScalarType::Integer(i16_ty));
+        let lit = |v: i128| ScalarTerm::integer(i16_ty, IntegerValue::Signed(v)).unwrap();
+        let ctx = PropositionContext::from_value_types([
+            (a_id, ScalarType::Integer(i16_ty)),
+            (b_id, ScalarType::Integer(i16_ty)),
+            (r_id, ScalarType::Integer(i16_ty)),
+        ])
+        .unwrap();
+
+        let quot_def = Proposition::Equal(
+            r.clone(),
+            ScalarTerm::ExactIntegerDivide {
+                scalar_type: i16_ty,
+                left: Box::new(a.clone()),
+                right: Box::new(b.clone()),
+            },
+        );
+        let witness = IntegerAffineWitness {
+            root: a.clone(),
+            target: r.clone(),
+            definition_axioms: vec![0],
+            literal_axioms: vec![None],
+        };
+
+        // 1. Quotient <= dividend (with L = 2 >= 0 and 0 < b): only {a, b, r, quot_def} in closure.
+        let p_le = Proposition::Conjunction(vec![
+            Proposition::LessOrEqual(lit(2), a.clone()),
+            Proposition::LessThan(lit(0), b.clone()),
+        ]);
+        let g_le = Proposition::LessOrEqual(r.clone(), a.clone());
+        let proof_le = ProofNode {
+            conclusion: g_le.clone(),
+            rule: ProofRule::IntegerAffineBound {
+                root_bound: Box::new(ProofNode {
+                    conclusion: p_le.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                witness: witness.clone(),
+            },
+        };
+        let d_le = denote_bounded_certificate(
+            &ctx,
+            &g_le,
+            std::slice::from_ref(&p_le),
+            std::slice::from_ref(&quot_def),
+            &proof_le,
+        )
+        .expect("non-strict quotient bound derives cleanly");
+        assert!(
+            d_le.rules
+                .contains(&AcceptedProofRule::IntegerQuotientAtMostDividend)
+        );
+        assert_eq!(
+            certificate_assumption_closure(&d_le.arena, &d_le.certificate).len(),
+            3,
+            "only a, b, and r may appear as signature assumptions"
+        );
+
+        // 2. Quotient < dividend (0 < a and 1 < b): zero rule_instance or law axioms.
+        let p_lt = Proposition::Conjunction(vec![
+            Proposition::LessThan(lit(0), a.clone()),
+            Proposition::LessThan(lit(1), b.clone()),
+        ]);
+        let g_lt = Proposition::LessThan(r.clone(), a.clone());
+        let proof_lt = ProofNode {
+            conclusion: g_lt.clone(),
+            rule: ProofRule::IntegerAffineBound {
+                root_bound: Box::new(ProofNode {
+                    conclusion: p_lt.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                witness: witness.clone(),
+            },
+        };
+        let d_lt = denote_bounded_certificate(
+            &ctx,
+            &g_lt,
+            std::slice::from_ref(&p_lt),
+            std::slice::from_ref(&quot_def),
+            &proof_lt,
+        )
+        .expect("strict quotient bound derives cleanly");
+        assert_eq!(
+            certificate_assumption_closure(&d_lt.arena, &d_lt.certificate).len(),
+            3
+        );
+
+        // 3. Negative twin: strict quotient decrease must fail when divisor is only > 0.
+        let bad_lt = ProofNode {
+            conclusion: g_lt.clone(),
+            rule: ProofRule::IntegerAffineBound {
+                root_bound: Box::new(ProofNode {
+                    conclusion: p_le.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                witness: witness.clone(),
+            },
+        };
+        assert!(
+            denote_bounded_certificate(
+                &ctx,
+                &g_lt,
+                std::slice::from_ref(&p_le),
+                std::slice::from_ref(&quot_def),
+                &bad_lt,
+            )
+            .is_err()
+        );
+
+        // 4. Remainder within dividend (both upper clamping negative U -> 0 and lower clamping positive L -> 0).
+        let rem_def = Proposition::Equal(
+            r.clone(),
+            ScalarTerm::ExactIntegerRemainder {
+                scalar_type: i16_ty,
+                left: Box::new(a.clone()),
+                right: Box::new(b.clone()),
+            },
+        );
+        for (div_bound, goal) in [
+            (
+                Proposition::LessOrEqual(a.clone(), lit(-5)),
+                Proposition::LessOrEqual(r.clone(), lit(0)),
+            ),
+            (
+                Proposition::LessOrEqual(lit(5), a.clone()),
+                Proposition::LessOrEqual(lit(0), r.clone()),
+            ),
+            (
+                Proposition::LessOrEqual(lit(-9), a.clone()),
+                Proposition::LessOrEqual(lit(-9), r.clone()),
+            ),
+        ] {
+            let p_rem = Proposition::Conjunction(vec![
+                div_bound,
+                Proposition::LessThan(b.clone(), lit(-1)),
+            ]);
+            let proof_rem = ProofNode {
+                conclusion: goal.clone(),
+                rule: ProofRule::IntegerAffineBound {
+                    root_bound: Box::new(ProofNode {
+                        conclusion: p_rem.clone(),
+                        rule: ProofRule::Assumption { index: 0 },
+                    }),
+                    witness: witness.clone(),
+                },
+            };
+            let d_rem = denote_bounded_certificate(
+                &ctx,
+                &goal,
+                std::slice::from_ref(&p_rem),
+                std::slice::from_ref(&rem_def),
+                &proof_rem,
+            )
+            .expect("remainder dividend bound derives cleanly");
+            assert!(
+                d_rem
+                    .rules
+                    .contains(&AcceptedProofRule::IntegerRemainderWithinDividend)
+            );
+            assert_eq!(
+                certificate_assumption_closure(&d_rem.arena, &d_rem.certificate).len(),
+                3
+            );
+        }
     }
 }
