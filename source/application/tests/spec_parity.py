@@ -123,7 +123,7 @@ SOURCE_COMPILER_ERR_RE = re.compile(
     r"^error:\s+(?P<cmd>\S+)\s+(?P<path>.+?)\s+\(err=(?P<code>\d+),\s*stage=(?P<stage>[^,]+),\s*pos=(?P<pos>\d+)\):\s*(?P<msg>.*)$"
 )
 SOURCE_SIMPLE_ERR_RE = re.compile(
-    r"^error:\s+(?P<cmd>\S+)\s+(?P<path>\S+|.+?\.omg):\s+(?P<msg>.*)$"
+    r"^error:\s+(?P<cmd>\S+)\s+(?P<path>(?:[A-Za-z]:)?[^:\r\n]+?\.omg|\S+):\s*(?P<msg>.*)$"
 )
 RUST_ERROR_LOCATION_RE = re.compile(
     r"^error: (?:.*?\.omg|/.*?|[A-Za-z]:[\\/].*?):[0-9]+:[0-9]+: "

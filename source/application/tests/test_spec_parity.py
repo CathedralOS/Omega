@@ -17,9 +17,8 @@ class RejectionReasonTests(unittest.TestCase):
             (sample / "main.omg").touch()
             (sample / "sample.json").write_text('{"rejection_contains":["linear"]}')
             project = spec_parity.load_sample_project(sample, root)
-            with patch.object(spec_parity, "run_cmd", side_effect=[
-                (1, b"", rust, False), (1, b"", omega, False)
-            ]):
+            outputs = [(1, b"", rust, False), (1, b"", omega, False)]
+            with patch.object(spec_parity, "run_cmd", side_effect=outputs):
                 row = spec_parity.evaluate_sample(
                     project, Path("rust"), Path("omega"), "linux_x86_64", "check", False, 60
                 )
@@ -35,6 +34,8 @@ class RejectionReasonTests(unittest.TestCase):
             (rf"error: C:\samples\linear\main.omg:2:3: {reason}", False),
             (f"error: root: with spaces/main.omg:2:3: {reason}", False),
             (f"error: check root with spaces/main.omg: {reason}", True),
+            (rf"error: check C:\root with spaces\main.omg: {reason}", True),
+            (f"error: check file:{reason}", True),
             (f"error: check root with spaces/main.omg (err=11, stage=check, pos=8): {reason}", True),
         ]:
             with self.subTest(line=line):
