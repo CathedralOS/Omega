@@ -81,7 +81,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine cell(main: @mutable Main) terminates? blocks? {
         transition main.y >= 0 && main.y < 16 { true -> blocks? offsets(main), _ -> blocks? bad(main) }
     }
-    machine offsets(main: @mutable Main) terminates? blocks? {
+    machine offsets(main: @mutable Main) requires main.y >= 0 && main.y < 16 terminates? blocks? {
         main.dx = main.x - 15; // offset from centre column
         main.dy = main.y - 8;  // offset from centre row
         transition { _ -> blocks? abs_dx(main) }
@@ -91,14 +91,14 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine abs_dx(main: @mutable Main) terminates? blocks? {
         transition main.dx < 0 && main.dx >= -15 { true -> blocks? neg_dx(main), _ -> blocks? chk_dy(main) }
     }
-    machine neg_dx(main: @mutable Main) terminates? blocks? {
+    machine neg_dx(main: @mutable Main) requires main.dx < 0 && main.dx >= -15 terminates? blocks? {
         main.dx = 0 - main.dx;
         transition { _ -> blocks? chk_dy(main) }
     }
     machine chk_dy(main: @mutable Main) terminates? blocks? {
         transition main.dy < 0 && main.dy >= -8 { true -> blocks? neg_dy(main), _ -> blocks? level_bounds(main) }
     }
-    machine neg_dy(main: @mutable Main) terminates? blocks? {
+    machine neg_dy(main: @mutable Main) requires main.dy < 0 && main.dy >= -8 terminates? blocks? {
         main.dy = 0 - main.dy;
         transition { _ -> blocks? level_bounds(main) }
     }
@@ -112,7 +112,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> blocks? bad(main)
         }
     }
-    machine level_calc(main: @mutable Main) terminates? blocks? {
+    machine level_calc(main: @mutable Main) requires main.dx >= 0 && main.dx <= 15 && main.dy >= 0 && main.dy <= 8 && main.frame >= 0 && main.frame < 60 terminates? blocks? {
         // Manhattan distance to centre (LINEAR in radius -> evenly spaced rings),
         // scrolled by time, mod the ramp length -> concentric diamonds pulsing out.
         main.dist = main.dx + main.dy;
@@ -127,7 +127,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> blocks? bad(main)
         }
     }
-    machine write_cell(main: @mutable Main) terminates? blocks? {
+    machine write_cell(main: @mutable Main) requires main.x >= 0 && main.x < 30 && main.level >= 0 && main.level < 8 terminates? blocks? {
         main.c = main.ramp[main.level]; // runtime-indexed READ into a scalar
         main.line[main.x] = main.c;     // runtime-indexed WRITE from that scalar
         main.x = main.x + 1;
@@ -140,7 +140,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         |console|::Console::write_line(@main.line[..]);
         transition main.y < 16 { true -> blocks? y_bump(main), _ -> blocks? bad(main) }
     }
-    machine y_bump(main: @mutable Main) terminates? blocks? {
+    machine y_bump(main: @mutable Main) requires main.y < 16 terminates? blocks? {
         main.y = main.y + 1;
         transition { _ -> blocks? row_loop(main) }
     }
@@ -151,7 +151,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         // reads the DIRECT incoming edge; frame_loop's guard is far upstream).
         transition main.frame < 60 { true -> blocks? advance(main), _ -> blocks? finish(main) }
     }
-    machine advance(main: @mutable Main) terminates? blocks? {
+    machine advance(main: @mutable Main) requires main.frame < 60 terminates? blocks? {
         main.frame = main.frame + 1;
         transition { _ -> blocks? frame_loop(main) }
     }

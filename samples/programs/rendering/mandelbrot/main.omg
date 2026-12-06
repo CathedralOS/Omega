@@ -76,7 +76,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         main.zr = main.zr2 - main.zi2 + main.cr;
         transition main.k >= 0 && main.k < 28 { true -> blocks? iter_advance(main), _ -> blocks? pixel_done(main) }
     }
-    machine iter_advance(main: @mutable Main) terminates? blocks? {
+    machine iter_advance(main: @mutable Main) requires main.k >= 0 && main.k < 28 terminates? blocks? {
         main.k = main.k + 1;
         transition { _ -> blocks? iter_loop(main) }
     }
@@ -85,14 +85,14 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine pixel_done(main: @mutable Main) terminates? blocks? {
         transition main.k >= 0 && main.k <= 28 { true -> blocks? pixel_shade(main), _ -> blocks? bad(main) }
     }
-    machine pixel_shade(main: @mutable Main) terminates? blocks? {
+    machine pixel_shade(main: @mutable Main) requires main.k >= 0 && main.k <= 28 terminates? blocks? {
         main.idx = main.k * 7 / 28;
         transition main.idx >= 0 && main.idx < 8 && main.x >= 0 && main.x < 64 {
             true -> blocks? write_pixel(main),
             _ -> blocks? bad(main)
         }
     }
-    machine write_pixel(main: @mutable Main) terminates? blocks? {
+    machine write_pixel(main: @mutable Main) requires main.idx >= 0 && main.idx < 8 && main.x >= 0 && main.x < 64 terminates? blocks? {
         main.ch = main.palette[main.idx] as u8 + |numeric_policy|::Wrapping;
         main.row[main.x] = main.ch as - |numeric_policy|::Wrapping;
         main.x = main.x + 1;
@@ -104,7 +104,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         |console|::Console::write_line(@main.row[..]);
         transition main.y >= 0 && main.y < 28 { true -> blocks? row_advance(main), _ -> blocks? done(main) }
     }
-    machine row_advance(main: @mutable Main) terminates? blocks? {
+    machine row_advance(main: @mutable Main) requires main.y >= 0 && main.y < 28 terminates? blocks? {
         main.y = main.y + 1;
         transition { _ -> blocks? row_loop(main) }
     }
