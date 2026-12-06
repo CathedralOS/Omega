@@ -238,3 +238,151 @@ fn universe_instantiation_preserves_scope_and_refuses_missing_parameters() {
         }
     );
 }
+
+#[test]
+fn simultaneous_instantiate_matches_iterated_shift_and_substitute() {
+    use crate::substitution::instantiate;
+
+    let mut arena = TermArena::new();
+    let two = two(&mut arena);
+    let v0 = variable(&mut arena, 0);
+    let v1 = variable(&mut arena, 1);
+    let v2 = variable(&mut arena, 2);
+    let v3 = variable(&mut arena, 3);
+    let v4 = variable(&mut arena, 4);
+
+    // Body has bound var 0, outer args at 1..=3 under lambda, and extra free var 4.
+    let inner_a = arena.insert(Term::Pair {
+        first: v0,
+        second: v1,
+    });
+    let inner_b = arena.insert(Term::Pair {
+        first: v2,
+        second: v3,
+    });
+    let inner_c = arena.insert(Term::Pair {
+        first: inner_a,
+        second: v4,
+    });
+    let inner_body = arena.insert(Term::Pair {
+        first: inner_c,
+        second: inner_b,
+    });
+    let body_under_lambda = arena.insert(Term::Lambda {
+        domain: two,
+        body: inner_body,
+    });
+    // Share the same pair both at scope 0 and under a binder (scope 1).
+    let root = arena.insert(Term::Pair {
+        first: inner_b,
+        second: body_under_lambda,
+    });
+
+    assert_eq!(instantiate(&mut arena, root, &[]), root);
+
+    let v5 = variable(&mut arena, 5);
+    let arg0 = arena.insert(Term::Pair {
+        first: v5,
+        second: two,
+    });
+    let arg1 = variable(&mut arena, 2);
+    let arg2_body = variable(&mut arena, 1);
+    let arg2 = arena.insert(Term::Lambda {
+        domain: two,
+        body: arg2_body,
+    });
+
+    let args = [arg0, arg1, arg2];
+    let simultaneous = instantiate(&mut arena, root, &args);
+
+    let mut iterated = root;
+    for (outer, &argument) in args.iter().enumerate().rev() {
+        let lifted = shift(&mut arena, argument, 0, outer as u32);
+        iterated = substitute(&mut arena, iterated, lifted);
+    }
+    assert_eq!(simultaneous, iterated);
+}
+
+#[test]
+fn open_argument_substitution_across_multiple_depths_reuses_and_preserves_scope() {
+    let mut arena = TermArena::new();
+    let two = two(&mut arena);
+    let v0 = variable(&mut arena, 0);
+    let v1 = variable(&mut arena, 1);
+    let v2 = variable(&mut arena, 2);
+
+    // Build a shared node referenced at depth 1 and depth 2 inside the same term.
+    let shared = arena.insert(Term::Pair {
+        first: v1,
+        second: v2,
+    });
+    let lam2_body = arena.insert(Term::Pair {
+        first: shared,
+        second: v2,
+    });
+    let lam2 = arena.insert(Term::Lambda {
+        domain: two,
+        body: lam2_body,
+    });
+    let lam1_body = arena.insert(Term::Pair {
+        first: shared,
+        second: lam2,
+    });
+    let lam1 = arena.insert(Term::Lambda {
+        domain: two,
+        body: lam1_body,
+    });
+    let root = arena.insert(Term::Pair {
+        first: v0,
+        second: lam1,
+    });
+
+    let v7 = variable(&mut arena, 7);
+    let open_arg = arena.insert(Term::Pair {
+        first: v7,
+        second: two,
+    });
+    let substituted = substitute(&mut arena, root, open_arg);
+
+    let Term::Pair { first, second } = arena.get(substituted) else {
+        panic!("root pair");
+    };
+    assert_eq!(first, open_arg);
+    let Term::Lambda { body: body1, .. } = arena.get(second) else {
+        panic!("lam1");
+    };
+    let Term::Pair {
+        first: depth1_pair,
+        second: lam2_out,
+    } = arena.get(body1)
+    else {
+        panic!("body1 pair");
+    };
+    let expected_arg_d1 = shift(&mut arena, open_arg, 0, 1);
+    let expected_arg_d2 = shift(&mut arena, open_arg, 0, 2);
+    assert_eq!(
+        arena.get(depth1_pair),
+        Term::Pair {
+            first: expected_arg_d1,
+            second: v1,
+        }
+    );
+    let Term::Lambda { body: body2, .. } = arena.get(lam2_out) else {
+        panic!("lam2");
+    };
+    let Term::Pair {
+        first: depth2_pair,
+        second: depth2_v2,
+    } = arena.get(body2)
+    else {
+        panic!("body2 pair");
+    };
+    assert_eq!(depth2_v2, expected_arg_d2);
+    assert_eq!(
+        arena.get(depth2_pair),
+        Term::Pair {
+            first: v1,
+            second: expected_arg_d2,
+        }
+    );
+}

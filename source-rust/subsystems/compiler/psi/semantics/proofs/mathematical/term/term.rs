@@ -138,56 +138,73 @@ pub enum Term {
 pub(crate) const MAX_SUBTERMS: usize = 4;
 
 pub(crate) struct Subterms {
-    slots: [Option<(TermHandle, u32)>; MAX_SUBTERMS],
-    count: usize,
+    handles: [TermHandle; MAX_SUBTERMS],
+    binders: [u8; MAX_SUBTERMS],
+    count: u8,
 }
 
 impl Subterms {
-    fn new() -> Self {
+    #[inline]
+    const fn empty() -> Self {
         Self {
-            slots: [None; MAX_SUBTERMS],
+            handles: [TermHandle::invalid(); MAX_SUBTERMS],
+            binders: [0; MAX_SUBTERMS],
             count: 0,
         }
     }
 
-    fn extend(&mut self, children: impl IntoIterator<Item = (TermHandle, u32)>) {
-        for (handle, binders) in children {
-            self.slots[self.count] = Some((handle, binders));
-            self.count += 1;
+    #[inline]
+    fn from_slice(items: &[(TermHandle, u8)]) -> Self {
+        let mut handles = [TermHandle::invalid(); MAX_SUBTERMS];
+        let mut binders = [0u8; MAX_SUBTERMS];
+        let mut index = 0;
+        while index < items.len() {
+            handles[index] = items[index].0;
+            binders[index] = items[index].1;
+            index += 1;
+        }
+        Self {
+            handles,
+            binders,
+            count: items.len() as u8,
         }
     }
 
+    #[inline]
     pub(crate) fn is_empty(&self) -> bool {
         self.count == 0
     }
 
+    #[inline]
     pub(crate) fn len(&self) -> usize {
-        self.count
+        self.count as usize
     }
 
+    #[inline]
     pub(crate) fn iter(
         &self,
     ) -> impl DoubleEndedIterator<Item = (TermHandle, u32)> + ExactSizeIterator + '_ {
-        self.slots[..self.count]
+        let len = self.count as usize;
+        self.handles[..len]
             .iter()
-            .map(|slot| slot.expect("one initialized term slot"))
+            .zip(self.binders[..len].iter())
+            .map(|(&handle, &binders)| (handle, u32::from(binders)))
     }
 }
 
 impl Term {
     /// Visit the immediate subterms in their constructor's order.
     pub fn children(&self) -> impl Iterator<Item = TermHandle> {
-        self.subterms()
-            .slots
-            .into_iter()
-            .flatten()
-            .map(|(handle, _)| handle)
+        let subterms = self.subterms();
+        (0..subterms.len()).map(move |index| subterms.handles[index])
     }
 
     /// Each immediate subterm with the number of binders this term puts
     /// around it, in the constructor's order.
     pub fn bound_children(&self) -> impl Iterator<Item = (TermHandle, u32)> {
-        self.subterms().slots.into_iter().flatten()
+        let subterms = self.subterms();
+        (0..subterms.len())
+            .map(move |index| (subterms.handles[index], u32::from(subterms.binders[index])))
     }
 
     /// The same term former around other subterms, one per slot in order.
@@ -199,10 +216,10 @@ impl Term {
 macro_rules! term_layout {
 ($($variant:ident { $($field:ident : $binders:expr),* $(,)? })+) => {
     impl Term {
+        #[inline]
         pub(crate) fn subterms(&self) -> Subterms {
-            let mut slots = Subterms::new();
             match self {
-                $(Term::$variant { $($field),* } => slots.extend([$((*$field, $binders)),*]),)+
+                $(Term::$variant { $($field),* } => Subterms::from_slice(&[$((*$field, $binders)),*]),)+
                 Term::Dummy
                 | Term::Variable(_)
                 | Term::Sort(_)
@@ -210,9 +227,8 @@ macro_rules! term_layout {
                 | Term::TwoZero
                 | Term::TwoOne
                 | Term::Empty
-                | Term::Constant { .. } => {}
+                | Term::Constant { .. } => Subterms::empty(),
             }
-            slots
         }
 
         fn payloads_equal(&self, other: &Term) -> bool {
@@ -277,13 +293,32 @@ term_layout! {
     BoxIntro { ty: 0, value: 0 }
     BoxElim { motive: 0, body: 0, scrutinee: 0 }
 }
+const MAX_DIRECT_CONSTANTS: usize = 8192;
+
+#[derive(Clone, Copy)]
+struct BindingSummary {
+    generation: u32,
+    required_bindings: u32,
+    has_level_params: bool,
+    valid: bool,
+}
+
+impl BindingSummary {
+    const NONE: Self = Self {
+        generation: 0,
+        required_bindings: 0,
+        has_level_params: false,
+        valid: false,
+    };
+}
+
 #[derive(Clone, record_storage::Record)]
 pub struct TermArena {
     terms: Arena<Term>,
     /// Constructor-derived syntax only: `(generation, required_bindings, has_level_params)`.
     /// Missing summaries after decoding, or from unresolved children, retain ordinary remapping traversal.
     #[record(skip)]
-    binding_requirements: Vec<Option<(u32, u32, bool)>>,
+    binding_requirements: Vec<BindingSummary>,
     /// Hash-consing table for valid, non-dummy terms inserted into a fresh arena.
     #[record(skip)]
     intern: FastHashMap<Term, TermHandle>,
@@ -292,7 +327,7 @@ pub struct TermArena {
     /// the arena is acyclic, dummy-free, and canonically hash-consed.
     #[record(skip)]
     all_valid_and_interned: bool,
-    /// Direct caches for the most common leaves, avoiding hashing on lookup and insert.
+    /// Direct handles for the most common leaves, avoiding hashing on lookup and insert.
     #[record(skip)]
     cached_two: Option<TermHandle>,
     #[record(skip)]
@@ -306,7 +341,10 @@ pub struct TermArena {
     #[record(skip)]
     cached_strict_zero: Option<TermHandle>,
     #[record(skip)]
-    cached_vars: [Option<TermHandle>; 8],
+    cached_vars: [Option<TermHandle>; 16],
+    /// Direct table for zero-level `Term::Constant { declaration, levels: [] }` handles.
+    #[record(skip)]
+    zero_level_constants: Vec<Option<TermHandle>>,
 }
 
 impl std::fmt::Debug for TermArena {
@@ -339,7 +377,8 @@ impl TermArena {
             cached_empty: None,
             cached_type_zero: None,
             cached_strict_zero: None,
-            cached_vars: [None; 8],
+            cached_vars: [None; 16],
+            zero_level_constants: Vec::new(),
         }
     }
 
@@ -347,12 +386,22 @@ impl TermArena {
         self.all_valid_and_interned
     }
 
+    #[inline]
     fn record_summary(&mut self, handle: TermHandle, summary: Option<(u32, u32, bool)>) {
         let slot = handle.arena_index() as usize;
         if slot >= self.binding_requirements.len() {
-            self.binding_requirements.resize(slot + 1, None);
+            self.binding_requirements
+                .resize(slot + 1, BindingSummary::NONE);
         }
-        self.binding_requirements[slot] = summary;
+        self.binding_requirements[slot] = match summary {
+            Some((generation, required_bindings, has_level_params)) => BindingSummary {
+                generation,
+                required_bindings,
+                has_level_params,
+                valid: true,
+            },
+            None => BindingSummary::NONE,
+        };
     }
 
     pub fn insert(&mut self, term: Term) -> TermHandle {
@@ -422,6 +471,22 @@ impl TermArena {
                     self.cached_vars[slot] = Some(handle);
                     return handle;
                 }
+                Term::Constant {
+                    declaration,
+                    levels,
+                } if levels.is_empty() && (*declaration as usize) < MAX_DIRECT_CONSTANTS => {
+                    let slot = *declaration as usize;
+                    if let Some(&Some(handle)) = self.zero_level_constants.get(slot) {
+                        return handle;
+                    }
+                    let handle = self.terms.insert(term);
+                    self.record_summary(handle, Some((handle.generation(), 0, false)));
+                    if slot >= self.zero_level_constants.len() {
+                        self.zero_level_constants.resize(slot + 1, None);
+                    }
+                    self.zero_level_constants[slot] = Some(handle);
+                    return handle;
+                }
                 Term::Dummy => {
                     self.all_valid_and_interned = false;
                     let handle = self.terms.insert(term);
@@ -462,18 +527,15 @@ impl TermArena {
                 has_level_params = None;
                 break;
             }
-            if let Some((generation, child_required, child_level_params)) = self
-                .binding_requirements
-                .get(child.arena_index() as usize)
-                .copied()
-                .flatten()
-                && generation == child.generation()
+            if let Some(&entry) = self.binding_requirements.get(child.arena_index() as usize)
+                && entry.valid
+                && entry.generation == child.generation()
             {
                 if let Some(acc) = required {
-                    required = Some(acc.max(child_required.saturating_sub(binders)));
+                    required = Some(acc.max(entry.required_bindings.saturating_sub(binders)));
                 }
                 if let Some(acc) = has_level_params {
-                    has_level_params = Some(acc || child_level_params);
+                    has_level_params = Some(acc || entry.has_level_params);
                 }
             } else {
                 required = None;
@@ -501,21 +563,21 @@ impl TermArena {
         handle
     }
 
+    #[inline]
     fn binding_summary(&self, term: TermHandle) -> Option<(u32, bool)> {
         // Authenticate the complete handle before consulting its arena slot.
         self.terms.try_get(term)?;
-        let (generation, required, has_params) = self
-            .binding_requirements
-            .get(term.arena_index() as usize)
-            .copied()
-            .flatten()?;
-        (generation == term.generation()).then_some((required, has_params))
+        let entry = *self.binding_requirements.get(term.arena_index() as usize)?;
+        (entry.valid && entry.generation == term.generation())
+            .then_some((entry.required_bindings, entry.has_level_params))
     }
 
+    #[inline]
     pub(super) fn required_bindings(&self, term: TermHandle) -> Option<u32> {
         self.binding_summary(term).map(|(required, _)| required)
     }
 
+    #[inline]
     pub(super) fn has_level_params(&self, term: TermHandle) -> Option<bool> {
         self.binding_summary(term).map(|(_, has_params)| has_params)
     }
