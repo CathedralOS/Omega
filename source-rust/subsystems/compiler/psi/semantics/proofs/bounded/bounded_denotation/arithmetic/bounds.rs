@@ -1156,21 +1156,30 @@ impl Denotation {
             self.fixed_scalar_term(chain.root())?,
         );
         for (&idx, &ax) in chain.definition_axioms().iter().zip(ax_ev) {
-            let Some((next, def)) = axioms.get(idx).and_then(Proposition::as_equal) else {
+            let Some((lhs, rhs)) = axioms.get(idx).and_then(Proposition::as_equal) else {
                 return Ok(None);
             };
-            let op = match def {
+            let cast_op = |term: &ScalarTerm| match term {
                 ScalarTerm::IntegerWiden {
                     source_type: s,
                     target_type: t,
                     ..
-                } => IntegerOperation::Unary(UnaryOp::Widen(*t), *s),
+                } => Some(IntegerOperation::Unary(UnaryOp::Widen(*t), *s)),
                 ScalarTerm::IntegerExactCast {
                     source_type: s,
                     target_type: t,
                     ..
-                } => IntegerOperation::Unary(UnaryOp::ExactCast(*t), *s),
-                _ => return Ok(None),
+                } => Some(IntegerOperation::Unary(UnaryOp::ExactCast(*t), *s)),
+                _ => None,
+            };
+            let (next, def, op, ax) = if let Some(op) = cast_op(rhs) {
+                (lhs, rhs, op, ax)
+            } else if let Some(op) = cast_op(lhs) {
+                let int = self.integer_constant()?;
+                let (lt, rt) = (self.fixed_scalar_term(lhs)?, self.fixed_scalar_term(rhs)?);
+                (rhs, lhs, op, self.symmetry(int, lt, rt, ax))
+            } else {
+                return Ok(None);
             };
             let (app, nt) = (self.fixed_scalar_term(def)?, self.fixed_scalar_term(next)?);
             edges.push((op, prev, nt, app, ax));
@@ -1189,20 +1198,20 @@ impl Denotation {
             if lower == upper {
                 return Ok(None);
             }
-            let mut sel: Option<(usize, i128)> = None;
+            let mut sel: Option<(usize, BigInt)> = None;
             for (i, c) in chain.carriers().iter().enumerate() {
                 let endpoint = if lower {
                     c.minimum_value()
                 } else {
                     c.maximum_value()
                 };
-                let Some(cand) = endpoint.and_then(|value| match value {
-                    IntegerValue::Signed(v) => Some(v),
-                    IntegerValue::Unsigned(v) => i128::try_from(v).ok(),
-                }) else {
+                let Some(cand) = endpoint.map(unbounded_integer) else {
                     continue;
                 };
-                if sel.is_none_or(|(_, cur)| if lower { cand > cur } else { cand < cur }) {
+                if sel
+                    .as_ref()
+                    .is_none_or(|(_, cur)| if lower { cand > *cur } else { cand < *cur })
+                {
                     sel = Some((i, cand));
                 }
             }
