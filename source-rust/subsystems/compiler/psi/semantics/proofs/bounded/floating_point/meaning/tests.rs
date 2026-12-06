@@ -139,6 +139,71 @@ fn meaning_identity_chains_need_only_the_assumptions_of_the_cited_equations() {
 }
 
 #[test]
+fn conversion_roundtrips_use_only_the_cited_inputs_and_results() {
+    use IeeeFloatFormat::{Binary32, Binary64};
+    use numerics::float_semantics::{
+        FloatSemanticOperation,
+        FloatSemanticValueKind::{Format, Meaning},
+    };
+
+    let context = PropositionContext::from_value_types(
+        [(1, Binary32), (2, Binary64), (3, Binary32)]
+            .into_iter()
+            .map(|(id, format)| (ValueId::new(id).unwrap(), ScalarType::IeeeFloat(format))),
+    )
+    .unwrap();
+    let original = value(1, Binary32);
+    let wide = value(2, Binary64);
+    let returned = value(3, Binary32);
+    let convert = FloatSemanticOperation::from_source_identity(
+        "FloatSemantics",
+        "convert",
+        &[Format, Meaning],
+        Meaning,
+    )
+    .unwrap()
+    .contract_identity();
+    let widened = widening(original.clone(), wide.clone());
+    let narrowed = Proposition::DeclarationIdentity(
+        ClauseIdentity::float_result_equation(returned.clone(), convert, Binary32, [wide.clone()])
+            .unwrap(),
+    );
+    let same_source = Proposition::DeclarationIdentity(
+        ClauseIdentity::float_projection_equality(original.clone(), returned).unwrap(),
+    );
+    let closure = |goal: &Proposition, facts: &[Proposition]| {
+        let accepted =
+            accept_certificate(&context, goal, &[], facts, &certificate(goal, facts)).unwrap();
+        let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
+        receipt.assumption_closure
+    };
+    // Each projected input or captured result contributes its source declaration.
+    // The conversion functions and the cancellation theorem are kernel definitions.
+    assert_eq!(closure(&goal(original, Binary64), &[]), 1);
+    assert_eq!(
+        closure(&goal(wide, Binary32), std::slice::from_ref(&widened)),
+        2
+    );
+    assert_eq!(
+        closure(&same_source, &[narrowed.clone(), widened.clone()]),
+        3
+    );
+    for premise in [widened, narrowed] {
+        let one = [premise];
+        assert!(
+            accept_certificate(
+                &context,
+                &same_source,
+                &[],
+                &one,
+                &certificate(&same_source, &one)
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn roundtrip_certificate_cites_only_the_live_equation_and_refuses_forged_children() {
     let narrow = value(1, IeeeFloatFormat::Binary32);
     let wide = value(2, IeeeFloatFormat::Binary64);
