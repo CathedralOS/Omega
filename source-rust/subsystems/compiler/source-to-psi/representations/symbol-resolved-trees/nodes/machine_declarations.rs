@@ -1,22 +1,44 @@
 /* Symbol-resolved machine declaration storage. */
 
 use crate::source_resolved::machine::Machine;
-use arena::{OrderedRootArena, OwnedIndex};
-use std::ops::{Deref, DerefMut};
+use arena::{Handle, HandleKeyMap, OrderedRootArena};
+use record_storage::{Record, RecordError, RecordReader, RecordWriter};
+use std::ops::Deref;
 use symbols::SymbolHandle;
 
-#[derive(Clone, Default, PartialEq, Eq, record_storage::Record)]
+#[derive(Clone, Default)]
 pub struct MachineDeclarations {
     arena: OrderedRootArena<Machine>,
-    positions: OwnedIndex<Vec<(SymbolHandle, usize)>, ()>,
+    // Maps each valid machine symbol to `(first_position, has_duplicate)`.
+    positions: HandleKeyMap<SymbolHandle, (usize, bool)>,
+}
+
+impl PartialEq for MachineDeclarations {
+    fn eq(&self, other: &Self) -> bool {
+        self.arena == other.arena
+    }
+}
+
+impl Eq for MachineDeclarations {}
+
+impl Record for MachineDeclarations {
+    fn write(&self, writer: &mut RecordWriter) -> Result<(), RecordError> {
+        self.arena.write(writer)
+    }
+
+    fn read<Context>(reader: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
+        OrderedRootArena::<Machine>::read(reader).map(Self::from)
+    }
 }
 
 impl From<OrderedRootArena<Machine>> for MachineDeclarations {
     fn from(arena: OrderedRootArena<Machine>) -> Self {
-        Self {
+        let mut declarations = Self {
             arena,
-            positions: OwnedIndex::default(),
-        }
+            positions: HandleKeyMap::default(),
+        };
+        declarations.rebuild_positions();
+        declarations
     }
 }
 
@@ -34,13 +56,6 @@ impl Deref for MachineDeclarations {
     }
 }
 
-impl DerefMut for MachineDeclarations {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.positions.clear();
-        &mut self.arena
-    }
-}
-
 impl<'arena> IntoIterator for &'arena MachineDeclarations {
     type Item = &'arena Machine;
     type IntoIter = <&'arena OrderedRootArena<Machine> as IntoIterator>::IntoIter;
@@ -51,6 +66,62 @@ impl<'arena> IntoIterator for &'arena MachineDeclarations {
 }
 
 impl MachineDeclarations {
+    pub fn push(&mut self, machine: Machine) -> Handle<Machine> {
+        let position = self.arena.len();
+        let symbol = machine.symbol;
+        let handle = self.arena.push(machine);
+        Self::record_position(&mut self.positions, symbol, position);
+        handle
+    }
+
+    pub fn retain(&mut self, keep: impl FnMut(&Machine) -> bool) {
+        let before_len = self.arena.len();
+        self.arena.retain(keep);
+        if self.arena.len() != before_len {
+            self.rebuild_positions();
+        }
+    }
+
+    pub fn for_each_mut(&mut self, mut visit: impl FnMut(&mut Machine)) {
+        let mut symbols_changed = false;
+        self.arena.for_each_mut(|machine| {
+            let before = machine.symbol;
+            visit(machine);
+            if machine.symbol != before {
+                symbols_changed = true;
+            }
+        });
+        if symbols_changed {
+            self.rebuild_positions();
+        }
+    }
+
+    pub fn mutate_at(&mut self, position: usize, visit: impl FnOnce(&mut Machine)) {
+        let before = self.arena[position].symbol;
+        visit(&mut self.arena[position]);
+        let after = self.arena[position].symbol;
+        if after != before {
+            self.update_symbol_at(position, before, after);
+        }
+    }
+
+    pub fn set_symbol(&mut self, position: usize, symbol: SymbolHandle) {
+        self.mutate_at(position, |machine| machine.symbol = symbol);
+    }
+
+    pub fn mutate_handle(&mut self, handle: Handle<Machine>, visit: impl FnOnce(&mut Machine)) {
+        let before = self.arena.get(handle).symbol;
+        visit(self.arena.get_mut(handle));
+        if self.arena.get(handle).symbol != before {
+            self.rebuild_positions();
+        }
+    }
+
+    pub fn replace_arena(&mut self, arena: OrderedRootArena<Machine>) {
+        self.arena = arena;
+        self.rebuild_positions();
+    }
+
     pub fn by_symbol(&self, symbol: SymbolHandle) -> Option<&Machine> {
         self.symbol_position(symbol)
             .map(|(position, _)| &self.arena[position])
@@ -63,36 +134,55 @@ impl MachineDeclarations {
     }
 
     fn symbol_position(&self, symbol: SymbolHandle) -> Option<(usize, bool)> {
-        self.positions.with(
-            (),
-            || {
-                let mut positions = self
-                    .arena
-                    .iter()
-                    .enumerate()
-                    .map(|(position, machine)| (machine.symbol, position))
-                    .collect::<Vec<_>>();
-                positions.sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-                positions
-            },
-            |positions| {
-                let key = (symbol.arena_index(), symbol.generation());
-                let first = positions.partition_point(|(candidate, _)| {
-                    (candidate.arena_index(), candidate.generation()) < key
-                });
-                positions
-                    .get(first)
-                    .filter(|(candidate, _)| *candidate == symbol)
-                    .map(|(_, position)| {
-                        (
-                            *position,
-                            positions
-                                .get(first + 1)
-                                .is_some_and(|(candidate, _)| *candidate == symbol),
-                        )
-                    })
-            },
-        )
+        if !symbol.is_valid() {
+            return None;
+        }
+        self.positions.get(&symbol).copied()
+    }
+
+    fn record_position(
+        positions: &mut HandleKeyMap<SymbolHandle, (usize, bool)>,
+        symbol: SymbolHandle,
+        position: usize,
+    ) {
+        if !symbol.is_valid() {
+            return;
+        }
+        positions
+            .entry(symbol)
+            .and_modify(|entry| {
+                entry.0 = entry.0.min(position);
+                entry.1 = true;
+            })
+            .or_insert((position, false));
+    }
+
+    fn rebuild_positions(&mut self) {
+        self.positions.clear();
+        for (position, machine) in self.arena.iter().enumerate() {
+            Self::record_position(&mut self.positions, machine.symbol, position);
+        }
+    }
+
+    fn update_symbol_at(&mut self, position: usize, before: SymbolHandle, after: SymbolHandle) {
+        if before == after {
+            return;
+        }
+        if before.is_valid() {
+            let needs_rebuild = match self.positions.get(&before).copied() {
+                Some((recorded, false)) if recorded == position => {
+                    self.positions.remove(&before);
+                    false
+                }
+                Some(_) => true,
+                None => false,
+            };
+            if needs_rebuild {
+                self.rebuild_positions();
+                return;
+            }
+        }
+        Self::record_position(&mut self.positions, after, position);
     }
 }
 
@@ -140,12 +230,12 @@ pub(crate) mod tests {
         let handle = declarations.push(machine(original, false));
         assert!(declarations.by_symbol(original).is_some());
         let clone = declarations.clone();
-        declarations.get_mut(handle).symbol = replacement;
+        declarations.mutate_handle(handle, |machine| machine.symbol = replacement);
         assert!(declarations.by_symbol(original).is_none());
         assert!(declarations.by_symbol(replacement).is_some());
         assert!(clone.by_symbol(original).is_some());
         assert!(clone.by_symbol(replacement).is_none());
-        declarations[0].symbol = original;
+        declarations.set_symbol(0, original);
         assert!(declarations.by_symbol(replacement).is_none());
         declarations.for_each_mut(|machine| machine.symbol = replacement);
         assert!(declarations.by_symbol(original).is_none());
@@ -163,7 +253,7 @@ pub(crate) mod tests {
         let mut unrelated = OrderedRootArena::default();
         unrelated.push(machine(replacement, true));
         assert_ne!(declarations.revision(), unrelated.revision());
-        *declarations = unrelated;
+        declarations.replace_arena(unrelated);
         assert!(declarations.by_symbol(original).is_none());
         assert!(declarations.by_symbol(replacement).unwrap().is_public);
         let mut unrelated = OrderedRootArena::default();
@@ -171,5 +261,26 @@ pub(crate) mod tests {
         declarations = unrelated.into();
         assert!(declarations.by_symbol(original).is_some());
         assert!(declarations.by_symbol(replacement).is_none());
+    }
+
+    #[test]
+    fn out_of_order_symbol_assignment_preserves_earliest_position() {
+        let first = SymbolHandle::from_parts(1, 1);
+        let second = SymbolHandle::from_parts(2, 1);
+        let mut declarations = MachineDeclarations::default();
+        declarations.push(machine(SymbolHandle::invalid(), true));
+        declarations.push(machine(second, false));
+        assert!(declarations.by_symbol(SymbolHandle::invalid()).is_none());
+        assert!(!declarations.by_symbol(second).unwrap().is_public);
+
+        // Assigning `second` to slot 0 makes slot 0 the first duplicate.
+        declarations.set_symbol(0, second);
+        assert!(declarations.by_symbol(second).unwrap().is_public);
+        assert!(declarations.unique_by_symbol(second).is_none());
+
+        // Moving slot 0 to `first` restores slot 1 as unique for `second`.
+        declarations.set_symbol(0, first);
+        assert!(declarations.unique_by_symbol(first).unwrap().is_public);
+        assert!(!declarations.unique_by_symbol(second).unwrap().is_public);
     }
 }

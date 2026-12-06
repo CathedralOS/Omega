@@ -579,8 +579,12 @@ pub(crate) fn complete_machine_body(
                 .get_mut(state_handle)
                 .set_construction_statements(statements);
         }
-        lowerer.symbol_resolved_trees.machines[pending.machine_ordinal].body_status =
-            MachineBodyStatus::Complete;
+        lowerer
+            .symbol_resolved_trees
+            .machines
+            .mutate_at(pending.machine_ordinal, |machine| {
+                machine.body_status = MachineBodyStatus::Complete;
+            });
         Ok(())
     })?;
     let owner = lowerer.symbol_resolved_trees.machines[pending.machine_ordinal].symbol;
