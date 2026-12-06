@@ -116,6 +116,18 @@ impl Program<'_> {
                 if let Some((place, value_type)) = self.universal_binder(path.symbol) {
                     return Ok(Some((place, Vec::new(), value_type)));
                 }
+                if let Some(subject) = self
+                    .clause_dispatch_subjects
+                    .iter()
+                    .rev()
+                    .find(|subject| subject.symbol == path.symbol)
+                {
+                    return Ok(Some((
+                        subject.root,
+                        subject.path.iter().copied().map(Into::into).collect(),
+                        subject.value_type,
+                    )));
+                }
                 // A named constant is a value, not storage: the clause reads
                 // it as a scalar term (`LEVEL in Small`).
                 if self.typed.named_const_declaration(path).is_some() {
