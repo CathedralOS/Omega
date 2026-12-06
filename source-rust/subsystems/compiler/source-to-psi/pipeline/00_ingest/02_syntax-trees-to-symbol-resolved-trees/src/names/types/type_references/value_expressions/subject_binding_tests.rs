@@ -177,14 +177,13 @@ fn alias_subjects_use_exact_headers_roles_and_lexical_frontiers() {
             } else {
                 alias
             };
-            let mut application = TypeReference::Generic(GenericTypeReference {
-                storage: GenericTypeReferenceStorage {
+            let mut application =
+                TypeReference::Generic(GenericTypeReference::new(GenericTypeReferenceStorage {
                     base_symbol: target,
                     base_name: name(if data { "Record" } else { "Alias" }),
                     arguments,
                     ..Default::default()
-                },
-            });
+                }));
             let scope = MachineScope {
                 symbol: owner,
                 lexical_requirements: LexicalRequirements::none(),

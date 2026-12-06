@@ -170,15 +170,13 @@ pub(in crate::names) fn assign_data_symbols(
                         }
                         _ => child_type_references.insert_many(arguments),
                     };
-                    TypeReference::Generic(GenericTypeReference {
-                        storage: GenericTypeReferenceStorage {
-                            base_symbol: data_symbol,
-                            base_name: DiagnosticName::generated(data_definition.name.as_str()),
-                            lifetime_arguments: data_definition.lifetime_parameters.clone(),
-                            arguments: span,
-                            ..Default::default()
-                        },
-                    })
+                    TypeReference::Generic(GenericTypeReference::new(GenericTypeReferenceStorage {
+                        base_symbol: data_symbol,
+                        base_name: DiagnosticName::generated(data_definition.name.as_str()),
+                        lifetime_arguments: data_definition.lifetime_parameters.clone(),
+                        arguments: span,
+                        ..Default::default()
+                    }))
                 };
         });
 }

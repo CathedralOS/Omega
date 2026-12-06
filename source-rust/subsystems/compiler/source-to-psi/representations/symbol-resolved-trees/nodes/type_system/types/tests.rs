@@ -22,24 +22,23 @@ fn type_reference_table_stores_nested_typed_references_as_handles() {
             symbol: SymbolHandle::invalid(),
             name: DiagnosticName::generated("usize"),
         },
-        TypeReference::FixedArray(FixedArrayTypeReference {
-            storage: FixedArrayTypeReferenceStorage {
+        TypeReference::FixedArray(FixedArrayTypeReference::new(
+            FixedArrayTypeReferenceStorage {
                 supplied_operand_owner: Default::default(),
                 element_type: fixed_array_element,
                 length: FixedArrayLength::Literal(16),
             },
-        }),
+        )),
     ]);
-    let type_reference = TypeReference::Generic(GenericTypeReference {
-        storage: GenericTypeReferenceStorage {
+    let type_reference =
+        TypeReference::Generic(GenericTypeReference::new(GenericTypeReferenceStorage {
             supplied_operand_owner: Default::default(),
             base_symbol: SymbolHandle::invalid(),
             base_name: DiagnosticName::generated("Result"),
             lifetime_arguments: Vec::new(),
             arguments,
             ..Default::default()
-        },
-    });
+        }));
 
     let source_constraints = Arena::<TypeConstraint>::new();
     let source_expressions = ExpressionTable::new();
@@ -72,8 +71,8 @@ fn type_storage_clone_and_record_keep_receiving_records_and_lifetime_arguments()
         arguments,
         ..Default::default()
     });
-    let root = storage.insert(TypeReference::Generic(GenericTypeReference {
-        storage: GenericTypeReferenceStorage {
+    let root = storage.insert(TypeReference::Generic(GenericTypeReference::new(
+        GenericTypeReferenceStorage {
             base_symbol: selected,
             base_name: DiagnosticName::generated("Indexed"),
             lifetime_arguments: vec![DiagnosticName::generated("'buffer")],
@@ -81,7 +80,7 @@ fn type_storage_clone_and_record_keep_receiving_records_and_lifetime_arguments()
             receiving_application: receiving,
             ..Default::default()
         },
-    }));
+    )));
     let cloned = storage.clone();
     let mut other_occurrence = storage.get(root).clone();
     let other_receiving = storage
