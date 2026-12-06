@@ -5,6 +5,7 @@ mod application;
 mod darwin_exit;
 mod file_outputs;
 mod foreign_fixture;
+mod rejection;
 pub(crate) mod summary;
 
 use std::collections::BTreeSet;
@@ -96,6 +97,7 @@ pub struct SampleProject {
     pub rejection: Vec<String>,
     pub rejection_any: Vec<String>,
     pub rejection_casefold: bool,
+    rejection_at: Option<rejection::Site>,
     incomplete: Option<IncompleteExpectation>,
     /// Fragments from [`NATIVE_REJECTION_FILE`]; `None` when it is absent.
     pub native_rejection: Option<Vec<String>>,
@@ -343,6 +345,7 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         rejection,
         rejection_any,
         rejection_casefold,
+        rejection_at: rejection::Site::from_manifest(&meta, &meta_path)?,
         incomplete,
         native_rejection,
     })
@@ -1296,6 +1299,17 @@ pub fn judge_rejection(
     if let Some(line) = reasons.lines().find(|line| unjudged_refusal(line)) {
         return Err(format!("refused without a verdict: {}", line.trim()));
     }
+    if let Some(site) = &project.rejection_at {
+        return site.judge(project, diagnostics);
+    }
+    match_rejection_fragments(project, &reasons, diagnostics)
+}
+
+fn match_rejection_fragments(
+    project: &SampleProject,
+    reasons: &str,
+    diagnostics: &str,
+) -> Result<(), String> {
     let fold = |text: &str| {
         if project.rejection_casefold {
             text.to_lowercase()
@@ -1303,7 +1317,7 @@ pub fn judge_rejection(
             text.to_owned()
         }
     };
-    let haystack = fold(&reasons);
+    let haystack = fold(reasons);
     for frag in &project.rejection {
         if !haystack.contains(&fold(frag)) {
             return Err(format!(
@@ -3651,6 +3665,7 @@ mod result_file_tests {
             rejection: Vec::new(),
             rejection_any: Vec::new(),
             rejection_casefold: false,
+            rejection_at: None,
             incomplete: None,
             native_rejection: None,
         };
