@@ -14256,7 +14256,13 @@ requires lb_i < 4094 terminates? {
                 k == |lex|::TOK_IDENT && c < 4091 && k1 == |lex|::TOK_DOT && is_field_assign_tok(ts, c) -> ublk_fasgn(src, prog, mono, prov, ts, c, pos, base, ir),
                 k == |lex|::TOK_MATCH && c < 4088 -> ublk_match(src, prog, mono, prov, ts, c, pos, base, ir),
                 c < 4094 && is_call_statement(ts, c, k, k1) -> ublk_call(src, prog, mono, prov, ts, c, pos, base, ir),
-                _ -> 0
+                _ -> {
+                    let tail: ExprResult = do_tail(src, prog, mono, prov, ts, c, pos, base, |fir|::TY_UNIT, ir);
+                    match tail.val_id > 0 && tail.type_id == |fir|::TY_NEVER {
+                        true -> tail.next_tok,
+                        false -> 0
+                    }
+                }
             }
         }
         machine ublk_deref(
@@ -14914,8 +14920,14 @@ requires lb_i < 4094 terminates? {
             true -> lower_nested_match(src, prog, mono, prov, ts, cur, base, expected_ty, ir),
             _ -> lower_pratt_or_ack(src, prog, mono, prov, ts, cur, base, expected_ty, ir)
         };
-        transition tail.val_id > 0 && tail.next_tok < |lex|::TOK_LAST && tok_kind(ts, tail.next_tok) == |lex|::TOK_RBRACE {
-            true -> ExprResult { val_id: tail.val_id, type_id: tail.type_id, next_tok: tail.next_tok + 1 },
+        // A diverging final statement supplies any arm result. Preserve Never
+        // so the enclosing match closes this edge without joining a value.
+        let close: u64 = match tail.type_id == |fir|::TY_NEVER && tail.next_tok < |lex|::TOK_LAST
+            && tok_kind(ts, tail.next_tok) == |lex|::TOK_SEMI {
+            true -> tail.next_tok + 1, false -> tail.next_tok
+        };
+        transition tail.val_id > 0 && close < |lex|::TOK_LAST && tok_kind(ts, close) == |lex|::TOK_RBRACE {
+            true -> ExprResult { val_id: tail.val_id, type_id: tail.type_id, next_tok: close + 1 },
             _ -> err_expr_d(ir, 177, pos)
         }
     }
