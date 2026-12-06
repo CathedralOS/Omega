@@ -56,7 +56,10 @@ pub(super) fn analyze_non_escaping_slots(
     for (slot, &size) in slot_sizes {
         let candidate = matches!(
             slot,
-            LocalStorageSlotId::Structural { .. } | LocalStorageSlotId::Inlined { .. }
+            LocalStorageSlotId::Structural { .. }
+                | LocalStorageSlotId::Inlined { .. }
+                | LocalStorageSlotId::StructuralBlockParameter { .. }
+                | LocalStorageSlotId::EdgeSnapshot { .. }
         );
         if !candidate || size == 0 || size > MAX_TRACKED_SLOT_BYTES {
             escaped.insert(*slot);
@@ -135,6 +138,11 @@ pub(super) fn analyze_non_escaping_slots(
             escaped.insert(*s);
         }
         for succ in terminator_successors(&block.terminator) {
+            if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
+                // EdgeTransfer blocks have already materialized their structural_bindings
+                // as explicit Load/Store instructions in the block body.
+                continue;
+            }
             let target_idx = block_id_to_idx.get(&succ.block).copied();
             for sb in &succ.structural_bindings {
                 match sb.transport {
@@ -316,10 +324,14 @@ pub(super) fn analyze_non_escaping_slots(
             }
         }
         for succ in terminator_successors(&block.terminator) {
+            let is_et_cont = matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation);
             successor_registers(succ, |role, register| {
-                if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural)
-                    && let Some(&(_, s, _)) = ptr_to_slot_global.get(&register)
-                {
+                let escapes = match role {
+                    EdgeRegister::Argument => true,
+                    EdgeRegister::Structural => !is_et_cont,
+                    _ => false,
+                };
+                if escapes && let Some(&(_, s, _)) = ptr_to_slot_global.get(&register) {
                     escaped.insert(s);
                 }
             });

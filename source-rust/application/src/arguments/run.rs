@@ -61,11 +61,14 @@ pub(super) fn parse_arguments(
     while let Some(argument) = arguments.next_argument() {
         if argument == "--" {
             while let Some(raw) = arguments.next_value() {
+                let index = guest_arguments.len();
                 let text = raw
                     .into_string()
-                    .map_err(|_| "guest arguments after `--` must be UTF-8")?;
+                    .map_err(|_| format!("guest argument {index} after `--` must be UTF-8"))?;
                 if text.contains('\0') {
-                    return Err("guest arguments after `--` cannot contain NUL".into());
+                    return Err(format!(
+                        "guest argument {index} after `--` cannot contain NUL"
+                    ));
                 }
                 guest_arguments.push(text);
             }
@@ -202,6 +205,30 @@ mod tests {
             arguments.iter().map(std::ffi::OsString::from),
         ))?
         .ok_or_else(|| "unexpected --help".to_owned())
+    }
+
+    #[test]
+    fn guest_arguments_preserve_spaces_empty_strings_and_unicode() {
+        for root in ["editor.omg", "editor.psi"] {
+            let parsed = parse(&[root, "--", "notes draft.txt", "", "😀"]).unwrap();
+            assert_eq!(parsed.guest_arguments, ["notes draft.txt", "", "😀"]);
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn invalid_guest_encoding_reports_the_forwarded_index() {
+        use std::ffi::OsString;
+        #[cfg(unix)]
+        let invalid = <OsString as std::os::unix::ffi::OsStringExt>::from_vec(vec![0xff]);
+        #[cfg(windows)]
+        let invalid = <OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[0xd800]);
+        let tokens = ["editor.omg", "--", ""].map(OsString::from);
+        let mut arguments = Arguments::new(tokens.into_iter().chain([invalid]));
+        assert_eq!(
+            parse_arguments(&mut arguments).err().as_deref(),
+            Some("guest argument 1 after `--` must be UTF-8")
+        );
     }
 
     #[test]

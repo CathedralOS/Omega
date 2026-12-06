@@ -31,7 +31,7 @@ invokes |console|::Console reaches |process_authority|::StandardInput blocks? te
  machine token_bound(input: @mutable Input, value: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
   transition input.length < 64 { true -> blocks? store(input, value), false -> invalid(input) }
  }
- machine store(input: @mutable Input, value: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
+ machine store(input: @mutable Input, value: i32 in |numeric_policy|::Wrapping) requires input.length < 64 blocks? terminates? {
   input.token[input.length as - |numeric_policy|::Wrapping] = value; input.length = input.length + 1;
   transition { _ -> blocks? receive(input) }
  }
@@ -61,7 +61,7 @@ machine input_flush(input: @mutable Input) terminates? {
    false -> end_mantissa(input, value, negative, digits, fraction)
   }
  }
- machine character(input: @mutable Input, index: u64 in |numeric_policy|::Wrapping, value: f64, negative: bool, dot: bool, digits: u64 in |numeric_policy|::Wrapping, fraction: u64 in |numeric_policy|::Wrapping) terminates? {
+ machine character(input: @mutable Input, index: u64 in |numeric_policy|::Wrapping, value: f64, negative: bool, dot: bool, digits: u64 in |numeric_policy|::Wrapping, fraction: u64 in |numeric_policy|::Wrapping) requires index < 64 terminates? {
   let byte: i32 in |numeric_policy|::Wrapping = input.token[index as - |numeric_policy|::Wrapping];
   transition {
    byte >= 48 && byte <= 57 -> digit(input, index, value, negative, dot, digits, fraction, byte),
@@ -83,7 +83,7 @@ machine input_flush(input: @mutable Input) terminates? {
  machine exponent_sign(input: @mutable Input, index: u64 in |numeric_policy|::Wrapping, value: f64, negative: bool, fraction: u64 in |numeric_policy|::Wrapping) terminates? {
   transition index < input.length && index < 64 { true -> exponent_start(input, index, value, negative, fraction), false -> invalid(input) }
  }
- machine exponent_start(input: @mutable Input, index: u64 in |numeric_policy|::Wrapping, value: f64, negative: bool, fraction: u64 in |numeric_policy|::Wrapping) terminates? {
+ machine exponent_start(input: @mutable Input, index: u64 in |numeric_policy|::Wrapping, value: f64, negative: bool, fraction: u64 in |numeric_policy|::Wrapping) requires index < 64 terminates? {
   let byte: i32 in |numeric_policy|::Wrapping = input.token[index as - |numeric_policy|::Wrapping];
   transition byte == 45 || byte == 43 {
    true -> exponent(input, index + 1, value, negative, fraction, byte == 45, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
@@ -93,7 +93,7 @@ machine input_flush(input: @mutable Input) terminates? {
  machine exponent(input: @mutable Input, index: u64 in |numeric_policy|::Wrapping, value: f64, negative: bool, fraction: u64 in |numeric_policy|::Wrapping, minus: bool, power: i32 in |numeric_policy|::Wrapping, digits: u64 in |numeric_policy|::Wrapping) terminates? {
   transition index < input.length && index < 64 { true -> exponent_digit(input, index, value, negative, fraction, minus, power, digits), false -> exponent_end(input, value, negative, fraction, minus, power, digits) }
  }
- machine exponent_digit(input: @mutable Input, index: u64 in |numeric_policy|::Wrapping, value: f64, negative: bool, fraction: u64 in |numeric_policy|::Wrapping, minus: bool, power: i32 in |numeric_policy|::Wrapping, digits: u64 in |numeric_policy|::Wrapping) terminates? {
+ machine exponent_digit(input: @mutable Input, index: u64 in |numeric_policy|::Wrapping, value: f64, negative: bool, fraction: u64 in |numeric_policy|::Wrapping, minus: bool, power: i32 in |numeric_policy|::Wrapping, digits: u64 in |numeric_policy|::Wrapping) requires index < 64 terminates? {
   let byte: i32 in |numeric_policy|::Wrapping = input.token[index as - |numeric_policy|::Wrapping];
   transition byte >= 48 && byte <= 57 && power < 1000 {
    true -> exponent(input, index + 1, value, negative, fraction, minus, power * 10 + byte - 48, digits + 1),
@@ -130,7 +130,7 @@ machine input_flush(input: @mutable Input) terminates? {
  machine save(input: @mutable Input, value: f64) {
   transition input.count < 67 { true -> store(input, value), false -> invalid(input) }
  }
- machine store(input: @mutable Input, value: f64) {
+ machine store(input: @mutable Input, value: f64) requires input.count < 67 {
   input.values[input.count as - |numeric_policy|::Wrapping] = value; input.count = input.count + 1; input.length = 0 as + |numeric_policy|::Wrapping;
  }
  machine invalid(input: @mutable Input) { input.valid = false; }

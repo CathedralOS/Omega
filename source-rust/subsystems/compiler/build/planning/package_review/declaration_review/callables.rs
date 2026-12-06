@@ -580,7 +580,7 @@ impl PolicySource<'_> {
                     super::super::contracts::ContractScope {
                         owner: state.symbol,
                         subject: None,
-                        parameters: typed.state_parameters(state),
+                        parameters: typed.state_parameters(state).into(),
                         statics: typed.machine_type_parameters(declaration),
                         result: None,
                     },
@@ -603,7 +603,7 @@ impl PolicySource<'_> {
             super::super::contracts::ContractScope {
                 owner: state.symbol,
                 subject: None,
-                parameters: typed.state_parameters(state),
+                parameters: typed.state_parameters(state).into(),
                 statics: typed.machine_type_parameters(declaration),
                 result: None,
             },

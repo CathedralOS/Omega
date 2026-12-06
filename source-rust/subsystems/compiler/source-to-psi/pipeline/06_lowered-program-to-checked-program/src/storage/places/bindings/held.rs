@@ -310,6 +310,34 @@ impl Held<'_, '_> {
         leaf.segments.push(Segment::Extent);
         self.observation(&leaf, ScalarType::Integer(scalar_type))
     }
+    pub(in crate::storage::places) fn byte_predicate_of(
+        &mut self,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        actual: &Lineage,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        // Membership selects a debt, never its proof. Only the existing byte
+        // source judgment may supply a fact about these actual contents.
+        self.storage.byte_source_at(
+            self.references,
+            self.tables,
+            predicate,
+            actual,
+            self.concerns,
+            (self.block, self.up_to),
+        )
+    }
+
+    pub(in crate::storage::places) fn case_of(
+        &mut self,
+        sum: &Lineage,
+        case: StructuralCaseId,
+    ) -> Result<crate::CaseAnswer, crate::Unbound> {
+        self.case_at(sum, case)
+            .map_err(crate::Unbound::Refused)?
+            .ok_or(crate::Unbound::Unproved(
+                "nothing says which case the storage a contract clause tests holds here",
+            ))
+    }
 }
 
 /// A data clause may name an input of the machine that checks it. A record
@@ -340,6 +368,10 @@ pub(crate) fn clause_input(
 
 impl crate::Bindings for Held<'_, '_> {
     type Error = crate::Unbound;
+    fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
+        self.storage.validate_float_meaning_source(source)
+    }
+
     fn value(
         &mut self,
         value: ValueId,
@@ -393,17 +425,8 @@ impl crate::Bindings for Held<'_, '_> {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
     ) -> Result<ScalarTerm, crate::Unbound> {
-        // Membership selects a debt, never its proof. Only the existing byte
-        // source judgment may supply a fact about these actual contents.
         let actual = self.beneath(root, path)?;
-        self.storage.byte_source_at(
-            self.references,
-            self.tables,
-            predicate,
-            &actual,
-            self.concerns,
-            (self.block, self.up_to),
-        )
+        self.byte_predicate_of(predicate, &actual)
     }
 
     fn case(
@@ -413,11 +436,7 @@ impl crate::Bindings for Held<'_, '_> {
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, crate::Unbound> {
         let sum = self.beneath(root, path)?;
-        self.case_at(&sum, case)
-            .map_err(crate::Unbound::Refused)?
-            .ok_or(crate::Unbound::Unproved(
-                "nothing says which case the storage a contract clause tests holds here",
-            ))
+        self.case_of(&sum, case)
     }
 }
 
@@ -448,6 +467,10 @@ impl Named<'_> {
 
 impl crate::Bindings for Named<'_> {
     type Error = crate::Unbound;
+    fn validate_float_meaning_source(&mut self, _: &ScalarTerm) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     /// An input the clause names is no storage beneath the value; the
     /// reading that binds the clause decides whether it may name it
     /// (`clause_input`).
@@ -484,9 +507,12 @@ impl crate::Bindings for Named<'_> {
                 root,
                 path: path.to_vec(),
             }),
-            ScalarType::IeeeFloat(_) => Err(crate::Unbound::Unsupported(
-                "a clause term outside the scalar subset",
-            )),
+            ScalarType::IeeeFloat(format) => Ok(ScalarTerm::IeeeFloatField {
+                version,
+                root,
+                path: path.to_vec(),
+                format,
+            }),
             ScalarType::Callable(_) => Err(crate::Unbound::Unsupported(
                 "an opaque callable value is not a mathematical clause term",
             )),
@@ -551,6 +577,10 @@ pub(in crate::storage::places) struct Observed<'s, 'a> {
 
 impl crate::Bindings for Observed<'_, '_> {
     type Error = crate::Unbound;
+    fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
+        self.held.validate_float_meaning_source(source)
+    }
+
     fn value(
         &mut self,
         id: ValueId,

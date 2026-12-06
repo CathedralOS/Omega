@@ -1650,6 +1650,75 @@ public boundary trait ReferenceOrder {
 }
 
 #[test]
+fn package_review_keeps_the_meaning_of_a_public_mathematical_definition() {
+    use review_evidence::record::{PackagePolicyBaseline, PackagePolicyRowKind};
+    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-mathematical-definition",
+        false,
+    )
+    .unwrap();
+    let root = temporary.path();
+    std::fs::write(root.join("build.omg"),
+        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "public_predicate" }; }"#).unwrap();
+    let review = |parameter: &str, limit: u8| {
+        std::fs::write(root.join("main.omg"), format!(
+            "use {{omega}}/language/core/foundation.omg as proof;\npublic let small({parameter}: u64): |proof|::Strict<0> = embed({parameter}) <= {limit};\npublic let passes(x: u64): |proof|::Strict<0> = small(x);"
+        )).unwrap();
+        let target = TargetProfile::LinuxX64;
+        let (returned, inputs) = run_project_build_with_sources(
+            &root.join("build.omg"),
+            &[target],
+            &["build.omg", "main.omg"],
+        );
+        let policy = returned
+            .settle_dependency(inputs.clone())
+            .unwrap()
+            .open_product(inputs)
+            .unwrap()
+            .product_stage(&[target])
+            .unwrap()
+            .review_policy(target)
+            .unwrap()
+            .policy;
+        let mut older = policy.clone();
+        older.schema_version = 78;
+        assert!(older.canonical_bytes().is_err());
+        assert!(
+            older
+                .canonical_rows_with_limits(Default::default())
+                .is_err()
+        );
+        let bytes = policy.canonical_bytes().unwrap();
+        let decoded = PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).unwrap();
+        assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
+        assert_eq!(
+            decoded.public_api.mathematical_definitions,
+            policy.public_api.mathematical_definitions
+        );
+        let [calls_small, definition] = decoded.public_api.mathematical_definitions.as_slice()
+        else {
+            panic!("expected the public predicate")
+        };
+        assert_eq!(definition.parameter_types.len(), 1);
+        assert!(
+            matches!(&calls_small.body, review_evidence::record::PackageReviewContractExpression::Call { target: review_evidence::record::PackageReviewContractCallTarget::Nominal(selected), .. } if *selected == definition.identity)
+        );
+        let (rows, _) = decoded
+            .canonical_rows_with_limits(Default::default())
+            .unwrap();
+        rows.into_iter()
+            .filter(|row| row.kind() == PackagePolicyRowKind::PublicMathematicalDefinition)
+            .collect::<Vec<_>>()
+    };
+    let original = review("value", 100);
+    let renamed = review("input", 100);
+    let narrower = review("value", 99);
+    assert_eq!(original.len(), 2);
+    assert_eq!(original, renamed);
+    assert_ne!(original, narrower);
+}
+
+#[test]
 fn review_retains_public_alias_names_with_their_normalized_expansions() {
     let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
         "review-public-aliases",

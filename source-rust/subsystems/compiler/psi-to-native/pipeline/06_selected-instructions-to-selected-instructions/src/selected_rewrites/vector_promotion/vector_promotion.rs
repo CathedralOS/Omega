@@ -359,10 +359,7 @@ impl FoldedExtLoadGroup {
         }
     }
 
-    fn from_quad(
-        ids: [SelectedInstructionId; 4],
-        replacement_id: SelectedInstructionId,
-    ) -> Self {
+    fn from_quad(ids: [SelectedInstructionId; 4], replacement_id: SelectedInstructionId) -> Self {
         Self {
             old_ids: [Some(ids[0]), Some(ids[1]), Some(ids[2]), Some(ids[3])],
             replacement_id,
@@ -1068,12 +1065,19 @@ fn promote_function(
         {
             let s = cfg.succs[p][0].1;
             let edge = &terminator_successors(&function.blocks[p].terminator)[0];
+            let structural_ok = edge.structural_case.is_none()
+                && (matches!(edge.role, SelectedSuccessorRole::EdgeTransferContinuation)
+                    || edge.structural_bindings.iter().all(|sb| {
+                        matches!(
+                            sb.transport,
+                            selected_instructions::SelectedStructuralTransport::Unused
+                        )
+                    }));
             if cfg.reachable[s]
                 && s != entry_idx
                 && s != p
                 && cfg.incoming_edges[s].len() == 1
-                && edge.structural_bindings.is_empty()
-                && edge.structural_case.is_none()
+                && structural_ok
             {
                 linear_forward_target[p] = Some(s);
                 has_linear_pred[s] = true;
@@ -1112,11 +1116,18 @@ fn promote_function(
                     edges_ok = false;
                     break;
                 };
+                let structural_ok = edge.structural_case.is_none()
+                    && (matches!(edge.role, SelectedSuccessorRole::EdgeTransferContinuation)
+                        || edge.structural_bindings.iter().all(|sb| {
+                            matches!(
+                                sb.transport,
+                                selected_instructions::SelectedStructuralTransport::Unused
+                            )
+                        }));
                 if !cfg.reachable[p]
                     || edge.psi_edge.is_none()
                     || matches!(edge.role, SelectedSuccessorRole::CaseDispatchContinuation)
-                    || edge.structural_case.is_some()
-                    || !edge.structural_bindings.is_empty()
+                    || !structural_ok
                 {
                     edges_ok = false;
                     break;
@@ -1249,7 +1260,6 @@ fn promote_function(
         if let Some(saved) = forwarded_state.remove(&block_idx) {
             ctx.restore_state(saved);
             ctx.ext_store8_info.clear();
-            ctx.invalidate_ext_loads();
         } else {
             for (&vreg, &(def_b, slot, offset)) in &slot_analysis.ptr_to_slot_global {
                 if def_b != block_idx && cfg.dom[block_idx][def_b] {

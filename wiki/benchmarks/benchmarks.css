@@ -21,7 +21,7 @@
   --sage-wash: rgba(74, 107, 67, 0.13);
   --amber: #8f6014;
   --amber-wash: rgba(143, 96, 20, 0.13);
-  --slate: #5c7080;
+  --slate: #6b7c8a;
   --neutral-wash: rgba(46, 42, 36, 0.06);
   --mono: ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: "Hanken Grotesk", system-ui, -apple-system, sans-serif;
@@ -238,6 +238,22 @@ a:hover { text-decoration: underline; }
 }
 .accent { color: var(--sage); }
 
+/* Section Header Bar (for App Carveouts) */
+.section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 0 2px;
+}
+.section-label {
+  font-family: var(--serif);
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
 /* Profile Strip */
 .profile-grid {
   display: grid;
@@ -411,11 +427,11 @@ a:hover { text-decoration: underline; }
   cursor: pointer;
 }
 
-.hist-legend {
+.hist-legend, .app-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 12px;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
   font-family: var(--mono);
   font-size: 11px;
   color: var(--ink-soft);
@@ -427,7 +443,7 @@ a:hover { text-decoration: underline; }
 .phase-rows {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .kernel-grid {
@@ -438,12 +454,12 @@ a:hover { text-decoration: underline; }
 
 .phase-row, .bar-row {
   display: grid;
-  grid-template-columns: 128px 1fr 94px;
+  grid-template-columns: 132px 1fr 90px;
   align-items: center;
   gap: 10px;
 }
 .bar-row {
-  grid-template-columns: 128px 1fr 122px;
+  grid-template-columns: 132px 1fr 122px;
 }
 
 .row-name {
@@ -456,16 +472,16 @@ a:hover { text-decoration: underline; }
   white-space: nowrap;
 }
 
-.overlay-stack { display: flex; flex-direction: column; gap: 4px; }
+.overlay-stack { display: flex; flex-direction: column; gap: 3px; }
 .stacked-track, .bar-track {
-  height: 18px;
+  height: 17px;
   background: var(--paper-deep);
   border-radius: 4px;
   overflow: hidden;
   display: flex;
   align-items: center;
 }
-.stacked-track.compact, .bar-track.compact { height: 12px; }
+.stacked-track.compact, .bar-track.compact { height: 11px; }
 .stacked-bar {
   height: 100%;
   display: flex;
@@ -495,6 +511,58 @@ a:hover { text-decoration: underline; }
   font-size: 10.5px;
   font-weight: 400;
   color: var(--ink-soft);
+}
+
+/* App Carveout Cards */
+.app-grid {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.app-card {
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  padding: 12px 14px;
+}
+
+.app-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  border-radius: 5px;
+  background: var(--paper);
+  border: 1px solid var(--rule-soft);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+.app-kpis b { color: var(--ink); }
+
+.app-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.app-row {
+  display: grid;
+  grid-template-columns: 196px 1fr 142px;
+  align-items: center;
+  gap: 10px;
+}
+.app-row-name {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* History SVG */
@@ -545,5 +613,6 @@ a:hover { text-decoration: underline; }
 @media (max-width: 1080px) {
   .profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .split-even, .kernel-grid { grid-template-columns: 1fr; }
+  .split-even, .kernel-grid, .app-grid { grid-template-columns: 1fr; }
+  .app-row { grid-template-columns: 148px 1fr 126px; }
 }

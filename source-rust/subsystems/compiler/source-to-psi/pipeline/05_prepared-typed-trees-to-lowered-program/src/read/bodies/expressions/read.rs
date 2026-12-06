@@ -180,7 +180,7 @@ impl<'t> Program<'t> {
                 let formed = IntegerType::new(integer.sign(), 64)
                     .map_err(|_| refuse_at(id, Unserved::Typing("literal")))?;
                 let (value, formed) =
-                    self.literal(id, literal, Some(ScalarType::Integer(formed)))?;
+                    self.literal(id, literal, Some(ScalarType::Integer(formed)), source)?;
                 let operand = Expression {
                     call_context: None,
                     kind: ExpressionKind::Integer(value),
@@ -206,27 +206,8 @@ impl<'t> Program<'t> {
                 (ExpressionKind::Float(value), ScalarType::IeeeFloat(format))
             }
             ExpressionNode::Integer(literal) => {
-                // Reject a suffixed literal whose type differs from its context (such as
-                // `1u16` in a `u8` slot); receiving types never implicitly convert scalars.
-                if literal.landing().is_some()
-                    && let Some(expected) = expected_scalar
-                {
-                    let (_, landed) = self.integer_literal_expression(id, literal, None)?;
-                    if ScalarType::Integer(landed) != expected {
-                        return Err(reject(
-                            id,
-                            source,
-                            format!(
-                                "this literal has scalar carrier `{}` but its context requires \
-                                 `{}`: there is no implicit scalar conversion at a receiving type",
-                                crate::read::rejections::scalar_named(ScalarType::Integer(landed)),
-                                crate::read::rejections::scalar_named(expected),
-                            ),
-                        ));
-                    }
-                }
                 let (kind, integer) =
-                    self.integer_literal_expression(id, literal, expected_scalar)?;
+                    self.integer_literal_expression(id, literal, expected_scalar, source)?;
                 let scalar = ScalarType::Integer(integer);
                 if let Some(policy) = literal
                     .landing()

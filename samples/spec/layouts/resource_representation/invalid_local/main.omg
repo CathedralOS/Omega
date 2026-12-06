@@ -31,6 +31,7 @@ WriteFirst<'buffer> satisfies BufferedEncoding<'buffer, Pair, FirstFrame<'buffer
 
         machine emit(request: Request<'buffer, Pair>) -> |conversion|::Result<FirstFrame<'buffer>, Failure<'buffer>>
         requires request.output.length >= 3u64
+        ensures result in |conversion|::Result::Ok
         {
             request.output[0u64] = 165u8;
             request.output[1u64] = request.value.first;
@@ -83,6 +84,7 @@ WriteSecond<'buffer> satisfies BufferedEncoding<'buffer, Pair, SecondFrame<'buff
 
         machine emit(request: Request<'buffer, Pair>) -> |conversion|::Result<SecondFrame<'buffer>, Failure<'buffer>>
         requires request.output.length >= 3u64
+        ensures result in |conversion|::Result::Ok
         {
             request.output[0u64] = 90u8;
             request.output[1u64] = request.value.last;

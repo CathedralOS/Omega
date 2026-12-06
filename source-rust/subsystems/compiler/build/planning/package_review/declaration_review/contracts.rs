@@ -30,11 +30,60 @@ pub(in crate::planning::package_review) struct ContractScope<'a> {
     pub subject: Option<(SymbolHandle, TypeReferenceHandle)>,
     pub statics:
         arena::RootRows<'a, source_compiler::representations::source_state::data::TypeParameter>,
-    pub parameters: arena::RootRows<
-        'a,
-        source_compiler::representations::source_state::signature::StateParameter,
-    >,
+    pub parameters: ContractParameters<'a>,
     pub result: Option<TypeReferenceHandle>,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::planning::package_review) enum ContractParameters<'a> {
+    Callable(
+        arena::RootRows<
+            'a,
+            source_compiler::representations::source_state::signature::StateParameter,
+        >,
+    ),
+    Mathematical(&'a [(SymbolHandle, TypeReferenceHandle)]),
+}
+
+impl Default for ContractParameters<'_> {
+    fn default() -> Self {
+        Self::Callable(Default::default())
+    }
+}
+
+impl<'a>
+    From<
+        arena::RootRows<
+            'a,
+            source_compiler::representations::source_state::signature::StateParameter,
+        >,
+    > for ContractParameters<'a>
+{
+    fn from(
+        value: arena::RootRows<
+            'a,
+            source_compiler::representations::source_state::signature::StateParameter,
+        >,
+    ) -> Self {
+        Self::Callable(value)
+    }
+}
+
+impl ContractParameters<'_> {
+    fn find(self, symbol: SymbolHandle) -> Option<(usize, TypeReferenceHandle)> {
+        match self {
+            Self::Callable(rows) => rows.iter().enumerate().find_map(|(position, row)| {
+                (row.symbol == symbol).then_some((position, row.type_reference))
+            }),
+            Self::Mathematical(rows) => {
+                rows.iter()
+                    .enumerate()
+                    .find_map(|(position, &(formal, reference))| {
+                        (formal == symbol).then_some((position, reference))
+                    })
+            }
+        }
+    }
 }
 
 impl PolicySource<'_> {
@@ -224,8 +273,8 @@ impl PolicySource<'_> {
                         _ => Err(unavailable("a non-value contract binder")),
                     };
                 }
-                if let Some(parameter) = scope.parameters.iter().find(|p| p.symbol == name.symbol) {
-                    return Ok(Some(parameter.type_reference));
+                if let Some((_, reference)) = scope.parameters.find(name.symbol) {
+                    return Ok(Some(reference));
                 }
                 if name.reserved_result_of == scope.owner
                     && scope.owner.is_valid()
@@ -611,11 +660,7 @@ impl PolicySource<'_> {
                         u32::try_from(position)
                             .map_err(|_| unavailable("a contract static binder ordinal"))?,
                     )
-                } else if let Some(position) = scope
-                    .parameters
-                    .iter()
-                    .position(|p| p.symbol == name.symbol)
-                {
+                } else if let Some((position, _)) = scope.parameters.find(name.symbol) {
                     Expression::Parameter(
                         u32::try_from(position)
                             .map_err(|_| unavailable("a contract parameter ordinal"))?,
@@ -933,21 +978,28 @@ impl PolicySource<'_> {
                     let retained = applied_types.is_some()
                         || match source.symbols.get(selected).kind {
                             symbols::SymbolKind::MathematicalDefinition => {
-                                // The source commitment and declaration path identify the definition.
-                                // A package-owned definition would need its own review record.
-                                matches!(
-                                    nominal.owner,
-                                    PackageReviewNominalOwner::ToolchainSource(_)
-                                ) && source.mathematical_definitions().iter().any(|definition| {
-                                    definition.symbol == selected
-                                        && definition.is_public
-                                        && definition.binders.is_empty()
-                                        && definition.parameters.len() == call.arguments.len()
-                                        && matches!(
-                                            definition.body,
-                                            MathematicalBody::Definition(_)
-                                        )
-                                })
+                                // A toolchain definition is committed by its source. A definition
+                                // in this Product also has its own public policy row.
+                                let retained_owner = match nominal.owner {
+                                    PackageReviewNominalOwner::ToolchainSource(_) => true,
+                                    PackageReviewNominalOwner::Package(package)
+                                        if self.sources().package_identity() == Some(package) =>
+                                    {
+                                        self.owns(selected, package)?
+                                    }
+                                    _ => false,
+                                };
+                                retained_owner
+                                    && source.mathematical_definitions().iter().any(|definition| {
+                                        definition.symbol == selected
+                                            && definition.is_public
+                                            && definition.binders.is_empty()
+                                            && definition.parameters.len() == call.arguments.len()
+                                            && matches!(
+                                                definition.body,
+                                                MathematicalBody::Definition(_)
+                                            )
+                                    })
                             }
                             symbols::SymbolKind::State => {
                                 let parent = source.symbols.get(selected).parent;

@@ -42,6 +42,31 @@ Shell parsing, PATH lookup, and file-association dispatch never occur. If the
 host cannot encode the arguments for the bound program's calling convention, it
 returns `StartFailed`.
 
+## Hosted argument boundaries and encoding
+
+Named decision `hosted-argument-convention`.
+
+A portable argument reader preserves one element per argument, in order,
+including empty elements. An empty element is distinct from end of input and
+from insufficient caller storage. On POSIX the native reader exposes the
+original NUL-free bytes, including non-UTF-8 pathnames.
+
+On Windows the portable reader obtains the original UTF-16 command line with
+`GetCommandLineW` and applies the Microsoft wide C startup argument rules.
+Slot zero uses the special program-name rule, which lets quotes protect spaces
+in the name. Later arguments use the ordinary C rules for whitespace, quotes,
+and runs of backslashes before quotes. For example, the raw line
+`editor.exe "notes draft.txt" ""` yields three elements: `editor.exe`,
+`notes draft.txt`, and the empty string. The launcher quotes arguments for this
+convention so spaces, literal quotes, and trailing backslashes round-trip.
+[Microsoft C argument rules](https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments)
+
+The reader converts each Windows argument to UTF-8. A valid surrogate pair
+represents one Unicode scalar. An unpaired surrogate produces an explicit
+encoding error identifying the argument index. Conversion must preserve the
+original characters. Native code that needs the exact UTF-16 code units may
+read the raw line under the platform's command-line access contract.
+
 ## Grant and delegation
 
 `omega build --allow ProgramLaunch` raises the root ceiling, and each

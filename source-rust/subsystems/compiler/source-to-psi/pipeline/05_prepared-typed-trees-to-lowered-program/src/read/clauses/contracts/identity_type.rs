@@ -62,6 +62,41 @@ impl Program<'_> {
                 .collect();
             return self.identity_in_template(id, call, copied, applied, vec![body], bindings);
         }
+        if let Some(instance) = self
+            .predicate_instance
+            .filter(|instance| instance.declaration == owner)
+            && let Some(application) = typed.domain_application(owner, instance.identity)
+        {
+            let missing = || {
+                refuse_at(
+                    id,
+                    Unserved::Contract("Identity lost its domain predicate application"),
+                )
+            };
+            let declaration = typed.domain_definition(owner).ok_or_else(missing)?;
+            let parameters = typed.domain_type_parameters(declaration);
+            if parameters.len() != application.arguments.len() {
+                return Err(missing());
+            }
+            let bindings = parameters
+                .iter()
+                .zip(&application.arguments)
+                .filter(|(parameter, _)| parameter.kind == TypeParameterKind::Type)
+                .map(|(parameter, &reference)| StaticMachineBinding {
+                    parameter: parameter.symbol,
+                    value: StaticMachineBindingValue::Type(reference),
+                })
+                .collect();
+            let facts = typed
+                .proof_facts
+                .span(declaration.facts)
+                .ok_or_else(missing)?;
+            let pending = facts
+                .iter()
+                .filter_map(|fact| fact.as_expression().copied())
+                .collect();
+            return self.identity_in_template(id, call, copied, applied, pending, bindings);
+        }
         for instance in [owner, typed.symbols.get(owner).parent] {
             // A machine instantiation, or a trait requirement closed at an
             // implementation's arguments: both copy the template's call with

@@ -106,10 +106,6 @@ fn each_expression_kind_outside_the_subset_is_refused_by_name() {
             "expression undetermined NaN",
         ),
         (
-            ExpressionNode::Integer(IntegerLiteral::from_value(3)),
-            "expression anonymous integer literal without an expected type",
-        ),
-        (
             ExpressionNode::Name(TableNamePath::default()),
             "spelling name without a symbol",
         ),
@@ -2729,5 +2725,154 @@ fn a_comparison_of_embedded_integers_is_a_mathematical_proposition() {
     assert_eq!(
         detail(&served, spelled_embed),
         "call target is not a machine declaration"
+    );
+}
+
+#[test]
+fn integer_literal_landing_rejects_missing_mismatched_and_out_of_range_destinations() {
+    use numeric_literals::{IntegerLanding, LandedIntegerType};
+    use numerics::arithmetic::ArithmeticDomain;
+    use terminal_check_tables::RefusalReason;
+    use terminal_check_tables::values::RigidType;
+
+    let (mut typed, [caller, _]) = unit_machines();
+    let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let u8_scalar = ScalarType::Integer(u8_type);
+    let u8_value = crate::body::ValueType::plain(u8_scalar);
+
+    let anon_small = typed
+        .expression_table
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
+    let anon_large = typed
+        .expression_table
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(300)));
+    let suffixed_u64 = typed.expression_table.insert(ExpressionNode::Integer(
+        IntegerLiteral::from_value(3).with_landing(IntegerLanding {
+            landed_type: LandedIntegerType::U64,
+            domain: ArithmeticDomain::Exact,
+        }),
+    ));
+    let suffixed_u8 = typed.expression_table.insert(ExpressionNode::Integer(
+        IntegerLiteral::from_value(3).with_landing(IntegerLanding {
+            landed_type: LandedIntegerType::U8,
+            domain: ArithmeticDomain::Exact,
+        }),
+    ));
+
+    let mut program = Program::new(&typed, false);
+    let id = program.reserve_row(caller).unwrap();
+
+    // Positive twins: an anonymous literal lands in an expected integer carrier,
+    // and a suffixed literal matching that carrier succeeds.
+    let landed_anon = program
+        .expression(id, &[], anon_small, Some(u8_value))
+        .unwrap();
+    assert_eq!(landed_anon.result, Some(u8_value));
+    assert_eq!(
+        landed_anon.kind,
+        ExpressionKind::Integer(IntegerValue::Unsigned(3))
+    );
+    let landed_suffixed = program
+        .expression(id, &[], suffixed_u8, Some(u8_value))
+        .unwrap();
+    assert_eq!(landed_suffixed.result, Some(u8_value));
+
+    let clause_scope = ClauseScope {
+        logical: None,
+        subject: None,
+        formal_fields: false,
+        slots: &[],
+        values: &[],
+        bound: &[],
+        owner: caller,
+        result: ResultTerm::Absent("result in an entry clause"),
+    };
+    let (clause_term, clause_type) = program
+        .clause_term(
+            id,
+            &clause_scope,
+            anon_small,
+            ClauseUse::Scalar(Some(u8_scalar)),
+        )
+        .unwrap()
+        .scalar(id)
+        .unwrap();
+    assert_eq!(clause_type, u8_value);
+    assert_eq!(
+        clause_term,
+        ScalarTerm::Integer {
+            scalar_type: u8_type,
+            value: IntegerValue::Unsigned(3),
+        }
+    );
+
+    // Negative twins: missing expected type, rigid/non-integer destinations,
+    // mismatched suffix, and out-of-range values are program rejections
+    // (`Violation`), never `Unsupported`.
+    let expect_rejected = |refusal: crate::Refusal, expected_fragment: &str| {
+        assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+        assert!(
+            refusal.detail.contains(expected_fragment),
+            "expected `{expected_fragment}` in `{}`",
+            refusal.detail
+        );
+    };
+
+    expect_rejected(
+        program.expression(id, &[], anon_small, None).unwrap_err(),
+        "this anonymous integer literal has no expected integer type",
+    );
+    expect_rejected(
+        program
+            .expression(
+                id,
+                &[],
+                anon_small,
+                Some(crate::body::ValueType::Rigid(RigidType(1))),
+            )
+            .unwrap_err(),
+        "this anonymous integer literal has no expected integer type",
+    );
+    expect_rejected(
+        program
+            .expression(
+                id,
+                &[],
+                anon_small,
+                Some(crate::body::ValueType::plain(ScalarType::Boolean)),
+            )
+            .unwrap_err(),
+        "this integer literal cannot land in `bool`",
+    );
+    expect_rejected(
+        program
+            .expression(id, &[], suffixed_u64, Some(u8_value))
+            .unwrap_err(),
+        "this literal has scalar carrier `u64` but its context requires `u8`",
+    );
+    expect_rejected(
+        program
+            .expression(id, &[], anon_large, Some(u8_value))
+            .unwrap_err(),
+        "this integer literal has value 300, which does not fit in `u8`",
+    );
+    expect_rejected(
+        program
+            .clause_term(id, &clause_scope, anon_small, ClauseUse::Scalar(None))
+            .err()
+            .expect("missing expected type in clause must reject"),
+        "this anonymous integer literal has no expected integer type",
+    );
+    expect_rejected(
+        program
+            .clause_term(
+                id,
+                &clause_scope,
+                anon_large,
+                ClauseUse::Scalar(Some(u8_scalar)),
+            )
+            .err()
+            .expect("out-of-range literal in clause must reject"),
+        "this integer literal has value 300, which does not fit in `u8`",
     );
 }
