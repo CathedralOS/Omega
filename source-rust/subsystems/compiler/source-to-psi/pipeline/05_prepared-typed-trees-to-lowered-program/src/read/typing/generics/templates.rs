@@ -268,9 +268,10 @@ impl<'t> Program<'t> {
         argument: &StaticMachineArgument,
         required: &(Vec<ValueType>, ValueType),
         values: &mut Vec<ClauseValue>,
+        source: crate::SourceOrigin,
     ) -> Checked<u32> {
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
-        let (_, member, result) = self.passed_machine(id, argument, required)?;
+        let (_, member, result) = self.passed_machine(id, argument, required, source)?;
         let ValueType::Record(record, ..) = result else {
             return Err(unserved(
                 "machine argument whose result is not mathematical data",
@@ -300,13 +301,18 @@ impl<'t> Program<'t> {
         id: MachineId,
         argument: &StaticMachineArgument,
         required: &(Vec<ValueType>, ValueType),
+        source: crate::SourceOrigin,
     ) -> Checked<(PassedMachine, SymbolHandle, ValueType)> {
         let typed = self.typed;
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
-        if argument.application.is_some()
-            || argument.const_literal.is_some()
-            || argument.evidence_projection.is_some()
-        {
+        if argument.const_literal.is_some() || argument.evidence_projection.is_some() {
+            return Err(crate::reject(
+                id,
+                source,
+                "machine argument cannot be a constant literal or evidence projection",
+            ));
+        }
+        if argument.application.is_some() {
             return Err(unserved(
                 "machine argument of a generic mathematical machine with arguments of its own",
             ));
@@ -373,8 +379,10 @@ impl<'t> Program<'t> {
             )
         };
         if parameters != required.0 || result != required.1 {
-            return Err(unserved(
-                "machine argument whose signature differs from the machine parameter's",
+            return Err(crate::reject(
+                id,
+                source,
+                "machine argument signature differs from the declared machine parameter signature",
             ));
         }
         Ok((passed, member, result))
@@ -415,18 +423,32 @@ impl<'t> Program<'t> {
                 .iter()
                 .any(|parameter| parameter.symbol == target)
             {
-                return Err(unserved("call of a machine parameter of another machine"));
+                return Err(crate::reject(
+                    id,
+                    source,
+                    "call names a machine parameter of another machine",
+                ));
             }
             if !machine_arguments.is_empty() {
-                return Err(unserved("machine parameter called with machines"));
+                return Err(crate::reject(
+                    id,
+                    source,
+                    "machine parameter does not accept machine arguments",
+                ));
             }
             let formals = typed
                 .state_parameters
                 .span(signature.parameters)
                 .ok_or_else(|| unserved("machine parameter lost its parameters"))?;
             if formals.len() != arguments.len() {
-                return Err(unserved(
-                    "machine parameter called with the wrong number of arguments",
+                return Err(crate::reject(
+                    id,
+                    source,
+                    format!(
+                        "machine parameter expects {} value argument(s), got {}",
+                        formals.len(),
+                        arguments.len()
+                    ),
                 ));
             }
             let mut read = Vec::with_capacity(arguments.len());
@@ -434,7 +456,14 @@ impl<'t> Program<'t> {
                 let ty = self.value_type(id, formal.type_reference)?;
                 let value = self.expression(id, slots, argument, Some(ty))?;
                 if value.result != Some(ty) {
-                    return Err(unserved("machine parameter argument of another type"));
+                    return Err(self.mistyped(
+                        id,
+                        value.source,
+                        crate::read::rejections::Destination::Parameter,
+                        Some(ty),
+                        value.result,
+                        "machine parameter argument of another type",
+                    ));
                 }
                 read.push(value);
             }
@@ -457,8 +486,10 @@ impl<'t> Program<'t> {
             .generic_mathematical_origin(entered)
         {
             Some(_) if !machine_arguments.is_empty() => {
-                return Err(unserved(
-                    "call of a closed copy of a generic mathematical machine with machines of its own",
+                return Err(crate::reject(
+                    id,
+                    source,
+                    "closed application of a generic mathematical machine does not accept additional machine arguments",
                 ));
             }
             Some(origin) => origin,
@@ -474,13 +505,19 @@ impl<'t> Program<'t> {
         let declared = self.required_machine(id, template, "mathematical machine template")?;
         let required = self.required_callables(id, declared)?;
         if required.len() != selected.len() {
-            return Err(unserved(
-                "generic mathematical machine applied to the wrong number of machines",
+            return Err(crate::reject(
+                id,
+                source,
+                format!(
+                    "generic mathematical machine expects {} machine argument(s), got {}",
+                    required.len(),
+                    selected.len()
+                ),
             ));
         }
         let mut machines = Vec::with_capacity(selected.len());
         for (&argument, required) in selected.iter().zip(&required) {
-            machines.push(self.passed_machine(id, argument, required)?.0);
+            machines.push(self.passed_machine(id, argument, required, source)?.0);
         }
         let callee = self.machine(template)?;
         let call = self.call(id, slots, template, arguments, source, None)?;
@@ -650,6 +687,7 @@ impl<'t> Program<'t> {
                             &call.machine_arguments,
                             arguments,
                             &mut body,
+                            crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                         )?;
                     }
                     StatementNode::Transition(transition)
@@ -761,9 +799,11 @@ impl<'t> Program<'t> {
             &call.machine_arguments,
             arguments,
             body,
+            crate::SourceOrigin::of(typed.expression_table.source_span(expression)),
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn template_citation(
         &mut self,
         id: MachineId,
@@ -772,6 +812,7 @@ impl<'t> Program<'t> {
         machine_arguments: &[StaticMachineArgument],
         arguments: &[ExpressionHandle],
         body: &mut TemplateBody,
+        source: crate::SourceOrigin,
     ) -> Checked<()> {
         let typed = self.typed;
         let unserved = |what| refuse_at(id, Unserved::Machine(what));
@@ -824,7 +865,13 @@ impl<'t> Program<'t> {
                 ));
             }
             for (&argument, required) in machine_arguments.iter().zip(&required) {
-                terms.push(self.machine_argument(id, argument, required, &mut body.values)?);
+                terms.push(self.machine_argument(
+                    id,
+                    argument,
+                    required,
+                    &mut body.values,
+                    source,
+                )?);
             }
         }
         for (formal, &argument) in formals.iter().zip(arguments) {

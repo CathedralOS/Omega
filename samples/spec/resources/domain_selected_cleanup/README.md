@@ -205,3 +205,39 @@ Measured on `macos_x86_64` with the current-source release producer built from
 passed all 18 samples (9/9 positives passed with native wait status 0 and Psi
 returned unit, giving native/Psi agreement; 9/9 `invalid_*` twins rejected at
 their pinned obligation).
+
+## Windows x86-64 qualification
+
+At `22a642ad41c9a5b1781524a0b2a2fbdb020c45ce` on a Windows x86-64 host, a fresh
+release build (`cargo build --release -j 4 -p omega`, `CARGO_INCREMENTAL=0`)
+passed both maintained projects under `samples/spec/resources/domain_selected_cleanup`:
+- `local` compiled to a native PE executable that exited 0 with empty stdout
+  and stderr, and `omega run --target windows_x86_64` returned unit in Psi with
+  empty stdout and stderr (native/Psi agreement).
+- `invalid_local` exited 1 on both `--check` and full native build, matching
+  both diagnostic fragments in its `sample.json`
+  (`cannot prove requires contract for call release_keeper` and
+  `keeper.code == 7`).
+
+The same release compiler also ran all 18 historical placement projects
+recovered from `26430356ee6d0~1` (prior to the nine-place collapse in `#8765`,
+with the mechanical `let mutable` to `mutable` update from `#8912` and
+unchanged inputs, contracts, Build provider selections, and `sample.json`
+oracles):
+- All nine positive places (`local`, `field`, `parameter`, `call_result`,
+  `match_join`, `const_name`, `other_state`, `other_machine`, and `target_body`
+  with Build-owned `X86BodyCheck`/`X86Consume` provider selection) exited 0
+  natively and returned unit in Psi with empty stdout and stderr (native/Psi
+  agreement).
+- All nine `invalid_*` twins exited 1 on `--check --target windows_x86_64` and
+  matched every pinned diagnostic fragment in their `sample.json`, including
+  `invalid_target_body` (`cannot prove requires clause 1 of the called machine`).
+
+Commands run for each positive and negative project:
+
+```powershell
+target\release\omega.exe --target windows_x86_64 --build-dir <out-build> <project>\build.omg
+<out-build>\omega-program.exe
+target\release\omega.exe run --target windows_x86_64 --outputs <out-psi> <project>\build.omg
+target\release\omega.exe --check --target windows_x86_64 --build-dir <out-check> <invalid-project>\build.omg
+```

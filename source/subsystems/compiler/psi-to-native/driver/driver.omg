@@ -5,6 +5,26 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/check.omg as chk;
 use emit.omg as x64;
 use emit_arm64.omg as arm64;
+use regalloc.omg as ra;
+
+public machine emit_body_with_plan(
+    target: u8,
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    plan: @mutable |ra|::RegAllocPlan,
+    out: @mutable |x64|::OutputBuffer
+) -> bool terminates? {
+    transition target {
+        1 -> |x64|::emit_x64_append_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
+        2 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_AAPCS64, out),
+        3 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_MACOS_ARM64, out),
+        4 -> |x64|::emit_x64_append_plan(prog, ir, cs, |x64|::ABI_WIN64, plan, out),
+        5 -> |arm64|::emit_arm64_append(prog, ir, cs, |arm64|::ABI_WIN_ARM64, out),
+        6 -> |x64|::emit_x64_append_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
+        _ -> false
+    }
+}
 
 public machine emit_body(
     target: u8,

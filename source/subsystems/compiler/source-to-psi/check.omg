@@ -273,6 +273,15 @@ data NllUses {
     val_last_use: [u16; 1024];  // max InstId that uses ValId v (0 if never used)
 }
 
+data WorkScratch {
+    max_in: [u64; 512];
+    reached: [u8; 512];
+    has_unknown: u8;
+    has_nofinite: u8;
+    max_ret_work: u64;
+    max_callee_wcsu: u64;
+}
+
 // Copies share an identity until a write supplies a new value. A zero
 // mask means the checker has no tag evidence for this observation.
 data CaseValue [copy] {
@@ -599,6 +608,15 @@ public data CheckState {
     tb_ur_slot: [u8; 64];
     tb_ur_lhs: [u16; 64];
     tb_ur_rhs: [u16; 64];
+    // Reusable per-machine scratch (eliminates per-call stack zero-init in check.omg and psi_opt.omg):
+    nll_uses: NllUses;
+    work_scratch: WorkScratch;
+    opt_is_const: [u8; 1024];
+    opt_cval: [u64; 1024];
+    opt_reached: [u8; 256];
+    opt_alias: [u16; 1024];
+    opt_pv: [u16; 128];
+    opt_uses: [u16; 1024];
 }
 
 machine tb_log_val(cs: @mutable CheckState, v: u64)
@@ -781,6 +799,7 @@ public machine reset_check_state(cs: @mutable CheckState) terminates? {
     let dwc: u64 = cs.witness_loan_count as u64;
     let m17d: u8 = cs.m17_dirty;
     let ddev: u64 = cs.dev_loan_count as u64;
+    let had_extra_v: bool = cs.any_erased != 0 || cs.has_subterm != 0 || dl > 0;
     cs.ok = false;
     cs.err_kind = CHK_OK;
     cs.err_inst = 0;
@@ -882,7 +901,13 @@ public machine reset_check_state(cs: @mutable CheckState) terminates? {
         _ -> {}
     };
     match dp > 0 { true -> clear_places(cs, 1, dp), _ -> {} };
-    match dv > 0 { true -> clear_vals(cs, 1, dv), _ -> {} };
+    match dv > 0 {
+        true -> match had_extra_v {
+            true -> clear_vals(cs, 1, dv),
+            _ -> clear_vals_fast(cs, 1, dv)
+        },
+        _ -> {}
+    };
     match dl > 0 { true -> clear_loans(cs, 1, dl), _ -> {} };
     match doc > 0 { true -> clear_openings(cs, 1, doc), _ -> {} };
     match dwc > 0 { true -> clear_wloans(cs, 1, dwc), _ -> {} };
@@ -1000,15 +1025,39 @@ public machine reset_check_state(cs: @mutable CheckState) terminates? {
         transition { _ -> clear_places(cs, i + 1, lim) }
     }
 
+    machine clear_vals_fast(cs: @mutable CheckState, i: u64, lim: u64) terminates? {
+        transition {
+            lim > 0 && i <= 1020 && i + 3 <= lim -> do_vf4(cs, i, lim),
+            i <= lim && lim > 0 && i < 1024 -> do_vf(cs, i, lim),
+            _ -> {}
+        }
+    }
+    machine do_vf4(cs: @mutable CheckState, i: u64, lim: u64)
+    requires i <= 1020 terminates? {
+        cs.val_known[i] = 0; cs.read_case[i] = CaseValue { .. }; cs.val_tag_place[i] = 0; cs.val_flt_flags[i] = 0; cs.val_callable_decl[i] = 0;
+        cs.val_known[i + 1] = 0; cs.read_case[i + 1] = CaseValue { .. }; cs.val_tag_place[i + 1] = 0; cs.val_flt_flags[i + 1] = 0; cs.val_callable_decl[i + 1] = 0;
+        cs.val_known[i + 2] = 0; cs.read_case[i + 2] = CaseValue { .. }; cs.val_tag_place[i + 2] = 0; cs.val_flt_flags[i + 2] = 0; cs.val_callable_decl[i + 2] = 0;
+        cs.val_known[i + 3] = 0; cs.read_case[i + 3] = CaseValue { .. }; cs.val_tag_place[i + 3] = 0; cs.val_flt_flags[i + 3] = 0; cs.val_callable_decl[i + 3] = 0;
+        transition { _ -> clear_vals_fast(cs, i + 4, lim) }
+    }
+    machine do_vf(cs: @mutable CheckState, i: u64, lim: u64)
+    requires i < 1024 terminates? {
+        cs.val_known[i] = 0;
+        cs.read_case[i] = CaseValue { .. }; cs.val_tag_place[i] = 0;
+        cs.val_flt_flags[i] = 0;
+        cs.val_callable_decl[i] = 0;
+        transition { _ -> clear_vals_fast(cs, i + 1, lim) }
+    }
+
     machine clear_vals(cs: @mutable CheckState, i: u64, lim: u64) terminates? {
         transition {
-            lim > 0 && i <= 508 && i + 3 <= lim -> do_v4(cs, i, lim),
+            lim > 0 && i <= 1020 && i + 3 <= lim -> do_v4(cs, i, lim),
             i <= lim && lim > 0 && i < 1024 -> do_v(cs, i, lim),
             _ -> {}
         }
     }
     machine do_v4(cs: @mutable CheckState, i: u64, lim: u64)
-    requires i <= 508 terminates? {
+    requires i <= 1020 terminates? {
         cs.val_known[i] = 0; cs.read_case[i] = CaseValue { .. }; cs.val_tag_place[i] = 0; cs.val_loan_id[i] = 0; cs.val_erased[i] = 0; cs.struct_subterm_of[i] = 0; cs.val_flt_flags[i] = 0; cs.val_callable_decl[i] = 0;
         cs.val_known[i + 1] = 0; cs.read_case[i + 1] = CaseValue { .. }; cs.val_tag_place[i + 1] = 0; cs.val_loan_id[i + 1] = 0; cs.val_erased[i + 1] = 0; cs.struct_subterm_of[i + 1] = 0; cs.val_flt_flags[i + 1] = 0; cs.val_callable_decl[i + 1] = 0;
         cs.val_known[i + 2] = 0; cs.read_case[i + 2] = CaseValue { .. }; cs.val_tag_place[i + 2] = 0; cs.val_loan_id[i + 2] = 0; cs.val_erased[i + 2] = 0; cs.struct_subterm_of[i + 2] = 0; cs.val_flt_flags[i + 2] = 0; cs.val_callable_decl[i + 2] = 0;
@@ -1920,8 +1969,33 @@ machine bump_call_arg_uses(ir: @|fir|::FlatIR, first_a: u64, argc: u64, idx: u64
 
 // Compute NLL last-use instruction index for every PlaceId and ValId (2-state forward + 2-state reverse pass).
 machine compute_nll_uses(ir: @|fir|::FlatIR, uses: @mutable NllUses) terminates? {
+    clr_p(uses, 1, ir.place_count);
+    clr_v(uses, 1, ir.val_count);
     fwd_walk(ir, 1, uses);
     rev_walk(ir, ir.inst_count, uses);
+
+    machine clr_p(uses: @mutable NllUses, i: u64, lim: u64) terminates? {
+        transition i <= lim && i < 128 {
+            true -> step_cp(uses, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_cp(uses: @mutable NllUses, i: u64, lim: u64)
+    requires i < 128 terminates? {
+        uses.place_last_use[i] = 0;
+        transition { _ -> clr_p(uses, i + 1, lim) }
+    }
+    machine clr_v(uses: @mutable NllUses, i: u64, lim: u64) terminates? {
+        transition i <= lim && i < 1024 {
+            true -> step_cv(uses, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_cv(uses: @mutable NllUses, i: u64, lim: u64)
+    requires i < 1024 terminates? {
+        uses.val_last_use[i] = 0;
+        transition { _ -> clr_v(uses, i + 1, lim) }
+    }
 
     machine fwd_walk(ir: @|fir|::FlatIR, idx: u64, uses: @mutable NllUses) terminates? {
         transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
@@ -1961,6 +2035,7 @@ machine compute_nll_uses(ir: @|fir|::FlatIR, uses: @mutable NllUses) terminates?
             82 -> { bump_place_use(uses, ins.arg0, idx); bump_place_use(uses, ins.arg1, idx); },
             83 -> { bump_place_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
             84 -> { bump_place_use(uses, ins.dst, idx); bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            177 -> bump_val_use(uses, ins.arg0, idx), // OP_BYTE_OBS
             85 -> bump_val_use(uses, ins.arg0, idx),
             86 -> { bump_place_use(uses, ins.dst, idx); bump_val_use(uses, ins.arg0, idx); },
             87 -> bump_place_use(uses, ins.arg0, idx),
@@ -2045,22 +2120,22 @@ machine compute_nll_uses(ir: @|fir|::FlatIR, uses: @mutable NllUses) terminates?
 
 // Expire loans whose last use <= idx (deepest-first cascade, bounded 2-state loop).
 // Returns false (CHK_RESTORE_MISSING) if an expiring borrow has an open restoration window.
-machine expire_nll_loans(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, cs: @mutable CheckState) -> bool terminates? {
+machine expire_nll_loans(ir: @|fir|::FlatIR, idx: u64, cs: @mutable CheckState) -> bool terminates? {
     // Run pass 2 only when pass 1 closed at least one loan (so a child closing can restore a parent ending at <= idx).
-    let r1: u8 = scan_once(ir, uses, idx, 1, 1, cs);
+    let r1: u8 = scan_once(ir, idx, 1, 1, cs);
     match r1 {
         0 -> false,
-        2 -> scan_once(ir, uses, idx, 1, 1, cs) != 0,
+        2 -> scan_once(ir, idx, 1, 1, cs) != 0,
         _ -> true
     }
 
-    machine scan_once(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, lid: u64, status: u8, cs: @mutable CheckState) -> u8 terminates? {
+    machine scan_once(ir: @|fir|::FlatIR, idx: u64, lid: u64, status: u8, cs: @mutable CheckState) -> u8 terminates? {
         transition lid <= cs.loan_count && lid < 32 {
-            true -> step_l(ir, uses, idx, lid, status, cs),
+            true -> step_l(ir, idx, lid, status, cs),
             _ -> status
         }
     }
-    machine step_l(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, lid: u64, status: u8, cs: @mutable CheckState) -> u8
+    machine step_l(ir: @|fir|::FlatIR, idx: u64, lid: u64, status: u8, cs: @mutable CheckState) -> u8
     requires lid < 32 terminates? {
         let active: u8 = cs.loan_active[lid];
         let ccnt: u8 = cs.loan_child_cnt[lid];
@@ -2068,24 +2143,24 @@ machine expire_nll_loans(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, cs: @muta
         let lval: u64 = cs.loan_val[lid] as u64;
         let is_param_root: bool = cs.loan_origin_param[lid] > 0 && cs.loan_origin_param[lid] < 255 && cs.loan_parent[lid] == 0 && cs.loan_val[lid] == 0;
         let lu: u64 = match car > 0 && car < 128 {
-            true -> uses.place_last_use[car] as u64,
-            _ -> match lval > 0 && lval < 1024 { true -> uses.val_last_use[lval] as u64, _ -> 0 }
+            true -> cs.nll_uses.place_last_use[car] as u64,
+            _ -> match lval > 0 && lval < 1024 { true -> cs.nll_uses.val_last_use[lval] as u64, _ -> 0 }
         };
         let ready: bool = active == LOAN_ACTIVE && ccnt == 0 && !is_param_root && lu > 0 && lu <= idx;
         transition ready {
-            true -> close_loan(ir, uses, idx, lid, car, cs),
-            _ -> scan_once(ir, uses, idx, lid + 1, status, cs)
+            true -> close_loan(ir, idx, lid, car, cs),
+            _ -> scan_once(ir, idx, lid + 1, status, cs)
         }
     }
-    machine close_loan(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, lid: u64, car: u64, cs: @mutable CheckState) -> u8
+    machine close_loan(ir: @|fir|::FlatIR, idx: u64, lid: u64, car: u64, cs: @mutable CheckState) -> u8
     requires lid < 32 terminates? {
         let rest_open: bool = car > 0 && car < 128 && cs.place_rest_mask[car] != 0;
         transition rest_open {
             true -> { _ = reject(cs, CHK_RESTORE_MISSING, idx, 0); 0 },
-            _ -> do_close(ir, uses, idx, lid, cs)
+            _ -> do_close(ir, idx, lid, cs)
         }
     }
-    machine do_close(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, lid: u64, cs: @mutable CheckState) -> u8
+    machine do_close(ir: @|fir|::FlatIR, idx: u64, lid: u64, cs: @mutable CheckState) -> u8
     requires lid < 32 terminates? {
         let kind: u8 = cs.loan_kind[lid];
         let root: u64 = cs.loan_root[lid] as u64;
@@ -2096,7 +2171,7 @@ machine expire_nll_loans(ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, cs: @muta
             _ -> {}
         };
         restore_parent(plid, cs);
-        scan_once(ir, uses, idx, lid + 1, 2, cs)
+        scan_once(ir, idx, lid + 1, 2, cs)
     }
     machine restore_parent(plid: u64, cs: @mutable CheckState) terminates? {
         transition plid > 0 && plid < 32 {
@@ -12186,9 +12261,52 @@ machine check_byte_obs_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
     machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
     requires dst < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS terminates? {
         let bty: u16 = |fir|::strip_domains(prog, ir.vals[a0].type_id);
+        let place: u64 = val_read_place(ir, a0);
+        // Only a shared input with a fixed binding denotes the same bytes across arbitrary control flow.
+        let fixed_input: bool = place > 0 && place < |fir|::MAX_PLACES
+            && ir.places[place].kind == |fir|::PLACE_PARAM && ir.places[place].mutable_flag == 0
+            && ir.places[place].type_id == |fir|::TY_SLICE && ir.places[place].elem_type == |fir|::TY_U8;
+        let known: u64 = match fixed_input { true -> known_observation(ir, cs, place, ins.imm, idx), _ -> 2 };
         transition {
-            cs.val_known[a0] != 1 || bty != |fir|::TY_SLICE -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            cs.val_known[a0] != 1 || bty != |fir|::TY_SLICE || view_element(ir, a0, idx) != |fir|::TY_U8 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            known <= 1 -> set_val_bounds(dst, SmInt { neg: 0, mag: known }, SmInt { neg: 0, mag: known }, cs),
             _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 1 }, cs)
+        }
+    }
+
+    machine view_element(ir: @|fir|::FlatIR, view: u64, before: u64) -> u16 terminates? {
+        let di: u64 = match view > 0 && view < |fir|::MAX_VALS { true -> ir.vals[view].def_inst, _ -> 0 };
+        transition di > 0 && di < before && di < |fir|::MAX_INSTS {
+            true -> element_of_inst(ir, ir.insts[di], di),
+            _ -> |fir|::TY_NONE
+        }
+        machine element_of_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, di: u64) -> u16 terminates? {
+            let place: u64 = match {
+                ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE -> ins.arg0,
+                ins.op == |fir|::OP_MAKE_SLICE || ins.op == |fir|::OP_MAKE_SUBSLICE || ins.op == |fir|::OP_BYTE_VIEW_EST -> ins.arg1,
+                _ -> 0
+            };
+            transition {
+                place > 0 && place < |fir|::MAX_PLACES -> ir.places[place].elem_type,
+                ins.op == |fir|::OP_STRIP_DOMAIN || ins.op == |fir|::OP_ADMIT_DOMAIN -> view_element(ir, ins.arg0, di),
+                _ -> |fir|::TY_NONE
+            }
+        }
+    }
+    // A preceding observation is evidence only where the CFG establishes its Boolean result. Two denotes an unknown Boolean.
+    machine known_observation(ir: @|fir|::FlatIR, cs: @CheckState, place: u64, bit: u64, before: u64) -> u64 terminates? {
+        transition before > 1 && before <= |fir|::MAX_INSTS {
+            true -> inspect(ir, cs, place, bit, before - 1),
+            _ -> 2
+        }
+        machine inspect(ir: @|fir|::FlatIR, cs: @CheckState, place: u64, bit: u64, i: u64) -> u64
+        requires i < |fir|::MAX_INSTS terminates? {
+            let prior: |fir|::Inst = ir.insts[i];
+            let v: u64 = prior.dst;
+            let proven: bool = prior.op == |fir|::OP_BYTE_OBS && prior.imm == bit && v > 0 && v < |fir|::MAX_VALS
+                && cs.val_known[v] == 1 && cs.val_lo_neg[v] == 0 && cs.val_lo[v] <= 1
+                && cs.val_hi_neg[v] == 0 && cs.val_hi[v] == cs.val_lo[v] && val_read_place(ir, prior.arg0) == place;
+            transition proven && v < |fir|::MAX_VALS { true -> cs.val_lo[v], _ -> known_observation(ir, cs, place, bit, i) }
         }
     }
 }
@@ -14199,18 +14317,23 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
 }
 
 // Standalone acyclic wrapper: run erasure gate + instruction checker + NLL expiry + taint propagation.
-machine check_and_prop_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool
+machine check_and_prop_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool
 requires idx < |fir|::MAX_INSTS terminates? {
-    let ok: bool = check_runtime_erased_flow(prog, ir, ins, idx, cs)
+    let op: u8 = ins.op;
+    let need_er_chk: bool = cs.any_erased != 0 || op == 3 || op == 64 || op == 70;
+    let ok: bool = (!need_er_chk || check_runtime_erased_flow(prog, ir, ins, idx, cs))
         && dispatch_check_inst(prog, ir, ins, idx, cs)
-        && (cs.has_nonparam_loan == 0 || expire_nll_loans(ir, uses, idx, cs));
+        && (cs.has_nonparam_loan == 0 || expire_nll_loans(ir, idx, cs));
     match ok {
         true -> {
             match ins.dst > cs.cur_val_max && ins.dst < |fir|::MAX_VALS {
                 true -> { cs.cur_val_max = ins.dst; },
                 _ -> {}
             };
-            propagate_val_erased(prog, ir, ins, cs);
+            match cs.any_erased != 0 || cs.has_subterm != 0 || ins.type_id > 18 || op == 2 || op == 14 {
+                true -> propagate_val_erased(prog, ir, ins, cs),
+                _ -> {}
+            };
         },
         _ -> {}
     };
@@ -14218,9 +14341,9 @@ requires idx < |fir|::MAX_INSTS terminates? {
 }
 
 // Check one straight-line basic block; stops at OP_BRANCH, OP_JUMP, OP_UNREACHABLE, dead path, or end-of-block (strict 2-state loop).
-machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, blk_id: u64, cs: @mutable CheckState) -> BlockOutcome terminates? {
+machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cs: @mutable CheckState) -> BlockOutcome terminates? {
     transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
-        true -> start_b(prog, ir, uses, blk_id, cs),
+        true -> start_b(prog, ir, blk_id, cs),
         _ -> err_out(cs, CHK_BAD_IR, 0, 0)
     }
 
@@ -14229,31 +14352,32 @@ machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, use
         BlockOutcome { ok: false, term_kind: TERM_FALLTHROUGH, cond_val: 0, true_blk: 0, false_blk: 0 }
     }
 
-    machine start_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, blk_id: u64, cs: @mutable CheckState) -> BlockOutcome
+    machine start_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cs: @mutable CheckState) -> BlockOutcome
     requires blk_id < |fir|::MAX_BLOCKS terminates? {
         let b: |fir|::Block = ir.blocks[blk_id];
         transition b.first_inst <= 1024 && b.inst_count <= 1024 && b.first_inst + b.inst_count <= 1024 {
-            true -> walk(prog, ir, uses, b.first_inst, b.first_inst + b.inst_count, cs),
+            true -> walk(prog, ir, b.first_inst, b.first_inst + b.inst_count, cs),
             _ -> err_out(cs, CHK_BAD_IR, 0, 0)
         }
     }
 
-    machine walk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, end_idx: u64, cs: @mutable CheckState) -> BlockOutcome terminates? {
+    machine walk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, end_idx: u64, cs: @mutable CheckState) -> BlockOutcome terminates? {
         transition {
             cs.blk_dead != 0 -> BlockOutcome { ok: true, term_kind: TERM_UNREACHABLE, cond_val: 0, true_blk: 0, false_blk: 0 },
-            idx < end_idx && idx < |fir|::MAX_INSTS -> step(prog, ir, uses, idx, end_idx, cs),
+            idx < end_idx && idx < |fir|::MAX_INSTS -> step(prog, ir, idx, end_idx, cs),
             _ -> BlockOutcome { ok: true, term_kind: TERM_FALLTHROUGH, cond_val: 0, true_blk: 0, false_blk: 0 }
         }
     }
 
-    machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, idx: u64, end_idx: u64, cs: @mutable CheckState) -> BlockOutcome
+    machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, end_idx: u64, cs: @mutable CheckState) -> BlockOutcome
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         transition {
+            ins.op == 0 -> walk(prog, ir, idx + 1, end_idx, cs),
             ins.op == |fir|::OP_UNREACHABLE -> err_out(cs, CHK_NON_EXHAUSTIVE, idx, ins.src_tok),
             ins.op == |fir|::OP_BRANCH -> check_br(ir, ins, idx, cs),
             ins.op == |fir|::OP_JUMP   -> BlockOutcome { ok: true, term_kind: TERM_JUMP, cond_val: 0, true_blk: ins.arg0, false_blk: 0 },
-            check_and_prop_inst(prog, ir, uses, ins, idx, cs) -> walk(prog, ir, uses, idx + 1, end_idx, cs),
+            check_and_prop_inst(prog, ir, ins, idx, cs) -> walk(prog, ir, idx + 1, end_idx, cs),
             _ -> BlockOutcome { ok: false, term_kind: TERM_FALLTHROUGH, cond_val: 0, true_blk: 0, false_blk: 0 }
         }
     }
@@ -14977,7 +15101,12 @@ requires slot < 16 terminates? {
         requires bp <= 1920, g < 128, q < 128, cnt < 32 terminates? {
             let f1: u8 = cs.cfg.place_flags[bp + q];
             let both_live: bool = q != g && (f1 & 1) == 1 && cs.place_live[q] == 1;
-            let nc: u64 = match both_live {
+            let same_q: bool = both_live
+                && cs.cfg.place_lo[bp + q] == cs.place_lo[q]
+                && cs.cfg.place_hi[bp + q] == cs.place_hi[q]
+                && ((f1 >> 1) & 1) == cs.place_lo_neg[q]
+                && ((f1 >> 2) & 1) == cs.place_hi_neg[q];
+            let nc: u64 = match both_live && !same_q {
                 true -> step_q_live(bp, f1, g, wz, take_s2, q, cnt, og, og2, oq, ofl, olo, ohi, cs),
                 _ -> cnt
             };
@@ -15509,28 +15638,28 @@ requires target < 512 terminates? {
 }
 
 // Standalone acyclic helper for checking one block in forward topological order.
-machine check_one_cfg_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, blk_id: u64, cs: @mutable CheckState) -> bool
+machine check_one_cfg_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cs: @mutable CheckState) -> bool
 requires blk_id < |fir|::MAX_BLOCKS terminates? {
     let s: u64 = cs.cfg.block_slot[blk_id] as u64;
     transition {
         s == 0 -> true,
-        s == 255 -> run_blk_live(prog, ir, uses, blk_id, cs),
-        s < 16 -> run_blk(prog, ir, uses, blk_id, s, cs),
+        s == 255 -> run_blk_live(prog, ir, blk_id, cs),
+        s < 16 -> run_blk(prog, ir, blk_id, s, cs),
         _ -> reject(cs, CHK_BAD_IR, 0, 0)
     }
-    machine run_blk_live(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, blk_id: u64, cs: @mutable CheckState) -> bool
+    machine run_blk_live(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cs: @mutable CheckState) -> bool
     requires blk_id < |fir|::MAX_BLOCKS terminates? {
         cs.cfg.block_slot[blk_id] = 0;
         cs.blk_dead = 0;
-        let res: BlockOutcome = check_linear_block(prog, ir, uses, blk_id, cs);
+        let res: BlockOutcome = check_linear_block(prog, ir, blk_id, cs);
         finish_blk(ir, blk_id, res, cs)
     }
-    machine run_blk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, blk_id: u64, slot: u64, cs: @mutable CheckState) -> bool
+    machine run_blk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, slot: u64, cs: @mutable CheckState) -> bool
     requires blk_id < |fir|::MAX_BLOCKS, slot < 16 terminates? {
         load_cfg_state(ir, slot, cs);
         cs.cfg.block_slot[blk_id] = 0;
         free_cfg_slot(cs, slot);
-        let res: BlockOutcome = check_linear_block(prog, ir, uses, blk_id, cs);
+        let res: BlockOutcome = check_linear_block(prog, ir, blk_id, cs);
         finish_blk(ir, blk_id, res, cs)
     }
     machine finish_blk(ir: @|fir|::FlatIR, blk_id: u64, res: BlockOutcome, cs: @mutable CheckState) -> bool
@@ -15665,12 +15794,12 @@ requires blk_id < |fir|::MAX_BLOCKS terminates? {
 }
 
 // Standalone multi-block CFG checker reusing `cs.cfg` (16-slot pool across up to 511 blocks).
-machine run_cfg_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, cs: @mutable CheckState) -> bool terminates? {
+machine run_cfg_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool terminates? {
     clear_block_slots(cs, 1, ir.block_count);
     clear_slot_used(cs, 1);
     seed_places(prog, ir, cs);
     cs.cfg.block_slot[1] = 255;
-    walk_blocks(prog, ir, uses, 1, cs)
+    walk_blocks(prog, ir, 1, cs)
 
     machine clear_block_slots(cs: @mutable CheckState, b: u64, lim: u64) terminates? {
         transition b <= lim && b < 512 {
@@ -15697,17 +15826,17 @@ machine run_cfg_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @
         transition { _ -> clear_slot_used(cs, s + 1) }
     }
 
-    machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, blk_id: u64, cs: @mutable CheckState) -> bool terminates? {
+    machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cs: @mutable CheckState) -> bool terminates? {
         transition blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
-            true -> step_block(prog, ir, uses, blk_id, cs),
+            true -> step_block(prog, ir, blk_id, cs),
             _ -> mark_ok(cs)
         }
     }
 
-    machine step_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, blk_id: u64, cs: @mutable CheckState) -> bool
+    machine step_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cs: @mutable CheckState) -> bool
     requires blk_id < |fir|::MAX_BLOCKS terminates? {
-        transition check_one_cfg_block(prog, ir, uses, blk_id, cs) {
-            true -> walk_blocks(prog, ir, uses, blk_id + 1, cs),
+        transition check_one_cfg_block(prog, ir, blk_id, cs) {
+            true -> walk_blocks(prog, ir, blk_id + 1, cs),
             _ -> false
         }
     }
@@ -15780,9 +15909,9 @@ machine commit_derived_effects(prog: @mutable |arena|::ProgramArena, decl_id: u6
 
 // --- Entry point ---
 
-machine run_single_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, cs: @mutable CheckState) -> bool terminates? {
+machine run_single_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool terminates? {
     seed_places(prog, ir, cs);
-    let res: BlockOutcome = check_linear_block(prog, ir, uses, 1, cs);
+    let res: BlockOutcome = check_linear_block(prog, ir, 1, cs);
     transition res.ok && (res.term_kind == TERM_FALLTHROUGH || res.term_kind == TERM_UNREACHABLE) {
         true -> mark_ok(cs),
         _ -> match !res.ok { true -> false, _ -> reject(cs, CHK_BAD_IR, 0, 0) }
@@ -15794,15 +15923,6 @@ machine run_single_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses:
 }
 
 // --- M12 Schedule-1 `logical_work` & WCSU post-pass (2-state topological DAG walk) ---
-
-data WorkScratch {
-    max_in: [u64; 512];
-    reached: [u8; 512];
-    has_unknown: u8;
-    has_nofinite: u8;
-    max_ret_work: u64;
-    max_callee_wcsu: u64;
-}
 
 machine work_add_cap(a: u64, b: u64) -> u64 terminates? {
     transition a <= 1000000000000 && b <= 1000000000000 {
@@ -15919,20 +16039,33 @@ machine compute_work_and_wcsu(prog: @mutable |arena|::ProgramArena, ir: @|fir|::
     }
     machine run_w(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, wcsu_limit: u64, cs: @mutable CheckState) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
-        mutable ws: WorkScratch;
-        ws.reached[1] = 1;
-        walk_b(prog, ir, 1, @mutable ws);
+        cs.work_scratch.has_unknown = 0;
+        cs.work_scratch.has_nofinite = 0;
+        cs.work_scratch.max_ret_work = 0;
+        cs.work_scratch.max_callee_wcsu = 0;
+        match ir.block_count == 1 {
+            true -> {
+                cs.work_scratch.max_in[1] = 0;
+                cs.work_scratch.reached[1] = 1;
+                scan_block_work(prog, ir, 1, @mutable cs.work_scratch);
+            },
+            _ -> {
+                clr_ws(@mutable cs.work_scratch, 1, ir.block_count);
+                cs.work_scratch.reached[1] = 1;
+                walk_b(prog, ir, 1, @mutable cs.work_scratch);
+            }
+        };
         let in_cyc: bool = prog.term.dirty != 0 && prog.term.in_cycle[did] != 0;
-        let st: u8 = match in_cyc || ws.has_unknown != 0 {
+        let st: u8 = match in_cyc || cs.work_scratch.has_unknown != 0 {
             true -> |arena|::WORK_UNKNOWN,
-            _ -> match ws.has_nofinite != 0 {
+            _ -> match cs.work_scratch.has_nofinite != 0 {
                 true -> |arena|::WORK_NO_FINITE,
                 _ -> |arena|::WORK_BOUNDED
             }
         };
-        let bnd: u64 = match st == |arena|::WORK_BOUNDED { true -> ws.max_ret_work, _ -> 0 };
+        let bnd: u64 = match st == |arena|::WORK_BOUNDED { true -> cs.work_scratch.max_ret_work, _ -> 0 };
         let frame_base: u64 = match ir.frame_bytes <= 100000 { true -> |fir|::align_up(ir.frame_bytes + 48, 16), _ -> 100048 };
-        let wcsu: u64 = work_add_cap(frame_base, ws.max_callee_wcsu);
+        let wcsu: u64 = work_add_cap(frame_base, cs.work_scratch.max_callee_wcsu);
         prog.work.dirty = 1;
         prog.work.work_status[did] = st;
         prog.work.work_bound[did] = bnd;
@@ -15945,6 +16078,18 @@ machine compute_work_and_wcsu(prog: @mutable |arena|::ProgramArena, ir: @|fir|::
             wcsu_fail -> reject(cs, CHK_WCSU_EXCEEDED, 0, 0),
             _ -> true
         }
+    }
+    machine clr_ws(ws: @mutable WorkScratch, b: u64, lim: u64) terminates? {
+        transition b <= lim && b < 512 {
+            true -> step_cws(ws, b, lim),
+            _ -> {}
+        }
+    }
+    machine step_cws(ws: @mutable WorkScratch, b: u64, lim: u64)
+    requires b < 512 terminates? {
+        ws.max_in[b] = 0;
+        ws.reached[b] = 0;
+        transition { _ -> clr_ws(ws, b + 1, lim) }
     }
     machine walk_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk: u64, ws: @mutable WorkScratch) terminates? {
         transition blk <= ir.block_count && blk < 512 {
@@ -16182,9 +16327,8 @@ machine check_machine_body(
     cs.admitted_unsafe_mask = prov_unsafe;
     cs.edge_unsafe_ceiling = prov_edge_ceil;
     seed_effect_ceilings(prog, ir.decl_id, cs);
-    mutable uses: NllUses;
     match ir.has_borrow != 0 {
-        true -> compute_nll_uses(ir, @mutable uses),
+        true -> compute_nll_uses(ir, @mutable cs.nll_uses),
         _ -> {}
     };
     let ok0: bool = match !prov_ok {
@@ -16194,8 +16338,8 @@ machine check_machine_body(
             _ -> match !check_machine_proof_sig(prog, ir, cs) {
                 true -> false,
                 _ -> match ir.block_count == 1 {
-                    true -> run_single_block(prog, ir, @uses, cs),
-                    _ -> run_cfg_blocks(prog, ir, @uses, cs)
+                    true -> run_single_block(prog, ir, cs),
+                    _ -> run_cfg_blocks(prog, ir, cs)
                 }
             }
         }

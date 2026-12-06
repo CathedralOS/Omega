@@ -1048,6 +1048,30 @@ fn prepare_build_compilation(
     .program
 }
 
+fn assert_returns_42(accepted: crate::AcceptedClosure) {
+    let publication = accepted.publish_invocation().unwrap();
+    let program =
+        terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = program.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Scalar(
+                    terminal_interpreter::TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(42),
+                        ..
+                    }
+                )
+            )
+        ),
+        "{status:?}"
+    );
+}
+
 #[test]
 fn structural_case_leaf_copy_judges_active_case_and_refuses_wrong_case_or_write_only() {
     use semantic_vocabulary::CanonicalStructuralPathSegment as Canonical;
@@ -1134,27 +1158,7 @@ ensures result == 42 {
             RouteVerdict::Accepted(accepted) => accepted,
             other => panic!("active StructuralCaseLeafCopy must accept: {other:?}"),
         };
-    let publication = accepted.publish_invocation().unwrap();
-    let program =
-        terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
-    let mut instance = program.instantiate(Default::default()).unwrap();
-    let status = instance
-        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
-        .unwrap();
-    assert!(
-        matches!(
-            status,
-            terminal_interpreter::TerminalExecutionStatus::Complete(
-                terminal_interpreter::TerminalExecutionResult::Scalar(
-                    terminal_interpreter::TerminalScalarValue::Integer {
-                        value: semantic_vocabulary::IntegerValue::Unsigned(42),
-                        ..
-                    }
-                )
-            )
-        ),
-        "{status:?}"
-    );
+    assert_returns_42(*accepted);
 
     // Negative twin 1: copying the inactive `Second` case inside `First`'s arm must reject with NO_CASE.
     let mut wrong_case = base;
@@ -1394,27 +1398,7 @@ ensures result == 42 {
             RouteVerdict::Accepted(accepted) => accepted,
             other => panic!("Conditional with live structural arguments must accept: {other:?}"),
         };
-    let publication = accepted.publish_invocation().unwrap();
-    let interp =
-        terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
-    let mut instance = interp.instantiate(Default::default()).unwrap();
-    let status = instance
-        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
-        .unwrap();
-    assert!(
-        matches!(
-            status,
-            terminal_interpreter::TerminalExecutionStatus::Complete(
-                terminal_interpreter::TerminalExecutionResult::Scalar(
-                    terminal_interpreter::TerminalScalarValue::Integer {
-                        value: semantic_vocabulary::IntegerValue::Unsigned(42),
-                        ..
-                    }
-                )
-            )
-        ),
-        "{status:?}"
-    );
+    assert_returns_42(*accepted);
 
     // Negative twin: passing a mutable local with an uninitialized omitted field across
     // `when_true.structural_arguments` must be judged and rejected at `Construct::Edge(true_edge)`
@@ -1454,4 +1438,133 @@ machine build_entry() -> u64 {
             panic!("incomplete structural argument on Conditional edge must reject: {other:?}")
         }
     }
+}
+
+#[test]
+fn a_case_edge_transfers_a_record_to_its_selected_arm() {
+    use semantic_vocabulary::StructuralPlaceKind;
+    use terminal_psi::{
+        OperationKind, StructuralAccess, StructuralArgument, StructuralParameterDeclaration,
+        StructuralPlaceDeclaration, Terminator,
+    };
+    let arrange = |initialize: bool| {
+        let fields = if initialize {
+            "amount: 42u64, ready: 1u64"
+        } else {
+            "amount: 42u64, .."
+        };
+        let source = format!(
+            r#"
+data Pair [copy] requires ready > 0 {{ amount: u64; ready: u64; }}
+data Choice [copy] {{ case Left; case Right; }}
+machine build_entry() -> u64 {{
+    let choice: Choice = Choice::Left {{}};
+    mutable pair: Pair = Pair {{ {fields} }};
+    match choice {{
+        Choice::Left -> pair.amount,
+        Choice::Right -> 0u64,
+    }}
+}}
+"#
+        );
+        let mut program = prepare_build_compilation(&source);
+        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) =
+            &mut program
+        else {
+            panic!("missing prepared compilation")
+        };
+        let closure = prepared.closure.as_mut().unwrap();
+        let machine = &mut closure.module.machines[0];
+        // Lowering leaves the dominating record directly visible in both arms. Exercise
+        // the Psi edge form by making the arm that reads it receive it as a parameter.
+        let (pair, amount) = machine.blocks[0]
+            .operations
+            .iter()
+            .find_map(|op| {
+                let OperationKind::EstablishRecord { fields } = &op.kind else {
+                    return None;
+                };
+                Some((op.result.as_structural()?.clone(), fields.first()?.field))
+            })
+            .expect("record with amount field");
+        let Terminator::StructuralCase { cases, .. } = &mut machine.blocks[0].terminator else {
+            panic!("expected dispatch")
+        };
+        let edge = cases[0].edge;
+        let arm = cases[0].target;
+        cases[0]
+            .structural_arguments
+            .push(StructuralArgument::whole(
+                pair.place,
+                StructuralAccess::Owned,
+            ));
+        let place = id(machine.structural_places.len() as u64 + 1);
+        machine.structural_places.push(StructuralPlaceDeclaration {
+            id: place,
+            kind: StructuralPlaceKind::BlockParameter {
+                block: arm,
+                position: 0,
+            },
+        });
+        let tables = closure.tables.machines.get_mut(machine.id).unwrap();
+        let exact = tables
+            .places
+            .push(terminal_check_tables::bindings::PlaceRow {
+                origin: terminal_check_tables::bindings::PlaceOrigin::Root(place),
+                children: Vec::new(),
+            });
+        assert_eq!(tables.roots.push(exact), place);
+        terminal_check_tables::bindings::intern_projection(
+            machine.id,
+            &mut tables.places,
+            exact,
+            terminal_check_tables::bindings::Segment::Field(amount),
+        )
+        .unwrap();
+        let target = machine
+            .blocks
+            .iter_mut()
+            .find(|block| block.id == arm)
+            .unwrap();
+        target
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                place,
+                position: 0,
+                structural_type: pair.structural_type,
+                multiplicity: pair.multiplicity,
+                access: StructuralAccess::Owned,
+                qualifications: vec![],
+                projected_qualifications: vec![],
+                additional_input_qualifications: vec![],
+            });
+        let [read] = target.operations.as_mut_slice() else {
+            panic!("expected one field read")
+        };
+        let OperationKind::PrimitiveScalarRead { source, .. } = &mut read.kind else {
+            panic!("expected a field read")
+        };
+        assert_eq!(*source, pair.place);
+        *source = place;
+        (program, edge)
+    };
+    let (program, _) = arrange(true);
+    let positive =
+        crate::tests::entryless::whole_subject_result(crate::judge_compilation(program)).unwrap();
+    let RouteVerdict::Accepted(accepted) = positive else {
+        panic!("record transfer refused: {positive:?}")
+    };
+    assert_returns_42(*accepted);
+
+    let (incomplete, edge) = arrange(false);
+    let verdict =
+        crate::tests::entryless::whole_subject_result(crate::judge_compilation(incomplete))
+            .unwrap();
+    assert!(
+        matches!(&verdict, RouteVerdict::Rejected { unproved, .. } if unproved.iter().any(|row|
+            matches!(row.kind, ObligationKind::DataDomain { .. })
+            && row.consumed.as_ref().is_some_and(|site| site.at == Construct::Edge(edge))
+        )),
+        "{verdict:?}"
+    );
 }

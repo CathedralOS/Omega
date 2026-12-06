@@ -18,7 +18,7 @@ machine number(value: f64) reaches |process_authority|::StandardOutput terminate
             false -> done()
         }
     }
-    machine write(remainder: f64, position: u32) terminates? {
+    machine write(remainder: f64, position: u32) requires position < 15 terminates? {
         let expanded: f64 = remainder * 10.0;
         let integer: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(expanded);
         let character: i32 in |numeric_policy|::Saturating = integer + 48;

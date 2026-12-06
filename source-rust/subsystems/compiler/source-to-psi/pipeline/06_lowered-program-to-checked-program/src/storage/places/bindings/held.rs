@@ -70,9 +70,10 @@ impl<'a> Held<'_, 'a> {
         path: &[CanonicalStructuralPathSegment],
     ) -> Result<Lineage, crate::Unbound> {
         if Some(root) != terminal_check_tables::program::self_place() {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                self.concerns,
                 "a data clause names storage other than its own value",
-            ));
+            )));
         }
         extended(self.place.clone(), path)
     }
@@ -163,9 +164,10 @@ impl Held<'_, '_> {
                 .map_err(crate::Unbound::Refused)?,
             Shape::Scalar(declared) if declared == scalar_type
         ) {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(storage.foreign(
+                self.concerns,
                 "a clause names storage with another scalar type",
-            ));
+            )));
         }
         let mut budget = storage.snapshot_budget();
         budget.used = self.point;
@@ -225,18 +227,23 @@ impl Held<'_, '_> {
                 };
                 let goal = terminal_semantics::CanonicalScalarGoal::for_term(&cast)
                     .map_err(|_| {
-                        crate::Unbound::Unsupported(
+                        crate::Unbound::Refused(storage.foreign(
+                            self.concerns,
                             "cross-carrier storage view has inconsistent scalar semantics",
-                        )
+                        ))
                     })?
-                    .ok_or(crate::Unbound::Unsupported(
-                        "cross-carrier storage view has no range guard",
-                    ))?
+                    .ok_or_else(|| {
+                        crate::Unbound::Refused(storage.foreign(
+                            self.concerns,
+                            "cross-carrier storage view has no range guard",
+                        ))
+                    })?
                     .kernel_proposition()
                     .map_err(|_| {
-                        crate::Unbound::Unsupported(
+                        crate::Unbound::Refused(storage.foreign(
+                            self.concerns,
                             "cross-carrier storage view has no canonical range guard",
-                        )
+                        ))
                     })?;
                 if !bounds.contains(&goal) {
                     bounds.push(goal);
@@ -256,11 +263,67 @@ impl Held<'_, '_> {
                     "the clause's observation holds a boolean written through a byte view",
                 ));
             }
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Unproved(
                 "a clause's observation holds a value of another type than its term",
             ));
         }
         Ok(held)
+    }
+
+    pub(in crate::storage::places) fn alignment_of(
+        &mut self,
+        actual: &Lineage,
+        location: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let at = match self.point {
+            Some(point) => point,
+            None => self
+                .storage
+                .block_point(self.block, self.up_to)
+                .map_err(crate::Unbound::Refused)?,
+        };
+        if let Ok(target) = indexed_place(
+            self.storage,
+            self.references,
+            self.tables,
+            actual.clone(),
+            location,
+            at,
+        ) {
+            let backed = self
+                .storage
+                .backing(
+                    self.references,
+                    &target,
+                    self.block,
+                    self.up_to,
+                    self.concerns,
+                )
+                .map_err(crate::Unbound::Refused)?;
+            if let Some(backed) = backed.single_place() {
+                if let Some(steps) = backed
+                    .segments
+                    .iter()
+                    .map(super::canonical_segment)
+                    .collect::<Option<Vec<_>>>()
+                    && let Ok(root_type) = self.storage.root_type(backed.root, self.concerns)
+                    && let Some(path) = terminal_semantics::canonical_structural_storage_path(
+                        self.storage.types.iter(),
+                        root_type,
+                        &steps,
+                    )
+                    && let Some(known) = self.storage.known_alignment_term(backed.root, &path, ty)
+                {
+                    return Ok(known);
+                }
+                if let Ok(term) = self.storage.bind_alignment(self.tables, backed, &[], ty) {
+                    return Ok(term);
+                }
+            }
+        }
+        self.storage
+            .bind_alignment(self.tables, actual, location, ty)
     }
 
     pub(in crate::storage::places) fn extent_of(
@@ -291,8 +354,9 @@ impl Held<'_, '_> {
                 )
                 .expect("u64 is valid")
             {
-                return Err(crate::Unbound::Unsupported(
-                    "an array view extent that is not a u64",
+                return Err(crate::Unbound::Refused(
+                    self.storage
+                        .foreign(self.concerns, "an array view extent that is not a u64"),
                 ));
             }
             return ScalarTerm::integer(
@@ -348,6 +412,8 @@ impl Held<'_, '_> {
 /// an input keeps its value for the whole invocation, so the clause means
 /// the same at every point. Any other value refuses.
 pub(crate) fn clause_input(
+    machine: MachineId,
+    concerns: Construct,
     tables: &MachineTables,
     value: ValueId,
     scalar_type: ScalarType,
@@ -360,9 +426,12 @@ pub(crate) fn clause_input(
         {
             Ok(ScalarTerm::value(value, scalar_type))
         }
-        _ => Err(crate::Unbound::Unsupported(
+        _ => Err(crate::Unbound::Refused(refusal(
+            RefusalReason::ForeignIdentity,
+            machine,
+            concerns,
             "a data clause names a value that is no field of its own value",
-        )),
+        ))),
     }
 }
 
@@ -377,7 +446,13 @@ impl crate::Bindings for Held<'_, '_> {
         value: ValueId,
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
-        clause_input(self.tables, value, scalar_type)
+        clause_input(
+            self.storage.machine,
+            self.concerns,
+            self.tables,
+            value,
+            scalar_type,
+        )
     }
 
     fn field(
@@ -388,11 +463,35 @@ impl crate::Bindings for Held<'_, '_> {
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         if version != semantic_vocabulary::ContentPlaceVersion::Current {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                self.concerns,
                 "a data predicate has no invocation-entry contents",
-            ));
+            )));
         }
         self.observation(&self.beneath(root, path)?, scalar_type)
+    }
+
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let actual = self.beneath(root, &[])?;
+        if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
+            path.split_last()
+        {
+            return self.alignment_of(&actual, location, ty);
+        }
+        let at = match self.point {
+            Some(point) => point,
+            None => self
+                .storage
+                .block_point(self.block, self.up_to)
+                .map_err(crate::Unbound::Refused)?,
+        };
+        let leaf = indexed_place(self.storage, self.references, self.tables, actual, path, at)?;
+        self.observation(&leaf, ty)
     }
 
     fn field_alternatives(
@@ -403,11 +502,37 @@ impl crate::Bindings for Held<'_, '_> {
         scalar_type: ScalarType,
     ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
         if version != semantic_vocabulary::ContentPlaceVersion::Current {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                self.concerns,
                 "a data predicate has no invocation-entry contents",
-            ));
+            )));
         }
         self.observation_alternatives(&self.beneath(root, path)?, scalar_type)
+    }
+
+    fn structural_read_alternatives(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
+        let actual = self.beneath(root, &[])?;
+        if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
+            path.split_last()
+        {
+            return self
+                .alignment_of(&actual, location, ty)
+                .map(|term| vec![term]);
+        }
+        let at = match self.point {
+            Some(point) => point,
+            None => self
+                .storage
+                .block_point(self.block, self.up_to)
+                .map_err(crate::Unbound::Refused)?,
+        };
+        let leaf = indexed_place(self.storage, self.references, self.tables, actual, path, at)?;
+        self.observation_alternatives(&leaf, ty)
     }
 
     fn extent(
@@ -445,20 +570,29 @@ impl crate::Bindings for Held<'_, '_> {
 /// A case test is recorded as its sum's place and left unstated, so that the
 /// substitution follows every part of the connective around it.
 pub(in crate::storage::places) struct Named<'s> {
+    pub(in crate::storage::places) machine: MachineId,
+    pub(in crate::storage::places) concerns: Construct,
     pub(in crate::storage::places) place: &'s Lineage,
     pub(in crate::storage::places) found: Vec<Lineage>,
 }
 
 impl Named<'_> {
+    fn foreign(&self, detail: &str) -> crate::Unbound {
+        crate::Unbound::Refused(refusal(
+            RefusalReason::ForeignIdentity,
+            self.machine,
+            self.concerns,
+            detail,
+        ))
+    }
+
     pub(in crate::storage::places) fn beneath(
         &mut self,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
     ) -> Result<(), crate::Unbound> {
         if Some(root) != terminal_check_tables::program::self_place() {
-            return Err(crate::Unbound::Unsupported(
-                "a data clause names storage other than its own value",
-            ));
+            return Err(self.foreign("a data clause names storage other than its own value"));
         }
         self.found.push(extended(self.place.clone(), path)?);
         Ok(())
@@ -490,9 +624,7 @@ impl crate::Bindings for Named<'_> {
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         if version != semantic_vocabulary::ContentPlaceVersion::Current {
-            return Err(crate::Unbound::Unsupported(
-                "a data predicate has no invocation-entry contents",
-            ));
+            return Err(self.foreign("a data predicate has no invocation-entry contents"));
         }
         self.beneath(root, path)?;
         match scalar_type {
@@ -513,10 +645,36 @@ impl crate::Bindings for Named<'_> {
                 path: path.to_vec(),
                 format,
             }),
-            ScalarType::Callable(_) => Err(crate::Unbound::Unsupported(
-                "an opaque callable value is not a mathematical clause term",
-            )),
+            ScalarType::Callable(_) => {
+                Err(self.foreign("an opaque callable value is not a mathematical clause term"))
+            }
         }
+    }
+
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        let mut prefix = Vec::with_capacity(path.len());
+        for step in path {
+            match step {
+                semantic_vocabulary::ScalarReadProjection::Static(segment) => {
+                    prefix.push(*segment);
+                }
+                semantic_vocabulary::ScalarReadProjection::Referent => {
+                    prefix.push(CanonicalStructuralPathSegment::Referent);
+                }
+                _ => break,
+            }
+        }
+        self.beneath(root, &prefix)?;
+        Ok(ScalarTerm::StructuralRead {
+            root,
+            path: path.to_vec(),
+            scalar_type: ty,
+        })
     }
 
     fn extent(
@@ -597,9 +755,10 @@ impl crate::Bindings for Observed<'_, '_> {
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         if version != semantic_vocabulary::ContentPlaceVersion::Current {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(self.held.storage.foreign(
+                self.held.concerns,
                 "a data predicate has no invocation-entry contents",
-            ));
+            )));
         }
         if self.held.beneath(root, path)? != *self.leaf {
             return Err(crate::Unbound::Unproved(
@@ -607,11 +766,30 @@ impl crate::Bindings for Observed<'_, '_> {
             ));
         }
         if scalar_type != self.scalar_type {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(self.held.storage.foreign(
+                self.held.concerns,
                 "a read has another type than its clause term",
-            ));
+            )));
         }
         Ok(self.result.clone())
+    }
+
+    fn structural_read(
+        &mut self,
+        root: PlaceId,
+        path: &[semantic_vocabulary::ScalarReadProjection],
+        ty: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        self.held.beneath(root, &[])?;
+        match terminal_semantics::substitution::clauses::bind_fixed_read(self, root, path, ty) {
+            Ok(term) => Ok(term),
+            Err(crate::Unbound::Refused(refused)) => Err(crate::Unbound::Refused(refused)),
+            Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {
+                Err(crate::Unbound::Unproved(
+                    "a scalar read provides no non-fixed structural projection premise",
+                ))
+            }
+        }
     }
 
     fn case(
@@ -624,5 +802,143 @@ impl crate::Bindings for Observed<'_, '_> {
             "the clause tests a case of a value above the storage the read observes",
         ))?;
         self.held.at_place(place).case(root, path, case)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use terminal_check_tables::obligations::ObligationKind;
+
+    fn judge(source: &str) -> Vec<crate::RouteVerdict> {
+        let typed =
+            crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(source));
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("lower held alignment fixture")
+        .program;
+        crate::judge_compilation(prepared)
+            .into_iter()
+            .map(|result| result.expect("judge held alignment fixture"))
+            .collect()
+    }
+
+    #[test]
+    fn standing_data_alignment_invariants_are_checked_on_construction_mutation_and_sibling_reads() {
+        let construct_local = r#"
+            public data Aligned<'s> requires align_of(self.cell) >= 4u64 {
+                cell: @'s u64;
+            }
+            public machine make() -> u64 {
+                let x: u64 = 7u64;
+                let a: Aligned = Aligned { cell: @x };
+                align_of(a.cell)
+            }
+        "#;
+        let local_verdict = judge(construct_local);
+        assert!(
+            local_verdict
+                .iter()
+                .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "fresh u64 local should satisfy align_of >= 4 on construction: {local_verdict:?}"
+        );
+
+        let construct_param = r#"
+            public data Aligned<'s> requires align_of(self.cell) >= 4u64 {
+                cell: @'s u64;
+            }
+            public machine wrap<'s>(other: @'s u64) -> Aligned<'s>
+            REQ {
+                Aligned { cell: other }
+            }
+        "#;
+        let param_ok = judge(&construct_param.replace("REQ", "requires align_of(other) >= 4u64"));
+        assert!(
+            param_ok
+                .iter()
+                .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "parameter with matching alignment requirement should construct Aligned: {param_ok:?}"
+        );
+        let param_bad = judge(&construct_param.replace("REQ", ""));
+        assert!(
+            param_bad.iter().any(|verdict| matches!(
+                verdict,
+                crate::RouteVerdict::Rejected { unproved, .. }
+                    if unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::DataDomain { .. }))
+            )),
+            "unguarded parameter must reject at DataDomain on construction: {param_bad:?}"
+        );
+
+        let mutate_ref = r#"
+            public data Aligned<'s> requires align_of(self.cell) >= 4u64 {
+                cell: @'s u64;
+            }
+            public machine rebind<'s>(a: @mutable Aligned<'s>, other: @'s u64)
+            REQ {
+                a.cell = other;
+            }
+        "#;
+        let mutate_ok = judge(&mutate_ref.replace("REQ", "requires align_of(other) >= 4u64"));
+        assert!(
+            mutate_ok
+                .iter()
+                .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "rebinding a.cell to an aligned parameter must accept: {mutate_ok:?}"
+        );
+        let mutate_bad = judge(&mutate_ref.replace("REQ", ""));
+        assert!(
+            mutate_bad.iter().any(|verdict| matches!(
+                verdict,
+                crate::RouteVerdict::Rejected { unproved, .. }
+                    if unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::DataDomain { .. }))
+            )),
+            "rebinding a.cell without alignment proof must reject at DataDomain: {mutate_bad:?}"
+        );
+
+        let sibling_write_and_read = r#"
+            public data AlignedCount<'s> requires align_of(self.cell) >= 4u64, self.count > 0u64 {
+                cell: @'s u64;
+                count: u64;
+            }
+            public machine bump<'s>(a: @mutable AlignedCount<'s>) -> u64
+            ensures result > 0u64 {
+                a.count = NEXT;
+                a.count
+            }
+        "#;
+        let sibling_ok = judge(&sibling_write_and_read.replace("NEXT", "2u64"));
+        assert!(
+            sibling_ok
+                .iter()
+                .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "writing a valid sibling field and reading it back must accept: {sibling_ok:?}"
+        );
+        let sibling_bad = judge(&sibling_write_and_read.replace("NEXT", "0u64"));
+        assert!(
+            sibling_bad.iter().any(|verdict| matches!(
+                verdict,
+                crate::RouteVerdict::Rejected { unproved, .. }
+                    if unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::DataDomain { .. }))
+            )),
+            "violating the sibling count invariant must reject at DataDomain: {sibling_bad:?}"
+        );
     }
 }

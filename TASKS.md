@@ -10,8 +10,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **STATIC-MACHINE-MIGRATION.** (covers **NAMED-IMPLEMENTATION-CONFORMANCE-MIGRATION**, **TRAIT-IMPLEMENTATION-SOURCE-MIGRATION**) Finish static machines, implementations and `dropped by`.
   - On `windows_arm64`, run all six static-machine families, including their nested projects. The families are [positional_implementation_binder](samples/spec/language/positional_implementation_binder), [open_const_implementation](samples/spec/language/open_const_implementation), [open_record_const_implementation](samples/spec/language/open_record_const_implementation), [named_conformance_dispatch](samples/spec/language/named_conformance_dispatch), [generic_calling_policy](samples/spec/build/generic_calling_policy), and [domain_selected_cleanup](samples/spec/resources/domain_selected_cleanup). Use `mbx xtask sample-gate --filter <family-path>` on a Windows ARM64 host. Record native/Psi agreement for each positive and the specified diagnostic for each negative.
-  - Finish `generic_calling_policy` on Windows x86-64 and macOS x86-64. On macOS x86-64, [the previous run](https://github.com/CathedralOS/Omega/pull/7893) left 21 of 33 cases outstanding.
-  - Run all 18 `domain_selected_cleanup` projects on Windows x86-64 with their current native/Psi and diagnostic oracles. The [older Windows run](samples/spec/resources/domain_selected_cleanup/README.md#historical-results) passed the cleanup subject by mutable reference. Every current hook takes its subject by value, the target-body pair selects its provider in Build, and [two rejection messages changed](https://github.com/CathedralOS/Omega/pull/7759).
+  - Finish `generic_calling_policy` on macOS x86-64. On macOS x86-64, [the previous run](https://github.com/CathedralOS/Omega/pull/7893) left 21 of 33 cases outstanding.
 
 ## Lowering, checker, and data-flow
 
@@ -63,8 +62,10 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Start a bullet with `mbx xtask sample-gate --source-only --filter samples/cli/facts/<core-or-extended>/<family>` on its largest family, and confirm the cause at your revision before repairing it. A shared diagnostic shows where the programs stop, not that they share one root cause.
   - A sector that says a session claimed it was being worked on 2026-12-04. Delete a bullet when its samples pass the full gate, and recount with `mbx xtask sample-gate --summarize build/source.json`.
 
-- **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** 21 historical domain failures still need verification.
-  - 21 samples: "this value's type carries no domain and the parameter it is passed for declares …: a type gains or loses a domain only through a cast that names the d". Families: `address_model_package` 1 and 20 more.
+- **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** Verify the 19 remaining programs from the [plain-to-qualified argument failures](https://github.com/CathedralOS/Omega/pull/8509) against their own expectations. A later refusal may expose a different obligation.
+  - The [scientific programs](samples/programs/scientific) are `blackbody_band_radiometry`, `censored_survival_analysis`, `chromatogram_component_fit`, `differential_expression`, `dose_response_fit`, `nonlinear_diode_sweep`, `orbital_dynamics`, `powder_diffraction_indexing`, `quantum_wavepacket_evolution`, `range_only_localization`, `sample_collection_routing`, `stoichiometric_batch_balance`, `transport_planner`, `variant_record_normalization` and [the register-pressure reproduction](samples/programs/scientific/operating_envelope/evidence/pressure_reproduction).
+  - [Task activation](samples/spec/language/task_activation_surface) checks a token across suspension and transfers a linear task to its lifecycle operation.
+  - Replay three [retired probes](https://github.com/CathedralOS/Omega/pull/8780) from the parent of `5210ea784ff`. `calibration_monomial_power` stops at the recursive call to `show::tens`, and `decimal_state_contract` stops at `decimal::hundreds`. Both need a termination proof. In `indexed_storage_issuer`, the checker rejects the domain promised on the result of `issue_ensured`.
 
 - **SAMPLE-SECTOR-REACH-AND-RESULT-DOMAIN.** Recheck the remaining historical result-domain failures.
   - Verify [the pump solver](samples/programs/scientific/pump_network_operating_point).

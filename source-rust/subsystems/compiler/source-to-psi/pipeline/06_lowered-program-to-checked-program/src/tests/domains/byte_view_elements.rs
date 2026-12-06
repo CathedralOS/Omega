@@ -110,9 +110,14 @@ fn verdict(build: &str) -> String {
             accepted.publish_invocation().unwrap();
             "accepted".to_owned()
         }
-        Ok(RouteVerdict::Rejected { unestablished, .. }) => match &unestablished[..] {
-            [first, ..] => format!("rejected: {}", first.detail),
-            [] => "rejected".to_owned(),
+        Ok(RouteVerdict::Rejected {
+            unestablished,
+            violations,
+            ..
+        }) => match (&unestablished[..], &violations[..]) {
+            ([first, ..], _) => format!("rejected: {}", first.detail),
+            ([], [first, ..]) => format!("rejected: {}", first.statement),
+            ([], []) => "rejected".to_owned(),
         },
         other => panic!("{other:?}"),
     }
@@ -1653,10 +1658,15 @@ machine use(same: bool) { }",
         for fault in [1, 2] {
             let mut changed = elaborate();
             observe(&mut changed, predicate, fault);
-            let refused = judge(Ok(changed)).unwrap();
-            let RouteVerdict::FallBack(ref refusal) = refused else {
-                panic!("a changed byte measurement/access must be refused: {refused:?}");
+            let refusal = match judge(Ok(changed)) {
+                Err(refusal) => refusal,
+                other => panic!("a changed byte measurement/access must be refused: {other:?}"),
             };
+            assert_eq!(
+                refusal.reason,
+                RefusalReason::ForeignIdentity,
+                "{refusal:?}"
+            );
             let detail = if fault == 1 { "measurement" } else { "shared" };
             assert!(refusal.detail.contains(detail), "{refusal:?}");
         }
