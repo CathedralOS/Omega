@@ -64,8 +64,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Start a bullet with `mbx xtask sample-gate --source-only --filter samples/cli/facts/<core-or-extended>/<family>` on its largest family, and confirm the cause at your revision before repairing it. A shared diagnostic shows where the programs stop, not that they share one root cause.
   - A sector that says a session claimed it was being worked on 2026-12-04. Delete a bullet when its samples pass the full gate, and recount with `mbx xtask sample-gate --summarize build/source.json`.
 
-- **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** 24 historical domain failures still need verification.
-  - 24 samples: "this value's type carries no domain and the parameter it is passed for declares …: a type gains or loses a domain only through a cast that names the d". Families: `w100` 3, `address_model_package` 1, and 20 more.
+- **SAMPLE-SECTOR-BORROW-VIEW-DOMAIN.** 21 historical domain failures still need verification.
+  - 21 samples: "this value's type carries no domain and the parameter it is passed for declares …: a type gains or loses a domain only through a cast that names the d". Families: `address_model_package` 1 and 20 more.
 
 - **SAMPLE-SECTOR-REACH-AND-RESULT-DOMAIN.** Recheck the remaining historical result-domain failures.
   - Verify `declaration_predicate_calls` and [the pump solver](samples/programs/scientific/pump_network_operating_point).
