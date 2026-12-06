@@ -2403,6 +2403,16 @@ machine build_prop_from_val(ir: @mutable |fir|::FlatIR, vid: u64, depth: u64) ->
     }
 }
 
+data ContractTermRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+data PendingContractTerms {
+    ranges: [ContractTermRange; 128];
+    count: u64;
+}
+
 // Lower one ContractSpan into erased instructions + emit `emit_op` (OP_ASSUME / OP_ASSERT_REQ / OP_ASSERT_ENS / OP_PROOF_ASSERT / OP_PROOF_ASSUME).
 machine emit_one_contract(
     src: @[u8], prog: @|arena|::ProgramArena, c: |arena|::ContractSpan, emit_op: u8, mode: u8,
@@ -2419,11 +2429,12 @@ machine emit_one_contract(
     requires c.start <= src.length, c.len <= src.length - c.start terminates? {
         mutable cts: |lex|::SmallTokenStream;
         let lex_ok: bool = |lex|::lex_slice_small(@src[c.start .. c.start + c.len], @mutable cts);
+        mutable pending: PendingContractTerms;
         let old_em: u8 = ir.erased_mode;
         ir.erased_mode = mode;
         let end: u64 = match cts.count < 128 { true -> cts.count + 1, _ -> 0 };
         let ok: bool = match lex_ok && end > 1 && end <= 128 {
-            true -> emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, @mutable cts, 1, end, ir),
+            true -> emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, @mutable cts, 1, end, @mutable pending, ir),
             _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
         };
         ir.erased_mode = old_em;
@@ -2435,20 +2446,43 @@ machine emit_one_contract(
     machine emit_terms(
         src: @[u8], prog: @|arena|::ProgramArena, c: |arena|::ContractSpan, emit_op: u8,
         subst_did: u64, subst_ca: u64, res_vid: u64, err_pos: u64, ts: @mutable |lex|::SmallTokenStream,
-        start: u64, end: u64, ir: @mutable |fir|::FlatIR
+        start: u64, end: u64, pending: @mutable PendingContractTerms, ir: @mutable |fir|::FlatIR
     ) -> bool requires start < end, end <= 128 terminates? {
         let wrapped: bool = ctok_kind(ts, start) == |lex|::TOK_LPAREN && ctok_kind(ts, end - 1) == |lex|::TOK_RPAREN;
         let split: u64 = conjunct(ts, start, end, 0, 0, wrapped);
         transition {
-            split == end && start + 1 < end - 1 -> emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ts, start + 1, end - 1, ir),
-            split > start && split < end - 1 -> emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ts, start, split, ir)
-                && emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ts, split + 1, end, ir),
+            split == end && start + 1 < end - 1 -> emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ts, start + 1, end - 1, pending, ir),
+            split > start && split < end - 1 -> {
+                let count: u64 = pending.count;
+                transition count < 128 {
+                    true -> {
+                        pending.ranges[count] = ContractTermRange { start: split + 1, end: end };
+                        pending.count = count + 1;
+                        emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ts, start, split, pending, ir)
+                    },
+                    _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
+                }
+            },
             _ -> {
                 let count: u64 = ts.count;
                 ts.count = end - 1;
                 let res: ExprResult = lower_contract_bool_expr(src, prog, ts, start, c.start, subst_did, subst_ca, res_vid, ir);
                 ts.count = count;
-                emit_result(res, end, c.kind, emit_op, err_pos, ir)
+                let ok: bool = emit_result(res, end, c.kind, emit_op, err_pos, ir);
+                let n: u64 = pending.count;
+                transition {
+                    !ok -> false,
+                    n == 0 -> true,
+                    n <= 128 -> {
+                        let next: ContractTermRange = pending.ranges[n - 1];
+                        pending.count = n - 1;
+                        transition next.start < next.end && next.end <= 128 {
+                            true -> emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, ts, next.start, next.end, pending, ir),
+                            _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
+                        }
+                    },
+                    _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
+                }
             }
         }
     }
