@@ -273,13 +273,13 @@ fn a_recursive_mathematical_map_computes_on_cons() {
         let wrong = definition.replace("map::<A, B>(f, tail)", call);
         let verdicts = judged(&wrong, &[]);
         assert!(
-            verdicts.iter().any(|part| match part {
-                RouteVerdict::FallBack(refusal) => refusal.detail.contains(reason),
-                RouteVerdict::Rejected { violations, .. } => violations
-                    .iter()
-                    .any(|violation| violation.statement.contains(reason)),
-                _ => false,
-            }),
+            verdicts.iter().any(|part| matches!(
+                part,
+                RouteVerdict::Rejected { violations, .. }
+                    if violations
+                        .iter()
+                        .any(|violation| violation.statement.contains(reason))
+            )),
             "{verdicts:?}"
         );
     }
