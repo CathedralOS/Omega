@@ -39,7 +39,9 @@ pub use callable_applications::{
     RequirementLocalArgument,
 };
 pub use calls_and_control_flow::{calls, control_flow, names};
-pub use data_definitions::DataDefinitionTable;
+pub use data_definitions::{
+    DataDefinitionTable, DataMemberMut, DataMemberTable, DataPayloadFieldMut, DataPayloadFieldTable,
+};
 pub use declaration_reflection::reflection;
 pub use declaration_tables_and_index::declaration_index;
 pub(crate) use declaration_tables_and_index::{

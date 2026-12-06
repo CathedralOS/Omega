@@ -229,10 +229,6 @@ pub(crate) mod relationships {
             &self.positions[low..high]
         }
 
-        pub(crate) fn first(&self, symbol: SymbolHandle) -> Option<&Position> {
-            self.get(symbol).first()
-        }
-
         pub(crate) fn rows(&self) -> impl Iterator<Item = (SymbolHandle, &Position)> {
             self.symbols.iter().copied().zip(&self.positions)
         }
@@ -243,87 +239,43 @@ pub(crate) mod relationships {
         }
     }
 
-    /// Every input the data-member index reads: each arena's freshness stamp and the
-    /// complete root roster, generation included.
-    pub(crate) type DataMemberScope = (
-        u64,
-        u64,
-        u64,
-        arena::HandleSpan<crate::source_state::data::DataDefinition>,
-    );
-
-    #[derive(Clone, Default)]
-    pub(crate) struct DataMemberIndex {
-        fields: SymbolRows<(u32, u32, u32)>,
-        variants: SymbolRows<(u32, u32)>,
-    }
-
-    impl DataMemberIndex {
-        pub(crate) fn densify(&mut self) {
-            self.fields.densify();
-            self.variants.densify();
-        }
-    }
-
     impl crate::source_state::TypedTrees {
-        pub(crate) fn data_member_scope(&self) -> DataMemberScope {
-            (
-                self.tables.data_definitions.revision(),
-                self.tables.data_members.revision(),
-                self.tables.data_payload_fields.revision(),
-                self.roots.data_definitions,
-            )
-        }
-
-        pub(crate) fn with_data_members<R>(&self, run: impl FnOnce(&DataMemberIndex) -> R) -> R {
-            self.declaration_indexes.data_members.with(
-                self.data_member_scope(),
-                || {
-                    let (mut fields, mut variants) = (Vec::new(), Vec::new());
-                    // A partial field relation cannot prove uniqueness;
-                    // malformed storage refuses the complete query family.
-                    let Some(definitions) = self
-                        .tables
-                        .data_definitions
-                        .span(self.roots.data_definitions)
-                    else {
-                        return DataMemberIndex::default();
-                    };
-                    for (data_position, definition) in definitions.iter().enumerate() {
-                        let Some(members) = self.tables.data_members.span(definition.members)
-                        else {
-                            return DataMemberIndex::default();
-                        };
-                        for (member_position, member) in members.iter().enumerate() {
-                            let position = (data_position as u32, member_position as u32);
-                            match member {
-                                DataMember::Field(field) => {
-                                    fields.push((field.symbol, (position.0, position.1, u32::MAX)))
-                                }
-                                DataMember::Variant(variant) => {
-                                    variants.push((variant.symbol, position));
-                                    let Some(payload) =
-                                        self.tables.data_payload_fields.span(variant.payload)
-                                    else {
-                                        return DataMemberIndex::default();
-                                    };
-                                    for (payload_position, field) in payload.iter().enumerate() {
-                                        fields.push((
-                                            field.symbol,
-                                            (position.0, position.1, payload_position as u32),
-                                        ));
-                                    }
-                                }
-                            }
-                        }
+        fn data_members_well_formed(&self) -> bool {
+            let Some(definitions) = self
+                .tables
+                .data_definitions
+                .span(self.roots.data_definitions)
+            else {
+                return false;
+            };
+            if self
+                .tables
+                .data_definitions
+                .member_spans_valid_in(&self.tables.data_members)
+                && self
+                    .tables
+                    .data_members
+                    .payload_spans_valid_in(&self.tables.data_payload_fields)
+            {
+                return true;
+            }
+            for definition in definitions.iter() {
+                let Some(members) = self.tables.data_members.span(definition.members) else {
+                    return false;
+                };
+                for member in members.iter() {
+                    if let DataMember::Variant(variant) = member
+                        && self
+                            .tables
+                            .data_payload_fields
+                            .span(variant.payload)
+                            .is_none()
+                    {
+                        return false;
                     }
-                    DataMemberIndex {
-                        fields: SymbolRows::new(fields),
-                        variants: SymbolRows::new(variants),
-                    }
-                },
-                run,
-            )
+                }
+            }
+            true
         }
 
         /// An operation record's named field uses the requirement declaration
@@ -336,9 +288,7 @@ pub(crate) mod relationships {
                         self.trait_machine_signature(symbol)
                             .is_some_and(|(owner, _)| {
                                 self.symbols.get(symbol).parent == owner.symbol
-                                    && !self.with_data_members(|index| {
-                                        index.fields.get(symbol).is_empty()
-                                    })
+                                    && !self.data_field_positions_for_symbol(symbol).is_empty()
                             })
                     }
                     _ => false,
@@ -349,7 +299,96 @@ pub(crate) mod relationships {
             &self,
             symbol: SymbolHandle,
         ) -> Vec<(u32, u32, u32)> {
-            self.with_data_members(|index| index.fields.get(symbol).to_vec())
+            use crate::source_state::spelled_declarations::roster_offset;
+            if !self.data_members_well_formed() {
+                return Vec::new();
+            }
+            let direct_members = self.tables.data_members.field_handles_for_symbol(symbol);
+            let payload_fields = self.tables.data_payload_fields.handles_for_symbol(symbol);
+            if direct_members.is_empty() && payload_fields.is_empty() {
+                return Vec::new();
+            }
+            let data_roster = self.roots.data_definitions;
+            let live_data = self
+                .tables
+                .data_definitions
+                .span_or_empty(data_roster)
+                .len() as u32;
+            if live_data == 0 {
+                return Vec::new();
+            }
+            let mut positions = Vec::with_capacity(direct_members.len() + payload_fields.len());
+            for &member_handle in direct_members {
+                for &data_handle in self
+                    .tables
+                    .data_definitions
+                    .data_definitions_owning_member(member_handle)
+                {
+                    let Some(data_offset) = roster_offset(data_roster, live_data, data_handle)
+                    else {
+                        continue;
+                    };
+                    let definition = self.tables.data_definitions.get(data_handle);
+                    let live_members = self
+                        .tables
+                        .data_members
+                        .span_or_empty(definition.members)
+                        .len() as u32;
+                    if let Some(member_offset) =
+                        roster_offset(definition.members, live_members, member_handle)
+                    {
+                        positions.push((data_offset, member_offset, u32::MAX));
+                    }
+                }
+            }
+            for &payload_handle in payload_fields {
+                for &member_handle in self
+                    .tables
+                    .data_members
+                    .variants_owning_payload(payload_handle)
+                {
+                    let DataMember::Variant(variant) = self.tables.data_members.get(member_handle)
+                    else {
+                        continue;
+                    };
+                    let live_payloads = self
+                        .tables
+                        .data_payload_fields
+                        .span_or_empty(variant.payload)
+                        .len() as u32;
+                    let Some(payload_offset) =
+                        roster_offset(variant.payload, live_payloads, payload_handle)
+                    else {
+                        continue;
+                    };
+                    for &data_handle in self
+                        .tables
+                        .data_definitions
+                        .data_definitions_owning_member(member_handle)
+                    {
+                        let Some(data_offset) = roster_offset(data_roster, live_data, data_handle)
+                        else {
+                            continue;
+                        };
+                        let definition = self.tables.data_definitions.get(data_handle);
+                        let live_members = self
+                            .tables
+                            .data_members
+                            .span_or_empty(definition.members)
+                            .len() as u32;
+                        if let Some(member_offset) =
+                            roster_offset(definition.members, live_members, member_handle)
+                        {
+                            positions.push((data_offset, member_offset, payload_offset));
+                        }
+                    }
+                }
+            }
+            if positions.len() > 1 {
+                positions.sort_unstable();
+                positions.dedup();
+            }
+            positions
         }
 
         /// Borrow the sole declaration of an exact field, including case
@@ -364,7 +403,7 @@ pub(crate) mod relationships {
             if !self.is_record_field_declaration(symbol) {
                 return None;
             }
-            let positions = self.with_data_members(|index| index.fields.get(symbol).to_vec());
+            let positions = self.data_field_positions_for_symbol(symbol);
             let field_at = |(data, member, payload): (u32, u32, u32)| {
                 let definition = self
                     .tables
@@ -407,7 +446,52 @@ pub(crate) mod relationships {
         }
 
         pub fn data_variant_position_for_symbol(&self, symbol: SymbolHandle) -> Option<(u32, u32)> {
-            self.with_data_members(|index| index.variants.first(symbol).copied())
+            use crate::source_state::spelled_declarations::roster_offset;
+            if !self.data_members_well_formed() {
+                return None;
+            }
+            let variants = self.tables.data_members.variant_handles_for_symbol(symbol);
+            if variants.is_empty() {
+                return None;
+            }
+            let data_roster = self.roots.data_definitions;
+            let live_data = self
+                .tables
+                .data_definitions
+                .span_or_empty(data_roster)
+                .len() as u32;
+            if live_data == 0 {
+                return None;
+            }
+            let mut best: Option<(u32, u32)> = None;
+            for &member_handle in variants {
+                for &data_handle in self
+                    .tables
+                    .data_definitions
+                    .data_definitions_owning_member(member_handle)
+                {
+                    let Some(data_offset) = roster_offset(data_roster, live_data, data_handle)
+                    else {
+                        continue;
+                    };
+                    let definition = self.tables.data_definitions.get(data_handle);
+                    let live_members = self
+                        .tables
+                        .data_members
+                        .span_or_empty(definition.members)
+                        .len() as u32;
+                    let Some(member_offset) =
+                        roster_offset(definition.members, live_members, member_handle)
+                    else {
+                        continue;
+                    };
+                    let pair = (data_offset, member_offset);
+                    if best.is_none_or(|current| pair < current) {
+                        best = Some(pair);
+                    }
+                }
+            }
+            best
         }
     }
 
@@ -477,14 +561,13 @@ pub(crate) mod relationships {
                     .collect::<Vec<_>>();
                 for rows in [&sorted, &dense] {
                     assert_eq!(rows.get(symbol), expected);
-                    assert_eq!(rows.first(symbol), expected.first());
+                    assert_eq!(rows.get(symbol).first(), expected.first());
                 }
             }
             assert!(dense.is_dense());
             let mut empty = SymbolRows::<usize>::new(Vec::new());
             empty.densify();
             assert!(empty.get(SymbolHandle::invalid()).is_empty());
-            assert!(empty.first(SymbolHandle::invalid()).is_none());
         }
 
         #[test]
@@ -529,7 +612,7 @@ impl crate::source_state::TypedTrees {
         Some(self.applied_callable_signatures.get(handle))
     }
 }
-use relationships::{DataMemberIndex, DataMemberScope, FirstSymbolPositions};
+use relationships::FirstSymbolPositions;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -721,17 +804,50 @@ pub(crate) mod tests {
         assert_eq!(program.trait_signature_position(sig_b), Some((1, 1)));
     }
 
-    /// The data-member scope names the complete roster, so a roster at the same
-    /// start and count but another generation is a different input.
+    /// Eager data-member queries distinguish roster generations so a stale
+    /// generation returns no matches.
     #[test]
-    fn data_member_scope_distinguishes_roster_generation() {
+    fn data_member_lookup_distinguishes_roster_generation() {
+        use crate::source_state::data::{DataDefinition, DataField, DataMember, DataVariant};
+        let field_sym = SymbolHandle::from_parts(11, 1);
+        let variant_sym = SymbolHandle::from_parts(12, 1);
         let mut program = TypedTrees::default();
-        program.roots.data_definitions =
-            arena::HandleSpan::from_parts(arena::Handle::from_parts(1, 1), 1);
-        let warmed = program.data_member_scope();
-        program.roots.data_definitions =
-            arena::HandleSpan::from_parts(arena::Handle::from_parts(1, 2), 1);
-        assert!(program.data_member_scope() != warmed);
+        let members = program.tables.data_members.insert_many([
+            DataMember::Field(DataField {
+                symbol: field_sym,
+                ..DataField::default()
+            }),
+            DataMember::Variant(DataVariant {
+                symbol: variant_sym,
+                ..DataVariant::default()
+            }),
+        ]);
+        program.push_data_definition(DataDefinition {
+            members,
+            ..DataDefinition::default()
+        });
+        assert_eq!(
+            program.data_field_positions_for_symbol(field_sym),
+            vec![(0, 0, u32::MAX)]
+        );
+        assert_eq!(
+            program.data_variant_position_for_symbol(variant_sym),
+            Some((0, 1))
+        );
+        let roster = program.roots.data_definitions;
+        program.roots.data_definitions = arena::HandleSpan::from_parts(
+            arena::Handle::from_parts(
+                roster.start().arena_index(),
+                roster.start().generation() + 1,
+            ),
+            roster.count(),
+        );
+        assert!(
+            program
+                .data_field_positions_for_symbol(field_sym)
+                .is_empty()
+        );
+        assert_eq!(program.data_variant_position_for_symbol(variant_sym), None);
     }
 
     #[test]
@@ -1205,7 +1321,6 @@ pub struct DeclarationIndexes {
     #[record(skip)]
     constants: Option<Arc<PublishedConstantRows>>,
     pub(crate) state_declarations: OwnedIndex<StateDeclarationIndex, BindingScope>,
-    data_members: OwnedIndex<DataMemberIndex, DataMemberScope>,
 }
 
 impl PartialEq for DeclarationIndexes {
@@ -1226,20 +1341,17 @@ impl crate::source_state::TypedTrees {
     pub(crate) fn seal_declaration_indexes(&mut self) {
         self.declaration_indexes.state_declarations.unseal();
         self.prepare_root_state_declarations();
-        self.with_data_members(|_| ());
         self.declaration_indexes.constants = (!self.roots.const_declarations.is_empty())
             .then(|| Arc::new(PublishedConstantRows::from_program(self)));
         let indexes = &mut self.declaration_indexes;
         indexes
             .state_declarations
             .seal_with(StateDeclarationIndex::densify);
-        indexes.data_members.seal_with(DataMemberIndex::densify);
     }
 
     pub(crate) fn unseal_declaration_indexes(&mut self) {
         let indexes = &mut self.declaration_indexes;
         indexes.state_declarations.unseal();
-        indexes.data_members.unseal();
         indexes.constants = None;
     }
 
