@@ -12,6 +12,7 @@ impl<'t> Program<'t> {
         self.served(id, symbol)?;
         self.machine_shape(id, machine, reading)?;
         let mut carrier_width_binders = Vec::new();
+        let mut source_alternatives = Vec::new();
         // Map each type parameter to its active type while reading this machine.
         self.scope = match reading {
             Reading::Implementation if self.rigid => self.generic_scope(id, machine)?,
@@ -52,6 +53,12 @@ impl<'t> Program<'t> {
                 {
                     let value = match argument {
                         AlternativeValue::Value(value) => value,
+                        AlternativeValue::Source(reference) => {
+                            source_alternatives.push((scope.len(), reference));
+                            ValueType::Rigid(terminal_check_tables::values::RigidType(
+                                position as u32,
+                            ))
+                        }
                         AlternativeValue::CarrierFamily(
                             crate::read::carriers::CarrierFamily::Unbounded(sign),
                         ) => ValueType::plain(semantic_vocabulary::ScalarType::Integer(
@@ -191,6 +198,12 @@ impl<'t> Program<'t> {
             )?),
             None => None,
         };
+        // The argument may use this machine's own width or extent binder.
+        // Form it after the static input slots have their real identities.
+        for (position, reference) in source_alternatives {
+            let value = self.value_type(id, reference)?;
+            self.scope[position].1 = value;
+        }
         let mut binders = if prepared.is_some() {
             self.value_binders(id, machine)?
         } else {

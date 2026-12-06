@@ -279,6 +279,7 @@ pub(in crate::read) struct ReservedMachineRow {
 #[derive(Clone, Copy)]
 enum AlternativeValue {
     Value(ValueType),
+    Source(TypeReferenceHandle),
     CarrierFamily(crate::read::carriers::CarrierFamily),
 }
 

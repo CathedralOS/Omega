@@ -144,6 +144,15 @@ impl Program<'_> {
             if self.scalar_type(id, other).is_ok() {
                 return Some(other);
             }
+            // A constructor can depend on another binder, as in T == u<W>.
+            // Its arguments are formed in the selected alternative's own scope.
+            if let crate::source_state::types::TypeReferenceNode::Generic { base_symbol, .. } =
+                types.type_reference(other)
+                && (self.typed.symbols.integer_family(*base_symbol).is_some()
+                    || self.typed.data_application_definition(other).is_some())
+            {
+                return Some(other);
+            }
             let data = self.typed.closed_data_definition(other)?;
             crate::read::source_records::source_application(self.typed, data, other, id).ok()?;
             Some(other)

@@ -317,7 +317,13 @@ impl<'t> Program<'t> {
                         })
                         .map(|(position, argument)| match argument {
                             crate::read::AlternativeArgument::Closed(argument) => {
-                                self.value_type(id, argument).map(AlternativeValue::Value)
+                                if crate::source_state::domain::index_argument_is_closed(
+                                    self.typed, argument,
+                                ) {
+                                    self.value_type(id, argument).map(AlternativeValue::Value)
+                                } else {
+                                    Ok(AlternativeValue::Source(argument))
+                                }
                             }
                             crate::read::AlternativeArgument::Rigid => {
                                 Ok(AlternativeValue::Value(ValueType::Rigid(

@@ -46,9 +46,26 @@ ensures result == W { W }
 machine explicit() -> u64 ensures result == 13u64 { width::<u<13>>() }
 machine selected() -> u64 ensures result == 13u64 { width::<u<WIDTH>>() }
 machine signed() -> u64 ensures result == 257u64 { width::<i257>() }
+machine main() crashes? Trap {
+    transition explicit() == 13u64 && selected() == 13u64 && signed() == 257u64 {
+        true -> passed(), false -> failed()
+    }
+    machine passed() {}
+    machine failed() crashes Trap { crash Trap; }
+}
 ";
-    let (out, report) = program::invoke(source, &["--check"]);
-    assert!(out.status.success(), "{report}");
+    program::assert_silent_return(source);
+
+    // One concrete caller cannot prove the generic guarantee for every admitted width.
+    let bad = r"
+machine width<T, const W: u64>() -> u64
+requires T == u::<W> || T == i::<W>
+ensures result == 13u64 { W }
+machine selected() -> u64 { width::<u13>() }
+";
+    let (out, report) = program::invoke(bad, &["--check"]);
+    assert!(!out.status.success(), "{report}");
+    assert!(report.contains("cannot prove ensures contract"), "{report}");
 }
 
 #[test]
