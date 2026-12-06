@@ -698,7 +698,19 @@ impl Program<'_> {
         {
             return Ok(());
         }
-        self.unify_regions(id, argument_site, free, formal, actual, bound)
+        let covariant = argument_site.map(|_| {
+            let arity = self.region_tuple(formal).len();
+            self.covariant_region_positions(id, formal_row, arity)
+        });
+        self.unify_regions_with_covariance(
+            id,
+            argument_site,
+            free,
+            formal,
+            actual,
+            covariant.as_deref(),
+            bound,
+        )
     }
 
     pub(in crate::read) fn unify_regions(
@@ -710,26 +722,45 @@ impl Program<'_> {
         actual: Regions,
         bound: &mut Substitution,
     ) -> Checked<()> {
+        self.unify_regions_with_covariance(id, argument_site, free, formal, actual, None, bound)
+    }
+
+    fn unify_regions_with_covariance(
+        &mut self,
+        id: MachineId,
+        argument_site: Option<CallRegionSite<'_>>,
+        free: &[LifetimeParameterIdentity],
+        formal: Regions,
+        actual: Regions,
+        covariant: Option<&[bool]>,
+        bound: &mut Substitution,
+    ) -> Checked<()> {
         let formal = self.region_tuple(formal).to_vec();
         let actual = self.region_tuple(actual).to_vec();
         if formal.len() != actual.len() {
             return Ok(());
         }
-        for (formal, actual) in formal.iter().zip(&actual) {
+        for (index, (formal, actual)) in formal.iter().zip(&actual).enumerate() {
             let Region::Parameter(parameter) = formal else {
                 continue;
             };
             if !free.contains(parameter) {
                 continue;
             }
-            match bound
-                .iter()
-                .find(|(known, _)| known == parameter)
-                .map(|(_, region)| *region)
-            {
+            if let Some(position) = bound.iter().position(|(known, _)| known == parameter) {
+                let region = bound[position].1;
+                let allow_intersection = argument_site
+                    .is_some_and(|site| !site.fixed.contains(parameter))
+                    && covariant.is_none_or(|flags| flags.get(index).copied().unwrap_or(false));
+                if allow_intersection {
+                    if self.resolved(region) != self.resolved(*actual) {
+                        bound[position].1 = self.join_covariant_regions(region, *actual);
+                    }
+                    continue;
+                }
                 // Two regions for one parameter agree only if a region
                 // variable can be decided as the other (`agrees`).
-                Some(region) if !self.same_region(region, *actual) => {
+                if !self.same_region(region, *actual) {
                     if let Some(site) = argument_site
                         && site.fixed.contains(parameter)
                         && let Some(rejection) = self.fixed_call_lifetime_rejection(
@@ -759,8 +790,8 @@ impl Program<'_> {
                         Unserved::Typing("call that gives one lifetime two regions"),
                     ));
                 }
-                Some(_) => {}
-                None => bound.push((*parameter, *actual)),
+            } else {
+                bound.push((*parameter, *actual));
             }
         }
         Ok(())
@@ -1188,7 +1219,7 @@ impl Program<'_> {
     /// from different control-flow arms. Outer reference and view lifetimes
     /// are covariant; regions reached behind `@mutable`, `@write`, or opaque
     /// carriers remain invariant.
-    fn covariant_region_positions(
+    pub(in crate::read) fn covariant_region_positions(
         &self,
         id: MachineId,
         row: semantic_vocabulary::StructuralTypeId,
@@ -1471,10 +1502,34 @@ impl Program<'_> {
         actual: Option<ValueType>,
         destination: ValueType,
     ) -> bool {
+        self.covariant_type_agrees(id, actual, destination, true)
+    }
+
+    /// Checks whether a call argument `actual` agrees with a substituted
+    /// read-only/covariant formal `formal`. An intersection region variable
+    /// on `formal` accepts any actual region that outlives it, while invariant
+    /// positions and fixed lifetimes still require exact agreement.
+    pub(in crate::read) fn call_argument_agrees(
+        &mut self,
+        id: MachineId,
+        actual: Option<ValueType>,
+        formal: ValueType,
+        allow_empty: bool,
+    ) -> bool {
+        self.covariant_type_agrees(id, actual, formal, allow_empty)
+    }
+
+    fn covariant_type_agrees(
+        &mut self,
+        id: MachineId,
+        actual: Option<ValueType>,
+        destination: ValueType,
+        allow_empty: bool,
+    ) -> bool {
         let Some(actual) = actual else {
             return false;
         };
-        if self.type_excludes_values(actual) {
+        if allow_empty && self.type_excludes_values(actual) {
             return true;
         }
         if actual.erased() != destination.erased() {

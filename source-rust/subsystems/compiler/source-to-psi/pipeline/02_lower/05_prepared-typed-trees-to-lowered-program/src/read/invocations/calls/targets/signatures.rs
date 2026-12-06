@@ -381,7 +381,7 @@ impl<'t> Program<'t> {
         // `pick$specialized(context, item)`), the call site carries no
         // application of its own; leave the callback's type-argument regions
         // free so they unify against the runtime arguments supplied at the call.
-        let bound: crate::read::regions::Substitution = if from_callback_parameter
+        let mut bound: crate::read::regions::Substitution = if from_callback_parameter
             && !application.is_valid()
         {
             Vec::new()
@@ -396,6 +396,49 @@ impl<'t> Program<'t> {
         // A static type argument has already fixed these formals. Runtime
         // operands must have that region, just as for a named parameter.
         free.retain(|parameter| !bound.iter().any(|(fixed, _)| fixed == parameter));
+        // An explicit static lifetime argument (`callee::<'a>(...)`) fixes that
+        // lifetime parameter to `'a` so it never shortens to an intersection.
+        if !from_callback_parameter && application.is_valid() {
+            let source_app = self
+                .typed
+                .expression_table
+                .static_machine_application(application);
+            let lifetime_bindings = self
+                .typed
+                .expression_table
+                .static_machine_application_lifetimes(application);
+            if !lifetime_bindings.is_empty() {
+                let lifetime_owner = if source_app.lifetime_binding_declaration.is_valid() {
+                    source_app.lifetime_binding_declaration
+                } else {
+                    target
+                };
+                for binding in lifetime_bindings {
+                    let formal = crate::source_state::type_identity::lifetime_parameter_identity(
+                        self.typed,
+                        lifetime_owner,
+                        binding.parameter.as_str(),
+                    )
+                    .or_else(|| {
+                        crate::source_state::type_identity::lifetime_parameter_identity(
+                            self.typed,
+                            target,
+                            binding.parameter.as_str(),
+                        )
+                    });
+                    let actual = crate::source_state::type_identity::lifetime_parameter_identity(
+                        self.typed,
+                        source_app.lexical_owner,
+                        binding.argument.as_str(),
+                    );
+                    if let (Some(formal), Some(actual)) = (formal, actual)
+                        && !bound.iter().any(|(known, _)| *known == formal)
+                    {
+                        bound.push((formal, crate::read::regions::Region::Parameter(actual)));
+                    }
+                }
+            }
+        }
         Ok((free, bound))
     }
 
@@ -415,13 +458,16 @@ impl<'t> Program<'t> {
             crate::source_state::type_identity::LifetimeParameterIdentity,
         )],
     ) -> Checked<Expression> {
-        let (free, mut bound) = if let Some(required) = required_contract {
+        let (callee_symbol, (free, mut bound)) = if let Some(required) = required_contract {
             let signature = self
                 .declarations
                 .get(required)
                 .map(|contract| contract.source)
                 .ok_or_else(|| identity(id, "selected call lost its public requirement"))?;
-            self.declared_call_regions(id, signature.symbol, source)?
+            (
+                signature.symbol,
+                self.declared_call_regions(id, signature.symbol, source)?,
+            )
         } else {
             match &callee {
                 CallTarget::Machine(machine) => {
@@ -430,7 +476,7 @@ impl<'t> Program<'t> {
                         .and_then(|context| context.signature_lifetimes)
                         .or_else(|| self.symbols.get(*machine).copied())
                         .unwrap_or_else(SymbolHandle::invalid);
-                    self.declared_call_regions(id, symbol, source)?
+                    (symbol, self.declared_call_regions(id, symbol, source)?)
                 }
                 CallTarget::Boundary { boundary, .. } => {
                     let declaration = self
@@ -438,7 +484,10 @@ impl<'t> Program<'t> {
                         .row(*boundary)
                         .ok_or_else(|| identity(id, "boundary lifetime owner is absent"))?
                         .source;
-                    self.declared_call_regions(id, declaration, source)?
+                    (
+                        declaration,
+                        self.declared_call_regions(id, declaration, source)?,
+                    )
                 }
                 CallTarget::Selected { contract, .. } => {
                     let contract = self
@@ -446,7 +495,10 @@ impl<'t> Program<'t> {
                         .contracts
                         .get(*contract)
                         .ok_or_else(|| identity(id, "callable lifetime contract is absent"))?;
-                    (contract.lifetimes.clone(), Vec::new())
+                    (
+                        SymbolHandle::invalid(),
+                        (contract.lifetimes.clone(), Vec::new()),
+                    )
                 }
             }
         };
@@ -494,18 +546,24 @@ impl<'t> Program<'t> {
         {
             self.unify(id, None, &free, result, expected, &mut bound)?;
         }
-        // A named expected result or static argument already fixes the lifetime.
-        // An undecided expectation from an enclosing call can still be shortened.
+        // A concrete expected result, static lifetime argument, writable
+        // destination (`@mutable`/`@write`), or contravariant callback
+        // parameter pins the lifetime to an exact match rather than an
+        // intersection (`lifetimes.md`, "Call-site shared-view lifetime
+        // intersection").
         let mut fixed: Vec<_> = bound
             .iter()
             .filter_map(|(parameter, region)| {
-                matches!(
+                (!matches!(
                     self.resolved(*region),
-                    crate::read::regions::Region::Parameter(_)
-                )
+                    crate::read::regions::Region::Variable(_)
+                ))
                 .then_some(*parameter)
             })
             .collect();
+        if !free.is_empty() {
+            self.collect_invariant_call_lifetimes(id, callee_symbol, &free, &formals, &mut fixed);
+        }
         if let Some(span) = source.span() {
             let requires = match &callee {
                 CallTarget::Boundary { boundary, .. } => self
@@ -622,26 +680,6 @@ impl<'t> Program<'t> {
             let at = argument_source(&expr);
             read.push(expr);
             emitted_results.push(emitted_result);
-            if let Some(borrowed) = borrowed
-                && borrowed.access != language_core::ReferenceAccess::Shared
-            {
-                // The referent can be overwritten. Shortening its inner regions
-                // would let the callee store a short-lived view in the caller's slot.
-                // A slice's first region is the outer loan of the backing.
-                let skip_outer =
-                    usize::from(borrowed.referent == crate::body::BorrowedReferent::Slice);
-                for region in self
-                    .region_tuple(declared.regions())
-                    .iter()
-                    .skip(skip_outer)
-                {
-                    if let crate::read::regions::Region::Parameter(parameter) = region
-                        && !fixed.contains(parameter)
-                    {
-                        fixed.push(*parameter);
-                    }
-                }
-            }
             let site = Some(crate::read::regions::CallRegionSite {
                 origin: at,
                 fixed: &fixed,
@@ -702,10 +740,13 @@ impl<'t> Program<'t> {
                 }
                 structural_ordinal += 1;
             }
-            let agrees = if borrowed.is_some() {
+            let agrees = if borrowed
+                .as_ref()
+                .is_some_and(|borrowed| borrowed.access != language_core::ReferenceAccess::Shared)
+            {
                 self.same_type(actual.result, formal)
             } else {
-                self.agrees(actual.result, Some(formal))
+                self.call_argument_agrees(id, actual.result, formal, borrowed.is_none())
             };
             let mut agrees = agrees
                 || nominal_agrees
@@ -911,5 +952,264 @@ impl<'t> Program<'t> {
                 false
             }
         })
+    }
+
+    /// Collects every free lifetime parameter of a callee that appears in a
+    /// non-covariant position: behind `@mutable` or `@write`, in an invariant
+    /// record/opaque position, or in a contravariant callback-parameter
+    /// position (either a runtime callable formal or a static machine
+    /// parameter). Those lifetimes require exact matching and never shorten to
+    /// an intersection (`lifetimes.md`, "Call-site shared-view lifetime
+    /// intersection").
+    fn collect_invariant_call_lifetimes(
+        &self,
+        id: MachineId,
+        callee_symbol: SymbolHandle,
+        free: &[crate::source_state::type_identity::LifetimeParameterIdentity],
+        formals: &[(ValueType, bool, Option<crate::body::Borrowed>)],
+        fixed: &mut Vec<crate::source_state::type_identity::LifetimeParameterIdentity>,
+    ) {
+        let record_fixed =
+            |fixed: &mut Vec<crate::source_state::type_identity::LifetimeParameterIdentity>,
+             region: crate::read::regions::Region| {
+                if let crate::read::regions::Region::Parameter(parameter) = region
+                    && free.contains(&parameter)
+                    && !fixed.contains(&parameter)
+                {
+                    fixed.push(parameter);
+                }
+            };
+        for (declared, _, borrowed) in formals {
+            if let Some(borrowed) = borrowed
+                && borrowed.access != language_core::ReferenceAccess::Shared
+            {
+                for &region in self
+                    .region_tuple(borrowed.regions)
+                    .iter()
+                    .chain(self.region_tuple(declared.regions()).iter())
+                {
+                    record_fixed(fixed, region);
+                }
+            } else if let ValueType::Record(row, _, regions) = *declared {
+                let tuple = self.region_tuple(regions);
+                let covariant = self.covariant_region_positions(id, row, tuple.len());
+                for (&region, is_covariant) in tuple.iter().zip(covariant) {
+                    if !is_covariant {
+                        record_fixed(fixed, region);
+                    }
+                }
+            }
+            let mut visited_records = Vec::new();
+            self.collect_callable_parameter_lifetimes(*declared, free, fixed, &mut visited_records);
+        }
+        if callee_symbol.is_valid() {
+            let owner = self
+                .typed
+                .machine_specialization(callee_symbol)
+                .map(|specialization| specialization.template)
+                .unwrap_or(callee_symbol);
+            if let Some(machine) = self.typed.machine_by_symbol(owner) {
+                for parameter in self.typed.machine_type_parameters(machine) {
+                    let Some(contract) = self
+                        .typed
+                        .retained_static_machine_contract(parameter.symbol)
+                    else {
+                        continue;
+                    };
+                    if let Some(parameters) = self
+                        .typed
+                        .state_parameters
+                        .span(contract.signature().parameters)
+                    {
+                        for callback_parameter in parameters {
+                            self.collect_type_reference_lifetimes(
+                                owner,
+                                callback_parameter.type_reference,
+                                free,
+                                fixed,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn collect_callable_parameter_lifetimes(
+        &self,
+        value_type: ValueType,
+        free: &[crate::source_state::type_identity::LifetimeParameterIdentity],
+        fixed: &mut Vec<crate::source_state::type_identity::LifetimeParameterIdentity>,
+        visited_records: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+    ) {
+        match value_type {
+            ValueType::Scalar(semantic_vocabulary::ScalarType::Callable(contract), _) => {
+                if let Some(contract) = self.callables.contracts.get(contract) {
+                    for &parameter in &contract.signature.parameters {
+                        for &region in self.region_tuple(parameter.regions()) {
+                            if let crate::read::regions::Region::Parameter(lifetime) = region
+                                && free.contains(&lifetime)
+                                && !fixed.contains(&lifetime)
+                            {
+                                fixed.push(lifetime);
+                            }
+                        }
+                    }
+                    for borrowed in &contract.signature.borrowed {
+                        for &region in self.region_tuple(borrowed.regions) {
+                            if let crate::read::regions::Region::Parameter(lifetime) = region
+                                && free.contains(&lifetime)
+                                && !fixed.contains(&lifetime)
+                            {
+                                fixed.push(lifetime);
+                            }
+                        }
+                    }
+                }
+            }
+            ValueType::Record(row, _, _) => {
+                if visited_records.contains(&row) {
+                    return;
+                }
+                visited_records.push(row);
+                if let Some(record) = self.records.get(row) {
+                    match &record.shape {
+                        crate::body::StorageShape::Record(fields) => {
+                            for field in fields {
+                                self.collect_callable_parameter_lifetimes(
+                                    field.value_type,
+                                    free,
+                                    fixed,
+                                    visited_records,
+                                );
+                            }
+                        }
+                        crate::body::StorageShape::Sum(cases) => {
+                            for case in cases {
+                                for field in &case.fields {
+                                    self.collect_callable_parameter_lifetimes(
+                                        field.value_type,
+                                        free,
+                                        fixed,
+                                        visited_records,
+                                    );
+                                }
+                            }
+                        }
+                        crate::body::StorageShape::Reference { referent, .. }
+                        | crate::body::StorageShape::ElementView {
+                            element: referent, ..
+                        }
+                        | crate::body::StorageShape::FixedArray {
+                            element: referent, ..
+                        } => {
+                            self.collect_callable_parameter_lifetimes(
+                                ValueType::Record(
+                                    *referent,
+                                    crate::body::Qualification::NONE,
+                                    crate::body::Regions::NONE,
+                                ),
+                                free,
+                                fixed,
+                                visited_records,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                visited_records.pop();
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_type_reference_lifetimes(
+        &self,
+        owner: SymbolHandle,
+        reference: TypeReferenceHandle,
+        free: &[crate::source_state::type_identity::LifetimeParameterIdentity],
+        fixed: &mut Vec<crate::source_state::type_identity::LifetimeParameterIdentity>,
+    ) {
+        use crate::source_state::types::TypeReferenceNode;
+
+        if !self
+            .typed
+            .type_reference_table
+            .contains_type_reference(reference)
+        {
+            return;
+        }
+        let mut record_name = |name: &str| {
+            if let Some(lifetime) = crate::source_state::type_identity::lifetime_parameter_identity(
+                self.typed, owner, name,
+            ) && free.contains(&lifetime)
+                && !fixed.contains(&lifetime)
+            {
+                fixed.push(lifetime);
+            }
+        };
+        match self.typed.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Reference {
+                referee, lifetime, ..
+            } => {
+                if let Some(lifetime) = lifetime {
+                    record_name(lifetime.as_str());
+                }
+                self.collect_type_reference_lifetimes(owner, *referee, free, fixed);
+            }
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                self.collect_type_reference_lifetimes(owner, *base_type, free, fixed);
+            }
+            TypeReferenceNode::FixedArray { element_type, .. }
+            | TypeReferenceNode::Slice { element_type } => {
+                self.collect_type_reference_lifetimes(owner, *element_type, free, fixed);
+            }
+            TypeReferenceNode::Generic {
+                lifetime_arguments,
+                arguments,
+                ..
+            } => {
+                for lifetime in lifetime_arguments {
+                    record_name(lifetime.as_str());
+                }
+                for &argument in self
+                    .typed
+                    .type_reference_table
+                    .type_reference_handles(*arguments)
+                {
+                    self.collect_type_reference_lifetimes(owner, argument, free, fixed);
+                }
+            }
+            TypeReferenceNode::Callable { contract } => {
+                if self.typed.runtime_callable_contracts.is_valid(*contract) {
+                    let declared = self.typed.runtime_callable_contract(*contract);
+                    if let Some(parameters) = self
+                        .typed
+                        .state_parameters
+                        .span(declared.signature.parameters)
+                    {
+                        for parameter in parameters {
+                            self.collect_type_reference_lifetimes(
+                                owner,
+                                parameter.type_reference,
+                                free,
+                                fixed,
+                            );
+                        }
+                    }
+                    if declared.signature.return_type.is_valid() {
+                        self.collect_type_reference_lifetimes(
+                            owner,
+                            declared.signature.return_type,
+                            free,
+                            fixed,
+                        );
+                    }
+                }
+            }
+            TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named { .. }
+            | TypeReferenceNode::Unit => {}
+        }
     }
 }
