@@ -267,21 +267,24 @@ fn ordinary_whole_owned_transfer_does_not_owe_borrowed_storage_repair() {
 }
 
 #[test]
-fn a_whole_qualified_owned_origin_remains_explicitly_unsupported() {
-    let source = "domain Inner::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;\n\
-         machine stamp(value: Inner) -> Inner in Stamped { value as +Stamped }\n\
-         machine take(value: Inner in Stamped, next: Inner in Stamped) -> Inner in Stamped {\n\
-         mutable owner: Inner in Stamped = value;\n\
-         let local: @mutable Inner in Stamped = @mutable owner;\n\
-         let taken: Inner in Stamped = move local;\n\
-         $local = next;\n\
-         taken\n}\n";
-    let refusal = verdict(source).unwrap_err();
-    assert!(
-        refusal.contains(
-            "whole-referent restoration requires unqualified nonlinear owned storage without claims"
-        ),
-        "{refusal}"
+fn a_whole_qualified_owned_home_requires_an_equally_qualified_replacement() {
+    let program = |repair: &str| {
+        format!(
+            "domain Inner::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;\n\
+             machine stamp(value: Inner) -> Inner in Stamped {{ value as +Stamped }}\n\
+             machine take(value: Inner in Stamped, next: Inner in Stamped) -> Inner in Stamped {{\n\
+             mutable owner: Inner in Stamped = value;\n\
+             let local: @mutable Inner in Stamped = @mutable owner;\n\
+             let taken: Inner in Stamped = move $local;\n\
+             {repair}\n\
+             taken\n}}\n"
+        )
+    };
+    accepted(&program("$local = next;"));
+    rejected(&program(""), NOT_RESTORED);
+    rejected(
+        &program("$local = Inner { value: 7u32 };"),
+        "Inner::Stamped",
     );
 }
 
