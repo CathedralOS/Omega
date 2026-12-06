@@ -128,16 +128,17 @@ machine build(builder: @mutable BuildPlan) {
 fn a_selected_scalar_observation_preserves_a_write_sealed_ticket() {
     let policy = DECLARATIONS.replace("WRITERS", "[]");
 
-    for (loan, extra, allowed) in [
-        ("@", "", true),
-        ("@mutable ", "ticket.amount = 0u32;", false),
+    for (loan, extra, parameter, argument, allowed) in [
+        ("@", "", "", "", true),
+        ("@", "", "ordinal: i32", "1i32", true),
+        ("@mutable ", "ticket.amount = 0u32;", "", "", false),
     ] {
         let main = format!(
             r#"{policy}
-public boundary trait Clock {{ machine tick() -> u32 reaches none; }}
-public ClockProvider satisfies Clock {{ machine tick() -> u32 {{ 0u32 }} }}
+public boundary trait Clock {{ machine tick({parameter}) -> u32 reaches none; }}
+public ClockProvider satisfies Clock {{ machine tick({parameter}) -> u32 {{ 0u32 }} }}
 machine observe(ticket: {loan}Ticket in Stamped) -> u32 {{
-    let tick: u32 = Clock::tick();
+    let tick: u32 = Clock::tick({argument});
     {extra}
     ticket.amount +% tick
 }}
@@ -245,6 +246,43 @@ public machine main() crashes? Trap {
         let (ok, report) = project::check(
             "selected-slice",
             &[("main.omg", &main), ("build.omg", SELECT_CLOCK)],
+            &[command, "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{report}");
+        }
+    }
+}
+
+#[test]
+fn a_boundary_writer_delegates_its_actual_argument_to_its_provider_and_helpers() {
+    let policy = DECLARATIONS.replace("WRITERS", "[|reflect|::callable(Clock::advance)]");
+    for (entry, allowed) in [
+        ("Clock::advance(@mutable ticket)", true),
+        ("bump(@mutable ticket)", false),
+    ] {
+        let source = format!(
+            r#"{policy}
+public boundary trait Clock {{
+    machine advance(ticket: @mutable Ticket in Stamped) reaches none;
+}}
+public ClockProvider satisfies Clock {{
+    machine advance(ticket: @mutable Ticket in Stamped) {{ bump(@mutable ticket); }}
+}}
+machine bump(ticket: @mutable Ticket in Stamped) {{ ticket.amount = ticket.amount +% 1u32; }}
+public machine main() crashes? Trap {{
+    mutable ticket: Ticket in Stamped = stamp(Ticket {{ amount: 7u32 }});
+    {entry};
+    transition ticket.amount == 8u32 {{ true -> done(), false -> wrong() }}
+    machine done() {{}}
+    machine wrong() crashes? Trap {{ crash Trap; }}
+}}"#
+        );
+        let command = if allowed { "run" } else { "--check" };
+        let (ok, report) = project::check(
+            "delegated-boundary-writer",
+            &[("main.omg", &source), ("build.omg", SELECT_CLOCK)],
             &[command, "--target", "linux_x86_64", "build.omg"],
         );
         assert_eq!(ok, allowed, "{report}");

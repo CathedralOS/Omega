@@ -401,7 +401,7 @@ pub(crate) fn boundary_call_write_effect_for_row(
 /// across all targets in `module` to a single checked Omega provider machine in
 /// `module.machines` (with no competing external provider and exact signature
 /// agreement), return that machine's ID for write-frame inference.
-fn selected_checked_provider_body(
+pub(crate) fn selected_checked_provider_body(
     module: &TerminalModule,
     declaration: &BoundaryMachineDeclaration,
 ) -> Option<semantic_vocabulary::MachineId> {

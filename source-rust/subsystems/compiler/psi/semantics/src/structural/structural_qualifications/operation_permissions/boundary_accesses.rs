@@ -16,6 +16,7 @@ impl Permissions<'_> {
         &self,
         operation: &Operation,
         call: &crate::descriptor_results::DescriptorInvocation,
+        scalar_type: impl Fn(semantic_vocabulary::ValueId) -> Option<semantic_vocabulary::ScalarType>,
     ) -> Option<Vec<BoundaryAccess>> {
         let OperationKind::BoundaryCall {
             boundary,
@@ -28,7 +29,6 @@ impl Permissions<'_> {
             return None;
         };
         if call.owner != terminal_psi::InvocationOwner::Operation(operation.id)
-            || !arguments.is_empty()
             || !completion_receipts.is_empty()
         {
             return None;
@@ -53,7 +53,13 @@ impl Permissions<'_> {
             || declaration.source.published_may_block
             || declaration.source.published_may_suspend
             || header.attachment.is_some()
-            || !header.scalar_parameters.is_empty()
+            || arguments.len() != header.scalar_parameters.len()
+            || !arguments.iter().zip(&header.scalar_parameters).all(|(actual, declared)| {
+                // An ordinary numeric value carries no storage loan. Its
+                // producing read remains charged at its original instruction.
+                matches!(declared, semantic_vocabulary::ScalarType::Integer(integer) if !integer.is_address())
+                    && scalar_type(*actual) == Some(*declared)
+            })
             || !header.published_service_ceiling.is_empty()
             || !header.fixed_service_reach.is_empty()
             || header.service_reach_is_installation_bound
@@ -123,4 +129,139 @@ impl Permissions<'_> {
         }
         Some(accesses)
     }
+}
+
+/// Select a concrete checked body only for requirements that participate in a
+/// memory-access rule. The call must still delegate its actual arguments.
+pub(super) fn routed_provider_bodies(
+    module: &TerminalModule,
+) -> Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)> {
+    let authorized: std::collections::BTreeSet<_> = module
+        .types
+        .structural_domains
+        .iter()
+        .filter_map(|domain| domain.access_policy.as_ref())
+        .chain(
+            module
+                .types
+                .scalar_qualifications
+                .domains
+                .iter()
+                .filter_map(|domain| domain.access_policy.as_ref()),
+        )
+        .flat_map(|policy| policy.readers.iter().chain(&policy.writers))
+        .flat_map(|(_, callers)| callers)
+        .filter_map(|(_, route)| match route {
+            StructuralEstablishmentRoute::BoundaryRequirement {
+                declaration,
+                requirement_identity,
+            } => Some((declaration, *requirement_identity)),
+            _ => None,
+        })
+        .collect();
+    if authorized.is_empty() {
+        return Vec::new();
+    }
+    // A descriptor or native address makes the body independently callable.
+    // Decline delegated permission until every such call is represented.
+    let mut separately_callable: std::collections::BTreeSet<_> = module
+        .execution
+        .callables
+        .descriptors
+        .iter()
+        .map(|descriptor| descriptor.machine)
+        .collect();
+    for machine in &module.machines {
+        separately_callable.extend(machine.operations().filter_map(
+            |operation| match &operation.kind {
+                OperationKind::MachineAddress { machine } => Some(*machine),
+                _ => None,
+            },
+        ));
+    }
+    let mut routed: Vec<_> = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .filter_map(|header| {
+            let owner = &header.declaration.as_ref()?.source.state;
+            if !authorized.contains(&(owner, header.identity)) {
+                return None;
+            }
+            let body = crate::descriptor_results::boundary_calls::selected_checked_provider_body(
+                module, header,
+            )?;
+            // A body reachable through another boundary cannot inherit this
+            // authority solely because one of its callers selects this route.
+            if separately_callable.contains(&body)
+                || module
+                    .interfaces
+                    .provider_candidates
+                    .iter()
+                    .any(|row| row.candidate == body && row.boundary != header.id)
+            {
+                return None;
+            }
+            Some((header.id, body))
+        })
+        .collect();
+    routed.sort_unstable_by_key(|(boundary, _)| *boundary);
+    routed
+}
+
+// Rules normally name only a few of the installed requirements. Index this
+// sparse subset by its sorted boundary IDs without allocating all intervening IDs.
+pub(super) fn routed_body(
+    routed: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> Option<MachineId> {
+    let at = routed.partition_point(|(id, _)| *id < boundary);
+    let (id, body) = *routed.get(at)?;
+    (id == boundary && routed.get(at + 1).is_none_or(|(next, _)| *next != id)).then_some(body)
+}
+
+/// During source checking, the generated refinement entry directly calls the
+/// proposed implementation under the public inputs. An artifact never receives
+/// these source-only proof contexts. A normal call cannot use this judgment.
+pub(super) fn witnessed_requirement(
+    module: &TerminalModule,
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
+    caller: MachineId,
+    callee: MachineId,
+) -> Option<PublicRequirement> {
+    let [witness] = source_witnesses else {
+        return None;
+    };
+    let [row] = witness.rows.as_slice() else {
+        return None;
+    };
+    let [realization] = witness.realization_callables.as_slice() else {
+        return None;
+    };
+    let entry = module.machine(caller)?;
+    let body = module.machine(callee)?.declaration.as_ref()?;
+    if module.entry != Some(TargetMachineCallable::Machine(caller))
+        || entry.declaration.is_some()
+        || witness.owner != callee
+        || realization.callable != TargetMachineCallable::Machine(callee)
+        || realization.source_callable_identity != body.callable
+        || row.realization_callable_identity != Some(body.callable)
+        || row.realization_identity != body.callable
+        || row.requirement_identity != row.public_requirement_identity
+    {
+        return None;
+    }
+    let mut calls = entry.module_invocations();
+    let forwarding = calls.next()?.inputs;
+    if calls.next().is_some()
+        || forwarding.callee != callee
+        || forwarding.required_contract.is_some()
+    {
+        return None;
+    }
+    Some(PublicRequirement::SourceWitness {
+        entry: caller,
+        callable: row.public_requirement_identity,
+        declaration: row.requirement_declaration.identity(),
+    })
 }
