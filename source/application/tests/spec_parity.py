@@ -707,15 +707,25 @@ def unjudged_refusal(diagnostics: str) -> str | None:
     return None
 
 
-def rejection_reasons(diagnostics: str, *, source_compiler: bool) -> str:
+def source_error_message(record: re.Match[str], entry: str | None) -> str:
+    # The simple format leaves the path unquoted. Its ": " separator can also
+    # occur inside a POSIX filename. Use the CLI argument when the path is echoed.
+    if entry is not None and record.re is SOURCE_SIMPLE_ERR_RE:
+        start = record.start("path")
+        if record.string.startswith(entry + ":", start):
+            return record.string[start + len(entry) + 1 :].lstrip()
+    return record.group("msg")
+
+
+def rejection_reasons(diagnostics: str, *, source_entry: str | None = None) -> str:
     """Exclude source locations from sample expectations, as the Rust sample gate does."""
     messages = []
     for line in diagnostics.splitlines():
         stripped = line.lstrip()
-        if source_compiler:
+        if source_entry is not None:
             match = SOURCE_COMPILER_ERR_RE.match(stripped) or SOURCE_SIMPLE_ERR_RE.match(stripped)
             if match:
-                line = match.group("msg")
+                line = source_error_message(match, source_entry)
         elif RUST_LOCATION_LINE_RE.fullmatch(stripped):
             continue
         elif match := RUST_ERROR_LOCATION_RE.match(stripped):
@@ -777,7 +787,7 @@ RECOGNIZED_COMPILER_STAGES = {
 }
 
 
-def has_recognized_source_diagnostic(stderr_text: str) -> bool:
+def has_recognized_source_diagnostic(stderr_text: str, *, entry: str | None = None) -> bool:
     if "Traceback (most recent call last):" in stderr_text:
         return False
     lines = [
@@ -795,7 +805,7 @@ def has_recognized_source_diagnostic(stderr_text: str) -> bool:
         m = SOURCE_SIMPLE_ERR_RE.match(line)
         if m:
             cmd = m.group("cmd").strip()
-            msg = m.group("msg").strip()
+            msg = source_error_message(m, entry).strip()
             stage = map_simple_source_stage(cmd, msg)
             return stage in RECOGNIZED_COMPILER_STAGES
     return False
@@ -806,6 +816,8 @@ def parse_source_diagnostic(
     exit_code: int | None,
     timed_out: bool,
     default_stage: str = "check",
+    *,
+    entry: str | None = None,
 ) -> tuple[str, int | None, str]:
     if timed_out:
         return default_stage, None, "process timed out"
@@ -829,7 +841,7 @@ def parse_source_diagnostic(
         m = SOURCE_SIMPLE_ERR_RE.match(line)
         if m:
             cmd = m.group("cmd").strip()
-            msg = m.group("msg").strip()
+            msg = source_error_message(m, entry).strip()
             stage = map_simple_source_stage(cmd, msg)
             return stage, None, msg
     first = lines[0] if lines else f"exit {exit_code}"
@@ -1060,7 +1072,7 @@ def evaluate_sample(
         elif r_code != 1:
             r_rej_err = f"expected rejection exit 1, got {r_code}"
         else:
-            r_reasons = rejection_reasons(r_diag, source_compiler=False)
+            r_reasons = rejection_reasons(r_diag)
             r_rej_err = match_rejection_fragments(project, r_reasons)
         if r_rej_err is None:
             rust_res["status"] = "rejected"
@@ -1097,8 +1109,8 @@ def evaluate_sample(
             stage, code, msg = parse_source_diagnostic(o_diag, o_code, False, default_stage="check")
             omega_res.update(status="crash", stage=stage, err_code=code, detail=f"exit {o_code}: {msg}")
         else:
-            stage, code, msg = parse_source_diagnostic(o_diag, o_code, False, default_stage="check")
-            o_reasons = rejection_reasons(o_diag, source_compiler=True)
+            stage, code, msg = parse_source_diagnostic(o_diag, o_code, False, entry=rel_source_check)
+            o_reasons = rejection_reasons(o_diag, source_entry=rel_source_check)
             unjudged = unjudged_refusal(o_reasons)
             low_diag = o_reasons.lower()
             if stage == "loader" or "arena slab capacity" in low_diag or "pool capacity" in low_diag:
@@ -1110,7 +1122,7 @@ def evaluate_sample(
                     err_code=code,
                     detail=f"refused without a verdict: {unjudged}",
                 )
-            elif not has_recognized_source_diagnostic(o_diag):
+            elif not has_recognized_source_diagnostic(o_diag, entry=rel_source_check):
                 omega_res.update(
                     status="crash",
                     stage=stage,
