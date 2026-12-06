@@ -2948,6 +2948,17 @@ machine lower_one_rank_comp(
     }
 }
 
+machine lower_rank_endpoint(src: @[u8], prog: @|arena|::ProgramArena, start: u64, length: u64, carrier: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+    transition {
+        length == 0 || start > src.length || length > src.length - start -> 0,
+        is_int_type(carrier) -> {
+            let endpoint: ExprResult = lower_rank_arithmetic(src, prog, start, length, carrier, 0, 0, pos, ir);
+            match endpoint.type_id == carrier { true -> endpoint.val_id, false -> 0 }
+        },
+        _ -> lower_rank_span_expr(src, prog, start, length, 0, 0, pos, ir).val_id
+    }
+}
+
 machine emit_entry_rank_capture(src: @[u8], prog: @|arena|::ProgramArena, decl_id: u64, err_pos: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     transition prog.term.dirty != 0 && decl_id > 0 && decl_id < 512 {
         true -> check_m(src, prog, decl_id, err_pos, ir),
@@ -2995,12 +3006,12 @@ machine emit_entry_rank_capture(src: @[u8], prog: @|arena|::ProgramArena, decl_i
         let bits: u64 = |fir|::int_bit_width(rty);
         let signed_view: bool = view == |arena|::RANK_VIEW_SCALAR && |fir|::is_signed_type(rty);
         let floor: u64 = match {
-            r_val > 0 && comp.floor_len > 0 -> lower_rank_span_expr(src, prog, comp.floor_start, comp.floor_len, 0, 0, err_pos, ir).val_id,
+            r_val > 0 && comp.floor_len > 0 -> lower_rank_endpoint(src, prog, comp.floor_start, comp.floor_len, rty, err_pos, ir),
             signed_view && bits > 0 && bits <= 64 -> emit_val_inst_local(|fir|::OP_CONST_INT, rty, 1, 0, 1u64 << (bits - 1), err_pos, ir),
             _ -> 0
         };
         let upper: u64 = match r_val > 0 && comp.upper_len > 0 {
-            true -> lower_rank_span_expr(src, prog, comp.upper_start, comp.upper_len, 0, 0, err_pos, ir).val_id, false -> 0
+            true -> lower_rank_endpoint(src, prog, comp.upper_start, comp.upper_len, rty, err_pos, ir), false -> 0
         };
         let bounds_ok: bool = ((comp.floor_len == 0 && !signed_view) || floor > 0) && (comp.upper_len == 0 || upper > 0);
         let iid: u64 = match r_val > 0 && bounds_ok {

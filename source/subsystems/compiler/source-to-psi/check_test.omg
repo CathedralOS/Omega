@@ -1259,7 +1259,10 @@ machine test_check_m10_self_recursion_and_signed_measure(
     let above: [u8; 171] = "data Steps{} measure Steps::Value(v:i8)->i8{v} machine down(n:i8)->i8 requires n>=-2i8 terminates by n -> Steps::Value in -2..=5{transition n>-2i8{true->down(n-1i8),_->n}}";
     let above_rejected: bool = !compile_and_check_mono(@above[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_TERM_UPPER_BOUND;
 
-    ok_p && ok1n && ok2n && below_rejected && above_rejected && named_ok && preserving_ok && no_floor_ok
+    let outside_carrier: [u8; 175] = "data Steps{} measure Steps::Value(v:i8)->i8{v} machine down(n:i8)->i8 requires n>=-2i8 terminates by n -> Steps::Value in -129..=127{transition n>-2i8{true->down(n-1i8),_->n}}";
+    let bad_carrier: bool = !compile_and_check_mono(@outside_carrier[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_CONST_RANGE;
+
+    ok_p && ok1n && ok2n && below_rejected && above_rejected && named_ok && preserving_ok && no_floor_ok && bad_carrier
 }
 
 // M10 Group 41: 2-state mutual tail-call SCC (Kahn's acyclicity) + Lexicographic tuple `(r, c)` (T3, T4).
