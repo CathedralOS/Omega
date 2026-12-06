@@ -5,8 +5,9 @@ use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 // Bounded stdin supplied-K flash at fixed temperature and pressure.
-// Expected exit: 64.
-// Expected output contains: INVALID fractions_or_K
+// input.txt uses the binary_half case from the frozen numerical oracle.
+// Expected exit: 0.
+// Expected output contains: status: two_phase
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput terminates? blocks? crashes? Trap {
     mutable raw: |input|::Raw;
