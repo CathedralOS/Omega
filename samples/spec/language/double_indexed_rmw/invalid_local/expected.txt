@@ -1,2 +1,3 @@
-violates required fact `j <= 3`
-the instantiated fact is structurally false (`4 <= 3`)
+cannot prove requires contract for call grid_rmw from main
+4 <= 3
+j <= 3
