@@ -369,6 +369,35 @@ impl Program<'_> {
                 }
                 return Ok(Some((root, path, value_type)));
             }
+            ExpressionNode::Cast(cast) if cast.form.entry().is_some() => {
+                let entry = cast.form.entry().expect("checked above");
+                let run = self.read_domain_cast(
+                    id,
+                    crate::read::casts::CastContext::Clause,
+                    expression,
+                    cast,
+                    entry,
+                )?;
+                if !matches!(run.result, ValueType::Record(..)) {
+                    return Ok(None);
+                }
+                let Some((root, path, actual)) =
+                    self.read_projection(id, scope, run.value, location_query)?
+                else {
+                    return Ok(None);
+                };
+                if actual != run.input {
+                    return Err(reject(
+                        id,
+                        origin(),
+                        "domain cast does not account for the clause operand's qualifications",
+                    ));
+                }
+                for (domain, source) in run.removed {
+                    self.domain_removal(id, domain, actual, source)?;
+                }
+                return Ok(Some((root, path, run.result)));
+            }
             ExpressionNode::SavedSubject(saved) => {
                 return self.contract_match_projection(id, scope, saved);
             }

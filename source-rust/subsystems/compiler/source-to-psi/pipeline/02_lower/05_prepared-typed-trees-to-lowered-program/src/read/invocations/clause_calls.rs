@@ -79,7 +79,7 @@ pub(in crate::read) struct UnfoldedCall {
     pub(in crate::read) callee_slots: Vec<crate::read::Slot>,
     pub(in crate::read) actual_places: Vec<(PlaceId, Vec<CanonicalStructuralPathSegment>)>,
     pub(in crate::read) formal_fields: bool,
-    pub(in crate::read) requires: Vec<crate::source_state::expression::ExpressionHandle>,
+    pub(in crate::read) requires: Vec<crate::source_state::domain::ProofFact>,
     pub(in crate::read) ensures: Vec<crate::source_state::expression::ExpressionHandle>,
     pub(in crate::read) crash_guards: Vec<crate::source_state::expression::ExpressionHandle>,
     pub(in crate::read) body: Option<crate::source_state::expression::ExpressionHandle>,
@@ -471,11 +471,7 @@ impl Program<'_> {
                 && !erased
                 && !parameter.is_mutable
                 && borrowed.access == language_core::ReferenceAccess::Shared
-                && matches!(
-                    value_type,
-                    ValueType::Scalar(_, Qualification::NONE)
-                        | ValueType::Record(_, Qualification::NONE, _)
-                )
+                && matches!(value_type, ValueType::Scalar(..) | ValueType::Record(..))
             {
                 let (slot, actual_place) = self.bind_shared_borrowed_clause_argument(
                     id,
@@ -522,10 +518,7 @@ impl Program<'_> {
                     }
                     bound.push((parameter.symbol, actual));
                 }
-                ValueType::Record(_, qualification, regions)
-                    if qualification == Qualification::NONE
-                        && regions == crate::body::Regions::NONE =>
-                {
+                ValueType::Record(_, _, regions) if regions == crate::body::Regions::NONE => {
                     let Some((actual_root, actual_path, actual_type)) =
                         self.projected(id, scope, argument)?
                     else {
@@ -642,34 +635,56 @@ impl Program<'_> {
                 if let crate::source_state::domain::ProofFact::Membership(member) = fact
                     && member.value.is_valid()
                     && member.semantic_domain != semantic_vocabulary::SemanticDomainId::NULL
-                    && let crate::source_state::expression::ExpressionNode::Name(path) =
-                        typed.expression_table.expression(member.value)
-                    && typed.expression_table.name_path_members(path.members).len() == 1
-                    && let Some((_, qualification)) = qualifications
-                        .iter()
-                        .find(|(position, _)| bound[*position].0 == path.symbol)
-                    && qualification
-                        .domains
-                        .contains(self.supplied_domain_instance_in_scope(
-                            id,
-                            crate::body::DomainInstance {
-                                declaration: member.domain_symbol,
-                                identity: member.semantic_domain,
-                            },
-                            &callee_source_scope,
-                        )?)
                 {
-                    continue;
+                    let formal_qualification = match typed.expression_table.expression(member.value)
+                    {
+                        crate::source_state::expression::ExpressionNode::Name(path)
+                            if typed.expression_table.name_path_members(path.members).len()
+                                == 1 =>
+                        {
+                            qualifications
+                                .iter()
+                                .find(|(position, _)| bound[*position].0 == path.symbol)
+                                .map(|(_, qualification)| *qualification)
+                                .or_else(|| {
+                                    callee_slots
+                                        .iter()
+                                        .find(|slot| slot.symbol == path.symbol)
+                                        .map(|slot| slot.value_type.qualification())
+                                })
+                        }
+                        crate::source_state::expression::ExpressionNode::Unary(unary)
+                            if unary.operator
+                                == crate::source_state::expression::UnaryOperator::Dereference
+                                && let crate::source_state::expression::ExpressionNode::Name(
+                                    path,
+                                ) = typed.expression_table.expression(unary.operand)
+                                && typed.expression_table.name_path_members(path.members).len()
+                                    == 1 =>
+                        {
+                            callee_slots
+                                .iter()
+                                .find(|slot| slot.symbol == path.symbol && slot.borrowed.is_some())
+                                .map(|slot| slot.value_type.qualification())
+                        }
+                        _ => None,
+                    };
+                    if let Some(qualification) = formal_qualification
+                        && qualification
+                            .domains
+                            .contains(self.supplied_domain_instance_in_scope(
+                                id,
+                                crate::body::DomainInstance {
+                                    declaration: member.domain_symbol,
+                                    identity: member.semantic_domain,
+                                },
+                                &callee_source_scope,
+                            )?)
+                    {
+                        continue;
+                    }
                 }
-                let expr = fact.as_expression().copied().ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Contract(
-                            "called machine in a clause has a non-expression precondition",
-                        ),
-                    )
-                })?;
-                requires.push(expr);
+                requires.push(fact.clone());
             }
         }
         let has_place_param = !callee_slots.is_empty();

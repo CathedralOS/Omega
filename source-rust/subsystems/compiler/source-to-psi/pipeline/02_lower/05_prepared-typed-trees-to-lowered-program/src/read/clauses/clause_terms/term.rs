@@ -3468,11 +3468,35 @@ impl Program<'_> {
                     formal_fields: unfolded.formal_fields,
                     logical: None,
                 };
-                for &req_expr in &unfolded.requires {
+                if callee
+                    .slots
+                    .iter()
+                    .any(|slot| slot.value_type.qualification() != Qualification::NONE)
+                {
+                    let pred_calls_before =
+                        program.reading_clause_calls.as_ref().map_or(0, Vec::len);
+                    let pred_premises_before = program.enclosing_requires.len();
+                    let slot_predicates =
+                        program.signature_predicates(id, &callee, &callee, None)?;
+                    remap_calls(
+                        &mut program.reading_clause_calls,
+                        pred_calls_before,
+                        pred_premises_before,
+                    )?;
+                    for (clause, _) in slot_predicates.requires {
+                        program.enclosing_requires.push(remap_prop(clause)?);
+                    }
+                }
+                for req_fact in &unfolded.requires {
                     let req_calls_before =
                         program.reading_clause_calls.as_ref().map_or(0, Vec::len);
                     let req_premises_before = program.enclosing_requires.len();
-                    let req_prop = remap_prop(program.clause(id, &callee, req_expr)?)?;
+                    let Some((req_prop, _)) =
+                        program.contract_clause(id, &callee, req_fact, true)?
+                    else {
+                        continue;
+                    };
+                    let req_prop = remap_prop(req_prop)?;
                     remap_calls(
                         &mut program.reading_clause_calls,
                         req_calls_before,
