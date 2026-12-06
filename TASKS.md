@@ -80,4 +80,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 6 samples across five families: "cannot prove requires contract for call ...".
 
 - **SAMPLE-SECTOR-TERMINATION.** Prove termination for the remaining recursive calls.
-  - Identify the ten remaining programs from the recursive-call failures at `0b040607` and verify their expected output and termination.
+  - Identify the four remaining projects at `0b040607` whose first diagnostic said a machine “guarantees termination and reaches the cycle through” another machine. Verify their output and termination. The six identified projects are the `stable_record_compaction` probe and the scientific programs `acid_base_titration`, `site_service_regions`, `spatial_diffusion`, `vapor_liquid_flash` and `wrapping_clock`.
+  - Run the 20 frozen `spatial_diffusion` cases through native and Psi. Check the field values, reconstructed residuals, grid refinement ratios, invalid inputs and iteration-limit exits.
+  - Complete the positive full package gates for `acid_base_titration`, `site_service_regions`, `vapor_liquid_flash` and `wrapping_clock`. Their frozen native and Psi outputs have separate execution evidence in [#9423](https://github.com/CathedralOS/Omega/pull/9423), [#9313](https://github.com/CathedralOS/Omega/pull/9313), [#9229](https://github.com/CathedralOS/Omega/pull/9229) and [#9287](https://github.com/CathedralOS/Omega/pull/9287).
