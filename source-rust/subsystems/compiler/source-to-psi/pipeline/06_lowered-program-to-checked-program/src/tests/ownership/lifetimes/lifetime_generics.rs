@@ -161,6 +161,30 @@ fn a_shared_call_result_cannot_escape_either_input() {
     }
 }
 
+#[test]
+fn a_shared_call_result_keeps_each_input_loan_active() {
+    let source = format!(
+        "{CHOOSE}
+        machine build_entry() {{
+            mutable first: [u8; 2] = [1u8, 2u8];
+            mutable second: [u8; 2] = [3u8, 4u8];
+            let chosen: @[u8] = choose(@first[..], @second[..]);
+            let size: u64 = chosen.length;
+        }}"
+    );
+    accepted(&source);
+    for backing in ["first", "second"] {
+        let changed = source.replace("let size:", &format!("{backing}[0u64] = 5u8; let size:"));
+        let verdict = judge_build(&changed);
+        assert!(
+            matches!(&verdict, Ok(RouteVerdict::Rejected { conflicts, .. })
+            if conflicts.iter().any(|row| row.conflict == crate::LoanConflict::ChangeWhileBorrowed
+                && row.statement.contains(backing))),
+            "writing {backing} with the result live: {verdict:?}"
+        );
+    }
+}
+
 /// The two holders `adopt` takes must be at one region. Two formals whose
 /// lifetimes the caller elided are two regions, so the call is refused
 /// rather than letting one holder keep a view that may outlive its backing.
