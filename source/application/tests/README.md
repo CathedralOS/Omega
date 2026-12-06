@@ -22,7 +22,10 @@ Run the runtime byte-observation checks with both CLIs. This verifies the UTF-8 
 
 ```sh
 python3 source/application/tests/byte_observation.py /path/to/rust-cli /path/to/omega-written-cli
+python3 source/application/tests/byte_observation_imports.py /path/to/rust-cli /path/to/omega-written-cli
 ```
+
+The import check runs the same file-local aliases in Psi and in a native program whose source exceeds the streaming window. Rebinding an alias later in the same file must report the duplicate.
 
 Run the Linux x86-64 publication checks from the repository root with a Rust CLI built from the same checkout.
 
