@@ -1,0 +1,8 @@
+data Ticket [linear] { id: u32; }
+
+machine fail(ticket: Ticket) crashes Trap { crash Trap; }
+
+machine main() crashes Trap {
+    let ticket: Ticket = Ticket { id: 7 };
+    fail(ticket);
+}
