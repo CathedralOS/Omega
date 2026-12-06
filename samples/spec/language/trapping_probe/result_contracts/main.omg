@@ -1,0 +1,19 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+// Each caller can promise the exact integer result when the operation returns.
+public machine advance(value: i16 in |numeric_policy|::Trapping, step: i16) -> i16 in |numeric_policy|::Trapping crashes? Trap
+ensures embed(result) == embed(value) + embed(step)
+{ value + step }
+
+public machine retreat(value: i16 in |numeric_policy|::Trapping, step: i16) -> i16 in |numeric_policy|::Trapping crashes? Trap
+ensures embed(result) == embed(value) - embed(step)
+{ value - step }
+
+machine main() crashes? Trap {
+    let initial: i16 in |numeric_policy|::Trapping = 100i16 as + |numeric_policy|::Trapping;
+    let next: i16 in |numeric_policy|::Trapping = advance(initial, 1i16);
+    let previous: i16 in |numeric_policy|::Trapping = retreat(initial, 1i16);
+    transition next == 101i16 && previous == 99i16 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
