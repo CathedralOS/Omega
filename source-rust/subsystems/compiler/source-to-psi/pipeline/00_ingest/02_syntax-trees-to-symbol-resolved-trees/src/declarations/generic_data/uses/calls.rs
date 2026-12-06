@@ -1,7 +1,7 @@
 /* Expected types from calls, returns and receiver paths. */
 use super::super::{
-    ExpressionHandle, ExpressionNode, HashMap, HashSet, StatementNode, SyntaxTrees,
-    TypeReferenceHandle, TypeReferenceNode,
+    ExpressionHandle, ExpressionNode, HashMap, StatementNode, SyntaxTrees, TypeReferenceHandle,
+    TypeReferenceNode,
 };
 use crate::declarations::generic_data::uses::{
     ConstructorFrontier, collect_statement_expression_handles, named_type_name,
@@ -112,7 +112,7 @@ pub(in crate::declarations::generic_data) fn relabel_closed_data_uses_in_exact_c
                 parameters: state.parameters,
                 prior_statements: &statements[..index],
             };
-            let mut reachable = HashSet::new();
+            let mut reachable = crate::tables::HandleSet::new();
             collect_statement_expression_handles(syntax, *statement, &mut reachable);
             let mut reachable = reachable.into_iter().collect::<Vec<_>>();
             reachable.sort_unstable_by_key(|handle| (handle.generation(), handle.arena_index()));

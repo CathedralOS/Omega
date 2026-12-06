@@ -21,15 +21,15 @@ struct Member {
 }
 
 struct Members {
-    rows: HashMap<SymbolHandle, HashMap<String, Vec<Member>>, arena::BuildIndexHasher>,
+    rows: crate::tables::HandleMap<symbols::Symbol, HashMap<String, Vec<Member>>>,
 }
 
 impl Members {
     fn collect(program: &SymbolResolvedTrees) -> Self {
-        let mut rows: HashMap<_, HashMap<String, Vec<Member>>, arena::BuildIndexHasher> =
-            HashMap::default();
+        let mut rows: crate::tables::HandleMap<symbols::Symbol, HashMap<String, Vec<Member>>> =
+            crate::tables::HandleMap::new();
         for implementation in program.conformances.iter() {
-            let names = rows.entry(implementation.symbol).or_default();
+            let names = rows.entry_or_default(implementation.symbol);
             for row in &implementation.rows {
                 let complete = row.declaring_trait.is_valid()
                     && row.requirement.is_valid()
