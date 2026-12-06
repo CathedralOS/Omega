@@ -65,6 +65,47 @@ pub(super) fn from_terminal(
     }
     let arguments = slot.visible_parameters;
     let parameters = &machine.structural_parameters;
+    if slot.schema == target::ProgramEntrySchema::LinuxCliApplication {
+        let [parameter] = parameters.as_slice() else {
+            return Err("Linux CLI entry must receive one argument list".into());
+        };
+        if machine.parameter_order != [BoundaryParameterKind::Structural]
+            || checked.parameter_types.len() != 1
+            || parameter.access != terminal_psi::StructuralAccess::SharedBorrow
+            || method.has_result
+            || !method.entry_claims.is_empty()
+            || !machine.entry_claims.is_empty()
+        {
+            return Err("Linux CLI entry requires a shared list and returns Unit".into());
+        }
+        let element = module
+            .structural_type(parameter.structural_type)
+            .and_then(|carrier| {
+                calling_conventions::terminal_layout::borrowed_slice_element(
+                    &carrier.shape,
+                    parameter.access,
+                )
+            })
+            .and_then(|element| module.structural_type(element));
+        if !matches!(
+            element.map(|carrier| &carrier.shape),
+            Some(terminal_psi::StructuralTypeShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView {
+                    access: Some(terminal_psi::StructuralAccess::SharedBorrow)
+                }
+            ))
+        ) {
+            return Err("Linux CLI entry requires read-only byte slices as its elements".into());
+        }
+        return Ok(vec![SelectedProgramEntrySignature::physical_parameter(
+            program_entry_contracts::ProgramStorageEntryRootRole::ProcessArguments,
+            0,
+            checked.parameter_types[0],
+            calling_conventions::ValueShape::integer(16, 8),
+            false,
+            false,
+        )]);
+    }
     if slot.schema == target::ProgramEntrySchema::UefiPhysicalImage {
         if parameters.len() != arguments.len()
             || machine.parameter_order.len() != arguments.len()

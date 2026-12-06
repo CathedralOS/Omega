@@ -90,7 +90,12 @@ pub fn plan_hosted_program_entry(
         )).with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed));
     }
     let receiver = input.receiver;
-    let mode = if receiver.is_some() {
+    let mode = if receiver.as_ref().is_some_and(|binding| {
+        binding.source().target_slot().schema == target::ProgramEntrySchema::LinuxCliApplication
+    }) {
+        check_loader_stack_supply(&input.demand)?;
+        HostedEntryMode::LinuxArguments
+    } else if receiver.is_some() {
         HostedEntryMode::Receiver
     } else if input.demand.requires_host_stack() {
         if program.contracts.profile().is_none_or(|profile| {
@@ -122,7 +127,11 @@ pub fn plan_hosted_program_entry(
             Diagnostic::error(message)
                 .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
         })?;
-    let backing = if mode == HostedEntryMode::LoaderStack {
+    let backing = if mode == HostedEntryMode::LinuxArguments {
+        HostedStackBacking::LinuxArguments(
+            receiver.expect("selected argument arrival carries its checked binding"),
+        )
+    } else if mode == HostedEntryMode::LoaderStack {
         HostedStackBacking::Loader
     } else {
         let layout = plan_storage(

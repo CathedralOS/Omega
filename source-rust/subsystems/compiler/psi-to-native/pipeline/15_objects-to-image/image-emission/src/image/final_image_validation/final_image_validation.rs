@@ -243,6 +243,7 @@ pub(crate) fn validate_terminal_image(
                 )?;
             }
             EntrySurface::DarwinReceiver
+            | EntrySurface::LinuxArguments
             | EntrySurface::LinuxReceiver
             | EntrySurface::LinuxArm64Receiver
             | EntrySurface::WindowsReceiver => {

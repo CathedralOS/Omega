@@ -18,6 +18,13 @@ boundary trait LinuxArm64PhysicalEntry {
     machine enter(argc: u64) -> i32 reaches none crashes? Trap crashes? Abort;
 }
 
+// The process loader lends the complete argument table and each terminated
+// byte string for this invocation. The startup bridge builds read-only
+// descriptors and excludes the terminators from their lengths.
+boundary trait LinuxArm64CliEntry {
+    machine enter(arguments: @[@[u8]]) reaches none crashes? Trap crashes? Abort;
+}
+
 LinuxArm64CallingPolicy satisfies |abi|::CallingPolicy {
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
         linux_arm64_entry_plan(signature)
@@ -28,9 +35,37 @@ machine linux_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
     satisfies |abi|::CallingPolicy::plan
 {
     transition signature.parameter_count {
-        1 -> physical(signature),
+        1 -> single(signature),
         2 -> semantic(signature),
         _ -> reject()
+    }
+
+    machine single(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        transition {
+            signature.has_result -> physical(signature),
+            signature.parameters[0] < signature.shape_count && signature.parameters[0] < 256
+                -> cli_shape(@signature.shapes[signature.parameters[0]]),
+            _ -> reject()
+        }
+    }
+
+    machine cli_shape(shape: @|abi|::ValueShape) -> |abi|::BoundaryPlanResult {
+        transition shape.class {
+            |abi|::ValueClass::Reference -> {
+                transition shape.byte_size == 16 && shape.alignment == 8 {
+                    true -> build_cli(),
+                    _ -> reject()
+                }
+            },
+            _ -> reject()
+        }
+    }
+
+    machine build_cli() -> |abi|::BoundaryPlanResult {
+        mutable output: |abi|::BoundaryEntryPlan;
+        output.call.parameter_count = 1;
+        output.call.parameters[0] = |shapes|::hosted_entry_arm_extent_value(0, 1);
+        finish(output, false)
     }
 
     machine physical(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
@@ -249,3 +284,5 @@ machine linux_arm64_entry_stack_word(bytes: u64) -> |abi|::ValuePlacement {
 }
 
 boundary trait LinuxArm64Application: |storage|::ProgramStorageEntry + LinuxArm64PhysicalEntry + |abi|::Calling<LinuxArm64CallingPolicy> {}
+
+boundary trait LinuxArm64CliApplication: LinuxArm64CliEntry + LinuxArm64PhysicalEntry + |abi|::Calling<LinuxArm64CallingPolicy> {}

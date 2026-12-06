@@ -580,6 +580,31 @@ machine build(plan: @mutable BuildPlan) {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_cli_entry_receives_kernel_argument_bytes() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::process::CommandExt;
+
+    let scratch = TemporaryDirectory::create("omega_linux_cli_entry", false).unwrap();
+    let project =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/arguments/run/linux_cli_entry");
+    let executable = build_target(&project, host_target(), scratch.path());
+    let output = Command::new(executable)
+        .arg0("custom zero")
+        .arg("two words")
+        .arg(OsStr::from_bytes(&[0xff]))
+        .arg("")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "Linux CLI entry: {}",
+        show(&output)
+    );
+}
+
 #[test]
 fn bulk_stdio_pipes_round_trip_large_payloads_native_and_psi() {
     let scratch = TemporaryDirectory::create("omega_prism_bulk_stdio", false).unwrap();

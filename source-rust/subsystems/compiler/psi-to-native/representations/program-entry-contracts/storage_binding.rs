@@ -6,9 +6,6 @@ root roles and diagnostics shared across program-entry planning.
 
 use crate::ProgramEntryPhysicalContractPlan;
 
-const PROGRAM_STORAGE_ENTRY_OWNER: &str = "ProgramStorageEntry";
-const PROGRAM_STORAGE_ENTRY_METHOD: &str = "enter";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProgramStorageEntryDiagnostic(pub String);
 
@@ -29,16 +26,15 @@ impl SelectedProgramStorageEntryPlan {
         schema: build_providers::plans::ServiceSchema,
         requirement_identity: String,
     ) -> Result<Self, ProgramStorageEntryDiagnostic> {
-        let (expected_owner, expected_method) = match slot.schema {
-            target::ProgramEntrySchema::UefiPhysicalImage => ("UefiDirectPhysicalEntry", "enter"),
-            target::ProgramEntrySchema::HostedApplication
-            | target::ProgramEntrySchema::ProgramStorageApplication => {
-                (PROGRAM_STORAGE_ENTRY_OWNER, PROGRAM_STORAGE_ENTRY_METHOD)
-            }
-        };
-        if !slot.owner.recognizes_entry_slot(slot)
-            || slot.semantic_arrival_requirement != format!("{expected_owner}::{expected_method}")
-        {
+        let (expected_owner, expected_method) = slot
+            .semantic_arrival_requirement
+            .rsplit_once("::")
+            .ok_or_else(|| {
+                ProgramStorageEntryDiagnostic(
+                    "target entry slot has no qualified semantic arrival requirement".into(),
+                )
+            })?;
+        if !slot.owner.recognizes_entry_slot(slot) {
             return Err(ProgramStorageEntryDiagnostic(format!(
                 "target root slot `{}::{}` does not declare the exact program-storage entry contract",
                 slot.owner.root_slot_owner_name(),

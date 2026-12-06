@@ -85,6 +85,7 @@ pub fn admit_executable_entry(
         program_entry.source().target_slot().schema,
         target::ProgramEntrySchema::ProgramStorageApplication
             | target::ProgramEntrySchema::UefiPhysicalImage
+            | target::ProgramEntrySchema::LinuxCliApplication
     );
     let requires_installed_storage = !input.private_entry_ram().is_empty();
     if !requires_installed_storage && !requires_semantic_bridge {

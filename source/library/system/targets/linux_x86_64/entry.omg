@@ -14,6 +14,13 @@ boundary trait LinuxX86_64PhysicalEntry {
     machine enter(initial_stack: address) -> i32 reaches none crashes? Trap crashes? Abort;
 }
 
+// The process loader lends the complete argument table and each terminated
+// byte string for this invocation. The startup bridge builds read-only
+// descriptors and excludes the terminators from their lengths.
+boundary trait LinuxX86_64CliEntry {
+    machine enter(arguments: @[@[u8]]) reaches none crashes? Trap crashes? Abort;
+}
+
 LinuxX86_64CallingPolicy satisfies |abi|::CallingPolicy {
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
         linux_x86_64_entry_plan(signature)
@@ -24,9 +31,38 @@ machine linux_x86_64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::B
     satisfies |abi|::CallingPolicy::plan
 {
     transition signature.parameter_count {
-        1 -> physical(signature),
+        1 -> single(signature),
         2 -> semantic(signature),
         _ -> reject()
+    }
+
+    machine single(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        transition {
+            signature.has_result -> physical(signature),
+            signature.parameters[0] < signature.shape_count && signature.parameters[0] < 256
+                -> cli_shape(@signature.shapes[signature.parameters[0]]),
+            _ -> reject()
+        }
+    }
+
+    machine cli_shape(shape: @|abi|::ValueShape) -> |abi|::BoundaryPlanResult {
+        transition shape.class {
+            |abi|::ValueClass::Reference -> {
+                transition shape.byte_size == 16 && shape.alignment == 8 {
+                    true -> build_cli(),
+                    _ -> reject()
+                }
+            },
+            _ -> reject()
+        }
+    }
+
+    machine build_cli() -> |abi|::BoundaryPlanResult {
+        mutable output: |abi|::BoundaryEntryPlan;
+        output.call.parameter_count = 1;
+        output.call.parameters[0] = |shapes|::hosted_entry_register_extent_value(
+            |abi|::MachineRegister::X86Rdi, |abi|::MachineRegister::X86Rsi);
+        finish(output, false)
     }
 
     machine physical(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
@@ -231,3 +267,5 @@ machine linux_x86_64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::B
 }
 
 boundary trait LinuxX86_64Application: |storage|::ProgramStorageEntry + LinuxX86_64PhysicalEntry + |abi|::Calling<LinuxX86_64CallingPolicy> {}
+
+boundary trait LinuxX86_64CliApplication: LinuxX86_64CliEntry + LinuxX86_64PhysicalEntry + |abi|::Calling<LinuxX86_64CallingPolicy> {}

@@ -116,7 +116,10 @@ pub fn physical_contract_matches(
     let Some(row) = physical_contract_row(target) else {
         return false;
     };
-    let slot = row.profile.program_entry_slot();
+    let slot = physical.target_slot();
+    if !row.profile.recognizes_entry_slot(slot) {
+        return false;
+    }
     let Some(package) = slot.physical_contract_package else {
         return false;
     };
@@ -126,8 +129,7 @@ pub fn physical_contract_matches(
         return false;
     };
     let identities = physical.identities();
-    physical.target_slot() == slot
-        && physical.target_package() == package
+    physical.target_package() == package
         && physical.target_package_source_digest()
             == target::entry_contract::exact_physical_contract_package_source_digest(package)
         && !physical.requirement_identity().is_absent()
@@ -178,7 +180,8 @@ pub fn validate_entry_arguments(
     let invalid = || invalid(target);
     if !supports_hosted_receiver_profile(source.target_slot().owner)
         || source.target_slot().owner.native_realization() != Some(target)
-        || private_entry_ram.is_empty()
+        || (private_entry_ram.is_empty()
+            && source.target_slot().schema != target::ProgramEntrySchema::LinuxCliApplication)
     {
         return Err(invalid());
     }
@@ -203,17 +206,66 @@ pub fn validate_entry_arguments(
         )
         || !function.parameters.is_empty()
         || !function.entry_claims.is_empty()
-        || !source.visible_parameters().is_empty()
         || function.attachment.is_some()
         || abi.call_plan.policy != CallingPolicy::native_for_target(target)
-        || function.structural_parameters.len() != private_entry_ram.len()
-        || abi.structural_parameters.len() != private_entry_ram.len()
-        || abi.call_plan.parameters.len() != private_entry_ram.len()
         || abi.call_plan.result.is_some()
     {
         return Err(invalid());
     }
     if !admission.admits_hosted_entry(identity, selected, source.target_slot().owner) {
+        return Err(invalid());
+    }
+    if source.target_slot().schema == target::ProgramEntrySchema::LinuxCliApplication {
+        let [formal] = function.structural_parameters.as_slice() else {
+            return Err(invalid());
+        };
+        let [actual] = abi.structural_parameters.as_slice() else {
+            return Err(invalid());
+        };
+        let [placement] = abi.call_plan.parameters.as_slice() else {
+            return Err(invalid());
+        };
+        let [captured] = source.visible_parameters() else {
+            return Err(invalid());
+        };
+        let words = if target == target::NativeTarget::linux_x64() {
+            [
+                calling_conventions::MachineRegister::X86Rdi,
+                calling_conventions::MachineRegister::X86Rsi,
+            ]
+        } else {
+            [
+                calling_conventions::MachineRegister::Aarch64X(0),
+                calling_conventions::MachineRegister::Aarch64X(1),
+            ]
+        };
+        let locations = words.into_iter().enumerate().map(|(index, register)| {
+            calling_conventions::ValueLocation::Register {
+                register,
+                value_byte_offset: index as u32 * 8,
+                byte_size: 8,
+            }
+        });
+        if !private_entry_ram.is_empty()
+            || formal.access != terminal_psi::StructuralAccess::SharedBorrow
+            || captured.role() != crate::ProgramStorageEntryRootRole::ProcessArguments
+            || actual.structural_type != formal.structural_type
+            || actual.place != formal.place
+            || actual.access != formal.access
+            || actual.shape != captured.value_shape()
+            || actual.placement != *placement
+            || placement.shape != actual.shape
+            || placement.locations.iter().copied().ne(locations)
+        {
+            return Err(invalid());
+        }
+        return Ok(());
+    }
+    if !source.visible_parameters().is_empty()
+        || function.structural_parameters.len() != private_entry_ram.len()
+        || abi.structural_parameters.len() != private_entry_ram.len()
+        || abi.call_plan.parameters.len() != private_entry_ram.len()
+    {
         return Err(invalid());
     }
     for (ordinal, parameter) in function.structural_parameters.iter().enumerate() {

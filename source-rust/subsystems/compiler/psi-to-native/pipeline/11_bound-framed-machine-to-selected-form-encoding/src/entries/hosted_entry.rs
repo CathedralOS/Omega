@@ -235,6 +235,7 @@ fn a64_address(
 fn encode_x86_template(template: X86Template, bytes: &mut Vec<u8>) {
     use X86Template::*;
     let encoded: &[u8] = match template {
+        LinuxArgumentViews => linux_argument_views::X86_64,
         AlignStack => &[0x48, 0x83, 0xe4, 0xf0],
         ObserverFrame => &[0x48, 0x81, 0xec, 0, 1, 0, 0],
         EnvironmentArgument => {
@@ -289,6 +290,7 @@ fn encode_x86_template(template: X86Template, bytes: &mut Vec<u8>) {
 fn encode_a64_template(template: A64Template, bytes: &mut Vec<u8>) {
     use A64Template::*;
     let encoded: &[u32] = match template {
+        LinuxArgumentViews => linux_argument_views::AARCH64,
         SaveStackLink => &[0x9100_03ea, 0xa900_792a],
         SwitchStack => &[0x9100_015f],
         LoadFd => &[0xd280_0060],
@@ -352,3 +354,6 @@ fn encode_a64_template(template: A64Template, bytes: &mut Vec<u8>) {
     };
     words(bytes, encoded);
 }
+
+#[path = "linux_argument_views.rs"]
+mod linux_argument_views;
