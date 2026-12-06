@@ -7,6 +7,8 @@
 //! so a goal that follows from non-order premises (such as `2 * i <= n` and
 //! `n <= 2 * j` implying `i <= j`) never receives a spurious counterexample.
 
+mod weighted;
+
 use super::super::super::Prover;
 use crate::known::ValueRows;
 use bignum::BigInt;
@@ -694,7 +696,13 @@ impl Prover<'_> {
         goal: &Proposition,
         extra_facts: &[&Proposition],
     ) -> Option<OrderCounterexample> {
-        let goal_atom = parse_atom(goal, true)?;
+        let (mut goal_atom, weighted) = match parse_atom(goal, true) {
+            Some(atom) => (atom, None),
+            None => {
+                let (atom, term) = weighted::WeightedTerm::split_goal(goal)?;
+                (atom, Some(term))
+            }
+        };
         let mut graph = Graph::new(self.definitions.like(None));
         // Register the goal's own subjects first so they have deterministic
         // positions and carrier bounds even when no premise mentions them.
@@ -719,6 +727,9 @@ impl Prover<'_> {
             if let Some(atom) = parse_atom(prop, false) {
                 graph.add_atom(&atom)?;
             }
+        }
+        if let Some(term) = &weighted {
+            term.fix_in(&mut graph, &mut goal_atom)?;
         }
         let dist = graph.violate(&goal_atom)?;
         let subjects = graph.subjects;
@@ -822,12 +833,16 @@ impl Prover<'_> {
         // Show the checked values connected to the goal.
         let mut connected_values = Vec::new();
         let mut connected_reads = Vec::new();
-        for endpoint in [&goal_atom.left, &goal_atom.right] {
-            if let Some((subject, _)) = &endpoint.subject {
-                match subject {
-                    CounterexampleSubject::Value(id) => connected_values.push(*id),
-                    CounterexampleSubject::Read(term) => connected_reads.push(term.clone()),
-                }
+        for (subject, _) in goal_atom
+            .left
+            .subject
+            .iter()
+            .chain(&goal_atom.right.subject)
+            .chain(weighted.as_ref().map(|term| &term.subject))
+        {
+            match subject {
+                CounterexampleSubject::Value(id) => connected_values.push(*id),
+                CounterexampleSubject::Read(term) => connected_reads.push(term.clone()),
             }
         }
         connected_values.sort_unstable();
