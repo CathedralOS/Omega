@@ -1476,3 +1476,206 @@ machine build_entry() -> u32 {{
         "passing 21 to `requires in_band(x)` must fail"
     );
 }
+
+#[test]
+fn clauses_support_constructed_arrays_zero_values_and_stored_data_dereferences() {
+    let run_u32 = |source: &str| -> u128 {
+        let accepted = match judge_build(source) {
+            Ok(RouteVerdict::Accepted(accepted)) => accepted,
+            other => panic!("expected acceptance, got {other:?}"),
+        };
+        let publication = accepted.publish_invocation().unwrap();
+        let program =
+            terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+        let mut instance = program.instantiate(Default::default()).unwrap();
+        match instance
+            .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+            .unwrap()
+        {
+            terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Scalar(
+                    terminal_interpreter::TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(v),
+                        ..
+                    },
+                ),
+            ) => v,
+            other => panic!("expected unsigned scalar completion, got {other:?}"),
+        }
+    };
+
+    // 1. Constructed arrays, array-returning helper calls, record-with-array helpers,
+    // nested array literals, and record elements of array literals.
+    let constructed_arrays = |expected_mid: u32, extra_req: &str| {
+        format!(
+            r#"
+data Pair [copy] {{ lo: u32; hi: u32; }}
+data Boxed [copy] {{ arr: [u32; 3]; }}
+machine make_arr(x: u32) -> [u32; 3]
+    requires x <= 100u32
+{{
+    [x, x + 1u32, x + 2u32]
+}}
+machine make_box(x: u32) -> Boxed
+    requires x <= 100u32
+{{
+    Boxed {{ arr: [x, x + 2u32, x + 4u32] }}
+}}
+machine make_pairs(x: u32) -> [Pair; 2]
+    requires x <= 100u32
+{{
+    [Pair {{ lo: 1u32, hi: x }}, Pair {{ lo: 2u32, hi: 5u32 }}]
+}}
+machine make_grid(x: u32) -> [[u32; 2]; 2]
+    requires x <= 100u32
+{{
+    [[1u32, 2u32], [3u32, x]]
+}}
+machine check_arrays(x: u32) -> u32
+    requires x <= 100u32
+    requires make_arr(x)[1] == x + {expected_mid}u32
+    requires make_box(x).arr[1] == x + 2u32
+    requires make_grid(x)[1][0] == 3u32 && make_grid(x)[1][1] == x
+    requires make_pairs(x)[0].hi == x
+    {extra_req}
+{{
+    x + 3u32
+}}
+machine build_entry() -> u32 {{
+    check_arrays(10u32)
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&constructed_arrays(1, "")), 13);
+    assert!(
+        !unproved(&constructed_arrays(2, "")).is_empty(),
+        "wrong claim `make_arr(x)[1] == x + 2u32` must fail as unproved"
+    );
+
+    // Out-of-bounds index on a constructed array must reject.
+    match judge_build(&constructed_arrays(1, "requires make_arr(x)[3] == 0u32")) {
+        Ok(RouteVerdict::Rejected { violations, .. }) => {
+            assert!(
+                violations
+                    .iter()
+                    .any(|v| v.statement.contains("outside its fixed extent")),
+                "expected out-of-bounds violation, got {violations:?}"
+            );
+        }
+        other => panic!("expected out-of-bounds rejection, got {other:?}"),
+    }
+
+    // Sibling element formation: unselected division by potentially zero `d` must fail formation.
+    let unselected_sibling_div = r#"
+data Boxed [copy] { arr: [u32; 2]; }
+machine bad_sibling(d: u32) -> u32
+    requires (Boxed { arr: [10u32 / d, 1u32] }).arr[1] == 1u32
+{
+    1u32
+}
+machine build_entry() -> u32 { bad_sibling(2u32) }
+"#;
+    match judge_build(unselected_sibling_div) {
+        Ok(RouteVerdict::Rejected { violations, .. }) => {
+            assert!(
+                violations.iter().any(|v| v
+                    .statement
+                    .contains("contract arithmetic is not proved total")),
+                "expected contract arithmetic totality violation, got {violations:?}"
+            );
+        }
+        other => panic!("unselected partial sibling element must fail formation, got {other:?}"),
+    }
+
+    // 2. `zero_value::<T>()` (scalars, records, large fixed arrays) and `..` zero-omitted literals.
+    let zero_values = |expected_u32: u32| {
+        format!(
+            r#"
+data Pair [copy] {{ lo: u32; hi: u32; }}
+machine check_zero() -> u32
+    requires zero_value::<u32>() == {expected_u32}u32
+    requires zero_value::<bool>() == false
+    requires zero_value::<Pair>().lo == 0u32 && zero_value::<Pair>().hi == 0u32
+    requires zero_value::<[u32; 4096]>()[2048] == 0u32
+    requires (Pair {{ lo: 7u32, .. }}).lo == 7u32 && (Pair {{ lo: 7u32, .. }}).hi == 0u32
+{{
+    42u32
+}}
+machine build_entry() -> u32 {{
+    check_zero()
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&zero_values(0)), 42);
+    assert!(
+        !unproved(&zero_values(1)).is_empty(),
+        "false claim `zero_value::<u32>() == 1u32` must fail as unproved"
+    );
+
+    // Zeroing a domain with predicates in a clause must reject.
+    let zero_domain = r#"
+domain u32::Positive requires self > 0u32;
+machine bad_zero() -> u32
+    requires (zero_value::<u32 in Positive>() as -Positive) == 0u32
+{
+    0u32
+}
+machine build_entry() -> u32 { bad_zero() }
+"#;
+    assert!(
+        !matches!(judge_build(zero_domain), Ok(RouteVerdict::Accepted(_))),
+        "zero_value of a predicate domain must never be accepted"
+    );
+
+    // Zeroing data with standing requirements in a clause must not be accepted.
+    let zero_standing = r#"
+data Pos [copy] requires v > 0u32 { v: u32; }
+machine bad_standing() -> u32
+    requires zero_value::<Pos>().v == 0u32
+{
+    0u32
+}
+machine build_entry() -> u32 { bad_standing() }
+"#;
+    assert!(
+        !matches!(judge_build(zero_standing), Ok(RouteVerdict::Accepted(_))),
+        "zero_value of data with standing requirements must never be accepted"
+    );
+
+    // 3. Explicit dereference of stored shared references to records and arrays in clauses.
+    let stored_deref = |lo: u32, hi: u32, mid: u32| {
+        format!(
+            r#"
+data Pair [copy] {{ lo: u32; hi: u32; }}
+data Holder<'a> [copy] {{
+    pair: @'a Pair;
+    arr: @'a [u32; 3];
+}}
+machine use_holder<'a>(h: Holder<'a>) -> u32
+    requires ($h.pair).lo < ($h.pair).hi
+    requires ($h.arr)[1] > 0u32
+    requires ($h.pair).hi <= 100u32 && ($h.arr)[1] <= 100u32
+{{
+    (($h.pair).hi - ($h.pair).lo) + ($h.arr)[1]
+}}
+machine build_entry() -> u32 {{
+    let p: Pair = Pair {{ lo: {lo}u32, hi: {hi}u32 }};
+    let a: [u32; 3] = [1u32, {mid}u32, 3u32];
+    let h: Holder = Holder {{ pair: @p, arr: @a }};
+    use_holder(h)
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&stored_deref(2, 9, 4)), 11);
+    assert!(
+        !unproved(&stored_deref(9, 2, 4)).is_empty(),
+        "violating `($h.pair).lo < ($h.pair).hi` must fail as unproved"
+    );
+    assert!(
+        !unproved(&stored_deref(2, 9, 0)).is_empty(),
+        "violating `($h.arr)[1] > 0u32` must fail as unproved"
+    );
+}

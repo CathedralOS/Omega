@@ -519,8 +519,22 @@ pub(crate) fn declared_type<'program>(
         ExpressionNode::ArrayLiteral(_) | ExpressionNode::StructLiteral(_) => {
             constant_use_type(program, expressions, expression)
         }
+        ExpressionNode::ZeroValue(type_reference) => type_reference
+            .is_valid()
+            .then(|| program.child_type_reference(*type_reference)),
         ExpressionNode::Borrow(borrow) => {
             declared_type(program, expressions, borrow.target, depth + 1)
+        }
+        ExpressionNode::Unary(unary)
+            if unary.operator == resolved::expression::UnaryOperator::Dereference =>
+        {
+            let operand = declared_type(program, expressions, unary.operand, depth + 1)?;
+            match operand {
+                TypeReference::Reference(reference) if reference.referee.is_valid() => {
+                    Some(program.child_type_reference(reference.referee))
+                }
+                _ => Some(operand),
+            }
         }
         ExpressionNode::Indexed(indexed) => {
             if !indexed.index.is_valid()
