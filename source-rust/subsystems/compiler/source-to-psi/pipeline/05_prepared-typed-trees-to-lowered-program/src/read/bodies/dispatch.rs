@@ -2,6 +2,7 @@
 //! own capture, and its bindings are available to its row guard and result.
 
 use crate::body::{CaseSelector, Expression, ExpressionKind, Qualification, Selector, ValueType};
+use crate::publication::identity as foreign;
 use crate::read::authority::Access;
 use crate::read::expressions::binary_expression;
 use crate::read::{Program, Slot, refuse_at};
@@ -32,9 +33,9 @@ impl Program<'_> {
                 || table.value_capture(capture).owner != ValueCaptureOwner::Match
                 || table.value_capture(capture).definition != expression
             {
-                return Err(refuse_at(
+                return Err(foreign(
                     id,
-                    Unserved::Expression("match without its exact completed subject capture"),
+                    "match without its exact completed subject capture",
                 ));
             }
             let authored = table.value_capture(capture).subject;
@@ -95,10 +96,7 @@ impl Program<'_> {
         for row in rows {
             let patterns = table.match_patterns(row.patterns);
             if !patterns.is_empty() && patterns.len() != subjects.len() {
-                return Err(refuse_at(
-                    id,
-                    Unserved::Expression("match row has the wrong number of components"),
-                ));
+                return Err(foreign(id, "match row has the wrong number of components"));
             }
             let at = SourceOrigin::of(row.source_span);
             let mut selected = None;
@@ -200,10 +198,7 @@ impl Program<'_> {
                     }
                     None => condition = Some(append_match_test(id, condition, guard, at)?),
                     Some(Selector::Value(_)) => {
-                        return Err(refuse_at(
-                            id,
-                            Unserved::Expression("a guarded scalar pattern lost its comparison"),
-                        ));
+                        return Err(foreign(id, "a guarded scalar pattern lost its comparison"));
                     }
                 }
             }
@@ -322,7 +317,7 @@ impl Program<'_> {
             return match pattern {
                 MatchPattern::Value(head) => {
                     if !self.typed.expression_table.expression_is_valid(head) {
-                        return Err(unserved("match value pattern has no retained head"));
+                        return Err(foreign(id, "match value pattern has no retained head"));
                     }
                     let case = self.case_pattern(
                         id,
@@ -377,28 +372,48 @@ impl Program<'_> {
             Some(ValueType::Scalar(ScalarType::IeeeFloat(_), _)) => {
                 return Err(unserved("match on a float subject"));
             }
-            Some(ValueType::Scalar(..)) => {
+            Some(ValueType::Scalar(ScalarType::Integer(_) | ScalarType::Boolean, _)) => {
                 return Err(unserved("match on a subject that carries a domain"));
             }
+            Some(ValueType::Scalar(ScalarType::Callable(_), _)) => {
+                return Err(reject(
+                    id,
+                    at,
+                    "cannot match a callable value with a pattern",
+                ));
+            }
             Some(ValueType::Rigid(_)) => {
-                return Err(unserved("match on a subject of a rigid type"));
+                return Err(reject(id, at, "match on a subject of a rigid type"));
             }
             _ => {
-                return Err(unserved(
+                return Err(reject(
+                    id,
+                    at,
                     "match on a subject that is neither data nor scalar",
                 ));
             }
         };
         let MatchPattern::Value(head) = pattern else {
-            return Err(unserved("destructuring pattern on a scalar subject"));
+            if let MatchPattern::Destructure(pattern) = pattern
+                && self.names_domain(&pattern)
+            {
+                return Err(unserved("domain pattern on a scalar subject"));
+            }
+            return Err(reject(id, at, "destructuring pattern on a scalar subject"));
         };
         let literal = self.expression(id, slots, head, Some(ValueType::plain(carrier)))?;
+        if !matches!(literal.result, Some(ValueType::Scalar(found, _)) if found == carrier) {
+            return Err(reject(
+                id,
+                literal.source,
+                "scalar match pattern does not match the subject type",
+            ));
+        }
         if !matches!(
             (&literal.kind, carrier),
             (ExpressionKind::Integer(_), ScalarType::Integer(_))
                 | (ExpressionKind::Boolean(_), ScalarType::Boolean)
-        ) || !matches!(literal.result, Some(ValueType::Scalar(found, _)) if found == carrier)
-        {
+        ) {
             return Err(unserved("scalar match pattern that is not a literal"));
         }
         Ok(MatchComponent::Selected(Selector::Value(literal)))
@@ -714,5 +729,312 @@ pub(in crate::read) fn case_condition(subject: &Expression, case: usize) -> Expr
         },
         result: Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
         source: subject.source,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::expression::{
+        ExpressionNode, MatchPattern, TableDestructurePattern, TableMatchArm, TableMatchExpression,
+        TableNamePath,
+    };
+    use crate::source_state::name::Identifier;
+    use crate::source_symbols::SymbolTableBuilder;
+    use semantic_vocabulary::{IntegerSign, IntegerType};
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+    use terminal_check_tables::values::RigidType;
+
+    fn name_expr(
+        typed: &mut TypedTrees,
+        symbol: symbols::SymbolHandle,
+        text: &str,
+    ) -> ExpressionHandle {
+        let mut names = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member(&mut names, Identifier::generated(text));
+        let mut symbols = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member_symbol(&mut symbols, symbol);
+        typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath::new(
+                names, symbols, symbol, symbol,
+            )))
+    }
+
+    #[test]
+    fn match_reader_classifies_positive_foreign_violation_and_unsupported() {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            [
+                (SymbolKind::Local, SymbolNameRef::Static("subject")),
+                (SymbolKind::Local, SymbolNameRef::Static("other")),
+            ],
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let subject_sym = handles[0];
+        let other_sym = handles[1];
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let subject_expr = name_expr(&mut typed, subject_sym, "subject");
+        let other_expr = name_expr(&mut typed, other_sym, "other");
+        let zero = typed.expression_table.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::zero(),
+        ));
+        let bool_true = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let bool_false = typed
+            .expression_table
+            .insert(ExpressionNode::Boolean(false));
+        let span = source_text::SourceSpan::default();
+
+        let make_match = |typed: &mut TypedTrees,
+                          pattern: MatchPattern,
+                          arm_value: ExpressionHandle,
+                          default_value: ExpressionHandle| {
+            let capture = typed.expression_table.insert_match_subject(subject_expr);
+            let subjects = typed.expression_table.insert_match_captures([capture]);
+            let p1 = typed.expression_table.insert_match_patterns([pattern]);
+            let p2 = typed
+                .expression_table
+                .insert_match_patterns([MatchPattern::Wildcard]);
+            let arms = typed.expression_table.insert_match_arms([
+                TableMatchArm {
+                    patterns: p1,
+                    guard: ExpressionHandle::invalid(),
+                    value: arm_value,
+                    source_span: span,
+                },
+                TableMatchArm {
+                    patterns: p2,
+                    guard: ExpressionHandle::invalid(),
+                    value: default_value,
+                    source_span: span,
+                },
+            ]);
+            let matched = TableMatchExpression { subjects, arms };
+            let handle = typed
+                .expression_table
+                .insert(ExpressionNode::Match(matched));
+            (handle, matched)
+        };
+
+        let (ok_handle, ok_match) =
+            make_match(&mut typed, MatchPattern::Value(zero), bool_true, bool_false);
+        let (bad_type_handle, bad_type_match) = make_match(
+            &mut typed,
+            MatchPattern::Value(bool_true),
+            bool_true,
+            bool_false,
+        );
+        let (destructure_handle, destructure_match) = make_match(
+            &mut typed,
+            MatchPattern::Destructure(TableDestructurePattern::default()),
+            bool_true,
+            bool_false,
+        );
+        let (non_literal_handle, non_literal_match) = make_match(
+            &mut typed,
+            MatchPattern::Value(other_expr),
+            bool_true,
+            bool_false,
+        );
+        let (rigid_result_handle, rigid_result_match) = make_match(
+            &mut typed,
+            MatchPattern::Value(zero),
+            other_expr,
+            other_expr,
+        );
+
+        // Broken capture: wrong definition handle (not bound to this match expression).
+        let stray_capture = typed.expression_table.insert_match_subject(subject_expr);
+        let stray_subjects = typed
+            .expression_table
+            .insert_match_captures([stray_capture]);
+        let stray_match = TableMatchExpression {
+            subjects: stray_subjects,
+            arms: ok_match.arms,
+        };
+
+        // Broken row arity: two patterns for one subject.
+        let arity_capture = typed.expression_table.insert_match_subject(subject_expr);
+        let arity_subjects = typed
+            .expression_table
+            .insert_match_captures([arity_capture]);
+        let two_patterns = typed
+            .expression_table
+            .insert_match_patterns([MatchPattern::Wildcard, MatchPattern::Wildcard]);
+        let arity_arms = typed.expression_table.insert_match_arms([TableMatchArm {
+            patterns: two_patterns,
+            guard: ExpressionHandle::invalid(),
+            value: bool_true,
+            source_span: span,
+        }]);
+        let arity_match = TableMatchExpression {
+            subjects: arity_subjects,
+            arms: arity_arms,
+        };
+        let arity_handle = typed
+            .expression_table
+            .insert(ExpressionNode::Match(arity_match));
+
+        let id = MachineId::new(1).expect("nonzero machine id");
+        let source = SourceOrigin::of(span);
+        let u32_ty = ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
+        ));
+        let u32_slots = [
+            Slot {
+                symbol: subject_sym,
+                value_type: u32_ty,
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+            Slot {
+                symbol: other_sym,
+                value_type: u32_ty,
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+        ];
+
+        let mut program = Program::new(&typed, false);
+
+        // Positive: integer literal match lowers cleanly.
+        let lowered = program
+            .match_expression(id, &u32_slots, ok_handle, &ok_match, None, source)
+            .expect("scalar literal match must lower");
+        assert!(matches!(lowered.kind, ExpressionKind::Match { .. }));
+
+        // ForeignIdentity: subject capture whose definition does not match the expression.
+        let bad_capture = program
+            .match_expression(id, &u32_slots, ok_handle, &stray_match, None, source)
+            .expect_err("stray subject capture must refuse as ForeignIdentity");
+        assert_eq!(bad_capture.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            bad_capture.detail,
+            "match without its exact completed subject capture"
+        );
+
+        // ForeignIdentity: row with wrong number of pattern components.
+        let bad_arity = program
+            .match_expression(id, &u32_slots, arity_handle, &arity_match, None, source)
+            .expect_err("wrong row component count must refuse as ForeignIdentity");
+        assert_eq!(bad_arity.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            bad_arity.detail,
+            "match row has the wrong number of components"
+        );
+
+        // Violation: destructuring pattern on a scalar subject.
+        let bad_destructure = program
+            .match_expression(
+                id,
+                &u32_slots,
+                destructure_handle,
+                &destructure_match,
+                None,
+                source,
+            )
+            .expect_err("destructuring a scalar subject must be a Violation");
+        assert_eq!(bad_destructure.reason, RefusalReason::Violation);
+
+        // Violation: scalar pattern of the wrong type (`bool` pattern on `u32` subject).
+        let bad_pat_type = program
+            .match_expression(
+                id,
+                &u32_slots,
+                bad_type_handle,
+                &bad_type_match,
+                None,
+                source,
+            )
+            .expect_err("mismatched scalar pattern type must be a Violation");
+        assert_eq!(bad_pat_type.reason, RefusalReason::Violation);
+
+        // Violation: matching a non-wildcard pattern against a rigid type parameter.
+        let rigid_slots = [Slot {
+            symbol: subject_sym,
+            value_type: ValueType::Rigid(RigidType(0)),
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        }];
+        let bad_rigid_subject = program
+            .match_expression(id, &rigid_slots, ok_handle, &ok_match, None, source)
+            .expect_err("matching a rigid subject must be a Violation");
+        assert_eq!(bad_rigid_subject.reason, RefusalReason::Violation);
+
+        // Unsupported: float subject.
+        let float_slots = [Slot {
+            symbol: subject_sym,
+            value_type: ValueType::plain(ScalarType::IeeeFloat(
+                semantic_vocabulary::IeeeFloatFormat::Binary64,
+            )),
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        }];
+        let float_refusal = program
+            .match_expression(id, &float_slots, ok_handle, &ok_match, None, source)
+            .expect_err("float match remains honestly Unsupported");
+        assert_eq!(float_refusal.reason, RefusalReason::Unsupported);
+
+        // Unsupported: non-literal scalar pattern with matching carrier.
+        let non_lit = program
+            .match_expression(
+                id,
+                &u32_slots,
+                non_literal_handle,
+                &non_literal_match,
+                None,
+                source,
+            )
+            .expect_err("non-literal scalar pattern remains honestly Unsupported");
+        assert_eq!(non_lit.reason, RefusalReason::Unsupported);
+
+        // Unsupported: match returning a rigid type parameter.
+        let rigid_result_slots = [
+            u32_slots[0].clone(),
+            Slot {
+                symbol: other_sym,
+                value_type: ValueType::Rigid(RigidType(0)),
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+        ];
+        let rigid_res = program
+            .match_expression(
+                id,
+                &rigid_result_slots,
+                rigid_result_handle,
+                &rigid_result_match,
+                None,
+                source,
+            )
+            .expect_err("rigid match result remains honestly Unsupported");
+        assert_eq!(rigid_res.reason, RefusalReason::Unsupported);
     }
 }

@@ -40,7 +40,7 @@ impl Program<'_> {
             ));
         };
         if transition.continuation.is_valid() {
-            return Err(refuse_at(id, Unserved::Transition("continuation")));
+            return Err(foreign(id, "transition continuation"));
         }
         if !transition.proof_selectors.is_empty() {
             return Err(refuse_at(id, Unserved::Transition("proof selectors")));
@@ -181,10 +181,17 @@ impl Program<'_> {
                 .map(Some);
         }
         let subject = self.expression(id, slots, pattern.subject, None)?;
-        let record = self
-            .opened(id, subject.result, Access::Read)?
-            .ok_or_else(|| crate::reject(id, source, "destructuring pattern"))?;
         let domain = self.names_domain(&pattern.pattern);
+        let Some(record) = self.opened(id, subject.result, Access::Read)? else {
+            return Err(if domain {
+                refuse_at(
+                    id,
+                    Unserved::Transition("domain pattern on a scalar subject"),
+                )
+            } else {
+                crate::reject(id, source, "destructuring pattern")
+            });
+        };
         if !domain && self.names_case(pattern) {
             let selector =
                 self.case_selector(id, slots, record, &pattern.pattern, &subject, source)?;
@@ -386,6 +393,9 @@ impl Program<'_> {
                             .as_deref()
                             .is_some_and(|condition| same_computation(&guard, condition))
                     {
+                        if transition.has_row_guard {
+                            return Err(unserved("separate guard in a case arm"));
+                        }
                         return Err(foreign(id, "case arm guard and pattern condition differ"));
                     }
                     // Skip arms whose case is proved empty by the subject's
@@ -443,7 +453,7 @@ impl Program<'_> {
                 (TransitionGuardNode::Always | TransitionGuardNode::When(_), _, _) => break,
             };
             if transition.continuation.is_valid() {
-                return Err(unserved("continuation"));
+                return Err(foreign(id, "transition continuation"));
             }
             if !transition.proof_selectors.is_empty() {
                 return Err(unserved("proof selectors"));
@@ -735,5 +745,378 @@ mod tests {
             &guard,
             &[Some(first), Some(slot(1)), Some(slot(2))]
         ));
+    }
+
+    #[test]
+    fn transition_reader_classifies_positive_foreign_violation_and_unsupported() {
+        use crate::source_state::TypedTrees;
+        use crate::source_state::expression::{ExpressionNode, TableNamePath};
+        use crate::source_state::name::Identifier;
+        use crate::source_state::statement::{OutcomeProofSelector, TableTransition};
+        use crate::source_symbols::SymbolTableBuilder;
+        use semantic_vocabulary::{IntegerSign, IntegerType};
+        use symbols::{SymbolKind, SymbolNameRef};
+        use terminal_check_tables::RefusalReason;
+
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            [
+                (SymbolKind::Local, SymbolNameRef::Static("x")),
+                (SymbolKind::Machine, SymbolNameRef::Static("entry")),
+            ],
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let x_sym = handles[0];
+        let entry_sym = handles[1];
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let mut names = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member(&mut names, Identifier::generated("x"));
+        let mut syms = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member_symbol(&mut syms, x_sym);
+        let x_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath::new(
+                names, syms, x_sym, x_sym,
+            )));
+        let bool_true = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let zero = typed.expression_table.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::zero(),
+        ));
+        let span = source_text::SourceSpan::default();
+
+        let terminal_target = typed
+            .statement_table
+            .insert_transition_target(TransitionTargetNode::Terminal);
+        let value_target = typed
+            .statement_table
+            .insert_transition_target(TransitionTargetNode::Value(bool_true));
+        let non_transition_stmt = typed
+            .statement_table
+            .insert(StatementNode::Expression(bool_true));
+
+        let ok_transition =
+            typed
+                .statement_table
+                .insert(StatementNode::Transition(TableTransition {
+                    has_row_guard: false,
+                    patterns: arena::HandleSpan::empty(),
+                    target: value_target,
+                    continuation: Default::default(),
+                    guard: TransitionGuardNode::When(bool_true),
+                    proof_selectors: arena::HandleSpan::empty(),
+                    exit: TransitionExit::Ordinary,
+                    subject_count: 0,
+                    ends_dispatch: false,
+                    source_span: span,
+                }));
+        let continuation_transition =
+            typed
+                .statement_table
+                .insert(StatementNode::Transition(TableTransition {
+                    has_row_guard: false,
+                    patterns: arena::HandleSpan::empty(),
+                    target: value_target,
+                    continuation: terminal_target,
+                    guard: TransitionGuardNode::Always,
+                    proof_selectors: arena::HandleSpan::empty(),
+                    exit: TransitionExit::Ordinary,
+                    subject_count: 0,
+                    ends_dispatch: false,
+                    source_span: span,
+                }));
+        let proof_selectors = typed
+            .statement_table
+            .insert_outcome_proof_selectors([OutcomeProofSelector::default()]);
+        let proof_selector_transition =
+            typed
+                .statement_table
+                .insert(StatementNode::Transition(TableTransition {
+                    has_row_guard: false,
+                    patterns: arena::HandleSpan::empty(),
+                    target: value_target,
+                    continuation: Default::default(),
+                    guard: TransitionGuardNode::Always,
+                    proof_selectors,
+                    exit: TransitionExit::Ordinary,
+                    subject_count: 0,
+                    ends_dispatch: false,
+                    source_span: span,
+                }));
+        let non_bool_guard_transition = TableTransition {
+            has_row_guard: false,
+            patterns: arena::HandleSpan::empty(),
+            target: value_target,
+            continuation: Default::default(),
+            guard: TransitionGuardNode::When(x_expr),
+            proof_selectors: arena::HandleSpan::empty(),
+            exit: TransitionExit::Ordinary,
+            subject_count: 0,
+            ends_dispatch: false,
+            source_span: span,
+        };
+        let value_patterns =
+            typed
+                .statement_table
+                .insert_transition_patterns([TransitionPattern {
+                    is_structural: false,
+                    subject: x_expr,
+                    pattern: TableDestructurePattern {
+                        guard: bool_true,
+                        condition: bool_true,
+                        ..Default::default()
+                    },
+                }]);
+        let missing_row_tests_transition = TableTransition {
+            has_row_guard: true,
+            patterns: value_patterns,
+            target: value_target,
+            continuation: Default::default(),
+            guard: TransitionGuardNode::When(bool_true),
+            proof_selectors: arena::HandleSpan::empty(),
+            exit: TransitionExit::Ordinary,
+            subject_count: 1,
+            ends_dispatch: false,
+            source_span: span,
+        };
+        let destructure_scalar_patterns =
+            typed
+                .statement_table
+                .insert_transition_patterns([TransitionPattern {
+                    is_structural: true,
+                    subject: x_expr,
+                    pattern: TableDestructurePattern::default(),
+                }]);
+        let destructure_scalar_transition = TableTransition {
+            has_row_guard: false,
+            patterns: destructure_scalar_patterns,
+            target: value_target,
+            continuation: Default::default(),
+            guard: TransitionGuardNode::Always,
+            proof_selectors: arena::HandleSpan::empty(),
+            exit: TransitionExit::Ordinary,
+            subject_count: 1,
+            ends_dispatch: false,
+            source_span: span,
+        };
+        let missing_target_stmt =
+            typed
+                .statement_table
+                .insert(StatementNode::Transition(TableTransition {
+                    has_row_guard: false,
+                    patterns: arena::HandleSpan::empty(),
+                    target: Default::default(),
+                    continuation: Default::default(),
+                    guard: TransitionGuardNode::Always,
+                    proof_selectors: arena::HandleSpan::empty(),
+                    exit: TransitionExit::Ordinary,
+                    subject_count: 0,
+                    ends_dispatch: false,
+                    source_span: span,
+                }));
+        let unit_target_stmt =
+            typed
+                .statement_table
+                .insert(StatementNode::Transition(TableTransition {
+                    has_row_guard: false,
+                    patterns: arena::HandleSpan::empty(),
+                    target: terminal_target,
+                    continuation: Default::default(),
+                    guard: TransitionGuardNode::Always,
+                    proof_selectors: arena::HandleSpan::empty(),
+                    exit: TransitionExit::Ordinary,
+                    subject_count: 0,
+                    ends_dispatch: false,
+                    source_span: span,
+                }));
+        let evidence_target =
+            typed
+                .statement_table
+                .insert_transition_target(TransitionTargetNode::Named {
+                    operational_acknowledgement: Default::default(),
+                    path: crate::source_state::statement::TableNamePath::default(),
+                    static_machine_parameter: symbols::SymbolHandle::invalid(),
+                    arguments: arena::HandleSpan::empty(),
+                    evidence_arguments: Box::new([Identifier::generated("ev")]),
+                    source_span: span,
+                    authored_call_selection: Default::default(),
+                });
+        let evidence_stmt =
+            typed
+                .statement_table
+                .insert(StatementNode::Transition(TableTransition {
+                    has_row_guard: false,
+                    patterns: arena::HandleSpan::empty(),
+                    target: evidence_target,
+                    continuation: Default::default(),
+                    guard: TransitionGuardNode::Always,
+                    proof_selectors: arena::HandleSpan::empty(),
+                    exit: TransitionExit::Ordinary,
+                    subject_count: 0,
+                    ends_dispatch: false,
+                    source_span: span,
+                }));
+
+        let mut program = Program::new(&typed, false);
+        let id = program.reserve_row(entry_sym).expect("reserve machine row");
+        let bool_ty = ValueType::plain(ScalarType::Boolean);
+        let u32_ty = ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
+        ));
+        let slots = [Slot {
+            symbol: x_sym,
+            value_type: u32_ty,
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        }];
+
+        // Positive: guarded boolean transition and terminal crash target succeed.
+        let (guard, target) = program
+            .transition(id, &slots, ok_transition, Some(bool_ty))
+            .expect("valid guarded transition must lower");
+        assert!(guard.is_some());
+        assert!(matches!(target, Target::Value(_)));
+        program
+            .crash_target(id, terminal_target)
+            .expect("terminal crash target must be accepted");
+
+        // ForeignIdentity: non-transition statement, valid continuation, missing row tests,
+        // empty dispatch, malformed value_pattern, missing target, malformed crash_target.
+        assert_eq!(
+            program
+                .transition(id, &slots, non_transition_stmt, Some(bool_ty))
+                .unwrap_err()
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .transition(id, &slots, continuation_transition, Some(bool_ty))
+                .unwrap_err()
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .transition_predicate(id, &slots, &missing_row_tests_transition)
+                .unwrap_err()
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .dispatch(id, &slots, std::iter::empty(), Some(bool_ty))
+                .unwrap_err()
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .value_pattern(
+                    id,
+                    &TransitionPattern {
+                        is_structural: false,
+                        subject: x_expr,
+                        pattern: TableDestructurePattern {
+                            guard: bool_true,
+                            condition: zero,
+                            ..Default::default()
+                        },
+                    }
+                )
+                .unwrap_err()
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .value_pattern(
+                    id,
+                    &TransitionPattern {
+                        is_structural: false,
+                        subject: x_expr,
+                        pattern: TableDestructurePattern::default(),
+                    }
+                )
+                .unwrap_err()
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .target(id, &slots, non_transition_stmt, Some(bool_ty))
+                .unwrap_err()
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .target(id, &slots, missing_target_stmt, Some(bool_ty))
+                .unwrap_err()
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .crash_target(id, Default::default())
+                .unwrap_err()
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            program.crash_target(id, value_target).unwrap_err().reason,
+            RefusalReason::ForeignIdentity
+        );
+
+        // Violation: non-bool guard, destructuring non-data subject, Unit arm in value machine.
+        assert_eq!(
+            program
+                .transition_predicate(id, &slots, &non_bool_guard_transition)
+                .unwrap_err()
+                .reason,
+            RefusalReason::Violation
+        );
+        assert_eq!(
+            program
+                .transition_predicate(id, &slots, &destructure_scalar_transition)
+                .unwrap_err()
+                .reason,
+            RefusalReason::Violation
+        );
+        assert_eq!(
+            program
+                .target(id, &slots, unit_target_stmt, Some(bool_ty))
+                .unwrap_err()
+                .reason,
+            RefusalReason::Violation
+        );
+
+        // Unsupported: proof selectors and evidence arguments remain honestly Unsupported.
+        assert_eq!(
+            program
+                .transition(id, &slots, proof_selector_transition, Some(bool_ty))
+                .unwrap_err()
+                .reason,
+            RefusalReason::Unsupported
+        );
+        assert_eq!(
+            program
+                .target(id, &slots, evidence_stmt, Some(bool_ty))
+                .unwrap_err()
+                .reason,
+            RefusalReason::Unsupported
+        );
     }
 }

@@ -1,7 +1,6 @@
 //! Atomic syntax names an event, not an arithmetic expression over a prior
 //! load. Decode its retained carrier once, keeping the storage path separate
 //! from the operands and binding the prior only to the event's actual result.
-use crate::read::refuse_at;
 
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode, TableAtomicExpression};
 use crate::source_state::statement::{StatementNode, TableLocalData};
@@ -16,9 +15,10 @@ use terminal_check_tables::Checked;
 use terminal_psi::{AtomicAccessEvent, AtomicReadModifyWrite};
 
 use crate::body::{Expression, ExpressionKind, RecordType, Statement, StorageShape, ValueType};
+use crate::publication::identity as foreign;
 use crate::read::authority::Access;
 use crate::read::{Program, Slot};
-use crate::{SourceOrigin, Unserved, reject};
+use crate::{SourceOrigin, reject};
 
 impl Program<'_> {
     pub(in crate::read) fn atomic_type(
@@ -40,11 +40,10 @@ impl Program<'_> {
                     return Ok(None);
                 };
                 if atom == BuiltinTypeAtom::Atomic {
-                    return Err(refuse_at(
+                    return Err(reject(
                         machine,
-                        Unserved::Type(
-                            "`Atomic` names its resident value type, as in `Atomic<u32>`",
-                        ),
+                        SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                        "`Atomic` names its resident value type, as in `Atomic<u32>`",
                     ));
                 }
                 let Some(resident) = atom.atomic_shorthand_resident() else {
@@ -129,12 +128,7 @@ impl Program<'_> {
             .typed
             .type_identity_text(self.typed.normalized_type_identity(reference))
             .filter(|name| !name.is_empty())
-            .ok_or_else(|| {
-                refuse_at(
-                    machine,
-                    Unserved::Type("atomic storage without its builtin identity"),
-                )
-            })?;
+            .ok_or_else(|| foreign(machine, "atomic storage without its builtin identity"))?;
         let record_type = RecordType {
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
             cleanup: None,
@@ -354,9 +348,9 @@ impl Program<'_> {
             });
         }
         let AtomicOrderingPlan::Load(ordering) = atomic.ordering else {
-            return Err(refuse_at(
+            return Err(foreign(
                 machine,
-                Unserved::Expression("atomic writing event outside its retained assignment"),
+                "atomic writing event outside its retained assignment",
             ));
         };
         if atomic.result.is_valid()
@@ -503,9 +497,9 @@ impl Program<'_> {
         source: SourceOrigin,
     ) -> Checked<Statement> {
         let AtomicOrderingPlan::Store(ordering) = atomic.ordering else {
-            return Err(refuse_at(
+            return Err(foreign(
                 machine,
-                Unserved::Statement("atomic update without its observed-result binding"),
+                "atomic update without its observed-result binding",
             ));
         };
         if atomic.result.is_valid()
@@ -687,10 +681,7 @@ impl Program<'_> {
             }
             AtomicOrderingPlan::Swap(ordering) => AtomicAccessEvent::Swap { value: 0, ordering },
             _ => {
-                return Err(refuse_at(
-                    machine,
-                    Unserved::Statement("atomic exchange result custody"),
-                ));
+                return Err(foreign(machine, "atomic exchange result custody"));
             }
         };
         let (place, resident) = self.atomic_place(machine, slots, assignment.target, true, true)?;
@@ -762,5 +753,220 @@ impl Program<'_> {
                 value,
             },
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::expression::TableNamePath;
+    use crate::source_state::name::Identifier;
+    use crate::source_state::statement::TableAssignment;
+    use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+    use language_core::atomic::MemoryOrdering;
+    use numerics::integer_carrier::FixedInteger;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+
+    fn name_expression(
+        typed: &mut TypedTrees,
+        symbol: symbols::SymbolHandle,
+        text: &str,
+    ) -> ExpressionHandle {
+        let mut names = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member(&mut names, Identifier::generated(text));
+        let mut symbols = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member_symbol(&mut symbols, symbol);
+        typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath::new(
+                names, symbols, symbol, symbol,
+            )))
+    }
+
+    #[test]
+    fn atomic_reader_classifies_positive_violation_and_foreign_handoffs() {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Local, SymbolNameRef::Static("cell")),
+                (SymbolKind::Local, SymbolNameRef::Static("prior")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let cell_symbol = handles[handles.len() - 2];
+        let prior_symbol = handles[handles.len() - 1];
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let atomic_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Atomic)
+            .expect("Atomic builtin symbol");
+        let atomic_u32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::AtomicU32)
+            .expect("AtomicU32 builtin symbol");
+        let u32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)))
+            .expect("u32 builtin symbol");
+        let bare_atomic = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: atomic_symbol,
+            name: Identifier::generated("Atomic"),
+        });
+        let atomic_u32 = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: atomic_u32_symbol,
+            name: Identifier::generated("AtomicU32"),
+        });
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let cell_name = name_expression(&mut typed, cell_symbol, "cell");
+        let prior_name = name_expression(&mut typed, prior_symbol, "prior");
+        let zero = typed.expression_table.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::zero(),
+        ));
+        let store_expr =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Atomic(TableAtomicExpression {
+                    value: zero,
+                    exchange_operands: None,
+                    result: prior_name,
+                    ordering: AtomicOrderingPlan::Store(MemoryOrdering::Publish),
+                    result_custody: AtomicExpressionResultCustody::Scalar,
+                }));
+        let id = MachineId::new(1).expect("nonzero machine id");
+        let source = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let mut program = Program::new(&typed, false);
+
+        // Positive: shorthand `AtomicU32` lowers to an atomic cell record and loads cleanly.
+        let cell_type = program
+            .atomic_type(id, atomic_u32)
+            .expect("AtomicU32 must lower")
+            .expect("AtomicU32 must be recognized");
+        let slots = [Slot {
+            symbol: cell_symbol,
+            value_type: cell_type,
+            assignable: true,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        }];
+        let load = program
+            .atomic_value(
+                id,
+                &slots,
+                &TableAtomicExpression {
+                    value: cell_name,
+                    exchange_operands: None,
+                    result: ExpressionHandle::invalid(),
+                    ordering: AtomicOrderingPlan::Load(MemoryOrdering::Receive),
+                    result_custody: AtomicExpressionResultCustody::Scalar,
+                },
+                None,
+                source,
+            )
+            .expect("atomic load must lower");
+        assert!(matches!(
+            load.kind,
+            ExpressionKind::Atomic(crate::body::AtomicOperation::Access(
+                crate::body::AtomicAccess {
+                    event: AtomicAccessEvent::Load {
+                        ordering: MemoryOrdering::Receive
+                    },
+                    ..
+                }
+            ))
+        ));
+
+        // Violation: bare `Atomic` without a resident type argument.
+        let bare = program
+            .atomic_type(id, bare_atomic)
+            .expect_err("bare Atomic must be rejected");
+        assert_eq!(bare.reason, RefusalReason::Violation);
+        assert!(
+            bare.detail
+                .contains("`Atomic` names its resident value type")
+        );
+
+        // ForeignIdentity: writing event arriving in `atomic_value` outside its assignment.
+        let outside = program
+            .atomic_value(
+                id,
+                &slots,
+                &TableAtomicExpression {
+                    value: cell_name,
+                    exchange_operands: None,
+                    result: ExpressionHandle::invalid(),
+                    ordering: AtomicOrderingPlan::Store(MemoryOrdering::Publish),
+                    result_custody: AtomicExpressionResultCustody::Scalar,
+                },
+                None,
+                source,
+            )
+            .expect_err("store ordering in atomic_value is a producer handoff defect");
+        assert_eq!(outside.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            outside.detail,
+            "atomic writing event outside its retained assignment"
+        );
+
+        // ForeignIdentity: non-store atomic update arriving in `atomic_store`.
+        let update = program
+            .atomic_store(
+                id,
+                &slots,
+                cell_name,
+                &TableAtomicExpression {
+                    value: zero,
+                    exchange_operands: None,
+                    result: prior_name,
+                    ordering: AtomicOrderingPlan::Swap(MemoryOrdering::ReceivePublish),
+                    result_custody: AtomicExpressionResultCustody::Scalar,
+                },
+                source,
+            )
+            .expect_err("swap without observed-result binding is a producer handoff defect");
+        assert_eq!(update.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            update.detail,
+            "atomic update without its observed-result binding"
+        );
+
+        // ForeignIdentity: observed-result binding paired with a non-RMW/Swap ordering.
+        let local = TableLocalData {
+            role: language_core::LocalBindingRole::AtomicObservedResult,
+            symbol: prior_symbol,
+            name: Identifier::generated("prior"),
+            type_reference: u32_ref,
+            initial_value: zero,
+            is_mutable: false,
+            type_is_inferred: false,
+            is_operand_capture: false,
+            relevance: language_core::BindingRelevance::Relevant,
+            ..Default::default()
+        };
+        let assignment = StatementNode::Assignment(TableAssignment {
+            target: cell_name,
+            value: store_expr,
+        });
+        let bad_custody = program
+            .atomic_binding(id, &slots, &local, Some(&assignment))
+            .map(drop)
+            .expect_err("store ordering in atomic_binding is a producer handoff defect");
+        assert_eq!(bad_custody.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(bad_custody.detail, "atomic exchange result custody");
     }
 }
