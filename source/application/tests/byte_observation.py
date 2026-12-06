@@ -237,6 +237,11 @@ machine non_ascii(view: @[u8]) requires !|bytes|::ascii_only(view) {}
         ("ignored observation", "", "let ignored: bool = |bytes|::ascii_only(view); consume(view);", False),
         ("false arm", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> { consume(view); } };", False),
         ("unchecked join", "", "match |bytes|::ascii_only(view) { true -> {}, _ -> {} }; consume(view);", False),
+        (
+            "observation on only one incoming path", "crashes? Trap",
+            "match other.length == 0 { true -> { match |bytes|::ascii_only(view) "
+            "{ true -> {}, _ -> { crash Trap; } }; }, _ -> {} }; consume(view);", False,
+        ),
         ("different view", "requires |bytes|::ascii_only(other)", "consume(view);", False),
         ("justified postcondition", "requires |bytes|::ascii_only(view) ensures |bytes|::ascii_only(view)", "", True),
         ("unjustified postcondition", "ensures |bytes|::ascii_only(view)", "", False),
