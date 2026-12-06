@@ -873,6 +873,21 @@ fn sampler_and_record_operations_classify_handoff_defects_and_arity_violations()
             lifetime_arguments: Vec::new(),
             arguments: HandleSpan::empty(),
         });
+    let slice_ref = typed.type_reference_table.insert(TypeReferenceNode::Slice {
+        element_type: u32_ref,
+    });
+    let ops_trait_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+        symbol: ops_trait,
+        name: "Ops".into(),
+    });
+    let non_conformance_generic = typed
+        .type_reference_table
+        .insert(TypeReferenceNode::Generic {
+            base_symbol: ops_trait,
+            base_name: "Ops".into(),
+            lifetime_arguments: Vec::new(),
+            arguments: HandleSpan::empty(),
+        });
     let trait_decl = typed.trait_definition_by_symbol(ops_trait).unwrap();
     let required_ops = AppliedTraitScope::new(
         &typed,
@@ -905,9 +920,48 @@ fn sampler_and_record_operations_classify_handoff_defects_and_arity_violations()
 
     // Negative (ForeignIdentity / Defect): conformance missing its declaring trait schema.
     assert!(matches!(
-        check_record_operations(&typed, required_ops, &scope, &app(broken_ops_generic)),
+        check_record_operations(
+            &typed,
+            required_ops.clone(),
+            &scope,
+            &app(broken_ops_generic)
+        ),
         Err(Stop::Defect(
             "record operation argument lost its complete schema application"
         ))
+    ));
+
+    // Negative (Violation / Rejected): non-machine symbol passed as a static machine argument.
+    assert!(matches!(
+        selected_sampler(&typed, &required_signature, ops_trait_ref, &scope),
+        Err(SelectedMachine::Rejected(
+            "a static machine argument must name a machine"
+        ))
+    ));
+    // Negative (ForeignIdentity / Malformed): unresolved symbol or missing type reference.
+    assert!(matches!(
+        selected_sampler(&typed, &required_signature, u32_ref, &scope),
+        Err(SelectedMachine::Malformed(
+            "record machine argument lost its symbol"
+        ))
+    ));
+    assert!(matches!(
+        selected_sampler(
+            &typed,
+            &required_signature,
+            TypeReferenceHandle::invalid(),
+            &scope,
+        ),
+        Err(SelectedMachine::Malformed(_))
+    ));
+    // Negative (Violation / Rejected): slice type passed for a static record/conformance operand.
+    assert!(matches!(
+        check_record_operations(&typed, required_ops.clone(), &scope, &app(slice_ref)),
+        Err(Stop::Rejected(reason)) if reason == "a static record operand must name a conformance"
+    ));
+    // Negative (Violation / Rejected): generic non-conformance passed for a conformance operand.
+    assert!(matches!(
+        check_record_operations(&typed, required_ops, &scope, &app(non_conformance_generic)),
+        Err(Stop::Rejected(reason)) if reason == "a static record operand must name a conformance"
     ));
 }

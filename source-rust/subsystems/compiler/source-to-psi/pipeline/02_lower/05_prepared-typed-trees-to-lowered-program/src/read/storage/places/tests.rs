@@ -72,26 +72,43 @@ fn each_data_declaration_outside_the_slice_is_refused_by_name() {
     borrowing.type_parameters = HandleSpan::from_parts(Handle::from_parts(1, 1), 1);
     assert_eq!(detail(&borrowing, &members), "type generic data");
     // A declaration-level `requires` is no longer refused here: its
-    // clauses are read by the clause reader. A case-level one still is.
-    let cases: [(&str, fn(&mut DataDefinition, &mut Vec<DataMember>)); 3] = [
-        ("type generic data", |data, _| {
-            data.type_parameters = HandleSpan::from_parts(Handle::from_parts(1, 1), 1);
-        }),
-        // Cases beside a field: a sum alone is served, the mix is not.
-        ("type mixed data", |_, members| {
+    // clauses are read by the clause reader. Unspecialized generic data stays
+    // unsupported, while spec-forbidden shapes reject as violations.
+    let (mut generic, generic_members) = plain();
+    generic.type_parameters = HandleSpan::from_parts(Handle::from_parts(1, 1), 1);
+    assert_eq!(detail(&generic, &generic_members), "type generic data");
+
+    let violations: [(&str, fn(&mut DataDefinition, &mut Vec<DataMember>)); 3] = [
+        ("data body cannot mix fields and cases", |_, members| {
             members.push(DataMember::Variant(DataVariant::default()));
         }),
-        ("type data requires", |_, members| {
-            *members = vec![DataMember::Variant(DataVariant {
-                requires_facts: HandleSpan::from_parts(Handle::from_parts(1, 1), 1),
-                ..DataVariant::default()
-            })];
-        }),
+        (
+            "individual cases cannot declare a requires clause",
+            |_, members| {
+                *members = vec![DataMember::Variant(DataVariant {
+                    requires_facts: HandleSpan::from_parts(Handle::from_parts(1, 1), 1),
+                    ..DataVariant::default()
+                })];
+            },
+        ),
+        (
+            "opaque boundary data cannot declare default-domain requires predicates",
+            |data, members| {
+                data.supply_mode = language_core::DataSupplyMode::BoundaryOpaque;
+                data.requires_facts = HandleSpan::from_parts(Handle::from_parts(1, 1), 1);
+                members.clear();
+            },
+        ),
     ];
-    for (expected, change) in cases {
+    for (expected, change) in violations {
         let (mut data, mut members) = plain();
         change(&mut data, &mut members);
-        assert_eq!(detail(&data, &members), expected);
+        let refusal = record_shape(machine(), &data, None, &members).unwrap_err();
+        assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::Violation
+        );
+        assert_eq!(refusal.detail, expected);
     }
     let (mut opaque_with_members, members) = plain();
     opaque_with_members.supply_mode = language_core::DataSupplyMode::BoundaryOpaque;
@@ -226,4 +243,59 @@ fn a_lifetime_application_matches_its_declaration_and_its_owner() {
         foreign_lifetime
     );
     assert_eq!(refusal(2, &["a", "a"], &[Open], &["a"]), foreign_lifetime);
+}
+
+#[test]
+fn non_case_patterns_reject_outcome_proof_selectors_as_violations() {
+    use crate::source_state::TypedTrees;
+    use crate::source_state::statement::OutcomeProofSelector;
+    use terminal_check_tables::RefusalReason;
+
+    let mut typed = TypedTrees::default();
+    let selectors = typed
+        .expression_table
+        .insert_match_proof_selectors([OutcomeProofSelector {
+            output_field: Identifier::generated("selected"),
+            binding: Identifier::generated("local"),
+        }]);
+    let pattern = TableDestructurePattern {
+        proof_selectors: selectors,
+        ..TableDestructurePattern::default()
+    };
+    let origin = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+    let mut program = Program::new(&typed, false);
+    let row = program.push_record_row(
+        RecordType {
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            cleanup: None,
+            identity: "Plain".into(),
+            shape: StorageShape::Record(Vec::new()),
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        },
+        RecordSource::default(),
+    );
+    let opened = program
+        .opened(machine(), Some(ValueType::record(row)), Access::Read)
+        .unwrap()
+        .unwrap();
+    let record_refusal = program
+        .check_record_pattern(machine(), opened, &pattern, origin)
+        .unwrap_err();
+    assert_eq!(record_refusal.reason, RefusalReason::Violation);
+    assert!(record_refusal.detail.contains("outcome proof selectors"));
+
+    let scalar_refusal = program
+        .scalar_domain_arm(
+            machine(),
+            &[],
+            Some(ValueType::plain(ScalarType::Boolean)),
+            &pattern,
+            origin,
+        )
+        .unwrap_err();
+    assert_eq!(scalar_refusal.reason, RefusalReason::Violation);
+    assert!(scalar_refusal.detail.contains("outcome proof selectors"));
 }

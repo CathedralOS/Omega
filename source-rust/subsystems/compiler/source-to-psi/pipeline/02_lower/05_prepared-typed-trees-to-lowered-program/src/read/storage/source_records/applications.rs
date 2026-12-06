@@ -61,6 +61,53 @@ fn is_runtime_value_argument(
     }
 }
 
+/// Returns true when a supplied integer-const argument definitively violates
+/// its parameter's carrier (out-of-range literal, wrong primitive kind, or
+/// non-value type), as opposed to an open or unimplemented const expression.
+fn is_definitive_integer_carrier_mismatch(
+    typed: &crate::source_state::TypedTrees,
+    scope: &std::sync::Arc<crate::source_state::SourceTypeScope>,
+    argument: TypeReferenceHandle,
+) -> bool {
+    use crate::source_state::expression::ExpressionNode;
+    let Ok(supplied) = scope.supplied_type_reference(typed, argument) else {
+        return false;
+    };
+    if typed
+        .static_const_literal_from_type_reference(supplied.reference)
+        .is_some()
+    {
+        return true;
+    }
+    match typed
+        .type_reference_table
+        .type_reference(supplied.reference)
+    {
+        TypeReferenceNode::ConstExpression(expr) => {
+            typed.expression_table.expression_is_valid(*expr)
+                && matches!(
+                    typed.expression_table.expression(*expr),
+                    ExpressionNode::Integer(_) | ExpressionNode::Boolean(_)
+                )
+        }
+        TypeReferenceNode::Named { symbol, .. } => {
+            symbol.is_valid()
+                && (typed.data_type_parameter_by_symbol(*symbol).is_some()
+                    || !matches!(
+                        typed.symbols.get(*symbol).kind,
+                        symbols::SymbolKind::Const
+                            | symbols::SymbolKind::Parameter
+                            | symbols::SymbolKind::Local
+                    ))
+        }
+        TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Generic { .. } => true,
+        _ => false,
+    }
+}
+
 pub(in crate::read) fn source_application(
     typed: &crate::source_state::TypedTrees,
     data: &DataDefinition,
@@ -239,12 +286,24 @@ pub(super) fn checked_source_application(
                     "record application has a foreign binder or argument",
                 ));
             }
+            let parameter_origin = || {
+                crate::SourceOrigin::of(
+                    typed
+                        .symbols
+                        .symbol_source_span(parameter.symbol)
+                        .unwrap_or_default(),
+                )
+            };
             if parameter.bounds != crate::source_state::data::DataProperties::default() {
                 use crate::source_state::static_operand_binding::{
                     Stop, type_argument_meets_bounds,
                 };
                 if parameter.kind != TypeParameterKind::Type {
-                    return Err(unavailable("record property bound on a non-type parameter"));
+                    return Err(crate::reject(
+                        machine,
+                        parameter_origin(),
+                        "only a type parameter can carry a property bound",
+                    ));
                 }
                 let supplied = scope
                     .supplied_type_reference(typed, *argument)
@@ -396,6 +455,14 @@ pub(super) fn checked_source_application(
                         if !scope.integer_argument_matches(typed, *argument, expected) {
                             if erased_index && is_runtime_value_argument(typed, &scope, *argument) {
                                 runtime_value_argument = true;
+                            } else if scope.admits_argument(typed, *argument)
+                                && is_definitive_integer_carrier_mismatch(typed, &scope, *argument)
+                            {
+                                return Err(crate::reject(
+                                    machine,
+                                    parameter_origin(),
+                                    "record const argument does not inhabit its declared carrier",
+                                ));
                             } else {
                                 return Err(unavailable(
                                     "record const argument does not inhabit its declared carrier",
@@ -442,7 +509,9 @@ pub(super) fn checked_source_application(
                                     == Some(value.type_name.as_str())
                             };
                             if !matches_carrier {
-                                return Err(unavailable(
+                                return Err(crate::reject(
+                                    machine,
+                                    parameter_origin(),
                                     "record const argument has another declared carrier",
                                 ));
                             }
@@ -459,7 +528,9 @@ pub(super) fn checked_source_application(
                             if typed.type_identity_text(expected)
                                 != typed.type_identity_text(actual)
                             {
-                                return Err(unavailable(
+                                return Err(crate::reject(
+                                    machine,
+                                    parameter_origin(),
                                     "record const argument has another declared carrier",
                                 ));
                             }
@@ -476,8 +547,9 @@ pub(super) fn checked_source_application(
                         .iter()
                         .find(|bound| bound.binder == parameter.symbol)
                     else {
-                        return Err(unavailable(
-                            "record application implementation parameter without a conformance bound",
+                        return Err(malformed(
+                            machine,
+                            "record application implementation parameter lost its conformance bound",
                         ));
                     };
                     if !bound.arguments.is_empty() || !bound.lifetime_arguments.is_empty() {
@@ -492,8 +564,20 @@ pub(super) fn checked_source_application(
                         .type_reference_table
                         .type_reference(supplied.reference)
                     else {
-                        return Err(unavailable(
-                            "record application implementation argument is not a named conformance",
+                        if matches!(
+                            typed
+                                .type_reference_table
+                                .type_reference(supplied.reference),
+                            TypeReferenceNode::Generic { .. }
+                        ) {
+                            return Err(unavailable(
+                                "record application implementation argument is an applied conformance",
+                            ));
+                        }
+                        return Err(crate::reject(
+                            machine,
+                            parameter_origin(),
+                            "record implementation argument must name a conformance",
                         ));
                     };
                     let satisfied = symbol.is_valid()

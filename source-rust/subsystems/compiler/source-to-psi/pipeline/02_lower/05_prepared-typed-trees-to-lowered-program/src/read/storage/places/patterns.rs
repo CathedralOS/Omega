@@ -227,10 +227,13 @@ impl Program<'_> {
         pattern: &TableDestructurePattern,
         at: SourceOrigin,
     ) -> Checked<()> {
-        let unserved = |what| refuse_at(id, Unserved::Transition(what));
         self.check_pattern_carrier(id, pattern.application_type, record, at)?;
         if !pattern.proof_selectors.is_empty() {
-            return Err(unserved("pattern with proof selectors"));
+            return Err(crate::reject(
+                id,
+                at,
+                "outcome proof selectors are only allowed on a case pattern",
+            ));
         }
         let source = self.source(id, record.record())?;
         if pattern.head.is_valid() {
@@ -314,9 +317,10 @@ impl Program<'_> {
         at: SourceOrigin,
     ) -> Checked<Expression> {
         if !pattern.proof_selectors.is_empty() {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Transition("pattern with proof selectors"),
+                at,
+                "outcome proof selectors are only allowed on a case pattern",
             ));
         }
         if !self
