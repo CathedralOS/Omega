@@ -536,7 +536,15 @@ impl<'t> Program<'t> {
         if !free.is_empty()
             && let (Some(result), Some(expected)) = (declared_result, expected)
         {
-            self.unify(id, None, &free, result, expected, &mut bound)?;
+            let pinned: Vec<_> = bound
+                .iter()
+                .filter_map(|(formal, _)| free.contains(formal).then_some(*formal))
+                .collect();
+            let site = (!pinned.is_empty()).then_some(crate::read::regions::CallRegionSite {
+                origin: source,
+                fixed: &pinned,
+            });
+            self.unify(id, site, &free, result, expected, &mut bound)?;
         }
         // A named expected result or static argument already fixes the lifetime.
         // An undecided expectation from an enclosing call can still be shortened.

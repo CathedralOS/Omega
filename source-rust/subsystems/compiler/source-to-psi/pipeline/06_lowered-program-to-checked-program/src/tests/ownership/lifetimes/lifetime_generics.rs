@@ -107,6 +107,25 @@ fn explicit_call_lifetimes_leave_the_type_argument_in_its_own_position() {
 }
 
 #[test]
+fn an_explicit_call_result_cannot_be_rebound_by_its_destination() {
+    let source = "
+        machine keep<'chosen>(bytes: @'chosen [u8]) -> @'chosen [u8] { bytes }
+        machine forward<'left, 'right>(left: @'left [u8], right: @'right [u8]) -> @'right [u8] {
+            keep::<'left>(left)
+        }
+        machine build_entry() {}
+    ";
+    accepted(&source.replace("keep::<'left>(left)", "keep::<'right>(right)"));
+    let reason = refusal(source);
+    assert!(
+        reason.contains("distinct lifetime")
+            && reason.contains("'left")
+            && reason.contains("'right"),
+        "{reason}"
+    );
+}
+
+#[test]
 fn an_explicit_borrowed_type_argument_constrains_a_single_runtime_operand() {
     let reason = refusal(
         "data Packet<'storage> { byte: @'storage u8; }
