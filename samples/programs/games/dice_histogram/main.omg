@@ -67,7 +67,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         main.v = (main.st % 6) as - |numeric_policy|::Wrapping as i32;
         transition main.v >= 0 && main.v < 6 && main.n >= 0 && main.n < 60 { true -> blocks? tally(main), _ -> blocks? bad(main) }
     }
-    machine tally(main: @mutable Main) terminates? blocks? {
+    machine tally(main: @mutable Main) requires main.v < 6 && main.n < 60 terminates? blocks? {
         // Read-modify-write straight into the runtime-indexed element (`counts[v] += 1`).
         // The face `v` is proven `>= 0 && < 6` by the guard that reaches this state.
         main.counts[main.v] = main.counts[main.v] + 1;
@@ -83,7 +83,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine draw_loop(main: @mutable Main) terminates? blocks? {
         transition main.val >= 0 && main.val < 6 { true -> blocks? draw_row(main), _ -> blocks? finish(main) }
     }
-    machine draw_row(main: @mutable Main) terminates? blocks? {
+    machine draw_row(main: @mutable Main) requires main.val < 6 terminates? blocks? {
         // clear, then label "v: " at the start
         main.lab = (main.val + 49) as u8; // '1'..'6'
         transition main.lab < 0x80 && main.val >= 0 && main.val < 6 {
@@ -91,7 +91,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> blocks? bad(main)
         }
     }
-    machine draw_row_label(main: @mutable Main) terminates? blocks? {
+    machine draw_row_label(main: @mutable Main) requires main.lab < 0x80 && main.val < 6 terminates? blocks? {
         main.line = "                        " as +Ascii;
         (@mutable main.line as -Ascii)[0] = main.lab;
         (@mutable main.line as -Ascii)[1] = 58; // ':'
@@ -102,11 +102,11 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine bar_loop(main: @mutable Main) terminates? blocks? {
         transition main.k >= 0 && main.k < 21 && main.k < (main.cnt as - |numeric_policy|::Wrapping) { true -> blocks? bar_cell(main), _ -> blocks? emit_row(main) }
     }
-    machine bar_cell(main: @mutable Main) terminates? blocks? {
+    machine bar_cell(main: @mutable Main) requires main.k < 21 terminates? blocks? {
         main.bo = main.k + 3;
         transition main.bo >= 0 && main.bo < 24 && main.k >= 0 && main.k < 21 { true -> blocks? bar_write(main), _ -> blocks? emit_row(main) }
     }
-    machine bar_write(main: @mutable Main) terminates? blocks? {
+    machine bar_write(main: @mutable Main) requires main.bo < 24 && main.k < 21 terminates? blocks? {
         (@mutable main.line as -Ascii)[main.bo] = 35; // '#'
         main.k = main.k + 1;
         transition { _ -> blocks? bar_loop(main) }
@@ -118,7 +118,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> blocks? finish(main)
         }
     }
-    machine next_row(main: @mutable Main) terminates? blocks? {
+    machine next_row(main: @mutable Main) requires main.val < 6 terminates? blocks? {
         main.val = main.val + 1;
         transition { _ -> blocks? draw_loop(main) }
     }
