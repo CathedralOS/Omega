@@ -99,6 +99,34 @@ fn primitive_schemas_preserve_exact_carriers_and_reject_old_images() {
 }
 
 #[test]
+fn qualified_primitives_preserve_their_application_and_validate_its_carrier() {
+    let original = declaration(BuiltinTypeAtom::U8);
+    let atom = original.application_identity.clone().unwrap();
+    let qualified = format!("constrained({atom},arithmetic-domain(name(Wrapping)))");
+    let mut selected = original.clone();
+    selected.application_identity = Some(qualified.clone());
+    let described = graph(selected.clone()).unwrap();
+    assert_ne!(described.revision(), graph(original).unwrap().revision());
+    let restored = SemanticSchemaGraph::from_runtime_image(&described.runtime_image()).unwrap();
+    assert_eq!(restored.declaration().application_identity, Some(qualified));
+
+    let other = declaration(BuiltinTypeAtom::I8)
+        .application_identity
+        .unwrap();
+    for invalid in [
+        format!("constrained({other},arithmetic-domain(name(Wrapping)))"),
+        format!("constrained({atom},unknown-constraint)"),
+    ] {
+        selected.application_identity = Some(invalid);
+        assert!(
+            graph(selected.clone())
+                .unwrap_err()
+                .contains("exact scalar identity")
+        );
+    }
+}
+
+#[test]
 fn primitive_schemas_reject_forged_identity_and_structural_members() {
     let original = declaration(BuiltinTypeAtom::U64);
     let mut changed = original.clone();
