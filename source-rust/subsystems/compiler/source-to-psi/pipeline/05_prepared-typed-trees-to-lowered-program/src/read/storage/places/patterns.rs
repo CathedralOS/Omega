@@ -1,3 +1,4 @@
+use super::members::foreign;
 use super::*;
 
 impl Program<'_> {
@@ -16,11 +17,8 @@ impl Program<'_> {
         slots: &[Slot],
         local: &crate::source_state::statement::TableLocalData,
     ) -> Checked<Option<crate::body::Statement>> {
-        let refused = |what| refuse_at(id, what);
         if !local.pattern_subject.is_valid() {
-            return Err(refused(Unserved::Spelling(
-                "record pattern without a resolved subject",
-            )));
+            return Err(foreign(id, "record pattern without a resolved subject"));
         }
         let subject = self.expression(id, slots, local.initial_value, None)?;
         let mut place = &subject;
@@ -28,20 +26,22 @@ impl Program<'_> {
             place = base;
         }
         if !matches!(place.kind, ExpressionKind::Slot(_)) {
-            return Err(refused(Unserved::Statement(
+            return Err(crate::reject(
+                id,
+                subject.source,
                 "record pattern over a value that is not a place",
-            )));
+            ));
         }
         let Some(record) = self.opened(id, subject.result, Access::Read)? else {
-            return Err(refused(Unserved::Typing(
+            return Err(crate::reject(
+                id,
+                subject.source,
                 "record pattern over a value that is not a record",
-            )));
+            ));
         };
         let types = &self.typed.type_reference_table;
         if local.type_reference.is_valid() && !types.contains_type_reference(local.type_reference) {
-            return Err(refused(Unserved::Typing(
-                "record pattern with a missing type reference",
-            )));
+            return Err(foreign(id, "record pattern with a missing type reference"));
         }
         let declaration_symbol = terminal_check_tables::row(
             &self.record_sources,
@@ -80,12 +80,14 @@ impl Program<'_> {
                 let mut erased_seen = vec![false; erased.len()];
                 for field in roster {
                     if field.component != language_core::PatternComponent::Fields {
-                        return Err(refused(Unserved::Typing("pattern that binds its case")));
+                        return Err(crate::reject(
+                            id,
+                            subject.source,
+                            "pattern that binds its case",
+                        ));
                     }
                     if !field.field_symbol.is_valid() {
-                        return Err(refused(Unserved::Spelling(
-                            "pattern field without a symbol",
-                        )));
+                        return Err(foreign(id, "pattern field without a symbol"));
                     }
                     if let Some(position) =
                         self.erased_member(id, record.record(), field.field_symbol)?
@@ -109,9 +111,11 @@ impl Program<'_> {
                     let position = match self.member_of(id, record, field.field_symbol)? {
                         Member::Payload { case: owner, field } if owner == case => field,
                         Member::Payload { .. } | Member::Field(_) => {
-                            return Err(refused(Unserved::Typing(
+                            return Err(crate::reject(
+                                id,
+                                subject.source,
                                 "pattern names a field of another case",
-                            )));
+                            ));
                         }
                     };
                     if std::mem::replace(&mut seen[position], true) {
@@ -140,9 +144,11 @@ impl Program<'_> {
                     decompose: owned && (nominal || noncopy),
                 }));
             }
-            return Err(refused(Unserved::Typing(
+            return Err(crate::reject(
+                id,
+                subject.source,
                 "record pattern resolved against another record",
-            )));
+            ));
         }
         if !local.type_is_inferred
             && local.type_reference.is_valid()
@@ -157,7 +163,11 @@ impl Program<'_> {
             Construct::Machine,
         )?;
         if !source.cases.is_empty() {
-            return Err(refused(Unserved::Typing("record pattern over a sum")));
+            return Err(crate::reject(
+                id,
+                subject.source,
+                "record pattern over a sum",
+            ));
         }
         let roster = self
             .typed
@@ -227,7 +237,13 @@ impl Program<'_> {
         if pattern.head.is_valid() {
             let named = match self.typed.expression_table.expression(pattern.head) {
                 ExpressionNode::Name(path) if !path.static_application.is_valid() => path.symbol,
-                _ => return Err(unserved("record pattern head that is not a name")),
+                _ => {
+                    return Err(crate::reject(
+                        id,
+                        at,
+                        "record pattern head that is not a name",
+                    ));
+                }
             };
             // Name resolution builds the same membership test as `value in D`.
             // Its checked carrier and predicate decide this arm even when the
@@ -249,7 +265,7 @@ impl Program<'_> {
             .iter()
             .any(|row| row.component != language_core::PatternComponent::Fields)
         {
-            return Err(unserved("pattern that binds its case"));
+            return Err(crate::reject(id, at, "pattern that binds its case"));
         }
         let declaration = self.data_type(id, record.record())?;
         record_roster_coverage(
@@ -268,10 +284,7 @@ impl Program<'_> {
             Some(ValueType::plain(ScalarType::Boolean)),
         )?;
         if condition.result != Some(ValueType::plain(ScalarType::Boolean)) {
-            return Err(refuse_at(
-                id,
-                Unserved::Typing("record pattern condition is not bool"),
-            ));
+            return Err(foreign(id, "record pattern condition is not bool"));
         }
         Ok(Some(condition))
     }
@@ -290,7 +303,7 @@ impl Program<'_> {
         member: &TableMemberExpression,
         source: SourceOrigin,
     ) -> terminal_check_tables::Refusal {
-        let refused = refuse_at(id, Unserved::Spelling("member without a field symbol"));
+        let refused = foreign(id, "member without a field symbol");
         let name = member.member.as_str();
         if name.is_empty() || member.case_variant.is_some() {
             return refused;
@@ -399,9 +412,10 @@ impl Program<'_> {
             _ => self.place(id, slots, member.receiver, None, access)?,
         };
         let Some(record) = self.opened_place(id, &base, access)? else {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("member of a value that is not a record"),
+                source,
+                "member of a value that is not a record",
             ));
         };
         // An erased field holds no executable value (contracts.md,
@@ -470,24 +484,23 @@ impl Program<'_> {
         mutable_destination: bool,
     ) -> Checked<Expression> {
         let expected = self.expected.take();
-        let unserved = |what| refuse_at(id, Unserved::Expression(what));
-        let typing = |what| refuse_at(id, Unserved::Typing(what));
-        let spelling = |what| refuse_at(id, Unserved::Spelling(what));
+        let reject_here = |what| crate::reject(id, source, what);
+        let fault = |what| foreign(id, what);
         // A case literal names its case by symbol; one the typed trees hold
         // only as a name is a spelling.
         let case_symbol = match (literal.case_symbol, &literal.case_name) {
             (Some(symbol), _) if symbol.is_valid() => Some(symbol),
             (Some(_), _) | (None, Some(_)) => {
-                return Err(spelling("case literal without a case symbol"));
+                return Err(fault("case literal without a case symbol"));
             }
             (None, None) => None,
         };
         if !literal.type_symbol.is_valid() {
-            return Err(spelling("record literal without a type symbol"));
+            return Err(fault("record literal without a type symbol"));
         }
         let declaration = self
             .data_declaration(literal.type_symbol)
-            .ok_or_else(|| unserved("literal of a type that is not a data declaration"))?;
+            .ok_or_else(|| reject_here("literal of a type that is not a data declaration"))?;
         let package =
             crate::read::packages::check_construction(self.typed, id, declaration, literal)?;
         let mut package_witnesses = Vec::new();
@@ -512,11 +525,11 @@ impl Program<'_> {
             Some(case) => data
                 .cases()
                 .get(case)
-                .ok_or_else(|| typing("case position past the sum's declaration"))?
+                .ok_or_else(|| fault("case position past the sum's declaration"))?
                 .fields
                 .as_slice(),
             None if data.cases().is_empty() => data.fields(),
-            None => return Err(typing("literal of a sum without a case")),
+            None => return Err(reject_here("literal of a sum without a case")),
         };
         let names: Vec<String> = declared_fields
             .iter()
@@ -565,7 +578,7 @@ impl Program<'_> {
         let mut erased_terms = Vec::with_capacity(erased.len());
         for field in authored {
             if !field.field_symbol.is_valid() {
-                return Err(spelling("record literal field without a symbol"));
+                return Err(fault("record literal field without a symbol"));
             }
             // contracts.md, "Explicit erased bindings": "Construction
             // supplies the erased term". The literal's term for an erased
@@ -575,9 +588,9 @@ impl Program<'_> {
                 let slot = erased
                     .iter()
                     .position(|candidate| *candidate == position)
-                    .ok_or_else(|| typing("case literal names a field of another case"))?;
+                    .ok_or_else(|| reject_here("case literal names a field of another case"))?;
                 if std::mem::replace(&mut erased_seen[slot], true) {
-                    return Err(typing("record literal names a field twice"));
+                    return Err(reject_here("record literal names a field twice"));
                 }
                 let (math_type, field_name) = {
                     let erased_field = &self.data_type(id, record)?.erased[position];
@@ -604,27 +617,27 @@ impl Program<'_> {
                 continue;
             }
             let position = match case {
-                None => self.field_position(
-                    id,
-                    record,
-                    field.field_symbol,
-                    Unserved::Typing("record literal names a field of another type"),
-                )?,
+                None => self
+                    .source(id, record)?
+                    .fields
+                    .iter()
+                    .position(|declared_field| *declared_field == field.field_symbol)
+                    .ok_or_else(|| reject_here("record literal names a field of another type"))?,
                 Some(case) => match self.member_of(id, constructed, field.field_symbol)? {
                     Member::Payload { case: owner, field } if owner == case => field,
                     Member::Payload { .. } | Member::Field(_) => {
-                        return Err(typing("case literal names a field of another case"));
+                        return Err(reject_here("case literal names a field of another case"));
                     }
                 },
             };
             if std::mem::replace(&mut seen[position], true) {
-                return Err(typing("record literal names a field twice"));
+                return Err(reject_here("record literal names a field twice"));
             }
             let storage_type = declared[position];
             let field_type = if let Some(package) = &package {
                 let concrete = package
                     .get(&field.field_symbol)
-                    .ok_or_else(|| typing("package literal lacks its concrete field type"))?;
+                    .ok_or_else(|| fault("package literal lacks its concrete field type"))?;
                 let concrete = self.value_type(id, *concrete)?;
                 self.substitute(concrete, &substitution)
             } else {
@@ -659,7 +672,7 @@ impl Program<'_> {
                     field_type,
                 )
             {
-                return Err(unserved(
+                return Err(reject_here(
                     "package field has no checked uniform representation",
                 ));
             }
@@ -690,7 +703,7 @@ impl Program<'_> {
         }
         if erased_seen.contains(&false) {
             return Err(if literal.zero_omitted_fields {
-                unserved("record literal that leaves an erased field to `..`")
+                reject_here("record literal that leaves an erased field to `..`")
             } else {
                 crate::reject(
                     id,
@@ -746,7 +759,7 @@ impl Program<'_> {
                     .constructed_value_type_reference(expression),
                 self.typed
                     .expression_const_declaration(expression)
-                    .map_err(spelling)?
+                    .map_err(fault)?
                     .map_or_else(
                         crate::source_state::types::TypeReferenceHandle::invalid,
                         |constant| constant.declared_type,
@@ -755,7 +768,7 @@ impl Program<'_> {
             .into_iter()
             .find(|reference| reference.is_valid())
             .ok_or_else(|| {
-                unserved("value-indexed record literal without its complete application")
+                fault("value-indexed record literal without its complete application")
             })?;
             erased_terms.extend(self.value_index_expressions(
                 id,
