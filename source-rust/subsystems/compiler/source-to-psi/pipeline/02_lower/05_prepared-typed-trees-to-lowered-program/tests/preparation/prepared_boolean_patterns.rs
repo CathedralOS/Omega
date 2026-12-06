@@ -136,7 +136,10 @@ fn prepared_with(
     preparation::prepare_typed_trees(trees, &values, &[]).unwrap()
 }
 
-fn declaration_mut(trees: &mut TypedTrees, symbol: SymbolHandle) -> &mut ConstDeclaration {
+fn declaration_mut(
+    trees: &mut TypedTrees,
+    symbol: SymbolHandle,
+) -> typed_trees::ConstDeclarationMut<'_> {
     let handle = trees
         .roots
         .const_declarations

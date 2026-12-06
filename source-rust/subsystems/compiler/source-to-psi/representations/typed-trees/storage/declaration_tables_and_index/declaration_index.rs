@@ -1,7 +1,6 @@
 use crate::source_state::declared_bindings::{BindingScope, StateDeclarationIndex};
 use crate::source_state::{constant::ConstDeclaration, data, machine};
-use arena::{HandleSpan, OwnedIndex};
-use std::sync::{Arc, OnceLock};
+use arena::OwnedIndex;
 use symbols::SymbolHandle;
 
 pub(crate) mod operator_spellings {
@@ -94,65 +93,6 @@ pub(crate) mod relationships {
 
     /// The most direct offsets a relation may allocate per row it holds.
     const DENSE_OFFSETS_PER_ROW: usize = 4;
-
-    /// First declaration in roster order for a full symbol handle.
-    pub(super) enum FirstSymbolPositions {
-        Direct {
-            first: u32,
-            slots: Vec<Option<(u32, usize)>>,
-        },
-        Sorted(Vec<(SymbolHandle, usize)>),
-    }
-
-    impl FirstSymbolPositions {
-        pub(super) fn new(rows: impl Iterator<Item = (SymbolHandle, usize)>) -> Self {
-            let mut rows: Vec<_> = rows.collect();
-            if let Some(direct) = Self::direct(&rows) {
-                return direct;
-            }
-            rows.sort_unstable_by_key(|(symbol, position)| {
-                (symbol.arena_index(), symbol.generation(), *position)
-            });
-            rows.dedup_by_key(|(symbol, _)| *symbol);
-            Self::Sorted(rows)
-        }
-
-        fn direct(rows: &[(SymbolHandle, usize)]) -> Option<Self> {
-            let first = rows.iter().map(|(s, _)| s.arena_index()).min()?;
-            let last = rows.iter().map(|(s, _)| s.arena_index()).max()?;
-            let count = usize::try_from(u64::from(last - first) + 1).ok()?;
-            if count > rows.len().saturating_mul(DENSE_OFFSETS_PER_ROW) {
-                return None;
-            }
-            let mut slots = vec![None; count];
-            for &(symbol, position) in rows {
-                let slot = &mut slots[(symbol.arena_index() - first) as usize];
-                match *slot {
-                    None => *slot = Some((symbol.generation(), position)),
-                    Some((generation, _)) if generation != symbol.generation() => return None,
-                    _ => {}
-                }
-            }
-            Some(Self::Direct { first, slots })
-        }
-
-        pub(super) fn get(&self, symbol: SymbolHandle) -> Option<usize> {
-            match self {
-                Self::Direct { first, slots } => {
-                    let offset = symbol.arena_index().checked_sub(*first)? as usize;
-                    let (generation, position) = slots.get(offset).copied().flatten()?;
-                    (generation == symbol.generation()).then_some(position)
-                }
-                Self::Sorted(rows) => {
-                    let key = (symbol.arena_index(), symbol.generation());
-                    let index = rows
-                        .binary_search_by_key(&key, |(s, _)| (s.arena_index(), s.generation()))
-                        .ok()?;
-                    Some(rows[index].1)
-                }
-            }
-        }
-    }
 
     #[derive(Clone)]
     pub(crate) struct SymbolRows<Position> {
@@ -497,33 +437,8 @@ pub(crate) mod relationships {
 
     #[cfg(test)]
     mod tests {
-        use super::{FirstSymbolPositions, SymbolRows};
+        use super::SymbolRows;
         use symbols::SymbolHandle;
-
-        #[test]
-        fn first_positions_bound_sparse_storage_and_preserve_full_handles() {
-            let a = SymbolHandle::from_parts(u32::MAX - 2, 7);
-            let b = SymbolHandle::from_parts(u32::MAX, 7);
-            let other_generation = SymbolHandle::from_parts(a.arena_index(), 8);
-            let low = SymbolHandle::from_parts(1, 3);
-            let dense = FirstSymbolPositions::new([(a, 0), (a, 1), (b, 2)].into_iter());
-            assert!(
-                matches!(&dense, FirstSymbolPositions::Direct { slots, .. } if slots.len() == 3)
-            );
-            assert_eq!(dense.get(a), Some(0));
-            assert_eq!(dense.get(b), Some(2));
-            assert_eq!(dense.get(other_generation), None);
-            assert_eq!(dense.get(low), None);
-            for extra in [other_generation, low] {
-                let sparse =
-                    FirstSymbolPositions::new([(b, 0), (a, 1), (extra, 2), (a, 3)].into_iter());
-                assert!(matches!(&sparse, FirstSymbolPositions::Sorted(rows) if rows.len() == 3));
-                assert_eq!(sparse.get(b), Some(0));
-                assert_eq!(sparse.get(a), Some(1));
-                assert_eq!(sparse.get(extra), Some(2));
-            }
-            assert_eq!(FirstSymbolPositions::new(std::iter::empty()).get(a), None);
-        }
 
         #[test]
         fn symbol_rows_preserve_generations_and_duplicate_roster_order() {
@@ -612,8 +527,6 @@ impl crate::source_state::TypedTrees {
         Some(self.applied_callable_signatures.get(handle))
     }
 }
-use relationships::FirstSymbolPositions;
-
 #[cfg(test)]
 pub(crate) mod tests {
     use crate::source_state::TypedTrees;
@@ -636,9 +549,14 @@ pub(crate) mod tests {
         let symbol = SymbolHandle::from_parts(21, 1);
         let entry = SymbolHandle::from_parts(22, 1);
         let replacement = SymbolHandle::from_parts(23, 1);
+        let second_entry = SymbolHandle::from_parts(24, 1);
         let mut program = TypedTrees::default();
         let machine = program.tables.machines.insert(Machine {
             symbol: entry,
+            ..Default::default()
+        });
+        let second_machine = program.tables.machines.insert(Machine {
+            symbol: second_entry,
             ..Default::default()
         });
         let mut roster = arena::HandleSpan::empty();
@@ -655,9 +573,6 @@ pub(crate) mod tests {
         }
         program.roots.const_declarations = roster;
         program.seal_declaration_indexes();
-        let published = program.published_constants().unwrap();
-        assert!(published.by_symbol.get().is_none());
-        assert!(published.by_entry.get().is_none());
         let mut edited_machine = program.clone();
         edited_machine.tables.machines.get_mut(machine).symbol = replacement;
         assert!(
@@ -665,15 +580,12 @@ pub(crate) mod tests {
                 .const_declaration_for_evaluation_entry(replacement)
                 .is_some()
         );
-        assert!(published.by_entry.get().is_none());
         assert!(
             !program
                 .const_declaration_by_symbol(symbol)
                 .unwrap()
                 .is_public
         );
-        assert!(published.by_symbol.get().is_some());
-        assert!(published.by_entry.get().is_none());
         let next_generation =
             SymbolHandle::from_parts(symbol.arena_index(), symbol.generation() + 1);
         assert!(
@@ -708,6 +620,23 @@ pub(crate) mod tests {
                 .unwrap()
                 .symbol,
             symbol
+        );
+
+        // Retargeting evaluation_entry reindexes the constant immediately.
+        fork.tables
+            .const_declarations
+            .get_mut(roster.handle_at(0))
+            .evaluation_entry = second_machine;
+        assert_eq!(
+            fork.const_declaration_for_evaluation_entry(second_entry)
+                .unwrap()
+                .symbol,
+            replacement
+        );
+        assert!(
+            fork.const_declaration_for_evaluation_entry(replacement)
+                .unwrap()
+                .is_public
         );
 
         fork.roots.const_declarations = arena::HandleSpan::empty();
@@ -1294,32 +1223,8 @@ pub(crate) mod tests {
     }
 }
 
-/// Frozen trees and their unchanged projections share each lookup table.
-/// Record the source identities at freeze and fill a table on its first read.
-struct PublishedConstantRows {
-    roots: HandleSpan<ConstDeclaration>,
-    declarations_revision: u64,
-    machines_revision: u64,
-    by_symbol: OnceLock<FirstSymbolPositions>,
-    by_entry: OnceLock<FirstSymbolPositions>,
-}
-
-impl PublishedConstantRows {
-    fn from_program(program: &crate::TypedTrees) -> Self {
-        Self {
-            roots: program.roots.const_declarations,
-            declarations_revision: program.tables.const_declarations.revision(),
-            machines_revision: program.tables.machines.revision(),
-            by_symbol: OnceLock::new(),
-            by_entry: OnceLock::new(),
-        }
-    }
-}
-
 #[derive(Clone, Default, record_storage::Record)]
 pub struct DeclarationIndexes {
-    #[record(skip)]
-    constants: Option<Arc<PublishedConstantRows>>,
     pub(crate) state_declarations: OwnedIndex<StateDeclarationIndex, BindingScope>,
 }
 
@@ -1341,18 +1246,13 @@ impl crate::source_state::TypedTrees {
     pub(crate) fn seal_declaration_indexes(&mut self) {
         self.declaration_indexes.state_declarations.unseal();
         self.prepare_root_state_declarations();
-        self.declaration_indexes.constants = (!self.roots.const_declarations.is_empty())
-            .then(|| Arc::new(PublishedConstantRows::from_program(self)));
-        let indexes = &mut self.declaration_indexes;
-        indexes
+        self.declaration_indexes
             .state_declarations
             .seal_with(StateDeclarationIndex::densify);
     }
 
     pub(crate) fn unseal_declaration_indexes(&mut self) {
-        let indexes = &mut self.declaration_indexes;
-        indexes.state_declarations.unseal();
-        indexes.constants = None;
+        self.declaration_indexes.state_declarations.unseal();
     }
 
     pub fn machine_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
@@ -1597,61 +1497,43 @@ impl crate::source_state::TypedTrees {
             .positions_for_name(self.roots.data_definitions, name)
     }
 
-    fn published_constants(&self) -> Option<&PublishedConstantRows> {
-        self.declaration_indexes
-            .constants
-            .as_deref()
-            .filter(|rows| {
-                rows.roots == self.roots.const_declarations
-                    && rows.declarations_revision == self.tables.const_declarations.revision()
-            })
-    }
-
     pub fn const_declaration_by_symbol(&self, symbol: SymbolHandle) -> Option<&ConstDeclaration> {
-        let declarations = self.const_declarations();
-        if let Some(rows) = self.published_constants() {
-            let index = rows.by_symbol.get_or_init(|| {
-                FirstSymbolPositions::new(
-                    declarations
-                        .iter()
-                        .enumerate()
-                        .map(|(position, declaration)| (declaration.symbol, position)),
-                )
-            });
-            return declarations.get(index.get(symbol)?);
-        }
-        declarations
-            .iter()
-            .find(|declaration| declaration.symbol == symbol)
+        let position = self
+            .tables
+            .const_declarations
+            .first_position_for_symbol(self.roots.const_declarations, symbol)?;
+        self.const_declarations().get(position)
     }
 
     pub fn const_declaration_for_evaluation_entry(
         &self,
         entry: SymbolHandle,
     ) -> Option<&ConstDeclaration> {
+        use crate::source_state::spelled_declarations::roster_offset;
         if !entry.is_valid() {
             return None;
         }
         let declarations = self.const_declarations();
-        if let Some(rows) = self.published_constants()
-            && rows.machines_revision == self.tables.machines.revision()
-        {
-            let index = rows.by_entry.get_or_init(|| {
-                FirstSymbolPositions::new(declarations.iter().enumerate().filter_map(
-                    |(position, declaration)| {
-                        let machine = self.tables.machines.try_get(declaration.evaluation_entry)?;
-                        Some((machine.symbol, position))
-                    },
-                ))
-            });
-            return declarations.get(index.get(entry)?);
+        let live_len = declarations.len() as u32;
+        if live_len == 0 {
+            return None;
         }
-        declarations.iter().find(|declaration| {
-            self.tables
-                .machines
-                .try_get(declaration.evaluation_entry)
-                .is_some_and(|machine| machine.symbol == entry)
-        })
+        let mut best: Option<u32> = None;
+        for &machine_handle in self.tables.machines.handles_for_symbol(entry) {
+            for &const_handle in self
+                .tables
+                .const_declarations
+                .handles_for_evaluation_entry(machine_handle)
+            {
+                if let Some(offset) =
+                    roster_offset(self.roots.const_declarations, live_len, const_handle)
+                    && best.is_none_or(|current| offset < current)
+                {
+                    best = Some(offset);
+                }
+            }
+        }
+        declarations.get(best? as usize)
     }
 
     pub fn domain_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
