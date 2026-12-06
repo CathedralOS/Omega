@@ -452,17 +452,18 @@ impl TypedTrees {
                         return candidates;
                     }
                 }
-                self.with_captured_declarations_for_instance(owner, |rows| {
-                    for &(handle, position) in rows {
-                        let template = self.captured_machine_applications.get(handle).declarations
-                            [position as usize]
-                            .template;
-                        candidates.include(template);
-                        if matches!(candidates, LifetimeTemplateCandidates::Ambiguous) {
-                            break;
-                        }
+                for &(handle, position) in self
+                    .captured_machine_applications
+                    .declarations_for_instance(owner)
+                {
+                    let template = self.captured_machine_applications.get(handle).declarations
+                        [position as usize]
+                        .template;
+                    candidates.include(template);
+                    if matches!(candidates, LifetimeTemplateCandidates::Ambiguous) {
+                        break;
                     }
-                });
+                }
                 candidates
             },
             |symbol| self.retained_static_machine_contract(symbol).is_some(),

@@ -181,7 +181,7 @@ impl TypedTrees {
             access_policy_invocations: arena::RootedArena::new(),
             access_borrow_factories: Default::default(),
             machine_specializations: MachineSpecializations::default(),
-            captured_machine_applications: arena::RootedArena::new(),
+            captured_machine_applications: CapturedMachineApplicationTable::default(),
             captured_machine_states: arena::RootedArena::new(),
             trait_implementation_applications: arena::RootedArena::new(),
             data_implementation_applications: arena::RootedArena::new(),

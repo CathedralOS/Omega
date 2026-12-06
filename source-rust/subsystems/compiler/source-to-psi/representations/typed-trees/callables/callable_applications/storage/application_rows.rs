@@ -60,6 +60,7 @@ pub(crate) struct AppliedCallableTable {
     invocation_heads: Vec<Handle<InvocationGroup>>,
     invocation_groups: Arena<InvocationGroup>,
     row_links: Vec<RowLink>,
+    requirement_instances: arena::HandleKeyMap<SymbolHandle, Vec<CallableRow>>,
 }
 
 impl From<Arena<AppliedCallableSignature>> for AppliedCallableTable {
@@ -117,6 +118,7 @@ struct AssociationLayout {
     invocation_slots: usize,
     row_slots: usize,
     associated_rows: usize,
+    requirement_instance_rows: usize,
 }
 
 impl AssociationLayout {
@@ -125,6 +127,7 @@ impl AssociationLayout {
             invocation_slots: 0,
             row_slots: 0,
             associated_rows: 0,
+            requirement_instance_rows: 0,
         };
         for (handle, row) in arena.iter() {
             if let Some((invocation, _)) = invocation_owner(row) {
@@ -135,6 +138,10 @@ impl AssociationLayout {
                     .row_slots
                     .max((handle.arena_index() as usize).checked_add(1)?);
                 layout.associated_rows = layout.associated_rows.checked_add(1)?;
+            }
+            if row.requirement_instance_symbol().is_some() {
+                layout.requirement_instance_rows =
+                    layout.requirement_instance_rows.checked_add(1)?;
             }
         }
         Some(layout)
@@ -151,15 +158,20 @@ impl AssociationLayout {
             .checked_add(
                 self.associated_rows
                     .checked_mul(std::mem::size_of::<CallableRow>())?,
-            )
+            )?
+            .checked_add(self.requirement_instance_rows.checked_mul(
+                std::mem::size_of::<(SymbolHandle, Vec<CallableRow>)>()
+                    + std::mem::size_of::<CallableRow>(),
+            )?)
     }
 }
 
 impl AppliedCallableTable {
     fn recover(arena: RootedArena<AppliedCallableSignature>, layout: AssociationLayout) -> Self {
-        let mut rows = Vec::with_capacity(layout.associated_rows);
+        let mut rows =
+            Vec::with_capacity(layout.associated_rows + layout.requirement_instance_rows);
         for (handle, row) in arena.iter() {
-            if invocation_owner(row).is_some() {
+            if invocation_owner(row).is_some() || row.requirement_instance_symbol().is_some() {
                 rows.push(handle);
             }
         }
@@ -168,6 +180,7 @@ impl AppliedCallableTable {
             invocation_heads: vec![Handle::default(); layout.invocation_slots],
             invocation_groups: Arena::with_capacity(layout.associated_rows),
             row_links: vec![RowLink::default(); layout.row_slots],
+            requirement_instances: arena::HandleKeyMap::default(),
         };
         for row in rows {
             table.publish_row(row);
@@ -230,6 +243,9 @@ impl AppliedCallableTable {
     }
 
     fn publish_row(&mut self, row: CallableRow) {
+        if let Some(symbol) = self.arena.get(row).requirement_instance_symbol() {
+            insert_callable_row_ordered(self.requirement_instances.entry(symbol).or_default(), row);
+        }
         let Some((invocation, purpose)) = invocation_owner(self.arena.get(row)) else {
             return;
         };
@@ -278,6 +294,14 @@ impl AppliedCallableTable {
     }
 
     fn remove_row(&mut self, row: CallableRow) {
+        if let Some(symbol) = self.arena.get(row).requirement_instance_symbol()
+            && let Some(rows) = self.requirement_instances.get_mut(&symbol)
+        {
+            rows.retain(|&existing| existing != row);
+            if rows.is_empty() {
+                self.requirement_instances.remove(&symbol);
+            }
+        }
         let Some((invocation, purpose)) = invocation_owner(self.arena.get(row)) else {
             return;
         };
@@ -316,6 +340,12 @@ impl AppliedCallableTable {
             self.invocation_heads[slot] = successor;
         }
         self.invocation_groups.free(group);
+    }
+
+    pub(crate) fn first_requirement_instance(&self, symbol: SymbolHandle) -> Option<CallableRow> {
+        self.requirement_instances
+            .get(&symbol)
+            .and_then(|rows| rows.first().copied())
     }
 
     pub(crate) fn callback_rows(
@@ -359,6 +389,19 @@ impl AppliedCallableTable {
             next = self.next_row(row);
             Some((row, self.arena.get(row)))
         })
+    }
+}
+
+fn insert_callable_row_ordered(rows: &mut Vec<CallableRow>, row: CallableRow) {
+    match rows.last() {
+        None => rows.push(row),
+        Some(last) if last.arena_index() < row.arena_index() => rows.push(row),
+        Some(_) => {
+            let pos = rows.partition_point(|existing| existing.arena_index() < row.arena_index());
+            if rows.get(pos) != Some(&row) {
+                rows.insert(pos, row);
+            }
+        }
     }
 }
 
