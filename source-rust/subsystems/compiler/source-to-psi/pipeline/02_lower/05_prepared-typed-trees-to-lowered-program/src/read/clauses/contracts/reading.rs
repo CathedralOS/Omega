@@ -671,6 +671,7 @@ impl Program<'_> {
             node @ (ExpressionNode::Name(_)
             | ExpressionNode::Member(_)
             | ExpressionNode::Indexed(_)
+            | ExpressionNode::Cast(_)
             | ExpressionNode::Unary(_))
                 if match node {
                     ExpressionNode::Unary(unary) => unary.operator == UnaryOperator::Dereference,
@@ -734,10 +735,13 @@ impl Program<'_> {
             *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
         }
         // Simplify clauses guarded by known type equations: drop true conjuncts
-        // and unread false disjuncts (`guarded_false`); refuse clauses forced false.
+        // and unread false disjuncts (`guarded_false`); clauses forced false by
+        // type equations lower to `Falsehood` after recording vacuous operands.
         if operator == BinaryOperator::And {
             if scope.subject.is_none() && self.guarded_false(expression) {
-                return unserved("conjunction that type equations decide false");
+                let owner = self.contract_operator_owner(id, scope)?;
+                self.skip_vacuous_disjuncts(id, owner, expression, &[expression])?;
+                return Ok(Proposition::Falsehood);
             }
             let owner = self.contract_operator_owner(id, scope)?;
             // Record operator selections produced while evaluating the folded guard.
@@ -774,24 +778,71 @@ impl Program<'_> {
                 self.skip_vacuous_disjuncts(id, owner, expression, &vacuous)?;
                 return match open[..] {
                     [only] => self.clause(id, scope, only),
-                    [] => unserved("disjunction that type equations decide false"),
+                    [] => Ok(Proposition::Falsehood),
                     _ => self.disjunctive_clause(id, scope, &open),
                 };
             }
         }
-        // `x in S::C` tests a projected place's case. `self == S::C` is allowed
-        // only on payload-free sums (`require_intrinsic_tag_equality`).
-        if matches!(
-            operator,
-            BinaryOperator::CaseMembership | BinaryOperator::Equal
-        ) && let Some(case) = self.named_case(binary.right)
-        {
-            // `zero_value::<S>() in S::C` has no place; per data_and_literals.md
-            // ("The ordinary zero representation of a sum selects the first declared
-            // case"), the first declared case decides it.
-            if operator == BinaryOperator::CaseMembership
-                && let ExpressionNode::ZeroValue(zero_type) =
-                    self.typed.expression_table.expression(binary.left)
+        // `x in S::C` tests a projected place's case. `x == S::C`, `x != S::C`,
+        // `S::C == x`, `S::C != x`, and constant case comparisons are allowed
+        // only on payload-free sums (`require_intrinsic_tag_equality`), unless
+        // a user `Equatable` comparison was selected.
+        let case_test = if operator == BinaryOperator::CaseMembership {
+            self.named_case(binary.right)
+                .map(|case| (binary.left, case, false))
+        } else if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
+            self.named_case(binary.right)
+                .map(|case| (binary.left, case, operator == BinaryOperator::NotEqual))
+                .or_else(|| {
+                    self.named_case(binary.left)
+                        .map(|case| (binary.right, case, operator == BinaryOperator::NotEqual))
+                })
+        } else {
+            None
+        };
+        if let Some((subject, case, negate)) = case_test {
+            let finish = |prop| if negate { negated(prop) } else { prop };
+            // Both sides name a payload-free sum case (`S::A == S::B`, `S::A != S::B`).
+            if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
+                && let Some(other_case) = self.named_case(subject)
+            {
+                let parent = typed.symbols.get(case).parent;
+                if typed.symbols.get(other_case).parent != parent {
+                    return Err(crate::reject(
+                        id,
+                        expr_origin,
+                        "sum comparison operands have different types",
+                    ));
+                }
+                if self
+                    .data_declaration(parent)
+                    .is_some_and(|decl| decl.type_parameters.is_empty())
+                {
+                    let sum_type = self.record(id, parent)?;
+                    let Some(sum) = self.opened(id, Some(sum_type), Access::Read)? else {
+                        return Err(crate::reject(
+                            id,
+                            expr_origin,
+                            "case test of something that is not a sum",
+                        ));
+                    };
+                    self.require_intrinsic_tag_equality(id, sum)?;
+                    *operands = [self.operator_operand_reference(sum_type); 2];
+                    let same = self.case_position(id, sum, other_case)?
+                        == self.case_position(id, sum, case)?;
+                    return Ok(finish(if same {
+                        Proposition::Truth
+                    } else {
+                        Proposition::Falsehood
+                    }));
+                }
+            }
+            // `zero_value::<S>() in S::C` (and `==`/`!=` on payload-free sums)
+            // has no place; per data_and_literals.md ("The ordinary zero
+            // representation of a sum selects the first declared case"), the
+            // first declared case decides it.
+            if let ExpressionNode::ZeroValue(zero_type) =
+                self.typed.expression_table.expression(subject)
             {
                 let zero_type = self.value_type(id, *zero_type)?;
                 let Some(sum) = self.opened(id, Some(zero_type), Access::Read)? else {
@@ -801,17 +852,19 @@ impl Program<'_> {
                         "case test of something that is not a sum",
                     ));
                 };
-                return Ok(if self.case_position(id, sum, case)? == 0 {
+                if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
+                    self.require_intrinsic_tag_equality(id, sum)?;
+                    *operands = [self.operator_operand_reference(zero_type); 2];
+                }
+                return Ok(finish(if self.case_position(id, sum, case)? == 0 {
                     Proposition::Truth
                 } else {
                     Proposition::Falsehood
-                });
+                }));
             }
             // A call of a vouched member is the value its body computes, so
             // its case is the case each of its arms builds.
-            if let Some((tested, arms)) =
-                self.unfolded_operand_arms(id, scope, binary.left, None)?
-            {
+            if let Some((tested, arms)) = self.unfolded_operand_arms(id, scope, subject, None)? {
                 let Some(sum) = self.opened(id, Some(tested), Access::Read)? else {
                     return Err(crate::reject(
                         id,
@@ -819,8 +872,9 @@ impl Program<'_> {
                         "case test of something that is not a sum",
                     ));
                 };
-                if operator == BinaryOperator::Equal {
+                if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
                     self.require_intrinsic_tag_equality(id, sum)?;
+                    *operands = [self.operator_operand_reference(tested); 2];
                 }
                 let position = self.case_position(id, sum, case)?;
                 let case = self.data_type(id, sum.record())?.cases()[position].id;
@@ -831,17 +885,17 @@ impl Program<'_> {
                             case: Some(built),
                             ..
                         } => {
-                            if *built == case {
+                            if (*built == case) != negate {
                                 Proposition::Truth
                             } else {
                                 Proposition::Falsehood
                             }
                         }
                         semantic_vocabulary::ClauseOperand::Input(subject) => {
-                            Proposition::StructuralCaseMembership {
+                            finish(Proposition::StructuralCaseMembership {
                                 subject: subject.clone(),
                                 case,
-                            }
+                            })
                         }
                         _ => return unserved("case test of a computed value with no case"),
                     });
@@ -849,16 +903,16 @@ impl Program<'_> {
                 }
                 return canonical::disjunction(alternatives, id);
             }
-            let Some((root, path, tested)) = self.projected(id, scope, binary.left)? else {
+            let Some((root, path, tested)) = self.projected(id, scope, subject)? else {
                 // An abstract call's result has no place: its case is a
                 // Boolean of the value, stated true.
                 if operator == BinaryOperator::CaseMembership
                     && matches!(
-                        typed.expression_table.expression(binary.left),
+                        typed.expression_table.expression(subject),
                         ExpressionNode::Call(_)
                     )
                 {
-                    return self.computed_case_test(id, scope, binary.left, case);
+                    return self.computed_case_test(id, scope, subject, case);
                 }
                 return Err(crate::reject(
                     id,
@@ -873,15 +927,16 @@ impl Program<'_> {
                     "case test of something that is not a sum",
                 ));
             };
-            if operator == BinaryOperator::Equal {
+            if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
                 self.require_intrinsic_tag_equality(id, sum)?;
+                *operands = [self.operator_operand_reference(tested); 2];
             }
             let case = self.case_position(id, sum, case)?;
             let case = self.data_type(id, sum.record())?.cases()[case].id;
-            return Ok(Proposition::StructuralCaseMembership {
+            return Ok(finish(Proposition::StructuralCaseMembership {
                 subject: StructuralCaseSubject::new(root, path),
                 case,
-            });
+            }));
         }
         // Read predicate operands as clauses so short-circuit guards and case
         // tests work identically. Fold static Booleans (like
