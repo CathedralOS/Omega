@@ -789,3 +789,129 @@ fn a_local_keeps_its_value_when_the_arm_that_writes_it_cannot_run() {
         );
     }
 }
+
+#[test]
+fn non_literal_scalar_match_patterns_accept_negated_and_qualified_constants() {
+    use source_provenance::DependencyScope;
+
+    const LIMITS: &str = r#"
+public const SEVEN: u32 = 7u32;
+public const ENABLED: bool = true;
+public const WIDE: u64 = 7u64;
+"#;
+    let judge_with_limits = |main: &str| {
+        let typed =
+            crate::prepare_fixture(crate::tests::build_purpose::frontier_with_product_files(
+                &[("limits.omg", LIMITS), ("main.omg", main)],
+                "machine build_entry() { }",
+                DependencyScope::Product,
+                &[],
+            ));
+        let entry = crate::tests::build_purpose::symbol(typed.trees(), "main_entry");
+        let verdicts = crate::judge_compilation(
+            crate::lowering::prepare_compilation(
+                &typed,
+                crate::tests::build_purpose::roster(
+                    &[entry],
+                    &[Some(crate::tests::build_purpose::package())],
+                    DependencyScope::Product,
+                ),
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .expect("fixture must lower to checker input")
+            .program,
+        );
+        crate::tests::entryless::whole_subject_result(verdicts)
+    };
+
+    // 1. Imported qualified constants (`|limits|::SEVEN`, `|limits|::ENABLED`) and
+    //    negative signed integer literals in `match`, including branch-fact propagation
+    //    (`14u32 / x` proves `x != 0` on the `|limits|::SEVEN` arm) and Terminal Psi execution.
+    let positive = r#"
+use limits.omg;
+
+machine classify_u32(x: u32) -> u32 ensures result <= 50u32 {
+    match x {
+        |limits|::SEVEN -> 14u32 / x,
+        _ -> 1u32
+    }
+}
+machine classify_i32(x: i32, y: u32) -> u32 ensures result <= 50u32 {
+    match x {
+        -1i32 if y > 0u32 -> 10u32,
+        -1i32 -> 5u32,
+        -4i32 -> 20u32,
+        _ -> 3u32
+    }
+}
+machine classify_bool(flag: bool) -> u32 ensures result <= 50u32 {
+    match flag {
+        |limits|::ENABLED -> 8u32,
+        _ -> 2u32
+    }
+}
+machine main_entry() -> u32 {
+    classify_u32(7u32)
+        + classify_u32(0u32)
+        + classify_i32(-1i32, 2u32)
+        + classify_i32(-1i32, 0u32)
+        + classify_i32(-4i32, 0u32)
+        + classify_i32(9i32, 0u32)
+        + classify_bool(true)
+        + classify_bool(false)
+}
+"#;
+    // 2 + 1 + 10 + 5 + 20 + 3 + 8 + 2 = 51.
+    let verdict = judge_with_limits(positive).unwrap();
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("expected non-literal scalar match patterns to be accepted: {verdict:?}");
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let program =
+        terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = program.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(1_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Scalar(
+                    terminal_interpreter::TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(51),
+                        ..
+                    }
+                )
+            )
+        ),
+        "expected Terminal Psi result 51: {status:?}"
+    );
+
+    // 2. Negative twin: dividing by `x` in the `_` fallback arm (where `x == 7` does
+    //    not hold) must be rejected as unproved.
+    let negative_fallback = positive.replace("_ -> 1u32", "_ -> 14u32 / x");
+    let rejected = judge_with_limits(&negative_fallback).unwrap();
+    assert!(
+        matches!(rejected, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "division in fallback arm must be rejected: {rejected:?}"
+    );
+
+    // 3. Negative twin: a qualified constant of a different integer carrier (`u64` on `u32`)
+    //    must be rejected.
+    let wrong_carrier = r#"
+use limits.omg;
+machine bad(x: u32) -> u32 {
+    match x {
+        |limits|::WIDE -> 1u32,
+        _ -> 0u32
+    }
+}
+machine main_entry() -> u32 { bad(7u32) }
+"#;
+    let wrong_verdict = judge_with_limits(wrong_carrier).unwrap();
+    assert!(
+        matches!(wrong_verdict, RouteVerdict::Rejected { ref violations, .. } if !violations.is_empty()),
+        "wrong-carrier qualified constant match pattern must be rejected: {wrong_verdict:?}"
+    );
+}
