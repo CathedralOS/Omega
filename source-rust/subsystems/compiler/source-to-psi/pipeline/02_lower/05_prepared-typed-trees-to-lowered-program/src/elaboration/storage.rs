@@ -17,6 +17,17 @@ pub(super) fn finish_storage(
     further: &mut Vec<Refusal>,
     parallel: bool,
 ) -> Checked<()> {
+    elaboration.with_provisional_provider_candidates(|elaboration| {
+        finish_storage_inner(diagnostic, elaboration, further, parallel)
+    })
+}
+
+fn finish_storage_inner(
+    diagnostic: MachineId,
+    elaboration: &mut Elaboration,
+    further: &mut Vec<Refusal>,
+    parallel: bool,
+) -> Checked<()> {
     let mut unsupported: Vec<Refusal> = Vec::new();
     let names = &elaboration.names;
     let module = &mut elaboration.module;

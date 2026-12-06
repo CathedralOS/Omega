@@ -145,16 +145,12 @@ pub(crate) fn prepare_witness<'source>(
         .refined_witness_header(requirement)
         .map_or(requirement, |(template, _)| template);
     let callee = program.implementation(implementation, declaring_trait, implementing)?;
-    let boundary_requirement_callable = typed
+    if typed
         .trait_machine_signature(req_template)
-        .filter(|(owner, _)| owner.is_boundary)
-        .map(|(owner, declared)| {
-            program.witness_boundary_requirement = Some((callee, req_template));
-            (
-                req_template,
-                typed.trait_requirement_callable_identity_text(owner, declared),
-            )
-        });
+        .is_some_and(|(owner, _)| owner.is_boundary)
+    {
+        program.witness_boundary_requirement = Some((callee, req_template));
+    }
     let bodies = witness_call(&mut program, entry, callee)?;
     let scope = match summaries {
         Some(summaries) => BodyScope::UpTo {
@@ -210,17 +206,6 @@ pub(crate) fn prepare_witness<'source>(
                 WitnessInputs { callee_summaries: None, ..inputs },
             );
         }
-    }
-    if let Some((req_template, callable_text)) =
-        boundary_requirement_callable.filter(|(_, text)| !text.is_empty())
-    {
-        record_witness_boundary_conformance(
-            typed,
-            &mut prepared.program,
-            callee,
-            req_template,
-            &callable_text,
-        );
     }
     if typed
         .trait_machine_signature(requirement)
