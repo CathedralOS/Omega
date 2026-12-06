@@ -32,8 +32,7 @@ pub(in crate::read) enum AnonymousLanding {
     ExplicitAs,
 }
 
-/// Only authored destinations can establish a type error. An absent context leaves
-/// the carrier open, and a scratch carrier used to construct a proof is internal.
+/// A Boolean or callable receiving type rules out every numeric value.
 fn require_numeric_destination(
     id: MachineId,
     expected: Option<ScalarType>,
