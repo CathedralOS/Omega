@@ -111,14 +111,15 @@ nested control in the source snapshot and invalidate the reviewed identity.
 [Local Build inputs](../../spec/build/command_line.md#local-build-inputs)
 
 Record the manifest ID printed by the producer. After it exits, run
-`omega run --target <target> --trusted-artifact <manifest-id> <program.psi>`
+`omega run --target <target> --trusted-artifact <manifest-id> --outputs <observations> <program.psi>`
 from the receiving directory. For a program that needs installed providers,
 such as system console output, set `OMEGA_HOST_PACKAGE_LOCK` to the absolute
 path of the receiving host's reviewed lock and `OMEGA_HOST_PACKAGE_LOCK_BLAKE3`
 to the 64-digit hexadecimal BLAKE3 digest the host approved for that file.
 
-Compare the guest's stdout, stderr and exit status with the native run. Record
-the manifest ID, target and host lock digest (if used) with the result. If
+Compare `stdout`, `stderr` and the guest outcome in `termination.tsv` from the
+observation directory with the native run. Record the manifest ID, target and
+host lock digest (if used) with the result. If
 preparation reports `has no provider on target`, compare the package owner and
 operation in the diagnostic with the reviewed binding for that target. Two
 revisions can publish the same console operation under different package owners.
