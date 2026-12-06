@@ -840,7 +840,7 @@ fn wholly_anonymous_arithmetic_lands_exactly_or_is_refused() {
     let missing_owner = read(&mut program, exact).unwrap_err();
     assert_eq!(
         missing_owner.reason,
-        terminal_check_tables::RefusalReason::Unsupported
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
     assert!(missing_owner.detail.contains("no reserved row"));
     program.reserve_row(caller).unwrap();
@@ -2912,7 +2912,7 @@ fn a_comparison_of_embedded_integers_is_a_mathematical_proposition() {
         .unwrap_err();
     assert_eq!(
         spelled_refusal.reason,
-        terminal_check_tables::RefusalReason::Unsupported
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
     assert_eq!(
         spelled_refusal.detail,

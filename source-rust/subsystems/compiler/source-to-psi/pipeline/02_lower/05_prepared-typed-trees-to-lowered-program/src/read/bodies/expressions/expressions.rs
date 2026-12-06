@@ -79,8 +79,62 @@ impl<'t> Program<'t> {
             .iter()
             .rposition(|slot| slot.symbol == symbol)
             .ok_or_else(|| {
+                use symbols::SymbolKind;
                 let kind = typed.symbols.get(symbol).kind;
-                refuse_at(id, Unserved::Expression(symbol_kind(kind)))
+                match kind {
+                    SymbolKind::Unknown | SymbolKind::Local | SymbolKind::Parameter => {
+                        foreign(id, format!("expression {}", symbol_kind(kind)))
+                    }
+                    SymbolKind::Root
+                    | SymbolKind::Module
+                    | SymbolKind::BuiltinType
+                    | SymbolKind::Data
+                    | SymbolKind::Domain
+                    | SymbolKind::Field
+                    | SymbolKind::Variant
+                    | SymbolKind::CallableContract
+                    | SymbolKind::Operator
+                    | SymbolKind::Measure
+                    | SymbolKind::Proposition
+                    | SymbolKind::State
+                    | SymbolKind::Trait
+                    | SymbolKind::Conformance
+                    | SymbolKind::ConformanceParameter
+                    | SymbolKind::WireSchema
+                    | SymbolKind::PropositionParameter
+                    | SymbolKind::PropositionMachineParameter
+                    | SymbolKind::Section
+                    | SymbolKind::Import
+                    | SymbolKind::TypeAlias => reject(
+                        id,
+                        SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                        format!("{} cannot be used as a runtime value", symbol_kind(kind)),
+                    ),
+                    SymbolKind::TypeParameter
+                        if typed.data_type_parameter_by_symbol(symbol).is_some_and(
+                            |parameter| {
+                                parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                            },
+                        ) =>
+                    {
+                        reject(
+                            id,
+                            SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                            "type parameter cannot be used as a runtime value",
+                        )
+                    }
+                    SymbolKind::BuiltinFunction
+                    | SymbolKind::Machine
+                    | SymbolKind::MathematicalDefinition
+                    | SymbolKind::Const
+                    | SymbolKind::TypeParameter
+                    | SymbolKind::MachineParameter
+                    | SymbolKind::HostCapability
+                    | SymbolKind::Object
+                    | SymbolKind::Function => {
+                        refuse_at(id, Unserved::Expression(symbol_kind(kind)))
+                    }
+                }
             })
     }
 
@@ -232,6 +286,11 @@ impl<'t> Program<'t> {
                     call_context: None,
                 })
             }
+            ExpressionNode::MachineValue(_) => Err(reject(
+                id,
+                SourceOrigin::of(self.typed.expression_table.source_span(handle)),
+                "erased runtime machine construction",
+            )),
             ExpressionNode::ArrayLiteral(_) | ExpressionNode::StructLiteral(_) => {
                 self.expression(id, slots, handle, Some(expected))
             }

@@ -41,9 +41,12 @@ impl<'t> Program<'t> {
         requirement: SymbolHandle,
         formation: &str,
     ) -> terminal_check_tables::Refusal {
-        let mut refusal = refuse_at(
+        // conformances.md, "Binding a machine to a requirement": a declared
+        // conformer of a boundary requirement cannot be called by name at all.
+        let mut refusal = crate::reject(
             id,
-            Unserved::Machine("a boundary conformer is callable only through its provider slot"),
+            self.declared_at(machine.symbol),
+            "a boundary conformer is callable only through its provider slot",
         );
         let active = if self
             .typed
@@ -430,5 +433,49 @@ impl<'t> Program<'t> {
             }
         }
         Ok(outcomes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn boundary_conformer_call_refusal_reports_violation() {
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let syms = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Machine, SymbolNameRef::Static("impl_fn")),
+                (SymbolKind::Machine, SymbolNameRef::Static("req_fn")),
+            ],
+        );
+        let typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("nonzero machine id");
+        let machine = Machine {
+            symbol: syms.handle_at(0),
+            ..Default::default()
+        };
+        let refusal = program.boundary_conformer_call_refusal(
+            id,
+            &machine,
+            syms.handle_at(1),
+            "named callee admission",
+        );
+        assert_eq!(refusal.reason, RefusalReason::Violation);
+        assert!(
+            refusal
+                .detail
+                .contains("a boundary conformer is callable only through its provider slot")
+        );
     }
 }
