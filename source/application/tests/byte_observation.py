@@ -107,7 +107,8 @@ def run_native(compiler, directory, target, expected_exit=0):
         )
 
 
-SCALAR_ARGUMENT_LIMIT = "not supported yet: call argument for a borrowed formal that is not a borrow"
+SCALAR_ARGUMENT_RULE = "argument for a borrowed formal that is not a borrow"
+SCALAR_ARGUMENT_LIMIT = "not supported yet: call " + SCALAR_ARGUMENT_RULE
 
 
 def byte_call_outcome(result, rust_reason, lowering_code):
@@ -119,8 +120,8 @@ def byte_call_outcome(result, rust_reason, lowering_code):
         return None
 
     message = RUST_ERROR_LOCATION_RE.sub("", primary).removeprefix("error:").lstrip()
-    if rust_reason == SCALAR_ARGUMENT_LIMIT and message.startswith(rust_reason):
-        # The Rust checker explicitly declines to judge this argument. Report
+    if rust_reason == SCALAR_ARGUMENT_RULE and message.startswith(SCALAR_ARGUMENT_LIMIT):
+        # Older Rust compilers explicitly declined to judge this argument. Report
         # that limitation only if the compiler reported no other failure.
         rest = diagnostics.replace(primary, "", 1)
         if not first_error_line(rest) and not unjudged_refusal(rest):
@@ -156,7 +157,7 @@ def check_rejection_pair(compilers, directory, label, invalid, repaired, rust_re
             else:
                 outcome = byte_call_outcome(result, rust_reason, lowering_code)
                 if outcome == "checker limitation":
-                    print(f"{label} ({compiler}): {outcome}: {rust_reason}", flush=True)
+                    print(f"{label} ({compiler}): {outcome}: {SCALAR_ARGUMENT_LIMIT}", flush=True)
                 if outcome:
                     continue
                 expected = f"the byte-call refusal ({rust_reason} or lower {lowering_code})"
@@ -192,7 +193,7 @@ def check_lookup_and_argument_pairs(compilers, root):
     scalar = byte_import + "machine main() { let x: u64 = 65; let _b: bool = |bytes|::valid_utf8(x); }\n"
     cases.append((
         "non-slice argument to valid_utf8", scalar, scalar.replace("valid_utf8(x)", 'valid_utf8("A")'),
-        SCALAR_ARGUMENT_LIMIT, 165,
+        SCALAR_ARGUMENT_RULE, 165,
     ))
     for label, invalid, repaired, rust_reason, lowering_code in cases:
         check_rejection_pair(compilers, root, label, invalid, repaired, rust_reason, lowering_code)
