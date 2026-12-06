@@ -531,6 +531,30 @@ fn type_refusal(text: &str) {
 }
 
 #[test]
+fn a_crashing_body_keeps_its_callers_obligations_until_it_publishes_no_return() {
+    let source = |postcondition: &str| {
+        format!(
+            "machine stop_now() -> u8 {postcondition} crashes? Trap {{ crash Trap; }}
+         machine require_one(x: u8) requires x == 1u8 {{}}
+         machine main() crashes? Trap {{
+             let value: u8 = stop_now();
+             require_one(0u8);
+         }}"
+        )
+    };
+    let verdicts = program(&source(""));
+    assert!(
+        verdicts.iter().any(|verdict| matches!(
+            verdict, Ok(RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|violation|
+                    violation.statement.contains("requires contract for call require_one from main"))
+        )),
+        "{verdicts:?}"
+    );
+    accepted(&source("ensures false"));
+}
+
+#[test]
 fn an_ordinary_empty_record_is_inhabited_despite_a_private_crash_body() {
     type_refusal(&river("public data Ordinary {}", "Ordinary"));
 }

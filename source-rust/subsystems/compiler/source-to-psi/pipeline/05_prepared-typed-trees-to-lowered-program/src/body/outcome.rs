@@ -952,8 +952,8 @@ impl<'b> Walk<'b> {
                         Unserved::Call("callee outside the module"),
                     )
                 })?;
-                // A routed requirement advertises its own contract, never
-                // the stronger private outcome of its chosen implementation.
+                // Every call admits a continuation unless its visible result type
+                // or postcondition excludes one. The body contributes effects.
                 let causes = reached.causes.clone();
                 let signature =
                     self.signatures
@@ -963,7 +963,7 @@ impl<'b> Walk<'b> {
                     signature.result,
                 ) && !terminal_semantics::inhabitation::predicates_are_false(
                     &signature.ensures,
-                ) && (required_contract.is_some() || reached.completes_normally);
+                );
                 let published = signature.operational.published(reached.operational);
                 for (contributes, published) in self.operational.iter_mut().zip(published) {
                     *contributes |= published;

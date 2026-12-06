@@ -1172,7 +1172,7 @@ fn a_call_with_no_normal_completion_is_a_no_successor_crash_site() {
     let callee = Signature {
         requires: vec![Proposition::Truth],
         crashes: CrashCeiling::Authored(callee_routes.clone()),
-        ..signature(vec![u32_type()], None)
+        ..no_return_signature(signature(vec![u32_type()], None))
     };
     let (machine, tables) = lower_with(
         body,
@@ -1514,7 +1514,7 @@ fn a_call_that_never_returns_inside_an_expression_ends_its_path() {
         body,
         vec![
             signature(Vec::new(), Some(u32_type())),
-            signature(Vec::new(), Some(u32_type())),
+            no_return_signature(signature(Vec::new(), Some(u32_type()))),
         ],
         vec![returns_normally(), never_returns()],
     )
@@ -1558,7 +1558,7 @@ fn a_binding_of_a_call_that_never_returns_ends_the_body() {
         body,
         vec![
             signature(Vec::new(), None),
-            signature(Vec::new(), Some(u32_type())),
+            no_return_signature(signature(Vec::new(), Some(u32_type()))),
         ],
         vec![returns_normally(), never_returns()],
     )
@@ -1598,7 +1598,7 @@ fn a_right_operand_that_never_returns_ends_only_its_branch() {
         body,
         vec![
             signature(vec![ScalarType::Boolean], Some(ScalarType::Boolean)),
-            signature(Vec::new(), Some(ScalarType::Boolean)),
+            no_return_signature(signature(Vec::new(), Some(ScalarType::Boolean))),
         ],
         vec![returns_normally(), never_returns()],
     )
@@ -1664,7 +1664,7 @@ fn a_never_returning_argument_stops_later_arguments_and_the_outer_call() {
         vec![
             signature(Vec::new(), Some(u32_type())),
             signature(vec![u32_type(), u32_type()], Some(u32_type())),
-            signature(Vec::new(), Some(u32_type())),
+            no_return_signature(signature(Vec::new(), Some(u32_type()))),
             signature(Vec::new(), Some(u32_type())),
         ],
         vec![
@@ -1714,7 +1714,7 @@ fn a_never_returning_record_base_stops_its_field_projection() {
     };
     let mut signatures = IdTable::default();
     signatures.push(signature(Vec::new(), Some(u32_type())));
-    signatures.push(shaped(Vec::new(), Some(point())));
+    signatures.push(no_return_signature(shaped(Vec::new(), Some(point()))));
     let mut outcomes = IdTable::default();
     outcomes.push(returns_normally());
     outcomes.push(never_returns());
@@ -1741,7 +1741,7 @@ fn a_refused_operand_is_not_a_never_returning_evaluation() {
         body,
         vec![
             signature(Vec::new(), Some(u32_type())),
-            signature(Vec::new(), Some(u32_type())),
+            no_return_signature(signature(Vec::new(), Some(u32_type()))),
         ],
         vec![returns_normally(), never_returns()],
     )
@@ -1780,7 +1780,7 @@ fn a_never_returning_later_pattern_keeps_earlier_match_arrivals() {
         body,
         vec![
             signature(vec![u32_type()], Some(u32_type())),
-            signature(Vec::new(), Some(u32_type())),
+            no_return_signature(signature(Vec::new(), Some(u32_type()))),
         ],
         vec![returns_normally(), never_returns()],
     )
@@ -1823,6 +1823,13 @@ fn authored(start: usize) -> SourceOrigin {
         source_text::SourceId(0),
         source_text::Span::new(start, start + 1),
     ))
+}
+
+fn no_return_signature(signature: Signature) -> Signature {
+    Signature {
+        ensures: vec![Proposition::Falsehood],
+        ..signature
+    }
 }
 
 fn never_returns() -> Outcome {
@@ -1869,7 +1876,7 @@ fn statements_after_a_call_that_never_returns_are_not_lowered() {
         body,
         vec![
             signature(vec![u32_type()], None),
-            signature(Vec::new(), None),
+            no_return_signature(signature(Vec::new(), None)),
             signature(Vec::new(), None),
         ],
         vec![returns_normally(), never_returns(), returns_normally()],
@@ -1950,7 +1957,10 @@ fn an_erased_binding_after_a_call_that_never_returns_is_not_reported() {
     };
     let lowered = try_lower(
         body,
-        vec![signature(Vec::new(), None), signature(Vec::new(), None)],
+        vec![
+            signature(Vec::new(), None),
+            no_return_signature(signature(Vec::new(), None)),
+        ],
         vec![returns_normally(), never_returns()],
     )
     .unwrap();
@@ -2119,7 +2129,8 @@ fn outcomes_follow_the_ceiling_or_the_body() {
             crash_routes: routes(&[CrashCause::Trap]),
         }
     );
-    assert_eq!(caller_outcome, callee_outcome);
+    assert!(caller_outcome.completes_normally);
+    assert_eq!(caller_outcome.crash_routes, callee_outcome.crash_routes);
     let [caller_outcome, callee_outcome] = run(
         CrashCeiling::Authored(routes(&[CrashCause::Abort])),
         CrashCeiling::Authored(Vec::new()),
@@ -2179,8 +2190,8 @@ fn a_body_that_declares_crashes_none_publishes_no_route() {
 
     assert_eq!(run(quiet(), quiet()).unwrap(), returns_normally());
     assert_eq!(run(calls(), quiet()).unwrap(), returns_normally());
-    // Reaching a crash, by its own statement or through the callee, the body
-    // never completes normally and still publishes nothing.
+    // A direct crash ends this body. A call whose contract admits return
+    // keeps its continuation, even when its body always crashes.
     let never_returns = Outcome {
         operational: [false; 2],
         completes_normally: false,
@@ -2189,7 +2200,7 @@ fn a_body_that_declares_crashes_none_publishes_no_route() {
         crash_routes: Vec::new(),
     };
     assert_eq!(run(crashing(), quiet()).unwrap(), never_returns);
-    assert_eq!(run(calls(), crashing()).unwrap(), never_returns);
+    assert_eq!(run(calls(), crashing()).unwrap(), returns_normally());
 }
 
 /// The right operand of `&&` or `||` may be skipped, so a short-circuit whose
@@ -2480,8 +2491,8 @@ fn callee_first_outcomes_agree_with_whole_program_rounds() {
         assert_eq!(visits, 6);
     }
 
-    // Self recursion: a machine whose only path calls itself never completes;
-    // one with a way out completes with its own route.
+    // A recursive call can return under its published contract. The machine
+    // with a conditional crash also contributes its declared cause.
     let (settled, _, rounds, _) = settle_both(
         &[
             vec![Step::Return(1)],
@@ -2491,11 +2502,11 @@ fn callee_first_outcomes_agree_with_whole_program_rounds() {
         &[],
         None,
     );
-    assert_eq!(rows(&settled), vec![(false, Vec::new()), (true, abort())]);
+    assert_eq!(rows(&settled), vec![(true, Vec::new()), (true, abort())]);
     assert_eq!(settled, rounds);
 
-    // Mutual recursion with no way out: neither member completes, so the
-    // crash after a call of it is never reached.
+    // Mutually recursive machines publish ordinary returns, so the caller's
+    // subsequent unconditional crash contributes its route.
     let (settled, _, rounds, _) = settle_both(
         &[
             vec![Step::Return(2)],
@@ -2506,7 +2517,10 @@ fn callee_first_outcomes_agree_with_whole_program_rounds() {
         &[],
         None,
     );
-    assert_eq!(rows(&settled), vec![(false, Vec::new()); 3]);
+    assert_eq!(
+        rows(&settled),
+        vec![(true, Vec::new()), (true, Vec::new()), (false, trap())]
+    );
     assert_eq!(settled, rounds);
 
     // A continuation becomes reachable once its earlier callee is found to
@@ -2528,9 +2542,8 @@ fn callee_first_outcomes_agree_with_whole_program_rounds() {
     assert_eq!(settled, rounds);
 }
 
-/// Among bodies that refuse, the lowest machine is named, whatever order the
-/// rows settle in. Whole-program rounds named machine 3 here, because machine
-/// 1's refused call is reached only after its callee is found to complete.
+/// Among bodies that refuse, the lowest machine is named. The first machine's
+/// refused instruction remains reachable through an ordinary call in either walk.
 #[test]
 fn the_lowest_refusing_machine_is_named() {
     let (settled, _, rounds, _) = settle_both(
@@ -2549,7 +2562,7 @@ fn the_lowest_refusing_machine_is_named() {
     );
     let machine = |raw| terminal_check_tables::RefusalSite::from(id::<MachineId>(raw));
     assert_eq!(settled.unwrap_err().site, machine(1));
-    assert_eq!(rounds.unwrap_err().site, machine(3));
+    assert_eq!(rounds.unwrap_err().site, machine(1));
 }
 
 /// A chain declared caller before callee settled one link per whole-program
