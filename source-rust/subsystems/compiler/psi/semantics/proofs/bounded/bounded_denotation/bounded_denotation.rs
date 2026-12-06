@@ -233,6 +233,8 @@ pub(crate) fn verify_bounded_certificate_with_machine_parameters(
 
 #[path = "arithmetic/bounds.rs"]
 mod arithmetic_bounds;
+#[path = "arithmetic/bitwise_prefix.rs"]
+mod bitwise_prefix;
 #[path = "propositions/booleans.rs"]
 mod booleans;
 mod denotation;
