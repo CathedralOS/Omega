@@ -147,14 +147,26 @@ impl<'t> Program<'t> {
             return Err(if edges.is_empty() {
                 foreign_at("conformer with non-empty satisfies span lost its requirement edge")
             } else {
-                unserved("conformer without exactly one declared requirement")
+                // conformances.md, "Exact requirement edges": a machine may
+                // declare at most one `satisfies` edge.
+                self.read_failure_at(
+                    crate::reject(
+                        id,
+                        self.declared_at(machine.symbol),
+                        "machine may declare at most one satisfies requirement",
+                    ),
+                    machine.symbol,
+                    "the requirement it satisfies",
+                )
             });
         };
         if edge.external_binding.is_some()
             || edge.external_binding_source_span.is_some()
             || edge.via_expression.is_valid()
         {
-            return Err(unserved("declared requirement with external supply"));
+            return Err(foreign_at(
+                "declared requirement retains retired external supply metadata",
+            ));
         }
         let typed = self.typed;
         let (definition, requirement) =
@@ -739,5 +751,61 @@ mod tests {
             )
             .expect_err("non-value parameter must reject");
         assert_eq!(non_value.reason, RefusalReason::Violation);
+    }
+
+    #[test]
+    fn declared_requirement_origin_rejects_multiple_edges_and_retired_external_supply() {
+        use crate::source_state::machine::TraitConformance;
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::{SymbolKind, SymbolNameRef};
+
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let machine_sym = symbols
+            .insert_children(
+                root,
+                [(SymbolKind::Machine, SymbolNameRef::Static("conformer"))],
+            )
+            .handle_at(0);
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let two_edges = typed
+            .machine_trait_conformances
+            .insert_many([TraitConformance::default(), TraitConformance::default()]);
+        let via_edge = typed
+            .machine_trait_conformances
+            .insert_many([TraitConformance {
+                external_binding_source_span: Some(source_text::SourceSpan::default()),
+                ..Default::default()
+            }]);
+        let program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("nonzero machine id");
+
+        let multiple = Machine {
+            symbol: machine_sym,
+            satisfies: two_edges,
+            ..Default::default()
+        };
+        let multi_err = program
+            .declared_requirement_origin(id, &multiple)
+            .expect_err("machine declaring multiple satisfies edges must reject as Violation");
+        assert_eq!(multi_err.reason, RefusalReason::Violation);
+        assert!(
+            multi_err
+                .detail
+                .contains("machine may declare at most one satisfies requirement")
+        );
+
+        let retired = Machine {
+            symbol: machine_sym,
+            satisfies: via_edge,
+            ..Default::default()
+        };
+        let retired_err = program
+            .declared_requirement_origin(id, &retired)
+            .expect_err("retired external_binding metadata must refuse as ForeignIdentity");
+        assert_eq!(retired_err.reason, RefusalReason::ForeignIdentity);
     }
 }

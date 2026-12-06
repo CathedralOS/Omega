@@ -1264,20 +1264,11 @@ impl Program<'_> {
     ) -> Checked<()> {
         let crossed = self.reference_place_access(id, slots, place, requested)?;
         if !crossed {
-            let root = super::storage_path::walk(
-                place,
-                |_| {
-                    Err(refuse_at(
-                        id,
-                        Unserved::Expression("write through a non-local access view"),
-                    ))
-                },
-                |_, _| Ok(()),
-            )?;
-            let ExpressionKind::Slot(slot) = root.kind else {
-                return Err(refuse_at(
+            let Some(slot) = super::storage_path::root_slot(id, place, &self.captures)? else {
+                return Err(crate::reject(
                     id,
-                    Unserved::Expression("write through a non-local access view"),
+                    source,
+                    "writing a placed access field requires a mutable access view",
                 ));
             };
             if !slots[slot].assignable {
@@ -2484,8 +2475,11 @@ impl Program<'_> {
                             &identities,
                             *schema,
                         )
-                        .map_err(|detail| {
-                            refuse(machine, Construct::Machine, Unserved::Declaration(detail))
+                        .map_err(|error| match error {
+                            NativeRunError::Unsupported(detail) => {
+                                refuse(machine, Construct::Machine, Unserved::Declaration(detail))
+                            }
+                            NativeRunError::Malformed(detail) => malformed(detail),
                         })?;
                         for (target_input, image_fields, placement) in realizations {
                             plans.push(TerminalAccessLifecyclePlan {
@@ -2611,6 +2605,11 @@ fn classify_run_init_domains(
     }
 }
 
+enum NativeRunError {
+    Unsupported(&'static str),
+    Malformed(&'static str),
+}
+
 fn build_native_run_placements(
     module: &TerminalModule,
     identities: &terminal_psi::TerminalIdentityTableBuilder,
@@ -2621,7 +2620,7 @@ fn build_native_run_placements(
         Vec<StructuralFieldId>,
         ValidatedPlacement,
     )>,
-    &'static str,
+    NativeRunError,
 > {
     match build_native_run_placement_for_target(module, identities, schema, None) {
         Ok((image_fields, placement)) => Ok(vec![(None, image_fields, placement)]),
@@ -2647,18 +2646,30 @@ fn build_native_run_placements(
                 };
                 let (image_fields, placement) =
                     build_native_run_placement_for_target(module, identities, schema, Some(&input))
-                        .map_err(|_| "run placement could not derive target layout")?;
+                        .map_err(|error| match error {
+                            NativeAccessError::Unsupported(detail) => {
+                                NativeRunError::Unsupported(detail)
+                            }
+                            NativeAccessError::Malformed(detail) => {
+                                NativeRunError::Malformed(detail)
+                            }
+                            NativeAccessError::NeedsTarget => NativeRunError::Malformed(
+                                "run placement could not derive target layout",
+                            ),
+                        })?;
                 results.push((Some(input), image_fields, placement));
             }
             Ok(results)
         }
-        Err(NativeAccessError::Other(detail)) => Err(detail),
+        Err(NativeAccessError::Unsupported(detail)) => Err(NativeRunError::Unsupported(detail)),
+        Err(NativeAccessError::Malformed(detail)) => Err(NativeRunError::Malformed(detail)),
     }
 }
 
 enum NativeAccessError {
     NeedsTarget,
-    Other(&'static str),
+    Unsupported(&'static str),
+    Malformed(&'static str),
 }
 
 fn build_native_run_placement_for_target(
@@ -2675,7 +2686,7 @@ fn build_native_run_placement_for_target(
                 target
                     .pointer_size
                     .checked_mul(2)
-                    .ok_or(NativeAccessError::Other(
+                    .ok_or(NativeAccessError::Malformed(
                         "run placement target carrier geometry overflowed",
                     ))?;
             Ok(semantic_vocabulary::TargetCarrierLayout {
@@ -2701,7 +2712,15 @@ fn build_native_run_placement_for_target(
         terminal_semantics::StorageGeometryError::MissingCarrierLayout => {
             NativeAccessError::NeedsTarget
         }
-        _ => NativeAccessError::Other("run placement could not compute record layout"),
+        terminal_semantics::StorageGeometryError::UnsupportedType(_)
+        | terminal_semantics::StorageGeometryError::UnsupportedScalar(_)
+        | terminal_semantics::StorageGeometryError::UnsupportedField
+        | terminal_semantics::StorageGeometryError::UnsupportedByteSequence(_)
+        | terminal_semantics::StorageGeometryError::UnresolvedExtent(_)
+        | terminal_semantics::StorageGeometryError::UnresolvedLayout(_) => {
+            NativeAccessError::Unsupported("run placement could not compute record layout")
+        }
+        _ => NativeAccessError::Malformed("run placement encountered malformed record geometry"),
     };
     let (total_size, total_align) = geometry.layout(schema).map_err(map_geometry_error)?;
     let record_fields = geometry.record_fields(schema).map_err(map_geometry_error)?;
@@ -2714,7 +2733,7 @@ fn build_native_run_placement_for_target(
         if field.byte_size == 0 {
             continue;
         }
-        let offset = field.byte_offset.ok_or(NativeAccessError::Other(
+        let offset = field.byte_offset.ok_or(NativeAccessError::Malformed(
             "run placement field has no fixed byte offset",
         ))?;
         let name = identities
@@ -2731,7 +2750,7 @@ fn build_native_run_placement_for_target(
         let access = if field.declaration.field_type.scalar_type().is_some() {
             let transfer_width_bits =
                 u16::try_from(field.byte_size.saturating_mul(8)).map_err(|_| {
-                    NativeAccessError::Other("run placement scalar field width overflowed")
+                    NativeAccessError::Malformed("run placement scalar field width overflowed")
                 })?;
             FieldAccess::Stable {
                 transfer_width_bits,
@@ -2745,7 +2764,7 @@ fn build_native_run_placement_for_target(
         } else {
             let transfer_bytes = field.byte_alignment.clamp(1, 8);
             let transfer_width_bits = u16::try_from(transfer_bytes * 8).map_err(|_| {
-                NativeAccessError::Other("run placement region transfer width overflowed")
+                NativeAccessError::Malformed("run placement region transfer width overflowed")
             })?;
             FieldAccess::Region {
                 byte_length: field.byte_size,
@@ -2773,23 +2792,23 @@ fn build_native_run_placement_for_target(
         align: total_align,
     };
     let mut access_fields = AccessFields::inaccessible(&layout_report)
-        .map_err(|_| NativeAccessError::Other("run placement failed to build access fields"))?;
+        .map_err(|_| NativeAccessError::Malformed("run placement failed to build access fields"))?;
     for (slot_index, access) in field_accesses.into_iter().enumerate() {
         let key = access_fields
             .key_at(slot_index)
-            .ok_or(NativeAccessError::Other(
+            .ok_or(NativeAccessError::Malformed(
                 "run placement lost its access field slot key",
             ))?;
         access_fields
             .set(key, access)
-            .map_err(|_| NativeAccessError::Other("run placement rejected field access"))?;
+            .map_err(|_| NativeAccessError::Malformed("run placement rejected field access"))?;
     }
     let placement = validate_placement(
         layout_report,
         access_fields,
         access_vocabulary::BoundaryReach::default(),
     )
-    .map_err(|_| NativeAccessError::Other("run placement failed validation"))?;
+    .map_err(|_| NativeAccessError::Malformed("run placement failed validation"))?;
     Ok((image_fields, placement))
 }
 
@@ -2968,5 +2987,199 @@ mod tests {
             )
             .expect_err("wrong argument count on placed accessor primitive must reject");
         assert_eq!(wrong_arity.reason, RefusalReason::Violation);
+    }
+
+    #[test]
+    fn require_mutable_access_view_place_resolves_captures_and_rejects_non_assignable() {
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let locals = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Local, SymbolNameRef::Static("mut_view")),
+                (SymbolKind::Local, SymbolNameRef::Static("imm_view")),
+            ],
+        );
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let marker = typed.expression_table.insert(
+            crate::source_state::expression::ExpressionNode::Boolean(true),
+        );
+        let mut_capture = typed.expression_table.insert_match_subject(marker);
+        let imm_capture = typed.expression_table.insert_match_subject(marker);
+        let missing_capture = typed.expression_table.insert_match_subject(marker);
+
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("nonzero machine id");
+        let source = SourceOrigin::Unpositioned(Unpositioned::SpanAbsent);
+        let view_record = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Affine,
+                cleanup: None,
+                identity: "PlacedView".to_owned(),
+                shape: StorageShape::Record(Vec::new()),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            crate::read::places::RecordSource::default(),
+        );
+        let view_ty = ValueType::record(view_record);
+        let slots = [
+            crate::read::Slot {
+                symbol: locals.handle_at(0),
+                value_type: view_ty,
+                assignable: true,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: Regions::NONE,
+            },
+            crate::read::Slot {
+                symbol: locals.handle_at(1),
+                value_type: view_ty,
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: Regions::NONE,
+            },
+        ];
+        let make_expr = |kind| Expression {
+            call_context: None,
+            kind,
+            result: Some(view_ty),
+            source,
+        };
+        program
+            .captures
+            .push((mut_capture, make_expr(ExpressionKind::Slot(0))));
+        program
+            .captures
+            .push((imm_capture, make_expr(ExpressionKind::Slot(1))));
+
+        // Positive: writing through a captured mutable access view succeeds.
+        program
+            .require_mutable_access_view_place(
+                id,
+                &slots,
+                &make_expr(ExpressionKind::SavedSubject(mut_capture)),
+                ReferenceAccess::Mutable,
+                source,
+            )
+            .expect("captured mutable access view must allow writes");
+
+        // Negative (Violation): writing through a captured immutable access view rejects.
+        let immutable = program
+            .require_mutable_access_view_place(
+                id,
+                &slots,
+                &make_expr(ExpressionKind::SavedSubject(imm_capture)),
+                ReferenceAccess::Mutable,
+                source,
+            )
+            .expect_err("captured immutable access view must reject");
+        assert_eq!(immutable.reason, RefusalReason::Violation);
+
+        // Negative (Violation): writing through a non-slot rvalue rejects.
+        let rvalue = program
+            .require_mutable_access_view_place(
+                id,
+                &slots,
+                &make_expr(ExpressionKind::Zero),
+                ReferenceAccess::Mutable,
+                source,
+            )
+            .expect_err("non-local temporary access view must reject as Violation");
+        assert_eq!(rvalue.reason, RefusalReason::Violation);
+
+        // Negative (ForeignIdentity): unresolved match capture refuses as ForeignIdentity.
+        let missing = program
+            .require_mutable_access_view_place(
+                id,
+                &slots,
+                &make_expr(ExpressionKind::SavedSubject(missing_capture)),
+                ReferenceAccess::Mutable,
+                source,
+            )
+            .expect_err("missing match capture must refuse as ForeignIdentity");
+        assert_eq!(missing.reason, RefusalReason::ForeignIdentity);
+    }
+
+    #[test]
+    fn build_native_run_placements_separates_malformed_from_unsupported() {
+        let mut module = TerminalModule::declarations();
+        let identities = terminal_psi::TerminalIdentityTableBuilder::default();
+        let missing_schema = StructuralTypeId::new(99).expect("nonzero id");
+        assert!(matches!(
+            build_native_run_placements(&module, &identities, missing_schema),
+            Err(NativeRunError::Malformed(_))
+        ));
+
+        let elem_id = StructuralTypeId::new(1).expect("nonzero id");
+        let array_id = StructuralTypeId::new(2).expect("nonzero id");
+        let record_id = StructuralTypeId::new(3).expect("nonzero id");
+        let u8_scalar = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .unwrap(),
+        );
+        let mut ids = terminal_psi::TerminalIdentityTableBuilder::default();
+        let elem_ident = ids.intern("u8");
+        let arr_ident = ids.intern("DynArr");
+        let rec_ident = ids.intern("DynRec");
+        let field_ident = ids.intern("bytes");
+        let decl = |id, identity, shape| terminal_psi::StructuralTypeDeclaration {
+            declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            id,
+            identity,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        module.types.structural_types.push(decl(
+            elem_id,
+            elem_ident,
+            StructuralTypeShape::PrimitiveScalar(u8_scalar),
+        ));
+        module.types.structural_types.push(decl(
+            array_id,
+            arr_ident,
+            StructuralTypeShape::FixedArray {
+                element: elem_id,
+                length: ArrayExtent::Application(
+                    semantic_vocabulary::ScalarApplicationId::new(1).unwrap(),
+                ),
+            },
+        ));
+        module.types.structural_types.push(decl(
+            record_id,
+            rec_ident,
+            StructuralTypeShape::Record {
+                fields: vec![terminal_psi::StructuralFieldDeclaration {
+                    declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
+                    inline_carrier: None,
+                    id: StructuralFieldId::new(1).unwrap(),
+                    identity: field_ident,
+                    relevance: language_core::BindingRelevance::Relevant,
+                    field_type: terminal_psi::StructuralFieldType::Structural(array_id),
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ));
+        assert!(matches!(
+            build_native_run_placements(&module, &ids, record_id),
+            Err(NativeRunError::Unsupported(_))
+        ));
     }
 }

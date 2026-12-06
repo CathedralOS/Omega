@@ -162,10 +162,7 @@ pub(in crate::read) enum RequirementValues<'a> {
 
 /// The refusal of an identity that holds no reserved machine row.
 fn missing_row(id: MachineId) -> terminal_check_tables::Refusal {
-    refuse_at(
-        id,
-        Unserved::Machine("machine identity has no reserved row"),
-    )
+    foreign(id, "machine identity has no reserved row")
 }
 
 /// A refusal of what `declaration` writes between `<` and `>`, by the rule

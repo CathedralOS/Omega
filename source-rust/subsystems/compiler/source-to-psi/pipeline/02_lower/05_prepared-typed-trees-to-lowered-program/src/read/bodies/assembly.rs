@@ -165,9 +165,9 @@ impl Program<'_> {
         AsmInstructionContract,
     )> {
         if !operation.is_admitted() {
-            return Err(refuse_at(
+            return Err(foreign(
                 id,
-                Unserved::Statement("assembly register operation is not admitted by the catalog"),
+                "assembly register operation is not admitted by the catalog",
             ));
         }
         let Some(mnemonic) = asm_intrinsic_mnemonic(name) else {
@@ -762,6 +762,16 @@ impl Program<'_> {
                 "descriptor control entry-count operand must be a closed constant",
             ));
         };
+        if !self
+            .typed
+            .type_reference_table
+            .contains_type_reference(reference)
+        {
+            return Err(foreign(
+                id,
+                "descriptor control entry-count operand has an invalid type reference",
+            ));
+        }
         let literal = self
             .typed
             .static_const_literal_from_type_reference(reference)
@@ -783,6 +793,59 @@ impl Program<'_> {
                 format!("descriptor-table entry count must be within {min_entries}..=8192"),
             )),
         }
+    }
+
+    fn validate_descriptor_control_call_shape(
+        &self,
+        id: MachineId,
+        call: &TableCallExpression,
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        let namespace = self
+            .typed
+            .expression_table
+            .name_path_node(call.receiver)
+            .map_or_else(SymbolHandle::invalid, |path| path.symbol);
+        if call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(reject(
+                id,
+                source,
+                "synchronous descriptor control operation does not suspend or block",
+            ));
+        }
+        if !call.evidence_arguments.is_empty() {
+            return Err(reject(
+                id,
+                source,
+                "descriptor control call does not accept evidence arguments",
+            ));
+        }
+        if call.receiver.is_valid() && !self.names_requirement(call.target_symbol, namespace) {
+            return Err(reject(
+                id,
+                source,
+                "descriptor control call cannot take a runtime value receiver",
+            ));
+        }
+        if call.build_selection.is_valid()
+            || call.static_requirement_dispatch.is_some()
+            || call.requirement_application.is_valid()
+            || call.exact_coercion_target.is_valid()
+            || call.static_machine_parameter.is_valid()
+            || call.quotient_operation.is_some()
+            || call.private_layout_operation.is_some()
+            || call.installed_interrupt_operation.is_some()
+            || call.layout_query.is_some()
+            || call.native_code_layout.is_some()
+        {
+            return Err(foreign(
+                id,
+                "descriptor control call carries conflicting call metadata",
+            ));
+        }
+        Ok(())
     }
 
     pub(in crate::read) fn descriptor_control_call_expression(
@@ -812,7 +875,6 @@ impl Program<'_> {
         ) {
             return Ok(None);
         }
-        let unavailable = |what| refuse_at(id, Unserved::Call(what));
         self.visible_to(id, machine_symbol)?;
         self.direct_selection(
             id,
@@ -820,37 +882,7 @@ impl Program<'_> {
             call.authored_call_selection,
             call.authored_call_binding,
         )?;
-        let namespace = self
-            .typed
-            .expression_table
-            .name_path_node(call.receiver)
-            .map_or_else(SymbolHandle::invalid, |path| path.symbol);
-        if call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
-        {
-            return Err(reject(
-                id,
-                source,
-                "synchronous descriptor control operation does not suspend or block",
-            ));
-        }
-        if (call.receiver.is_valid() && !self.names_requirement(call.target_symbol, namespace))
-            || call.build_selection.is_valid()
-            || call.static_requirement_dispatch.is_some()
-            || call.requirement_application.is_valid()
-            || call.exact_coercion_target.is_valid()
-            || call.static_machine_parameter.is_valid()
-            || !call.evidence_arguments.is_empty()
-            || call.quotient_operation.is_some()
-            || call.private_layout_operation.is_some()
-            || call.installed_interrupt_operation.is_some()
-            || call.layout_query.is_some()
-            || call.native_code_layout.is_some()
-        {
-            return Err(unavailable(
-                "descriptor control call has another call operation or value receiver",
-            ));
-        }
+        self.validate_descriptor_control_call_shape(id, call, source)?;
         let (source_service, service) = self.resolve_service_vocabulary(
             id,
             CoreVocabulary::MachineControlService,
@@ -1211,6 +1243,16 @@ impl Program<'_> {
                         }
                     }
                     continue;
+                }
+                if matches!(
+                    row,
+                    StatementNode::AssemblyFact(fact) if fact.kind == AssemblyFactKind::Requires
+                ) {
+                    return Err(reject(
+                        id,
+                        default_site,
+                        "assembly block precondition must appear before instructions",
+                    ));
                 }
                 let StatementNode::Assignment(assignment) = row else {
                     return Err(unsupported(
@@ -1876,5 +1918,64 @@ mod tests {
                 .reason,
             Unsupported
         );
+    }
+
+    #[test]
+    fn unadmitted_register_write_and_descriptor_control_refusals_classify_accurately() {
+        use language_core::inline_assembly::{AsmControlRegister, AsmSystemRegister};
+
+        let machine = MachineId::new(1).unwrap();
+        let source = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let (mut typed, owner) = empty_typed();
+
+        let unadmitted =
+            AsmRegisterOperation::SystemWrite(AsmSystemRegister::Control(AsmControlRegister::Cr2));
+        assert!(!unadmitted.is_admitted());
+        let refused = Program::new(&typed, false)
+            .assembly_register_operation(machine, &[], "asm#write_cr2", unadmitted, &[], source)
+            .expect_err("unadmitted catalog write must refuse as ForeignIdentity");
+        assert_eq!(refused.reason, ForeignIdentity);
+
+        let recv = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let program = Program::new(&typed, false);
+
+        // Positive: plain direct call with no extra receiver, evidence, or conflicting metadata.
+        let clean = TableCallExpression {
+            target_symbol: owner,
+            ..Default::default()
+        };
+        program
+            .validate_descriptor_control_call_shape(machine, &clean, source)
+            .expect("clean descriptor control call shape must pass");
+
+        let with_evidence = TableCallExpression {
+            target_symbol: owner,
+            evidence_arguments: vec![Identifier::generated("E")].into_boxed_slice(),
+            ..Default::default()
+        };
+        let evidence_err = program
+            .validate_descriptor_control_call_shape(machine, &with_evidence, source)
+            .expect_err("evidence arguments on descriptor control must reject as Violation");
+        assert_eq!(evidence_err.reason, Violation);
+
+        let with_receiver = TableCallExpression {
+            target_symbol: owner,
+            receiver: recv,
+            ..Default::default()
+        };
+        let receiver_err = program
+            .validate_descriptor_control_call_shape(machine, &with_receiver, source)
+            .expect_err("runtime receiver on descriptor control must reject as Violation");
+        assert_eq!(receiver_err.reason, Violation);
+
+        let conflicting = TableCallExpression {
+            target_symbol: owner,
+            static_machine_parameter: owner,
+            ..Default::default()
+        };
+        let conflict_err = program
+            .validate_descriptor_control_call_shape(machine, &conflicting, source)
+            .expect_err("conflicting call metadata must refuse as ForeignIdentity");
+        assert_eq!(conflict_err.reason, ForeignIdentity);
     }
 }

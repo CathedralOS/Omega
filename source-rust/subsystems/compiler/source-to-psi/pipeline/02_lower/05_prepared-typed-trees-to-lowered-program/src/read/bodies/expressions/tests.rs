@@ -282,3 +282,115 @@ fn a_comparison_preserves_operands_of_different_integer_carriers() {
         Ok(boolean)
     );
 }
+
+#[test]
+fn slot_of_and_erased_aggregate_classify_violations_foreign_handoffs_and_unserved() {
+    use crate::source_state::TypedTrees;
+    use crate::source_state::data::{TypeParameter, TypeParameterKind};
+    use crate::source_state::expression::{ExpressionNode, NamePath};
+    use crate::source_state::name::Identifier;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
+
+    let mut builder = SymbolTableBuilder::new();
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let syms = builder.insert_children(
+        root,
+        [
+            (SymbolKind::Local, SymbolNameRef::Static("bound_local")),
+            (SymbolKind::Local, SymbolNameRef::Static("other_local")),
+            (SymbolKind::Parameter, SymbolNameRef::Static("other_param")),
+            (SymbolKind::Data, SymbolNameRef::Static("MyData")),
+            (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+            (SymbolKind::Const, SymbolNameRef::Static("MY_CONST")),
+        ],
+    );
+    let mut typed = TypedTrees {
+        symbols: builder.finish(),
+        ..Default::default()
+    };
+    let bound_local = syms.handle_at(0);
+    let other_local = syms.handle_at(1);
+    let other_param = syms.handle_at(2);
+    let data_sym = syms.handle_at(3);
+    let type_param_sym = syms.handle_at(4);
+    let const_sym = syms.handle_at(5);
+    typed.data_type_parameters.insert_many([TypeParameter {
+        symbol: type_param_sym,
+        name: Identifier::generated("T"),
+        kind: TypeParameterKind::Type,
+        bounds: Default::default(),
+    }]);
+    let machine_val = typed
+        .expression_table
+        .insert(ExpressionNode::MachineValue(Box::default()));
+
+    let mut make_path = |symbol, spelling: &str| {
+        let handle = typed.expression_table.insert_name_path(&NamePath::resolved(
+            vec![Identifier::generated(spelling)],
+            symbol,
+            symbol,
+        ));
+        *typed
+            .expression_table
+            .name_path_node(handle)
+            .expect("inserted name path")
+    };
+    let p_bound = make_path(bound_local, "bound_local");
+    let p_local = make_path(other_local, "other_local");
+    let p_param = make_path(other_param, "other_param");
+    let p_data = make_path(data_sym, "MyData");
+    let p_type_param = make_path(type_param_sym, "T");
+    let p_const = make_path(const_sym, "MY_CONST");
+
+    let slots = [Slot {
+        symbol: bound_local,
+        value_type: ValueType::plain(carrier()),
+        assignable: false,
+        homed: false,
+        erased: false,
+        borrowed: None,
+        borrowed_regions: crate::body::Regions::NONE,
+    }];
+    let id = MachineId::new(1).unwrap();
+    let mut program = Program::new(&typed, false);
+
+    // Positive: bound local resolves to slot 0.
+    assert_eq!(program.slot_of(id, &slots, &p_bound), Ok(0));
+
+    // ForeignIdentity: out-of-scope local or foreign machine parameter.
+    assert_eq!(
+        program.slot_of(id, &slots, &p_local).unwrap_err().reason,
+        ForeignIdentity
+    );
+    assert_eq!(
+        program.slot_of(id, &slots, &p_param).unwrap_err().reason,
+        ForeignIdentity
+    );
+
+    // Violation: non-value declarations (data type, type parameter) used as runtime values.
+    assert_eq!(
+        program.slot_of(id, &slots, &p_data).unwrap_err().reason,
+        Violation
+    );
+    assert_eq!(
+        program
+            .slot_of(id, &slots, &p_type_param)
+            .unwrap_err()
+            .reason,
+        Violation
+    );
+
+    // Unsupported: unmaterialized const symbol remains Unsupported.
+    assert_eq!(
+        program.slot_of(id, &slots, &p_const).unwrap_err().reason,
+        Unsupported
+    );
+
+    // Violation: MachineValue inside erased_aggregate rejects as Violation.
+    let err = program
+        .erased_aggregate(id, &slots, machine_val, ValueType::plain(carrier()))
+        .expect_err("machine value in erased aggregate must reject as Violation");
+    assert_eq!(err.reason, Violation);
+}

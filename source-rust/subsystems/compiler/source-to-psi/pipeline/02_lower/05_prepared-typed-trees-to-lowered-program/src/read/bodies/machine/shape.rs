@@ -63,7 +63,7 @@ impl<'t> Program<'t> {
         }
         let machine = typed
             .machine_by_symbol(symbol)
-            .ok_or_else(|| refuse_at(id, Unserved::Call("target is not a machine declaration")))?;
+            .ok_or_else(|| foreign(id, "call target is not a machine declaration"))?;
         // A data declaration is not a code namespace, even when all
         // arguments are explicit (machines.md, "Static declarations and
         // explicit state"). Test retained attachment, not name spelling:
@@ -261,7 +261,14 @@ impl<'t> Program<'t> {
                         parameter.kind == crate::source_state::data::TypeParameterKind::Type
                     })
                     .count()
-                    != arguments.len() || parameters.iter().any(|parameter| {
+                    != arguments.len()
+                {
+                    return Err(foreign(
+                        id,
+                        "generic machine application received wrong type argument count",
+                    ));
+                }
+                if parameters.iter().any(|parameter| {
                     !matches!(
                         parameter.kind,
                         crate::source_state::data::TypeParameterKind::Type
@@ -288,7 +295,14 @@ impl<'t> Program<'t> {
                         parameter.kind == crate::source_state::data::TypeParameterKind::Type
                     })
                     .count()
-                    != arguments.len() || parameters.iter().any(|parameter| {
+                    != arguments.len()
+                {
+                    return Err(foreign(
+                        id,
+                        "generic machine alternative received wrong type argument count",
+                    ));
+                }
+                if parameters.iter().any(|parameter| {
                     !matches!(
                         parameter.kind,
                         crate::source_state::data::TypeParameterKind::Type
@@ -381,8 +395,8 @@ mod tests {
 
         let wrong_kind = program
             .declaration(id, data)
-            .expect_err("non-machine symbol must refuse");
-        assert_eq!(wrong_kind.reason, RefusalReason::Unsupported);
+            .expect_err("non-machine symbol must refuse as ForeignIdentity");
+        assert_eq!(wrong_kind.reason, RefusalReason::ForeignIdentity);
     }
 
     #[test]
@@ -423,7 +437,7 @@ mod tests {
 
         let incomplete = Machine {
             body_is_present: false,
-            ..base
+            ..base.clone()
         };
         assert_eq!(
             program
@@ -431,6 +445,37 @@ mod tests {
                 .expect_err("incomplete body must reject as Violation")
                 .reason,
             RefusalReason::Violation
+        );
+
+        // Wrong type-argument count passed to Reading::Applied / Reading::Alternative
+        // is an internal/handoff ForeignIdentity rather than an Unsupported construct.
+        let mut typed_with_param = TypedTrees::default();
+        let params = typed_with_param.data_type_parameters.insert_many([
+            crate::source_state::data::TypeParameter {
+                symbol: SymbolHandle::invalid(),
+                kind: crate::source_state::data::TypeParameterKind::Type,
+                bounds: Default::default(),
+                name: Default::default(),
+            },
+        ]);
+        let generic_machine = Machine {
+            type_parameters: params,
+            ..base
+        };
+        let generic_program = Program::new(&typed_with_param, false);
+        assert_eq!(
+            generic_program
+                .machine_shape(id, &generic_machine, &Reading::Applied(Vec::new()))
+                .expect_err("wrong Applied type arity must refuse as ForeignIdentity")
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            generic_program
+                .machine_shape(id, &generic_machine, &Reading::Alternative(Vec::new()))
+                .expect_err("wrong Alternative type arity must refuse as ForeignIdentity")
+                .reason,
+            RefusalReason::ForeignIdentity
         );
     }
 }
