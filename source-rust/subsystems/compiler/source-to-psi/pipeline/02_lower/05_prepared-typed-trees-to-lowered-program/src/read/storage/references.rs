@@ -308,9 +308,10 @@ impl Program<'_> {
             {
                 return Err(rejection);
             }
-            return Err(refuse_at(
+            return Err(crate::reject(
                 machine,
-                Unserved::Typing("borrow without a reference destination"),
+                source,
+                "borrow without a reference destination",
             ));
         };
         let ValueType::Record(row, _, _) = expected else {
@@ -1055,12 +1056,9 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             refusal.reason,
-            terminal_check_tables::RefusalReason::Unsupported
+            terminal_check_tables::RefusalReason::Violation
         );
-        assert_eq!(
-            refusal.detail,
-            "typing call that gives one lifetime two regions"
-        );
+        assert_eq!(refusal.detail, "call that gives one lifetime two regions");
     }
 
     #[test]

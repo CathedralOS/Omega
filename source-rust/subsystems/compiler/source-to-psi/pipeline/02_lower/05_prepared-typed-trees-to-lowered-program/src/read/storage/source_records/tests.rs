@@ -640,10 +640,15 @@ fn a_closed_marker_cannot_authorize_the_wrong_substituted_payload() {
         });
     let reference_application = fixture.apply(borrowed, borrowed);
     let mut program = Program::new(&fixture.typed, false);
-    program.elision = crate::read::regions::Elision::Members;
+    program.elision = crate::read::regions::Elision::Members(SymbolHandle::invalid());
     let refusal = program
         .record_at(machine(), reference_application)
         .unwrap_err();
+    assert_eq!(
+        refusal.reason,
+        terminal_check_tables::RefusalReason::Violation,
+        "{refusal:?}"
+    );
     assert!(
         refusal
             .detail

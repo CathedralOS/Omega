@@ -805,10 +805,16 @@ fn a_declared_qualified_byte_range_is_not_taken_as_builtin() {
     );
     // The declared operator already returns a view. An extra borrow of
     // that result cannot initialize a single-layer byte view.
-    let actual = verdict(&authored);
+    let actual = judge_build(&authored).unwrap();
+    let RouteVerdict::Rejected { violations, .. } = actual else {
+        panic!("expected a source violation: {actual:?}");
+    };
+    let [violation] = violations.as_slice() else {
+        panic!("expected one violation: {violations:?}");
+    };
     assert_eq!(
-        actual,
-        "typing borrow without a reference destination while reading the local binding of \
+        violation.statement,
+        "borrow without a reference destination while reading the local binding of \
          `prefix_length::entry::prefix` while reading the body of `prefix_length`"
     );
 
