@@ -93,13 +93,13 @@ fn each_expression_kind_outside_the_subset_is_refused_by_name() {
                 end: invalid,
                 end_inclusive: false,
             }),
-            Unsupported,
-            "expression range",
+            Violation,
+            "range expression cannot be evaluated as a standalone value",
         ),
         (
             ExpressionNode::ZeroValue(TypeReferenceHandle::invalid()),
-            Unsupported,
-            "expression zero value",
+            ForeignIdentity,
+            "zero value without a type reference",
         ),
         (
             ExpressionNode::TypeExpression(TypeReferenceHandle::invalid()),

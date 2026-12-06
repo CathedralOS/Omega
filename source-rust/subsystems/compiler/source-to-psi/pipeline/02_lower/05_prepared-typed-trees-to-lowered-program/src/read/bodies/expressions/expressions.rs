@@ -493,6 +493,44 @@ impl<'t> Program<'t> {
                     Qualification::NONE,
                 )
             }
+            ExpressionNode::ZeroValue(type_reference) => {
+                if !self.typed.contains_type_reference(*type_reference) {
+                    return Err(foreign(id, "zero value without a type reference"));
+                }
+                let value_type = self.local_type(id, *type_reference)?;
+                let ValueType::Scalar(scalar, qualification) = value_type else {
+                    return unserved("erased term of a data type");
+                };
+                if !qualification.is_none() {
+                    return Err(reject(
+                        id,
+                        source,
+                        "erased zero value cannot establish a qualified scalar domain",
+                    ));
+                }
+                self.zero_established(id, value_type, None, source)?;
+                let kind = match scalar {
+                    ScalarType::Boolean => ExpressionKind::Boolean(false),
+                    ScalarType::Integer(integer) => match integer.sign() {
+                        semantic_vocabulary::IntegerSign::Signed => {
+                            ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Signed(0))
+                        }
+                        semantic_vocabulary::IntegerSign::Unsigned => {
+                            ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(0))
+                        }
+                    },
+                    ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => {
+                        ExpressionKind::Float(semantic_vocabulary::IeeeFloatValue::Binary32(0))
+                    }
+                    ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => {
+                        ExpressionKind::Float(semantic_vocabulary::IeeeFloatValue::Binary64(0))
+                    }
+                    ScalarType::Callable(_) => {
+                        return Err(reject(id, source, "callable type has no zero value"));
+                    }
+                };
+                (kind, scalar, Qualification::NONE)
+            }
             _ => return unserved("erased term other than a literal or a binding"),
         };
         Ok(Expression {

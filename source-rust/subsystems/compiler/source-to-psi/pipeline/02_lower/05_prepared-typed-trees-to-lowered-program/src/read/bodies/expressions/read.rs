@@ -711,7 +711,13 @@ impl<'t> Program<'t> {
                 };
                 return self.borrow_value(id, slots, handle, expected, source);
             }
-            ExpressionNode::Range(_) => return unserved("range"),
+            ExpressionNode::Range(_) => {
+                return Err(reject(
+                    id,
+                    source,
+                    "range expression cannot be evaluated as a standalone value",
+                ));
+            }
             ExpressionNode::StructLiteral(literal) => {
                 self.expected = expected;
                 return self.record_literal(
@@ -724,7 +730,13 @@ impl<'t> Program<'t> {
                 );
             }
             ExpressionNode::String(bytes) => return self.byte_literal(id, bytes, expected, source),
-            ExpressionNode::ZeroValue(_) => return unserved("zero value"),
+            ExpressionNode::ZeroValue(type_reference) => {
+                if !typed.contains_type_reference(*type_reference) {
+                    return Err(foreign(id, "zero value without a type reference"));
+                }
+                let value_type = self.local_type(id, *type_reference)?;
+                return self.zero_value(id, value_type, None, source);
+            }
         };
         Ok(Expression {
             call_context: None,
