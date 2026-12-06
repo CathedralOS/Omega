@@ -641,6 +641,16 @@ impl Denotation {
         ev: TermHandle,
         goal: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if matches!(self.arena.get(prem), Term::Empty) {
+            return Ok(Some(self.empty_elim(goal, ev)));
+        }
+        if let Term::Pi { domain, codomain } = self.arena.get(prem)
+            && matches!(self.arena.get(codomain), Term::Empty)
+            && let Some(inh) = self.closed_inhabitant(domain)?
+        {
+            let absurd = self.app(ev, inh);
+            return Ok(Some(self.empty_elim(goal, absurd)));
+        }
         if let Some((ty, l, r)) = self.identity_parts(prem) {
             if self.arena.structurally_equal(ty, self.two) {
                 let left_lit = if self.arena.structurally_equal(l, self.two_one) {
@@ -2309,5 +2319,78 @@ mod tests {
             .is_err()
         );
         let _ = IntegerValue::Unsigned(0);
+    }
+
+    #[test]
+    fn value_equality_transport_refutes_inhabited_negation() {
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let v1 = ValueId::new(1).unwrap();
+        let x = ScalarTerm::value(v1, ScalarType::Integer(u64_ty));
+        let zero = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(0)).unwrap();
+        let one = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(1)).unwrap();
+        let context =
+            PropositionContext::from_value_types([(v1, ScalarType::Integer(u64_ty))]).unwrap();
+
+        let not_x_zero = Proposition::Implication {
+            premise: Box::new(Proposition::Equal(x.clone(), zero.clone())),
+            conclusion: Box::new(Proposition::Falsehood),
+        };
+        let refuted = Proposition::Implication {
+            premise: Box::new(Proposition::Truth),
+            conclusion: Box::new(Proposition::Falsehood),
+        };
+        let x_eq_zero = Proposition::Equal(x.clone(), zero);
+        let proof = ProofNode {
+            conclusion: refuted.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: not_x_zero.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: x_eq_zero.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        let checked = denote_bounded_certificate(
+            &context,
+            &refuted,
+            std::slice::from_ref(&not_x_zero),
+            std::slice::from_ref(&x_eq_zero),
+            &proof,
+        )
+        .expect("!(x == 0) with x == 0 transports to Truth -> Falsehood");
+        assert_eq!(
+            certificate_assumption_closure(&checked.arena, &checked.certificate).len(),
+            1,
+            "only the single integer input belongs in the assumption closure"
+        );
+
+        // Negative twin: `x == 1` does not inhabit `x == 0`, so `!(x == 0)` cannot become `Truth -> Falsehood`.
+        let x_eq_one = Proposition::Equal(x, one);
+        let bad = ProofNode {
+            conclusion: refuted.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: not_x_zero.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                equalities: vec![Arc::new(ProofNode {
+                    conclusion: x_eq_one.clone(),
+                    rule: ProofRule::SemanticAxiom { index: 0 },
+                })],
+            },
+        };
+        assert!(
+            denote_bounded_certificate(
+                &context,
+                &refuted,
+                std::slice::from_ref(&not_x_zero),
+                std::slice::from_ref(&x_eq_one),
+                &bad,
+            )
+            .is_err()
+        );
     }
 }
