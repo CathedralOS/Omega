@@ -1,6 +1,10 @@
-use arena::Arena;
+use crate::source_state::domain::DomainDefinition;
+use crate::source_state::operator::OperatorDefinition;
+use arena::{Arena, Handle, HandleKeyMap, HandleSpan, RootedArena};
+use language_core::OperatorSpelling;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
+use symbols::SymbolHandle;
 
 #[derive(Clone, Default)]
 pub(crate) struct DeclarationStorageIdentity(Arc<()>);
@@ -13,85 +17,11 @@ impl PartialEq for DeclarationStorageIdentity {
 impl Eq for DeclarationStorageIdentity {}
 
 #[derive(Clone)]
-pub struct SpelledDeclarationTable<T> {
-    arena: arena::RootedArena<T>,
-    identity: DeclarationStorageIdentity,
-}
-
-impl<T: Default> Default for SpelledDeclarationTable<T> {
-    fn default() -> Self {
-        Arena::default().into()
-    }
-}
-impl<T> From<Arena<T>> for SpelledDeclarationTable<T> {
-    fn from(arena: Arena<T>) -> Self {
-        Self::from(arena::RootedArena::from(arena))
-    }
-}
-impl<T> From<arena::RootedArena<T>> for SpelledDeclarationTable<T> {
-    fn from(arena: arena::RootedArena<T>) -> Self {
-        Self {
-            arena,
-            identity: DeclarationStorageIdentity::default(),
-        }
-    }
-}
-impl<T> Deref for SpelledDeclarationTable<T> {
-    type Target = arena::RootedArena<T>;
-    fn deref(&self) -> &Self::Target {
-        &self.arena
-    }
-}
-impl<T> DerefMut for SpelledDeclarationTable<T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.identity = DeclarationStorageIdentity::default();
-        &mut self.arena
-    }
-}
-impl<T> SpelledDeclarationTable<T> {
-    pub(crate) fn storage_identity(&self) -> DeclarationStorageIdentity {
-        self.identity.clone()
-    }
-}
-impl<T: PartialEq> PartialEq for SpelledDeclarationTable<T> {
-    fn eq(&self, other: &Self) -> bool {
-        self.arena == other.arena
-    }
-}
-impl<T: Eq> Eq for SpelledDeclarationTable<T> {}
-impl<T: std::fmt::Debug> std::fmt::Debug for SpelledDeclarationTable<T> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&self.arena, formatter)
-    }
-}
-
-impl<T: record_storage::Record> record_storage::Record for SpelledDeclarationTable<T> {
-    fn write(
-        &self,
-        output: &mut record_storage::RecordWriter,
-    ) -> Result<(), record_storage::RecordError> {
-        record_storage::Record::write(&self.arena, output)
-    }
-    fn read<Context>(
-        input: &mut record_storage::RecordReader<'_, Context>,
-    ) -> Result<Self, record_storage::RecordError> {
-        let identity_allocation =
-            record_storage::shared_allocation_bytes(std::alloc::Layout::new::<()>())
-                .ok_or_else(|| input.error("declaration storage identity allocation overflow"))?;
-        input.allocate(identity_allocation)?;
-        <arena::RootedArena<T> as record_storage::Record>::read(input).map(Self::from)
-    }
-}
-
-use crate::source_state::domain::DomainDefinition;
-use arena::{Handle, HandleKeyMap, HandleSpan, RootedArena};
-use symbols::SymbolHandle;
-
-#[derive(Clone)]
 pub struct DomainDeclarationTable {
     arena: RootedArena<DomainDefinition>,
     identity: DeclarationStorageIdentity,
     by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<DomainDefinition>>>>,
+    by_operator: Arc<HandleKeyMap<Handle<OperatorDefinition>, Vec<Handle<DomainDefinition>>>>,
 }
 
 impl Default for DomainDeclarationTable {
@@ -155,11 +85,12 @@ impl record_storage::Record for DomainDeclarationTable {
 }
 
 /// Mutable handle guard for a row in [`DomainDeclarationTable`]. Reindexes
-/// `by_symbol` on drop only if the domain's `symbol` changed.
+/// `by_symbol` and `by_operator` on drop only if those keys changed.
 pub struct DomainMut<'a> {
     table: &'a mut DomainDeclarationTable,
     handle: Handle<DomainDefinition>,
     old_symbol: SymbolHandle,
+    old_operators: HandleSpan<OperatorDefinition>,
 }
 
 impl Deref for DomainMut<'_> {
@@ -178,10 +109,17 @@ impl DerefMut for DomainMut<'_> {
 
 impl Drop for DomainMut<'_> {
     fn drop(&mut self) {
-        let new_symbol = self.table.arena.get(self.handle).symbol;
+        let (new_symbol, new_operators) = {
+            let domain = self.table.arena.get(self.handle);
+            (domain.symbol, domain.operators)
+        };
         if self.old_symbol != new_symbol {
             self.table
                 .reindex_symbol_change(self.handle, self.old_symbol, new_symbol);
+        }
+        if self.old_operators != new_operators {
+            self.table
+                .reindex_operators_change(self.handle, self.old_operators, new_operators);
         }
     }
 }
@@ -190,15 +128,23 @@ impl DomainDeclarationTable {
     pub fn from_rooted_arena(arena: RootedArena<DomainDefinition>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<DomainDefinition>>> =
             HandleKeyMap::default();
+        let mut by_operator: HandleKeyMap<
+            Handle<OperatorDefinition>,
+            Vec<Handle<DomainDefinition>>,
+        > = HandleKeyMap::default();
         for (handle, domain) in arena.iter() {
             if domain.symbol.is_valid() {
                 by_symbol.entry(domain.symbol).or_default().push(handle);
+            }
+            for operator in domain.operators.handles() {
+                by_operator.entry(operator).or_default().push(handle);
             }
         }
         Self {
             arena,
             identity: DeclarationStorageIdentity::default(),
             by_symbol: Arc::new(by_symbol),
+            by_operator: Arc::new(by_operator),
         }
     }
 
@@ -216,12 +162,21 @@ impl DomainDeclarationTable {
         let handle = self.arena.append_to_span(span, domain);
         let added = self.arena.len().saturating_sub(before_len);
         if added == 1 {
-            let symbol = self.arena.get(handle).symbol;
+            let (symbol, operators) = {
+                let row = self.arena.get(handle);
+                (row.symbol, row.operators)
+            };
             if symbol.is_valid() {
                 let rows = Arc::make_mut(&mut self.by_symbol)
                     .entry(symbol)
                     .or_default();
-                insert_domain_handle_ordered(rows, handle);
+                insert_handle_ordered(rows, handle);
+            }
+            if !operators.is_empty() {
+                let by_operator = Arc::make_mut(&mut self.by_operator);
+                for operator in operators.handles() {
+                    insert_handle_ordered(by_operator.entry(operator).or_default(), handle);
+                }
             }
         } else if added > 1 {
             self.record_span(*span);
@@ -245,11 +200,15 @@ impl DomainDeclarationTable {
 
     pub fn get_mut(&mut self, handle: Handle<DomainDefinition>) -> DomainMut<'_> {
         self.identity = DeclarationStorageIdentity::default();
-        let old_symbol = self.arena.get(handle).symbol;
+        let (old_symbol, old_operators) = {
+            let domain = self.arena.get(handle);
+            (domain.symbol, domain.operators)
+        };
         DomainMut {
             table: self,
             handle,
             old_symbol,
+            old_operators,
         }
     }
 
@@ -268,8 +227,18 @@ impl DomainDeclarationTable {
         self.by_symbol
             .get(&symbol)?
             .iter()
-            .find_map(|&handle| domain_roster_offset(roster, live_len, handle))
+            .find_map(|&handle| roster_offset(roster, live_len, handle))
             .map(|position| position as usize)
+    }
+
+    pub(crate) fn domains_owning_operator(
+        &self,
+        operator: Handle<OperatorDefinition>,
+    ) -> &[Handle<DomainDefinition>] {
+        self.by_operator
+            .get(&operator)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     fn reindex_symbol_change(
@@ -288,7 +257,27 @@ impl DomainDeclarationTable {
             }
         }
         if new_symbol.is_valid() {
-            insert_domain_handle_ordered(map.entry(new_symbol).or_default(), handle);
+            insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+        }
+    }
+
+    fn reindex_operators_change(
+        &mut self,
+        handle: Handle<DomainDefinition>,
+        old_operators: HandleSpan<OperatorDefinition>,
+        new_operators: HandleSpan<OperatorDefinition>,
+    ) {
+        let map = Arc::make_mut(&mut self.by_operator);
+        for operator in old_operators.handles() {
+            if let Some(rows) = map.get_mut(&operator) {
+                rows.retain(|&existing| existing != handle);
+                if rows.is_empty() {
+                    map.remove(&operator);
+                }
+            }
+        }
+        for operator in new_operators.handles() {
+            insert_handle_ordered(map.entry(operator).or_default(), handle);
         }
     }
 
@@ -296,11 +285,211 @@ impl DomainDeclarationTable {
         if span.is_empty() {
             return;
         }
-        let map = Arc::make_mut(&mut self.by_symbol);
+        let by_symbol = Arc::make_mut(&mut self.by_symbol);
+        let by_operator = Arc::make_mut(&mut self.by_operator);
         for (offset, domain) in self.arena.span_or_empty(span).iter().enumerate() {
+            let handle = span.handle_at(offset as u32);
             if domain.symbol.is_valid() {
-                insert_domain_handle_ordered(
-                    map.entry(domain.symbol).or_default(),
+                insert_handle_ordered(by_symbol.entry(domain.symbol).or_default(), handle);
+            }
+            for operator in domain.operators.handles() {
+                insert_handle_ordered(by_operator.entry(operator).or_default(), handle);
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct OperatorDeclarationTable {
+    arena: RootedArena<OperatorDefinition>,
+    by_spelling: Arc<HandleKeyMap<OperatorSpelling, Vec<Handle<OperatorDefinition>>>>,
+}
+
+impl Default for OperatorDeclarationTable {
+    fn default() -> Self {
+        Self::from_rooted_arena(RootedArena::default())
+    }
+}
+
+impl From<Arena<OperatorDefinition>> for OperatorDeclarationTable {
+    fn from(arena: Arena<OperatorDefinition>) -> Self {
+        Self::from_rooted_arena(arena.into())
+    }
+}
+
+impl From<RootedArena<OperatorDefinition>> for OperatorDeclarationTable {
+    fn from(arena: RootedArena<OperatorDefinition>) -> Self {
+        Self::from_rooted_arena(arena)
+    }
+}
+
+impl PartialEq for OperatorDeclarationTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.arena == other.arena
+    }
+}
+
+impl Eq for OperatorDeclarationTable {}
+
+impl std::fmt::Debug for OperatorDeclarationTable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.arena, formatter)
+    }
+}
+
+impl Deref for OperatorDeclarationTable {
+    type Target = RootedArena<OperatorDefinition>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.arena
+    }
+}
+
+impl record_storage::Record for OperatorDeclarationTable {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        record_storage::Record::write(&self.arena, output)
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        <RootedArena<OperatorDefinition> as record_storage::Record>::read(input)
+            .map(Self::from_rooted_arena)
+    }
+}
+
+/// Mutable handle guard for a row in [`OperatorDeclarationTable`]. Reindexes
+/// `by_spelling` on drop only if the operator's `spelling` changed.
+pub struct OperatorMut<'a> {
+    table: &'a mut OperatorDeclarationTable,
+    handle: Handle<OperatorDefinition>,
+    old_spelling: Option<OperatorSpelling>,
+}
+
+impl Deref for OperatorMut<'_> {
+    type Target = OperatorDefinition;
+
+    fn deref(&self) -> &Self::Target {
+        self.table.arena.get(self.handle)
+    }
+}
+
+impl DerefMut for OperatorMut<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.table.arena.get_mut(self.handle)
+    }
+}
+
+impl Drop for OperatorMut<'_> {
+    fn drop(&mut self) {
+        let new_spelling = self.table.arena.get(self.handle).spelling;
+        if self.old_spelling != new_spelling {
+            self.table
+                .reindex_spelling_change(self.handle, self.old_spelling, new_spelling);
+        }
+    }
+}
+
+impl OperatorDeclarationTable {
+    pub fn from_rooted_arena(arena: RootedArena<OperatorDefinition>) -> Self {
+        let mut by_spelling: HandleKeyMap<OperatorSpelling, Vec<Handle<OperatorDefinition>>> =
+            HandleKeyMap::default();
+        for (handle, operator) in arena.iter() {
+            if let Some(spelling) = operator.spelling {
+                by_spelling.entry(spelling).or_default().push(handle);
+            }
+        }
+        Self {
+            arena,
+            by_spelling: Arc::new(by_spelling),
+        }
+    }
+
+    pub fn append_to_span(
+        &mut self,
+        span: &mut HandleSpan<OperatorDefinition>,
+        operator: OperatorDefinition,
+    ) -> Handle<OperatorDefinition> {
+        let before_len = self.arena.len();
+        let handle = self.arena.append_to_span(span, operator);
+        let added = self.arena.len().saturating_sub(before_len);
+        if added == 1 {
+            if let Some(spelling) = self.arena.get(handle).spelling {
+                let rows = Arc::make_mut(&mut self.by_spelling)
+                    .entry(spelling)
+                    .or_default();
+                insert_handle_ordered(rows, handle);
+            }
+        } else if added > 1 {
+            self.record_span(*span);
+        }
+        handle
+    }
+
+    pub fn project(
+        &mut self,
+        span: HandleSpan<OperatorDefinition>,
+        keep: impl FnMut(&OperatorDefinition) -> bool,
+    ) -> HandleSpan<OperatorDefinition> {
+        let before_len = self.arena.len();
+        let projected = self.arena.project(span, keep);
+        if self.arena.len() > before_len {
+            self.record_span(projected);
+        }
+        projected
+    }
+
+    pub fn get_mut(&mut self, handle: Handle<OperatorDefinition>) -> OperatorMut<'_> {
+        let old_spelling = self.arena.get(handle).spelling;
+        OperatorMut {
+            table: self,
+            handle,
+            old_spelling,
+        }
+    }
+
+    pub(crate) fn handles_for_spelling(
+        &self,
+        spelling: OperatorSpelling,
+    ) -> &[Handle<OperatorDefinition>] {
+        self.by_spelling
+            .get(&spelling)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    fn reindex_spelling_change(
+        &mut self,
+        handle: Handle<OperatorDefinition>,
+        old_spelling: Option<OperatorSpelling>,
+        new_spelling: Option<OperatorSpelling>,
+    ) {
+        let map = Arc::make_mut(&mut self.by_spelling);
+        if let Some(spelling) = old_spelling
+            && let Some(rows) = map.get_mut(&spelling)
+        {
+            rows.retain(|&existing| existing != handle);
+            if rows.is_empty() {
+                map.remove(&spelling);
+            }
+        }
+        if let Some(spelling) = new_spelling {
+            insert_handle_ordered(map.entry(spelling).or_default(), handle);
+        }
+    }
+
+    fn record_span(&mut self, span: HandleSpan<OperatorDefinition>) {
+        if span.is_empty() {
+            return;
+        }
+        let by_spelling = Arc::make_mut(&mut self.by_spelling);
+        for (offset, operator) in self.arena.span_or_empty(span).iter().enumerate() {
+            if let Some(spelling) = operator.spelling {
+                insert_handle_ordered(
+                    by_spelling.entry(spelling).or_default(),
                     span.handle_at(offset as u32),
                 );
             }
@@ -308,12 +497,12 @@ impl DomainDeclarationTable {
     }
 }
 
-fn domain_roster_offset(
-    roster: HandleSpan<DomainDefinition>,
+pub(crate) fn roster_offset<T>(
+    roster: HandleSpan<T>,
     live_len: u32,
-    handle: Handle<DomainDefinition>,
+    handle: Handle<T>,
 ) -> Option<u32> {
-    if handle.generation() != roster.start().generation() {
+    if live_len == 0 || handle.generation() != roster.start().generation() {
         return None;
     }
     let offset = handle
@@ -322,10 +511,7 @@ fn domain_roster_offset(
     (offset < live_len).then_some(offset)
 }
 
-fn insert_domain_handle_ordered(
-    rows: &mut Vec<Handle<DomainDefinition>>,
-    handle: Handle<DomainDefinition>,
-) {
+fn insert_handle_ordered<T>(rows: &mut Vec<Handle<T>>, handle: Handle<T>) {
     match rows.last() {
         None => rows.push(handle),
         Some(last) if last.arena_index() < handle.arena_index() => rows.push(handle),
@@ -346,17 +532,20 @@ mod tests {
     use std::alloc::Layout;
 
     #[test]
-    fn record_recovery_charges_rooted_storage_and_its_fresh_identity() {
-        let original = SpelledDeclarationTable::<u32>::default();
+    fn domain_record_recovery_charges_rooted_storage_and_its_fresh_identity() {
+        let original = DomainDeclarationTable::default();
         let limits = RecordLimits::default();
         let bytes = encode(&original, limits).unwrap();
-        assert_eq!(bytes, encode(&Arena::<u32>::new(), limits).unwrap());
+        assert_eq!(
+            bytes,
+            encode(&Arena::<DomainDefinition>::new(), limits).unwrap()
+        );
         let identity = shared_allocation_bytes(Layout::new::<()>()).unwrap();
-        let rooted = shared_allocation_bytes(Layout::new::<u32>()).unwrap()
-            + shared_allocation_bytes(Layout::new::<Vec<u32>>()).unwrap()
-            + std::mem::size_of::<Arc<Vec<u32>>>();
+        let rooted = shared_allocation_bytes(Layout::new::<DomainDefinition>()).unwrap()
+            + shared_allocation_bytes(Layout::new::<Vec<DomainDefinition>>()).unwrap()
+            + std::mem::size_of::<Arc<Vec<DomainDefinition>>>();
         assert!(
-            decode::<arena::RootedArena<u32>>(
+            decode::<arena::RootedArena<DomainDefinition>>(
                 &bytes,
                 RecordLimits {
                     allocation: rooted,
@@ -367,7 +556,7 @@ mod tests {
         );
         for allocation in [identity, rooted, rooted + identity - 1] {
             assert!(
-                decode::<SpelledDeclarationTable<u32>>(
+                decode::<DomainDeclarationTable>(
                     &bytes,
                     RecordLimits {
                         allocation,
@@ -377,7 +566,7 @@ mod tests {
                 .is_err()
             );
         }
-        let recovered: SpelledDeclarationTable<u32> = decode(
+        let recovered: DomainDeclarationTable = decode(
             &bytes,
             RecordLimits {
                 allocation: rooted + identity,

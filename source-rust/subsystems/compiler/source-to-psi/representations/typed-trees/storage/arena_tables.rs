@@ -38,7 +38,7 @@ pub struct TypedTreeTables {
     pub machines: MachineDeclarationTable,
     pub measures: arena::RootedArena<measure::MeasureDefinition>,
     pub measure_path_members: arena::RootedArena<crate::source_state::name::Identifier>,
-    pub operators: SpelledDeclarationTable<crate::source_state::operator::OperatorDefinition>,
+    pub operators: OperatorDeclarationTable,
     pub machine_owned_data: arena::RootedArena<machine::OwnedData>,
     pub machine_trait_conformances: arena::RootedArena<machine::TraitConformance>,
     pub machine_states: arena::RootedArena<crate::source_state::state::State>,

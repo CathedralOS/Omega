@@ -1,11 +1,10 @@
 use super::*;
-use crate::source_state::SpelledDeclarationTable;
+use crate::source_state::OperatorDeclarationTable;
 use crate::source_state::domain::DomainDefinition;
 use crate::source_state::name::Identifier;
 use crate::source_state::signature::StateParameter;
 use crate::source_symbols::SymbolTableBuilder;
 use arena::{Arena, Handle, HandleSpan};
-use std::sync::Arc;
 use symbols::{SymbolKind, SymbolNameRef};
 
 fn rows<T: Default>(values: Vec<T>, generation: u32) -> Arena<T> {
@@ -381,18 +380,9 @@ fn compare(program: &TypedTrees, unsigned: TypeReferenceHandle, signed: TypeRefe
 fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() {
     let (mut program, unsigned, signed) = fixture();
     compare(&program, unsigned, signed);
-    let first = program
-        .operator_spelling_rows(OperatorSpelling::Add)
-        .unwrap();
-    assert_eq!(first.len(), 4);
-    assert!(
-        Arc::ptr_eq(
-            &first,
-            &program
-                .operator_spelling_rows(OperatorSpelling::Add)
-                .unwrap()
-        ),
-        "use-site queries share only raw rows"
+    assert_eq!(
+        program.operator_spelling_rows(OperatorSpelling::Add).len(),
+        4
     );
     let roots = program.roots.operators;
     program.roots.operators = HandleSpan::empty();
@@ -404,9 +394,6 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
     compare(&program, unsigned, signed);
     program.roots.domain_definitions = domains;
     compare(&program, unsigned, signed);
-    let first = program
-        .operator_spelling_rows(OperatorSpelling::Add)
-        .unwrap();
     let site = source_text::SourceSpan::default();
     assert_ne!(
         identities(&resolve_spelling_for_operand_types(
@@ -428,12 +415,6 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
     machine.spelling = Some(OperatorSpelling::Divide);
     program.tables.machines = rows(vec![machine], 1).into();
     compare(&program, unsigned, signed);
-    assert!(Arc::ptr_eq(
-        &first,
-        &program
-            .operator_spelling_rows(OperatorSpelling::Add)
-            .unwrap()
-    ));
     let name = program
         .operator_path_members
         .insert_many([Identifier::from("RenamedView")]);
@@ -443,20 +424,11 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
         .get_mut(Handle::from_parts(4, 1))
         .name = name;
     compare(&program, unsigned, signed);
-    assert!(!Arc::ptr_eq(
-        &first,
-        &program
-            .operator_spelling_rows(OperatorSpelling::Add)
-            .unwrap()
-    ));
 
     program.roots.machine_token_bindings = program.roots.operators;
     compare(&program, unsigned, signed);
     assert_eq!(
-        program
-            .operator_spelling_rows(OperatorSpelling::Add)
-            .unwrap()
-            .len(),
+        program.operator_spelling_rows(OperatorSpelling::Add).len(),
         4
     );
     let domain = program.roots.domain_definitions.start();
@@ -472,14 +444,8 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
     compare(&branch, unsigned, signed);
     compare(&program, unsigned, signed);
     assert_ne!(
-        branch
-            .operator_spelling_rows(OperatorSpelling::Add)
-            .unwrap()
-            .len(),
-        program
-            .operator_spelling_rows(OperatorSpelling::Add)
-            .unwrap()
-            .len()
+        branch.operator_spelling_rows(OperatorSpelling::Add).len(),
+        program.operator_spelling_rows(OperatorSpelling::Add).len()
     );
 
     let mut values = program
@@ -492,9 +458,6 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
     program.tables.operators = rows(values, 1).into();
     compare(&program, unsigned, signed);
     let revision = program.tables.operators.revision();
-    let prior_rows = program
-        .operator_spelling_rows(OperatorSpelling::Add)
-        .unwrap();
     let mut replacement = program
         .tables
         .operators
@@ -505,12 +468,6 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
     program.tables.operators = rows(replacement, 1).into();
     assert_ne!(program.tables.operators.revision(), revision);
     compare(&program, unsigned, signed);
-    assert!(!Arc::ptr_eq(
-        &prior_rows,
-        &program
-            .operator_spelling_rows(OperatorSpelling::Add)
-            .unwrap()
-    ));
     let mut domains = program
         .tables
         .domain_definitions
@@ -522,9 +479,6 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
     program.tables.domain_definitions = rows(domains, 1).into();
     compare(&program, unsigned, signed);
     let revision = program.tables.domain_definitions.revision();
-    let prior_rows = program
-        .operator_spelling_rows(OperatorSpelling::Add)
-        .unwrap();
     let mut replacement = program
         .tables
         .domain_definitions
@@ -536,12 +490,6 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
     program.tables.domain_definitions = rows(replacement, 1).into();
     assert_ne!(program.tables.domain_definitions.revision(), revision);
     compare(&program, unsigned, signed);
-    assert!(!Arc::ptr_eq(
-        &prior_rows,
-        &program
-            .operator_spelling_rows(OperatorSpelling::Add)
-            .unwrap()
-    ));
     let machine = program.tables.operators.get(Handle::from_parts(4, 1));
     assert!(
         crate::source_state::domain::domain_by_symbol(&program, machine.home_domain).is_none(),
@@ -585,10 +533,9 @@ fn token_rosters_match_original_discovery_across_owned_mutations_and_recovery() 
         )
         .unwrap()
     );
-    let restored: SpelledDeclarationTable<OperatorDefinition> =
+    let restored: OperatorDeclarationTable =
         record_storage::decode(&bytes, record_storage::RecordLimits::default()).unwrap();
     assert_eq!(restored, program.tables.operators);
-    assert!(restored.storage_identity() != program.tables.operators.storage_identity());
     let domain_bytes =
         record_storage::encode(&domain_arena, record_storage::RecordLimits::default()).unwrap();
     assert_eq!(
