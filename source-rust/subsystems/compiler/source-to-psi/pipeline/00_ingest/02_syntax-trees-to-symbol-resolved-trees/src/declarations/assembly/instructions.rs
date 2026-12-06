@@ -321,13 +321,26 @@ pub(super) fn prepare_instruction(
                 )?;
             }
             if contract.shape == AsmInstructionShape::RegisterMove {
+                let dst_is_cr2 = is_bare_identifier(syntax_trees, destination, "cr2");
+                let src_is_cr2 = is_bare_identifier(syntax_trees, source, "cr2");
                 let dst_is_cr3 = is_bare_identifier(syntax_trees, destination, "cr3");
                 let src_is_cr3 = is_bare_identifier(syntax_trees, source, "cr3");
-                if dst_is_cr3 && src_is_cr3 {
+                if dst_is_cr2 {
                     return Err(error(
                         mnemonic_site,
                         ResolutionRefusalKind::InvalidAssemblyOperand,
-                        "asm instruction `mov` cannot transfer `cr3` directly to `cr3`",
+                        "asm instruction `mov` cannot write read-only control register `cr2`",
+                    ));
+                }
+                if dst_is_cr3 && (src_is_cr3 || src_is_cr2) {
+                    return Err(error(
+                        mnemonic_site,
+                        ResolutionRefusalKind::InvalidAssemblyOperand,
+                        if src_is_cr3 {
+                            "asm instruction `mov` cannot transfer `cr3` directly to `cr3`"
+                        } else {
+                            "asm instruction `mov` cannot transfer `cr2` directly to `cr3`"
+                        },
                     ));
                 }
                 if dst_is_cr3 {
@@ -352,6 +365,33 @@ pub(super) fn prepare_instruction(
                     return Ok(PreparedInstruction::new(
                         asm_intrinsic_call(syntax_trees, mnemonic, "asm#write_cr3", arguments),
                         cr3_contract,
+                    ));
+                }
+                if src_is_cr2 {
+                    let Some(AsmCatalogEntry::Contract(cr2_contract)) =
+                        asm_catalog_entry("read_cr2")
+                    else {
+                        unreachable!("read_cr2 contract must exist");
+                    };
+                    if operands.next().is_some() {
+                        return Err(error(
+                            mnemonic_site,
+                            ResolutionRefusalKind::InvalidAssemblyOperand,
+                            format!(
+                                "assembly instruction `{}` has extra operands",
+                                mnemonic.as_str(syntax_trees)
+                            ),
+                        ));
+                    }
+                    return Ok(PreparedInstruction::new(
+                        asm_intrinsic_result_assignment(
+                            syntax_trees,
+                            mnemonic,
+                            "asm#read_cr2",
+                            HandleSpan::empty(),
+                            destination,
+                        ),
+                        cr2_contract,
                     ));
                 }
                 if src_is_cr3 {

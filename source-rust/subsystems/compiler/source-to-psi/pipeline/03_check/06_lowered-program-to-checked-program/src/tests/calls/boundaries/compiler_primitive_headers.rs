@@ -2710,6 +2710,34 @@ reaches |assembly|::PortIo
 "#,
     );
 
+    // 1b. `mov reg, cr2`: reads faulting linear address under `MachineControl` without granting memory authority.
+    assert_accepted(
+        "mov reg, cr2 under MachineControl reach",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main() -> u64
+reaches |assembly|::MachineControl
+{
+    mutable fault_addr: u64 = 0;
+    asm { mov fault_addr, cr2 }
+    fault_addr
+}
+"#,
+    );
+    assert_rejected(
+        "mov reg, cr2 without MachineControl reach",
+        r#"use {omega}/language/core/assembly.omg;
+
+machine main() -> u64
+reaches |assembly|::PortIo
+{
+    mutable fault_addr: u64 = 0;
+    asm { mov fault_addr, cr2 }
+    fault_addr
+}
+"#,
+    );
+
     // 2. `iretq`: Ring-0, Ring-3, `@frame`, linear ack, and negative twins.
     assert_accepted(
         "iretq Ring-0 5-operand exit",
