@@ -1283,18 +1283,41 @@ impl Projection {
         &self,
         mut position_exists: impl FnMut(Position) -> bool,
     ) -> Option<&[StructuralPathSegment]> {
+        self.input_before_windows(
+            |step| matches!(step, AddressStep::Window { at, .. } if position_exists(*at)),
+        )
+    }
+
+    /// An exported window has lost its bounds in the caller, but every byte
+    /// still belongs to the enclosing input. Use this only to check permissions
+    /// on that entire backing after its inline storage type is established.
+    pub(crate) fn enclosing_window_input_path(
+        &self,
+        mut position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<&[StructuralPathSegment]> {
+        self.input_before_windows(|step| match step {
+            AddressStep::Window { at, .. } => position_exists(*at),
+            AddressStep::ErasedWindow { .. } => true,
+            _ => false,
+        })
+    }
+
+    fn input_before_windows(
+        &self,
+        accepts: impl FnMut(&AddressStep) -> bool,
+    ) -> Option<&[StructuralPathSegment]> {
         if self.indirect || self.is_native_enclosing_storage() {
             return None;
         }
         let address = self.address.as_deref()?;
-        let start = address
-            .iter()
-            .position(|step| matches!(step, AddressStep::Window { .. }))?;
+        let start = address.iter().position(|step| {
+            matches!(
+                step,
+                AddressStep::Window { .. } | AddressStep::ErasedWindow { .. }
+            )
+        })?;
         let (first, windows) = address.split_at(start);
-        if !windows
-            .iter()
-            .all(|step| matches!(step, AddressStep::Window { at, .. } if position_exists(*at)))
-        {
+        if !windows.iter().all(accepts) {
             return None;
         }
         match first {
