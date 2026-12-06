@@ -1,0 +1,18 @@
+[package]
+name = "psi-to-admitted-native-inputs"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+path = "admit_inputs.rs"
+
+[dependencies]
+admitted-native-inputs = { path = "../../../representations/admitted-native-inputs" }
+admitted-native-inputs-issuer = { path = "../../../representations/admitted-native-inputs/issuer" }
+provider-demand = { path = "../../../representations/admitted-native-inputs/provider-demand" }
+psi-authorization = { path = "../../../../psi/artifact/authorization" }
+
+[dev-dependencies]
+terminal-codec = { path = "../../../../psi/artifact/codec" }
+terminal-psi = { path = "../../../../psi" }

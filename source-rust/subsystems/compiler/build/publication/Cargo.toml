@@ -8,7 +8,7 @@ version.workspace = true
 path = "publication.rs"
 
 [dependencies]
-native-artifact = { path = "../../psi-to-native/pipeline/15_objects-to-image/native-artifact" }
+native-artifact = { path = "../../psi-to-native/pipeline/03_emit/15_objects-to-image/native-artifact" }
 platform-custody = { path = "../../../../foundation/filesystem" }
 target = { path = "../../psi-to-native/targets/target" }
 terminal-codec = { path = "../../psi/artifact/codec" }
@@ -16,6 +16,6 @@ psi-authorization = { path = "../../psi/artifact/authorization" }
 target-bound-proposal = { path = "../../psi-to-native/representations/target-bound-program/proposal" }
 
 [dev-dependencies]
-image = { path = "../../psi-to-native/pipeline/15_objects-to-image/image" }
-image-macho = { path = "../../psi-to-native/pipeline/15_objects-to-image/image-macho" }
+image = { path = "../../psi-to-native/pipeline/03_emit/15_objects-to-image/image" }
+image-macho = { path = "../../psi-to-native/pipeline/03_emit/15_objects-to-image/image-macho" }
 native-object = { path = "../../psi-to-native/representations/object-file" }
