@@ -11,7 +11,7 @@ fn recycled(root: &str, path: &str) -> bool {
         .is_ok_and(|relative| relative.iter().any(|component| component == "_recycling"))
 }
 
-pub(super) const NATIVE_STAGES: [&str; 12] = [
+pub(super) const NATIVE_STAGES: [&str; 11] = [
     "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_target-bound-program-to-abstract-operations",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations",
@@ -21,7 +21,6 @@ pub(super) const NATIVE_STAGES: [&str; 12] = [
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/13_resolved-layout-to-placed-functions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/14_placed-functions-to-objects",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image",
 ];
@@ -832,7 +831,7 @@ mod tests {
         packages.push(pkg(
             "image-emission",
             native_stages::IMAGE_EMISSION,
-            &[(name(NATIVE_STAGES[10]), NATIVE_STAGES[10], None)],
+            &[(name(NATIVE_STAGES[9]), NATIVE_STAGES[9], None)],
         ));
         packages.push(pkg(
             "native-artifact",
@@ -871,7 +870,7 @@ mod tests {
         .collect();
         let stage_06 = name(NATIVE_STAGES[4]);
         let stage_07_name = name(NATIVE_STAGES[5]);
-        let stage_14 = name(NATIVE_STAGES[10]);
+        let stage_14 = name(NATIVE_STAGES[9]);
         for chain in [
             format!(": {stage_07_name} -> {stage_06} "),
             format!(": {stage_07_name} -> shared -> {stage_06} "),

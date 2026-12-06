@@ -912,7 +912,7 @@ fn object_publication_rejects_placed_code_from_a_different_program() {
         .unwrap();
     assert!(identify(&other, Arc::clone(&encoding.frame)).is_err());
     assert!(
-        function_layout::validate_optimized_fixed_frame_text_section(
+        placement::validate_optimized_fixed_frame_text_section(
             object.source(),
             boundary.fragment_source().frame_application_for_audit(),
         )
