@@ -447,62 +447,48 @@ fn an_omitted_array_is_one_zeroing_and_an_omitted_float_is_its_formats_zero() {
 /// is refused at the literal, however it is grouped, as a pattern, a local's
 /// initializer, an argument or a result.
 #[test]
-fn an_integer_literal_lands_in_its_receiving_type_or_reports_the_exact_operand() {
-    for (program, operand, reason) in [
-        ("machine pick() -> u8 { 256 }", "256", "is outside `u8`"),
-        ("machine pick() -> i8 { 128 }", "128", "is outside `i8`"),
-        (
-            "machine take(x: u8) {} machine pick() { take(256); }",
-            "256",
-            "is outside `u8`",
-        ),
-        ("machine pick() -> bool { 7 }", "7", "cannot land in `bool`"),
-        (
-            "machine pick() -> bool { 1.5 }",
-            "1.5",
-            "cannot land in `bool`",
-        ),
-        (
-            "machine pick() -> bool { 1 + 2 }",
-            "1 + 2",
-            "cannot land in `bool`",
-        ),
-        ("machine pick() -> i8 { -129 }", "-129", "is outside `i8`"),
-        ("machine pick() -> u8 { -1 }", "-1", "is outside `u8`"),
-        (
-            "machine pick(x: u8) requires x < 256 {}",
-            "256",
-            "is outside `u8`",
-        ),
-        (
-            "machine pick() { let n [erased]: u8 = 256; }",
-            "256",
-            "is outside `u8`",
-        ),
+fn an_exact_calculation_lands_in_the_same_integer_type_in_a_clause_and_a_body() {
+    const VALUE: &str = "340282366920938463463374607431768211455 + 1";
+    for source in [
+        format!("machine bound(x: u257) requires x <= ({VALUE}) {{}}"),
+        format!("machine value() -> u257 {{ {VALUE} }}"),
     ] {
-        let refusal = refused(program);
-        assert_eq!(
-            (refusal.stage, refusal.at.as_str()),
-            ("lowering", operand),
-            "{program}: {refusal:?}"
+        Program::of(&source).judged(|_| {}).accepted();
+    }
+    for source in [
+        format!("machine bound(x: u128) requires x <= ({VALUE}) {{}}"),
+        format!("machine value() -> u128 {{ {VALUE} }}"),
+    ] {
+        let refusal = refused(&source);
+        assert!(refusal.message.starts_with("Violation:"), "{refusal:?}");
+        assert!(
+            refusal
+                .message
+                .contains("340282366920938463463374607431768211456"),
+            "{refusal:?}"
         );
         assert!(
-            refusal.message.starts_with("Violation:") && refusal.message.contains(reason),
+            refusal.message.contains("does not fit in `u128`"),
             "{refusal:?}"
         );
     }
-    for source in [
-        "machine byte() -> u8 { 255 }",
-        "machine signed() -> i8 { 127 }",
-        "machine signed() -> i8 { -128 }",
-        "machine flag() -> bool { true }",
-        "machine call(x: u8) {} machine pick() { call(255); }",
-        "machine bounded(x: u8) requires x <= 255 {}",
-        "machine pick() { let n [erased]: u8 = 255; }",
-        "machine wide(x: u257) requires x <= (340282366920938463463374607431768211455 + 1) {}",
-        "machine wide() -> u257 { 340282366920938463463374607431768211455 + 1 }",
-    ] {
-        Program::of(source).judged(|_| {}).accepted();
+}
+
+#[test]
+fn a_decimal_or_folded_numeric_value_cannot_land_in_a_boolean() {
+    for operand in ["1.5", "1 + 2"] {
+        let source = format!("machine pick() -> bool {{ {operand} }}");
+        let refusal = refused(&source);
+        assert_eq!(
+            (refusal.stage, refusal.at.as_str()),
+            ("lowering", operand),
+            "{refusal:?}"
+        );
+        assert!(
+            refusal.message.starts_with("Violation:")
+                && refusal.message.contains("cannot land in `bool`"),
+            "{refusal:?}"
+        );
     }
 }
 

@@ -87,7 +87,7 @@
     "omega_status": "planned",
     "spec": "wiki/spec/language/numeric_values.md",
     "task": null,
-    "summary": "Fixed-width integers from 65 to 4096 bits lower natively as stack-backed N-limb values with zero hidden allocation across all five hosted targets."
+    "summary": "Fixed-width integers from 65 to 4096 bits lower natively as stack-backed N-limb values with zero hidden allocation across all six hosted targets."
   },
   {
     "area": "Core Language",
@@ -96,7 +96,16 @@
     "omega_status": "planned",
     "spec": "wiki/spec/language/numeric_values.md",
     "task": null,
-    "summary": "Unbounded mathematical `i`/`u` carriers, exact math `/`, quotient/remainder bounds, checked bridges, and guarded mathematical match clauses work in the Rust compiler."
+    "summary": "Unbounded mathematical `i`/`u` carriers, exact math `/`, quotient/remainder bounds, checked bridges, and guarded mathematical match clauses work in the Rust compiler (`unbounded_integer_ops` twins)."
+  },
+  {
+    "area": "Core Language",
+    "name": "Width-1 integers (`u1`/`i1`) & checked SIMD vectors",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
+    "spec": "wiki/spec/language/simd.md",
+    "task": null,
+    "summary": "Width-1 `u1`/`i1` range checking (`width_one_integers`) and checked `asm` SIMD (`i16x8` `vpaddw`/`vpsraw` in `simd_lane_bounds`) pass native + Psi twins."
   },
   {
     "area": "Proofs & Safety",
@@ -141,7 +150,16 @@
     "omega_status": "in_progress",
     "spec": "wiki/spec/language/effects.md",
     "task": null,
-    "summary": "Call graphs statically track which external services (filesystem, network, unsafe) any machine or dependency can reach."
+    "summary": "Call graphs statically track which external services (filesystem, network, unsafe) any machine or dependency can reach, including `reaches <= Bound`, `crashes? Abort`, 3-state `suspends?`/`blocks?`, and `const F` callback ceilings."
+  },
+  {
+    "area": "Proofs & Safety",
+    "name": "Bounded proof floor (`--floor-only`) & `IntegerMultiplyOrder`",
+    "rust_status": "implemented",
+    "omega_status": "in_progress",
+    "spec": "wiki/spec/proofs/foundation.md",
+    "task": null,
+    "summary": "Explicit `--check --floor-only` proof-floor discharge (`floor_only_discharge`) and `IntegerMultiplyOrder` (`0 <= a && b <= c => a * b <= a * c`) pass verified twins."
   },
   {
     "area": "Proofs & Safety",
@@ -195,7 +213,7 @@
     "omega_status": "in_progress",
     "spec": "wiki/spec/layouts/plans.md",
     "task": null,
-    "summary": "Explicit record layout plans, fixed-size arrays, byte views, and proof-gated recasts."
+    "summary": "Explicit record layout plans, fixed-size arrays, byte views, `FieldAccess::External` MMIO policies (`device_access_mmio`), and proof-gated recasts."
   },
   {
     "area": "Memory & Layouts",
@@ -240,7 +258,7 @@
     "omega_status": "in_progress",
     "spec": "wiki/spec/build/declarations.md",
     "task": null,
-    "summary": "Declarative `build.omg` products, `omega.lock` dependency pinning, and reachability audits."
+    "summary": "Declarative `build.omg` products, `omega.lock` dependency pinning, `ProgramLaunch` grants (`--allow ProgramLaunch`), `Build::exclude_service`, and reachability audits."
   },
   {
     "area": "Build & Packages",
@@ -271,12 +289,12 @@
   },
   {
     "area": "Targets & Self-Hosting",
-    "name": "Native ELF, Mach-O & PE (Linux x86-64/ARM64, macOS ARM64, Windows x86-64)",
+    "name": "Native ELF, Mach-O & PE (Linux x64/ARM64, macOS ARM64/x64, Windows x64)",
     "rust_status": "implemented",
     "omega_status": "in_progress",
     "spec": "wiki/spec/build/command_line.md",
     "task": null,
-    "summary": "Direct native executable emission across all four established desktop/server targets, verified against Psi."
+    "summary": "Direct native executable emission across all five verified desktop/server targets (including `macos_x86_64`), verified against Psi."
   },
   {
     "area": "Targets & Self-Hosting",
@@ -294,6 +312,6 @@
     "omega_status": "in_progress",
     "spec": "wiki/spec/build/compiler_request.md",
     "task": null,
-    "summary": "Rust compiler serves as the reference compiler; `source/application/construction` achieved bit-for-bit Gen1→Gen2→Gen3 Alpha self-rebuild, while peer bootstrap routes continue in `TASKS_BOOTSTRAP.md`."
+    "summary": "Rust compiler serves as the reference compiler; the Omega-written compiler (`source/`) achieved bit-exact Stage-3/Stage-4 self-hosting (`#9130`, `286/286` `--self-test`), while `spec_parity.py` tracks full `samples/spec/` parity."
   }
 ]

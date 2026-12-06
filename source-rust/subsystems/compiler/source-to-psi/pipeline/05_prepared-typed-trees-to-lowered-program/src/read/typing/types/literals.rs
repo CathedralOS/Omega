@@ -315,44 +315,49 @@ impl Program<'_> {
 
     /// An integer literal's value and type: the type stage 04 landed it in,
     /// or else the type its context expects. Both, when present, must agree.
-    /// A scratch carrier for a symbolic width is not an authored destination.
     pub(in crate::read) fn literal_carrier(
         &self,
         id: MachineId,
         literal: &numeric_literals::IntegerLiteral,
         expected: Option<ScalarType>,
-        destination: Option<SourceOrigin>,
+        source: crate::SourceOrigin,
     ) -> Checked<IntegerType> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
         let landed = literal
             .landing()
             .map(|landing| landed_type(landing.landed_type, id))
             .transpose()?;
         let scalar_type = match (landed, expected) {
             (Some(landed), Some(expected)) if landed != expected => {
-                let Some(source) = destination else {
-                    return Err(refuse_at(id, Unserved::Typing("literal landed type")));
-                };
                 return Err(crate::reject(
                     id,
                     source,
                     format!(
-                        "this literal has scalar carrier `{}` but its context requires `{}`: there is no implicit scalar conversion at a receiving type",
+                        "this literal has scalar carrier `{}` but its context requires `{}`: \
+                         there is no implicit scalar conversion at a receiving type",
                         crate::read::rejections::scalar_named(landed),
                         crate::read::rejections::scalar_named(expected),
                     ),
                 ));
             }
             (Some(scalar_type), _) | (None, Some(scalar_type)) => scalar_type,
-            (None, None) => return unserved("anonymous integer literal without an expected type"),
+            (None, None) => {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    "this anonymous integer literal has no expected integer type: add a type \
+                     suffix or supply an integer destination",
+                ));
+            }
         };
-        if let Some(source) = destination {
-            require_numeric_destination(id, Some(scalar_type), source)?;
-        }
         let ScalarType::Integer(integer) = scalar_type else {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("integer literal in a non-integer place"),
+                source,
+                format!(
+                    "this integer literal cannot land in `{}`: an integer literal requires an \
+                     integer destination",
+                    crate::read::rejections::scalar_named(scalar_type),
+                ),
             ));
         };
         Ok(integer)
@@ -379,9 +384,10 @@ impl Program<'_> {
         id: MachineId,
         literal: &numeric_literals::IntegerLiteral,
         expected: Option<ScalarType>,
+        source: crate::SourceOrigin,
     ) -> Checked<(IntegerValue, IntegerType)> {
         Self::require_exact_integer_literal(id, literal)?;
-        self.integer_literal_value(id, literal, expected)
+        self.integer_literal_value(id, literal, expected, source)
     }
 
     pub(in crate::read) fn integer_literal_expression(
@@ -389,9 +395,9 @@ impl Program<'_> {
         id: MachineId,
         literal: &numeric_literals::IntegerLiteral,
         expected: Option<ScalarType>,
-        source: SourceOrigin,
+        source: crate::SourceOrigin,
     ) -> Checked<(crate::body::ExpressionKind, IntegerType)> {
-        let integer = self.literal_carrier(id, literal, expected, Some(source))?;
+        let integer = self.literal_carrier(id, literal, expected, source)?;
         let exact = literal
             .value_bignum()
             .ok_or_else(|| refuse_at(id, Unserved::Expression("invalid integer literal")))?;
@@ -404,33 +410,14 @@ impl Program<'_> {
                 integer,
             ));
         }
-        Err(Self::literal_out_of_range(id, source, integer, literal))
-    }
-
-    pub(in crate::read) fn literal_out_of_range(
-        id: MachineId,
-        source: SourceOrigin,
-        integer: IntegerType,
-        literal: &numeric_literals::IntegerLiteral,
-    ) -> terminal_check_tables::Refusal {
-        if matches!(
-            integer.width(),
-            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
-        ) {
-            return refuse_at(
-                id,
-                Unserved::Expression("integer literal needs a proved parametric width"),
-            );
-        }
-        let destination = crate::read::rejections::scalar_named(ScalarType::Integer(integer));
-        crate::reject(
+        Err(crate::reject(
             id,
             source,
             format!(
-                "integer literal `{}` is outside `{destination}`: the destination cannot represent this value",
-                literal.canonical_spelling().as_str()
+                "this integer literal has value {exact}, which does not fit in `{}`",
+                crate::read::rejections::scalar_named(ScalarType::Integer(integer)),
             ),
-        )
+        ))
     }
 
     pub(in crate::read) fn integer_literal_value(
@@ -438,9 +425,10 @@ impl Program<'_> {
         id: MachineId,
         literal: &numeric_literals::IntegerLiteral,
         expected: Option<ScalarType>,
+        source: crate::SourceOrigin,
     ) -> Checked<(IntegerValue, IntegerType)> {
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
-        let integer = self.literal_carrier(id, literal, expected, None)?;
+        let integer = self.literal_carrier(id, literal, expected, source)?;
         let exact = literal
             .value_bignum()
             .ok_or_else(|| refuse_at(id, Unserved::Expression("invalid integer literal")))?;
@@ -452,7 +440,14 @@ impl Program<'_> {
                 "integer literal requires an admitted unbounded runtime representation",
             );
         }
-        unserved("integer literal outside its type")
+        Err(crate::reject(
+            id,
+            source,
+            format!(
+                "this integer literal has value {exact}, which does not fit in `{}`",
+                crate::read::rejections::scalar_named(ScalarType::Integer(integer)),
+            ),
+        ))
     }
 }
 

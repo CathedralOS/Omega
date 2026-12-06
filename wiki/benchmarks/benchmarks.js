@@ -7,15 +7,34 @@
     { id: "omega-in-omega-omega-epsilon", name: "Ω in [Ω in [Ω in Epsilon]]", color: "#8f6b29", priority: "Target", target: true },
   ];
 
-  // Calm earthy palette aligned with wiki/status (6 grouped phases + Other).
-  const PHASES = [
-    { key: "front", label: "Build / Front", keys: ["build", "lex_parse"], color: "#b5aa96" },
-    { key: "resolve_type", label: "Resolve / Type", keys: ["resolve", "type"], color: "#6e8291" },
-    { key: "prepare", label: "Prepare", keys: ["prepare"], color: "#b59156" },
-    { key: "lower", label: "Lower", keys: ["lower"], color: "#c28c68" },
-    { key: "check", label: "Check", keys: ["check"], color: "#b5695f" },
-    { key: "native", label: "Native", keys: ["native"], color: "#62825b" },
-    { key: "other", label: "Other", keys: [], color: "#dad2c2" },
+  // Every Psi stage (00..07) in calm mineral/earthy tones matching wiki/status.
+  const PSI_STAGES = [
+    { key: "psi00_lex", label: "00 lex", color: "#9e9584" },
+    { key: "psi01_parse", label: "01 parse", color: "#7f939e" },
+    { key: "psi02_resolve", label: "02 resolve", color: "#587082" },
+    { key: "psi03_type", label: "03 type", color: "#7d647c" },
+    { key: "psi04_prepare", label: "04 prepare", color: "#b59156" },
+    { key: "psi05_lower", label: "05 lower", color: "#c2845b" },
+    { key: "psi06_check", label: "06 check", color: "#b04d46" },
+    { key: "psi07_publish", label: "07 publish", color: "#4a6b43" },
+  ];
+
+  // Every emitted Native lowering/emission stage (00..15).
+  const NATIVE_STAGES = [
+    { key: "nat00_admit", label: "00 admit", color: "#9e9584" },
+    { key: "nat01_bind", label: "01 bind", color: "#587082" },
+    { key: "nat02_lower", label: "02 lower", color: "#62825b" },
+    { key: "nat04_legalize", label: "04 legalize", color: "#8a9a5b" },
+    { key: "nat05_select", label: "05 select", color: "#b59156" },
+    { key: "nat06_optimize", label: "06 optimize", color: "#c7a65e" },
+    { key: "nat07_allocate", label: "07 allocate", color: "#c2845b" },
+    { key: "nat08_regalloc", label: "08 regalloc", color: "#b86b52" },
+    { key: "nat09_prepare", label: "09 prepare", color: "#b04d46" },
+    { key: "nat11_encode", label: "11 encode", color: "#8f5a6d" },
+    { key: "nat12_layout", label: "12 layout", color: "#7d647c" },
+    { key: "nat13_place", label: "13 place", color: "#676f8a" },
+    { key: "nat14_objects", label: "14 objects", color: "#4f7b7a" },
+    { key: "nat15_link", label: "15 link", color: "#4a6b43" },
   ];
 
   const COMPILE_HIST_OPTS = [
@@ -43,14 +62,22 @@
     selectedMachine: null,
     selectedProfile: "omega-in-rust",
     compareOverlays: new Set(),
-    phaseMode: "log",
+    psiMode: "log",
+    nativeMode: "log",
+    enabledPsi: new Set(PSI_STAGES.map((s) => s.key)),
+    enabledNative: new Set(NATIVE_STAGES.map((s) => s.key)),
     compileHistKey: "build_wall_s",
     runtimeHistKey: "lexer_mibs",
   };
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const fmtMs = (ms) => (ms == null ? "—" : ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${ms.toFixed(0)} ms`);
+  const fmtMs = (ms) => {
+    if (ms == null) return "—";
+    if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
+    if (ms >= 100) return `${ms.toFixed(0)} ms`;
+    return `${ms.toFixed(1)} ms`;
+  };
   const fmtSec = (s) => (s == null ? "—" : s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${s.toFixed(1)} s`);
   const fmtRss = (mib) => (mib == null ? "—" : mib >= 1024 ? `${(mib / 1024).toFixed(2)} GiB` : `${mib.toFixed(0)} MiB`);
   const mKey = (t, m) => `${t}/${m}`;
@@ -136,8 +163,42 @@
       updateHash();
       renderDashboard();
     });
-    $("modeLog").addEventListener("click", () => setPhaseMode("log"));
-    $("modePct").addEventListener("click", () => setPhaseMode("pct"));
+
+    document.querySelectorAll(".mode-btn[data-panel]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const panel = btn.dataset.panel;
+        const mode = btn.dataset.mode;
+        if (panel === "psi") state.psiMode = mode;
+        else state.nativeMode = mode;
+        document.querySelectorAll(`.mode-btn[data-panel="${panel}"]`).forEach((b) => {
+          b.classList.toggle("active", b.dataset.mode === mode);
+        });
+        const host = currentHost();
+        if (host) renderPipelines(activeProfileList(host));
+      });
+    });
+
+    $("psiAll").addEventListener("click", () => {
+      state.enabledPsi = new Set(PSI_STAGES.map((s) => s.key));
+      const host = currentHost();
+      if (host) renderPipelines(activeProfileList(host));
+    });
+    $("psiNone").addEventListener("click", () => {
+      state.enabledPsi = new Set();
+      const host = currentHost();
+      if (host) renderPipelines(activeProfileList(host));
+    });
+    $("nativeAll").addEventListener("click", () => {
+      state.enabledNative = new Set(NATIVE_STAGES.map((s) => s.key));
+      const host = currentHost();
+      if (host) renderPipelines(activeProfileList(host));
+    });
+    $("nativeNone").addEventListener("click", () => {
+      state.enabledNative = new Set();
+      const host = currentHost();
+      if (host) renderPipelines(activeProfileList(host));
+    });
+
     $("compileHistSelect").addEventListener("change", (e) => {
       state.compileHistKey = e.target.value;
       renderHistory(currentHost());
@@ -146,18 +207,12 @@
       state.runtimeHistKey = e.target.value;
       renderHistory(currentHost());
     });
+
     // Close Compare dropdown on outside click.
     document.addEventListener("click", (e) => {
       const menu = $("compareMenu");
       if (menu.open && !menu.contains(e.target)) menu.open = false;
     });
-  }
-
-  function setPhaseMode(mode) {
-    state.phaseMode = mode;
-    $("modeLog").classList.toggle("active", mode === "log");
-    $("modePct").classList.toggle("active", mode === "pct");
-    renderDashboard();
   }
 
   function renderHostTabs() {
@@ -270,7 +325,7 @@
 
     renderProfiles(host, active, overlayProfiles);
     renderStats(active);
-    renderPipelinePhases(overlayProfiles);
+    renderPipelines(overlayProfiles);
     renderRuntime(host, overlayProfiles);
     renderHistory(host);
     renderRawTables(host, active);
@@ -287,7 +342,6 @@
       const isAct = found && active && found.id === active.id;
       const isCmp = found && !isAct && state.compareOverlays.has(spec.id);
       if (found) {
-        const lex = found.runtime?.lexer;
         return `
           <button class="profile-card ${isAct ? "active" : ""}" data-prof="${esc(spec.id)}" type="button">
             <div class="profile-top">
@@ -297,7 +351,7 @@
             <div class="profile-metrics">
               <span>Build <b>${fmtSec(found.build_wall_s)}</b></span>
               <span>Compile <b>${found.compile ? `${found.compile.passed}/${found.compile.total}` : "—"}</b></span>
-              <span>Lexer <b>${lex ? `${lex.omega_mibs} MiB/s` : "—"}</b></span>
+              <span>Runtime <b>${found.runtime ? `${found.runtime.passed}/${found.runtime.total}` : "—"}</b></span>
             </div>
           </button>`;
       }
@@ -324,7 +378,9 @@
     const passing = (prof.compile?.workloads || []).filter((w) => w.status === "PASS" && w.wall_ms != null);
     const minW = passing.length ? Math.min(...passing.map((w) => w.wall_ms)) : null;
     const maxW = passing.length ? Math.max(...passing.map((w) => w.wall_ms)) : null;
-    const lex = prof.runtime?.lexer;
+    const rssVals = passing.map((w) => w.rss_mib).filter((v) => v != null);
+    const minRss = rssVals.length ? Math.min(...rssVals) : null;
+    const maxRss = rssVals.length ? Math.max(...rssVals) : null;
     const liveTargets = state.targets.filter((t) => (t.machines || []).some((m) => state.machines[mKey(t.id, m.id)])).length;
 
     $("statGrid").innerHTML = `
@@ -339,82 +395,143 @@
         <div class="stat-sub">${fmtMs(minW)} – ${fmtMs(maxW)}</div>
       </div>
       <div class="stat-card">
+        <div class="stat-label">Peak Compile RSS</div>
+        <div class="stat-val">${fmtRss(maxRss)}</div>
+        <div class="stat-sub">${fmtRss(minRss)} – ${fmtRss(maxRss)}</div>
+      </div>
+      <div class="stat-card">
         <div class="stat-label">Runtime Suite</div>
         <div class="stat-val sage">${prof.runtime ? `${prof.runtime.passed} / ${prof.runtime.total}` : "—"}</div>
         <div class="stat-sub">native/Psi AGREE · ${liveTargets}/${state.targets.length} targets</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">omega_lexer</div>
-        <div class="stat-val amber">${lex ? `${lex.omega_mibs.toFixed(1)} MiB/s` : "—"}</div>
-        <div class="stat-sub">${lex ? `${lex.omega_mtok_s} M tok/s · ${lex.omega_rss_mib} MiB RSS` : "—"}</div>
       </div>`;
   }
 
-  function renderPipelinePhases(profs) {
+  function renderStagePanel(profs, cfg) {
     const primary = profs[0];
-    $("activeProfileLabel").textContent = profs.map((p) => profSpec(p.id).name).join(" vs ");
-    $("phaseLegend").innerHTML = PHASES.map(
-      (ph) => `<span class="legend-chip"><span class="swatch" style="background:${ph.color}"></span>${esc(ph.label)}</span>`
-    ).join("");
+    $(cfg.labelId).textContent = profs.map((p) => profSpec(p.id).name).join(" vs ");
 
-    const workloads = primary.compile?.workloads || [];
-    const passingNames = workloads.filter((w) => w.status === "PASS" && w.wall_ms != null).map((w) => w.name);
-    const failing = workloads.filter((w) => w.status !== "PASS");
+    // Interactive stage checkboxes (all checked by default).
+    const filterEl = $(cfg.filterId);
+    filterEl.innerHTML = cfg.stages
+      .map((st) => {
+        const on = cfg.enabledSet.has(st.key);
+        return `
+          <label class="stage-chip ${on ? "" : "off"}">
+            <input type="checkbox" data-stage="${esc(st.key)}" ${on ? "checked" : ""} />
+            <span class="swatch" style="background:${st.color}"></span>
+            <span>${esc(st.label)}</span>
+          </label>`;
+      })
+      .join("");
 
-    const allWallMs = profs.flatMap((p) =>
-      passingNames.map((n) => p.compile?.workloads?.find((w) => w.name === n)?.wall_ms || 0)
+    filterEl.querySelectorAll("input[type=checkbox]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        if (cb.checked) cfg.enabledSet.add(cb.dataset.stage);
+        else cfg.enabledSet.delete(cb.dataset.stage);
+        const host = currentHost();
+        if (host) renderPipelines(activeProfileList(host));
+      });
+    });
+
+    const activeStages = cfg.stages.filter((st) => cfg.enabledSet.has(st.key));
+    const passingNames = (primary.compile?.workloads || [])
+      .filter((w) => w.status === "PASS" && w.wall_ms != null)
+      .map((w) => w.name);
+
+    const sumSelected = (stageMap) => {
+      if (!stageMap) return null;
+      return activeStages.reduce((acc, st) => acc + (stageMap[st.key] || 0), 0);
+    };
+
+    const allTotals = profs.flatMap((p) =>
+      passingNames
+        .map((n) => sumSelected(p.compile?.workloads?.find((w) => w.name === n)?.[cfg.field]))
+        .filter((v) => v != null)
     );
-    const maxLog = Math.max(1, ...allWallMs.map((ms) => Math.log(ms / 1000 + 1)));
+    const maxTotal = Math.max(...allTotals, 0);
+    // Adaptive log scale works smoothly from 0.1 ms up to 15,000 ms.
+    const logUnit = Math.max(maxTotal / 50, 0.05);
+    const maxLog = maxTotal > 0 ? Math.log(maxTotal / logUnit + 1) : 1;
     const compact = profs.length > 1;
 
-    $("phaseRows").innerHTML = passingNames
+    $(cfg.rowsId).innerHTML = passingNames
       .map((wname) => {
+        const w0 = primary.compile?.workloads?.find((x) => x.name === wname);
+        const map0 = w0?.[cfg.field];
+
+        if (!map0) {
+          return `
+            <div class="phase-row">
+              <div class="row-name">${esc(wname)}</div>
+              <div class="stacked-track"><span class="track-na">check-only</span></div>
+              <div class="row-val">—</div>
+            </div>`;
+        }
+
         const bars = profs
           .map((p) => {
             const w = p.compile?.workloads?.find((x) => x.name === wname);
-            if (!w || w.wall_ms == null) return "";
-            const rawPh = w.phases || {};
-            let knownSum = 0;
-            const grouped = PHASES.map((ph) => {
-              if (ph.key === "other") return 0;
-              const sum = ph.keys.reduce((a, k) => a + (rawPh[k] || 0), 0);
-              knownSum += sum;
-              return sum;
-            });
-            const otherMs = Math.max(0, w.wall_ms - knownSum);
-            const denom = Math.max(w.wall_ms, knownSum, 1);
-            const barWidthPct = state.phaseMode === "pct" ? 100 : Math.max(8, (Math.log(w.wall_ms / 1000 + 1) / maxLog) * 100);
+            const stMap = w?.[cfg.field];
+            if (!stMap) return `<div class="stacked-track ${compact ? "compact" : ""}"><span class="track-na">check-only</span></div>`;
 
-            const segs = PHASES.map((ph, idx) => {
-              const val = ph.key === "other" ? otherMs : grouped[idx];
-              if (val <= 0) return "";
-              const share = (val / denom) * 100;
-              return `<div class="seg" style="width:${share.toFixed(2)}%;background:${ph.color}" title="${esc(profSpec(p.id).name)} · ${esc(ph.label)}: ${fmtMs(val)} (${share.toFixed(1)}%)"></div>`;
-            }).join("");
+            const total = sumSelected(stMap);
+            if (!total || total <= 0) {
+              return `<div class="stacked-track ${compact ? "compact" : ""}"></div>`;
+            }
+
+            let barWidthPct = 100;
+            if (cfg.mode === "linear") {
+              barWidthPct = maxTotal > 0 ? Math.max(2, (total / maxTotal) * 100) : 0;
+            } else if (cfg.mode === "log") {
+              barWidthPct = Math.max(4, (Math.log(total / logUnit + 1) / maxLog) * 100);
+            }
+
+            const segs = activeStages
+              .map((st) => {
+                const val = stMap[st.key] || 0;
+                if (val <= 0) return "";
+                const share = (val / total) * 100;
+                return `<div class="seg" style="width:${share.toFixed(2)}%;background:${st.color}" title="${esc(profSpec(p.id).name)} · ${esc(cfg.prefix)} ${esc(st.label)}: ${fmtMs(val)} (${share.toFixed(1)}%)"></div>`;
+              })
+              .join("");
 
             return `<div class="stacked-track ${compact ? "compact" : ""}"><div class="stacked-bar" style="width:${barWidthPct.toFixed(1)}%">${segs}</div></div>`;
           })
           .join("");
 
-        const w0 = primary.compile?.workloads?.find((x) => x.name === wname);
+        const primarySum = sumSelected(map0);
         return `
           <div class="phase-row">
             <div class="row-name">${esc(wname)}</div>
             <div class="overlay-stack">${bars}</div>
-            <div class="row-val">${fmtMs(w0?.wall_ms)}<small>${fmtRss(w0?.rss_mib)}</small></div>
+            <div class="row-val">${fmtMs(primarySum)}</div>
           </div>`;
       })
       .join("");
+  }
 
-    const alerts = [];
-    for (const f of failing) {
-      alerts.push(`<span class="alert-pill fail" title="${esc(f.error || "")}">${esc(f.name)} FAIL</span>`);
-    }
-    for (const fl of primary.compile?.scaling_flags || []) {
-      alerts.push(`<span class="alert-pill warn">${esc(fl)}</span>`);
-    }
-    $("alertStrip").innerHTML = alerts.join("");
-    $("alertStrip").hidden = alerts.length === 0;
+  function renderPipelines(profs) {
+    renderStagePanel(profs, {
+      prefix: "Psi",
+      field: "psi_stages",
+      stages: PSI_STAGES,
+      enabledSet: state.enabledPsi,
+      mode: state.psiMode,
+      labelId: "psiProfileLabel",
+      filterId: "psiStageFilter",
+      rowsId: "psiPhaseRows",
+    });
+
+    renderStagePanel(profs, {
+      prefix: "Native",
+      field: "native_stages",
+      stages: NATIVE_STAGES,
+      enabledSet: state.enabledNative,
+      mode: state.nativeMode,
+      labelId: "nativeProfileLabel",
+      filterId: "nativeStageFilter",
+      rowsId: "nativePhaseRows",
+    });
   }
 
   function renderRuntime(host, profs) {
@@ -428,7 +545,6 @@
     const showRustRef = state.compareOverlays.has("rust-psi00-ref");
     const rows = [];
 
-    // Row 1: omega_lexer (with optional profile overlays + Rust Psi 00 reference overlay)
     const lexBars = [];
     for (const p of profs) {
       if (p.runtime?.lexer) {
@@ -631,23 +747,21 @@
   }
 
   function renderRawTables(host, prof) {
-    const wRows = (prof.compile?.workloads || [])
+    const passing = (prof.compile?.workloads || []).filter((w) => w.status === "PASS");
+
+    const psiRows = passing
       .map((w) => {
-        const ph = w.phases || {};
-        return `
-          <tr>
-            <td>${esc(w.name)}</td>
-            <td><span class="badge ${w.status === "PASS" ? "live" : "fail"}">${esc(w.status)}</span></td>
-            <td class="num">${fmtMs(w.wall_ms)}</td>
-            <td class="num">${fmtRss(w.rss_mib)}</td>
-            <td class="num">${fmtMs(ph.build)}</td>
-            <td class="num">${fmtMs(ph.resolve)}</td>
-            <td class="num">${fmtMs(ph.type)}</td>
-            <td class="num">${fmtMs(ph.prepare)}</td>
-            <td class="num">${fmtMs(ph.lower)}</td>
-            <td class="num">${fmtMs(ph.check)}</td>
-            <td class="num">${fmtMs(ph.native)}</td>
-          </tr>`;
+        const s = w.psi_stages || {};
+        const cells = PSI_STAGES.map((st) => `<td class="num">${fmtMs(s[st.key])}</td>`).join("");
+        return `<tr><td>${esc(w.name)}</td><td class="num">${fmtMs(w.wall_ms)}</td><td class="num">${fmtRss(w.rss_mib)}</td>${cells}</tr>`;
+      })
+      .join("");
+
+    const natRows = passing
+      .map((w) => {
+        const s = w.native_stages;
+        const cells = NATIVE_STAGES.map((st) => `<td class="num">${s ? fmtMs(s[st.key]) : "—"}</td>`).join("");
+        return `<tr><td>${esc(w.name)}</td>${cells}</tr>`;
       })
       .join("");
 
@@ -674,12 +788,22 @@
         <table class="raw-table">
           <thead>
             <tr>
-              <th>Workload</th><th>Status</th><th class="num">Wall</th><th class="num">RSS</th>
-              <th class="num">Build</th><th class="num">Resolve</th><th class="num">Type</th>
-              <th class="num">Prepare</th><th class="num">Lower</th><th class="num">Check</th><th class="num">Native</th>
+              <th>Psi Stages</th><th class="num">Wall</th><th class="num">RSS</th>
+              ${PSI_STAGES.map((st) => `<th class="num">${esc(st.label)}</th>`).join("")}
             </tr>
           </thead>
-          <tbody>${wRows}</tbody>
+          <tbody>${psiRows}</tbody>
+        </table>
+      </div>
+      <div class="table-wrap">
+        <table class="raw-table">
+          <thead>
+            <tr>
+              <th>Native Lowering</th>
+              ${NATIVE_STAGES.map((st) => `<th class="num">${esc(st.label)}</th>`).join("")}
+            </tr>
+          </thead>
+          <tbody>${natRows}</tbody>
         </table>
       </div>
       <div class="table-wrap">

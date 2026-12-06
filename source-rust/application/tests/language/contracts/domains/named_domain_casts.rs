@@ -126,7 +126,9 @@ machine take(d: i32 in Km) -> i32 ensures result == (d as -Km) {
     d as -Km
 }
 
-machine pick(flag: bool) -> i32 in Positive {
+machine pick(flag: bool) -> i32 in Positive
+ensures (result as -Positive) <= 2
+{
     match flag {
         true -> 1 as +Positive,
         false -> 2 as +Positive
@@ -261,7 +263,7 @@ machine main() crashes? Trap {
                  let near: i32 in Metres = 5 as +Metres;
                  let _x: i64 in Metres = near as i64 =Metres;
              }",
-            "may only add domains",
+            "can only add domains",
         ),
         (
             "carrier_remove_add",
@@ -270,7 +272,7 @@ machine main() crashes? Trap {
                  let near: i32 in Metres = 5 as +Metres;
                  let _x: i64 in Metres = near as i64 -Metres +Metres;
              }",
-            "may only add domains",
+            "can only add domains",
         ),
         (
             "policy_same_carrier",
@@ -287,7 +289,7 @@ machine main() crashes? Trap {
              machine main() {
                  let _x: i32 in Km = 5 as i32 in Km;
              }",
-            "retired",
+            "cast syntax `as T in D` has been removed",
         ),
         (
             "retired_as_t_colon_d",
@@ -303,7 +305,7 @@ machine main() crashes? Trap {
                  let x: u16 = 3u16;
                  let _y: u32 = x as u32 + 1u32;
              }",
-            "parenthesise",
+            "parenthesize the cast for arithmetic",
         ),
         (
             "unparenthesized_domain_arith",
@@ -312,7 +314,7 @@ machine main() crashes? Trap {
                  let x: i32 in Km = 3 as +Km;
                  let _y: i32 = x as -Km + 1;
              }",
-            "parenthesise",
+            "parenthesize the cast for arithmetic",
         ),
         (
             "non_integral_anonymous_as",
@@ -864,4 +866,44 @@ machine main() crashes? Trap {
         let (output, report) = check_source(source);
         assert!(!output.status.success(), "{name} must reject: {report}");
     }
+}
+
+#[test]
+fn a_domain_checks_its_predicate_at_each_supplied_carrier() {
+    const SOURCE: &str = r"
+use {omega}/language/core/foundation.omg as proof;
+
+domain<T> T::Accepted requires |proof|::Identity::<T>(self, self);
+data Envelope<T [copy]> [copy] { payload: T; }
+
+machine main() crashes? Trap {
+    let byte: Envelope<u8> in Accepted = Envelope { payload: 19u8 } as +Accepted;
+    let wide: Envelope<u64> in Accepted = Envelope { payload: 21u64 } as +Accepted;
+    match byte.payload == 19u8 && wide.payload == 21u64 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}
+";
+    assert_source_silent_return(SOURCE);
+
+    let false_predicate = SOURCE.replace("(self, self);", "(self, self), false;");
+    let (output, report) = check_source(&false_predicate);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove the value of this cast is in the domain it adds"),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_unused_carrier_generic_domain_still_checks_its_predicate() {
+    let (output, report) =
+        check_source("domain<T> T::Broken requires (1u8 / 0u8) == 1u8;\nmachine main() {}");
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("contract arithmetic is not proved total before its condition")
+            && report.contains("machine `Broken`"),
+        "{report}"
+    );
 }

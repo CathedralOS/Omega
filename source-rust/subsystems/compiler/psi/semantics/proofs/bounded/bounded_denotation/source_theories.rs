@@ -352,12 +352,26 @@ impl Denotation {
     ) -> Result<TermHandle, BoundedDenotationError> {
         let sig = Signature::from_declarations(self.declarations.clone());
         let values = &self.tables.closed_math_values;
+        let bin = self.tables.binary_ops;
+        let ctors = self.tables.numeral_ctors;
+        let lt = self.tables.integer_less_than;
+        let le = self.tables.integer_less_or_equal;
+        let zero = self.tables.numeral_zero;
+        let pow2 = self.tables.integer_theory.pow2_laws().map(|p| p.int_pow2);
         weak_head_normalize_retaining(
             &mut self.arena,
             &sig,
             term,
             &mut Budget::new(DEFAULT_CONVERSION_STEPS),
-            &|pos| values.get(pos as usize).and_then(Option::as_ref).is_some(),
+            &|pos| {
+                values.get(pos as usize).and_then(Option::as_ref).is_some()
+                    || bin.contains(&Some(pos))
+                    || ctors.contains(&Some(pos))
+                    || lt == Some(pos)
+                    || le == Some(pos)
+                    || zero == Some(pos)
+                    || pow2 == Some(pos)
+            },
         )
         .map_err(BoundedDenotationError::Kernel)
     }

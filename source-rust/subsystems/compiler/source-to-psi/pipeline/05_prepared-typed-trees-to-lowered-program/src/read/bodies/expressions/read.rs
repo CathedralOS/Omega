@@ -180,7 +180,7 @@ impl<'t> Program<'t> {
                 let formed = IntegerType::new(integer.sign(), 64)
                     .map_err(|_| refuse_at(id, Unserved::Typing("literal")))?;
                 let (value, formed) =
-                    self.literal(id, literal, Some(ScalarType::Integer(formed)))?;
+                    self.literal(id, literal, Some(ScalarType::Integer(formed)), source)?;
                 let operand = Expression {
                     call_context: None,
                     kind: ExpressionKind::Integer(value),

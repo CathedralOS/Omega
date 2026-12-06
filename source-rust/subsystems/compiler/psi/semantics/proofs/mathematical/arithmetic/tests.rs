@@ -1,0 +1,148 @@
+use super::*;
+use crate::conversion::{Budget, DEFAULT_CONVERSION_STEPS};
+use crate::signature::{
+    check_signature, check_signature_with_attribution, judgment_assumption_closure,
+};
+use crate::typing::{Context, check_type};
+
+#[test]
+fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumptions() {
+    let mut arena = TermArena::new();
+    let mut declarations = Vec::new();
+    let mut theory = IntegerTheory::default();
+    let (core, order, mul, pow2) = theory
+        .ensure_pow2_laws(&mut arena, &mut declarations)
+        .expect("emit full integer theory");
+
+    let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
+    let signature = check_signature_with_attribution(&mut arena, &declarations, &mut budget)
+        .unwrap_or_else(|err| {
+            panic!(
+                "declaration {} failed signature check: {:?}\ndecl: {:?}",
+                err.declaration, err.error, declarations[err.declaration]
+            )
+        });
+    let used = DEFAULT_CONVERSION_STEPS - budget.remaining();
+    assert!(
+        used < DEFAULT_CONVERSION_STEPS,
+        "full integer theory checked in {used} steps"
+    );
+
+    // Every single declaration in the theory has an empty assumption closure.
+    let key_theorems = [
+        core.int,
+        core.int_le,
+        core.int_lt,
+        order.int_eq_to_le,
+        order.int_lt_to_le,
+        order.int_le_trans,
+        order.int_lt_trans,
+        order.int_lt_le_trans,
+        order.int_le_lt_trans,
+        order.int_le_subst_left,
+        order.int_le_subst_right,
+        order.int_lt_subst_left,
+        order.int_lt_subst_right,
+        order.int_lt_irrefl,
+        order.int_le_antisym,
+        order.int_lt_to_add_one_le,
+        order.int_add_one_le_to_lt,
+        order.int_add_monotone,
+        order.int_add_monotone_both,
+        order.int_sub_le_antitone,
+        order.int_sub_antitone,
+        order.int_sub_monotone_antitone,
+        order.int_sub_cancel_add_left,
+        order.int_sub_cancel_add_right,
+        order.int_double_zero,
+        order.int_negate_zero,
+        order.int_even_before_odd,
+        order.int_odd_before_next_even,
+        order.int_negate_order,
+        order.int_divisor_case_split,
+        mul.int_mul_comm,
+        mul.int_mul_distrib_add,
+        mul.int_mul_le_mono_right,
+        mul.int_mul_le_mono_left,
+        mul.int_mul_monotone_pos,
+        mul.int_mul_antitone_neg,
+        pow2.int_pow2,
+        pow2.int_pow2_zero,
+        pow2.int_pow2_succ,
+        pow2.int_pow2_double,
+        pow2.int_pow2_odd,
+        pow2.int_pow2_mono,
+    ];
+    for decl in key_theorems {
+        let term = arena.insert(Term::Constant {
+            declaration: decl,
+            levels: Vec::new(),
+        });
+        assert!(
+            judgment_assumption_closure(&arena, &signature, &[term]).is_empty(),
+            "declaration {decl} unexpectedly depends on an assumption"
+        );
+    }
+}
+
+#[test]
+fn forged_multiply_and_pow2_order_conclusions_are_rejected_by_kernel() {
+    let mut arena = TermArena::new();
+    let mut declarations = Vec::new();
+    let mut theory = IntegerTheory::default();
+    let (c, _o, m, p) = theory
+        .ensure_pow2_laws(&mut arena, &mut declarations)
+        .expect("emit full integer theory");
+    let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
+    let signature = check_signature(&mut arena, &declarations, &mut budget).expect("valid theory");
+    let ctx = Context::empty().with_signature(signature);
+
+    // Negative twin 1: reversed multiply order `a * c <= a * b` from `0 <= a` and `b <= c`
+    let (bad_mul_term, bad_mul_ty) = {
+        let b = Builder::new(&mut arena);
+        let i = b.c0(c.int);
+        let ty = b.pi("a", i, |b| {
+            b.pi("x", i, |b| {
+                b.pi("y", i, |b| {
+                    let a = b.var("a");
+                    let x = b.var("x");
+                    let y = b.var("y");
+                    let zero = b.c0(c.int_zero);
+                    let ha = b.app2(c.int_le, zero, a);
+                    let hxy = b.app2(c.int_le, x, y);
+                    let ay = b.app2(c.int_mul, a, y);
+                    let ax = b.app2(c.int_mul, a, x);
+                    let concl = b.app2(c.int_le, ay, ax);
+                    let r = b.arrow(hxy, concl);
+                    b.arrow(ha, r)
+                })
+            })
+        });
+        let term = b.c0(m.int_mul_le_mono_left);
+        (term, ty)
+    };
+    assert!(check_type(&mut arena, &ctx, bad_mul_term, bad_mul_ty, &mut budget).is_err());
+
+    // Negative twin 2: reversed pow2 order `pow2 y <= pow2 x` from `0 <= x` and `x <= y`
+    let (bad_pow2_term, bad_pow2_ty) = {
+        let b = Builder::new(&mut arena);
+        let i = b.c0(c.int);
+        let ty = b.pi("x", i, |b| {
+            b.pi("y", i, |b| {
+                let x = b.var("x");
+                let y = b.var("y");
+                let zero = b.c0(c.int_zero);
+                let hx = b.app2(c.int_le, zero, x);
+                let hxy = b.app2(c.int_le, x, y);
+                let px = b.app1(p.int_pow2, x);
+                let py = b.app1(p.int_pow2, y);
+                let concl = b.app2(c.int_le, py, px);
+                let r = b.arrow(hxy, concl);
+                b.arrow(hx, r)
+            })
+        });
+        let term = b.c0(p.int_pow2_mono);
+        (term, ty)
+    };
+    assert!(check_type(&mut arena, &ctx, bad_pow2_term, bad_pow2_ty, &mut budget).is_err());
+}
