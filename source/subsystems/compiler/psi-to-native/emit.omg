@@ -40,6 +40,7 @@ Positive and negative twin tests live in `source/mark3/pass4_emit/emit_test.omg`
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/constant_bytes.omg;
 use {compiler_foundation}/check_state.omg as chk;
 use regalloc.omg as ra;
 use unwind_debug.omg as ud;
@@ -2485,135 +2486,39 @@ machine emit_make_slice(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64,
         let a_off: u64 = place_off(ir, arr_p);
         let h_off: u64 = place_off(ir, hdr_p);
         let ptr_op: u8 = match ir.places[arr_p].type_id == |fir|::TY_ARRAY { true -> 141, _ -> 139 };
-        let is_static_str: bool = ir.places[arr_p].lifetime_origin == 255 && ir.places[arr_p].type_id == |fir|::TY_ARRAY && arr_len > 0 && arr_len <= 256;
+        let is_static_str: bool = ir.places[arr_p].lifetime_origin == 255 && ir.places[arr_p].type_id == |fir|::TY_ARRAY;
         transition {
             h_off <= 8 -> false,
-            is_static_str -> do_static_str(ir, out, vb, dst_v, arr_p, a_off, h_off, ptr_op, arr_len),
+            is_static_str -> do_static_str(ir, out, vb, dst_v, arr_p, h_off, arr_len),
             _ -> {
                 let ok_p: bool = emit_rbp_byte(out, ptr_op, a_off);
                 finish_ms(ok_p, out, vb, dst_v, h_off, arr_len)
             }
         }
     }
-    machine do_static_str(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, arr_p: u64, a_off: u64, h_off: u64, ptr_op: u8, arr_len: u64) -> bool
-    requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, arr_p < |fir|::MAX_PLACES, h_off > 8, arr_len > 0, arr_len <= 256 terminates? {
-        mutable sbuf: [u8; 256];
-        let found: u64 = collect_sb(ir, arr_p, arr_len, 1, 0, @mutable sbuf);
-        transition found == arr_len {
+    machine do_static_str(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, arr_p: u64, h_off: u64, arr_len: u64) -> bool
+    requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, arr_p < |fir|::MAX_PLACES, h_off > 8 terminates? {
+        let at: u64 = match dst_v < |fir|::MAX_VALS { true -> ir.vals[dst_v].def_inst, _ -> 0 };
+        let ok: bool = arr_len <= OUT_BUF_CAP && push_u8(out, 233) && push_u32_le(out, arr_len as u32);
+        let start: u64 = out.len;
+        transition ok && arr_len <= OUT_BUF_CAP && start <= OUT_BUF_CAP && arr_len <= OUT_BUF_CAP - start {
             true -> {
-                let ok_p: bool = emit_inline_str(@sbuf, arr_len, out);
-                finish_ms(ok_p, out, vb, dst_v, h_off, arr_len)
+                let placed: bool = write_static_backing(ir, arr_p, at, start, arr_len, out);
+                finish_ms(placed, out, vb, dst_v, h_off, arr_len)
             },
-            _ -> {
-                let ok_p: bool = emit_rbp_byte(out, ptr_op, a_off);
-                finish_ms(ok_p, out, vb, dst_v, h_off, arr_len)
-            }
+            _ -> false
         }
     }
-    machine collect_sb(ir: @|fir|::FlatIR, arr_p: u64, arr_len: u64, ii: u64, cnt: u64, sbuf: @mutable [u8; 256]) -> u64
-    requires arr_len <= 256, cnt <= 1024 terminates? {
-        transition ii <= ir.inst_count && ii < |fir|::MAX_INSTS && cnt < 1024 {
-            true -> step_sb(ir, arr_p, arr_len, ii, cnt, sbuf),
-            _ -> cnt
-        }
-    }
-    machine step_sb(ir: @|fir|::FlatIR, arr_p: u64, arr_len: u64, ii: u64, cnt: u64, sbuf: @mutable [u8; 256]) -> u64
-    requires arr_len <= 256, ii < |fir|::MAX_INSTS, cnt < 1024 terminates? {
-        let ins: |fir|::Inst = ir.insts[ii];
-        let is_w: bool = ins.op == |fir|::OP_INDEX_WRITE && ins.dst == arr_p && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS;
-        let is_w1: bool = ins.op == |fir|::OP_FIELD_WRITE && ins.dst == arr_p && ins.type_id == |fir|::TY_U8 && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.imm < arr_len && ins.imm < 256;
-        let is_w8: bool = ins.op == |fir|::OP_FIELD_WRITE && ins.dst == arr_p && ins.type_id == |fir|::TY_U64 && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.imm <= 248 && ins.imm + 8 <= arr_len;
-        transition {
-            is_w -> write_sb(ir, arr_p, arr_len, ii, cnt, ins.arg0, ins.arg1, sbuf),
-            is_w1 -> write_sb1(ir, arr_p, arr_len, ii, cnt, ins.imm, ins.arg0, sbuf),
-            is_w8 && cnt <= 1016 -> write_sb8(ir, arr_p, arr_len, ii, cnt, ins.imm, ins.arg0, sbuf),
-            _ -> collect_sb(ir, arr_p, arr_len, ii + 1, cnt, sbuf)
-        }
-    }
-    machine write_sb1(ir: @|fir|::FlatIR, arr_p: u64, arr_len: u64, ii: u64, cnt: u64, k: u64, bv: u64, sbuf: @mutable [u8; 256]) -> u64
-    requires arr_len <= 256, ii < |fir|::MAX_INSTS, cnt < 1024, k < 256, bv < |fir|::MAX_VALS terminates? {
-        let dv: u64 = ir.vals[bv].def_inst;
-        transition dv > 0 && dv < |fir|::MAX_INSTS {
-            true -> put_sb1(ir, arr_p, arr_len, ii, cnt, k, dv, sbuf),
-            _ -> collect_sb(ir, arr_p, arr_len, ii + 1, cnt, sbuf)
-        }
-    }
-    machine put_sb1(ir: @|fir|::FlatIR, arr_p: u64, arr_len: u64, ii: u64, cnt: u64, k: u64, dv: u64, sbuf: @mutable [u8; 256]) -> u64
-    requires arr_len <= 256, ii < |fir|::MAX_INSTS, cnt < 1024, k < 256, dv < |fir|::MAX_INSTS terminates? {
-        transition ir.insts[dv].op == |fir|::OP_CONST_INT {
+    // Jump over the immutable backing and form its address relative to the end of LEA.
+    machine write_static_backing(ir: @|fir|::FlatIR, place: u64, at: u64, start: u64, len: u64, out: @mutable OutputBuffer) -> bool
+    requires start <= OUT_BUF_CAP, len <= OUT_BUF_CAP, len <= OUT_BUF_CAP - start terminates? {
+        let end: u64 = start + len;
+        let disp: u32 = (4294967296 - (len + 7)) as u32;
+        transition |constant_bytes|::read_array(ir, place, at, @mutable out.bytes[start..end]) {
             true -> {
-                sbuf[k] = (ir.insts[dv].imm & 255) as u8;
-                collect_sb(ir, arr_p, arr_len, ii + 1, cnt + 1, sbuf)
+                out.len = end;
+                push_u8(out, 72) && push_u8(out, 141) && push_u8(out, 5) && push_u32_le(out, disp)
             },
-            _ -> collect_sb(ir, arr_p, arr_len, ii + 1, cnt, sbuf)
-        }
-    }
-    machine write_sb8(ir: @|fir|::FlatIR, arr_p: u64, arr_len: u64, ii: u64, cnt: u64, k: u64, wv: u64, sbuf: @mutable [u8; 256]) -> u64
-    requires arr_len <= 256, ii < |fir|::MAX_INSTS, cnt <= 1016, k <= 248, wv < |fir|::MAX_VALS terminates? {
-        let dw: u64 = ir.vals[wv].def_inst;
-        transition dw > 0 && dw < |fir|::MAX_INSTS {
-            true -> put_sb8(ir, arr_p, arr_len, ii, cnt, k, dw, sbuf),
-            _ -> collect_sb(ir, arr_p, arr_len, ii + 1, cnt, sbuf)
-        }
-    }
-    machine put_sb8(ir: @|fir|::FlatIR, arr_p: u64, arr_len: u64, ii: u64, cnt: u64, k: u64, dw: u64, sbuf: @mutable [u8; 256]) -> u64
-    requires arr_len <= 256, ii < |fir|::MAX_INSTS, cnt <= 1016, k <= 248, dw < |fir|::MAX_INSTS terminates? {
-        let w: u64 = ir.insts[dw].imm;
-        transition ir.insts[dw].op == |fir|::OP_CONST_INT {
-            true -> {
-                sbuf[k]     = (w & 255) as u8;
-                sbuf[k + 1] = ((w >> 8) & 255) as u8;
-                sbuf[k + 2] = ((w >> 16) & 255) as u8;
-                sbuf[k + 3] = ((w >> 24) & 255) as u8;
-                sbuf[k + 4] = ((w >> 32) & 255) as u8;
-                sbuf[k + 5] = ((w >> 40) & 255) as u8;
-                sbuf[k + 6] = ((w >> 48) & 255) as u8;
-                sbuf[k + 7] = ((w >> 56) & 255) as u8;
-                collect_sb(ir, arr_p, arr_len, ii + 1, cnt + 8, sbuf)
-            },
-            _ -> collect_sb(ir, arr_p, arr_len, ii + 1, cnt, sbuf)
-        }
-    }
-    machine write_sb(ir: @|fir|::FlatIR, arr_p: u64, arr_len: u64, ii: u64, cnt: u64, iv: u64, bv: u64, sbuf: @mutable [u8; 256]) -> u64
-    requires arr_len <= 256, ii < |fir|::MAX_INSTS, cnt < 1024, iv < |fir|::MAX_VALS, bv < |fir|::MAX_VALS terminates? {
-        let di: u64 = ir.vals[iv].def_inst;
-        let dv: u64 = ir.vals[bv].def_inst;
-        transition di > 0 && di < |fir|::MAX_INSTS && dv > 0 && dv < |fir|::MAX_INSTS {
-            true -> put_sb(ir, arr_p, arr_len, ii, cnt, di, dv, sbuf),
-            _ -> collect_sb(ir, arr_p, arr_len, ii + 1, cnt, sbuf)
-        }
-    }
-    machine put_sb(ir: @|fir|::FlatIR, arr_p: u64, arr_len: u64, ii: u64, cnt: u64, di: u64, dv: u64, sbuf: @mutable [u8; 256]) -> u64
-    requires arr_len <= 256, ii < |fir|::MAX_INSTS, cnt < 1024, di < |fir|::MAX_INSTS, dv < |fir|::MAX_INSTS terminates? {
-        let ok_c: bool = ir.insts[di].op == |fir|::OP_CONST_INT && ir.insts[dv].op == |fir|::OP_CONST_INT;
-        let k: u64 = ir.insts[di].imm;
-        let b: u64 = ir.insts[dv].imm;
-        transition ok_c && k < arr_len && k < 256 {
-            true -> {
-                sbuf[k] = (b & 255) as u8;
-                collect_sb(ir, arr_p, arr_len, ii + 1, cnt + 1, sbuf)
-            },
-            _ -> collect_sb(ir, arr_p, arr_len, ii + 1, cnt, sbuf)
-        }
-    }
-    machine emit_inline_str(sbuf: @[u8; 256], arr_len: u64, out: @mutable OutputBuffer) -> bool
-    requires arr_len > 0, arr_len <= 256 terminates? {
-        let disp: u32 = (4294967296 - (arr_len + 7)) as u32;
-        push_u8(out, 233) && push_u32_le(out, arr_len as u32)               // jmp +arr_len
-            && emit_sb_loop(sbuf, 0, arr_len, out)                          // static string bytes in .text
-            && push_u8(out, 72) && push_u8(out, 141) && push_u8(out, 5) && push_u32_le(out, disp) // lea rax, [rip - (arr_len + 7)]
-    }
-    machine emit_sb_loop(sbuf: @[u8; 256], k: u64, arr_len: u64, out: @mutable OutputBuffer) -> bool
-    requires arr_len <= 256 terminates? {
-        transition k < arr_len && k < 256 {
-            true -> step_esb(sbuf, k, arr_len, out),
-            _ -> true
-        }
-    }
-    machine step_esb(sbuf: @[u8; 256], k: u64, arr_len: u64, out: @mutable OutputBuffer) -> bool
-    requires k < 256, arr_len <= 256 terminates? {
-        transition push_u8(out, sbuf[k]) {
-            true -> emit_sb_loop(sbuf, k + 1, arr_len, out),
             _ -> false
         }
     }

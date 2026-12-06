@@ -41,6 +41,7 @@ Positive, negative, and mutated-IR tests live in
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/constant_bytes.omg;
 use private_progress.omg as progress;
 
 use {compiler_foundation}/check_state.omg as cst;
@@ -11694,8 +11695,10 @@ machine check_byte_obs_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
             && ir.places[place].kind == |fir|::PLACE_PARAM && ir.places[place].mutable_flag == 0
             && ir.places[place].type_id == |fir|::TY_SLICE && ir.places[place].elem_type == |fir|::TY_U8;
         let known: u64 = match fixed_input { true -> known_observation(ir, cs, place, ins.imm, idx), _ -> 2 };
+        let literal: u64 = |constant_bytes|::observation(ir, a0, idx, ins.imm);
         transition {
             cs.val_known[a0] != 1 || bty != |fir|::TY_SLICE || view_element(ir, a0, idx) != |fir|::TY_U8 -> reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+            literal <= 1 -> set_val_bounds(dst, SmInt { neg: 0, mag: literal }, SmInt { neg: 0, mag: literal }, cs),
             known <= 1 -> set_val_bounds(dst, SmInt { neg: 0, mag: known }, SmInt { neg: 0, mag: known }, cs),
             _ -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 1 }, cs)
         }
