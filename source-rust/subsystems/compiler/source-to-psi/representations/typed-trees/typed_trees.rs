@@ -57,7 +57,7 @@ pub struct TypedTrees {
     pub access_policy_invocations: arena::RootedArena<source_text::SourceSpan>,
     pub access_borrow_factories: arena::RetainedRows<expression::AccessBorrowOperationRequest>,
     pub machine_specializations: MachineSpecializations,
-    pub captured_machine_applications: arena::RootedArena<CapturedMachineApplication>,
+    pub captured_machine_applications: CapturedMachineApplicationTable,
     pub captured_machine_states: arena::RootedArena<CapturedMachineState>,
     pub trait_implementation_applications: arena::RootedArena<TraitImplementationApplication>,
     pub data_implementation_applications: arena::RootedArena<DataImplementationApplication>,

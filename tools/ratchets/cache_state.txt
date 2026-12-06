@@ -5,7 +5,7 @@
 # Written by `cargo xtask check-rules --update-cache-state`.
 9 source-rust/foundation/arena/src/owned_index.rs
 8 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/table.rs
-10 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/declaration_tables_and_index/declaration_index.rs
+8 source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/declaration_tables_and_index/declaration_index.rs
 8 source-rust/subsystems/package-manager/source-acquisition/custody/lock.rs
 21 source-rust/subsystems/package-manager/source-acquisition/custody/platform.rs
 6 source-rust/subsystems/package-manager/source-acquisition/custody/publication.rs

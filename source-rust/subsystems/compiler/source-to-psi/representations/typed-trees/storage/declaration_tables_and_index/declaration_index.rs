@@ -544,92 +544,18 @@ pub(crate) mod relationships {
     }
 }
 pub(crate) use relationships::SymbolRows;
-pub(crate) mod requirement_applications {
-    use super::relationships::SymbolRows;
-    use crate::source_state::callable_applications::AppliedCallableSignature;
-    use arena::Handle;
-    use symbols::SymbolHandle;
-
-    #[derive(Clone, Default)]
-    pub(crate) struct RequirementApplicationIndex {
-        rows: SymbolRows<Handle<AppliedCallableSignature>>,
-        by_template: SymbolRows<Handle<AppliedCallableSignature>>,
-        captured_by_instance:
-            SymbolRows<(Handle<crate::source_state::CapturedMachineApplication>, u32)>,
-    }
-
-    impl RequirementApplicationIndex {
-        pub(crate) fn densify(&mut self) {
-            self.rows.densify();
-            self.by_template.densify();
-            self.captured_by_instance.densify();
-        }
-    }
-
-    impl crate::source_state::TypedTrees {
-        pub(crate) fn with_requirement_application_index<R>(
-            &self,
-            run: impl FnOnce(&RequirementApplicationIndex) -> R,
-        ) -> R {
-            self.declaration_indexes.requirement_applications.with(
-                (
-                    self.applied_callable_signatures.revision(),
-                    self.captured_machine_applications.revision(),
-                ),
-                || {
-                    let mut rows = Vec::new();
-                    let mut by_template = Vec::new();
-                    for (handle, application) in self.applied_callable_signatures.iter() {
-                        if let Some(symbol) = application.requirement_instance_symbol() {
-                            rows.push((symbol, handle));
-                        }
-                        if let Some(template) = application.requirement_template_symbol() {
-                            by_template.push((template, handle));
-                        }
-                    }
-                    let mut captured_by_instance = Vec::new();
-                    for (handle, application) in self.captured_machine_applications.iter() {
-                        for (position, declaration) in application.declarations.iter().enumerate() {
-                            captured_by_instance
-                                .push((declaration.instance, (handle, position as u32)));
-                        }
-                    }
-                    RequirementApplicationIndex {
-                        rows: SymbolRows::new(rows),
-                        by_template: SymbolRows::new(by_template),
-                        captured_by_instance: SymbolRows::new(captured_by_instance),
-                    }
-                },
-                run,
-            )
-        }
-
-        pub(crate) fn with_captured_declarations_for_instance<R>(
-            &self,
-            instance: SymbolHandle,
-            run: impl FnOnce(&[(Handle<crate::source_state::CapturedMachineApplication>, u32)]) -> R,
-        ) -> R {
-            if !instance.is_valid() || self.captured_machine_applications.is_empty() {
-                return run(&[]);
-            }
-            self.with_requirement_application_index(|index| {
-                run(index.captured_by_instance.get(instance))
-            })
-        }
-
-        pub(crate) fn closed_requirement_signature(
-            &self,
-            symbol: SymbolHandle,
-        ) -> Option<&AppliedCallableSignature> {
-            let handle =
-                self.with_requirement_application_index(|index| index.rows.first(symbol).copied())?;
-            Some(self.applied_callable_signatures.get(handle))
-        }
+impl crate::source_state::TypedTrees {
+    pub(crate) fn closed_requirement_signature(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<&crate::source_state::callable_applications::AppliedCallableSignature> {
+        let handle = self
+            .applied_callable_signatures
+            .first_requirement_instance(symbol)?;
+        Some(self.applied_callable_signatures.get(handle))
     }
 }
-use crate::source_state::types::TypeReferenceHandle;
 use relationships::{DataMemberIndex, DataMemberScope, FirstSymbolPositions};
-use requirement_applications::RequirementApplicationIndex;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -1296,33 +1222,6 @@ pub struct CallTargetIndex {
 }
 
 #[derive(Clone, Default)]
-pub struct IsolationVerdicts {
-    pub isolation: HashMap<
-        (
-            TypeReferenceHandle,
-            bool,
-            Vec<(SymbolHandle, TypeReferenceHandle)>,
-        ),
-        bool,
-    >,
-    pub storage_match: HashMap<(TypeReferenceHandle, TypeReferenceHandle), bool>,
-    pub reference_free: HashMap<
-        (
-            TypeReferenceHandle,
-            Vec<(SymbolHandle, TypeReferenceHandle)>,
-        ),
-        bool,
-    >,
-    pub carry_write: HashMap<
-        (
-            TypeReferenceHandle,
-            Vec<(SymbolHandle, TypeReferenceHandle)>,
-        ),
-        bool,
-    >,
-}
-
-#[derive(Clone, Default)]
 pub struct DomainCandidateIndex {
     pub by_qualified: HashMap<Box<str>, Vec<u32>>,
     pub by_relative: HashMap<Box<str>, Vec<u32>>,
@@ -1359,10 +1258,8 @@ pub struct DeclarationIndexes {
     data_members: OwnedIndex<DataMemberIndex, DataMemberScope>,
     domains: OwnedIndex<DomainPositionIndex, DomainDeclarationScope>,
     call_targets: OwnedIndex<CallTargetIndex, CallTargetScope>,
-    requirement_applications: OwnedIndex<RequirementApplicationIndex, (u64, u64)>,
     domain_candidates: OwnedIndex<DomainCandidateIndex, DomainDeclarationScope>,
     operator_spellings: OwnedIndex<OperatorSpellingIndex, OperatorSpellingScope>,
-    isolation: OwnedIndex<IsolationVerdicts>,
 }
 
 impl PartialEq for DeclarationIndexes {
@@ -1391,7 +1288,6 @@ impl crate::source_state::TypedTrees {
             .then(|| Arc::new(PublishedConstantRows::from_program(self)));
         self.domain_position_by_symbol(any_symbol);
         self.with_call_target_index(|_| ());
-        self.with_requirement_application_index(|_| ());
         self.with_operator_spelling_index(|_| ());
         let indexes = &mut self.declaration_indexes;
         indexes
@@ -1401,9 +1297,6 @@ impl crate::source_state::TypedTrees {
         indexes.data_members.seal_with(DataMemberIndex::densify);
         indexes.domains.seal_with(SymbolRows::densify);
         indexes.call_targets.seal();
-        indexes
-            .requirement_applications
-            .seal_with(RequirementApplicationIndex::densify);
         indexes.operator_spellings.seal();
     }
 
@@ -1415,7 +1308,6 @@ impl crate::source_state::TypedTrees {
         indexes.domains.unseal();
         indexes.constants = None;
         indexes.call_targets.unseal();
-        indexes.requirement_applications.unseal();
         indexes.operator_spellings.unseal();
     }
 
