@@ -15,11 +15,11 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine read_parameters(application: @mutable Application) blocks? crashes? Trap terminates? {
         transition application.index >= 0 && application.index < 12 { true -> blocks? parameter(application), _ -> blocks? configure(application) }
     }
-    machine parameter(application: @mutable Application) blocks? crashes? Trap terminates? {
+    machine parameter(application: @mutable Application) requires application.index >= 0 && application.index < 12 blocks? crashes? Trap terminates? {
         let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition value.valid { true -> blocks? store_parameter(application, value.value), _ -> invalid(application) }
     }
-    machine store_parameter(application: @mutable Application, value: f64) blocks? crashes? Trap terminates? {
+    machine store_parameter(application: @mutable Application, value: f64) requires application.index >= 0 && application.index < 12 blocks? crashes? Trap terminates? {
         application.parameters[application.index] = value;
         application.index = application.index + 1;
         transition { _ -> blocks? read_parameters(application) }
@@ -47,11 +47,11 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine read_times(application: @mutable Application) blocks? crashes? Trap terminates? {
         transition application.index >= 0 && application.index < application.count && application.index < 8 { true -> blocks? observation(application), _ -> blocks? finish_input(application) }
     }
-    machine observation(application: @mutable Application) blocks? crashes? Trap terminates? {
+    machine observation(application: @mutable Application) requires application.index >= 0 && application.index < 8 blocks? crashes? Trap terminates? {
         let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition value.valid && value.value >= application.time && value.value >= 0.0 { true -> blocks? store_time(application, value.value), _ -> invalid(application) }
     }
-    machine store_time(application: @mutable Application, value: f64) blocks? crashes? Trap terminates? {
+    machine store_time(application: @mutable Application, value: f64) requires application.index >= 0 && application.index < 8 blocks? crashes? Trap terminates? {
         application.observations[application.index] = value; application.time = value;
         application.index = application.index + 1;
         transition { _ -> blocks? read_times(application) }
@@ -64,7 +64,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine next(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.count && application.index < 8 { true -> advance(application), _ -> done(application) }
     }
-    machine advance(application: @mutable Application) terminates? {
+    machine advance(application: @mutable Application) requires application.index >= 0 && application.index < 8 terminates? {
         let time: f64 = application.observations[application.index];
         let result: |model|::Evolution = |model|::evolve(@application.problem, application.energy, time - application.time);
         transition result.success { true -> report(application, time, result.energy), _ -> failed(application) }
