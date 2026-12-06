@@ -2034,7 +2034,7 @@ fn correlated_forbidden_roots_positive_negative_out_of_interval_and_mutations() 
             upper_bound_axiom: 5,
             conclusion: Proposition::Conjunction(vec![lo_p, hi_p]),
         };
-        let params = BTreeSet::from([vid(0)]);
+        let params = [vid(0)];
         let proof = node(
             goal.clone(),
             ProofRule::IntegerCorrelatedForbiddenRoots {
@@ -2786,14 +2786,13 @@ fn default_stack_depth_width_scope_restoration_and_logical_table_invariants() {
     // Scope restoration after scope errors
     let ctx = ctx_int(&[0, 1], u8);
     let (p, q) = (le(val(0, u8), val(1, u8)), le(val(1, u8), val(0, u8)));
-    let mp = BTreeSet::new();
     let mut elab = Elaboration::new(
         Denotation::new(),
         &ctx,
         &p,
         std::slice::from_ref(&p),
         &[],
-        &mp,
+        &[],
         false,
     )
     .unwrap();

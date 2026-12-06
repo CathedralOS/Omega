@@ -2,11 +2,4 @@
 # an arena Handle, per non-test file. Counts may only fall: dense IDs index
 # flat tables (AGENTS.md conventions).
 # Written by `cargo xtask check-rules --update-dense-id-maps`.
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/admission/admission.rs
-2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/bounded_denotation.rs
-2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/elaboration.rs
-2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/integer_forbidden_root/integer_forbidden_root.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/integer_bound_rules.rs
-4 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/proof.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/traversal.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/storage/storage_dependencies.rs
