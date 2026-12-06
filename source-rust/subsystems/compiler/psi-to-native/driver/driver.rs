@@ -15,11 +15,13 @@ pub(crate) mod runtime;
 use self::inputs::PreparedNativeCompilation;
 use self::observations::{NativePipelineObservation, NativePipelineStage, NativePipelineUnit};
 use self::request::NativeCompileRequest;
-use artifact_lowering::{AdmittedNativeRealization, RetainedNativeProviderInputs};
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
 use diagnostics::Diagnostic;
 use native_artifact::FinishedNativeImage;
 use provider_admission::ExecutionEngine;
+use provider_realization::abstract_lowering::{
+    AdmittedNativeRealization, RetainedNativeProviderInputs,
+};
 use published_object_verification::NativeStageReplay;
 use target_bound_program::PreparedNativeExecution;
 use target_bound_proposal::{
@@ -142,19 +144,23 @@ fn produce(
     let (input, prepared) = clock.measure_counted(
         StageMeta::new("Native 02 lowering", "BoundProgram", "AbstractOperations"),
         || {
-            artifact_lowering::lower(artifact_lowering::NativeRootLowering {
-                proposal,
-                inputs: RetainedNativeProviderInputs {
-                    execution: &execution,
-                    optimization_selections: optimizations,
-                    accepted_package_permissions: &request
-                        .accepted_package_terminal_authority_permission_policy,
+            provider_realization::abstract_lowering::lower(
+                provider_realization::abstract_lowering::NativeRootLowering {
+                    proposal,
+                    inputs: RetainedNativeProviderInputs {
+                        execution: &execution,
+                        optimization_selections: optimizations,
+                        accepted_package_permissions: &request
+                            .accepted_package_terminal_authority_permission_policy,
+                    },
+                    private_entry_ram: &private_entry_ram,
+                    scalars: scalars.as_ref().map(|completed| {
+                        provider_realization::abstract_lowering::NativeScalarApplications {
+                            completed,
+                        }
+                    }),
                 },
-                private_entry_ram: &private_entry_ram,
-                scalars: scalars
-                    .as_ref()
-                    .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
-            })
+            )
         },
         |result| {
             let input = psi_ops.unwrap_or(0);
@@ -292,16 +298,18 @@ pub(crate) struct AdmittedRealization<'request> {
 
 fn admit_realization<'execution>(
     artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
-    input: artifact_lowering::VerifiedNativeArtifactInput,
+    input: provider_realization::abstract_lowering::VerifiedNativeArtifactInput,
     proposal: &TerminalNativeRealizationProposal,
     execution: &PreparedNativeExecution,
-    admission: &artifact_lowering::NativeAdmissionRequest<'_, 'execution>,
+    admission: &provider_realization::abstract_lowering::NativeAdmissionRequest<'_, 'execution>,
 ) -> Result<AdmittedRealization<'execution>, Vec<Diagnostic>> {
-    let admitted = artifact_lowering::lower(artifact_lowering::NativeRealizationAdmission {
-        input,
-        artifact,
-        request: admission,
-    })?;
+    let admitted = provider_realization::abstract_lowering::lower(
+        provider_realization::abstract_lowering::NativeRealizationAdmission {
+            input,
+            artifact,
+            request: admission,
+        },
+    )?;
     let AdmittedNativeRealization {
         input, providers, ..
     } = &admitted;
@@ -324,12 +332,14 @@ fn admit_realization<'execution>(
             ]
         })?
         .as_settlement();
-    let entry_settlement = artifact_lowering::lower(artifact_lowering::ExecutableEntryAdmission {
-        input,
-        artifact,
-        program_entry: entry,
-        native_target: admission.providers.target(),
-    })?;
+    let entry_settlement = provider_realization::abstract_lowering::lower(
+        provider_realization::abstract_lowering::ExecutableEntryAdmission {
+            input,
+            artifact,
+            program_entry: entry,
+            native_target: admission.providers.target(),
+        },
+    )?;
     let runtime_provisions = entry
         .checked_entry
         .map(|_| {

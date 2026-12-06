@@ -432,13 +432,13 @@ fn physical_publication_retains_linked_callback_children() {
 
 fn check_callback_publication(retain_body_source: bool) {
     use crate::driver::image::plan_callables::inspect_private_body_demand;
-    use artifact_lowering::test_support::NativeExecutionSelection;
-    use artifact_lowering::{
-        NativeAdmissionRequest, NativeRealizationAdmission, VerifiedNativeArtifactInput, lower,
-    };
     use provider_admission::{
         ProviderAdmissionRequest, current_terminal_authority_policy,
         prepare_source_evaluated_bindings,
+    };
+    use provider_realization::abstract_lowering::test_support::NativeExecutionSelection;
+    use provider_realization::abstract_lowering::{
+        NativeAdmissionRequest, NativeRealizationAdmission, VerifiedNativeArtifactInput, lower,
     };
     let fixture = build_fixture();
     let adapters =

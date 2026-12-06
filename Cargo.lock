@@ -76,6 +76,7 @@ dependencies = [
 name = "admitted-native-inputs-to-target-bound-program"
 version = "0.1.0"
 dependencies = [
+ "abstract-operations",
  "admitted-native-inputs-to-target-bound-program",
  "application-identity",
  "arena",
@@ -89,9 +90,11 @@ dependencies = [
  "diagnostics",
  "direct-boundary-bindings",
  "host-provider-inputs",
+ "installation-conditions",
  "language-core",
  "layout",
  "layout-plans",
+ "native-behavior-exclusions",
  "native-binding-admission",
  "native-execution-scope",
  "native-intrinsics",
@@ -104,9 +107,11 @@ dependencies = [
  "provider-correspondence",
  "provider-demand",
  "psi-authorization",
+ "psi-entry-memory",
  "psi-provider-selections",
  "psi-scalar-applications",
  "psi-target-layouts",
+ "rayon",
  "runtime-abi",
  "semantic-vocabulary",
  "service-surface",
@@ -120,7 +125,9 @@ dependencies = [
  "terminal-psi",
  "terminal-semantics",
  "terminal-work",
+ "verified-optimization-input",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
@@ -1553,7 +1560,6 @@ dependencies = [
  "semantic-vocabulary",
  "target",
  "target-bound-program",
- "target-bound-program-to-abstract-operations",
  "target-bound-proposal",
  "target-operations",
  "target-operations-to-selected-instructions",
@@ -2252,7 +2258,6 @@ dependencies = [
  "source-text",
  "symbols",
  "target",
- "target-bound-program-to-abstract-operations",
  "target-provider-admission",
  "target-vocabulary",
  "terminal-codec",
@@ -3551,37 +3556,6 @@ dependencies = [
 [[package]]
 name = "target-bound-program-issuer"
 version = "0.1.0"
-
-[[package]]
-name = "target-bound-program-to-abstract-operations"
-version = "0.1.0"
-dependencies = [
- "abstract-operations",
- "boundary-applications",
- "build-providers",
- "diagnostics",
- "installation-conditions",
- "native-behavior-exclusions",
- "optimization-selections",
- "provider-admission",
- "provider-correspondence",
- "psi-authorization",
- "psi-entry-memory",
- "psi-scalar-applications",
- "psi-target-layouts",
- "rayon",
- "runtime-abi",
- "semantic-vocabulary",
- "target",
- "target-bound-program",
- "target-bound-proposal",
- "target-provider-admission",
- "terminal-codec",
- "terminal-psi",
- "terminal-semantics",
- "verified-optimization-input",
- "worker-budget",
-]
 
 [[package]]
 name = "target-bound-proposal"

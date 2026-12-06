@@ -208,19 +208,20 @@ pub(crate) fn emit<'a>(
             emission.scalar_receipts,
         )?;
         let selected = proposal.post_terminal_optimizations().selections();
-        let (abstract_input, prepared) =
-            artifact_lowering::lower(artifact_lowering::NativeRootLowering {
+        let (abstract_input, prepared) = provider_realization::abstract_lowering::lower(
+            provider_realization::abstract_lowering::NativeRootLowering {
                 proposal,
-                inputs: artifact_lowering::RetainedNativeProviderInputs {
+                inputs: provider_realization::abstract_lowering::RetainedNativeProviderInputs {
                     execution: &execution,
                     optimization_selections: selected,
                     accepted_package_permissions: &export.permissions,
                 },
                 private_entry_ram: &[],
-                scalars: scalars
-                    .as_ref()
-                    .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
-            })?;
+                scalars: scalars.as_ref().map(|completed| {
+                    provider_realization::abstract_lowering::NativeScalarApplications { completed }
+                }),
+            },
+        )?;
         let dependencies = bind(
             proposal,
             artifact.semantic_module(),
@@ -242,11 +243,13 @@ pub(crate) fn emit<'a>(
             &[],
         );
         admission.verified_component_exclusions = &child_exclusions;
-        let admitted = artifact_lowering::lower(artifact_lowering::NativeRealizationAdmission {
-            input: abstract_input,
-            artifact,
-            request: &admission,
-        })?;
+        let admitted = provider_realization::abstract_lowering::lower(
+            provider_realization::abstract_lowering::NativeRealizationAdmission {
+                input: abstract_input,
+                artifact,
+                request: &admission,
+            },
+        )?;
         let exclusion_receipt = admitted.behavior_exclusion_receipt.clone();
         let (target, evidence) = super::plan_callables::plan_callable(
             admitted,
