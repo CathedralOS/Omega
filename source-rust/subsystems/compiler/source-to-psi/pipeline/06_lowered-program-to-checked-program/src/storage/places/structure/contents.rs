@@ -581,6 +581,53 @@ impl<'a> Storage<'a> {
                 ));
             }
         }
+        // A formal whose clauses observe non-scalar properties such as
+        // `align_of(self.cell)` has no entry scalar leaf in `boundaries.entry`.
+        // Seed every readable formal (and nested records or shared references)
+        // that declares a data clause or domain predicate.
+        let mut visited = Vec::new();
+        for formal in &self.lowered.structural_parameters {
+            if !terminal_psi::structural_access_covers(
+                formal.access,
+                terminal_psi::StructuralAccess::SharedBorrow,
+            ) {
+                continue;
+            }
+            let mut place = Lineage {
+                root: formal.place,
+                segments: Vec::new(),
+            };
+            self.push_formal_clause_owners(
+                self.lowered.entry,
+                &mut place,
+                formal.structural_type,
+                concerns,
+                &mut owners,
+                &mut visited,
+            )?;
+        }
+        for block in &self.lowered.blocks {
+            for formal in &block.structural_parameters {
+                if !terminal_psi::structural_access_covers(
+                    formal.access,
+                    terminal_psi::StructuralAccess::SharedBorrow,
+                ) {
+                    continue;
+                }
+                let mut place = Lineage {
+                    root: formal.place,
+                    segments: Vec::new(),
+                };
+                self.push_formal_clause_owners(
+                    block.id,
+                    &mut place,
+                    formal.structural_type,
+                    concerns,
+                    &mut owners,
+                    &mut visited,
+                )?;
+            }
+        }
         owners.sort_by(|(_, left), (_, right)| {
             (left.root, &left.segments).cmp(&(right.root, &right.segments))
         });
@@ -627,6 +674,57 @@ impl<'a> Storage<'a> {
         premises.dedup();
         Ok(premises)
     }
+
+    fn push_formal_clause_owners(
+        &self,
+        block: BlockId,
+        place: &mut Lineage,
+        structural_type: StructuralTypeId,
+        concerns: Construct,
+        owners: &mut Vec<(BlockId, Lineage)>,
+        visited: &mut Vec<StructuralTypeId>,
+    ) -> Checked<()> {
+        if visited.contains(&structural_type) {
+            return Ok(());
+        }
+        visited.push(structural_type);
+        if !self.clauses_of(structural_type, concerns)?.is_empty()
+            || !self
+                .declared_domain_predicates(place, structural_type, concerns)?
+                .is_empty()
+        {
+            owners.push((block, place.clone()));
+        }
+        match &self.declaration(structural_type, concerns)?.shape {
+            StructuralTypeShape::Record { fields, .. } => {
+                for field in fields {
+                    if field.relevance.is_erased() {
+                        continue;
+                    }
+                    if let StructuralFieldType::Structural(nested) = field.field_type {
+                        place.segments.push(Segment::Field(field.id));
+                        self.push_formal_clause_owners(
+                            block, place, nested, concerns, owners, visited,
+                        )?;
+                        place.segments.pop();
+                    }
+                }
+            }
+            StructuralTypeShape::Reference { referent, access }
+                if terminal_psi::structural_access_covers(
+                    *access,
+                    terminal_psi::StructuralAccess::SharedBorrow,
+                ) =>
+            {
+                place.segments.push(Segment::Referent);
+                self.push_formal_clause_owners(block, place, *referent, concerns, owners, visited)?;
+                place.segments.pop();
+            }
+            _ => {}
+        }
+        visited.pop();
+        Ok(())
+    }
 }
 
 /// The names of a data type's `requires` clause or declared domain predicate
@@ -646,9 +744,10 @@ impl EntryOwner<'_, '_> {
         path: &[CanonicalStructuralPathSegment],
     ) -> Result<Lineage, crate::Unbound> {
         if Some(root) != terminal_check_tables::program::self_place() {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                Construct::Machine,
                 "a data clause names storage other than its own value",
-            ));
+            )));
         }
         extended(self.place.clone(), path)
     }
@@ -666,9 +765,10 @@ impl EntryOwner<'_, '_> {
                 .map_err(crate::Unbound::Refused)?,
             Shape::Scalar(declared) if declared == scalar_type
         ) {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(storage.foreign(
+                concerns,
                 "a clause names storage with another scalar type",
-            ));
+            )));
         }
         let held = storage
             .interned(self.tables, leaf, concerns)
@@ -685,9 +785,10 @@ impl EntryOwner<'_, '_> {
             .map_err(crate::Unbound::Refused)?
             .scalar_type;
         if held_type != scalar_type {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(storage.foreign(
+                concerns,
                 "a formal's field holds a value of another type than its clause term",
-            ));
+            )));
         }
         Ok(ScalarTerm::value(held, scalar_type))
     }
@@ -715,9 +816,10 @@ impl crate::Bindings for EntryOwner<'_, '_> {
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         if version != semantic_vocabulary::ContentPlaceVersion::Current {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                Construct::Machine,
                 "a data predicate has no invocation-entry contents",
-            ));
+            )));
         }
         self.observation(&self.beneath(root, path)?, scalar_type)
     }
@@ -729,6 +831,13 @@ impl crate::Bindings for EntryOwner<'_, '_> {
         ty: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
         let mut actual = self.beneath(root, &[])?;
+        if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
+            path.split_last()
+        {
+            return self
+                .storage
+                .bind_alignment(self.tables, &actual, location, ty);
+        }
         let entry = ProgramPoint::BlockEntry(self.storage.lowered.entry);
         for step in path {
             let segment = match step {
@@ -739,9 +848,10 @@ impl crate::Bindings for EntryOwner<'_, '_> {
                 semantic_vocabulary::ScalarReadProjection::Referent => Segment::Referent,
                 semantic_vocabulary::ScalarReadProjection::Extent => Segment::Extent,
                 semantic_vocabulary::ScalarReadProjection::Alignment => {
-                    return Err(crate::Unbound::Unsupported(
-                        "location alignment has no scalar storage cell",
-                    ));
+                    return Err(crate::Unbound::Refused(self.storage.foreign(
+                        Construct::Machine,
+                        "location alignment must terminate a storage read",
+                    )));
                 }
                 semantic_vocabulary::ScalarReadProjection::Index(term) => {
                     super::super::reads::read_selectors::index_segment(
@@ -799,5 +909,118 @@ impl crate::Bindings for EntryOwner<'_, '_> {
             .ok_or(crate::Unbound::Unproved(
                 "which case a formal holds at entry is not established by structure",
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use terminal_check_tables::obligations::ObligationKind;
+
+    fn judge(source: &str) -> Vec<crate::RouteVerdict> {
+        let typed =
+            crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(source));
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("lower alignment fixture")
+        .program;
+        crate::judge_compilation(prepared)
+            .into_iter()
+            .map(|result| result.expect("judge alignment fixture"))
+            .collect()
+    }
+
+    #[test]
+    fn data_requires_alignment_supplies_entry_premise_for_shared_owned_and_nested_formals() {
+        let shared = r#"
+            public data Aligned<'s> requires align_of(self.cell) >= 4u64 {
+                cell: @'s u64;
+            }
+            public machine forward<'s>(a: @Aligned<'s>) -> u64
+            ensures result >= BOUND {
+                align_of(a.cell)
+            }
+        "#;
+        let owned = r#"
+            public data Aligned<'s> requires align_of(self.cell) >= 4u64 {
+                cell: @'s u64;
+            }
+            public machine forward<'s>(a: Aligned<'s>) -> u64
+            ensures result >= BOUND {
+                align_of(a.cell)
+            }
+        "#;
+        let nested = r#"
+            public data Aligned<'s> requires align_of(self.cell) >= 4u64 {
+                cell: @'s u64;
+            }
+            public data Wrapper<'s> {
+                inner: Aligned<'s>;
+            }
+            public machine forward<'s>(w: @Wrapper<'s>) -> u64
+            ensures result >= BOUND {
+                align_of(w.inner.cell)
+            }
+        "#;
+        for (label, template) in [("shared", shared), ("owned", owned), ("nested", nested)] {
+            let positive = judge(&template.replace("BOUND", "4u64"));
+            assert!(
+                positive
+                    .iter()
+                    .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+                "{label} positive must accept: {positive:?}"
+            );
+            let negative = judge(&template.replace("BOUND", "8u64"));
+            assert!(
+                negative.iter().any(|verdict| matches!(
+                    verdict,
+                    crate::RouteVerdict::Rejected { unproved, .. }
+                        if unproved
+                            .iter()
+                            .any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
+                )),
+                "{label} negative must reject at NormalGuarantee: {negative:?}"
+            );
+        }
+
+        // Writing a mutable parameter invalidates crossing its descriptors for
+        // alignment observations, so the entry alignment premise is not kept.
+        let mutated = r#"
+            public data Aligned<'s> requires align_of(self.cell) >= 4u64 {
+                cell: @'s u64;
+            }
+            public data Wrapper<'s> {
+                inner: Aligned<'s>;
+                count: u64;
+            }
+            public machine mutated<'s>(w: @mutable Wrapper<'s>) -> u64
+            ensures result >= 4u64 {
+                w.count = 1u64;
+                align_of(w.inner.cell)
+            }
+        "#;
+        let mutated_verdict = judge(mutated);
+        assert!(
+            mutated_verdict.iter().any(|verdict| matches!(
+                verdict,
+                crate::RouteVerdict::Rejected { unproved, .. }
+                    if unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
+            )),
+            "writing a mutable parameter must not preserve its entry alignment premise: {mutated_verdict:?}"
+        );
     }
 }
