@@ -29,6 +29,36 @@ pub(in crate::storage::places) fn canonical_segment(
     }
 }
 
+/// Convert a structural read projection to static segments when every selector
+/// is a concrete integer literal, returning `None` for runtime indices,
+/// extents, or alignments.
+pub(in crate::storage::places) fn fixed_read_segments(
+    path: &[semantic_vocabulary::ScalarReadProjection],
+) -> Option<Vec<CanonicalStructuralPathSegment>> {
+    path.iter()
+        .map(|step| match step {
+            semantic_vocabulary::ScalarReadProjection::Referent => {
+                Some(CanonicalStructuralPathSegment::Referent)
+            }
+            semantic_vocabulary::ScalarReadProjection::Static(step) => Some(*step),
+            semantic_vocabulary::ScalarReadProjection::Index(index) => {
+                let (_, literal) = index.integer_value()?;
+                let index = match literal {
+                    semantic_vocabulary::IntegerValue::Unsigned(value) => {
+                        u64::try_from(value).ok()?
+                    }
+                    semantic_vocabulary::IntegerValue::Signed(value) => {
+                        u64::try_from(value).ok()?
+                    }
+                };
+                Some(CanonicalStructuralPathSegment::FixedIndex(index))
+            }
+            semantic_vocabulary::ScalarReadProjection::Extent
+            | semantic_vocabulary::ScalarReadProjection::Alignment => None,
+        })
+        .collect()
+}
+
 impl<'a> Storage<'a> {
     /// A readable reborrow observes the same cells through the descriptor's
     /// canonical or access-qualified presentation. The invocation establishes

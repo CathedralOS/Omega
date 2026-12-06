@@ -684,9 +684,14 @@ impl<'a> super::super::Storage<'a> {
                 .map_err(|reason| self.loan_source_refusal(concerns, reason))?;
             let backing = match access {
                 Some(access) => LoanRegion::Provider(access),
-                None => LoanRegion::Storage(
-                    self.cleanup_backing(references, &raw, edge, ordinal, concerns)?,
-                ),
+                None => {
+                    let Some(backing) =
+                        self.optional_cleanup_backing(references, &raw, edge, ordinal, concerns)?
+                    else {
+                        continue;
+                    };
+                    LoanRegion::Storage(backing)
+                }
             };
             accesses.push((raw, backing, ReferenceAccess::Shared));
         }
