@@ -837,7 +837,9 @@ impl<'t> Program<'t> {
             MathematicalType::Application { callee, arguments } => {
                 let MathematicalType::Ordinary(callee_ref) = *self.typed.mathematical_type(callee)
                 else {
-                    return Err(unserved(
+                    return Err(crate::reject(
+                        id,
+                        no_span,
                         "mathematical evidence codomain callee is not a named predicate",
                     ));
                 };
@@ -856,14 +858,18 @@ impl<'t> Program<'t> {
                                 .to_vec(),
                         ),
                         _ => {
-                            return Err(unserved(
+                            return Err(crate::reject(
+                                id,
+                                no_span,
                                 "mathematical evidence codomain callee is not a named predicate",
                             ));
                         }
                     };
                 let (definition_index, definition) =
                     self.mathematical_definition(callee_symbol).ok_or_else(|| {
-                        unserved(
+                        crate::reject(
+                            id,
+                            no_span,
                             "mathematical evidence codomain must name a transparent mathematical predicate",
                         )
                     })?;
@@ -1084,12 +1090,16 @@ impl<'t> Program<'t> {
                 self.applied_propositions.pop();
                 match result? {
                     MathematicalPredicateBody::Proposition(proposition) => Ok(proposition),
-                    MathematicalPredicateBody::TypeParameter(_) => Err(unserved(
+                    MathematicalPredicateBody::TypeParameter(_) => Err(crate::reject(
+                        id,
+                        no_span,
                         "mathematical evidence codomain is an abstract type parameter",
                     )),
                 }
             }
-            MathematicalType::Ordinary(_) | MathematicalType::Arrow { .. } => Err(unserved(
+            MathematicalType::Ordinary(_) | MathematicalType::Arrow { .. } => Err(crate::reject(
+                id,
+                no_span,
                 "mathematical evidence field codomain must apply a mathematical predicate",
             )),
         }
@@ -1103,9 +1113,10 @@ impl<'t> Program<'t> {
         body: MathematicalBody,
     ) -> Checked<MathematicalPredicateBody> {
         let sort = self.predicate_result(definition).ok_or_else(|| {
-            refuse_at(
+            crate::reject(
                 id,
-                Unserved::Contract("mathematical body without a predicate result"),
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "mathematical body without a predicate result",
             )
         })?;
         match body {
@@ -1214,7 +1225,9 @@ impl<'t> Program<'t> {
         }
         let args = typed.expression_table.expression_handles(call.arguments);
         let [left, right] = args else {
-            return Err(unserved(
+            return Err(crate::reject(
+                id,
+                crate::SourceOrigin::of(typed.expression_table.source_span(body)),
                 "dependent-arrow core\\Identity must take two witnesses",
             ));
         };
@@ -1322,8 +1335,11 @@ impl<'t> Program<'t> {
         if parameters.len() != definition.parameters.len() {
             return Err(foreign(id, "mathematical predicate formal correspondence"));
         }
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         if self.predicate_result(definition).is_none() {
-            return Err(unserved(
+            return Err(crate::reject(
+                id,
+                no_span,
                 "mathematical premise needs a formed Core Strict<0> or Type<0> result",
             ));
         }
@@ -2763,5 +2779,114 @@ mod address_context_tests {
             .applied_definition(id, &scope, &neg_level_call)
             .expect_err("negative universe level argument must reject as Violation");
         assert_eq!(neg_level_err.reason, Violation);
+    }
+
+    #[test]
+    fn evidence_codomain_and_non_predicate_results_reject_as_violation() {
+        use crate::source_state::TypedTrees;
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::mathematical::{
+            MathematicalBody, MathematicalDefinition, MathematicalType,
+        };
+        use crate::source_state::name::Identifier;
+        use crate::source_state::types::TypeReferenceNode;
+        use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+        use numeric_literals::IntegerLiteral;
+        use numerics::integer_carrier::FixedInteger;
+        use symbols::{BuiltinTypeAtom, SymbolKind, SymbolNameRef};
+        use terminal_check_tables::RefusalReason::Violation;
+
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (
+                    SymbolKind::MathematicalDefinition,
+                    SymbolNameRef::Static("value_def"),
+                ),
+                (SymbolKind::Machine, SymbolNameRef::Static("not_math")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let base = symbols::BUILTIN_TYPE_COUNT;
+        let value_def_sym = handles[base];
+        let non_math_sym = handles[base + 1];
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u32_symbol = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)))
+            .unwrap();
+
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let zero_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+        let u32_math = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(u32_ref));
+        let non_math_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: non_math_sym,
+            name: Identifier::generated("not_math"),
+        });
+        let non_math_callee = typed
+            .mathematical_types
+            .insert(MathematicalType::Ordinary(non_math_ref));
+        let empty_args = typed.expression_table.insert_expression_handles([]);
+        let bad_callee_app = typed
+            .mathematical_types
+            .insert(MathematicalType::Application {
+                callee: non_math_callee,
+                arguments: empty_args,
+            });
+
+        typed.push_mathematical_definition(MathematicalDefinition {
+            symbol: value_def_sym,
+            name: Identifier::generated("value_def"),
+            binders: arena::HandleSpan::empty(),
+            parameters: arena::HandleSpan::empty(),
+            result: u32_math,
+            body: MathematicalBody::Definition(zero_expr),
+            application: None,
+            is_public: false,
+        });
+
+        let id = MachineId::new(1).unwrap();
+        let mut program = Program::new(&typed, false);
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: root,
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+
+        // Non-application codomain (`u32`) -> Violation.
+        let ord_err = program
+            .read_mathematical_codomain_proposition(id, &scope, u32_math)
+            .unwrap_err();
+        assert_eq!(ord_err.reason, Violation);
+
+        // Application codomain targeting a non-mathematical declaration -> Violation.
+        let callee_err = program
+            .read_mathematical_codomain_proposition(id, &scope, bad_callee_app)
+            .unwrap_err();
+        assert_eq!(callee_err.reason, Violation);
+
+        // Non-predicate result sort (`u32` instead of `Strict<0>`/`Type<0>`) -> Violation.
+        let sort_err = program
+            .mathematical_predicate_definition(id, 0, MathematicalAddressContext::of(&scope), &[])
+            .unwrap_err();
+        assert_eq!(sort_err.reason, Violation);
     }
 }
