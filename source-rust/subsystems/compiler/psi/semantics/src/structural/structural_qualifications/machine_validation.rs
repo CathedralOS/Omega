@@ -113,8 +113,8 @@ pub(super) fn validate_change(
             DisplayedSubject::AllElements => Some(false),
         };
         let conserved = declared.content_projection.is_some();
-        // A cast on the same current value can reuse its membership. A different
-        // value needs the conservation law that transfers this projection.
+        // A value or its borrowed view can reuse the exact current membership.
+        // Only a new owned value can receive content from a partition.
         let forwarded = if conserved
             && subject == DisplayedSubject::Whole
             && membership != Some(true)
@@ -233,7 +233,7 @@ pub(super) fn validate_change(
                 "transferring conserved content cannot also introduce it",
             );
         }
-        if conserved && (subject != DisplayedSubject::Whole || !forwarded) {
+        if conserved && !forwarded {
             if membership != Some(true) && !names_projection() {
                 return fresh();
             }

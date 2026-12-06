@@ -1522,6 +1522,266 @@ pub(super) fn emit_mul_laws(
         },
     )?;
 
+    // 19. int_mul_neg_left : Π(a y : Int). Id Int (int_mul (int_neg a) y) (int_neg (int_mul a y))
+    let int_mul_neg_left = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("a", i, |b| {
+                b.pi("y", i, |b| {
+                    let a = b.var("a");
+                    let y = b.var("y");
+                    b.id(
+                        i,
+                        b.app2(c.int_mul, b.app1(c.int_neg, a), y),
+                        b.app1(c.int_neg, b.app2(c.int_mul, a, y)),
+                    )
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("a", i, |b| {
+                b.lam("y", i, |b| {
+                    let a = b.var("a");
+                    let y = b.var("y");
+                    let na = b.app1(c.int_neg, a);
+                    let lhs = b.app2(c.int_mul, na, y);
+                    let s1 = b.app2(c.int_mul, y, na);
+                    let s2 = b.app1(c.int_neg, b.app2(c.int_mul, y, a));
+                    let rhs = b.app1(c.int_neg, b.app2(c.int_mul, a, y));
+                    let e1 = b.app2(int_mul_comm, na, y);
+                    let e2 = b.app2(int_mul_neg_right, y, a);
+                    let e3 = b.cong(
+                        i,
+                        i,
+                        b.c0(c.int_neg),
+                        b.app2(c.int_mul, y, a),
+                        b.app2(c.int_mul, a, y),
+                        b.app2(int_mul_comm, y, a),
+                    );
+                    b.trans_chain(i, lhs, &[(s1, e1), (s2, e2), (rhs, e3)])
+                })
+            })
+        },
+    )?;
+
+    // 20. int_mul_assoc : Π(a y z : Int). Id Int (int_mul (int_mul a y) z) (int_mul a (int_mul y z))
+    let int_mul_assoc = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("a", i, |b| {
+                b.pi("y", i, |b| {
+                    b.pi("z", i, |b| {
+                        let a = b.var("a");
+                        let y = b.var("y");
+                        let z = b.var("z");
+                        b.id(
+                            i,
+                            b.app2(c.int_mul, b.app2(c.int_mul, a, y), z),
+                            b.app2(c.int_mul, a, b.app2(c.int_mul, y, z)),
+                        )
+                    })
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            let ind = b.c0(o.int_step_ind);
+            b.lam("a", i, |b| {
+                b.lam("y", i, |b| {
+                    b.lam("z", i, |b| {
+                        let a = b.var("a");
+                        let y = b.var("y");
+                        let z = b.var("z");
+                        let motive = b.lam("w", i, |b| {
+                            let w = b.var("w");
+                            let a1 = b.shift(a, 0, 1);
+                            let y1 = b.shift(y, 0, 1);
+                            b.id(
+                                i,
+                                b.app2(c.int_mul, b.app2(c.int_mul, a1, y1), w),
+                                b.app2(c.int_mul, a1, b.app2(c.int_mul, y1, w)),
+                            )
+                        });
+                        let zero = b.c0(c.int_zero);
+                        let ay = b.app2(c.int_mul, a, y);
+                        let h0 = {
+                            let lhs = b.app2(c.int_mul, ay, zero);
+                            let s1 = zero;
+                            let s2 = b.app2(c.int_mul, a, zero);
+                            let rhs = b.app2(c.int_mul, a, b.app2(c.int_mul, y, zero));
+                            let e1 = b.app1(int_mul_zero_right, ay);
+                            let e2 = b.sym(i, s2, s1, b.app1(int_mul_zero_right, a));
+                            let mul_a = b.lam("_v", i, |b| {
+                                b.app2(c.int_mul, b.shift(a, 0, 1), b.var("_v"))
+                            });
+                            let e3 = b.cong(
+                                i,
+                                i,
+                                mul_a,
+                                zero,
+                                b.app2(c.int_mul, y, zero),
+                                b.sym(
+                                    i,
+                                    b.app2(c.int_mul, y, zero),
+                                    zero,
+                                    b.app1(int_mul_zero_right, y),
+                                ),
+                            );
+                            b.trans_chain(i, lhs, &[(s1, e1), (s2, e2), (rhs, e3)])
+                        };
+                        let hs = b.lam("w", i, |b| {
+                            let w = b.var("w");
+                            let a1 = b.shift(a, 0, 1);
+                            let y1 = b.shift(y, 0, 1);
+                            let ih_ty = b.id(
+                                i,
+                                b.app2(c.int_mul, b.app2(c.int_mul, a1, y1), w),
+                                b.app2(c.int_mul, a1, b.app2(c.int_mul, y1, w)),
+                            );
+                            b.lam("ih", ih_ty, |b| {
+                                let w = b.var("w");
+                                let ih = b.var("ih");
+                                let a2 = b.shift(a, 0, 2);
+                                let y2 = b.shift(y, 0, 2);
+                                let ay2 = b.app2(c.int_mul, a2, y2);
+                                let yw = b.app2(c.int_mul, y2, w);
+                                let sw = b.app1(c.int_succ, w);
+                                let lhs = b.app2(c.int_mul, ay2, sw);
+                                let s1 = b.app2(c.int_add, b.app2(c.int_mul, ay2, w), ay2);
+                                let s2 = b.app2(c.int_add, b.app2(c.int_mul, a2, yw), ay2);
+                                let s3 = b.app2(c.int_mul, a2, b.app2(c.int_add, yw, y2));
+                                let rhs = b.app2(c.int_mul, a2, b.app2(c.int_mul, y2, sw));
+                                let add_ay = b.lam("_v", i, |b| {
+                                    b.app2(c.int_add, b.var("_v"), b.shift(ay2, 0, 1))
+                                });
+                                let mul_a = b.lam("_v", i, |b| {
+                                    b.app2(c.int_mul, b.shift(a2, 0, 1), b.var("_v"))
+                                });
+                                let e1 = b.app2(int_mul_succ_right, ay2, w);
+                                let e2 = b.cong(
+                                    i,
+                                    i,
+                                    add_ay,
+                                    b.app2(c.int_mul, ay2, w),
+                                    b.app2(c.int_mul, a2, yw),
+                                    ih,
+                                );
+                                let e3 = b.sym(
+                                    i,
+                                    s3,
+                                    s2,
+                                    b.apps(b.c0(int_mul_distrib_add), &[a2, yw, y2]),
+                                );
+                                let e4 = b.cong(
+                                    i,
+                                    i,
+                                    mul_a,
+                                    b.app2(c.int_add, yw, y2),
+                                    b.app2(c.int_mul, y2, sw),
+                                    b.sym(
+                                        i,
+                                        b.app2(c.int_mul, y2, sw),
+                                        b.app2(c.int_add, yw, y2),
+                                        b.app2(int_mul_succ_right, y2, w),
+                                    ),
+                                );
+                                b.trans_chain(i, lhs, &[(s1, e1), (s2, e2), (s3, e3), (rhs, e4)])
+                            })
+                        });
+                        let hp = b.lam("w", i, |b| {
+                            let w = b.var("w");
+                            let a1 = b.shift(a, 0, 1);
+                            let y1 = b.shift(y, 0, 1);
+                            let ih_ty = b.id(
+                                i,
+                                b.app2(c.int_mul, b.app2(c.int_mul, a1, y1), w),
+                                b.app2(c.int_mul, a1, b.app2(c.int_mul, y1, w)),
+                            );
+                            b.lam("ih", ih_ty, |b| {
+                                let w = b.var("w");
+                                let ih = b.var("ih");
+                                let a2 = b.shift(a, 0, 2);
+                                let y2 = b.shift(y, 0, 2);
+                                let ay2 = b.app2(c.int_mul, a2, y2);
+                                let yw = b.app2(c.int_mul, y2, w);
+                                let pw = b.app1(c.int_pred, w);
+                                let ny2 = b.app1(c.int_neg, y2);
+                                let neg_ay2 = b.app1(c.int_neg, ay2);
+                                let a_ny2 = b.app2(c.int_mul, a2, ny2);
+                                let lhs = b.app2(c.int_mul, ay2, pw);
+                                let s1 = b.app2(c.int_add, b.app2(c.int_mul, ay2, w), neg_ay2);
+                                let s2 = b.app2(c.int_add, b.app2(c.int_mul, a2, yw), neg_ay2);
+                                let s3 = b.app2(c.int_add, b.app2(c.int_mul, a2, yw), a_ny2);
+                                let s4 = b.app2(c.int_mul, a2, b.app2(c.int_add, yw, ny2));
+                                let rhs = b.app2(c.int_mul, a2, b.app2(c.int_mul, y2, pw));
+                                let add_nay = b.lam("_v", i, |b| {
+                                    b.app2(c.int_add, b.var("_v"), b.shift(neg_ay2, 0, 1))
+                                });
+                                let add_ayw = b.lam("_v", i, |b| {
+                                    b.app2(
+                                        c.int_add,
+                                        b.shift(b.app2(c.int_mul, a2, yw), 0, 1),
+                                        b.var("_v"),
+                                    )
+                                });
+                                let mul_a = b.lam("_v", i, |b| {
+                                    b.app2(c.int_mul, b.shift(a2, 0, 1), b.var("_v"))
+                                });
+                                let e1 = b.app2(int_mul_pred_right, ay2, w);
+                                let e2 = b.cong(
+                                    i,
+                                    i,
+                                    add_nay,
+                                    b.app2(c.int_mul, ay2, w),
+                                    b.app2(c.int_mul, a2, yw),
+                                    ih,
+                                );
+                                let e3 = b.cong(
+                                    i,
+                                    i,
+                                    add_ayw,
+                                    neg_ay2,
+                                    a_ny2,
+                                    b.sym(i, a_ny2, neg_ay2, b.app2(int_mul_neg_right, a2, y2)),
+                                );
+                                let e4 = b.sym(
+                                    i,
+                                    s4,
+                                    s3,
+                                    b.apps(b.c0(int_mul_distrib_add), &[a2, yw, ny2]),
+                                );
+                                let e5 = b.cong(
+                                    i,
+                                    i,
+                                    mul_a,
+                                    b.app2(c.int_add, yw, ny2),
+                                    b.app2(c.int_mul, y2, pw),
+                                    b.sym(
+                                        i,
+                                        b.app2(c.int_mul, y2, pw),
+                                        b.app2(c.int_add, yw, ny2),
+                                        b.app2(int_mul_pred_right, y2, w),
+                                    ),
+                                );
+                                b.trans_chain(
+                                    i,
+                                    lhs,
+                                    &[(s1, e1), (s2, e2), (s3, e3), (s4, e4), (rhs, e5)],
+                                )
+                            })
+                        });
+                        b.apps(ind, &[motive, h0, hs, hp, z])
+                    })
+                })
+            })
+        },
+    )?;
+
     Some(IntegerMulLaws {
         int_mul_zero_right,
         int_mul_succ_right,
@@ -1541,5 +1801,7 @@ pub(super) fn emit_mul_laws(
         int_mul_le_mono_left,
         int_mul_monotone_pos,
         int_mul_antitone_neg,
+        int_mul_neg_left,
+        int_mul_assoc,
     })
 }

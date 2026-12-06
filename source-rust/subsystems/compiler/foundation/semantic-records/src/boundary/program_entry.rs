@@ -1,6 +1,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgramEntrySchema {
     HostedApplication,
+    LinuxCliApplication,
     ProgramStorageApplication,
     UefiPhysicalImage,
 }
@@ -11,6 +12,7 @@ pub enum ProgramStorageEntryRootRole {
     InitialStorage,
     EfiBootSession,
     EfiSystemTable,
+    ProcessArguments,
 }
 
 /// One source-visible argument supplied by the installed entry. The

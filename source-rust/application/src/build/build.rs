@@ -337,6 +337,13 @@ pub trait BuildObserver {
 
     fn on_phase_timings(&mut self, _scope: &str, _timings: &CompileTimings) {}
 
+    fn on_published_psi(
+        &mut self,
+        _scope: &str,
+        _artifact: &terminal_codec::CanonicalTerminalArtifact,
+    ) {
+    }
+
     fn on_target_advisories(&mut self, _advisories: &[Diagnostic]) {}
 
     fn on_target_start(&mut self, _profile: TargetProfile, _batch: bool) {}
@@ -859,6 +866,7 @@ fn compile_target(
                     "source compilation returned an unexpected product",
                 ));
             };
+            observer.on_published_psi(&format!("Product ({})", profile.target_name()), &artifact);
             portable = Some(CompletedProduct::from_published_psi(artifact).map_err(output_error)?);
         }
         PreparedProduct::Check(shared) => {
@@ -893,6 +901,9 @@ fn compile_target(
             settle_rechecks(plans, profile, options.timings, observer)?;
             let checked = checked.as_ref().map_err(Clone::clone)?;
             if !shared.shared_advisories_reported.replace(true) {
+                if let Some(artifact) = checked.published_psi() {
+                    observer.on_published_psi("Product (source)", artifact);
+                }
                 let mut shared_advisories = checked.shared_advisories();
                 planned.attribute_diagnostics(&mut shared_advisories);
                 observer.on_target_advisories(&shared_advisories);
@@ -942,6 +953,12 @@ fn compile_target(
                     "native compilation returned an unexpected product",
                 ));
             };
+            if let Some(program) = product.retained_native_program() {
+                observer.on_published_psi(
+                    &format!("Product ({})", profile.target_name()),
+                    program.psi_artifact(),
+                );
+            }
             test_roster = tests.execute()?;
 
             let mut float_realizations = Vec::new();

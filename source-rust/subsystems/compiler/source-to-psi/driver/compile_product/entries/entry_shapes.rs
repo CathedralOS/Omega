@@ -35,9 +35,11 @@ pub fn bound_program_entry_shapes(
                     .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid)
             })?;
             let slot = &slot_declaration.entry;
-            let (requirement_owner, requirement) = if slot.schema
-                == semantic_vocabulary::ProgramEntrySchema::UefiPhysicalImage
-            {
+            let (requirement_owner, requirement) = if matches!(
+                slot.schema,
+                semantic_vocabulary::ProgramEntrySchema::UefiPhysicalImage
+                    | semantic_vocabulary::ProgramEntrySchema::LinuxCliApplication
+            ) {
                 target_arrival_requirement(typed, profile, slot.semantic_arrival_requirement)
             } else {
                 core_arrival_requirement(typed, slot.semantic_arrival_requirement)

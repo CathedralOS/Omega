@@ -233,6 +233,8 @@ pub(crate) fn verify_bounded_certificate_with_machine_parameters(
 
 #[path = "arithmetic/bounds.rs"]
 mod arithmetic_bounds;
+#[path = "arithmetic/bitwise_prefix.rs"]
+mod bitwise_prefix;
 #[path = "propositions/booleans.rs"]
 mod booleans;
 mod denotation;
@@ -243,6 +245,8 @@ mod equality;
 mod forbidden_root_chains;
 #[path = "propositions/logical.rs"]
 mod logical;
+#[path = "arithmetic/multiple_remainder.rs"]
+mod multiple_remainder;
 #[path = "arithmetic/numerals.rs"]
 mod numerals;
 mod source_theories;
@@ -255,13 +259,15 @@ use numerals::NumeralPositions;
 pub use source_theories::{
     SourceContentTheory, SourceIntegerPositions, SourceIntegerTheory, SourceIntegerVocabulary,
 };
+#[cfg(test)]
+use vocabulary::DIV_BOUND_FORMULAS;
 use vocabulary::{
-    ArithKind, ArithPolicy, BinaryOp, CORE_LAW_FORMULAS, CoreLaw, DIV_BOUND_FORMULAS,
-    IntegerOperation, IntegerRelation, MathTermKey, NumeralCtor, QUOT_BOUND_FORMULAS, RelOp,
-    ShiftOp, UnaryOp, affine_carrier_endpoint_equality, affine_root_premise,
-    affine_witness_root_expression, eval_closed_math, integer_parts, integer_value_of,
-    magnitude_bits, math_less_or_equal_sides, math_literal_value, propositions_match,
-    round_trip_endpoints, signed_literal, unbounded_integer,
+    ArithKind, ArithPolicy, BinaryOp, CORE_LAW_FORMULAS, CoreLaw, IntegerOperation,
+    IntegerRelation, MathTermKey, NumeralCtor, QUOT_BOUND_FORMULAS, RelOp, ShiftOp, UnaryOp,
+    affine_carrier_endpoint_equality, affine_root_premise, affine_witness_root_expression,
+    eval_closed_math, integer_parts, integer_value_of, magnitude_bits, math_less_or_equal_sides,
+    math_literal_value, propositions_match, round_trip_endpoints, signed_literal,
+    unbounded_integer,
 };
 
 #[cfg(test)]

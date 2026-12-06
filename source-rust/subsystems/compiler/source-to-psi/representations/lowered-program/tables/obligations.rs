@@ -119,6 +119,13 @@ pub enum ObligationKind {
     /// (`wiki/spec/terminal-psi/control_flow.md`: "Each partial operation still
     /// proves its own safety from facts available before it executes").
     OperationSafety { site: ExecutionSite },
+    /// Checked-assembly architectural obligation on a privilege, trap-frame,
+    /// control-register, or FPU/SSE instruction
+    /// (`wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions`).
+    AssemblyInstructionContract {
+        site: ExecutionSite,
+        check: AssemblyInstructionCheck,
+    },
     /// Type-default or declared domain clause checked when constructing,
     /// zero-initializing, or storing into a field of a place of that type
     /// (`wiki/spec/language/data_and_literals.md`: "Construction and every
@@ -170,6 +177,31 @@ pub enum ObligationKind {
 }
 
 pub use terminal_psi::ExecutionSite;
+
+/// Exact architectural obligation checked for a checked-assembly instruction
+/// (`wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AssemblyInstructionCheck {
+    /// `mov cr3, reg` / `write_cr3`: page-aligned canonical physical page-table root address.
+    Cr3RootAddress,
+    /// `iretq`: canonical `RIP`.
+    IretCanonicalRip,
+    /// `iretq`: canonical `RSP`.
+    IretCanonicalRsp,
+    /// `iretq`: valid Ring-0 or Ring-3 GDT segment selectors (`CS` and `SS`), with
+    /// lower-half user `RIP`/`RSP` when returning to Ring 3.
+    IretSelectors,
+    /// `iretq` / `sysret`: safe `RFLAGS` mask (bit 1 set, no IOPL/NT/VM/TF/reserved bits).
+    TrapSafeRflags,
+    /// `sysret` / `sysretq`: canonical user (lower-half) `RCX` (`RIP`).
+    SysretCanonicalUserRip,
+    /// `sysret` / `sysretq`: valid `IA32_STAR` privilege-transition MSR configuration.
+    SysretStarConfiguration,
+    /// `sysret` / `sysretq`: valid canonical `IA32_LSTAR` entry MSR configuration.
+    SysretLstarConfiguration,
+    /// `fxsave64` / `fxrstor64`: 16-byte-aligned 512-byte buffer.
+    FxStateBufferAlignment,
+}
 
 /// Crash coverage uses the same instruction and terminator coordinates.
 pub type CrashSite = ExecutionSite;
@@ -224,6 +256,7 @@ impl ObligationKind {
         match self {
             Self::Loan { .. }
             | Self::OperationSafety { .. }
+            | Self::AssemblyInstructionContract { .. }
             | Self::CallRequirement { .. }
             | Self::CollectionRequirement { .. }
             | Self::DataDomain { .. }

@@ -845,6 +845,14 @@ def map_simple_source_stage(cmd: str, msg: str) -> str:
     return "check"
 
 
+def first_error_line(diagnostics: str) -> str | None:
+    for line in diagnostics.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("error:"):
+            return stripped
+    return None
+
+
 def parse_rust_diagnostic(
     stderr_text: str,
     exit_code: int | None,
@@ -855,14 +863,10 @@ def parse_rust_diagnostic(
         return default_stage, None, "process timed out"
     if exit_code == 64:
         return "cli", None, next((l.strip() for l in stderr_text.splitlines() if l.strip()), "exit 64")
-    lines = [l.strip() for l in stderr_text.splitlines() if l.strip()]
-    first = ""
-    for line in lines:
-        if line.startswith("error:"):
-            first = line[len("error:") :].strip()
-            break
-    if not first and lines:
-        first = lines[0]
+    error = first_error_line(stderr_text)
+    first = error.removeprefix("error:").strip() if error else ""
+    if not first:
+        first = next((line.strip() for line in stderr_text.splitlines() if line.strip()), "")
     low = first.lower()
     if "expected " in low and " found " in low or "syntax" in low:
         stage = "parse"
@@ -1029,6 +1033,7 @@ def evaluate_sample(
         rust_res["check_exit"] = r_code
 
         r_diag = decode_text(r_err)
+        rust_res["first_diagnostic"] = first_error_line(r_diag)
         if r_to:
             r_rej_err = "timed out"
         elif r_code != 1:
@@ -1057,6 +1062,7 @@ def evaluate_sample(
         o_code, o_out, o_err, o_to = run_cmd(o_cmd, REPO, timeout, env)
         omega_res["check_exit"] = o_code
         o_diag = decode_text(o_err)
+        omega_res["first_diagnostic"] = first_error_line(o_diag)
 
         if o_to:
             omega_res.update(status="crash", stage="check", detail="timed out")

@@ -12,20 +12,20 @@ fn recycled(root: &str, path: &str) -> bool {
 }
 
 pub(super) const NATIVE_STAGES: [&str; 14] = [
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/00_psi-to-admitted-native-inputs",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_admitted-native-inputs-to-target-bound-program",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_target-bound-program-to-abstract-operations",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/08_register-homes-to-post-allocation-machine",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/13_resolved-layout-to-placed-functions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/00_psi-to-admitted-native-inputs",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_target-bound-program-to-abstract-operations",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/08_register-homes-to-post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/13_resolved-layout-to-placed-functions",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/14_placed-functions-to-objects",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image",
 ];
 pub(super) const SOURCE_DRIVER: &str = "source-rust/subsystems/compiler/source-to-psi";
 const SOURCE_PIPELINE: &str = "source-rust/subsystems/compiler/source-to-psi/pipeline";
@@ -45,8 +45,8 @@ const RETIRED: [&str; 5] = [
 pub(super) const TEXT_READER: &str = "source-rust/subsystems/compiler/source-to-psi/source-syntax";
 
 pub(super) const FRONTEND: [&str; 4] = [
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/00_source-files-to-tokens",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/01_tokens-to-syntax-trees",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees",
     "source-rust/subsystems/compiler/source-to-psi/representations/tokens",
     "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees",
 ];
@@ -54,12 +54,12 @@ pub(super) const FRONTEND: [&str; 4] = [
 pub(super) const PSI_STAGES: [&str; 8] = [
     FRONTEND[0],
     FRONTEND[1],
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/03_symbol-resolved-trees-to-typed-trees",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/04_typed-trees-to-prepared-typed-trees",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program",
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
+    "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
 ];
 
 /// A representation is the record one stage hands the next, so it may not link
@@ -302,31 +302,88 @@ fn forbidden_frontend(start: &str, dependency: &str) -> bool {
 
 /// A module included from the driver need not be a Cargo package. Check the
 /// physical directories as well as Cargo metadata to catch both kinds of additions.
+/// Supports both flat (`pipeline/<NN_stage>`) and two-level
+/// (`pipeline/<NN_phase>/<NN_stage>`) stage layouts, rejecting stray entries at
+/// either level.
+fn check_pipeline_layout(
+    root: &Path,
+    pipeline: &str,
+    stages: &[&str],
+) -> Result<Vec<String>, String> {
+    let mut errors = Vec::new();
+    let mut expected_children: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    expected_children.insert(pipeline.to_string(), BTreeSet::new());
+    let prefix = format!("{pipeline}/");
+    for &stage in stages {
+        let Some(rel) = stage.strip_prefix(&prefix) else {
+            errors.push(format!("{stage}: stage path does not sit under {pipeline}"));
+            continue;
+        };
+        let parts: Vec<&str> = rel.split('/').collect();
+        match parts.as_slice() {
+            [stage_dir] => {
+                expected_children
+                    .entry(pipeline.to_string())
+                    .or_default()
+                    .insert(format!("{pipeline}/{stage_dir}"));
+            }
+            [phase_dir, stage_dir] => {
+                let phase_path = format!("{pipeline}/{phase_dir}");
+                expected_children
+                    .entry(pipeline.to_string())
+                    .or_default()
+                    .insert(phase_path.clone());
+                expected_children
+                    .entry(phase_path)
+                    .or_default()
+                    .insert(format!("{pipeline}/{phase_dir}/{stage_dir}"));
+            }
+            _ => {
+                errors.push(format!(
+                    "{stage}: stage path exceeds the two-level pipeline/<NN_phase>/<NN_stage> layout"
+                ));
+            }
+        }
+    }
+
+    let mut missing_parents = BTreeSet::new();
+    for (dir, children) in expected_children {
+        if missing_parents.contains(&dir) {
+            continue;
+        }
+        let mut missing = children;
+        let entries = std::fs::read_dir(root.join(&dir)).map_err(|e| format!("{dir}: {e}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("{dir}: {e}"))?;
+            let kind = entry.file_type().map_err(|e| format!("{dir}: {e}"))?;
+            let relative = format!("{dir}/{}", entry.file_name().to_string_lossy());
+            if kind.is_dir() && missing.remove(relative.as_str()) {
+                continue;
+            }
+            if !(kind.is_file() && entry.file_name() == "README.md") {
+                errors.push(format!(
+                    "{relative}: only the numbered transformation directories and README.md belong in the pipeline"
+                ));
+            }
+        }
+        for path in missing {
+            missing_parents.insert(path.clone());
+            errors.push(format!(
+                "{path}: numbered transformation directory is missing"
+            ));
+        }
+    }
+    errors.sort();
+    Ok(errors)
+}
+
 pub(super) fn layout_violations(root: &Path) -> Result<Vec<String>, String> {
     let mut errors = Vec::new();
     for (pipeline, stages) in [
         (SOURCE_PIPELINE, &PSI_STAGES[..]),
         (NATIVE_PIPELINE, &NATIVE_STAGES[..]),
     ] {
-        let mut missing = stages.iter().copied().collect::<BTreeSet<_>>();
-        let entries =
-            std::fs::read_dir(root.join(pipeline)).map_err(|e| format!("{pipeline}: {e}"))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| format!("{pipeline}: {e}"))?;
-            let kind = entry.file_type().map_err(|e| format!("{pipeline}: {e}"))?;
-            let relative = format!("{pipeline}/{}", entry.file_name().to_string_lossy());
-            if kind.is_dir() && missing.remove(relative.as_str()) {
-                continue;
-            }
-            if !(kind.is_file() && entry.file_name() == "README.md") {
-                errors.push(format!("{relative}: only the numbered transformation directories and README.md belong in the pipeline"));
-            }
-        }
-        errors.extend(
-            missing
-                .into_iter()
-                .map(|path| format!("{path}: numbered transformation directory is missing")),
-        );
+        errors.extend(check_pipeline_layout(root, pipeline, stages)?);
     }
     errors.sort();
     Ok(errors)
@@ -883,7 +940,7 @@ mod tests {
     #[test]
     fn nested_stages_and_streaming_reject_indirect_production_edges() {
         const SHARED: &str = "shared";
-        const ENCODER: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding/test-encoder";
+        const ENCODER: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding/test-encoder";
         const FIXTURE: &str = "_recycling/source-rust/test-support/image-fixtures";
         let paths = NATIVE_STAGES
             .into_iter()
@@ -1152,5 +1209,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn check_pipeline_layout_enforces_two_level_phase_and_stage_buckets() {
+        let root = std::env::temp_dir().join(format!(
+            "omega-xtask-two-level-layout-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let stages = [
+            "pipeline/00_admit/00_a-to-b",
+            "pipeline/01_select/00_b-to-c",
+            "pipeline/01_select/01_c-to-c",
+        ];
+        for stage in stages {
+            std::fs::create_dir_all(root.join(stage)).unwrap();
+        }
+        std::fs::write(root.join("pipeline/README.md"), "").unwrap();
+        std::fs::write(root.join("pipeline/01_select/README.md"), "").unwrap();
+
+        let ok = check_pipeline_layout(&root, "pipeline", &stages).unwrap();
+        assert!(ok.is_empty(), "expected clean two-level layout, got {ok:?}");
+
+        std::fs::create_dir_all(root.join("pipeline/01_select/99_rogue")).unwrap();
+        std::fs::write(root.join("pipeline/stray.rs"), "").unwrap();
+        let bad = check_pipeline_layout(&root, "pipeline", &stages).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(
+            bad.iter()
+                .any(|e| e.contains("pipeline/01_select/99_rogue")),
+            "expected stray stage dir rejection: {bad:?}"
+        );
+        assert!(
+            bad.iter().any(|e| e.contains("pipeline/stray.rs")),
+            "expected stray top-level file rejection: {bad:?}"
+        );
     }
 }

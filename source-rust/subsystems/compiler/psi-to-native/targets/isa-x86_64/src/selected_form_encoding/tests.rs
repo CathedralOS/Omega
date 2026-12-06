@@ -2,12 +2,12 @@ use super::*;
 use optimization_core::AcceptedObligationFactIdentity;
 use selected_instructions::{
     AccessorScalarForm, AtomicForm, AtomicOperation, ByteSequencePredicate, ControlRegister,
-    FloatResultPolicyForm, FrameStorageSlotId, GlobalDescriptorTableOperation,
+    FloatResultPolicyForm, FrameStorageSlotId, FxStateOperation, GlobalDescriptorTableOperation,
     IeeeFloatArithmeticForm, InterruptControlKind, LocalStorageSlotId,
     MachineAlternativeFamily as Family, MachineAlternativeKey as Key, MemoryFenceKind,
-    PackedByteWidth, RegisterOperation, SaturatingCarrier, SaturatingOperation, SegmentRegister,
-    SegmentReload, SelectedImageAddressReference, SelectedInstructionKind as Kind, SystemRegister,
-    TrappingForm,
+    PackedByteWidth, PrivilegeExitKind, RegisterOperation, SaturatingCarrier, SaturatingOperation,
+    SegmentRegister, SegmentReload, SelectedImageAddressReference, SelectedInstructionKind as Kind,
+    SystemRegister, TrappingForm,
 };
 use semantic_vocabulary::{IntegerValue, ObligationId, OperationId, PlaceId, ServiceId};
 use target::NativeTarget;
@@ -694,6 +694,19 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             RegisterOperation::GlobalDescriptorTable(GlobalDescriptorTableOperation::Load),
             &["rdi"],
         ),
+        (RegisterOperation::FxState(FxStateOperation::Save), &["rdi"]),
+        (
+            RegisterOperation::FxState(FxStateOperation::Restore),
+            &["rsi"],
+        ),
+        (
+            RegisterOperation::PrivilegeExit(PrivilegeExitKind::InterruptReturn),
+            &["rax", "rcx", "rdx", "r8", "r9"],
+        ),
+        (
+            RegisterOperation::PrivilegeExit(PrivilegeExitKind::SystemReturn),
+            &["r11", "rcx"],
+        ),
         (
             RegisterOperation::SystemRead(SystemRegister::Control(ControlRegister::Cr3)),
             &["rax"],
@@ -1217,6 +1230,132 @@ fn system_call_conformance_and_callback_field_vectors() {
             0xc0, 0x05, 0x4d, 0x89, 0xda, 0x49, 0xc1, 0xea, 0x11, 0x49, 0xc1, 0xe2, 0x36, 0x49,
             0xc1, 0xea, 0x36, 0x49, 0xc1, 0xe2, 0x05, 0x4c, 0x09, 0xd0, 0x40, 0x89, 0x87, 0x04,
             0x00, 0x00, 0x00
+        ]
+    );
+}
+
+#[test]
+fn encodes_cr3_privilege_exits_and_fxsave64_exact_opcodes() {
+    let p = phys();
+
+    // `mov r10, cr3` = `41 0F 20 DA` (`0F 20 /3`)
+    let read_cr3 = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::SystemRead(SystemRegister::Control(ControlRegister::Cr3)),
+        },
+        Key {
+            family: Family::ControlRegisterRead,
+            variant: 0,
+        },
+        &views(p, &["rax"]),
+    )
+    .unwrap();
+    assert_eq!(&read_cr3.bytes()[..4], &[0x41, 0x0f, 0x20, 0xda]);
+
+    // `mov cr3, r10` = `41 0F 22 DA` (`0F 22 /3`)
+    let write_cr3 = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::SystemWrite(SystemRegister::Control(
+                ControlRegister::Cr3,
+            )),
+        },
+        Key {
+            family: Family::ControlRegisterWrite,
+            variant: 0,
+        },
+        &views(p, &["rdi"]),
+    )
+    .unwrap();
+    assert_eq!(
+        write_cr3.bytes(),
+        &[0x49, 0x89, 0xfa, 0x41, 0x0f, 0x22, 0xda]
+    );
+
+    // `fxsave64 [r10]` = `49 0F AE 02` (`REX.W+B 0F AE /0`)
+    let fxsave = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::FxState(FxStateOperation::Save),
+        },
+        Key {
+            family: Family::FxStateSave,
+            variant: 0,
+        },
+        &views(p, &["rdi"]),
+    )
+    .unwrap();
+    assert_eq!(fxsave.bytes(), &[0x49, 0x89, 0xfa, 0x49, 0x0f, 0xae, 0x02]);
+
+    // `fxrstor64 [r10]` = `49 0F AE 0A` (`REX.W+B 0F AE /1`)
+    let fxrstor = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::FxState(FxStateOperation::Restore),
+        },
+        Key {
+            family: Family::FxStateRestore,
+            variant: 0,
+        },
+        &views(p, &["rsi"]),
+    )
+    .unwrap();
+    assert_eq!(fxrstor.bytes(), &[0x49, 0x89, 0xf2, 0x49, 0x0f, 0xae, 0x0a]);
+
+    // `iretq`: push ss(r9), rsp_val(r8), rflags(rdx), cs(rcx), rip(rax); `48 CF`
+    let iretq = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::PrivilegeExit(PrivilegeExitKind::InterruptReturn),
+        },
+        Key {
+            family: Family::PrivilegeInterruptReturn,
+            variant: 0,
+        },
+        &views(p, &["rax", "rcx", "rdx", "r8", "r9"]),
+    )
+    .unwrap();
+    assert_eq!(
+        iretq.bytes(),
+        &[0x41, 0x51, 0x41, 0x50, 0x52, 0x51, 0x50, 0x48, 0xcf]
+    );
+
+    // `sysretq` with already-placed RCX/R11 = bare `48 0F 07`
+    let sysret_direct = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::PrivilegeExit(PrivilegeExitKind::SystemReturn),
+        },
+        Key {
+            family: Family::PrivilegeSystemReturn,
+            variant: 0,
+        },
+        &views(p, &["rcx", "r11"]),
+    )
+    .unwrap();
+    assert_eq!(sysret_direct.bytes(), &[0x48, 0x0f, 0x07]);
+
+    // `sysretq` with swapped (rip=r11, rflags=rcx) uses r10 without clobbering, ends with `48 0F 07`
+    let sysret_swapped = encode_x86_64_selected_form(
+        p,
+        Kind::RegisterAccess {
+            operation: RegisterOperation::PrivilegeExit(PrivilegeExitKind::SystemReturn),
+        },
+        Key {
+            family: Family::PrivilegeSystemReturn,
+            variant: 0,
+        },
+        &views(p, &["r11", "rcx"]),
+    )
+    .unwrap();
+    assert_eq!(
+        sysret_swapped.bytes(),
+        &[
+            0x4d, 0x89, 0xda, // mov r10, r11
+            0x49, 0x89, 0xcb, // mov r11, rcx
+            0x4c, 0x89, 0xd1, // mov rcx, r10
+            0x48, 0x0f, 0x07, // sysretq
         ]
     );
 }

@@ -547,7 +547,7 @@ impl<'a> PolicySource<'a> {
         depth: usize,
     ) -> Result<PackageReviewConstMeaning, Vec<Diagnostic>> {
         Ok(if declaration.pending_target_observation {
-            PackageReviewConstMeaning::TargetDependent(self.scoped_expression(
+            PackageReviewConstMeaning::TargetDependent(self.scoped_const_initializer(
                 declaration.authored_initializer,
                 ContractScope {
                     owner: declaration.symbol,

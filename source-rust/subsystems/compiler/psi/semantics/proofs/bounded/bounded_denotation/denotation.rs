@@ -368,6 +368,109 @@ impl Denotation {
             decl == c.int_le_bool || decl == c.int_lt_bool || decl == c.int_eq_bool
         })
     }
+    pub(super) fn integer_div_ops(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerDivOps,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_div_ops(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn integer_div_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerOrderLaws,
+            mathematical_kernel::arithmetic::IntegerMulLaws,
+            mathematical_kernel::arithmetic::IntegerDivOps,
+            mathematical_kernel::arithmetic::IntegerDivLaws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_div_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn int_quot_terms(
+        &mut self,
+        l: TermHandle,
+        r: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, ops) = self.integer_div_ops()?;
+        let h = self.constant(ops.int_quot);
+        Ok(self.arena.apply_binary(h, l, r))
+    }
+    pub(super) fn int_rem_terms(
+        &mut self,
+        l: TermHandle,
+        r: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, ops) = self.integer_div_ops()?;
+        let h = self.constant(ops.int_rem);
+        Ok(self.arena.apply_binary(h, l, r))
+    }
+    pub(super) fn integer_bitwise_ops(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerBitwiseOps,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_bitwise_ops(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn integer_bitwise_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IntegerOrderLaws,
+            mathematical_kernel::arithmetic::IntegerMulLaws,
+            mathematical_kernel::arithmetic::IntegerPow2Laws,
+            mathematical_kernel::arithmetic::IntegerBitwiseOps,
+            mathematical_kernel::arithmetic::IntegerBitwiseLaws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_bitwise_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn int_and_terms(
+        &mut self,
+        l: TermHandle,
+        r: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, ops) = self.integer_bitwise_ops()?;
+        let h = self.constant(ops.int_and);
+        Ok(self.arena.apply_binary(h, l, r))
+    }
+    pub(super) fn int_or_terms(
+        &mut self,
+        l: TermHandle,
+        r: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, ops) = self.integer_bitwise_ops()?;
+        let h = self.constant(ops.int_or);
+        Ok(self.arena.apply_binary(h, l, r))
+    }
     pub(super) fn clamp_nonneg_term(
         &mut self,
         value: TermHandle,
@@ -493,13 +596,20 @@ impl Denotation {
             L::MulDistributeAdd => self.ensure_integer_mul_laws()?.2.int_mul_distrib_add,
             L::MulMonotonePos => self.ensure_integer_mul_laws()?.2.int_mul_monotone_pos,
             L::MulAntitoneNeg => self.ensure_integer_mul_laws()?.2.int_mul_antitone_neg,
-            L::IntegerValueRoundTrip(_)
-            | L::DivBound { .. }
-            | L::QuotBound { .. }
-            | L::CastId(_)
-            | L::ExactOperationId(_) => return Ok(None),
+            L::QuotBound {
+                upper, positive, ..
+            } => {
+                let laws = self.integer_div_laws()?.4;
+                match (upper, positive) {
+                    (false, false) => laws.int_quot_bound_neg_upper,
+                    (false, true) => laws.int_quot_bound_pos_upper,
+                    (true, false) => laws.int_quot_bound_neg_lower,
+                    (true, true) => laws.int_quot_bound_pos_lower,
+                }
+            }
+            L::IntegerValueRoundTrip(_) | L::CastId(_) | L::ExactOperationId(_) => return Ok(None),
             #[cfg(test)]
-            L::IntegerComparison { .. } => return Ok(None),
+            L::DivBound { .. } | L::IntegerComparison { .. } => return Ok(None),
         };
         Ok(Some(pos))
     }
@@ -532,7 +642,6 @@ impl Denotation {
         &mut self,
         src: &mut &[u8],
         depth: u32,
-        div_ty: Option<IntegerType>,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let b = src[0];
         *src = &src[1..];
@@ -559,7 +668,7 @@ impl Denotation {
                 };
                 debug_assert_eq!(src[0], b'(');
                 *src = &src[1..];
-                let inner = self.parse_law_expr(src, depth, div_ty)?;
+                let inner = self.parse_law_expr(src, depth)?;
                 debug_assert_eq!(src[0], b')');
                 *src = &src[1..];
                 let f = self.numeral_ctor(ctor)?;
@@ -567,21 +676,17 @@ impl Denotation {
                 self.app(fh, inner)
             }
             b'(' => {
-                let l = self.parse_law_expr(src, depth, div_ty)?;
+                let l = self.parse_law_expr(src, depth)?;
                 let op = src[0];
                 *src = &src[1..];
-                let r = self.parse_law_expr(src, depth, div_ty)?;
+                let r = self.parse_law_expr(src, depth)?;
                 debug_assert_eq!(src[0], b')');
                 *src = &src[1..];
                 match op {
                     b'+' => self.binary_terms(BinaryOp::Add, l, r)?,
                     b'-' => self.binary_terms(BinaryOp::Sub, l, r)?,
                     b'*' => self.binary_terms(BinaryOp::Mul, l, r)?,
-                    b'/' => self.apply_integer_operation(
-                        IntegerOperation::exact_divide(div_ty.expect("div ty")),
-                        l,
-                        Some(r),
-                    )?,
+                    b'/' => self.int_quot_terms(l, r)?,
                     _ => unreachable!("invalid law operator"),
                 }
             }
@@ -593,7 +698,6 @@ impl Denotation {
         &mut self,
         arity: u8,
         formula: &str,
-        div_ty: Option<IntegerType>,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let parts: Vec<&str> = formula.split(" -> ").collect();
         let k = u32::from(arity);
@@ -613,8 +717,8 @@ impl Denotation {
             };
             let (mut lb, mut rb) = (l_str.as_bytes(), r_str.as_bytes());
             let (lh, rh) = (
-                self.parse_law_expr(&mut lb, depth, div_ty)?,
-                self.parse_law_expr(&mut rb, depth, div_ty)?,
+                self.parse_law_expr(&mut lb, depth)?,
+                self.parse_law_expr(&mut rb, depth)?,
             );
             debug_assert!(lb.is_empty() && rb.is_empty());
             built.push(match op {
@@ -712,20 +816,20 @@ impl Denotation {
                 let (x, y) = (self.var(1), self.var(0));
                 let math = match op {
                     IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Div, _) => {
-                        self.apply_integer_operation(IntegerOperation::MathQuot, x, Some(y))?
+                        self.int_quot_terms(x, y)?
                     }
                     IntegerOperation::Arith(
                         ArithPolicy::Wrapping | ArithPolicy::Saturating,
                         ArithKind::Div,
                         ty,
                     ) if ty.sign() == semantic_vocabulary::IntegerSign::Unsigned => {
-                        self.apply_integer_operation(IntegerOperation::MathQuot, x, Some(y))?
+                        self.int_quot_terms(x, y)?
                     }
                     IntegerOperation::Arith(
                         ArithPolicy::Exact | ArithPolicy::Wrapping | ArithPolicy::Saturating,
                         ArithKind::Rem,
                         _,
-                    ) => self.apply_integer_operation(IntegerOperation::MathRem, x, Some(y))?,
+                    ) => self.int_rem_terms(x, y)?,
                     IntegerOperation::Shift(ShiftOp::ExactShl, _, _) => {
                         let pow = self.pow2_term(y)?;
                         self.binary_terms(BinaryOp::Mul, x, pow)?
@@ -780,7 +884,15 @@ impl Denotation {
                 self.integer_less_than()?;
                 self.binary_integer(false, 0)?;
             }
-            L::MulDistributeAdd | L::MulMonotonePos | L::MulAntitoneNeg | L::DivBound { .. } => {
+            L::MulDistributeAdd | L::MulMonotonePos | L::MulAntitoneNeg => {
+                self.binary_op_position(BinaryOp::Mul)?;
+                self.integer_less_or_equal()?;
+                for (neg, mag) in [(false, 0), (false, 1), (true, 1)] {
+                    self.binary_integer(neg, mag)?;
+                }
+            }
+            #[cfg(test)]
+            L::DivBound { .. } => {
                 self.binary_op_position(BinaryOp::Mul)?;
                 self.integer_less_or_equal()?;
                 for (neg, mag) in [(false, 0), (false, 1), (true, 1)] {
@@ -817,34 +929,29 @@ impl Denotation {
             let top = self.tagged_sum(cm2, mid);
             return Ok(self.pi(int, top));
         }
-        let (arity, formula, div_ty) = match law {
+        let (arity, formula) = match law {
+            #[cfg(test)]
             L::DivBound {
-                ty,
-                lower,
-                positive,
+                lower, positive, ..
             } => (
                 2,
                 DIV_BOUND_FORMULAS[usize::from(lower)][usize::from(positive)],
-                Some(ty),
             ),
             L::QuotBound {
-                ty,
-                upper,
-                positive,
+                upper, positive, ..
             } => (
                 3,
                 QUOT_BOUND_FORMULAS[usize::from(upper)][usize::from(positive)],
-                Some(ty),
             ),
             _ => {
                 let &(_, arity, formula) = CORE_LAW_FORMULAS
                     .iter()
                     .find(|&&(l, ..)| l == law)
                     .expect("law in table");
-                (arity, formula, None)
+                (arity, formula)
             }
         };
-        self.build_law_formula(arity, formula, div_ty)
+        self.build_law_formula(arity, formula)
     }
 
     // --- Shared proof combinators ---
@@ -1589,22 +1696,14 @@ impl Denotation {
                             && ClosedIntegerEvaluator::default().evaluate_closed(r).is_ok() =>
                     {
                         let (lt, rt) = (self.math_term(l)?, self.math_term(r)?);
-                        return self.apply_integer_operation(
-                            IntegerOperation::MathQuot,
-                            lt,
-                            Some(rt),
-                        );
+                        return self.int_quot_terms(lt, rt);
                     }
                     IntegerMathTerm::Remainder(l, r)
                         if ClosedIntegerEvaluator::default().evaluate_closed(l).is_ok()
                             && ClosedIntegerEvaluator::default().evaluate_closed(r).is_ok() =>
                     {
                         let (lt, rt) = (self.math_term(l)?, self.math_term(r)?);
-                        return self.apply_integer_operation(
-                            IntegerOperation::MathRem,
-                            lt,
-                            Some(rt),
-                        );
+                        return self.int_rem_terms(lt, rt);
                     }
                     IntegerMathTerm::ShiftLeft { value, count }
                         if self
@@ -1679,8 +1778,16 @@ impl Denotation {
             Unary(IntegerOperation),
             Left(Option<BinaryOp>, Option<IntegerOperation>, &'a ScalarTerm),
             LeftClampSub(&'a ScalarTerm),
+            LeftQuot(&'a ScalarTerm),
+            LeftRem(&'a ScalarTerm),
+            LeftBitAnd(&'a ScalarTerm),
+            LeftBitOr(&'a ScalarTerm),
             Right(Option<BinaryOp>, Option<IntegerOperation>, TermHandle),
             RightClampSub(TermHandle),
+            RightQuot(TermHandle),
+            RightRem(TermHandle),
+            RightBitAnd(TermHandle),
+            RightBitOr(TermHandle),
         }
         let (mut pending, mut cur) = (Vec::new(), term);
         'enter: loop {
@@ -1726,6 +1833,26 @@ impl Denotation {
                         cur = left;
                         continue 'enter;
                     }
+                    ScalarTerm::ExactIntegerDivide { left, right, .. } => {
+                        pending.push(Pending::LeftQuot(right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::ExactIntegerRemainder { left, right, .. } => {
+                        pending.push(Pending::LeftRem(right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::IntegerBitwiseAnd { left, right, .. } => {
+                        pending.push(Pending::LeftBitAnd(right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::IntegerBitwiseOr { left, right, .. } => {
+                        pending.push(Pending::LeftBitOr(right));
+                        cur = left;
+                        continue 'enter;
+                    }
                     _ => {
                         if let Some((op, l, r)) = IntegerOperation::from_scalar_term(cur) {
                             match r {
@@ -1768,6 +1895,26 @@ impl Denotation {
                         cur = r;
                         continue 'enter;
                     }
+                    Some(Pending::LeftQuot(r)) => {
+                        pending.push(Pending::RightQuot(val));
+                        cur = r;
+                        continue 'enter;
+                    }
+                    Some(Pending::LeftRem(r)) => {
+                        pending.push(Pending::RightRem(val));
+                        cur = r;
+                        continue 'enter;
+                    }
+                    Some(Pending::LeftBitAnd(r)) => {
+                        pending.push(Pending::RightBitAnd(val));
+                        cur = r;
+                        continue 'enter;
+                    }
+                    Some(Pending::LeftBitOr(r)) => {
+                        pending.push(Pending::RightBitOr(val));
+                        cur = r;
+                        continue 'enter;
+                    }
                     Some(Pending::Right(Some(b), None, l)) => val = self.binary_terms(b, l, val)?,
                     Some(Pending::Right(None, Some(p), l)) => {
                         val = self.apply_integer_operation(p, l, Some(val))?
@@ -1776,6 +1923,10 @@ impl Denotation {
                         let diff = self.binary_terms(BinaryOp::Sub, l, val)?;
                         val = self.clamp_nonneg_term(diff)?;
                     }
+                    Some(Pending::RightQuot(l)) => val = self.int_quot_terms(l, val)?,
+                    Some(Pending::RightRem(l)) => val = self.int_rem_terms(l, val)?,
+                    Some(Pending::RightBitAnd(l)) => val = self.int_and_terms(l, val)?,
+                    Some(Pending::RightBitOr(l)) => val = self.int_or_terms(l, val)?,
                     Some(Pending::Right(..)) => unreachable!(),
                     None => return Ok(val),
                 }

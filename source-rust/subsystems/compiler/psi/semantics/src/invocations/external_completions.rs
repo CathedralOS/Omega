@@ -112,7 +112,7 @@ pub fn validate_machine(
             | Terminator::ReturnStructural { .. } => {
                 return Err(fault(ExternalRealizationFault::Returns { block: block.id }));
             }
-            Terminator::InvokeNoNormal { .. } => {
+            Terminator::InvokeNoNormal { .. } | Terminator::PrivilegeExit { .. } => {
                 return Err(fault(ExternalRealizationFault::Unfollowed {
                     block: block.id,
                 }));

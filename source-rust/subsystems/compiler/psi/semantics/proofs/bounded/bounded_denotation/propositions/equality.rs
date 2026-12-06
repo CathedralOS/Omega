@@ -302,24 +302,50 @@ impl Denotation {
                 Ok(None)
             }
             (
-                ScalarTerm::ExactIntegerDivide { left, right, .. }
-                | ScalarTerm::WrappingIntegerDivide { left, right, .. }
+                ScalarTerm::ExactIntegerDivide { left, right, .. },
+                IntegerMathTerm::Quotient(ml, mr),
+            )
+            | (
+                ScalarTerm::ExactIntegerRemainder { left, right, .. },
+                IntegerMathTerm::Remainder(ml, mr),
+            ) => {
+                let (s_l, s_r, m_l, m_r) = (
+                    self.fixed_scalar_term(left)?,
+                    self.fixed_scalar_term(right)?,
+                    self.math_term(ml)?,
+                    self.math_term(mr)?,
+                );
+                let (Some(eq_l), Some(eq_r)) = (
+                    self.exact_scalar_correspondence(left, ml)?,
+                    self.exact_scalar_correspondence(right, mr)?,
+                ) else {
+                    return Ok(None);
+                };
+                let (_, ops) = self.integer_div_ops()?;
+                let head = self.constant(if matches!(math, IntegerMathTerm::Quotient(..)) {
+                    ops.int_quot
+                } else {
+                    ops.int_rem
+                });
+                let (mid, cong) =
+                    self.source_binary_congruence(int, head, st, s_l, s_r, m_l, eq_l, m_r, eq_r)?;
+                if self.arena.structurally_equal(mid, mt) {
+                    return Ok(Some(cong));
+                }
+                Ok(None)
+            }
+            (
+                ScalarTerm::WrappingIntegerDivide { left, right, .. }
                 | ScalarTerm::SaturatingIntegerDivide { left, right, .. },
                 IntegerMathTerm::Quotient(ml, mr),
             )
             | (
-                ScalarTerm::ExactIntegerRemainder { left, right, .. }
-                | ScalarTerm::WrappingIntegerRemainder { left, right, .. }
+                ScalarTerm::WrappingIntegerRemainder { left, right, .. }
                 | ScalarTerm::SaturatingIntegerRemainder { left, right, .. },
                 IntegerMathTerm::Remainder(ml, mr),
             ) => {
                 let Some((op, _, _)) = IntegerOperation::from_scalar_term(scalar) else {
                     return Ok(None);
-                };
-                let math_op = if matches!(math, IntegerMathTerm::Quotient(..)) {
-                    IntegerOperation::MathQuot
-                } else {
-                    IntegerOperation::MathRem
                 };
                 let (s_l, s_r, m_l, m_r) = (
                     self.fixed_scalar_term(left)?,
@@ -338,7 +364,11 @@ impl Denotation {
                 let (op_m, cong) = self
                     .source_binary_congruence(int, op_head, st, s_l, s_r, m_l, eq_l, m_r, eq_r)?;
                 let law_eq = self.law(CoreLaw::ExactOperationId(op), &[m_l, m_r])?;
-                let math_app = self.apply_integer_operation(math_op, m_l, Some(m_r))?;
+                let math_app = if matches!(math, IntegerMathTerm::Quotient(..)) {
+                    self.int_quot_terms(m_l, m_r)?
+                } else {
+                    self.int_rem_terms(m_l, m_r)?
+                };
                 if self.arena.structurally_equal(math_app, mt) {
                     return Ok(Some(self.transitivity(int, st, op_m, mt, cong, law_eq)));
                 }
@@ -1928,25 +1958,21 @@ impl Denotation {
         if let Some(&op) = self.tables.integer_operation_by_decl.get(&declaration) {
             let int = self.integer_constant()?;
             let target = match op {
-                IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Div, _) => Some(
-                    self.apply_integer_operation(IntegerOperation::MathQuot, left, Some(right))?,
-                ),
+                IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Div, _) => {
+                    Some(self.int_quot_terms(left, right)?)
+                }
                 IntegerOperation::Arith(
                     ArithPolicy::Wrapping | ArithPolicy::Saturating,
                     ArithKind::Div,
                     ty,
-                ) if ty.sign() == semantic_vocabulary::IntegerSign::Unsigned => Some(
-                    self.apply_integer_operation(IntegerOperation::MathQuot, left, Some(right))?,
-                ),
+                ) if ty.sign() == semantic_vocabulary::IntegerSign::Unsigned => {
+                    Some(self.int_quot_terms(left, right)?)
+                }
                 IntegerOperation::Arith(
                     ArithPolicy::Exact | ArithPolicy::Wrapping | ArithPolicy::Saturating,
                     ArithKind::Rem,
                     _,
-                ) => Some(self.apply_integer_operation(
-                    IntegerOperation::MathRem,
-                    left,
-                    Some(right),
-                )?),
+                ) => Some(self.int_rem_terms(left, right)?),
                 IntegerOperation::Shift(ShiftOp::ExactShl, _, _) => {
                     let pow = self.pow2_term(right)?;
                     Some(self.binary_terms(BinaryOp::Mul, left, pow)?)

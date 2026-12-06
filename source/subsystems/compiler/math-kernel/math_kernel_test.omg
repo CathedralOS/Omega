@@ -548,7 +548,7 @@ machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |cert|::MathKerne
     // 141..142 "Q"
     // 143..146 "Two"
     // 147..159 "id_two(true)"
-    mutable aliases: [|cert|::FoundationAlias; 1];
+    mutable aliases: [|cert|::MathImport; 1];
     mutable parameters: [|cert|::MathParameter; 1];
     mutable d_pos: [|cert|::MathDeclDesc; 7];
     d_pos[0] = |cert|::math_decl_axiom(0, 1, 2, 6);
@@ -629,7 +629,7 @@ machine identity_verdict(ks: @mutable |cert|::MathKernelState, body: u32, import
     definition.file_id = 1;
     definition.parameter_count = 2;
     let decls: [|cert|::MathDeclDesc; 1] = [definition];
-    let aliases: [|cert|::FoundationAlias; 1] = [|cert|::FoundationAlias { file_id: import_file, name_start: 0, name_len: 10 }];
+    let aliases: [|cert|::MathImport; 1] = [|cert|::MathImport { file_id: import_file, name_start: 0, name_len: 10, target_file: |cert|::FOUNDATION_FILE, public_only: false }];
     let params: [|cert|::MathParameter; 2] = [
         |cert|::MathParameter { name_start: 14, name_len: 1, type_start: 17, type_len: 21 },
         |cert|::MathParameter { name_start: 40, name_len: 1, type_start: 43, type_len: 1 }
@@ -664,7 +664,7 @@ machine test_authored_foundation(ks: @mutable |cert|::MathKernelState) -> bool t
                 definition.authored = true;
                 definition.file_id = 1;
                 let declarations: [|cert|::MathDeclDesc; 1] = [definition];
-                let aliases: [|cert|::FoundationAlias; 1] = [|cert|::FoundationAlias { file_id: 1, name_start: 0, name_len: 1 }];
+                let aliases: [|cert|::MathImport; 1] = [|cert|::MathImport { file_id: 1, name_start: 0, name_len: 1, target_file: |cert|::FOUNDATION_FILE, public_only: false }];
                 mutable unused: [|cert|::MathParameter; 1];
                 mutable budget: |lvl|::Budget = |lvl|::budget_default();
                 let result: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, source, @declarations[..], @aliases[..], @unused[0..0], @mutable budget);

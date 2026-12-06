@@ -77,6 +77,27 @@ impl PackageReviewNominalIdentity {
         encode(&mut writer).is_ok() && writer.remaining.is_empty()
     }
 
+    pub(crate) fn extract_named_callable_result_dispatch(
+        &self,
+        expected: &str,
+        parameters: &str,
+    ) -> Option<String> {
+        let mut writer = MatchingWriter {
+            remaining: expected,
+        };
+        let prefix = |writer: &mut MatchingWriter<'_>| {
+            writer.write_str("named-callable(")?;
+            write_atom(writer, "path", |value| self.write_qualified_path(value))?;
+            writer.write_char(',')?;
+            write_atom(writer, "parameters", |value| value.write_str(parameters))?;
+            writer.write_char(',')?;
+            writer.write_str("result-dispatch(")
+        };
+        prefix(&mut writer).ok()?;
+        let (result_dispatch, rest) = read_escaped_atom_body(writer.remaining)?;
+        (rest == ")").then_some(result_dispatch)
+    }
+
     fn trait_application_operands<'identity>(
         &self,
         expected: &'identity str,
@@ -207,6 +228,26 @@ impl Write for MatchingWriter<'_> {
         self.remaining = self.remaining.strip_prefix(value).ok_or(std::fmt::Error)?;
         Ok(())
     }
+}
+
+fn read_escaped_atom_body(input: &str) -> Option<(String, &str)> {
+    let mut output = String::new();
+    let mut chars = input.char_indices();
+    while let Some((index, character)) = chars.next() {
+        match character {
+            '\\' => {
+                let (_, escaped) = chars.next()?;
+                if !matches!(escaped, '\\' | '(' | ')' | ',') {
+                    return None;
+                }
+                output.push(escaped);
+            }
+            ')' => return Some((output, &input[index + 1..])),
+            '(' | ',' => return None,
+            other => output.push(other),
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -349,6 +390,44 @@ mod tests {
         assert!(
             !coordinate(toolchain(), "F64::absolute", "operands(named(name(f64)))")
                 .matches_policy_requirement(&identity.path)
+        );
+    }
+
+    #[test]
+    fn extract_named_callable_result_dispatch_decodes_and_rejects_malformed_keys() {
+        let identity = PackageReviewNominalIdentity {
+            owner: package(STANDARD_LIBRARY_DIGEST),
+            path: "Clock::sleep".to_owned(),
+        };
+        assert_eq!(
+            identity.extract_named_callable_result_dispatch(CLOCK_SLEEP, CLOCK_SLEEP_PARAMETERS),
+            Some(String::new())
+        );
+
+        let with_dispatch = CLOCK_SLEEP.replace(
+            "result-dispatch()",
+            r"result-dispatch(declared:alpha\,declared:beta\(1\))",
+        );
+        assert_eq!(
+            identity.extract_named_callable_result_dispatch(&with_dispatch, CLOCK_SLEEP_PARAMETERS),
+            Some("declared:alpha,declared:beta(1)".to_owned())
+        );
+
+        // Unescaped comma or trailing suffix must be rejected.
+        let unescaped = CLOCK_SLEEP.replace("result-dispatch()", "result-dispatch(declared:a,b)");
+        assert_eq!(
+            identity.extract_named_callable_result_dispatch(&unescaped, CLOCK_SLEEP_PARAMETERS),
+            None
+        );
+        let trailing = format!("{with_dispatch}extra");
+        assert_eq!(
+            identity.extract_named_callable_result_dispatch(&trailing, CLOCK_SLEEP_PARAMETERS),
+            None
+        );
+        // Mismatched parameters must be rejected.
+        assert_eq!(
+            identity.extract_named_callable_result_dispatch(&with_dispatch, FLOAT_ADD_PARAMETERS),
+            None
         );
     }
 }

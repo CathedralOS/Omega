@@ -1421,6 +1421,7 @@ impl DescriptorGraphError {
                 Terminator::ReturnUnit { .. } => "ReturnUnit",
                 Terminator::ReturnStructural { .. } => "ReturnStructural",
                 Terminator::Crash { .. } => "Crash",
+                Terminator::PrivilegeExit { .. } => "PrivilegeExit",
             };
             detail.push_str(&format!("; terminator {kind}"));
             if let Terminator::ReturnStructural { source, .. } = block.terminator {

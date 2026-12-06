@@ -35,7 +35,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> blocks? check5(main)
         }
     }
-    machine insert(main: @mutable Main) terminates? blocks? {
+    machine insert(main: @mutable Main) requires main.i < 3 terminates? blocks? {
         main.mask = 1u32 as + |numeric_policy|::Wrapping;
         main.mask = main.mask << main.vals[main.i as - |numeric_policy|::Wrapping];
         main.bits = main.bits | main.mask;

@@ -121,7 +121,12 @@ fn stage_adapter_operations(project: &Project, library: &Path) {
         ),
         (
             "targets/windows_x86_64/filesystem/directory.omg",
-            &["machine windows_filesystem_directory_entry("][..],
+            &[
+                "machine windows_filesystem_directory_entry(",
+                "data WindowsDirectoryRow ",
+                "machine windows_directory_u32(",
+                "machine windows_directory_row(",
+            ][..],
         ),
     ];
     for (file, headings) in files {
@@ -383,6 +388,7 @@ fn posix_enumeration_filters_real_names_within_each_returned_batch() {
         "machine posix_filesystem_read_dir_is_empty(",
         "machine posix_filesystem_read_dir_nth(",
         "machine posix_filesystem_read_dir_entry_fd(",
+        "machine posix_filesystem_select_child(",
     ] {
         adapter.push_str(&declaration(&source, heading));
         adapter.push('\n');
@@ -390,8 +396,8 @@ fn posix_enumeration_filters_real_names_within_each_returned_batch() {
     // Both injected host errors are EACCES. Error translation is exercised
     // separately in the target-provider tests.
     adapter.push_str(r#"
-machine posix_filesystem_last_error_i32(filesystem: @mutable PosixFilesystem, result: i32) -> |filesystem|::ErrorKind { |filesystem|::ErrorKind::PermissionDenied }
-machine posix_filesystem_last_error_i64(filesystem: @mutable PosixFilesystem, result: i64) -> |filesystem|::ErrorKind { |filesystem|::ErrorKind::PermissionDenied }
+machine posix_filesystem_error_i32(result: i32) -> |filesystem|::ErrorKind { |filesystem|::ErrorKind::PermissionDenied }
+machine posix_filesystem_error_i64(result: i64) -> |filesystem|::ErrorKind { |filesystem|::ErrorKind::PermissionDenied }
 "#);
     project.write("posix_filesystem_adapter.omg", &adapter);
     let mut settings = String::from(

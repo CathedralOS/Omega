@@ -12,15 +12,17 @@ macro_rules! native {
 pub(super) const DRIVER: &str = native!("");
 const ANALYSES: &str = native!("/representations/selected-instructions/analyses");
 #[cfg(test)]
-const IMAGE: &str = native!("/pipeline/15_objects-to-image/image");
+const IMAGE: &str = native!("/pipeline/03_emit/15_objects-to-image/image");
 #[cfg(test)]
-const IMAGE_ELF: &str = native!("/pipeline/15_objects-to-image/image-elf");
+const IMAGE_ELF: &str = native!("/pipeline/03_emit/15_objects-to-image/image-elf");
 #[cfg(test)]
-const IMAGE_MACHO: &str = native!("/pipeline/15_objects-to-image/image-macho");
+const IMAGE_MACHO: &str = native!("/pipeline/03_emit/15_objects-to-image/image-macho");
 #[cfg(test)]
-const IMAGE_PE: &str = native!("/pipeline/15_objects-to-image/image-pe");
-pub(super) const IMAGE_EMISSION: &str = native!("/pipeline/15_objects-to-image/image-emission");
-pub(super) const NATIVE_ARTIFACT: &str = native!("/pipeline/15_objects-to-image/native-artifact");
+const IMAGE_PE: &str = native!("/pipeline/03_emit/15_objects-to-image/image-pe");
+pub(super) const IMAGE_EMISSION: &str =
+    native!("/pipeline/03_emit/15_objects-to-image/image-emission");
+pub(super) const NATIVE_ARTIFACT: &str =
+    native!("/pipeline/03_emit/15_objects-to-image/native-artifact");
 pub(super) const OBJECT_REPLAY: &str = native!("/verification/published-objects");
 pub(super) const PRODUCT_PUBLICATION: &str = "source-rust/subsystems/compiler/build/publication";
 const ADMITTED_NATIVE_INPUTS: &str = native!("/representations/admitted-native-inputs");
@@ -425,7 +427,7 @@ mod tests {
     #[test]
     fn allocation_reads_the_selected_product_without_its_producer_or_issuer() {
         let stage_06_nested =
-            native!("/pipeline/06_selected-instructions-to-selected-instructions/helper");
+            native!("/pipeline/01_select/06_selected-instructions-to-selected-instructions/helper");
         for (owner, dependency, permitted) in [
             (NATIVE_STAGES[6], SELECTED_BODY, true),
             (NATIVE_STAGES[6], ANALYSES, true),
@@ -531,8 +533,9 @@ mod tests {
     #[test]
     fn encoding_reads_bound_framed_machine_without_stage_09() {
         let bound = native!("/representations/bound-framed-machine");
-        let entry_planning =
-            native!("/pipeline/09_post-allocation-machine-to-framed-machine/entry-planning");
+        let entry_planning = native!(
+            "/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine/entry-planning"
+        );
         for (dependency, kind, permitted) in [
             (bound, None, true),
             (NATIVE_STAGES[8], None, false),

@@ -539,13 +539,32 @@ fn a_returned_window_is_a_complete_family_within_its_enclosing_backing() {
         assert_eq!(returned.path.as_slice(), std::slice::from_ref(&labels));
         assert!(!returned.exact);
         assert!(returned.captured_window_input_path(|_| true).is_none());
+        assert_eq!(
+            returned.enclosing_window_input_path(|_| false),
+            Some(std::slice::from_ref(&labels))
+        );
+        assert!(
+            returned
+                .then(&Projection::new(&[StructuralPathSegment::FixedIndex(0)]))
+                .enclosing_window_input_path(|_| true)
+                .is_none()
+        );
     }
 
     let selector = StructuralPathSegment::RuntimeIndex {
         index: ValueId::new(3).unwrap(),
         obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
     };
+    assert!(window.enclosing_window_input_path(|_| false).is_none());
+    assert!(
+        Projection::new(&[StructuralPathSegment::Referent])
+            .with_window(start, end, at)
+            .without_runtime_coordinates()
+            .enclosing_window_input_path(|_| true)
+            .is_none()
+    );
     let element = Projection::new(&[labels, selector]).without_runtime_coordinates();
+    assert!(element.enclosing_window_input_path(|_| true).is_none());
     assert_eq!(
         element.validate_captured_storage_address(|_| true),
         Err("captured storage address has an erased element selector")

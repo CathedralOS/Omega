@@ -1,0 +1,843 @@
+use super::super::{
+    Builder, IntegerSign, LegalizedScalarInstructionKind, RegisterConstraintKey, SelectedBlockId,
+    SelectedInstruction, SelectedInstructionKind, SelectedInstructionProvenance, ValueLocation,
+    VirtualRegisterId,
+};
+use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::construction::scalar_graph::row;
+use legalized_operations::{
+    LegalizedScalarBlock, LegalizedScalarComparison as Comparison, LegalizedScalarReturnValue,
+    LegalizedScalarSuccessor, LegalizedScalarTerminator,
+};
+use selected_instructions::{SelectedSuccessor, SelectedTerminator};
+use selected_instructions::{SelectedValueBinding, SelectedValueTransport};
+
+pub(crate) fn build(
+    function: usize,
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    block: &LegalizedScalarBlock,
+    selected_positions: &[usize],
+    builder: &mut Builder<'_>,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+) -> Result<SelectedTerminator, SelectedInstructionError> {
+    let invalid = || SelectedInstructionError::unsupported_shape(function);
+    let constraints = builder.constraints;
+    let keys = &constraints.keys;
+    match &block.terminator {
+        LegalizedScalarTerminator::InvokeNoNormal { .. } => {
+            super::super::no_normal::build(function, source, block, builder, environment)
+        }
+        LegalizedScalarTerminator::ExternalCompletion { .. } => Err(invalid()),
+        LegalizedScalarTerminator::EliminateEmpty { psi_edge, work, .. } => {
+            // Valid inputs cannot take this edge. Keep a physical trap as
+            // a defensive invariant check, without source crash authority.
+            let (kind, key) = builder.crash_form()?;
+            Ok(SelectedTerminator::EliminateEmpty {
+                instruction: terminal(
+                    builder,
+                    kind,
+                    key,
+                    &[],
+                    SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            edges: vec![*psi_edge],
+                            work: work.clone(),
+                            ..Default::default()
+                        },
+                    ),
+                )?,
+                psi_edge: *psi_edge,
+            })
+        }
+        LegalizedScalarTerminator::Crash {
+            psi_edge,
+            cause,
+            site_guard,
+            frontier_lower_bound,
+            work,
+            ..
+        } => {
+            let (kind, key) = builder.crash_form()?;
+            Ok(SelectedTerminator::Crash {
+                instruction: terminal(
+                    builder,
+                    kind,
+                    key,
+                    &[],
+                    SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            edges: vec![*psi_edge],
+                            work: work.clone(),
+                            ..Default::default()
+                        },
+                    ),
+                )?,
+                psi_edge: *psi_edge,
+                cause: *cause,
+                site_guard: site_guard.clone(),
+                frontier_lower_bound: frontier_lower_bound.clone(),
+            })
+        }
+        LegalizedScalarTerminator::PrivilegeExit {
+            psi_edge,
+            kind,
+            operands,
+            work,
+            ..
+        } => {
+            let key = match kind {
+                terminal_psi::PrivilegeExitKind::InterruptReturn => {
+                    builder.constraints.keys.privilege_interrupt_return
+                }
+                terminal_psi::PrivilegeExitKind::SystemReturn => {
+                    builder.constraints.keys.privilege_system_return
+                }
+            }
+            .ok_or_else(invalid)?;
+            let mut selected_operands = Vec::with_capacity(operands.len());
+            for value in operands {
+                let (_, register, _, scalar) = builder
+                    .resolve(*value)
+                    .ok_or_else(SelectedInstructionError::custody)?;
+                if !matches!(
+                    scalar,
+                    semantic_vocabulary::ClosedScalarType::Integer(integer)
+                        if !integer.is_address()
+                            && integer.bits() == 64
+                            && integer.sign() == IntegerSign::Unsigned
+                ) {
+                    return Err(SelectedInstructionError::custody());
+                }
+                selected_operands.push(register);
+            }
+            Ok(SelectedTerminator::PrivilegeExit {
+                instruction: terminal(
+                    builder,
+                    SelectedInstructionKind::RegisterAccess {
+                        operation: terminal_psi::RegisterOperation::PrivilegeExit(*kind),
+                    },
+                    key,
+                    &selected_operands,
+                    SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            edges: vec![*psi_edge],
+                            work: work.clone(),
+                            ..Default::default()
+                        },
+                    ),
+                )?,
+                psi_edge: *psi_edge,
+                kind: *kind,
+            })
+        }
+        LegalizedScalarTerminator::StructuralCase { .. } => {
+            super::super::structural_case::build(source, block, selected_positions, builder)
+        }
+        LegalizedScalarTerminator::Return(returned)
+        | LegalizedScalarTerminator::ReturnCleanup { returned, .. } => {
+            let calls =
+                if let LegalizedScalarTerminator::ReturnCleanup { calls, .. } = &block.terminator {
+                    if calls.is_empty()
+                        || calls
+                            .iter()
+                            .any(|(owner, _)| owner.edge() != Some(returned.edge))
+                    {
+                        return Err(invalid());
+                    }
+                    calls.as_slice()
+                } else {
+                    &[]
+                };
+            let scalar = match returned.value {
+                LegalizedScalarReturnValue::Structural { .. }
+                | LegalizedScalarReturnValue::StructuralParameter { .. }
+                | LegalizedScalarReturnValue::SharedDescriptor { .. } => {
+                    return super::super::aggregate_return::build(
+                        function,
+                        source,
+                        block,
+                        returned,
+                        builder,
+                        calls,
+                        environment,
+                    );
+                }
+                LegalizedScalarReturnValue::Unit => None,
+                LegalizedScalarReturnValue::Value { value, scalar_type } => {
+                    if let Some(integer) = super::super::wide_integer::is_wide_integer(scalar_type)
+                    {
+                        return super::super::wide_integer::abi::emit_wide_return(
+                            function,
+                            source,
+                            returned,
+                            value,
+                            integer,
+                            calls,
+                            builder,
+                            environment,
+                        );
+                    }
+                    Some((value, scalar_type))
+                }
+            };
+            for (owner, call) in calls {
+                super::super::cleanup_call::emit(
+                    function,
+                    source,
+                    *owner,
+                    call,
+                    returned.effect,
+                    builder,
+                    environment,
+                )?;
+            }
+            let (kind, key, operands, values) = if let Some((value, scalar_type)) = scalar {
+                let (_, input, site, value_type) = builder.resolve(value).ok_or_else(invalid)?;
+                if value_type != scalar_type {
+                    return Err(invalid());
+                }
+                let result = source.call_plan.result.as_ref().ok_or_else(invalid)?;
+                let [
+                    ValueLocation::Register {
+                        register,
+                        value_byte_offset: 0,
+                        byte_size,
+                    },
+                ] = result.locations.as_slice()
+                else {
+                    return Err(invalid());
+                };
+                if calling_conventions::ValueShape::for_internal_scalar(value_type)
+                    != Some(result.shape)
+                    || *byte_size != result.shape.byte_size
+                {
+                    return Err(invalid());
+                }
+                let keys_for_result = if matches!(
+                    scalar_type,
+                    semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+                ) {
+                    keys.return_float.as_slice()
+                } else {
+                    std::slice::from_ref(&keys.return_i64)
+                };
+                let key = keys_for_result.iter().copied().find(|key| row(builder.catalog, *key).is_ok_and(|row| matches!(row.operands.as_slice(), [operand] if operand.fixed_view.is_some() && operand.fixed_view == environment.fixed_register_view(*register)))).ok_or_else(invalid)?;
+                let output = if let Some((kind, transfer_key)) =
+                        crate::instruction_selection::selection::scalar_call_abi::outgoing_float_transfer(
+                            value_type.as_checking(),
+                            keys,
+                        ) {
+                        let output = builder.register(value, site, value_type)?;
+                        builder.registers[output.0 as usize].class =
+                            row(builder.catalog, transfer_key)?
+                                .operands
+                                .get(1)
+                                .ok_or_else(invalid)?
+                                .class;
+                        builder.emit(
+                            kind,
+                            transfer_key,
+                            &[input, output],
+                            super::super::value_provenance(value),
+                        )?;
+                        output
+                    } else if builder.instructions.last().is_some_and(|instruction| {
+                        matches!(instruction.kind, SelectedInstructionKind::MaterializeI64 { .. })
+                            && matches!(instruction.operands.as_slice(), [definition] if definition.virtual_register == input)
+                    }) {
+                        // This literal can be materialized directly in the required return register.
+                        input
+                    } else {
+                        builder.copy(input, value, site, value_type)?
+                    };
+                (
+                    SelectedInstructionKind::ReturnScalar,
+                    key,
+                    vec![output],
+                    vec![value],
+                )
+            } else {
+                (
+                    SelectedInstructionKind::ReturnUnit,
+                    keys.return_unit,
+                    Vec::new(),
+                    Vec::new(),
+                )
+            };
+            let instruction = terminal(
+                builder,
+                kind,
+                key,
+                &operands,
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        values,
+                        edges: vec![returned.edge],
+                        work: returned.work.clone(),
+                        ..Default::default()
+                    },
+                ),
+            )?;
+            Ok(SelectedTerminator::Return {
+                instruction,
+                psi_return_edge: returned.edge,
+            })
+        }
+        LegalizedScalarTerminator::Jump {
+            successor: next, ..
+        } => {
+            let successor = successor(source, selected_positions, builder, next)?;
+            let instruction = terminal(
+                builder,
+                SelectedInstructionKind::Jump,
+                keys.jump,
+                &[],
+                Default::default(),
+            )?;
+            Ok(SelectedTerminator::Jump {
+                instruction,
+                successor,
+            })
+        }
+        LegalizedScalarTerminator::Conditional {
+            condition,
+            when_true,
+            when_false,
+            ..
+        } => {
+            let mut base = *condition;
+            let mut suffix_start = block.instructions.len();
+            let mut inverted = false;
+            let mut not_rows = Vec::new();
+            while builder.resolve(base).is_none()
+                && let Some(previous) = suffix_start
+                    .checked_sub(1)
+                    .and_then(|index| block.instructions.get(index))
+            {
+                let LegalizedScalarInstructionKind::BooleanNot { operand } = previous.kind else {
+                    break;
+                };
+                if previous.result.as_ref().is_none_or(|result| {
+                    result.value != base
+                        || result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+                }) {
+                    return Err(invalid());
+                }
+                base = operand;
+                inverted = !inverted;
+                not_rows.push(previous);
+                suffix_start -= 1;
+            }
+            not_rows.reverse();
+            let comparison = suffix_start
+                .checked_sub(1)
+                .and_then(|index| block.instructions.get(index))
+                .filter(|row| {
+                    if builder.resolve(base).is_some() {
+                        return false;
+                    }
+                    row.result
+                        .as_ref()
+                        .is_some_and(|result| result.value == base)
+                });
+            let (predicate, operand_type) = if let Some(row) = comparison
+                && let LegalizedScalarInstructionKind::Compare {
+                    predicate,
+                    operand_type,
+                    ..
+                } = row.kind
+            {
+                (predicate, operand_type)
+            } else {
+                let (_, input, _, scalar_type) = builder.resolve(base).ok_or_else(invalid)?;
+                if scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
+                    return Err(invalid());
+                }
+                builder.emit(
+                    SelectedInstructionKind::CompareI64Zero,
+                    keys.compare_i64_zero,
+                    &[input],
+                    super::super::value_provenance(base),
+                )?;
+                inverted = !inverted;
+                (
+                    Comparison::Equal,
+                    semantic_vocabulary::ClosedScalarType::Boolean,
+                )
+            };
+            let branch_provenance =
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        operations: not_rows.iter().map(|row| row.operation).collect(),
+                        values: if not_rows.is_empty() {
+                            vec![*condition]
+                        } else {
+                            std::iter::once(base)
+                                .chain(not_rows.iter().filter_map(|row| {
+                                    row.result.as_ref().map(|result| result.value)
+                                }))
+                                .collect()
+                        },
+                        work: not_rows
+                            .iter()
+                            .flat_map(|row| row.work.iter().copied())
+                            .collect(),
+                        ..Default::default()
+                    },
+                );
+            let when_true = successor(source, selected_positions, builder, when_true)?;
+            let when_false = successor(source, selected_positions, builder, when_false)?;
+            let (when_true, when_false) = if inverted {
+                (when_false, when_true)
+            } else {
+                (when_true, when_false)
+            };
+            let signed = matches!(operand_type, semantic_vocabulary::ClosedScalarType::Integer(integer) if integer.sign() == IntegerSign::Signed);
+            let kind = match predicate {
+                Comparison::Equal => SelectedInstructionKind::ConditionalBranchNonZero,
+                _ if signed => SelectedInstructionKind::ConditionalBranchI64LessThan,
+                _ => SelectedInstructionKind::ConditionalBranchU64LessThan,
+            };
+            let instruction = terminal(
+                builder,
+                kind,
+                keys.conditional_branch,
+                &[],
+                branch_provenance,
+            )?;
+            Ok(match predicate {
+                Comparison::Equal => SelectedTerminator::ConditionalBranch {
+                    instruction,
+                    when_nonzero: when_false,
+                    when_zero: when_true,
+                },
+                _ => {
+                    let (when_less, when_not_less) = if predicate == Comparison::LessOrEqual {
+                        (when_false, when_true)
+                    } else {
+                        (when_true, when_false)
+                    };
+                    if signed {
+                        SelectedTerminator::ConditionalBranchI64LessThan {
+                            instruction,
+                            when_less,
+                            when_not_less,
+                        }
+                    } else {
+                        SelectedTerminator::ConditionalBranchU64LessThan {
+                            instruction,
+                            when_less,
+                            when_not_less,
+                        }
+                    }
+                }
+            })
+        }
+    }
+}
+
+fn terminal(
+    builder: &mut Builder<'_>,
+    kind: SelectedInstructionKind,
+    key: RegisterConstraintKey,
+    operands: &[VirtualRegisterId],
+    provenance: SelectedInstructionProvenance,
+) -> Result<SelectedInstruction, SelectedInstructionError> {
+    builder.emit(kind, key, operands, provenance)?;
+    builder
+        .instructions
+        .last()
+        .cloned()
+        .ok_or(SelectedInstructionError::custody())
+}
+
+pub(crate) fn successor(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    selected_positions: &[usize],
+    builder: &mut Builder<'_>,
+    next: &LegalizedScalarSuccessor,
+) -> Result<SelectedSuccessor, SelectedInstructionError> {
+    let preparation_start = builder.instructions.len();
+    builder.block_body_end.get_or_insert(preparation_start);
+    let pending_provenance = std::mem::take(&mut builder.pending_provenance);
+    let position = source
+        .block_index(next.target)
+        .and_then(|index| selected_positions.get(index).copied())
+        .ok_or(SelectedInstructionError::custody())?;
+    let successor = SelectedSuccessor {
+        structural_case: None,
+        role: selected_instructions::SelectedSuccessorRole::Semantic,
+        psi_edge: Some(next.edge),
+        block: SelectedBlockId(
+            u32::try_from(position).map_err(|_| SelectedInstructionError::custody())?,
+        ),
+        source_target: next.target,
+        structural_bindings: next
+            .structural_bindings
+            .iter()
+            .map(|binding| {
+                let semantic = &binding.semantic;
+                let projection = if let Some((_, parameter)) =
+                    crate::instruction_selection::selection::address_join_input::join(source, semantic.parameter)
+                {
+                    crate::instruction_selection::selection::address_join_input::projection(
+                        source,
+                        next.target,
+                        parameter,
+                        &semantic.argument,
+                        &binding.indices,
+                        &builder.transport.pointers,
+                        &builder.transport.local_slots,
+                        &builder.transport.element_views,
+                        &builder.transport.views,
+                    )
+                } else {
+                    let parameter = source
+                        .block(next.target)
+                        .and_then(|block| block.structural_parameter(semantic.parameter))
+                        .ok_or(SelectedInstructionError::custody())?;
+                    crate::instruction_selection::selection::aggregate_result_input::block_parameter_transport(
+                        source,
+                        next.target,
+                        parameter,
+                        &semantic.argument,
+                        &binding.indices,
+                        &builder.transport.pointers,
+                        &builder.transport.local_slots,
+                        &builder.transport.element_views,
+                        &builder.transport.views,
+                    )
+                }
+                .ok_or_else(|| {
+                    SelectedInstructionError::custody_because(
+                        "structural edge argument has no transport from its retained source storage",
+                    )
+                })?;
+                let (transport, source_indices) =
+                    project_block_storage(builder, next.edge, semantic.argument.place, projection)?;
+                Ok(selected_instructions::SelectedStructuralBinding {
+                    semantic: semantic.clone(),
+                    transport,
+                    source_indices,
+                })
+            })
+            .collect::<Result<Vec<_>, SelectedInstructionError>>()?,
+        bindings: next
+            .bindings
+            .iter()
+            .map(|semantic| {
+                let transport = if builder.required_values.contains(&semantic.parameter) {
+                    if builder.resolve_wide(semantic.parameter).is_some() {
+                        super::super::wide_integer::abi::emit_edge_copy(
+                            next.edge,
+                            semantic.argument,
+                            semantic.parameter,
+                            builder,
+                        )?;
+                        SelectedValueTransport::Unused
+                    } else {
+                        let (_, argument, _, argument_type) = builder
+                            .resolve(semantic.argument)
+                            .ok_or(SelectedInstructionError::custody())?;
+                        let (_, parameter, _, parameter_type) = builder
+                            .resolve(semantic.parameter)
+                            .ok_or(SelectedInstructionError::custody())?;
+                        if argument_type.as_checking() != semantic.scalar_type
+                            || parameter_type.as_checking() != semantic.scalar_type
+                        {
+                            return Err(SelectedInstructionError::custody());
+                        }
+                        SelectedValueTransport::Registers {
+                            argument,
+                            parameter,
+                        }
+                    }
+                } else {
+                    SelectedValueTransport::Unused
+                };
+                Ok(SelectedValueBinding {
+                    semantic: *semantic,
+                    transport,
+                })
+            })
+            .collect::<Result<Vec<_>, SelectedInstructionError>>()?,
+        work: next.work.clone(),
+    };
+    let preparation = builder.instructions[preparation_start..].to_vec();
+    if !preparation.is_empty() {
+        builder
+            .edge_work_at(next.edge)?
+            .preparation
+            .extend(preparation);
+    }
+    builder.pending_provenance = pending_provenance;
+    Ok(successor)
+}
+
+fn project_block_storage(
+    builder: &mut Builder<'_>,
+    edge: semantic_vocabulary::EdgeId,
+    place: semantic_vocabulary::PlaceId,
+    projection: crate::instruction_selection::selection::aggregate_result_input::BlockParameterProjection,
+) -> Result<
+    (
+        selected_instructions::SelectedStructuralTransport,
+        Vec<legalized_operations::LegalizedRuntimeIndexOperand>,
+    ),
+    SelectedInstructionError,
+> {
+    use selected_instructions::{SelectedAddressBase, SelectedStructuralTransport};
+    let mut transport = projection.transport;
+    if transport == SelectedStructuralTransport::Unused
+        || (projection.pointer_slots.is_empty()
+            && projection.indices.is_empty()
+            && projection.base_byte_offset.is_none())
+    {
+        return Ok((transport, Vec::new()));
+    }
+    let mut base = match transport {
+        SelectedStructuralTransport::Address { base, .. }
+        | SelectedStructuralTransport::ScalarReference { base, .. } => base,
+        SelectedStructuralTransport::WholeValue { argument, .. } => {
+            SelectedAddressBase::Register(argument)
+        }
+        _ => return Err(SelectedInstructionError::custody()),
+    };
+    let provenance = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            edges: vec![edge],
+            ..Default::default()
+        },
+    );
+    let mut pointer = match base {
+        SelectedAddressBase::Register(pointer) => pointer,
+        SelectedAddressBase::Local(slot) => {
+            let pointer = super::super::structural::transport_register(builder, place, 0)?;
+            builder.emit_local_frame_address(slot, pointer, provenance.clone())?;
+            pointer
+        }
+    };
+    if let Some(offset) = projection.base_byte_offset {
+        let output = super::super::structural::transport_register(builder, place, 0)?;
+        builder.emit_byte_view_address(pointer, offset, output, provenance.clone())?;
+        pointer = output;
+    }
+    let (pointer, tail_start) =
+        super::super::structural::runtime_address::cross_references_at_site(
+            builder,
+            provenance.clone(),
+            selected_instructions::SelectedMemoryAccessOrigin::Edge(edge),
+            place,
+            pointer,
+            &projection.indices,
+            &projection.pointer_slots,
+        )?;
+    let source_indices = projection
+        .indices
+        .get(tail_start..)
+        .ok_or(SelectedInstructionError::custody())?;
+    let pointer = super::super::structural::runtime_address::scale_at_site(
+        builder,
+        provenance,
+        place,
+        0,
+        pointer,
+        source_indices,
+    )?;
+    base = SelectedAddressBase::Register(pointer);
+    match &mut transport {
+        SelectedStructuralTransport::Address {
+            base: destination, ..
+        }
+        | SelectedStructuralTransport::ScalarReference {
+            base: destination, ..
+        } => *destination = base,
+        SelectedStructuralTransport::WholeValue { argument, .. } => *argument = pointer,
+        _ => return Err(SelectedInstructionError::custody()),
+    }
+    Ok((transport, source_indices.to_vec()))
+}
+
+/// Walk backward from the branch condition. An extra use stops folding at
+/// that result, but later negations can still use the branch flags.
+pub(crate) fn branch_suffix_start(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    block: &LegalizedScalarBlock,
+    is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
+) -> usize {
+    let mut start = block.instructions.len();
+    let LegalizedScalarTerminator::Conditional {
+        condition,
+        when_true,
+        when_false,
+        ..
+    } = &block.terminator
+    else {
+        return start;
+    };
+    if [when_true, when_false]
+        .into_iter()
+        .flat_map(|edge| &edge.bindings)
+        .any(|binding| is_required(binding.parameter) && binding.argument == *condition)
+    {
+        return start;
+    }
+    let mut required = *condition;
+    for (position, row) in block.instructions.iter().enumerate().rev() {
+        let Some(result) = row.result else { break };
+        if result.value != required {
+            break;
+        }
+        let preceding = match row.kind {
+            LegalizedScalarInstructionKind::Compare {
+                operand_type,
+                right_operand_type,
+                ..
+            } if operand_type == right_operand_type
+                && !matches!(operand_type, semantic_vocabulary::ClosedScalarType::Integer(i) if i.bits() > 64) =>
+            {
+                None
+            }
+            LegalizedScalarInstructionKind::BooleanNot { operand } => (result.scalar_type
+                == semantic_vocabulary::ClosedScalarType::Boolean)
+                .then_some(operand),
+            _ => break,
+        };
+        if source.blocks.iter().any(|owner| {
+            owner
+                .instructions
+                .iter()
+                .enumerate()
+                .any(|(index, consumer)| {
+                    (owner.id != block.id || index != position + 1)
+                        && consumer.references_value(required)
+                })
+                || ((owner.id != block.id || start != block.instructions.len())
+                    && owner.terminator.references_value(required))
+        }) {
+            break;
+        }
+        start = position;
+        let Some(operand) = preceding else { break };
+        required = operand;
+    }
+    start
+}
+
+#[cfg(test)]
+mod tests {
+    use super::branch_suffix_start;
+    use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometry};
+    use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
+    use legalized_operations::*;
+    use operation_operands::values::ValueBinding;
+    use semantic_vocabulary::{
+        BlockId, ClosedScalarType, EdgeId, IntegerSign, IntegerType, MachineId, OperationId,
+        ScalarType, ValueId,
+    };
+    use target_lowering::test_support::HOST;
+
+    #[test]
+    fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
+        let i64_ty = ClosedScalarType::Integer(
+            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap(),
+        );
+        let bool_ty = ClosedScalarType::Boolean;
+        let v_lhs = ValueId::new(1).unwrap();
+        let v_rhs = ValueId::new(2).unwrap();
+        let v_cond = ValueId::new(3).unwrap();
+        let v_param = ValueId::new(4).unwrap();
+        let effect = operation_evidence::provenance::EffectLink {
+            input: 0,
+            output: 0,
+        };
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(HOST()),
+            &CallSignature {
+                parameters: vec![],
+                result: None,
+            },
+        )
+        .unwrap();
+        let make_block = |unused_binding_target_used: bool| LegalizedScalarBlock {
+            id: BlockId::new(1).unwrap(),
+            parameters: vec![],
+            structural_parameters: Vec::new().into(),
+            instructions: vec![LegalizedScalarInstruction {
+                operation: OperationId::new(1).unwrap(),
+                result: Some(LegalizedValueDefinition {
+                    value: v_cond,
+                    scalar_type: bool_ty,
+                    definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
+                        block: BlockId::new(1).unwrap(),
+                        node: 0,
+                    },
+                }),
+                kind: LegalizedScalarInstructionKind::Compare {
+                    predicate: LegalizedScalarComparison::LessOrEqual,
+                    operand_type: i64_ty,
+                    right_operand_type: i64_ty,
+                    left: v_lhs,
+                    right: v_rhs,
+                },
+                work: vec![],
+                effect,
+                ownership: vec![],
+            }],
+            terminator: LegalizedScalarTerminator::Conditional {
+                condition: v_cond,
+                when_true: LegalizedScalarSuccessor {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: BlockId::new(2).unwrap(),
+                    bindings: vec![ValueBinding {
+                        parameter: v_param,
+                        argument: v_cond,
+                        scalar_type: ScalarType::Boolean,
+                    }],
+                    structural_bindings: vec![],
+                    work: vec![],
+                    cleanup_calls: vec![],
+                },
+                when_false: LegalizedScalarSuccessor {
+                    edge: EdgeId::new(2).unwrap(),
+                    target: BlockId::new(3).unwrap(),
+                    bindings: if unused_binding_target_used {
+                        vec![ValueBinding {
+                            parameter: v_param,
+                            argument: v_lhs,
+                            scalar_type: ScalarType::Integer(
+                                IntegerType::new(IntegerSign::Signed, 64).unwrap(),
+                            ),
+                        }]
+                    } else {
+                        vec![]
+                    },
+                    structural_bindings: vec![],
+                    work: vec![],
+                    cleanup_calls: vec![],
+                },
+                effect,
+                ownership: vec![],
+            },
+        };
+        let block = make_block(false);
+        let function = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan,
+            parameters: vec![],
+            entry_block: BlockId::new(1).unwrap(),
+            structural: None,
+            blocks: vec![block.clone()],
+        };
+        let geometry = NativeGeometry::new(&[], HOST()).unwrap();
+        let source = NativeFunction::new(&function, &geometry);
+
+        // Positive: `v_param` is unused in the join block, so `Compare(LessOrEqual)` fuses into the branch suffix.
+        assert_eq!(branch_suffix_start(&source, &block, |_| false), 0);
+
+        // Negative: when `v_param` is required, `Compare` must materialize the boolean value first.
+        assert_eq!(branch_suffix_start(&source, &block, |v| v == v_param), 1);
+    }
+}

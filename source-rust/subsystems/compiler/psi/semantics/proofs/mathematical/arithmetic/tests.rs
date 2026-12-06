@@ -19,6 +19,12 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
     let (_, _, compare_ops, compare) = theory
         .ensure_compare_laws(&mut arena, &mut declarations)
         .expect("emit compare integer theory");
+    let (_, _, _, div_ops, div_laws) = theory
+        .ensure_div_laws(&mut arena, &mut declarations)
+        .expect("emit division integer theory");
+    let (_, _, _, _, bw_ops, bw_laws) = theory
+        .ensure_bitwise_laws(&mut arena, &mut declarations)
+        .expect("emit bitwise integer theory");
 
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
     let signature = check_signature_with_attribution(&mut arena, &declarations, &mut budget)
@@ -72,6 +78,8 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         mul.int_mul_le_mono_left,
         mul.int_mul_monotone_pos,
         mul.int_mul_antitone_neg,
+        mul.int_mul_neg_left,
+        mul.int_mul_assoc,
         pow2.int_pow2,
         pow2.int_pow2_zero,
         pow2.int_pow2_succ,
@@ -108,6 +116,61 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         compare.int_le_to_lt_bool_false,
         compare.int_eq_bool_false_to_ne,
         compare.int_ne_to_eq_bool_false,
+        div_ops.nat_rem,
+        div_ops.nat_div,
+        div_ops.int_abs_nat,
+        div_ops.int_quot,
+        div_ops.int_rem,
+        div_laws.nat_div_rem_spec,
+        div_laws.int_quot_rem_eq,
+        div_laws.int_rem_nonneg,
+        div_laws.int_rem_nonpos,
+        div_laws.nat_rem_le_dividend,
+        div_laws.int_rem_le_upper,
+        div_laws.int_rem_ge_lower,
+        div_laws.nat_div_le_dividend,
+        div_laws.int_quot_le_dividend,
+        div_laws.int_quot_lt_dividend,
+        div_laws.int_div_bound_nonneg,
+        div_laws.int_div_bound_nonpos,
+        div_laws.nat_rem_lt,
+        div_laws.int_rem_lt_pos,
+        div_laws.int_rem_gt_neg_pos,
+        div_laws.int_rem_neg_divisor,
+        div_laws.int_quot_bound_pos_upper,
+        div_laws.int_quot_bound_pos_lower,
+        div_laws.int_quot_bound_neg_upper,
+        div_laws.int_quot_bound_neg_lower,
+        div_laws.int_rem_mul_zero_pos,
+        div_laws.int_rem_mul_zero_neg,
+        bw_ops.int_and,
+        bw_ops.int_or,
+        bw_laws.int_and_comm,
+        bw_laws.int_or_comm,
+        bw_laws.int_and_zero_left,
+        bw_laws.int_and_zero_right,
+        bw_laws.int_or_zero_left,
+        bw_laws.int_or_zero_right,
+        bw_laws.int_double_nonneg,
+        bw_laws.int_odd_nonneg,
+        bw_laws.int_pow2_step,
+        bw_laws.int_mul_pow2_zero,
+        bw_laws.int_mul_pow2_step,
+        bw_laws.int_and_double_double,
+        bw_laws.int_and_double_odd,
+        bw_laws.int_and_odd_double,
+        bw_laws.int_and_odd_odd,
+        bw_laws.int_or_double_double,
+        bw_laws.int_or_double_odd,
+        bw_laws.int_or_odd_double,
+        bw_laws.int_or_odd_odd,
+        bw_laws.int_and_nonneg,
+        bw_laws.int_and_le_right,
+        bw_laws.int_or_ge_left,
+        bw_laws.int_or_ge_right,
+        bw_laws.int_or_lt_pow2,
+        bw_laws.int_and_split_pow2,
+        bw_laws.int_or_split_pow2,
     ];
     for decl in key_theorems {
         let term = arena.insert(Term::Constant {

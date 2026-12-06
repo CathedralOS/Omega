@@ -186,9 +186,9 @@ pub(super) fn map_bound(
 /// `map_dividend_bound` requires `0 < divisor` or `divisor < -1`, ruling out
 /// zero and `-1` (including signed `MIN % -1`).
 ///
-/// Provisional (`AcceptedProofRule::IntegerRemainderWithinDividend`): trusted
-/// by the kernel without derivation. Literal divisors use the endpoint chain's
-/// `Remainder` step instead. Also handles exact quotients (`map_quotient_relation`).
+/// Derived in the checked `IntegerDivLaws` theory (`AcceptedProofRule::IntegerRemainderWithinDividend`).
+/// Literal divisors use the endpoint chain's `Remainder` step instead. Also handles
+/// exact quotients (`map_quotient_relation`).
 pub(super) fn check_dividend_witness(
     context: &PropositionContext,
     semantic_axioms: &[Proposition],
@@ -269,8 +269,7 @@ pub(super) fn check_dividend_witness(
 /// exceeding the dividend (`-4 / 2 == -2`) and is required for unsigned types
 /// too; `0 < divisor` excludes zero, negatives, and signed `MIN / -1`.
 ///
-/// Provisional (`AcceptedProofRule::IntegerQuotientAtMostDividend`): trusted
-/// by the kernel without derivation.
+/// Derived in the checked `IntegerDivLaws` theory (`AcceptedProofRule::IntegerQuotientAtMostDividend`).
 pub(super) fn map_quotient_relation(
     form: &CheckedIntegerAffineForm,
     root_bound: &Proposition,
@@ -452,9 +451,10 @@ fn push_carrier_bounds(
 /// terms each have a divisible coefficient or a provably divisible factor,
 /// then `result == 0`.
 ///
-/// Provisional (`AcceptedProofRule::IntegerMultipleRemainder`): trusted by the
-/// kernel without derivation. Operations in `definition_axioms` already ran in
-/// their types; inline partial ops in `dividend` require type bounds in `root_bound`.
+/// Derived in the checked integer ring and `IntegerDivLaws` theory
+/// (`AcceptedProofRule::IntegerMultipleRemainder`). Operations in
+/// `definition_axioms` already ran in their types; inline partial ops in
+/// `dividend` require type bounds in `root_bound`.
 pub(super) fn check_multiple_witness(
     context: &PropositionContext,
     semantic_axioms: &[Proposition],

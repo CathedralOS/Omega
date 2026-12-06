@@ -157,14 +157,18 @@ impl FilesystemService {
     ];
 }
 
-/// Declarations in `integer.omg` for integer-family classification
-/// (`wiki/spec/language/numeric_values.md`, "Integer carrier families").
+/// Declarations in `integer.omg` for integer-family classification and
+/// fixed-width metadata (`wiki/spec/language/numeric_values.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum IntegerCarrierDeclaration {
     /// `carrier<T>()`, resolved from the type argument.
     Query,
     /// `Carrier`, the metadata record returned by `carrier<T>()`.
     Carrier,
+    /// `bounds<T>()`, resolved to the fixed-width endpoints of `T`.
+    BoundsQuery,
+    /// `Bounds<T>`, the endpoint record returned by `bounds<T>()`.
+    Bounds,
 }
 
 /// The `integer.omg` checked mathematical quotient and remainder declarations
@@ -746,6 +750,18 @@ const ROWS: &[CoreVocabularyRow] = &[
         "integer::Carrier",
         BundledFile::CoreInteger,
         CoreVocabulary::IntegerCarrier(IntegerCarrierDeclaration::Carrier),
+    ),
+    row(
+        "integer/integer.omg",
+        "integer::bounds",
+        BundledFile::CoreInteger,
+        CoreVocabulary::IntegerCarrier(IntegerCarrierDeclaration::BoundsQuery),
+    ),
+    row(
+        "integer/integer.omg",
+        "integer::Bounds",
+        BundledFile::CoreInteger,
+        CoreVocabulary::IntegerCarrier(IntegerCarrierDeclaration::Bounds),
     ),
     row(
         "integer/integer.omg",

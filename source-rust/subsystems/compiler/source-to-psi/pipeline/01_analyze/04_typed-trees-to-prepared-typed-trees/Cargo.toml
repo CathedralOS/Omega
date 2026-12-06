@@ -1,0 +1,36 @@
+[package]
+name = "typed-trees-to-prepared-typed-trees"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+autotests = false
+autoexamples = false
+autobenches = false
+
+[features]
+test-support = ["prepared-source/test-support"]
+
+[lib]
+path = "src/preparation.rs"
+
+[dependencies]
+application-identity = { path = "../../../../psi/identities/applications" }
+prepared-source = { path = "../../../representations/prepared-source" }
+prepared-source-issuer = { path = "../../../representations/prepared-source/issuer" }
+source-admission = { path = "../../../representations/source-files/custody" }
+source-declarations = { path = "../../../representations/symbol-resolved-trees/declarations" }
+typed-trees = { path = "../../../representations/typed-trees" }
+numeric-literals = { path = "../../../../foundation/numeric-literals" }
+source-text = { path = "../../../../../../foundation/source-text" }
+arena = { path = "../../../../../../foundation/arena" }
+diagnostics = { path = "../../../../../../foundation/diagnostics" }
+language-core = { path = "../../../../foundation/language-core" }
+numerics = { path = "../../../../foundation/numerics" }
+semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
+symbols = { path = "../../../../foundation/declaration-identity" }
+
+[dev-dependencies]
+# The unit tests take prepared trees back to compare them (`into_inner`).
+prepared-source = { path = "../../../representations/prepared-source", features = ["test-support"] }
+source-symbol-table = { path = "../../../representations/symbol-resolved-trees/symbol-table" }
+record-storage = { path = "../../../../../../foundation/record-storage" }

@@ -36,6 +36,70 @@ machine bad() -> u64 {{ same::<u13, {other}>() }}"
 }
 
 #[test]
+fn closed_width_equations_publish_the_canonical_integer_type() {
+    let source = r"
+const WIDTH: u64 = 13u64;
+machine width<T, const W: u64>() -> u64
+requires T == u::<W> || T == i::<W>
+ensures result == W { W }
+
+machine explicit() -> u64 ensures result == 13u64 { width::<u<13>>() }
+machine selected() -> u64 ensures result == 13u64 { width::<u<WIDTH>>() }
+machine signed() -> u64 ensures result == 257u64 { width::<i257>() }
+machine main() crashes? Trap {
+    transition explicit() == 13u64 && selected() == 13u64 && signed() == 257u64 {
+        true -> passed(), false -> failed()
+    }
+    machine passed() {}
+    machine failed() crashes Trap { crash Trap; }
+}
+";
+    program::assert_silent_return(source);
+
+    // One concrete caller cannot prove the generic guarantee for every admitted width.
+    let bad = r"
+machine width<T, const W: u64>() -> u64
+requires T == u::<W> || T == i::<W>
+ensures result == 13u64 { W }
+machine selected() -> u64 { width::<u13>() }
+";
+    let (out, report) = program::invoke(bad, &["--check"]);
+    assert!(!out.status.success(), "{report}");
+    assert!(report.contains("cannot prove ensures contract"), "{report}");
+}
+
+#[test]
+fn disjoint_declared_constructors_infer_their_index_in_its_declaring_scope() {
+    let declaration = r"
+data First<const N: u64> { value: u8; }
+data Second<const N: u64> { value: u8; }
+machine size<T, const N: u64>() -> u64
+requires T == First::<N> || T == Second::<N>
+ensures result == N { N }";
+
+    let accepted = format!(
+        "{declaration}
+machine left() -> u64 ensures result == 9u64 {{ size::<First<9>>() }}
+machine right() -> u64 ensures result == 6u64 {{ size::<Second<6>>() }}"
+    );
+    let (out, report) = program::invoke(&accepted, &["--check"]);
+    assert!(out.status.success(), "{report}");
+
+    for (arguments, diagnostic) in [
+        (
+            "Second<6>, 5",
+            "binds `N` to 6 but its explicit argument is 5",
+        ),
+        ("bool", "type predicate does not hold"),
+    ] {
+        let rejected = format!("{declaration}\nmachine bad() -> u64 {{ size::<{arguments}>() }}");
+        let (out, report) = program::invoke(&rejected, &["--check"]);
+        assert!(!out.status.success(), "{report}");
+        assert!(report.contains(diagnostic), "{report}");
+    }
+}
+
+#[test]
 fn width_indexed_domain_family_runs_and_enforces_width_per_use() {
     program::assert_silent_return(
         r"
@@ -90,7 +154,7 @@ machine bad(x: i13 in Tag) -> i13 in Tag { x }",
     );
     assert!(!out.status.success(), "{report}");
     assert!(
-        report.contains("does not qualify carrier `i13`"),
+        report.contains("domain `Tag` does not apply to type `i13`"),
         "{report}"
     );
 }
@@ -391,4 +455,306 @@ machine pos_u(x: u) -> u in Pos requires x != 0 { x as +Pos }",
         &["--check"],
     );
     assert!(out.status.success(), "{report}");
+}
+
+#[test]
+fn const_expressions_closed_by_machine_specialization_settle_widths_extents_and_record_fields() {
+    // Positive cases: `bits::<T>()` closed by specialization in an integer
+    // width (`u<bits::<T>()>`), a fixed array extent (`[u8; bits::<T>()]`),
+    // and a generic record field (`data Box<T> { value: u<bits::<T>()>; }`).
+    program::assert_silent_return(
+        r"
+machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
+
+machine direct(x: u<bits::<bool>()>) -> u<bits::<bool>()> { x }
+machine keep<T>(x: u<bits::<T>()>) -> u<bits::<T>()> { x }
+machine first_byte<T>(bytes: [u8; bits::<T>()]) -> u8 { bytes[0u64] }
+
+data Box<T> {
+    value: u<bits::<T>()>;
+}
+
+data Arr<T> {
+    bytes: [u8; bits::<T>()];
+}
+
+machine unbox<T>(boxed: Box<T>) -> u<bits::<T>()> { boxed.value }
+machine head_arr<T>(wrapped: Arr<T>) -> u8 { wrapped.bytes[0u64] }
+
+machine main() crashes? Trap {
+    let a: u13 = direct(5u13);
+    let b: u13 = keep::<bool>(5u13);
+    let arr: [u8; 13] = [7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let c: u8 = first_byte::<bool>(arr);
+    let boxed: Box<bool> = Box::<bool> { value: 9u13 };
+    let d: u13 = unbox::<bool>(boxed);
+    let wrapped: Arr<bool> = Arr::<bool> { bytes: arr };
+    let e: u8 = head_arr::<bool>(wrapped);
+    match a == 5u13 && b == 5u13 && c == 7u8 && d == 9u13 && e == 7u8 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}",
+    );
+
+    // Negative twin 1: noninteger width (`bool`) in specialized width, extent,
+    // and generic record field.
+    for case in [
+        r"
+machine flag<T>() -> bool { true }
+machine keep<T>(x: u<flag::<T>()>) -> u<flag::<T>()> { x }
+machine main() { let _: u13 = keep::<bool>(5u13); }",
+        r"
+machine flag<T>() -> bool { true }
+machine first_byte<T>(bytes: [u8; flag::<T>()]) -> u8 { bytes[0u64] }
+machine main() { let arr: [u8; 1] = [7u8]; let _: u8 = first_byte::<bool>(arr); }",
+        r"
+machine flag<T>() -> bool { true }
+data Box<T> { value: u<flag::<T>()>; }
+machine main() { let _: Box<bool> = Box::<bool> { value: 1u1 }; }",
+    ] {
+        let (out, report) = program::invoke(case, &["--check"]);
+        assert!(
+            !out.status.success(),
+            "expected noninteger refusal: {case}\n{report}"
+        );
+        assert!(
+            !report.contains("not supported yet"),
+            "noninteger width/extent must reject cleanly, not as unsupported:\n{report}"
+        );
+    }
+
+    // Negative twin 2: zero width (`0u64`) in specialized width and generic record field,
+    // plus an unproved open width without a positivity postcondition.
+    for case in [
+        r"
+machine zero<T>() -> u64 ensures result == 0u64 { 0u64 }
+machine keep<T>(x: u<zero::<T>()>) -> u<zero::<T>()> { x }
+machine main() { let _: u1 = keep::<bool>(0u1); }",
+        r"
+machine zero<T>() -> u64 ensures result == 0u64 { 0u64 }
+data Box<T> { value: u<zero::<T>()>; }
+machine main() { let _: Box<bool> = Box::<bool> { value: 0u1 }; }",
+    ] {
+        let (out, report) = program::invoke(case, &["--check"]);
+        assert!(
+            !out.status.success(),
+            "expected zero-width refusal: {case}\n{report}"
+        );
+        assert!(
+            report.contains("positive u64"),
+            "expected positive-width diagnostic, got:\n{report}"
+        );
+    }
+    let (out, report) = program::invoke(
+        r"
+machine unproved<T>() -> u64 { 13u64 }
+machine keep<T>(x: u<unproved::<T>()>) -> u<unproved::<T>()> { x }
+machine main() { let _: u13 = keep::<bool>(5u13); }",
+        &["--check"],
+    );
+    assert!(
+        !out.status.success(),
+        "expected unproved-width positivity refusal:\n{report}"
+    );
+    assert!(
+        report.contains("is positive"),
+        "expected width positivity refusal, got:\n{report}"
+    );
+
+    // Negative twin 3: mismatched concrete carrier for specialized width, extent,
+    // and generic record field.
+    for case in [
+        r"
+machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
+machine keep<T>(x: u<bits::<T>()>) -> u<bits::<T>()> { x }
+machine main() { let _: u12 = keep::<bool>(5u12); }",
+        r"
+machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
+machine first_byte<T>(bytes: [u8; bits::<T>()]) -> u8 { bytes[0u64] }
+machine main() { let arr: [u8; 12] = [7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]; let _: u8 = first_byte::<bool>(arr); }",
+        r"
+machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
+data Box<T> { value: u<bits::<T>()>; }
+machine main() { let _: Box<bool> = Box::<bool> { value: 5u12 }; }",
+    ] {
+        let (out, report) = program::invoke(case, &["--check"]);
+        assert!(
+            !out.status.success(),
+            "expected mismatched carrier refusal: {case}\n{report}"
+        );
+        assert!(
+            !report.contains("not supported yet"),
+            "mismatched concrete carrier must reject cleanly, not as unsupported:\n{report}"
+        );
+    }
+}
+
+#[test]
+fn core_fixed_width_queries_cover_every_positive_width_aliases_open_callers_and_reject_invalid() {
+    // Positive: standard (`u8`, `i8`, `u32`), 1-bit (`u1`, `i1`), non-power-of-two
+    // (`u13`, `i13`), wide (`i257`, `u257`), transparent aliases, open callers
+    // constrained to `u8 || i8`, and parameterized `u<N>`.
+    program::assert_silent_return(
+        r"
+use {omega}/language/core/integer/integer.omg;
+
+data Word13 = u13;
+data WideSigned = i257;
+
+machine byte_width<T>() -> u64
+requires T == u8 || T == i8
+ensures result == 8u64
+{
+    |integer|::width_bits::<T>()
+}
+
+machine word13_width<T>() -> u64
+requires T == u13 || T == i13
+ensures result == 13u64
+{
+    |integer|::width_bits::<T>()
+}
+
+machine param_width<const N: u64>() -> u64
+requires N > 0u64
+ensures result == N
+{
+    |integer|::width_bits::<u<N>>()
+}
+
+machine computed_carrier(x: u<|integer|::width_bits::<u13>()>) -> u13 { x }
+
+machine main() crashes? Trap {
+    let min_u1: u1 = |integer|::min::<u1>();
+    let max_u1: u1 = |integer|::max::<u1>();
+    let min_i1: i1 = |integer|::min::<i1>();
+    let max_i1: i1 = |integer|::max::<i1>();
+    let min_u13: u13 = |integer|::min::<Word13>();
+    let max_u13: u13 = |integer|::max::<Word13>();
+    let headroom_u13: u13 = max_u13 - 8191u13;
+    let min_i13: i13 = |integer|::min::<i13>();
+    let max_i13: i13 = |integer|::max::<i13>();
+    let max_u32: u32 = |integer|::max::<u32>();
+    let headroom_u32: u32 = max_u32 - 0xFFFF_FFFFu32;
+    let min_i257: i257 = |integer|::min::<WideSigned>();
+    let max_i257: i257 = |integer|::max::<WideSigned>();
+    let expected_min_i257: i257 =
+        -115792089237316195423570985008687907853269984665640564039457584007913129639936i257;
+    let expected_max_i257: i257 =
+        115792089237316195423570985008687907853269984665640564039457584007913129639935i257;
+
+    let ok: bool =
+        |integer|::width_bits::<u1>() == 1u64
+        && |integer|::width_bits::<i1>() == 1u64
+        && |integer|::width_bits::<u8>() == 8u64
+        && |integer|::width_bits::<Word13>() == 13u64
+        && |integer|::width_bits::<WideSigned>() == 257u64
+        && byte_width::<u8>() == 8u64
+        && byte_width::<i8>() == 8u64
+        && word13_width::<u13>() == 13u64
+        && word13_width::<i13>() == 13u64
+        && param_width::<19u64>() == 19u64
+        && computed_carrier(7u13) == 7u13
+        && !|integer|::is_signed::<u1>()
+        && |integer|::is_signed::<i1>()
+        && !|integer|::is_signed::<Word13>()
+        && |integer|::is_signed::<WideSigned>()
+        && min_u1 == 0u1 && max_u1 == 1u1
+        && min_i1 == -1i1 && max_i1 == 0i1
+        && min_u13 == 0u13 && headroom_u13 == 0u13
+        && min_i13 == -4096i13 && max_i13 == 4095i13
+        && headroom_u32 == 0u32
+        && min_i257 == expected_min_i257
+        && max_i257 == expected_max_i257;
+    match ok {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}",
+    );
+
+    // Negative twins: qualified carriers, qualified aliases, unbounded `i`/`u`,
+    // and nonintegers (`bool`, `f64`, `address`, nominal record) must all reject.
+    for (label, source) in [
+        (
+            "qualified domain on width_bits",
+            r"
+use {omega}/language/core/integer/integer.omg;
+domain u8::Pos requires self > 0u8;
+machine main() { let _: u64 = |integer|::width_bits::<u8 in Pos>(); }",
+        ),
+        (
+            "qualified policy on max",
+            r"
+use {omega}/language/core/integer/integer.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine main() { let _: u8 in |numeric_policy|::Wrapping = |integer|::max::<u8 in |numeric_policy|::Wrapping>(); }",
+        ),
+        (
+            "qualified alias on min",
+            r"
+use {omega}/language/core/integer/integer.omg;
+domain u8::Pos requires self > 0u8;
+data PosByte = u8 in Pos;
+machine main() { let _: PosByte = |integer|::min::<PosByte>(); }",
+        ),
+        (
+            "qualified domain on is_signed",
+            r"
+use {omega}/language/core/integer/integer.omg;
+domain i13::NonZero requires self != 0i13;
+machine main() { let _: bool = |integer|::is_signed::<i13 in NonZero>(); }",
+        ),
+        (
+            "unbounded u on width_bits",
+            r"
+use {omega}/language/core/integer/integer.omg;
+machine main() { let _: u64 = |integer|::width_bits::<u>(); }",
+        ),
+        (
+            "unbounded i on max",
+            r"
+use {omega}/language/core/integer/integer.omg;
+machine main() { let _: i = |integer|::max::<i>(); }",
+        ),
+        (
+            "bool on width_bits",
+            r"
+use {omega}/language/core/integer/integer.omg;
+machine main() { let _: u64 = |integer|::width_bits::<bool>(); }",
+        ),
+        (
+            "f64 on is_signed",
+            r"
+use {omega}/language/core/integer/integer.omg;
+machine main() { let _: bool = |integer|::is_signed::<f64>(); }",
+        ),
+        (
+            "nominal record on width_bits",
+            r"
+use {omega}/language/core/integer/integer.omg;
+data Wrap { value: u8; }
+machine main() { let _: u64 = |integer|::width_bits::<Wrap>(); }",
+        ),
+        (
+            "open fixed_width without unqualified premise",
+            r"
+use {omega}/language/core/integer/integer.omg;
+machine bad<T>() -> u64
+requires |integer|::is_fixed_width_integer::<T>()
+{
+    |integer|::width_bits::<T>()
+}",
+        ),
+    ] {
+        let (out, report) = program::invoke(source, &["--check"]);
+        assert!(!out.status.success(), "{label} must reject:\n{report}");
+        assert!(
+            report.contains("carrier().fixed_width && !carrier().qualified")
+                || report.contains("integer carrier")
+                || report.contains("carrier family"),
+            "{label} rejected for an unexpected reason:\n{report}"
+        );
+    }
 }

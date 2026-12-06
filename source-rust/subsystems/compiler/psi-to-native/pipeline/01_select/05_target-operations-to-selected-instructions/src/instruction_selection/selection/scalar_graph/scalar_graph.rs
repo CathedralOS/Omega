@@ -1,0 +1,1523 @@
+/*
+We construct selected machine functions (`SelectedFunction`) from legalized
+scalar functions, owning the per-function `Builder` state and selecting scalar
+arithmetic, comparisons, boolean/integer conversions, calls, foreign invocations,
+atomic accesses, and control-flow terminators while delegating structural
+place-backed operations to `selection_structural`.
+*/
+
+pub(crate) use crate::instruction_selection::selection::constraints::{
+    fixed_input_constraint, row,
+};
+pub(crate) use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
+use crate::instruction_selection::selection::literal_compare_input::folded_literal;
+pub(crate) use crate::instruction_selection::selection::model::SelectedInstructionError;
+pub(crate) use crate::instruction_selection::selection::scalar_call_abi::{
+    incoming_float_transfer, integer_carrier_normalization, scalar_stack_placement,
+};
+pub(crate) use calling_conventions::ValueLocation;
+pub(crate) use legalized_operations::{
+    LegalizedScalarInstructionKind, SaturatingCarrier, TrappingForm, TrappingOperation,
+};
+pub(crate) use operation_evidence::provenance::ValueDefinitionSite;
+pub(crate) use register_model::{
+    PreparedRegisterConstraintCatalog, RegisterClassId, RegisterConstraintKey,
+    RegisterOperandAccess,
+};
+pub(crate) use selected_instructions::{
+    FrameStorageSlotId, LocalStorageSlotId, MachineSemanticKind, SelectedBlock, SelectedBlockId,
+    SelectedConstraintKeys, SelectedFunction, SelectedInstruction, SelectedInstructionId,
+    SelectedInstructionKind, SelectedInstructionProvenance, SelectedSelectionConstraints,
+    VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+};
+pub(crate) use semantic_vocabulary::{IntegerSign, IntegerValue, ScalarType, ValueId};
+
+pub(crate) fn value_provenance(value: ValueId) -> SelectedInstructionProvenance {
+    SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            values: vec![value],
+            ..Default::default()
+        },
+    )
+}
+
+/// Emits a multi-instruction sequence that defines one source value. Every
+/// scratch register belongs to that value, and only the first instruction
+/// carries the operation's work settlements.
+pub(crate) struct ValueSequence<'state, 'catalog> {
+    pub(crate) state: &'state mut Builder<'catalog>,
+    pub(crate) value: ValueId,
+    pub(crate) site: ValueDefinitionSite,
+    pub(crate) provenance: SelectedInstructionProvenance,
+}
+
+impl ValueSequence<'_, '_> {
+    pub(crate) fn provenance(&mut self) -> SelectedInstructionProvenance {
+        let provenance = self.provenance.clone();
+        self.provenance.clear_work();
+        provenance
+    }
+
+    fn word_register(&mut self) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        self.state.register(
+            self.value,
+            self.site,
+            semantic_vocabulary::ClosedScalarType::Integer(
+                semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
+                    .map_err(|_| SelectedInstructionError::custody())?,
+            ),
+        )
+    }
+
+    pub(in crate::instruction_selection::selection::scalar_graph) fn word_binary(
+        &mut self,
+        kind: SelectedInstructionKind,
+        left: VirtualRegisterId,
+        right: VirtualRegisterId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let output = self.word_register()?;
+        let provenance = self.provenance();
+        let key = self.state.word_binary_constraint(kind)?;
+        self.state
+            .emit_integer(kind, key, &[left, right, output], provenance)?;
+        Ok(output)
+    }
+
+    pub(in crate::instruction_selection::selection::scalar_graph) fn constant(
+        &mut self,
+        bits: u64,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let output = self.word_register()?;
+        let provenance = self.provenance();
+        self.state.emit_materialize_i64(
+            IntegerValue::Unsigned(u128::from(bits)),
+            output,
+            provenance,
+        )?;
+        Ok(output)
+    }
+
+    /// Compare two 64-bit registers and materialize the boolean `materialize`
+    /// selects from the flags.
+    pub(crate) fn compare(
+        &mut self,
+        left: VirtualRegisterId,
+        right: VirtualRegisterId,
+        materialize: SelectedInstructionKind,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let provenance = self.provenance();
+        self.state.emit(
+            SelectedInstructionKind::CompareI64,
+            self.state.constraints.keys.compare_i64,
+            &[left, right],
+            provenance,
+        )?;
+        let output = self.state.register(
+            self.value,
+            self.site,
+            semantic_vocabulary::ClosedScalarType::Boolean,
+        )?;
+        let provenance = self.provenance();
+        self.state.emit(
+            materialize,
+            self.state.constraints.keys.materialize_boolean,
+            &[output],
+            provenance,
+        )?;
+        Ok(output)
+    }
+}
+
+pub(crate) mod aggregates;
+pub(crate) mod arithmetic;
+pub(crate) mod calls;
+pub(crate) mod control_flow;
+pub(crate) mod memory;
+#[path = "wide_integer/wide_integer.rs"]
+pub(crate) mod wide_integer;
+
+pub(crate) use crate::instruction_selection::selection::structural;
+pub(crate) use aggregates::{aggregate_argument, aggregate_memory, aggregate_return, scalar_stack};
+pub(crate) use arithmetic::{
+    boolean_value, float_result_policy, ieee_comparison, ieee_float_arithmetic, integer_arithmetic,
+    integer_conversion,
+};
+pub(crate) use calls::{call_arguments, cleanup_call, normalized_foreign, scalar_call, unit_call};
+pub(crate) use control_flow::{
+    control, no_normal, operation_control, process_exit, structural_case,
+};
+pub(crate) use memory::{
+    accessor_scalar_access, atomic_access, byte_input, byte_output, register_access,
+};
+
+pub(crate) fn block_containing_operation(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    operation: semantic_vocabulary::OperationId,
+) -> Result<semantic_vocabulary::BlockId, SelectedInstructionError> {
+    source
+        .blocks
+        .iter()
+        .find(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|row| row.operation == operation)
+        })
+        .map(|block| block.id)
+        .ok_or_else(SelectedInstructionError::custody)
+}
+
+pub(crate) fn build_with_environment(
+    function: usize,
+    source: &legalized_operations::LegalizedScalarFunction,
+    geometry: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
+    constraints: &SelectedSelectionConstraints,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
+    input: &crate::input::BoundExecutionPlan<'_>,
+) -> Result<SelectedFunction, SelectedInstructionError> {
+    let source = crate::instruction_selection::native_geometry::NativeInput::new(source, geometry);
+    let mut current_operation = None;
+    select_function(
+        function,
+        &source,
+        constraints,
+        environment,
+        &mut current_operation,
+        backings,
+        input,
+    )
+    .map_err(|error| error.attributed(source.machine, current_operation))
+}
+
+pub(crate) fn select_function(
+    function: usize,
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    constraints: &SelectedSelectionConstraints,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    current_operation: &mut Option<semantic_vocabulary::OperationId>,
+    backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
+    input: &crate::input::BoundExecutionPlan<'_>,
+) -> Result<SelectedFunction, SelectedInstructionError> {
+    let invalid = || SelectedInstructionError::unsupported_shape(function);
+    let order = crate::instruction_selection::selection::block_order::derive(source)?;
+    let mut selected_positions = vec![0; order.len()];
+    for (position, &source_index) in order.iter().enumerate() {
+        selected_positions[source_index] = position;
+    }
+    let catalog = environment.constraints();
+    let materialize = row(catalog, constraints.keys.materialize_i64)?;
+    let [operand] = materialize.operands.as_slice() else {
+        return Err(invalid());
+    };
+    let class = operand.class;
+    let mut builder = Builder {
+        environment,
+        backings,
+        publication: input.plan().publication.function(source.machine),
+        installations: input.installations(),
+        scaled_loads: input.scaled_loads,
+        remainder_masks: if input.remainder_mask {
+            let mut masks: Vec<_> = source
+                .instructions()
+                .filter_map(|row| {
+                    let LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(divisor)) =
+                        row.kind
+                    else {
+                        return None;
+                    };
+                    let divisor = u64::try_from(divisor).ok()?;
+                    let result = row.result?;
+                    divisor
+                        .is_power_of_two()
+                        .then(|| (result.value, divisor - 1))
+                })
+                .collect();
+            masks.sort_unstable_by_key(|(value, _)| *value);
+            masks
+        } else {
+            Vec::new()
+        },
+        pending_provenance: SelectedInstructionProvenance::default(),
+        required_values: crate::instruction_selection::selection::value_transport::required_values(
+            source,
+        ),
+        class,
+        constraints,
+        catalog,
+        registers: Vec::new(),
+        activation_owner: None,
+        pending_result_origins: Vec::new(),
+        instructions: Vec::new(),
+        implementation_blocks: Vec::new(),
+        open_block: None,
+        next_block: source.blocks.len().try_into().map_err(|_| invalid())?,
+        block_body_end: None,
+        edge_work: Vec::new(),
+        definitions: Vec::new(),
+        wide_definitions: Vec::new(),
+        transport: structural::Transport::default(),
+    };
+    structural::indirect_results::entry(source, environment, &mut builder)?;
+    if let Some(abi) = input.plan().function_abi(source.machine) {
+        builder.required_values.extend(
+            abi.assembly_register_versions
+                .iter()
+                .map(|version| version.value),
+        );
+    }
+    structural::entry(function, source, environment, &mut builder)?;
+    for (index, parameter) in source.parameters.iter().enumerate() {
+        if wide_integer::is_wide_integer(parameter.scalar_type).is_some() {
+            continue;
+        }
+        if scalar_stack_placement(&parameter.placement).is_some() {
+            continue;
+        }
+        if !builder.required_values.contains(&parameter.value) {
+            continue;
+        }
+        let [
+            ValueLocation::Register {
+                register,
+                value_byte_offset: 0,
+                byte_size,
+            },
+        ] = parameter.placement.locations.as_slice()
+        else {
+            return Err(invalid());
+        };
+        if calling_conventions::ValueShape::for_internal_scalar(parameter.scalar_type).is_none_or(
+            |carrier| carrier.byte_size != *byte_size || carrier != parameter.placement.shape,
+        ) {
+            return Err(invalid());
+        }
+        let fixed = fixed_input_constraint(
+            source.machine,
+            parameter.value,
+            index,
+            *register,
+            &constraints.fixed_inputs,
+        )
+        .ok_or_else(invalid)?;
+        if environment.fixed_register_view(*register) != Some(fixed.fixed_view) {
+            return Err(invalid());
+        }
+        let id = VirtualRegisterId(builder.registers.len().try_into().map_err(|_| invalid())?);
+        let parameter_class = if let Some((_, key)) =
+            incoming_float_transfer(parameter.scalar_type.as_checking(), &constraints.keys)
+        {
+            row(catalog, key)?
+                .operands
+                .first()
+                .ok_or_else(invalid)?
+                .class
+        } else {
+            class
+        };
+        builder.registers.push(VirtualRegister {
+            id,
+            scalar_type: parameter.scalar_type.as_checking(),
+            class: parameter_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: parameter.value,
+                parameter_index: index,
+            },
+            definition_site: Some(parameter.definition_site),
+            entry_fixed_view: Some(fixed.fixed_view),
+        });
+        builder.definitions.push((
+            parameter.value,
+            id,
+            parameter.definition_site,
+            parameter.scalar_type,
+        ));
+    }
+    for index in 0..builder.definitions.len() {
+        let (value, input, site, scalar_type) = builder.definitions[index];
+        let output = if let Some((kind, key)) =
+            incoming_float_transfer(scalar_type.as_checking(), &constraints.keys)
+        {
+            let output = builder.register(value, site, scalar_type)?;
+            builder.emit(kind, key, &[input, output], value_provenance(value))?;
+            output
+        } else if integer_carrier_normalization(scalar_type) != SelectedInstructionKind::CopyI64 {
+            let output = builder.register(value, site, scalar_type)?;
+            let (kind, key) =
+                crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
+                    scalar_type,
+                    &constraints.keys,
+                );
+            builder.emit(kind, key, &[input, output], value_provenance(value))?;
+            output
+        } else {
+            builder.copy(input, value, site, scalar_type)?
+        };
+        builder.definitions[index].1 = output;
+    }
+    scalar_stack::entry(source, &mut builder)?;
+    wide_integer::abi::entry_parameters(source, environment, &mut builder)?;
+    for (block_index, source_index) in order.iter().copied().enumerate() {
+        let block = &source.blocks[source_index];
+        let block_id = SelectedBlockId(u32::try_from(block_index).map_err(|_| invalid())?);
+        for (parameter_index, parameter) in block.parameters.iter().enumerate() {
+            if !builder.required_values.contains(&parameter.value) {
+                continue;
+            }
+            if let Some(integer) = wide_integer::is_wide_integer(parameter.scalar_type) {
+                let slot = wide_integer::ensure_wide_slot(&mut builder, parameter.value, integer);
+                builder.wide_definitions.push((
+                    parameter.value,
+                    slot,
+                    parameter.definition_site,
+                    integer,
+                ));
+                continue;
+            }
+            let id =
+                VirtualRegisterId(u32::try_from(builder.registers.len()).map_err(|_| invalid())?);
+            builder.registers.push(VirtualRegister {
+                id,
+                scalar_type: parameter.scalar_type.as_checking(),
+                class,
+                origin: VirtualRegisterOrigin::BlockParameter {
+                    source_value: parameter.value,
+                    block: block_id,
+                    parameter_index,
+                },
+                definition_site: Some(parameter.definition_site),
+                entry_fixed_view: None,
+            });
+            builder.definitions.push((
+                parameter.value,
+                id,
+                parameter.definition_site,
+                parameter.scalar_type,
+            ));
+        }
+    }
+    let mut blocks = Vec::new();
+    for (block_index, source_index) in order.iter().copied().enumerate() {
+        let block = &source.blocks[source_index];
+        let block_id = SelectedBlockId(u32::try_from(block_index).map_err(|_| invalid())?);
+        let start = if block_index == 0 {
+            0
+        } else {
+            builder.instructions.len()
+        };
+        builder.open_block = Some(operation_control::OpenBlock {
+            id: block_id,
+            origin: selected_instructions::SelectedBlockOrigin::Source(block.id),
+            start,
+        });
+        structural::block_entry(source, block, &mut builder)?;
+        let branch_suffix =
+            control::branch_suffix_start(source, block, |v| builder.required_values.contains(&v));
+        let literal = folded_literal(source, block, branch_suffix);
+        for (operation_index, operation) in block.instructions.iter().enumerate() {
+            let open = builder.open_block.ok_or_else(invalid)?;
+            *current_operation = Some(operation.operation);
+            if byte_input::emit(operation, open.id, open.start, &mut builder)?
+                || byte_output::emit(operation, open.id, open.start, &mut builder)?
+            {
+                continue;
+            }
+            if literal.is_some() && operation_index + 1 == branch_suffix {
+                continue;
+            }
+            if let LegalizedScalarInstructionKind::PortWrite {
+                service,
+                port,
+                value,
+            } = operation.kind
+            {
+                if operation.result.is_some() {
+                    return Err(invalid());
+                }
+                let key = builder.constraints.keys.port_write.ok_or_else(invalid)?;
+                builder.emit(
+                    SelectedInstructionKind::PortWrite {
+                        service,
+                        port,
+                        value,
+                    },
+                    key,
+                    &[],
+                    SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            operations: vec![operation.operation],
+                            work: operation.work.clone(),
+                            ..Default::default()
+                        },
+                    ),
+                )?;
+                continue;
+            }
+            if let LegalizedScalarInstructionKind::AtomicFence { .. } = operation.kind {
+                if operation.result.is_some() {
+                    return Err(invalid());
+                }
+                let key = builder.constraints.keys.atomic_fence.ok_or_else(invalid)?;
+                builder.emit(
+                    SelectedInstructionKind::AtomicFence,
+                    key,
+                    &[],
+                    SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            operations: vec![operation.operation],
+                            work: operation.work.clone(),
+                            ..Default::default()
+                        },
+                    ),
+                )?;
+                continue;
+            }
+            if structural::descriptor_tables(source, &mut builder, operation)? {
+                continue;
+            }
+            if structural::global_descriptor_table(source, &mut builder, operation)? {
+                continue;
+            }
+            if register_access::emit(function, operation, &mut builder)? {
+                continue;
+            }
+            if accessor_scalar_access::emit(source, operation, &mut builder)? {
+                continue;
+            }
+            if atomic_access::emit(function, source, operation, &mut builder)? {
+                continue;
+            }
+            if wide_integer::try_emit(function, source, operation, environment, &mut builder)? {
+                continue;
+            }
+            if structural::operation(
+                function,
+                source,
+                open.id,
+                open.start,
+                operation,
+                environment,
+                &mut builder,
+            )? {
+                continue;
+            }
+            let result = operation.result.ok_or_else(invalid)?;
+            let scalar_type = result.scalar_type;
+            let output = if matches!(
+                operation.kind,
+                LegalizedScalarInstructionKind::Compare { .. }
+                    | LegalizedScalarInstructionKind::BooleanNot { .. }
+            ) && operation_index < branch_suffix
+            {
+                boolean_value::emit(operation, &mut builder)?
+            } else {
+                match &operation.kind {
+                    LegalizedScalarInstructionKind::ProgramImageAddress { .. }
+                    | LegalizedScalarInstructionKind::SelectMachine { .. } => {
+                        let (reference, expected_type) = match &operation.kind {
+                            LegalizedScalarInstructionKind::ProgramImageAddress { .. } => (
+                                selected_instructions::SelectedImageAddressReference::RetainedEntryStorageStart,
+                                semantic_vocabulary::ScalarType::Integer(
+                                    semantic_vocabulary::IntegerType::address(64).map_err(|_| invalid())?),
+                            ),
+                            LegalizedScalarInstructionKind::SelectMachine { descriptor } => {
+                                if !matches!(scalar_type, semantic_vocabulary::ClosedScalarType::Callable(_)) {
+                                    return Err(invalid());
+                                }
+                                (selected_instructions::SelectedImageAddressReference::MachineDescriptor { descriptor: *descriptor }, scalar_type.as_checking())
+                            }
+                            _ => return Err(invalid()),
+                        };
+                        if scalar_type.as_checking() != expected_type {
+                            return Err(invalid());
+                        }
+                        let output =
+                            builder.register(result.value, result.definition_site, scalar_type)?;
+                        let key = builder
+                            .constraints
+                            .keys
+                            .byte_literal_image_address
+                            .ok_or_else(invalid)?;
+                        builder.emit(
+                            SelectedInstructionKind::ImageAddress { reference },
+                            key,
+                            &[output],
+                            operation_provenance(operation, vec![result.value]),
+                        )?;
+                        output
+                    }
+                    LegalizedScalarInstructionKind::MachineAddress { machine } => {
+                        let expected_type = semantic_vocabulary::ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::address(64).map_err(|_| invalid())?,
+                        );
+                        if scalar_type.as_checking() != expected_type {
+                            return Err(invalid());
+                        }
+                        let image =
+                            builder.register(result.value, result.definition_site, scalar_type)?;
+                        let address_key = builder
+                            .constraints
+                            .keys
+                            .byte_literal_image_address
+                            .ok_or_else(invalid)?;
+                        let load_key = builder.constraints.keys.load64.ok_or_else(invalid)?;
+                        let provenance = operation_provenance(operation, vec![result.value]);
+                        builder.emit(
+                            SelectedInstructionKind::ImageAddress {
+                                reference:
+                                    selected_instructions::SelectedImageAddressReference::NativeCodeLayout {
+                                        machine: *machine,
+                                    },
+                            },
+                            address_key,
+                            &[image],
+                            provenance.clone(),
+                        )?;
+                        let output =
+                            builder.register(result.value, result.definition_site, scalar_type)?;
+                        builder.emit(
+                            SelectedInstructionKind::Load64 { byte_offset: 0 },
+                            load_key,
+                            &[image, output],
+                            provenance,
+                        )?;
+                        output
+                    }
+                    LegalizedScalarInstructionKind::PortWrite { .. }
+                    | LegalizedScalarInstructionKind::ActivateTaskRegister { .. }
+                    | LegalizedScalarInstructionKind::ReadTaskRegister { .. }
+                    | LegalizedScalarInstructionKind::ReloadSegmentDescriptors { .. }
+                    | LegalizedScalarInstructionKind::ReadSegmentSelector { .. }
+                    | LegalizedScalarInstructionKind::GlobalDescriptorTable { .. }
+                    | LegalizedScalarInstructionKind::FxState { .. }
+                    | LegalizedScalarInstructionKind::RegisterAccess { .. }
+                    | LegalizedScalarInstructionKind::AtomicFence { .. }
+                    | LegalizedScalarInstructionKind::AtomicAccess { .. }
+                    | LegalizedScalarInstructionKind::AccessorScalarAccess { .. } => {
+                        return Err(invalid());
+                    }
+                    LegalizedScalarInstructionKind::IeeeFloatCompare { .. } => {
+                        ieee_comparison::emit(operation, &mut builder)?
+                    }
+                    LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. } => {
+                        ieee_float_arithmetic::emit(operation, &mut builder)?
+                    }
+                    LegalizedScalarInstructionKind::FloatResultPolicy { .. } => {
+                        float_result_policy::emit(operation, &mut builder)?
+                    }
+                    LegalizedScalarInstructionKind::ObserveStorageLocation { .. } => {
+                        structural::storage_address(source, &mut builder, operation)?
+                    }
+                    LegalizedScalarInstructionKind::StructuralCaseMembership { .. } => {
+                        structural::observe(source, &mut builder, operation)?
+                    }
+                    LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength {
+                        ..
+                    }
+                    | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. } => {
+                        structural::read(source, &mut builder, operation)?
+                    }
+                    LegalizedScalarInstructionKind::ByteSequenceRead { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceLength { .. } => {
+                        structural::byte_observation(source, &mut builder, operation)?
+                    }
+                    LegalizedScalarInstructionKind::ByteSequencePredicate { .. } => {
+                        structural::byte_predicate(source, &mut builder, operation)?
+                    }
+                    LegalizedScalarInstructionKind::ByteSequenceEqual { .. } => {
+                        structural::byte_equal(source, &mut builder, operation)?
+                    }
+                    LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead { .. } => {
+                        structural::byte_field_read(source, &mut builder, operation)?
+                    }
+                    LegalizedScalarInstructionKind::ElementViewRead { .. }
+                    | LegalizedScalarInstructionKind::ElementViewLength { .. } => {
+                        structural::element_observation(source, &mut builder, operation)?
+                    }
+                    LegalizedScalarInstructionKind::Compare { .. } => {
+                        boolean_value::emit_branch_comparison(
+                            function,
+                            operation,
+                            literal.as_ref(),
+                            &mut builder,
+                        )?;
+                        continue;
+                    }
+                    LegalizedScalarInstructionKind::BooleanNot { .. } => {
+                        continue;
+                    }
+                    LegalizedScalarInstructionKind::IntegerWiden { .. }
+                    | LegalizedScalarInstructionKind::IntegerExactCast { .. }
+                    | LegalizedScalarInstructionKind::ScalarRepresentationView { .. } => {
+                        integer_conversion::emit(source, operation, &mut builder, function)?
+                    }
+                    LegalizedScalarInstructionKind::BitwiseAnd { .. }
+                    | LegalizedScalarInstructionKind::BitwiseNot { .. }
+                    | LegalizedScalarInstructionKind::BitwiseOr { .. }
+                    | LegalizedScalarInstructionKind::BitwiseXor { .. }
+                    | LegalizedScalarInstructionKind::Constant(_)
+                    | LegalizedScalarInstructionKind::ExactBinary { .. }
+                    | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
+                    | LegalizedScalarInstructionKind::ExactShiftRight { .. }
+                    | LegalizedScalarInstructionKind::SaturatingBinary { .. }
+                    | LegalizedScalarInstructionKind::TrappingBinary { .. }
+                    | LegalizedScalarInstructionKind::TrappingConvert { .. }
+                    | LegalizedScalarInstructionKind::WrappingAdd { .. }
+                    | LegalizedScalarInstructionKind::WrappingDivide { .. }
+                    | LegalizedScalarInstructionKind::WrappingMultiply { .. }
+                    | LegalizedScalarInstructionKind::WrappingRemainder { .. }
+                    | LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
+                    | LegalizedScalarInstructionKind::WrappingShiftRight { .. }
+                    | LegalizedScalarInstructionKind::WrappingSubtract { .. } => {
+                        integer_arithmetic::emit(function, environment, operation, &mut builder)?
+                    }
+                    LegalizedScalarInstructionKind::InstallStaticInterrupt { .. } => {
+                        return Err(SelectedInstructionError::custody_because(
+                            "installed table publication requires the complete guarded physical implementation",
+                        ));
+                    }
+                    LegalizedScalarInstructionKind::EstablishActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::SplitActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::SplitRun { .. }
+                    | LegalizedScalarInstructionKind::MergeRun { .. }
+                    | LegalizedScalarInstructionKind::InitializeByteRun { .. }
+                    | LegalizedScalarInstructionKind::EstablishRunSlice { .. }
+                    | LegalizedScalarInstructionKind::StaticInterrupt { .. }
+                    | LegalizedScalarInstructionKind::AccessLifecycle { .. }
+                    | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. }
+                    | LegalizedScalarInstructionKind::EstablishRecord { .. }
+                    | LegalizedScalarInstructionKind::EstablishCase { .. }
+                    | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
+                    | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
+                    | LegalizedScalarInstructionKind::PackedFloatUnary { .. }
+                    | LegalizedScalarInstructionKind::PackedFloatBinary { .. }
+                    | LegalizedScalarInstructionKind::PackedFloatTernary { .. }
+                    | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
+                    | LegalizedScalarInstructionKind::EstablishScalarArray { .. }
+                    | LegalizedScalarInstructionKind::EstablishZeroedStructural { .. }
+                    | LegalizedScalarInstructionKind::EstablishStructuralLocal { .. }
+                    | LegalizedScalarInstructionKind::StructuralLeafCopy { .. }
+                    | LegalizedScalarInstructionKind::StoreStructuralField { .. }
+                    | LegalizedScalarInstructionKind::DecomposeStructuralValue { .. }
+                    | LegalizedScalarInstructionKind::EstablishTrivialAffineLocal { .. }
+                    | LegalizedScalarInstructionKind::BorrowAt { .. }
+                    | LegalizedScalarInstructionKind::UpgradeMutability { .. }
+                    | LegalizedScalarInstructionKind::EstablishReference { .. }
+                    | LegalizedScalarInstructionKind::EstablishAccessReference { .. }
+                    | LegalizedScalarInstructionKind::ElementViewFixedArray { .. }
+                    | LegalizedScalarInstructionKind::ReleaseReference { .. }
+                    | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+                    | LegalizedScalarInstructionKind::HostedReadByte { .. }
+                    | LegalizedScalarInstructionKind::IeeeFloatClassify { .. }
+                    | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
+                    | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
+                    | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
+                    | LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceWrite { .. }
+                    | LegalizedScalarInstructionKind::ElementViewWrite { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldByteStore {
+                        ..
+                    }
+                    | LegalizedScalarInstructionKind::ByteSequenceStore { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldStore { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteViewFieldStore { .. }
+                    | LegalizedScalarInstructionKind::BoundarySettlement(_)
+                    | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
+                    | LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation {
+                        ..
+                    }
+                    | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceSubslice { .. }
+                    | LegalizedScalarInstructionKind::EstablishElementView { .. }
+                    | LegalizedScalarInstructionKind::ElementViewSubslice { .. } => {
+                        return Err(invalid());
+                    }
+                    LegalizedScalarInstructionKind::Call(_) => {
+                        scalar_call::emit(function, source, operation, environment, &mut builder)?
+                    }
+                }
+            };
+            builder
+                .definitions
+                .push((result.value, output, result.definition_site, scalar_type));
+        }
+        *current_operation = None;
+        let open = builder.open_block.ok_or_else(invalid)?;
+        let terminator = if let Some(exited) = process_exit::build(
+            function,
+            source,
+            block,
+            open.id,
+            open.start,
+            &mut builder,
+            environment,
+        )? {
+            exited
+        } else {
+            control::build(
+                function,
+                source,
+                block,
+                &selected_positions,
+                &mut builder,
+                environment,
+            )?
+        };
+        if !builder.pending_provenance.operations.is_empty()
+            || !builder.pending_result_origins.is_empty()
+        {
+            return Err(invalid());
+        }
+        let body_end = builder.block_body_end.take().unwrap_or(
+            builder
+                .instructions
+                .len()
+                .checked_sub(1)
+                .ok_or_else(invalid)?,
+        );
+        blocks.push(operation_control::close(
+            &mut builder,
+            terminator,
+            body_end,
+        )?);
+        let effect = match &block.terminator {
+            legalized_operations::LegalizedScalarTerminator::Jump { effect, .. }
+            | legalized_operations::LegalizedScalarTerminator::Conditional { effect, .. }
+            | legalized_operations::LegalizedScalarTerminator::StructuralCase { effect, .. } => {
+                Some(*effect)
+            }
+            _ => None,
+        };
+        if let Some(effect) = effect {
+            for (owner, call) in block.terminator.cleanup_calls() {
+                let edge = owner.edge().ok_or_else(invalid)?;
+                let start = builder.instructions.len();
+                cleanup_call::emit(
+                    function,
+                    source,
+                    *owner,
+                    call,
+                    effect,
+                    &mut builder,
+                    environment,
+                )?;
+                let instructions = builder.instructions[start..].to_vec();
+                builder.edge_work_at(edge)?.cleanup.extend(instructions);
+            }
+        }
+    }
+    blocks.append(&mut builder.implementation_blocks);
+    blocks.sort_by_key(|block| block.id);
+    crate::instruction_selection::selection::storage_origin_input::replay_memory_origins(
+        source,
+        &mut builder.transport.memory,
+    )?;
+    let owned_copies = std::mem::take(&mut builder.transport.owned_copies);
+    let mut selected = SelectedFunction {
+        contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+            machine: source.machine,
+            attachment: source.attachment,
+            provenance: source.provenance.clone(),
+            structural: source.structural.clone(),
+            structural_block_parameters: {
+                let mut rows: Vec<_> = source
+                    .blocks
+                    .iter()
+                    .filter(|block| !block.structural_parameters.is_empty())
+                    .map(|block| {
+                        (
+                            block.id,
+                            std::sync::Arc::clone(&block.structural_parameters),
+                        )
+                    })
+                    .collect();
+                rows.sort_by_key(|(block, _)| *block);
+                if rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                    return Err(invalid());
+                }
+                rows
+            },
+            outgoing_arguments: builder.transport.slots,
+            local_storage_slots: builder.transport.local_slots,
+            calls: builder.transport.calls,
+            normalized_foreign_calls: builder.transport.normalized_foreign_calls,
+            memory_accesses: builder.transport.memory,
+            boundary_settlements: builder.transport.settlements,
+            virtual_registers: builder.registers,
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: blocks.into(),
+    };
+    let dissolved = crate::instruction_selection::selection::shared_parameters::share(
+        function,
+        &mut selected,
+        &builder.edge_work,
+        &owned_copies,
+        constraints,
+        catalog,
+    )?;
+    crate::instruction_selection::selection::edge_transfers::prepare(
+        function,
+        &mut selected,
+        constraints,
+        catalog,
+        environment,
+        builder.edge_work,
+    )?;
+    crate::instruction_selection::selection::shared_parameters::drop_copies(
+        &mut selected,
+        dissolved,
+    );
+    crate::instruction_selection::selection::view_descriptor_loads::cleanup(&mut selected);
+    if !selected.ids_are_positions() {
+        return Err(SelectedInstructionError::custody_because(
+            "selected block or virtual register ID differs from its position",
+        ));
+    }
+    Ok(selected)
+}
+
+pub(crate) fn next_index(len: usize) -> Result<u32, SelectedInstructionError> {
+    len.try_into()
+        .map_err(|_| SelectedInstructionError::custody())
+}
+
+/// Append a 64-bit integer scratch register owned by `operand` of
+/// `instruction`. `None` means the register table is full; each caller
+/// reports that with its own refusal.
+pub(crate) fn push_scratch(
+    registers: &mut Vec<VirtualRegister>,
+    class: RegisterClassId,
+    sign: IntegerSign,
+    instruction: SelectedInstructionId,
+    operand: u16,
+) -> Option<VirtualRegisterId> {
+    let id = VirtualRegisterId(registers.len().try_into().ok()?);
+    registers.push(VirtualRegister {
+        id,
+        scalar_type: ScalarType::Integer(semantic_vocabulary::IntegerType::new(sign, 64).ok()?),
+        class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction,
+            operand,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    });
+    Some(id)
+}
+
+pub(crate) struct Builder<'a> {
+    pub(crate) installations: &'a bound_installations::BoundInstallations,
+    pub(crate) publication: Option<&'a target_vocabulary::NativeFunctionPublication>,
+    pub(crate) backings:
+        &'a crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<
+            'a,
+        >,
+    pub(crate) environment: &'a register_environment::ValidatedTargetRegisterEnvironment,
+    pub(crate) scaled_loads: bool,
+    pub(crate) remainder_masks: Vec<(ValueId, u64)>,
+    pub(crate) pending_provenance: SelectedInstructionProvenance,
+    pub(crate) required_values: std::collections::BTreeSet<ValueId>,
+    pub(crate) transport: structural::Transport,
+    pub(crate) class: RegisterClassId,
+    pub(crate) constraints: &'a SelectedSelectionConstraints,
+    pub(crate) catalog: &'a PreparedRegisterConstraintCatalog,
+    pub(crate) registers: Vec<VirtualRegister>,
+    pub(crate) activation_owner: Option<VirtualRegisterId>,
+    pub(crate) pending_result_origins: Vec<VirtualRegisterId>,
+    pub(crate) instructions: Vec<SelectedInstruction>,
+    pub(crate) implementation_blocks: Vec<SelectedBlock>,
+    pub(crate) open_block: Option<operation_control::OpenBlock>,
+    pub(crate) next_block: u32,
+    pub(crate) block_body_end: Option<usize>,
+    pub(crate) edge_work: Vec<crate::instruction_selection::selection::edge_transfers::EdgeWork>,
+    pub(crate) definitions: Vec<(
+        ValueId,
+        VirtualRegisterId,
+        ValueDefinitionSite,
+        semantic_vocabulary::ClosedScalarType,
+    )>,
+    pub(crate) wide_definitions: Vec<(
+        ValueId,
+        LocalStorageSlotId,
+        ValueDefinitionSite,
+        semantic_vocabulary::ClosedIntegerType,
+    )>,
+}
+
+impl Builder<'_> {
+    pub(crate) fn crash_form(
+        &self,
+    ) -> Result<(SelectedInstructionKind, RegisterConstraintKey), SelectedInstructionError> {
+        if let Some(entry) = &self.installations.installed_entry {
+            if entry.target != self.environment.target() {
+                return Err(SelectedInstructionError::custody());
+            }
+            let key = self
+                .constraints
+                .keys
+                .privileged_crash
+                .ok_or_else(SelectedInstructionError::custody)?;
+            Ok((SelectedInstructionKind::PrivilegedCrash, key))
+        } else {
+            Ok((SelectedInstructionKind::Crash, self.constraints.keys.crash))
+        }
+    }
+
+    pub(crate) fn edge_work_at(
+        &mut self,
+        edge: semantic_vocabulary::EdgeId,
+    ) -> Result<
+        &mut crate::instruction_selection::selection::edge_transfers::EdgeWork,
+        SelectedInstructionError,
+    > {
+        let position = self
+            .edge_work
+            .iter()
+            .position(|work| work.edge == edge)
+            .unwrap_or_else(|| {
+                let position = self.edge_work.len();
+                self.edge_work.push(
+                    crate::instruction_selection::selection::edge_transfers::EdgeWork {
+                        edge,
+                        preparation: Vec::new(),
+                        cleanup: Vec::new(),
+                    },
+                );
+                position
+            });
+        self.edge_work
+            .get_mut(position)
+            .ok_or_else(SelectedInstructionError::custody)
+    }
+
+    pub(crate) fn settle_provenance(
+        &mut self,
+        provenance: SelectedInstructionProvenance,
+    ) -> SelectedInstructionProvenance {
+        if self.pending_provenance.operations.is_empty() {
+            return provenance;
+        }
+        let mut pending = std::mem::take(&mut self.pending_provenance);
+        let provenance = provenance.into_data();
+        pending.operations.extend(provenance.operations);
+        pending.values.extend(provenance.values);
+        pending.edges.extend(provenance.edges);
+        pending.obligations.extend(provenance.obligations);
+        pending.work.extend(provenance.work);
+        pending
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        value: ValueId,
+    ) -> Option<(
+        ValueId,
+        VirtualRegisterId,
+        ValueDefinitionSite,
+        semantic_vocabulary::ClosedScalarType,
+    )> {
+        self.definitions
+            .iter()
+            .find(|(source, ..)| *source == value)
+            .copied()
+    }
+
+    pub(crate) fn resolve_wide(
+        &self,
+        value: ValueId,
+    ) -> Option<(LocalStorageSlotId, semantic_vocabulary::ClosedIntegerType)> {
+        self.wide_definitions
+            .iter()
+            .find(|(source, ..)| *source == value)
+            .map(|(_, slot, _, integer)| (*slot, *integer))
+    }
+
+    pub(crate) fn register(
+        &mut self,
+        value: ValueId,
+        site: ValueDefinitionSite,
+        scalar_type: semantic_vocabulary::ClosedScalarType,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let id = VirtualRegisterId(next_index(self.registers.len())?);
+        self.registers.push(VirtualRegister {
+            id,
+            scalar_type: scalar_type.as_checking(),
+            class: self.class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(next_index(self.instructions.len())?),
+                source_value: value,
+            },
+            definition_site: Some(site),
+            entry_fixed_view: None,
+        });
+        self.pending_result_origins.push(id);
+        Ok(id)
+    }
+
+    pub(crate) fn emit_frame_address(
+        &mut self,
+        slot: FrameStorageSlotId,
+        pointer: VirtualRegisterId,
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), SelectedInstructionError> {
+        self.emit(
+            SelectedInstructionKind::FrameAddress {
+                slot,
+                byte_offset: 0,
+            },
+            self.constraints
+                .keys
+                .frame_address
+                .ok_or_else(|| SelectedInstructionError::custody())?,
+            &[pointer],
+            provenance,
+        )
+    }
+
+    pub(crate) fn emit_local_frame_address(
+        &mut self,
+        slot: LocalStorageSlotId,
+        pointer: VirtualRegisterId,
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), SelectedInstructionError> {
+        self.emit_frame_address(FrameStorageSlotId::Local(slot), pointer, provenance)
+    }
+
+    pub(crate) fn emit_address_offset(
+        &mut self,
+        byte_offset: u32,
+        source_pointer: VirtualRegisterId,
+        projected_pointer: VirtualRegisterId,
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), SelectedInstructionError> {
+        self.emit(
+            SelectedInstructionKind::AddressOffset { byte_offset },
+            self.constraints
+                .keys
+                .address_offset
+                .ok_or_else(|| SelectedInstructionError::custody())?,
+            &[source_pointer, projected_pointer],
+            provenance,
+        )
+    }
+
+    pub(crate) fn emit_load64(
+        &mut self,
+        byte_offset: u32,
+        source_pointer: VirtualRegisterId,
+        loaded: VirtualRegisterId,
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), SelectedInstructionError> {
+        self.emit(
+            SelectedInstructionKind::Load64 { byte_offset },
+            self.constraints
+                .keys
+                .load64
+                .ok_or_else(|| SelectedInstructionError::custody())?,
+            &[source_pointer, loaded],
+            provenance,
+        )
+    }
+
+    pub(crate) fn emit_materialize_i64(
+        &mut self,
+        value: semantic_vocabulary::IntegerValue,
+        destination: VirtualRegisterId,
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), SelectedInstructionError> {
+        self.emit(
+            SelectedInstructionKind::MaterializeI64 { value },
+            self.constraints.keys.materialize_i64,
+            &[destination],
+            provenance,
+        )
+    }
+
+    pub(crate) fn emit_copy_i64(
+        &mut self,
+        source: VirtualRegisterId,
+        destination: VirtualRegisterId,
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), SelectedInstructionError> {
+        self.emit(
+            SelectedInstructionKind::CopyI64,
+            self.constraints.keys.copy_i64,
+            &[source, destination],
+            provenance,
+        )
+    }
+
+    pub(crate) fn emit_byte_view_address(
+        &mut self,
+        base: VirtualRegisterId,
+        index: VirtualRegisterId,
+        destination: VirtualRegisterId,
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), SelectedInstructionError> {
+        self.emit(
+            SelectedInstructionKind::ByteViewAddress,
+            self.constraints.keys.add_i64,
+            &[base, index, destination],
+            provenance,
+        )
+    }
+
+    pub(crate) fn emit_store64(
+        &mut self,
+        slot: FrameStorageSlotId,
+        byte_offset: u32,
+        value: VirtualRegisterId,
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), SelectedInstructionError> {
+        self.emit(
+            SelectedInstructionKind::Store64 { slot, byte_offset },
+            self.constraints
+                .keys
+                .store64
+                .ok_or_else(|| SelectedInstructionError::custody())?,
+            &[value],
+            provenance,
+        )
+    }
+
+    pub(crate) fn emit_store(
+        &mut self,
+        byte_offset: u32,
+        byte_size: u8,
+        pointer: VirtualRegisterId,
+        value: VirtualRegisterId,
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), SelectedInstructionError> {
+        self.emit(
+            SelectedInstructionKind::Store {
+                byte_offset,
+                byte_size,
+            },
+            self.constraints
+                .keys
+                .store
+                .ok_or_else(|| SelectedInstructionError::custody())?,
+            &[pointer, value],
+            provenance,
+        )
+    }
+
+    pub(crate) fn emit(
+        &mut self,
+        kind: SelectedInstructionKind,
+        key: RegisterConstraintKey,
+        operands: &[VirtualRegisterId],
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), SelectedInstructionError> {
+        let id = SelectedInstructionId(next_index(self.instructions.len())?);
+        let provenance = self.settle_provenance(provenance);
+        let constraint = if let SelectedInstructionKind::NormalizedForeignCall {
+            boundary,
+            ordinal,
+        } = kind
+        {
+            let record = self
+                .transport
+                .normalized_foreign_calls
+                .get(ordinal as usize)
+                .filter(|record| record.instruction == id && record.call.boundary == boundary)
+                .ok_or(SelectedInstructionError::custody())?;
+            std::borrow::Cow::Owned(
+                    crate::instruction_selection::selection::scalar_call_abi::normalized_foreign::call_constraint(
+                        &record.call,
+                        self.environment,
+                    )
+                    .ok_or(SelectedInstructionError::custody())?,
+                )
+        } else if kind
+            .call_target()
+            .is_some_and(|target| target.indirect_code_offset().is_some())
+        {
+            std::borrow::Cow::Owned(
+                selected_instructions::calls::dynamic::instantiate_constraint(
+                    row(self.catalog, key)?,
+                    self.environment.physical(),
+                )
+                .ok_or(SelectedInstructionError::custody())?,
+            )
+        } else {
+            std::borrow::Cow::Borrowed(row(self.catalog, key)?)
+        };
+        let owner_operands;
+        let (constraint, operands) = if kind.call_target().is_some()
+            && self.transport.calls.last().is_some_and(|record| {
+                record.instruction == id && record.call.suspension_crossing.is_some()
+            }) {
+            use selected_instructions::calls::private_inputs;
+            let physical = self.environment.physical();
+            let view = private_inputs::execution_owner(physical)
+                .ok_or_else(SelectedInstructionError::custody)?;
+            let preserved = register_environment::selected_abi_preservation(self.environment)
+                .map_err(|_| SelectedInstructionError::custody())?;
+            if !view
+                .units
+                .iter()
+                .all(|unit| preserved.convention.callee_saved.contains(unit))
+            {
+                return Err(SelectedInstructionError::custody());
+            }
+            let slot = constraint
+                .operands
+                .iter()
+                .take_while(|operand| operand.access == RegisterOperandAccess::Use)
+                .count();
+            let constraint = private_inputs::add(&constraint, view, physical)
+                .ok_or_else(SelectedInstructionError::custody)?;
+            let owner = match self.activation_owner {
+                Some(owner) => owner,
+                None => {
+                    let owner = VirtualRegisterId(next_index(self.registers.len())?);
+                    self.registers.push(VirtualRegister {
+                        id: owner,
+                        scalar_type: private_inputs::owner_pointer_type(view)
+                            .ok_or_else(SelectedInstructionError::custody)?,
+                        class: view.class,
+                        origin: VirtualRegisterOrigin::ActivationOwner,
+                        definition_site: None,
+                        entry_fixed_view: Some(view.id),
+                    });
+                    self.activation_owner = Some(owner);
+                    owner
+                }
+            };
+            let (before, after) = operands
+                .split_at_checked(slot)
+                .ok_or_else(SelectedInstructionError::custody)?;
+            owner_operands = before
+                .iter()
+                .copied()
+                .chain([owner])
+                .chain(after.iter().copied())
+                .collect::<Vec<_>>();
+            (
+                std::borrow::Cow::Owned(constraint),
+                owner_operands.as_slice(),
+            )
+        } else {
+            (constraint, operands)
+        };
+        if constraint.key != key {
+            return Err(SelectedInstructionError::custody());
+        }
+        let store_operands;
+        let operands = if matches!(kind, SelectedInstructionKind::Store64 { .. }) {
+            store_operands = crate::instruction_selection::selection::constraints::store_registers(
+                id,
+                operands,
+                &constraint,
+                &mut self.registers,
+            )?;
+            store_operands.as_slice()
+        } else {
+            operands
+        };
+        let instruction =
+            crate::instruction_selection::selection::constraints::instruction_from_row(
+                id,
+                kind,
+                operands,
+                provenance,
+                &constraint,
+            )?;
+        for operand in &instruction.operands {
+            if !matches!(
+                operand.access,
+                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+            ) {
+                continue;
+            }
+            // A register's origin names the instruction that defines it;
+            // later passes delete a register whose origin instruction they
+            // delete. Transport registers are often allocated before the
+            // instructions that compute them, so bind them to their first
+            // definition here instead of to the next instruction at allocation.
+            match &mut self.registers[operand.virtual_register.0 as usize].origin {
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: definition,
+                    ..
+                } => *definition = id,
+                VirtualRegisterOrigin::AbiTransport {
+                    instruction: definition,
+                    ..
+                }
+                | VirtualRegisterOrigin::StructuralObservation {
+                    instruction: definition,
+                    ..
+                } => {
+                    let defined_earlier =
+                        self.instructions
+                            .get(definition.0 as usize)
+                            .is_some_and(|earlier| {
+                                earlier.operands.iter().any(|earlier_operand| {
+                                    earlier_operand.virtual_register == operand.virtual_register
+                                        && matches!(
+                                            earlier_operand.access,
+                                            RegisterOperandAccess::Def
+                                                | RegisterOperandAccess::UseDef
+                                        )
+                                })
+                            });
+                    if !defined_earlier {
+                        *definition = id;
+                    }
+                }
+                _ => {}
+            }
+            let Some(position) = self
+                .pending_result_origins
+                .iter()
+                .position(|register| *register == operand.virtual_register)
+            else {
+                continue;
+            };
+            let register = &mut self.registers[operand.virtual_register.0 as usize];
+            let VirtualRegisterOrigin::InstructionResult {
+                instruction: definition,
+                ..
+            } = &mut register.origin
+            else {
+                return Err(SelectedInstructionError::custody());
+            };
+            *definition = id;
+            self.pending_result_origins.swap_remove(position);
+        }
+        self.instructions.push(instruction);
+        Ok(())
+    }
+
+    /// The target's register constraints for a binary word operation.
+    pub(crate) fn word_binary_constraint(
+        &self,
+        kind: SelectedInstructionKind,
+    ) -> Result<RegisterConstraintKey, SelectedInstructionError> {
+        use SelectedInstructionKind as Kind;
+        let keys = &self.constraints.keys;
+        let key = match kind {
+            Kind::WrappingAddI64 => keys.add_i64,
+            Kind::WrappingMultiplyI64 => keys.multiply_i64,
+            Kind::WrappingSubtractI64
+            | Kind::BitwiseAndI64
+            | Kind::BitwiseOrI64
+            | Kind::BitwiseXorI64 => keys.subtract_i64,
+            Kind::WrappingShiftLeftI64
+            | Kind::WrappingShiftRightI64
+            | Kind::WrappingShiftRightU64 => keys.shift_i64,
+            _ => {
+                return Err(SelectedInstructionError::custody_because(
+                    "expected a binary word operation",
+                ));
+            }
+        };
+        Ok(key)
+    }
+
+    pub(crate) fn emit_integer(
+        &mut self,
+        kind: SelectedInstructionKind,
+        key: register_model::RegisterConstraintKey,
+        operands: &[VirtualRegisterId],
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), SelectedInstructionError> {
+        let pinned = row(self.catalog, key)?
+            .operands
+            .iter()
+            .filter(|operand| {
+                operand.access == RegisterOperandAccess::Use && operand.fixed_view.is_some()
+            })
+            .map(|operand| usize::from(operand.operand))
+            .collect::<Vec<_>>();
+        let mut observed = operands.to_vec();
+        for position in pinned {
+            let input = *observed
+                .get(position)
+                .ok_or_else(SelectedInstructionError::custody)?;
+            let register = self
+                .registers
+                .get(input.0 as usize)
+                .ok_or_else(SelectedInstructionError::custody)?;
+            let value = match register.origin {
+                VirtualRegisterOrigin::InstructionScratch { .. } => continue,
+                VirtualRegisterOrigin::EntryParameter { source_value, .. }
+                | VirtualRegisterOrigin::BlockParameter { source_value, .. }
+                | VirtualRegisterOrigin::InstructionResult { source_value, .. } => source_value,
+                VirtualRegisterOrigin::StructuralObservation { .. }
+                | VirtualRegisterOrigin::AbiTransport { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. } => {
+                    let scalar_type = register.scalar_type;
+                    let class = register.class;
+                    let copy_id = SelectedInstructionId(
+                        self.instructions
+                            .len()
+                            .try_into()
+                            .map_err(|_| SelectedInstructionError::custody())?,
+                    );
+                    let output = VirtualRegisterId(
+                        self.registers
+                            .len()
+                            .try_into()
+                            .map_err(|_| SelectedInstructionError::custody())?,
+                    );
+                    self.registers.push(VirtualRegister {
+                        id: output,
+                        scalar_type,
+                        class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: copy_id,
+                            operand: 1,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    });
+                    self.emit(
+                        SelectedInstructionKind::CopyI64,
+                        self.constraints.keys.copy_i64,
+                        &[input, output],
+                        provenance.clone(),
+                    )?;
+                    observed[position] = output;
+                    continue;
+                }
+                VirtualRegisterOrigin::ActivationOwner => {
+                    return Err(SelectedInstructionError::custody());
+                }
+            };
+            let site = register
+                .definition_site
+                .ok_or_else(SelectedInstructionError::custody)?;
+            // Registers record the checking form of the closed type they were created with.
+            let scalar_type = semantic_vocabulary::ClosedScalarType::try_from(register.scalar_type)
+                .map_err(|_| SelectedInstructionError::custody())?;
+            observed[position] = self.copy(input, value, site, scalar_type)?;
+        }
+        self.emit(kind, key, &observed, provenance)
+    }
+
+    pub(crate) fn copy(
+        &mut self,
+        input: VirtualRegisterId,
+        value: ValueId,
+        site: ValueDefinitionSite,
+        scalar_type: semantic_vocabulary::ClosedScalarType,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let output = self.register(value, site, scalar_type)?;
+        self.emit(
+            SelectedInstructionKind::CopyI64,
+            self.constraints.keys.copy_i64,
+            &[input, output],
+            value_provenance(value),
+        )?;
+        Ok(output)
+    }
+}

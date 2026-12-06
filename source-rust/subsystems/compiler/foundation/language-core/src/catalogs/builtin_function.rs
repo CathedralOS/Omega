@@ -206,6 +206,15 @@ pub enum BuiltinFunction {
     LevelSuccessor,
     /// Proof-only difference in the algebra of an exact content projection.
     ContentResidual,
+    /*
+        Checked x86-64 privilege-transition exits (`iretq`, `sysret`/`sysretq`)
+        and unprivileged 512-byte FPU/SSE/MXCSR state save/restore
+        (`fxsave64`/`fxrstor64`). Unnameable from source (`asm#` prefix).
+    */
+    AsmInterruptReturn,
+    AsmSystemReturn,
+    AsmFxSave64,
+    AsmFxRstor64,
 }
 
 macro_rules! roster {
@@ -215,7 +224,7 @@ macro_rules! roster {
 }
 
 impl BuiltinFunction {
-    pub const COUNT: usize = 112;
+    pub const COUNT: usize = 116;
 
     /*
         The closed inventory in slot order: every compiler-installed builtin
@@ -355,6 +364,10 @@ impl BuiltinFunction {
         (Self::LevelMaximum, "level#max"),
         (Self::LevelSuccessor, "level#succ"),
         (Self::ContentResidual, "residual"),
+        (Self::AsmInterruptReturn, "asm#iretq"),
+        (Self::AsmSystemReturn, "asm#sysretq"),
+        (Self::AsmFxSave64, "asm#fxsave64"),
+        (Self::AsmFxRstor64, "asm#fxrstor64"),
     ];
 
     pub fn from_ordinal(ordinal: usize) -> Option<Self> {

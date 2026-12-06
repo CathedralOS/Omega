@@ -1,19 +1,41 @@
+use crate::StructuralTypes;
 use semantic_vocabulary::StructuralTypeId;
-use std::collections::BTreeMap;
-use terminal_psi::{
-    StructuralFieldDeclaration, StructuralFieldType, StructuralTypeDeclaration, StructuralTypeShape,
-};
+use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType, StructuralTypeShape};
+
+#[derive(Default)]
+pub(crate) struct EstablishedLoanFreedom {
+    rows: Vec<(StructuralTypeId, bool)>,
+}
+
+impl EstablishedLoanFreedom {
+    fn get(&self, id: StructuralTypeId) -> Option<bool> {
+        self.rows
+            .binary_search_by_key(&id, |(candidate, _)| *candidate)
+            .ok()
+            .map(|position| self.rows[position].1)
+    }
+
+    fn set(&mut self, id: StructuralTypeId, value: bool) {
+        match self
+            .rows
+            .binary_search_by_key(&id, |(candidate, _)| *candidate)
+        {
+            Ok(position) => self.rows[position].1 = value,
+            Err(position) => self.rows.insert(position, (id, value)),
+        }
+    }
+}
 
 pub(crate) fn storage_cannot_retain_loan(
-    types: &BTreeMap<StructuralTypeId, &StructuralTypeDeclaration>,
+    types: &(impl StructuralTypes + ?Sized),
     structural_type: StructuralTypeId,
-    established: &mut BTreeMap<StructuralTypeId, bool>,
+    established: &mut EstablishedLoanFreedom,
 ) -> bool {
-    if let Some(result) = established.get(&structural_type) {
-        return *result;
+    if let Some(result) = established.get(structural_type) {
+        return result;
     }
-    established.insert(structural_type, false);
-    let Some(declaration) = types.get(&structural_type) else {
+    established.set(structural_type, false);
+    let Some(declaration) = types.declaration(structural_type) else {
         return false;
     };
     let result = match &declaration.shape {
@@ -41,14 +63,14 @@ pub(crate) fn storage_cannot_retain_loan(
         | StructuralTypeShape::Reference { .. }
         | StructuralTypeShape::ElementView { .. } => false,
     };
-    established.insert(structural_type, result);
+    established.set(structural_type, result);
     result
 }
 
 fn fields_cannot_retain_loan(
-    types: &BTreeMap<StructuralTypeId, &StructuralTypeDeclaration>,
+    types: &(impl StructuralTypes + ?Sized),
     fields: &[StructuralFieldDeclaration],
-    established: &mut BTreeMap<StructuralTypeId, bool>,
+    established: &mut EstablishedLoanFreedom,
 ) -> bool {
     fields.iter().all(|field| match &field.field_type {
         StructuralFieldType::Scalar(_)

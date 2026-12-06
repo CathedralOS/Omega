@@ -649,6 +649,9 @@ fn validate_non_return_effects(
         SelectedInstructionKind::InstalledInterruptTaskCommit { .. } => {
             MachineEncodedControlEffect::FallThroughOrStopV1
         }
+        SelectedInstructionKind::RegisterAccess {
+            operation: selected_instructions::RegisterOperation::PrivilegeExit(_),
+        } => MachineEncodedControlEffect::PrivilegedStopV1,
         SelectedInstructionKind::AtomicAccess { form }
             if form.operation.retries_until_commit(architecture) =>
         {
@@ -744,6 +747,32 @@ fn validate_non_return_effects(
                     MachineEncodedMemoryEffect::ReadPointerV1 {
                         pointer_operand: 0,
                         byte_count: 10,
+                    }
+                }
+            };
+            memory == expected
+                && effects.external_operand_reads == [0]
+                && effects.external_operand_writes.is_empty()
+                && effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+        }
+        (
+            SelectedInstructionKind::RegisterAccess {
+                operation: selected_instructions::RegisterOperation::FxState(operation),
+            },
+            memory,
+            None,
+        ) => {
+            let expected = match operation {
+                selected_instructions::FxStateOperation::Save => {
+                    MachineEncodedMemoryEffect::WriteFixedPointerV1 {
+                        pointer_operand: 0,
+                        byte_count: 512,
+                    }
+                }
+                selected_instructions::FxStateOperation::Restore => {
+                    MachineEncodedMemoryEffect::ReadPointerV1 {
+                        pointer_operand: 0,
+                        byte_count: 512,
                     }
                 }
             };

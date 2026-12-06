@@ -32,6 +32,10 @@ impl SelectedConstraintKeys {
             self.control_register_read,
             self.control_register_write,
             self.global_descriptor_table,
+            self.fx_state_save,
+            self.fx_state_restore,
+            self.privilege_interrupt_return,
+            self.privilege_system_return,
             self.task_register_activate,
             self.task_register_read,
             self.installed_interrupt_cpu_check,
@@ -198,6 +202,14 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::GlobalDescriptorTableLoad
             | MachineSemanticKind::GlobalDescriptorTableStore => {
                 return self.rows.global_descriptor_table;
+            }
+            MachineSemanticKind::FxStateSave => return self.rows.fx_state_save,
+            MachineSemanticKind::FxStateRestore => return self.rows.fx_state_restore,
+            MachineSemanticKind::PrivilegeInterruptReturn => {
+                return self.rows.privilege_interrupt_return;
+            }
+            MachineSemanticKind::PrivilegeSystemReturn => {
+                return self.rows.privilege_system_return;
             }
             MachineSemanticKind::ControlRegisterRead => return self.rows.control_register_read,
             MachineSemanticKind::ControlRegisterWrite => {

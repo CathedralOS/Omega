@@ -608,6 +608,9 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
         OperationKind::GlobalDescriptorTable { .. } => {
             storage_foundations::validate_global_descriptor_table(module, machine, operation)?
         }
+        OperationKind::FxState { .. } => {
+            storage_foundations::validate_fx_state(module, machine, operation)?
+        }
         OperationKind::RegisterAccess { .. } => {
             validate_register_access(module, machine, operation)?
         }

@@ -215,6 +215,16 @@ mod tests {
         assert_eq!(
             CoreVocabularyCatalog::classify(site(
                 "integer/integer.omg",
+                "integer::bounds",
+                crate::bytes(BundledFile::CoreInteger)
+            )),
+            Some(CoreVocabulary::IntegerCarrier(
+                IntegerCarrierDeclaration::BoundsQuery
+            ))
+        );
+        assert_eq!(
+            CoreVocabularyCatalog::classify(site(
+                "integer/integer.omg",
                 "integer::quotient",
                 crate::bytes(BundledFile::CoreInteger)
             )),
@@ -232,7 +242,15 @@ mod tests {
                 IntegerMathDeclaration::Remainder
             ))
         );
-        for unrecognized in ["carrier", "integer::is_integer", "integer::is_signed"] {
+        for unrecognized in [
+            "carrier",
+            "bounds",
+            "integer::is_integer",
+            "integer::is_signed",
+            "integer::width_bits",
+            "integer::min",
+            "integer::max",
+        ] {
             assert_eq!(
                 CoreVocabularyCatalog::classify(site(
                     "integer/integer.omg",

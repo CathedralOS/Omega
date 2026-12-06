@@ -8,6 +8,9 @@ machine build(builder: @mutable BuildPlan) {
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
         location: "../foundation"
     }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {
+        location: "../math-kernel"
+    }));
     let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
         location: "../../../foundation/bignum"
     }));

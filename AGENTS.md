@@ -88,6 +88,21 @@ remain required. Use bootstrap compiler and Omega compiler as public names.
 Record unresolved changes outside the mandate in
 [OWNER_QUESTIONS_BOOTSTRAP.md](OWNER_QUESTIONS_BOOTSTRAP.md), not the product queue.
 
+For the Omega-written product compiler in `source/subsystems/compiler/`, follow
+[compiler_pipeline_architecture.md](wiki/drafts/designs/compiler_pipeline_architecture.md):
+keep numbered phase buckets (`00_ingest`..`03_check`, `00_admit`..`03_emit`)
+with uniform nested `NN_x-to-y` / `NN_x-to-x` stage packages, use
+disjoint additive zero-copy side-tables over frozen `Ast` and `TerminalPsi`
+instead of cloning full ASTs, keep `source-rust/` as the 1:1 differential
+oracle with self-hosting green, and backport measured wins (such as bug fixes,
+`X -> X` opt passes, flat arenas, ZII handles, and targeted
+`Box`/`Rc`/`BTreeMap`/`Vec` cleanups) to `source-rust/` when they pay back
+during active maintenance (with large Rust-side structural rewrites gated by
+owner approval). Ideas in
+[wiki/drafts/designs/mark3/](wiki/drafts/designs/mark3/README.md) remain a
+design reference, and anything adopted from them must fit inside that shared
+pipeline and backport policy.
+
 ## Explain the change
 
 Use an inverted pyramid in PR descriptions, commit bodies, progress/final

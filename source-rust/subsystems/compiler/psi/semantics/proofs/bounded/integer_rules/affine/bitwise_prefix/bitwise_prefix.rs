@@ -143,8 +143,8 @@ pub(super) fn image(lower: i128, upper: i128, literal: i128, and: bool) -> Optio
 /// A strict bound, a bound on another value, two bounds on the same side, a
 /// negative `L`, or `U < L` rejects.
 ///
-/// Provisional (`AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix`): the
-/// kernel trusts this statement; the mathematical core does not derive it.
+/// Checked (`AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix`): the
+/// mathematical core derives this bound via checked bitwise block splitting.
 pub(super) fn map(
     form: &CheckedIntegerAffineForm,
     root_bound: &Proposition,
