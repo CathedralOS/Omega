@@ -52,6 +52,20 @@ pub(in crate::encoding::recovery) fn public_api(
         } else {
             None
         },
+        mathematical_definitions: if schema_version
+            >= crate::encoding::BASELINE_WITH_MATHEMATICAL_DEFINITIONS
+        {
+            reader.sequence(1, |reader| {
+                Ok(crate::record::PackagePolicyMathematicalDefinition {
+                    identity: nominal(reader)?,
+                    parameter_types: reader.sequence(1, type_identity)?,
+                    result_type: type_identity(reader)?,
+                    body: super::expressions::expression(reader)?,
+                })
+            })?
+        } else {
+            Vec::new()
+        },
     })
 }
 

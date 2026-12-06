@@ -36,5 +36,15 @@ pub(in crate::encoding) fn public_api(
     {
         encoder.sequence_field("type_aliases", aliases, declarations::type_alias)?;
     }
+    if let Some(definitions) = api
+        .mathematical_definitions_for_version(baseline_schema)
+        .map_err(PackageReviewEncodingError::new)?
+    {
+        encoder.sequence_field(
+            "mathematical_definitions",
+            definitions,
+            declarations::mathematical_definition,
+        )?;
+    }
     Ok(())
 }

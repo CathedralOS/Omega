@@ -43,6 +43,7 @@ pub enum PackagePolicyRowKind {
     NativeBinding,
     ComponentAssumption,
     PublicTypeAlias,
+    PublicMathematicalDefinition,
     DomainIssuance,
 }
 
@@ -90,6 +91,7 @@ impl PackagePolicyRowKind {
             Self::ComponentAssumption => (26, "component_assumption"),
             Self::PublicTypeAlias => (27, "public_type_alias"),
             Self::DomainIssuance => (28, "domain_issuance"),
+            Self::PublicMathematicalDefinition => (29, "public_mathematical_definition"),
         }
     }
 
@@ -125,6 +127,7 @@ impl PackagePolicyRowKind {
             | Self::PublicOperator
             | Self::PublicData
             | Self::PublicTypeAlias
+            | Self::PublicMathematicalDefinition
             | Self::Callable
             | Self::SelectedProviderAssociation
             | Self::TerminalService

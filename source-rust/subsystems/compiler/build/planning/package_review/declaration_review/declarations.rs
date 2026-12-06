@@ -191,7 +191,8 @@ impl<'a> PolicySource<'a> {
                 symbols::SymbolKind::BuiltinType
                     | symbols::SymbolKind::TypeParameter
                     | symbols::SymbolKind::ConformanceParameter
-            ) {
+            ) || symbols.fixed_core_declaration_for_symbol(symbol).is_some()
+            {
                 continue;
             }
             let dependency_owner = symbols.symbol_package_identity(symbol);
@@ -250,6 +251,87 @@ impl<'a> PolicySource<'a> {
             relevance: field.relevance,
             type_identity: self.declared_type(owner, field.type_reference)?,
         })
+    }
+
+    pub(in crate::planning::package_review) fn public_mathematical_definitions(
+        &self,
+        package: PackageKeyIdentity,
+    ) -> Result<Vec<review_evidence::record::PackagePolicyMathematicalDefinition>, Vec<Diagnostic>>
+    {
+        use source_compiler::representations::source_state::mathematical::{
+            MathematicalBody, MathematicalType,
+        };
+        let typed = self.typed();
+        let mut definitions = Vec::new();
+        for definition in typed
+            .mathematical_definitions()
+            .iter()
+            .filter(|row| row.is_public && row.application.is_none())
+        {
+            if !self.owns(definition.symbol, package)? {
+                continue;
+            }
+            let MathematicalBody::Definition(body) = definition.body else {
+                return Err(unavailable(
+                    "a public mathematical declaration without a transparent expression body",
+                ));
+            };
+            if !definition.binders.is_empty() {
+                return Err(unavailable(
+                    "a public mathematical definition with static binders",
+                ));
+            }
+            let ordinary = |handle| {
+                if typed.mathematical_types.is_valid(handle)
+                    && let MathematicalType::Ordinary(reference) = typed.mathematical_type(handle)
+                {
+                    return Ok(*reference);
+                }
+                Err(unavailable(
+                    "a mathematical declaration with a higher-order type",
+                ))
+            };
+            let mut inputs = Vec::new();
+            let mut parameter_types = Vec::new();
+            let parameters = typed.mathematical_parameters(definition.parameters);
+            if parameters.len() != definition.parameters.len() {
+                return Err(unavailable(
+                    "a mathematical declaration with stale parameters",
+                ));
+            }
+            for parameter in parameters.iter() {
+                if parameter.relevance != language_core::BindingRelevance::Relevant
+                    || !typed.symbols.symbols().nodes().is_valid(parameter.symbol)
+                    || typed.symbols.get(parameter.symbol).parent != definition.symbol
+                    || inputs.iter().any(|(symbol, _)| *symbol == parameter.symbol)
+                {
+                    return Err(unavailable(
+                        "a mathematical definition without distinct declaration-owned value parameters",
+                    ));
+                }
+                let reference = ordinary(parameter.ty)?;
+                parameter_types.push(self.type_identity(definition.symbol, reference)?);
+                inputs.push((parameter.symbol, reference));
+            }
+            let scope = ContractScope {
+                owner: definition.symbol,
+                subject: None,
+                statics: Default::default(),
+                parameters: super::super::contracts::ContractParameters::Mathematical(&inputs),
+                result: None,
+            };
+            definitions.push(
+                review_evidence::record::PackagePolicyMathematicalDefinition {
+                    identity: self.nominal(definition.symbol)?,
+                    parameter_types,
+                    result_type: self
+                        .type_identity(definition.symbol, ordinary(definition.result)?)?,
+                    body: self.scoped_expression(body, scope, 0)?,
+                },
+            );
+        }
+        definitions.sort_by(|left, right| left.identity.cmp(&right.identity));
+        Ok(definitions)
     }
 
     pub(in crate::planning::package_review) fn public_type_aliases(

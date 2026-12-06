@@ -14,6 +14,14 @@ use crate::record::{
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackagePolicyMathematicalDefinition {
+    pub identity: PackageReviewNominalIdentity,
+    pub parameter_types: Vec<PackageReviewTypeIdentity>,
+    pub result_type: PackageReviewTypeIdentity,
+    pub body: crate::record::PackageReviewContractExpression,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyTraitShape {
     pub identity: PackageReviewNominalIdentity,
     pub is_boundary: bool,
