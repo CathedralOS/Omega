@@ -91,7 +91,7 @@ machine render(main: @mutable Main) terminates? blocks? reaches |process_authori
     machine notes(main: @mutable Main) terminates? blocks? {
         transition main.note >= 0 && main.note < 8 { true -> blocks? pick(main), _ -> blocks? write_file(main) }
     }
-    machine pick(main: @mutable Main) terminates? blocks? {
+    machine pick(main: @mutable Main) requires main.note >= 0 && main.note < 8 terminates? blocks? {
         // Samples per cycle for C4..C5 at 8000 Hz.
         main.period = match main.note {
             0 -> 31,
@@ -111,12 +111,12 @@ machine render(main: @mutable Main) terminates? blocks? reaches |process_authori
         // Note index 0..7 narrows i to 0..15999 one product step at a time.
         transition main.i >= 0 && main.i < 16000 && main.note >= 0 && main.note < 8 { true -> blocks? position(main), _ -> blocks? next_note(main) }
     }
-    machine position(main: @mutable Main) terminates? blocks? {
+    machine position(main: @mutable Main) requires main.i >= 0 && main.i < 16000 && main.note >= 0 && main.note < 8 terminates? blocks? {
         // End of the current 2000-sample block for this note.
         main.phase = main.i - main.note * 2000;
         transition main.phase < 2000 && main.period > 0 && main.i >= 0 && main.i < 16000 { true -> blocks? sample(main), _ -> blocks? next_note(main) }
     }
-    machine sample(main: @mutable Main) terminates? blocks? {
+    machine sample(main: @mutable Main) requires main.period > 0 && main.i >= 0 && main.i < 16000 terminates? blocks? {
         main.phase = main.phase % main.period;
         main.byte = match main.phase < main.half { true -> 192, _ -> 64 };
         main.buffer[main.i + 44] = main.byte;
@@ -126,7 +126,7 @@ machine render(main: @mutable Main) terminates? blocks? reaches |process_authori
     machine next_note(main: @mutable Main) terminates? blocks? {
         transition main.note >= 0 && main.note < 8 { true -> blocks? advance_note(main), _ -> blocks? write_file(main) }
     }
-    machine advance_note(main: @mutable Main) terminates? blocks? {
+    machine advance_note(main: @mutable Main) requires main.note >= 0 && main.note < 8 terminates? blocks? {
         main.note = main.note + 1;
         transition { _ -> blocks? notes(main) }
     }
