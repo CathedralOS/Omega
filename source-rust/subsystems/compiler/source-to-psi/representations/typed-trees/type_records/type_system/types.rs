@@ -131,7 +131,66 @@ impl Eq for ArithmeticRowIndex {}
 #[derive(Clone, Default)]
 struct SliceViewIndex {
     covered: Option<(u64, usize)>,
-    accesses: std::collections::HashMap<TypeReferenceHandle, [bool; 2]>,
+    // Indexed by `element.arena_index()`. Stores `(generation, mask)` where bit 0 is
+    // Shared and bit 1 is Mutable; `mask == 0` marks an empty slot.
+    slots: Vec<(u32, u8)>,
+    overflow: Vec<(TypeReferenceHandle, u8)>,
+}
+
+impl SliceViewIndex {
+    const MAX_SPARSE_SLOT: usize = 1 << 24;
+
+    fn clear(&mut self) {
+        self.slots.clear();
+        self.overflow.clear();
+    }
+
+    fn record(&mut self, element: TypeReferenceHandle, slot: usize) {
+        let bit = 1u8 << slot;
+        let index = element.arena_index() as usize;
+        if index < Self::MAX_SPARSE_SLOT {
+            if self.slots.len() <= index {
+                self.slots.resize(index + 1, (0, 0));
+            }
+            let (generation, mask) = &mut self.slots[index];
+            if *mask == 0 {
+                *generation = element.generation();
+                *mask = bit;
+                return;
+            }
+            if *generation == element.generation() {
+                *mask |= bit;
+                return;
+            }
+        }
+        if let Some((_, mask)) = self
+            .overflow
+            .iter_mut()
+            .find(|(existing, _)| *existing == element)
+        {
+            *mask |= bit;
+        } else {
+            self.overflow.push((element, bit));
+        }
+    }
+
+    fn get(&self, element: TypeReferenceHandle) -> [bool; 2] {
+        let index = element.arena_index() as usize;
+        if let Some(&(generation, mask)) = self.slots.get(index)
+            && mask != 0
+            && generation == element.generation()
+        {
+            return [mask & 1 != 0, mask & 2 != 0];
+        }
+        if let Some(&(_, mask)) = self
+            .overflow
+            .iter()
+            .find(|(existing, _)| *existing == element)
+        {
+            return [mask & 1 != 0, mask & 2 != 0];
+        }
+        [false, false]
+    }
 }
 
 impl PartialEq for SliceViewIndex {
@@ -888,7 +947,7 @@ impl TypeReferenceTable {
                 covered
             }
             _ => {
-                self.slice_views.accesses.clear();
+                self.slice_views.clear();
                 0
             }
         };
@@ -905,15 +964,11 @@ impl TypeReferenceTable {
                 ReferenceAccess::WriteOnly => continue,
             };
             if let TypeReferenceNode::Slice { element_type } = self.type_references.get(*referee) {
-                self.slice_views.accesses.entry(*element_type).or_default()[slot] = true;
+                self.slice_views.record(*element_type, slot);
             }
         }
         self.slice_views.covered = epoch;
-        self.slice_views
-            .accesses
-            .get(&element)
-            .copied()
-            .unwrap_or_default()
+        self.slice_views.get(element)
     }
 
     pub fn type_reference_count(&self) -> usize {

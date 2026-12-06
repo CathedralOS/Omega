@@ -367,7 +367,7 @@ pub fn visit_static_machine_bindings(
         program,
         retained,
         application,
-        &mut HashSet::default(),
+        &mut crate::storage::HandleSet::new(),
         RuntimeValues::Operand,
     );
 }
@@ -386,7 +386,7 @@ pub fn visit_specialization_bindings(
         program,
         retained,
         application,
-        &mut HashSet::default(),
+        &mut crate::storage::HandleSet::new(),
         RuntimeValues::TypeOnly,
     );
 }
@@ -403,7 +403,9 @@ fn visit_static_machine_bindings_inner(
     program: &TypedTrees,
     retained: &mut impl TypedReferences,
     application: StaticMachineApplicationHandle,
-    visited: &mut HashSet<StaticMachineApplicationHandle>,
+    visited: &mut crate::storage::HandleSet<
+        crate::source_state::static_applications::StaticMachineApplication,
+    >,
     runtime_values: RuntimeValues,
 ) {
     if !retained.derived_declaration_references()
@@ -500,14 +502,21 @@ pub fn visit_closed_conformance(
     retained: &mut impl TypedReferences,
     application: &crate::source_state::ClosedConformanceApplication,
 ) {
-    visit_closed_conformance_inner(program, retained, application, &mut HashSet::default());
+    visit_closed_conformance_inner(
+        program,
+        retained,
+        application,
+        &mut crate::storage::HandleSet::new(),
+    );
 }
 
 pub(super) fn visit_closed_conformance_inner(
     program: &TypedTrees,
     retained: &mut impl TypedReferences,
     application: &crate::source_state::ClosedConformanceApplication,
-    visited: &mut HashSet<StaticMachineApplicationHandle>,
+    visited: &mut crate::storage::HandleSet<
+        crate::source_state::static_applications::StaticMachineApplication,
+    >,
 ) {
     if !retained.derived_declaration_references() {
         return;

@@ -1348,8 +1348,8 @@ struct StaticArgumentClosure<'a> {
     )],
     scope_starts: &'a [usize],
     rigid_parameters: &'a [symbols::SymbolHandle],
-    types: std::collections::HashSet<crate::source_state::types::TypeReferenceHandle>,
-    expressions: std::collections::HashSet<crate::source_state::expression::ExpressionHandle>,
+    types: crate::storage::HandleSet<crate::source_state::types::TypeReferenceNode>,
+    expressions: crate::storage::HandleSet<crate::source_state::expression::ExpressionNode>,
     open: bool,
 }
 impl Extend<symbols::SymbolHandle> for StaticArgumentClosure<'_> {
