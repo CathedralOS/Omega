@@ -1243,6 +1243,15 @@ impl Program<'_> {
         use crate::read::contracts::{ClauseScope, ResultTerm};
         use crate::source_state::data::TypeParameterKind;
         use semantic_vocabulary::{ScalarTerm, ValueId};
+        if let Some(value_type) = self.template_static_call_expression_type(
+            machine,
+            declaration,
+            parameters,
+            expression,
+            expected,
+        )? {
+            return Ok(value_type);
+        }
         let referenced =
             crate::source_state::references::collect_expression_references(self.typed, expression);
         let mut bound = Vec::new();
@@ -1271,6 +1280,414 @@ impl Program<'_> {
             .clause_term(machine, &scope, expression, ClauseUse::Scalar(expected))?
             .scalar(machine)?;
         Ok(value_type)
+    }
+
+    /// Type-checks a static template expression that directly calls (or
+    /// combines via scalar arithmetic) a declared machine whose static
+    /// arguments stay open until specialization.
+    pub(in crate::read) fn template_static_call_expression_type(
+        &mut self,
+        machine: MachineId,
+        declaration: SymbolHandle,
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+        expression: crate::source_state::expression::ExpressionHandle,
+        expected: Option<semantic_vocabulary::ScalarType>,
+    ) -> Checked<Option<crate::body::ValueType>> {
+        use crate::source_state::expression::{BinaryOperator, ExpressionNode};
+        let table = &self.typed.expression_table;
+        if !expression.is_valid() {
+            return Ok(None);
+        }
+        match table.expression(expression) {
+            ExpressionNode::Call(call)
+                if !call.receiver.is_valid()
+                    && call.layout_query.is_none()
+                    && call.target_symbol.is_valid()
+                    && self
+                        .entered_machine(call.target_symbol)
+                        .and_then(|target| self.typed.machine_by_symbol(target))
+                        .is_some() =>
+            {
+                self.template_static_call_type(machine, declaration, parameters, expression, call)
+                    .map(Some)
+            }
+            ExpressionNode::Binary(binary)
+                if matches!(
+                    binary.operator,
+                    BinaryOperator::Add
+                        | BinaryOperator::Subtract
+                        | BinaryOperator::Multiply
+                        | BinaryOperator::Divide
+                        | BinaryOperator::Modulo
+                ) && (self.contains_template_static_call(binary.left)
+                    || self.contains_template_static_call(binary.right)) =>
+            {
+                let left = self.template_scalar_expression_type(
+                    machine,
+                    declaration,
+                    parameters,
+                    binary.left,
+                    expected,
+                )?;
+                let Some(left_scalar) = left.scalar() else {
+                    return Err(crate::reject(
+                        machine,
+                        crate::SourceOrigin::of(table.source_span(binary.left)),
+                        "static arithmetic operand must have a scalar carrier",
+                    ));
+                };
+                let right = self.template_scalar_expression_type(
+                    machine,
+                    declaration,
+                    parameters,
+                    binary.right,
+                    Some(left_scalar),
+                )?;
+                if right.scalar() != Some(left_scalar) {
+                    return Err(crate::reject(
+                        machine,
+                        crate::SourceOrigin::of(table.source_span(expression)),
+                        "static arithmetic operands must share one scalar carrier",
+                    ));
+                }
+                Ok(Some(crate::body::ValueType::plain(left_scalar)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn contains_template_static_call(
+        &self,
+        expression: crate::source_state::expression::ExpressionHandle,
+    ) -> bool {
+        use crate::source_state::expression::ExpressionNode;
+        let table = &self.typed.expression_table;
+        if !expression.is_valid() {
+            return false;
+        }
+        match table.expression(expression) {
+            ExpressionNode::Call(call) => {
+                !call.receiver.is_valid()
+                    && call.layout_query.is_none()
+                    && call.target_symbol.is_valid()
+                    && self
+                        .entered_machine(call.target_symbol)
+                        .and_then(|target| self.typed.machine_by_symbol(target))
+                        .is_some()
+            }
+            ExpressionNode::Binary(binary) => {
+                self.contains_template_static_call(binary.left)
+                    || self.contains_template_static_call(binary.right)
+            }
+            ExpressionNode::Unary(unary) => self.contains_template_static_call(unary.operand),
+            _ => false,
+        }
+    }
+
+    fn template_static_call_type(
+        &mut self,
+        machine: MachineId,
+        declaration: SymbolHandle,
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+        expression: crate::source_state::expression::ExpressionHandle,
+        call: &crate::source_state::expression::TableCallExpression,
+    ) -> Checked<crate::body::ValueType> {
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::trait_definition::AppliedTraitScope;
+        use crate::source_state::type_identity::lifetime_parameter_identity;
+        let typed = self.typed;
+        let table = &typed.expression_table;
+        let origin = crate::SourceOrigin::of(table.source_span(expression));
+        if call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+            || !call.evidence_arguments.is_empty()
+            || call.runtime_call.is_some()
+            || call.build_selection.is_valid()
+            || call.quotient_operation.is_some()
+            || call.private_layout_operation.is_some()
+            || call.installed_interrupt_operation.is_some()
+            || call.native_code_layout.is_some()
+            || call.exact_coercion_target.is_valid()
+            || call.static_machine_parameter.is_valid()
+        {
+            return Err(crate::reject(
+                machine,
+                origin,
+                "static type expression cannot call a runtime or operational dispatch",
+            ));
+        }
+        let target = self
+            .entered_machine(call.target_symbol)
+            .ok_or_else(|| crate::publication::identity(machine, "static call has no machine"))?;
+        let (callee, entry_state) = self.declaration(machine, target)?;
+        if call.authored_machine_application.is_valid() {
+            for lifetime in
+                table.static_machine_application_lifetimes(call.authored_machine_application)
+            {
+                if lifetime_parameter_identity(typed, declaration, &lifetime.argument).is_none() {
+                    return Err(crate::reject(
+                        machine,
+                        origin,
+                        "static call in type expression names an undeclared lifetime",
+                    ));
+                }
+            }
+        }
+        let target_parameters = typed.machine_callable_parameters(callee);
+        let static_arguments = if !call.machine_arguments.is_empty() {
+            call.machine_arguments.as_ref()
+        } else if call.authored_machine_application.is_valid() {
+            table.static_machine_application_arguments(call.authored_machine_application)
+        } else {
+            &[]
+        };
+        if static_arguments.len() != target_parameters.len() {
+            return Err(crate::reject(
+                machine,
+                origin,
+                "static call argument count does not match its machine",
+            ));
+        }
+        let conformance_bounds = typed
+            .unique_data_definition_by_symbol(declaration)
+            .map(|data| data.conformance_bounds.as_slice())
+            .or_else(|| {
+                typed
+                    .type_aliases()
+                    .iter()
+                    .find(|alias| alias.symbol == declaration)
+                    .map(|alias| alias.conformance_bounds.as_slice())
+            })
+            .unwrap_or(&[]);
+        for (formal, argument) in target_parameters.iter().zip(static_arguments) {
+            match formal.kind {
+                TypeParameterKind::Type => {
+                    if argument.type_reference.is_valid() {
+                        self.template_type(
+                            machine,
+                            declaration,
+                            parameters,
+                            argument.type_reference,
+                            0,
+                        )?;
+                    } else if argument.symbol.is_valid() {
+                        let is_own_type = parameters.iter().any(|parameter| {
+                            parameter.symbol == argument.symbol
+                                && parameter.kind == TypeParameterKind::Type
+                        });
+                        let is_builtin = typed.symbols.builtin_type_atom(argument.symbol).is_some();
+                        if !is_own_type
+                            && !is_builtin
+                            && self.data_declaration(argument.symbol).is_none()
+                        {
+                            return Err(crate::reject(
+                                machine,
+                                origin,
+                                "static call type argument is not a valid type in scope",
+                            ));
+                        }
+                    } else {
+                        return Err(crate::publication::identity(
+                            machine,
+                            "static call type argument is missing its type reference",
+                        ));
+                    }
+                }
+                TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } => {
+                    if argument.type_reference.is_valid() {
+                        self.template_static_argument(
+                            machine,
+                            declaration,
+                            parameters,
+                            &formal.kind,
+                            argument.type_reference,
+                        )?;
+                    } else {
+                        let is_own_const = argument.symbol.is_valid()
+                            && parameters.iter().any(|parameter| {
+                                parameter.symbol == argument.symbol
+                                    && parameter.kind.is_const_or_value()
+                            });
+                        if !is_own_const
+                            && argument.const_literal.is_none()
+                            && argument.closed_boolean().is_none()
+                        {
+                            return Err(crate::reject(
+                                machine,
+                                origin,
+                                "static call const argument is not valid in scope",
+                            ));
+                        }
+                    }
+                }
+                TypeParameterKind::Implementation => {
+                    let Some(required_bound) = callee
+                        .conformance_bounds
+                        .iter()
+                        .find(|bound| bound.binder == formal.symbol)
+                    else {
+                        return Err(crate::publication::identity(
+                            machine,
+                            "static call implementation parameter has no bound",
+                        ));
+                    };
+                    let own_matches = argument.symbol.is_valid()
+                        && conformance_bounds.iter().any(|bound| {
+                            bound.binder == argument.symbol
+                                && bound.trait_symbol == required_bound.trait_symbol
+                        });
+                    let closed_matches = argument.symbol.is_valid()
+                        && typed
+                            .conformance_by_symbol(argument.symbol)
+                            .and_then(|conformance| {
+                                AppliedTraitScope::from_conformance(typed, conformance)
+                            })
+                            .and_then(|scope| {
+                                scope.declaring_scope(typed, required_bound.trait_symbol)
+                            })
+                            .is_some();
+                    if !own_matches && !closed_matches {
+                        return Err(crate::reject(
+                            machine,
+                            origin,
+                            "static call implementation argument does not satisfy bound",
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(refuse_at(
+                        machine,
+                        Unserved::Type("static call with an unsupported parameter kind"),
+                    ));
+                }
+            }
+        }
+        let value_formals = typed.state_parameters.span_or_empty(entry_state.parameters);
+        let value_actuals = table.expression_handles(call.arguments);
+        if value_actuals.len() != value_formals.len() {
+            return Err(crate::reject(
+                machine,
+                origin,
+                "static call value argument count does not match its machine",
+            ));
+        }
+        for (formal, actual) in value_formals.iter().zip(value_actuals) {
+            let expected_formal = self.value_type(machine, formal.type_reference)?;
+            let actual_type = self.template_scalar_expression_type(
+                machine,
+                declaration,
+                parameters,
+                *actual,
+                expected_formal.scalar(),
+            )?;
+            if actual_type != expected_formal {
+                return Err(crate::reject(
+                    machine,
+                    crate::SourceOrigin::of(table.source_span(*actual)),
+                    "static call argument has another scalar carrier or qualification",
+                ));
+            }
+        }
+        if !entry_state.return_type.is_valid() {
+            return Err(crate::reject(
+                machine,
+                origin,
+                "static call in type expression has no return value",
+            ));
+        }
+        self.value_type(machine, entry_state.return_type)
+    }
+
+    fn template_integer_width(
+        &mut self,
+        entry: MachineId,
+        declaration: SymbolHandle,
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+        argument: crate::source_state::types::TypeReferenceHandle,
+    ) -> Checked<()> {
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::types::TypeReferenceNode;
+        use semantic_vocabulary::{IntegerType, ScalarType};
+        let typed = self.typed;
+        let width_carrier = ScalarType::Integer(IntegerType::width_binder());
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        match typed.type_reference_table.type_reference(argument) {
+            TypeReferenceNode::Named { symbol, .. } if symbol.is_valid() => {
+                let Some(parameter) = parameters.iter().find(|param| param.symbol == *symbol)
+                else {
+                    return Err(refuse_at(
+                        entry,
+                        Unserved::Type("integer width without an owned const u64 binder"),
+                    ));
+                };
+                let TypeParameterKind::Const { type_reference } = parameter.kind else {
+                    return Err(crate::reject(
+                        entry,
+                        no_span,
+                        "an integer width family requires a `const u64` width parameter",
+                    ));
+                };
+                if self.scalar_type(entry, type_reference)? != width_carrier {
+                    return Err(crate::reject(
+                        entry,
+                        no_span,
+                        "an integer width family requires a `const u64` width parameter",
+                    ));
+                }
+                Ok(())
+            }
+            TypeReferenceNode::ConstExpression(expression) => {
+                let actual = self.template_scalar_expression_type(
+                    entry,
+                    declaration,
+                    parameters,
+                    *expression,
+                    Some(width_carrier),
+                )?;
+                if actual.scalar() != Some(width_carrier) {
+                    return Err(crate::reject(
+                        entry,
+                        crate::SourceOrigin::of(typed.expression_table.source_span(*expression)),
+                        "an integer width requires a value of type u64",
+                    ));
+                }
+                if let Some(literal) = typed.static_const_literal_from_type_reference(argument)
+                    && !literal.value_u64().is_some_and(|bits| bits > 0)
+                {
+                    return Err(crate::reject(
+                        entry,
+                        crate::SourceOrigin::of(typed.expression_table.source_span(*expression)),
+                        "an integer width must be a positive u64",
+                    ));
+                }
+                if let Some(next) = self.open_equation_inputs {
+                    let identity = typed.normalized_type_identity_text(argument);
+                    if !self
+                        .open_widths
+                        .iter()
+                        .any(|width| width.identity == identity)
+                    {
+                        let value = semantic_vocabulary::ValueId::new(next).ok_or_else(|| {
+                            crate::publication::identity(
+                                entry,
+                                "integer width input identity overflow",
+                            )
+                        })?;
+                        self.open_widths.push(crate::read::OpenExtent {
+                            identity,
+                            owner: entry,
+                            value,
+                        });
+                        self.open_equation_inputs = Some(next + 1);
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(refuse_at(
+                entry,
+                Unserved::Type("type that cannot be formed under its declared generic binders"),
+            )),
+        }
     }
 
     /// Validates an open type expression under the owning declaration's binders.
@@ -1390,6 +1807,29 @@ impl Program<'_> {
                 // Closed applications resolve like ordinary records.
                 if typed.closed_data_definition(reference).is_some() {
                     return self.record_at(entry, reference).map(|_| ());
+                }
+                if typed.symbols.integer_family(*base_symbol).is_some() {
+                    let no_span =
+                        crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+                    if !lifetime_arguments.is_empty() {
+                        return Err(crate::reject(
+                            entry,
+                            no_span,
+                            "an integer width family takes one `const u64` width argument, not \
+                             lifetime arguments",
+                        ));
+                    }
+                    let [argument] = typed
+                        .type_reference_table
+                        .type_reference_handles(*arguments)
+                    else {
+                        return Err(crate::reject(
+                            entry,
+                            no_span,
+                            "an integer width family requires exactly one `const u64` width argument",
+                        ));
+                    };
+                    return self.template_integer_width(entry, declaration, parameters, *argument);
                 }
                 // Open applications are validated here and resolved at concrete uses.
                 let applied = typed

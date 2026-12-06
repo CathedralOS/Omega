@@ -57,26 +57,35 @@ pub enum SelectedDeclaration {
     MachineApplication(prepared_source::EntryApplication),
 }
 
-type SpecializedLayouts<'a> = dyn FnMut(
-        &TypedTrees,
-        &[(prepared_source::EntryApplication, symbols::SymbolHandle)],
-    )
-        -> Result<Option<source_state::layout_storage::EvaluatedLayoutTables>, Vec<Diagnostic>>
-    + 'a;
+/// Callbacks for values first closed or demanded by newly specialized bodies.
+pub trait SpecializedDemand {
+    fn evaluate_const_arguments(
+        &mut self,
+        program: &mut TypedTrees,
+        entries: &[(prepared_source::EntryApplication, symbols::SymbolHandle)],
+    ) -> Result<Vec<prepared_source::ValueInputs>, Vec<Diagnostic>>;
+
+    fn evaluate_layouts(
+        &mut self,
+        program: &TypedTrees,
+        entries: &[(prepared_source::EntryApplication, symbols::SymbolHandle)],
+    ) -> Result<Option<source_state::layout_storage::EvaluatedLayoutTables>, Vec<Diagnostic>>;
+}
 
 /// Value inputs for this preparation. A Product can also supply evaluated
-/// layouts first demanded by a newly specialized body. Materialized calls and
-/// other callers with no new deployment requests pass their value slice.
+/// const arguments and layouts first demanded by a newly specialized body.
+/// Materialized calls and other callers with no new deployment requests pass
+/// their value slice.
 pub struct PreparationValues<'a> {
     pub materialized: &'a [prepared_source::ValueInputs],
-    pub specialized_layouts: Option<&'a mut SpecializedLayouts<'a>>,
+    pub specialized: Option<&'a mut dyn SpecializedDemand>,
 }
 
 impl<'a, T: AsRef<[prepared_source::ValueInputs]> + ?Sized> From<&'a T> for PreparationValues<'a> {
     fn from(values: &'a T) -> Self {
         Self {
             materialized: values.as_ref(),
-            specialized_layouts: None,
+            specialized: None,
         }
     }
 }
@@ -97,9 +106,10 @@ pub fn prepare_typed_trees<'a>(
     selected: &[SelectedDeclaration],
 ) -> Result<prepared_source::PreparedTypedTrees, Vec<Diagnostic>> {
     let PreparationValues {
-        materialized: values,
-        specialized_layouts,
+        materialized,
+        mut specialized,
     } = values.into();
+    let mut values = materialized.to_vec();
     passes::integer_families::prepare(&mut program).map_err(|reason| {
         vec![
             Diagnostic::error(reason)
@@ -154,6 +164,33 @@ pub fn prepare_typed_trees<'a>(
     })?;
     let first_domain_type = program.type_reference_table.type_reference_count();
     let domain_schemas = passes::domain_applications::prepare(&mut program);
+    // Machine and data specializations can close const expressions that were
+    // open in the template (`u<bits::<T>()>`, `[u8; bits::<T>()]`). Settle
+    // those expressions before integer-family reduction and specialized layout
+    // evaluation observe them.
+    if let Some(complete) = specialized.as_deref_mut() {
+        let settled = complete.evaluate_const_arguments(&mut program, &entries)?;
+        if !settled.is_empty() {
+            let had_static_argument = settled.iter().any(|input| {
+                matches!(
+                    input.value,
+                    prepared_source::PreparedValue::StaticArgument { .. }
+                )
+            });
+            values.extend(settled);
+            if had_static_argument {
+                let signatures =
+                    program.applied_callable_signature_requests(program.applied_trait_roots());
+                signatures.apply(&mut program).map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason).with_refusal_kind(
+                            PreparationRefusalKind::AppliedCallableSignatureFailed,
+                        ),
+                    ]
+                })?;
+            }
+        }
+    }
     passes::integer_families::prepare(&mut program).map_err(|reason| {
         vec![
             Diagnostic::error(reason)
@@ -170,8 +207,8 @@ pub fn prepare_typed_trees<'a>(
             ]
         },
     )?;
-    if let Some(complete) = specialized_layouts
-        && let Some(layouts) = complete(&program, &entries)?
+    if let Some(complete) = specialized
+        && let Some(layouts) = complete.evaluate_layouts(&program, &entries)?
     {
         layouts.install(&mut program).map_err(|error| {
             vec![
@@ -180,7 +217,7 @@ pub fn prepare_typed_trees<'a>(
             ]
         })?;
     }
-    prepared_source::PreparedTypedTrees::new(PREPARATION, program, values, entries, domain_schemas)
+    prepared_source::PreparedTypedTrees::new(PREPARATION, program, &values, entries, domain_schemas)
 }
 
 #[cfg(test)]

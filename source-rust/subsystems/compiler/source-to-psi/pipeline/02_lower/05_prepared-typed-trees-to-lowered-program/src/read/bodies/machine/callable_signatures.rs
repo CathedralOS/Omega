@@ -572,10 +572,13 @@ impl<'t> Program<'t> {
             }
         }
         // A requirement read rigidly at a supplied type with an open computed
-        // length, such as `Value = [u8; Count + Bias]`, takes one input per
-        // length after its binders, at the positions the implementation's
-        // check form reserves (`signature`), so the witness forwards it.
+        // width or length, such as `Value = [u8; Count + Bias]`, takes one
+        // input per width/length after its binders, at the positions the
+        // implementation's check form reserves (`signature`), so the witness
+        // forwards it.
+        let outer_open_widths = std::mem::take(&mut self.open_widths);
         let outer_extents = std::mem::take(&mut self.open_extents);
+        let mut width_definitions = Vec::new();
         let mut extent_definitions = Vec::new();
         if matches!(arguments, RequirementValues::Rigid) {
             let formals = span(
@@ -584,28 +587,47 @@ impl<'t> Program<'t> {
                 id,
                 "parameter span",
             )?;
+            let open_widths = self.open_width_identities_in(
+                formals
+                    .iter()
+                    .map(|formal| formal.type_reference)
+                    .chain([requirement.return_type]),
+            );
             let open = self.open_extent_identities_in(
                 formals
                     .iter()
                     .map(|formal| formal.type_reference)
                     .chain([requirement.return_type]),
             );
-            if !open.is_empty() {
+            if !open_widths.is_empty() || !open.is_empty() {
                 let (prepared, _) = self.const_inputs(
                     id,
                     formals,
                     requirement.return_type,
                     &[],
-                    rigid.len() + open.len(),
+                    rigid.len() + open_widths.len() + open.len(),
                 )?;
-                extent_definitions = self.bind_open_extents(
-                    id,
-                    requirement.symbol,
-                    open,
-                    &prepared,
-                    &mut rigid,
-                    Some(&inputs),
-                )?;
+                if !open_widths.is_empty() {
+                    width_definitions = self.bind_open_widths(
+                        id,
+                        requirement.symbol,
+                        open_widths,
+                        &prepared,
+                        open.len(),
+                        &mut rigid,
+                        Some(&inputs),
+                    )?;
+                }
+                if !open.is_empty() {
+                    extent_definitions = self.bind_open_extents(
+                        id,
+                        requirement.symbol,
+                        open,
+                        &prepared,
+                        &mut rigid,
+                        Some(&inputs),
+                    )?;
+                }
             }
         }
         let outer = std::mem::replace(&mut self.const_scope, inputs);
@@ -638,11 +660,14 @@ impl<'t> Program<'t> {
             self.source_scope = outer_source;
         }
         self.const_scope = outer;
+        self.open_widths = outer_open_widths;
         self.open_extents = outer_extents;
         let (mut signature, mut names) = read?;
         names.requires.extend(
-            std::iter::repeat_with(crate::ClauseText::default).take(extent_definitions.len()),
+            std::iter::repeat_with(crate::ClauseText::default)
+                .take(width_definitions.len() + extent_definitions.len()),
         );
+        signature.requires.extend(width_definitions);
         signature.requires.extend(extent_definitions);
         names.machine = requirement.name.as_str().to_owned();
         names.declared = self

@@ -21,15 +21,18 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), &'static str> {
             && lifetime_arguments.is_empty()
             && let [argument] = table.type_reference_handles(*arguments)
         {
-            families.push((site, sign, *argument));
+            families.push((site, *base_symbol, sign, *argument));
         }
     }
-    for (site, sign, argument) in families {
+    for (site, family, sign, argument) in families {
         let width = program.static_operand_from_type_reference(argument)?;
         if let Some(carrier) = program.closed_integer_family_reference(sign, &width)? {
             program
                 .type_reference_table
                 .substitute_from(site, carrier)?;
+            program
+                .type_reference_table
+                .retain_integer_family_argument(site, family, argument)?;
         }
     }
     Ok(())

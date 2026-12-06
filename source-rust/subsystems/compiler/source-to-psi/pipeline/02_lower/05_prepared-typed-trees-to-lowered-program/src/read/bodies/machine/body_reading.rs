@@ -112,9 +112,11 @@ impl<'t> Program<'t> {
             self.source_scope = std::sync::Arc::new(source);
         }
         self.const_scope.clone_from(&row.context.const_scope);
+        self.open_widths.clone_from(&row.context.open_widths);
         self.open_extents.clone_from(&row.context.open_extents);
         self.rigid_carriers.clone_from(&row.context.rigid_carriers);
         let synthetic_width_binders = row.context.synthetic_width_binders;
+        let open_widths = row.context.open_widths.len();
         let open_extents = row.context.open_extents.len();
         self.lifetime_owner = symbol;
         let formals = span(
@@ -142,6 +144,7 @@ impl<'t> Program<'t> {
                 });
             }
         }
+        binders.extend((0..open_widths).map(crate::read::machine::open_width_binder));
         binders.extend((0..open_extents).map(crate::read::machine::open_extent_binder));
         if formals.len() + binders.len() != signature.parameters.len() {
             return Err(foreign(id, "formals that differ from the signature's"));

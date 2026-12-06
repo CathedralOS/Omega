@@ -165,36 +165,51 @@ impl Program<'_> {
                         "an integer width family requires exactly one `const u64` width argument",
                     ));
                 };
-                let TypeReferenceNode::Named { symbol, .. } =
+                let sign = match sign {
+                    numerics::integer_carrier::IntegerSign::Signed => IntegerSign::Signed,
+                    numerics::integer_carrier::IntegerSign::Unsigned => IntegerSign::Unsigned,
+                };
+                if let TypeReferenceNode::Named { symbol, .. } =
                     typed.type_reference_table.type_reference(*argument)
-                else {
-                    return unserved("integer width without an owned const binder");
-                };
-                let key = (symbol.arena_index(), symbol.generation());
-                let Ok(position) = self.const_scope.binary_search_by_key(&key, |binding| {
-                    (binding.symbol.arena_index(), binding.symbol.generation())
-                }) else {
-                    return unserved("integer width without an owned const u64 binder");
-                };
-                if self.const_scope[position].scalar_type
-                    != ScalarType::Integer(IntegerType::width_binder())
                 {
-                    return Err(crate::reject(
-                        id,
-                        no_span,
-                        "an integer width family requires a `const u64` width parameter",
-                    ));
+                    let key = (symbol.arena_index(), symbol.generation());
+                    let Ok(position) = self.const_scope.binary_search_by_key(&key, |binding| {
+                        (binding.symbol.arena_index(), binding.symbol.generation())
+                    }) else {
+                        return unserved("integer width without an owned const u64 binder");
+                    };
+                    if self.const_scope[position].scalar_type
+                        != ScalarType::Integer(IntegerType::width_binder())
+                    {
+                        return Err(crate::reject(
+                            id,
+                            no_span,
+                            "an integer width family requires a `const u64` width parameter",
+                        ));
+                    }
+                    return Ok(ScalarType::Integer(IntegerType::parameterized(
+                        sign,
+                        semantic_vocabulary::WidthParameter {
+                            owner: self.const_scope[position].owner,
+                            value: self.const_scope[position].value,
+                        },
+                    )));
                 }
-                Ok(ScalarType::Integer(IntegerType::parameterized(
-                    match sign {
-                        numerics::integer_carrier::IntegerSign::Signed => IntegerSign::Signed,
-                        numerics::integer_carrier::IntegerSign::Unsigned => IntegerSign::Unsigned,
-                    },
-                    semantic_vocabulary::WidthParameter {
-                        owner: self.const_scope[position].owner,
-                        value: self.const_scope[position].value,
-                    },
-                )))
+                let identity = typed.normalized_type_identity_text(*argument);
+                if let Some(open) = self
+                    .open_widths
+                    .iter()
+                    .find(|open| open.identity == identity)
+                {
+                    return Ok(ScalarType::Integer(IntegerType::parameterized(
+                        sign,
+                        semantic_vocabulary::WidthParameter {
+                            owner: open.owner,
+                            value: open.value,
+                        },
+                    )));
+                }
+                unserved("integer width without an owned const binder")
             }
             TypeReferenceNode::ConstExpression(_) => unserved("const expression"),
             TypeReferenceNode::Callable { contract } => {
