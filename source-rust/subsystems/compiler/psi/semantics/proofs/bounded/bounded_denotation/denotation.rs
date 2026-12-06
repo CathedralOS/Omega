@@ -495,6 +495,16 @@ impl Denotation {
         let op = self.constant(clamp.int_clamp_nonneg);
         Ok(self.app(op, value))
     }
+    pub(super) fn clamp_range_term(
+        &mut self,
+        lo: TermHandle,
+        hi: TermHandle,
+        value: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (_, _, clamp) = self.integer_clamp_laws()?;
+        let op = self.constant(clamp.int_clamp_range);
+        Ok(self.arena.apply_arguments(op, &[lo, hi, value]))
+    }
     pub(super) fn pow2_term(
         &mut self,
         exponent: TermHandle,
@@ -1933,12 +1943,14 @@ impl Denotation {
             Unary(IntegerOperation),
             Left(Option<BinaryOp>, Option<IntegerOperation>, &'a ScalarTerm),
             LeftClampSub(&'a ScalarTerm),
+            LeftClampRange(BinaryOp, IntegerType, &'a ScalarTerm),
             LeftQuot(&'a ScalarTerm),
             LeftRem(&'a ScalarTerm),
             LeftBitAnd(&'a ScalarTerm),
             LeftBitOr(&'a ScalarTerm),
             Right(Option<BinaryOp>, Option<IntegerOperation>, TermHandle),
             RightClampSub(TermHandle),
+            RightClampRange(BinaryOp, IntegerType, TermHandle),
             RightQuot(TermHandle),
             RightRem(TermHandle),
             RightBitAnd(TermHandle),
@@ -1980,6 +1992,33 @@ impl Denotation {
                         right,
                     } if scalar_type.sign() == IntegerSign::Unsigned => {
                         pending.push(Pending::LeftClampSub(right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::SaturatingIntegerAdd {
+                        scalar_type,
+                        left,
+                        right,
+                    } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
+                        pending.push(Pending::LeftClampRange(BinaryOp::Add, *scalar_type, right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::SaturatingIntegerSubtract {
+                        scalar_type,
+                        left,
+                        right,
+                    } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
+                        pending.push(Pending::LeftClampRange(BinaryOp::Sub, *scalar_type, right));
+                        cur = left;
+                        continue 'enter;
+                    }
+                    ScalarTerm::SaturatingIntegerMultiply {
+                        scalar_type,
+                        left,
+                        right,
+                    } if scalar_type.is_computational() && scalar_type.bits().is_some() => {
+                        pending.push(Pending::LeftClampRange(BinaryOp::Mul, *scalar_type, right));
                         cur = left;
                         continue 'enter;
                     }
@@ -2050,6 +2089,11 @@ impl Denotation {
                         cur = r;
                         continue 'enter;
                     }
+                    Some(Pending::LeftClampRange(op, ty, r)) => {
+                        pending.push(Pending::RightClampRange(op, ty, val));
+                        cur = r;
+                        continue 'enter;
+                    }
                     Some(Pending::LeftQuot(r)) => {
                         pending.push(Pending::RightQuot(val));
                         cur = r;
@@ -2077,6 +2121,14 @@ impl Denotation {
                     Some(Pending::RightClampSub(l)) => {
                         let diff = self.binary_terms(BinaryOp::Sub, l, val)?;
                         val = self.clamp_nonneg_term(diff)?;
+                    }
+                    Some(Pending::RightClampRange(op, ty, l)) => {
+                        let raw = self.binary_terms(op, l, val)?;
+                        let lo = ty.minimum_big().expect("fixed-width minimum");
+                        let hi = ty.maximum_big().expect("fixed-width maximum");
+                        let lo_t = self.math_literal(lo)?;
+                        let hi_t = self.math_literal(hi)?;
+                        val = self.clamp_range_term(lo_t, hi_t, raw)?;
                     }
                     Some(Pending::RightQuot(l)) => val = self.int_quot_terms(l, val)?,
                     Some(Pending::RightRem(l)) => val = self.int_rem_terms(l, val)?,
