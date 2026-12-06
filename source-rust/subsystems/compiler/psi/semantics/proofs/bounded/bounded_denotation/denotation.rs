@@ -2414,14 +2414,7 @@ impl Denotation {
                 self.id(self.two, result, expected_bit)
             }
             Proposition::IntegerIeeeFloatExact { source, target } => {
-                let pos = self.interned_keyed(
-                    |s| &mut s.tables.integer_float_exact,
-                    *target,
-                    |s| {
-                        let int = s.integer_constant()?;
-                        Ok(s.pi(int, s.type_zero))
-                    },
-                )?;
+                let pos = self.integer_float_exact_predicate(*target)?;
                 let exact = self.constant(pos);
                 let source = self.fixed_scalar_term(source)?;
                 self.app(exact, source)
@@ -2511,6 +2504,74 @@ impl Denotation {
     ) -> Result<TermHandle, BoundedDenotationError> {
         let p = self.interned_keyed(|s| &mut s.decisions, ty, |_| Ok(ty))?;
         Ok(self.constant(p))
+    }
+
+    /// Defines `exact(target) : Int -> Type0` in the mathematical kernel as the
+    /// exact IEEE-754 integer representability witness:
+    /// `Σ(s : Int). Σ(e : Int). 0 <= e × s * 2^e = n × -2^p <= s <= 2^p × -2^(e_max+1) < n < 2^(e_max+1)`.
+    pub(super) fn integer_float_exact_predicate(
+        &mut self,
+        target: IeeeFloatFormat,
+    ) -> Result<u32, BoundedDenotationError> {
+        if let Some(&pos) = self.tables.integer_float_exact.get(&target) {
+            return Ok(pos);
+        }
+        let (precision, maximum_exponent) = match target {
+            IeeeFloatFormat::Binary32 => (24u64, 127u64),
+            IeeeFloatFormat::Binary64 => (53u64, 1023u64),
+        };
+        let (core, _, _, pow2) = self.ensure_integer_pow2_laws()?;
+        let int = self.constant(core.int);
+        let int_le = self.constant(core.int_le);
+        let int_lt = self.constant(core.int_lt);
+        let int_mul = self.constant(core.int_mul);
+        let int_neg = self.constant(core.int_neg);
+        let int_pow2 = self.constant(pow2.int_pow2);
+
+        let zero = self.binary_term(false, 0)?;
+        let p_big = BigInt::from_u64(1).shl_bits(precision as usize);
+        let p_bound = self.math_literal(p_big.clone())?;
+        let neg_p_bound = self.math_literal(p_big.negate())?;
+        let exp_limit = self.math_literal(BigInt::from_u64(maximum_exponent + 1))?;
+        let exp_bound = self.app(int_pow2, exp_limit);
+        let neg_exp_bound = self.app(int_neg, exp_bound);
+
+        let n7 = self.var(7);
+        let c6 = self.arena.apply_binary(int_lt, n7, exp_bound);
+
+        let n6 = self.var(6);
+        let c5 = self.arena.apply_binary(int_lt, neg_exp_bound, n6);
+        let t5 = self.sigma(c5, c6);
+
+        let s4 = self.var(4);
+        let c4 = self.arena.apply_binary(int_le, s4, p_bound);
+        let t4 = self.sigma(c4, t5);
+
+        let s3 = self.var(3);
+        let c3 = self.arena.apply_binary(int_le, neg_p_bound, s3);
+        let t3 = self.sigma(c3, t4);
+
+        let n3 = self.var(3);
+        let s2 = self.var(2);
+        let e1 = self.var(1);
+        let pow2_e1 = self.app(int_pow2, e1);
+        let prod = self.arena.apply_binary(int_mul, s2, pow2_e1);
+        let c2 = self.id(int, prod, n3);
+        let t2 = self.sigma(c2, t3);
+
+        let e0 = self.var(0);
+        let c1 = self.arena.apply_binary(int_le, zero, e0);
+        let t1 = self.sigma(c1, t2);
+
+        let sig_e = self.sigma(int, t1);
+        let sig_s = self.sigma(int, sig_e);
+        let body = self.lam(int, sig_s);
+        let ty = self.pi(int, self.type_zero);
+
+        let pos = self.position()?;
+        self.declarations.push(Declaration::definition(0, ty, body));
+        self.tables.integer_float_exact.insert(target, pos);
+        Ok(pos)
     }
 
     pub(super) fn carrier_bound(
