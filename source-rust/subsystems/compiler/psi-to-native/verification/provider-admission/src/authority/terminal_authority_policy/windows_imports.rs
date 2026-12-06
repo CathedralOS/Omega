@@ -46,9 +46,7 @@ fn reviewed_imports() -> &'static [ReviewedImport] {
             (b"kernel32.dll", b"SetLastError", &[]),
             (b"kernel32.dll", b"GetCurrentProcess", &[]),
             (b"kernel32.dll", b"GetCommandLineA", &[]),
-            (b"kernel32.dll", b"GetCommandLineW", &[]),
             (b"kernel32.dll", b"lstrcpynA", &[]),
-            (b"kernel32.dll", b"lstrcpynW", &[]),
             (b"ntdll.dll", b"RtlNtStatusToDosError", &[]),
             (b"kernel32.dll", b"WideCharToMultiByte", &[]),
             // Preserve the existing Time and Console cohort coverage while
