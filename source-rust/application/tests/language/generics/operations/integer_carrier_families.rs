@@ -459,6 +459,19 @@ machine pos_u(x: u) -> u in Pos requires x != 0 { x as +Pos }",
 
 #[test]
 fn const_expressions_closed_by_machine_specialization_settle_widths_extents_and_record_fields() {
+    fn assert_refusal(source: &str, expected_reason: &str) {
+        let (out, report) = program::invoke(source, &["--check"]);
+        assert_eq!(out.status.code(), Some(1), "{source}\n{report}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let first = stderr
+            .lines()
+            .find_map(|line| line.trim_start().strip_prefix("error: "));
+        assert!(
+            first.is_some_and(|reason| reason.contains(expected_reason)),
+            "expected {expected_reason:?} in the first error for {source}\n{report}"
+        );
+    }
+
     // Positive cases: `bits::<T>()` closed by specialization in an integer
     // width (`u<bits::<T>()>`), a fixed array extent (`[u8; bits::<T>()]`),
     // and a generic record field (`data Box<T> { value: u<bits::<T>()>; }`).
@@ -537,30 +550,14 @@ machine zero<T>() -> u64 ensures result == 0u64 { 0u64 }
 data Box<T> { value: u<zero::<T>()>; }
 machine main() { let _: Box<bool> = Box::<bool> { value: 0u1 }; }",
     ] {
-        let (out, report) = program::invoke(case, &["--check"]);
-        assert!(
-            !out.status.success(),
-            "expected zero-width refusal: {case}\n{report}"
-        );
-        assert!(
-            report.contains("positive u64"),
-            "expected positive-width diagnostic, got:\n{report}"
-        );
+        assert_refusal(case, "positive u64");
     }
-    let (out, report) = program::invoke(
+    assert_refusal(
         r"
 machine unproved<T>() -> u64 { 13u64 }
 machine keep<T>(x: u<unproved::<T>()>) -> u<unproved::<T>()> { x }
 machine main() { let _: u13 = keep::<bool>(5u13); }",
-        &["--check"],
-    );
-    assert!(
-        !out.status.success(),
-        "expected unproved-width positivity refusal:\n{report}"
-    );
-    assert!(
-        report.contains("is positive"),
-        "expected width positivity refusal, got:\n{report}"
+        "is positive",
     );
 
     // Negative twin 3: mismatched concrete carrier for specialized width, extent,
