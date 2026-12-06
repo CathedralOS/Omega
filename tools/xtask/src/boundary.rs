@@ -8,6 +8,7 @@ mod driver_calls;
 mod linear_pipeline;
 mod native_stages;
 mod psi_ir;
+mod source_pipeline;
 
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -1507,6 +1508,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         violations.extend(psi_ir::violations(&root)?);
         violations.extend(pipeline_dependency_violations(&metadata)?);
         violations.extend(source_subsystem_violations(&root));
+        violations.extend(source_pipeline::violations(&root));
         if ownership_only {
             return Ok(violations);
         }
