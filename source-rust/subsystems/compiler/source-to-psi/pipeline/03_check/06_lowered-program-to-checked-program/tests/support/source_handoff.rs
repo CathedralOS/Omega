@@ -147,7 +147,9 @@ impl Program {
             for (path, text) in [
                 (
                     "core/integer/integer.omg",
-                    include_str!("../../../../../../../../../source/library/core/integer/integer.omg"),
+                    include_str!(
+                        "../../../../../../../../../source/library/core/integer/integer.omg"
+                    ),
                 ),
                 (
                     "core/numeric_policy/numeric_policy.omg",
