@@ -175,6 +175,66 @@ struct CallInputs<'a> {
     remaining: &'a std::sync::atomic::AtomicUsize,
 }
 
+/// Flat table keyed by `MachineId`, keeping sorted order without tree nodes.
+pub(crate) struct MachineTable<T> {
+    rows: Vec<(MachineId, T)>,
+}
+
+impl<T> MachineTable<T> {
+    pub(crate) fn new() -> Self {
+        Self { rows: Vec::new() }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.rows.clear();
+    }
+
+    pub(crate) fn contains_key(&self, id: &MachineId) -> bool {
+        self.rows.binary_search_by_key(id, |(key, _)| *key).is_ok()
+    }
+
+    pub(crate) fn get(&self, id: &MachineId) -> Option<&T> {
+        self.rows
+            .binary_search_by_key(id, |(key, _)| *key)
+            .ok()
+            .map(|index| &self.rows[index].1)
+    }
+
+    pub(crate) fn get_mut(&mut self, id: &MachineId) -> Option<&mut T> {
+        self.rows
+            .binary_search_by_key(id, |(key, _)| *key)
+            .ok()
+            .map(|index| &mut self.rows[index].1)
+    }
+
+    pub(crate) fn insert(&mut self, id: MachineId, value: T) -> Option<T> {
+        match self.rows.binary_search_by_key(&id, |(key, _)| *key) {
+            Ok(index) => Some(std::mem::replace(&mut self.rows[index].1, value)),
+            Err(index) => {
+                self.rows.insert(index, (id, value));
+                None
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&MachineId, &T)> {
+        self.rows.iter().map(|(id, value)| (id, value))
+    }
+}
+
+impl<T> std::ops::Index<&MachineId> for MachineTable<T> {
+    type Output = T;
+
+    fn index(&self, id: &MachineId) -> &Self::Output {
+        self.get(id).expect("no entry found for MachineId")
+    }
+}
+
 pub(crate) struct Replay<'a> {
     pub(crate) types: &'a [StructuralTypeDeclaration],
     pub(crate) type_index: ReplayTypeIndex<'a>,
@@ -188,7 +248,7 @@ pub(crate) struct Replay<'a> {
     /// `ModuleSummaries` and a publication each clone only the `Arc`. Adding
     /// a storage frame later copies the summary first if anything else
     /// still holds it (`Arc::make_mut`).
-    pub(crate) summaries: BTreeMap<MachineId, Option<Arc<Summary>>>,
+    pub(crate) summaries: MachineTable<Option<Arc<Summary>>>,
     /// Completed summaries (with write frames attached) from earlier
     /// bottom-up DAG nodes in `derive_write_frames`, indexed by `MachineId::get()`.
     pub(crate) precomputed: Option<&'a [std::sync::OnceLock<Option<Arc<Summary>>>]>,
@@ -196,7 +256,7 @@ pub(crate) struct Replay<'a> {
     /// workers, indexed by `MachineId::get()`.
     pub(crate) precomputed_graphs:
         Option<&'a [std::sync::OnceLock<Option<Arc<[DescriptorPosition]>>>]>,
-    pub(crate) snapshots: BTreeMap<MachineId, PreparedStateCache>,
+    pub(crate) snapshots: MachineTable<PreparedStateCache>,
     /// Local validated graph postorder cache when neither `shared` nor
     /// `precomputed_graphs` is attached, indexed by `MachineId::get()`.
     validated_graphs: std::sync::Mutex<Vec<Option<Option<Arc<[DescriptorPosition]>>>>>,
@@ -343,10 +403,10 @@ impl<'a> Replay<'a> {
             call_inputs: None,
             slice_rows: Some(ReplaySliceRows::Borrowed(slice_rows)),
             machines,
-            summaries: BTreeMap::new(),
+            summaries: MachineTable::new(),
             precomputed: None,
             precomputed_graphs: None,
-            snapshots: BTreeMap::new(),
+            snapshots: MachineTable::new(),
             validated_graphs: std::sync::Mutex::new(Vec::new()),
             shared: None,
             requested: Vec::new(),
@@ -368,10 +428,10 @@ impl<'a> Replay<'a> {
                 .as_slice()
                 .map(|rows| ReplaySliceRows::Owned(SliceRowsById::new(rows))),
             machines,
-            summaries: BTreeMap::new(),
+            summaries: MachineTable::new(),
             precomputed: None,
             precomputed_graphs: None,
-            snapshots: BTreeMap::new(),
+            snapshots: MachineTable::new(),
             validated_graphs: std::sync::Mutex::new(Vec::new()),
             shared: None,
             requested: Vec::new(),

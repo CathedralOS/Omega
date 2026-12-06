@@ -22,7 +22,9 @@ machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_author
             _ -> done()
         }
     }
-    machine scale_positive(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine scale_positive(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping)
+    requires (divisor as - |numeric_policy|::Wrapping) > 0
+    terminates? {
         transition value / divisor >= 10 && divisor <= 100000000 {
             true -> scale(value, divisor * 10),
             _ -> digit(value, divisor)
@@ -34,7 +36,9 @@ machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_author
             _ -> done()
         }
     }
-    machine digit_positive(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine digit_positive(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping)
+    requires (divisor as - |numeric_policy|::Wrapping) > 0
+    terminates? {
         |console|::Console::write_byte((value / divisor % 10 + 48) as - |numeric_policy|::Wrapping);
         transition divisor > 1 {
             true -> digit(value, divisor / 10),
@@ -70,7 +74,9 @@ public machine report(problem: @|model|::Problem, plan: @|model|::Plan) reaches 
         }
     }
     machine emit(problem: @|model|::Problem, plan: @|model|::Plan,
-               time: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) terminates? {
+               time: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping)
+    requires (divisor as - |numeric_policy|::Wrapping) > 0
+    terminates? {
         let action: i32 in |numeric_policy|::Wrapping = plan.code / divisor % 3 - 1;
         let next: i32 in |numeric_policy|::Wrapping = position + action + problem.drift;
         |console|::Console::write("step="); number(time);

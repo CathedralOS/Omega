@@ -479,7 +479,7 @@ mod callback_contract_recovery_tests {
                 symbol: callback,
                 name: Identifier::from("Step"),
                 kind: TypeParameterKind::Machine {
-                    contract: MachineParameterContract::Structural(required),
+                    contract: MachineParameterContract::Structural(Box::new(required)),
                 },
                 ..Default::default()
             },

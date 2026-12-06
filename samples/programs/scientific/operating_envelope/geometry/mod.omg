@@ -57,7 +57,7 @@ public machine load(envelope: @mutable Envelope, packet: @|mod|::Packet) -> bool
         }
     }
     machine coefficients(envelope: @mutable Envelope, packet: @|mod|::Packet,
-                       index: i32 in |numeric_policy|::Wrapping, offset: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+                       index: i32 in |numeric_policy|::Wrapping, offset: i32 in |numeric_policy|::Wrapping) -> bool requires offset >= 0 && offset < 24 && index >= 0 && index < 8 terminates? {
         let a: i32 = packet.values[offset as - |numeric_policy|::Wrapping];
         let b: i32 = packet.values[(offset + 1) as - |numeric_policy|::Wrapping];
         let limit: i32 = packet.values[(offset + 2) as - |numeric_policy|::Wrapping];
@@ -67,7 +67,7 @@ public machine load(envelope: @mutable Envelope, packet: @|mod|::Packet) -> bool
         }
     }
     machine assign(envelope: @mutable Envelope, packet: @|mod|::Packet, index: i32 in |numeric_policy|::Wrapping,
-                 a: i32, b: i32, limit: i32) -> bool terminates? {
+                 a: i32, b: i32, limit: i32) -> bool requires index >= 0 && index < 8 terminates? {
         envelope.a[index as - |numeric_policy|::Wrapping] = |float_operations|::F64::from_i32(a);
         envelope.b[index as - |numeric_policy|::Wrapping] = |float_operations|::F64::from_i32(b);
         envelope.limit[index as - |numeric_policy|::Wrapping] = |float_operations|::F64::from_i32(limit) / 1000000.0;
@@ -80,7 +80,7 @@ machine append(envelope: @mutable Envelope, x: f64, y: f64) {
         true -> write(envelope, x, y),
         _ -> overflow(envelope)
     }
-    machine write(envelope: @mutable Envelope, x: f64, y: f64) {
+    machine write(envelope: @mutable Envelope, x: f64, y: f64) requires envelope.scratch_count >= 0 && envelope.scratch_count < 32 {
         envelope.scratch_x[envelope.scratch_count as - |numeric_policy|::Wrapping] = x;
         envelope.scratch_y[envelope.scratch_count as - |numeric_policy|::Wrapping] = y;
         envelope.scratch_count = envelope.scratch_count + 1;
@@ -122,7 +122,7 @@ public machine solve(envelope: @mutable Envelope) terminates? {
         }
     }
     machine classify(envelope: @mutable Envelope, index: i32 in |numeric_policy|::Wrapping,
-                   vertex: i32 in |numeric_policy|::Wrapping, next: i32 in |numeric_policy|::Wrapping) terminates? {
+                   vertex: i32 in |numeric_policy|::Wrapping, next: i32 in |numeric_policy|::Wrapping) requires vertex >= 0 && vertex < 32 && next >= 0 && next < 32 && index >= 0 && index < 8 terminates? {
         let start_x: f64 = envelope.x[vertex as - |numeric_policy|::Wrapping]; let start_y: f64 = envelope.y[vertex as - |numeric_policy|::Wrapping];
         let end_x: f64 = envelope.x[next as - |numeric_policy|::Wrapping]; let end_y: f64 = envelope.y[next as - |numeric_policy|::Wrapping];
         let start_distance: f64 = envelope.a[index as - |numeric_policy|::Wrapping] * start_x + envelope.b[index as - |numeric_policy|::Wrapping] * start_y - envelope.limit[index as - |numeric_policy|::Wrapping];
@@ -161,7 +161,7 @@ public machine solve(envelope: @mutable Envelope) terminates? {
             _ -> next_constraint(envelope, index)
         }
     }
-    machine copy_vertex(envelope: @mutable Envelope, index: i32 in |numeric_policy|::Wrapping, vertex: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine copy_vertex(envelope: @mutable Envelope, index: i32 in |numeric_policy|::Wrapping, vertex: i32 in |numeric_policy|::Wrapping) requires vertex >= 0 && vertex < 32 terminates? {
         envelope.x[vertex as - |numeric_policy|::Wrapping] = envelope.scratch_x[vertex as - |numeric_policy|::Wrapping];
         envelope.y[vertex as - |numeric_policy|::Wrapping] = envelope.scratch_y[vertex as - |numeric_policy|::Wrapping];
         transition { _ -> copy(envelope, index, vertex + 1) }
@@ -191,7 +191,7 @@ public machine solve(envelope: @mutable Envelope) terminates? {
         }
     }
     machine area_edge(envelope: @mutable Envelope, vertex: i32 in |numeric_policy|::Wrapping,
-                    next: i32 in |numeric_policy|::Wrapping, twice_area: f64) terminates? {
+                    next: i32 in |numeric_policy|::Wrapping, twice_area: f64) requires vertex >= 0 && vertex < 32 && next >= 0 && next < 32 terminates? {
         let x: f64 = envelope.x[vertex as - |numeric_policy|::Wrapping]; let y: f64 = envelope.y[vertex as - |numeric_policy|::Wrapping];
         let cross: f64 = x * envelope.y[next as - |numeric_policy|::Wrapping] - y * envelope.x[next as - |numeric_policy|::Wrapping];
         transition x <= 0.0 - envelope.bound + 0.000000001 || x >= envelope.bound - 0.000000001

@@ -180,7 +180,9 @@ impl ExpressionTableLowerer<'_, '_> {
                 None => types.infer(subject)?,
             };
             let table = &self.target_trees.type_reference_table;
-            let selected = match declared.map(|declared| crate::expressions::call_results::peel(program, declared)) {
+            let selected = match declared
+                .map(|declared| crate::expressions::call_results::peel(program, declared))
+            {
                 Some(TypeReference::Named { symbol, .. }) => Some(*symbol),
                 Some(TypeReference::Generic(application)) => Some(application.base_symbol),
                 Some(_) => None,

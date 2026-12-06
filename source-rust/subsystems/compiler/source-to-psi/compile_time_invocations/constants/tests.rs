@@ -2043,3 +2043,25 @@ fn failing_constant_preserves_its_own_error_when_unrelated_provider_reads_it() {
         "expected constant overflow refusal without unrelated-provider masking, got: {joined}"
     );
 }
+
+#[test]
+fn constant_shift_left_large_count_succeeds() {
+    let source = "const M: u64 = (1u64 << 15) | (1u64 << 16) | (1u64 << 17);\n\
+                  machine main() -> u64 { M }\n";
+    let mut program = typed_source(source);
+    let entry = program.realized_machine_named("main").unwrap().symbol;
+    let entries = [entry];
+    let mut accounting = SourceCompletionAccounting::default();
+    let result = evaluate_demanded_values(
+        &mut program,
+        &ValueDemand {
+            compilation: request(&entries),
+            constant_providers: Default::default(),
+            layout_scopes: &[],
+            authority: None,
+            source_consent: None,
+        },
+        &mut accounting,
+    );
+    assert!(result.is_ok(), "unexpected failure: {:?}", result.err());
+}

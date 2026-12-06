@@ -42,7 +42,7 @@ fn an_empty_generic_result_cannot_discard_its_owned_argument() {
     let (line, declaration) = source
         .lines()
         .enumerate()
-        .find(|(_, line)| line.starts_with("machine observe<T>"))
+        .find(|(_, line)| line.starts_with("machine observe<T [linear]>"))
         .unwrap();
     let column = declaration.find("Outcome::Missing").unwrap() + 1;
     let location = format!("main.omg:{}:{column}", line + 1);
@@ -54,7 +54,7 @@ fn an_empty_generic_result_cannot_discard_its_owned_argument() {
     );
     assert!(
         report.contains(
-            "normal edge cannot implicitly dispose storage without an authorized disposition"
+            "a linear value is still held when this path leaves its storage, and nothing consumes it"
         ),
         "{report}"
     );

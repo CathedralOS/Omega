@@ -49,7 +49,7 @@ fn domain_operators_keep_their_declaring_module_and_visibility() {
     let refused = run(scratch.path());
     assert!(!refused.status.success(), "{refused:?}");
     let report = String::from_utf8(refused.stderr).unwrap();
-    assert!(report.contains("no operator `+` is declared"), "{report}");
+    assert!(report.contains("with no declared `+`"), "{report}");
     let source = std::fs::read_to_string(scratch.path().join("app/main.omg")).unwrap();
     let (index, line) = source
         .lines()

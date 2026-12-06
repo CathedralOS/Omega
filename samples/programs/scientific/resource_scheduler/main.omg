@@ -68,7 +68,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine row(main: @mutable Main, problem: @|model|::Problem, result: @|model|::Schedule,
-               index: i32 in |numeric_policy|::Wrapping) terminates? {
+               index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 4 terminates? {
         |console|::Console::write("TASK ");
         print_number(main, index);
         |console|::Console::write(" START ");

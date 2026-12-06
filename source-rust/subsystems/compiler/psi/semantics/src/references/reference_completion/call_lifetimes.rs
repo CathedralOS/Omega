@@ -881,65 +881,86 @@ fn reference_call_lifetimes_with_index(
                         Some(requirement),
                     )
                 } else {
-                    let mut contents = analysis.result_contents(module, callee.id).ok_or_else(|| {
-                    // A dependency can fail before its return sources are
-                    // exported. Keep that flow's actual machine and site.
-                    analysis.flow(callee.id).err().unwrap_or_else(|| {
-                        refuse("returned reference callee has no complete actual source correspondence")
-                    })
-                })?;
-                    let mut actual = if has_reference_contents {
-                        super::super::reference_origins::reference_result_contents(
-                            &module.types.structural_types,
-                            &callee.structural_parameters,
-                            signature,
-                            &contents,
-                        )
-                        .map_err(refuse)?
-                    } else {
-                        Vec::new()
+                    let contents = match analysis.result_contents(module, callee.id) {
+                        Some(contents) => Some(contents),
+                        None if !returns_reference
+                            && signature.reference_sources.is_empty()
+                            && analysis.has_no_normal_body_observation(callee.id) =>
+                        {
+                            // A view-returning callee whose complete body replay
+                            // observed no normal exit never returns a live view,
+                            // matching stage 05's reference-source publication.
+                            None
+                        }
+                        None => {
+                            // A dependency can fail before its return sources are
+                            // exported. Keep that flow's actual machine and site.
+                            return Err(analysis.flow(callee.id).err().unwrap_or_else(|| {
+                                refuse("returned reference callee has no complete actual source correspondence")
+                            }));
+                        }
                     };
-                    if actual != signature.reference_sources {
-                        return Err(refuse(
-                            "returned reference header differs from its actual body origins",
-                        ));
-                    }
-                    let public = call
-                        .required_contract
-                        .filter(|_| returns_reference)
-                        .map(|required| {
-                            super::super::selected_reference_result(
-                                module, caller.id, callee.id, required,
+                    if let Some(mut contents) = contents {
+                        let mut actual = if has_reference_contents {
+                            super::super::reference_origins::reference_result_contents(
+                                &module.types.structural_types,
+                                &callee.structural_parameters,
+                                signature,
+                                &contents,
                             )
-                        })
-                        .transpose()
-                        .map_err(refuse)?;
-                    if let Some(public) = &public {
-                        public
-                            .validate_actual_sources(&callee.structural_parameters, &actual)
+                            .map_err(refuse)?
+                        } else {
+                            Vec::new()
+                        };
+                        if actual != signature.reference_sources {
+                            return Err(refuse(
+                                "returned reference header differs from its actual body origins",
+                            ));
+                        }
+                        let public = call
+                            .required_contract
+                            .filter(|_| returns_reference)
+                            .map(|required| {
+                                super::super::selected_reference_result(
+                                    module, caller.id, callee.id, required,
+                                )
+                            })
+                            .transpose()
                             .map_err(refuse)?;
-                    } else if actual.iter().any(|mapping| mapping.sources.len() > 1) {
-                        // The declaration covers every call. The loans created
-                        // by this invocation follow its actual return paths.
-                        contents.slots = analysis
-                            .result_slots_at_call(caller.id, at, operation.id)
-                            .ok_or_else(|| {
-                                refuse("returned reference lacks its call-specific origins")
-                            })?;
-                        actual = super::super::reference_origins::reference_result_contents(
-                            &module.types.structural_types,
-                            &callee.structural_parameters,
-                            signature,
-                            &contents,
+                        if let Some(public) = &public {
+                            public
+                                .validate_actual_sources(&callee.structural_parameters, &actual)
+                                .map_err(refuse)?;
+                        } else if actual.iter().any(|mapping| mapping.sources.len() > 1) {
+                            // The declaration covers every call. The loans created
+                            // by this invocation follow its actual return paths.
+                            contents.slots = analysis
+                                .result_slots_at_call(caller.id, at, operation.id)
+                                .ok_or_else(|| {
+                                    refuse("returned reference lacks its call-specific origins")
+                                })?;
+                            actual = super::super::reference_origins::reference_result_contents(
+                                &module.types.structural_types,
+                                &callee.structural_parameters,
+                                signature,
+                                &contents,
+                            )
+                            .map_err(refuse)?;
+                        }
+                        (
+                            callee.structural_parameters.as_slice(),
+                            Some(contents.slots),
+                            actual,
+                            public,
                         )
-                        .map_err(refuse)?;
+                    } else {
+                        (
+                            callee.structural_parameters.as_slice(),
+                            Some(Vec::new()),
+                            Vec::new(),
+                            None,
+                        )
                     }
-                    (
-                        callee.structural_parameters.as_slice(),
-                        Some(contents.slots),
-                        actual,
-                        public,
-                    )
                 }
             }
         }

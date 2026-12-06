@@ -105,7 +105,7 @@ fn selected_block_writes_survive_the_join() {
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains("writing to an immutable owned binding requires `mutable`")
-            && report.contains("main.omg:6:27"),
+            && report.contains("main.omg:7:35"),
         "{report}"
     );
 }
@@ -130,13 +130,13 @@ fn a_read_after_distinct_bounded_writes_preserves_their_common_range() {
             "stock.value = 4294967295;",
             "main.omg:12:7",
         ),
-        ("count = 8;", "count = 4294967295;", "main.omg:32:11"),
+        ("count = 8;", "count = 4294967295;", "main.omg:33:11"),
         (
             "cell.value = 5;",
             "cell.value = 4294967295;",
-            "main.omg:44:7",
+            "main.omg:45:7",
         ),
-        ("stored = 10;", "stored = 4294967295;", "main.omg:72:28"),
+        ("stored = 10;", "stored = 4294967295;", "main.omg:73:28"),
     ] {
         assert_eq!(source.matches(old).count(), 1, "{old}");
         let (output, report) = invoke(&source.replace(old, new), &["--check"]);
@@ -152,7 +152,7 @@ fn a_read_after_distinct_bounded_writes_preserves_their_common_range() {
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains("owned storage is used after its value was transferred or consumed")
-            && report.contains("main.omg:23:15"),
+            && report.contains("main.omg:24:15"),
         "{report}"
     );
 }

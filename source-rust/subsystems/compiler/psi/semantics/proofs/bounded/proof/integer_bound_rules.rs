@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use super::dispatched_rule;
 use super::integer_math_normalization::{lower_integer_math_literal, lower_integer_math_relation};
 use super::{AcceptanceBuilder, AcceptedProofRule, ProofError, RuleScope};
@@ -360,7 +358,7 @@ pub(crate) fn correlated_forbidden_roots_relation(
     context: &PropositionContext,
     assumptions: &[Proposition],
     semantic_axioms: &[Proposition],
-    machine_parameter_values: &BTreeSet<ValueId>,
+    machine_parameter_values: &[ValueId],
     witness: &IntegerCorrelatedForbiddenRootWitness,
     conclusion: &Proposition,
 ) -> Result<(CorrelatedCitations, CheckedIntegerCorrelatedForbiddenRoots), ProofError> {

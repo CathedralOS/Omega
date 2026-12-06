@@ -23,7 +23,7 @@ rewrote units, with its rewrite candidates, ledger, ownership frontiers and
 pre-physical manifest, is available in Git history.
 */
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 use abstract_operations::{
     AbstractFunction, AbstractFunctionResult, AbstractOperation, AbstractOperationPlan,

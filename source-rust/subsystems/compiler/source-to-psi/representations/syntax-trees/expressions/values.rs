@@ -180,6 +180,14 @@ impl ExpressionTable {
         Self::new_with_generation(1)
     }
 
+    pub(crate) fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
+        let expressions = source_bytes / 28;
+        self.expressions.reserve(expressions);
+        self.source_spans.reserve(expressions);
+        self.expression_handles.reserve(source_bytes / 40);
+        self.identifier_path_members.reserve(source_bytes / 48);
+    }
+
     pub fn insert(&mut self, expression: ExpressionNode) -> ExpressionHandle {
         let handle = self.expressions.insert(expression);
         let source_span = self.source_spans.append(SourceSpan::default());
@@ -375,7 +383,7 @@ pub enum ExpressionNode {
         application: Option<Box<StaticSymbolApplication>>,
     },
     Range(TableRangeExpression),
-    RequirementBinding(TableRequirementBinding),
+    RequirementBinding(Box<TableRequirementBinding>),
     StructLiteral(TableStructLiteral),
     String(source_text::SourceBytes),
     Unary(TableUnaryExpression),
@@ -552,14 +560,14 @@ pub struct TableMembershipExpression {
 pub struct TableMemberExpression {
     pub receiver: ExpressionHandle,
     pub access_source_span: SourceSpan,
-    pub qualifier: Option<Identifier>,
+    pub qualifier: Option<Box<Identifier>>,
     pub member: Identifier,
     /// Set on the read a positional pattern generates for one binding: the
     /// field at this place in the receiver's declaration order. `member` is
     /// then empty, because the pattern wrote a binding name and no field
     /// name, and a lookup by name must find nothing.
     pub position: Option<u32>,
-    pub case_variant: Option<Identifier>,
+    pub case_variant: Option<Box<Identifier>>,
 }
 
 #[derive(
@@ -574,6 +582,7 @@ pub struct TableCallExpression {
     pub receiver: ExpressionHandle,
     pub target: Identifier,
     pub target_is_static: bool,
+    pub lifetime_arguments: Box<[Identifier]>,
     pub machine_arguments: Box<[StaticMachineArgument]>,
     pub arguments: HandleSpan<ExpressionHandle>,
     pub evidence_arguments: Box<[Identifier]>,

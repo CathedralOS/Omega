@@ -91,7 +91,7 @@ public machine load_spectrum(application: @mutable |model|::Spectrometer) -> boo
             false -> configuration(application)
         }
     }
-    machine sample(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine sample(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 16 terminates? {
         let value: i32 in |numeric_policy|::Wrapping = application.raw[index as - |numeric_policy|::Wrapping];
         transition value >= 0 && value <= 1000 {
             true -> save(application, index, value),
@@ -99,7 +99,7 @@ public machine load_spectrum(application: @mutable |model|::Spectrometer) -> boo
         }
     }
     machine save(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
-               value: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+               value: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 16 terminates? {
         application.spectrum.samples[index as - |numeric_policy|::Wrapping] = |float_operations|::F64::from_i32(value as - |numeric_policy|::Wrapping);
         transition { _ -> samples(application, index + 1) }
     }
@@ -131,7 +131,7 @@ public machine load_spectrum(application: @mutable |model|::Spectrometer) -> boo
             false -> true
         }
     }
-    machine line(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine line(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 4 terminates? {
         let offset: i32 in |numeric_policy|::Wrapping = index + 23;
         transition offset >= 23 && offset < 27 {
             true -> read_line(application, index, offset),
@@ -139,7 +139,7 @@ public machine load_spectrum(application: @mutable |model|::Spectrometer) -> boo
         }
     }
     machine read_line(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
-                    offset: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+                    offset: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 4 && offset >= 23 && offset < 27 terminates? {
         let value: i32 in |numeric_policy|::Wrapping = application.raw[offset as - |numeric_policy|::Wrapping];
         transition value >= 0 && value <= 1000000 {
             true -> save_line(application, index, value),
@@ -147,7 +147,7 @@ public machine load_spectrum(application: @mutable |model|::Spectrometer) -> boo
         }
     }
     machine save_line(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
-                    value: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+                    value: i32 in |numeric_policy|::Wrapping) -> bool requires index >= 0 && index < 4 terminates? {
         application.spectrum.lines[index as - |numeric_policy|::Wrapping] = |float_operations|::F64::from_i32(value as - |numeric_policy|::Wrapping);
         transition { _ -> catalog(application, index + 1) }
     }

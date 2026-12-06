@@ -4,7 +4,7 @@ use std::sync::Arc;
 use arena::BuildIndexHasher;
 
 use super::{
-    AcceptanceBuilder, AssumptionScope, BTreeSet, ProofError, ProofNode, ProofRule, Proposition,
+    AcceptanceBuilder, AssumptionScope, ProofError, ProofNode, ProofRule, Proposition,
     PropositionContext, ValueId, check_node_locally,
 };
 enum Action<'proof> {
@@ -22,7 +22,7 @@ pub(super) fn check_node(
     context: &PropositionContext,
     ambient_assumptions: &[Proposition],
     semantic_axioms: &[Proposition],
-    machine_parameter_values: &BTreeSet<ValueId>,
+    machine_parameter_values: &[ValueId],
     proof: &ProofNode,
     acceptance: &mut AcceptanceBuilder,
 ) -> Result<(), ProofError> {

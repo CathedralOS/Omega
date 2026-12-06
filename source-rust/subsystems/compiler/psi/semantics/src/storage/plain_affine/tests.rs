@@ -3670,3 +3670,96 @@ fn component_cleanup_transfers_only_the_qualifications_inside_its_owned_subject(
         })
     ));
 }
+
+#[test]
+fn missing_module_handoffs_and_borrowed_window_join_violations_classify_precisely() {
+    // 1. Nominal disposition checked without a module is a malformed handoff.
+    let mut types = reconvergence_types();
+    types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
+        declaration: terminal_psi::NominalDeclarationIdentity::new(types[0].identity),
+        cleanup_machine: id(9),
+    });
+    let machine = transferring(&[id(1)], &[], Vec::new());
+    assert!(matches!(
+        plan(&machine, &types),
+        Err(Error::Malformed {
+            detail: "nominal disposition requires its exact module",
+            ..
+        })
+    ));
+
+    // 2. Checking a fenced call while a borrowed window is open without a module is malformed.
+    let plain_types = reconvergence_types();
+    let mut analysis = owned_analysis(&plain_types);
+    analysis.roots[0].as_mut().unwrap().owned = false;
+    analysis.roots[0].as_mut().unwrap().parameter = true;
+    analysis.roots[0].as_mut().unwrap().affine = true;
+    let mut vacant = State::default();
+    vacant.regions.push(Some(Region::new(false)));
+    assert!(matches!(
+        analysis.fenced(&vacant, fences::Reach::Calls(id(2)), Site::Operation(id(7))),
+        Err(Error::Malformed {
+            detail: "a call while an owned value is out of borrowed storage needs its exact module",
+            site: Some(Site::Operation(op)),
+        }) if op == id(7)
+    ));
+
+    // 3. Arrivals that disagree on an open window in borrowed storage violate ownership.md.
+    use terminal_psi::{Block, SuccessorEdge, Terminator};
+    let mut join_machine = transferring(&[id(1)], &[id(2)], Vec::new());
+    join_machine.contract.structural_parameters[0].access = StructuralAccess::MutableBorrow;
+    join_machine.contract.structural_parameters[0].multiplicity =
+        terminal_psi::StructuralMultiplicity::Unrestricted;
+    let edge = |raw, target, structural_arguments| SuccessorEdge {
+        edge: id(raw),
+        target: id(target),
+        arguments: Vec::new(),
+        erased_arguments: Vec::new(),
+        erased_proof_arguments: Vec::new(),
+        structural_arguments,
+        cleanup_actions: Vec::new(),
+    };
+    join_machine.blocks[0].terminator = Terminator::Conditional {
+        condition: id(1),
+        when_true: edge(
+            1,
+            2,
+            vec![StructuralArgument {
+                place: id(1),
+                path: vec![StructuralPathSegment::Field(
+                    terminal_psi::TerminalIdentityIndex(1),
+                )],
+                access: StructuralAccess::Owned,
+            }],
+        ),
+        when_false: edge(2, 3, Vec::new()),
+    };
+    join_machine.blocks[1].terminator = Terminator::Jump {
+        edge: id(3),
+        target: id(3),
+        arguments: Vec::new(),
+        erased_arguments: Vec::new(),
+        erased_proof_arguments: Vec::new(),
+        structural_arguments: Vec::new(),
+        cleanup_actions: Vec::new(),
+    };
+    join_machine.blocks.push(Block::plain(
+        id(3),
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge: id(4),
+            cleanup_actions: Vec::new(),
+        },
+    ));
+    let joined = plan(&join_machine, &plain_types);
+    assert!(
+        matches!(
+            joined,
+            Err(Error::Violation {
+                detail: "arrivals that disagree on a window open in borrowed storage",
+                site: Some(Site::Edge(_)),
+            })
+        ),
+        "{joined:?}"
+    );
+}

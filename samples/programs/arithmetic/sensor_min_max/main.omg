@@ -67,7 +67,9 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
 
     // The extremes update unconditionally: `min`/`max` ARE the branch, applied
     // straight to floats (the minsd/maxsd path, not an abs/clamp desugar).
-    machine body(main: @mutable Main) terminates? blocks? {
+    machine body(main: @mutable Main)
+    requires main.i < 6
+    terminates? blocks? {
         main.cur = main.nums[main.i];
         main.lo = |math|::min_f64(main.lo, main.cur);
         main.hi = |math|::max_f64(main.hi, main.cur);
@@ -85,7 +87,9 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine bump(main: @mutable Main) terminates? blocks? {
+    machine bump(main: @mutable Main)
+    requires main.i < 6
+    terminates? blocks? {
         main.i = main.i + 1;
         transition {
             _ -> blocks? step(main)

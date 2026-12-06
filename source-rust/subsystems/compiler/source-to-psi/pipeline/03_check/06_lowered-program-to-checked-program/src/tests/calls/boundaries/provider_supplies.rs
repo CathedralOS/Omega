@@ -753,3 +753,124 @@ machine entry() {{
         "a provider callback tying its result to an outer method lifetime instead of its invocation lifetime must be refused: {refused}"
     );
 }
+
+#[test]
+fn provider_refinement_reads_applied_aliased_inherited_domains_and_generic_data() {
+    // 1. Closed applied domain (`AtMost<10>`).
+    let applied_domain = |provider_req: &str| {
+        format!(
+            r#"
+domain<const Max: u32> u32::AtMost<Max> requires self <= Max;
+boundary trait Service {{
+    machine go(value: u32 in AtMost<10>) -> u32 ensures result <= 11 reaches none;
+}}
+Native satisfies Service {{
+    machine go(value: u32 in AtMost<10>) -> u32 requires {provider_req} ensures result <= 11 reaches none {{
+        (value as -AtMost<10>) + 1
+    }}
+}}
+machine entry() {{
+    let x: u32 = 4;
+    let _reply: u32 = Service::go(x as +AtMost<10>);
+}}
+"#
+        )
+    };
+    assert_eq!(
+        supplied(&applied_domain("(value as -AtMost<10>) <= 10"), "Service").unwrap(),
+        ["entry", "Native::go"]
+    );
+    let refused_applied =
+        supplied(&applied_domain("(value as -AtMost<10>) <= 9"), "Service").unwrap_err();
+    assert!(
+        refused_applied.contains("cannot prove that requirement `go` implies")
+            && refused_applied.contains("<= 9"),
+        "stricter requirement on applied domain must be refused: {refused_applied}"
+    );
+
+    // 2. Domain alias (`Small = Positive & AtMostTen`) and inherited domain (`Nested::EvenSmall`).
+    let aliased_and_inherited = |provider_req: &str| {
+        format!(
+            r#"
+domain u32::Positive requires self >= 1;
+domain u32::AtMostTen requires self <= 10;
+domain u32::Small = u32::Positive & u32::AtMostTen;
+domain u32::Nested requires self in Positive;
+domain u32::Nested::EvenSmall requires self <= 8;
+boundary trait Service {{
+    machine go(a: u32 in Small, b: u32 in Nested::EvenSmall) -> u32 ensures result <= 18 reaches none;
+}}
+Native satisfies Service {{
+    machine go(a: u32 in Small, b: u32 in Nested::EvenSmall) -> u32 requires {provider_req} ensures result <= 18 reaches none {{
+        (a as -Small) + (b as -Nested::EvenSmall -Nested)
+    }}
+}}
+machine entry() {{
+    let a: u32 = 5;
+    let b: u32 = 6;
+    let _reply: u32 = Service::go(a as +Small, b as +Nested +Nested::EvenSmall);
+}}
+"#
+        )
+    };
+    assert_eq!(
+        supplied(
+            &aliased_and_inherited(
+                "(a as -Small) >= 1 && (a as -Small) <= 10 && (b as -Nested::EvenSmall -Nested) >= 1 && (b as -Nested::EvenSmall -Nested) <= 8"
+            ),
+            "Service",
+        )
+        .unwrap(),
+        ["entry", "Native::go"]
+    );
+    let refused_inherited = supplied(
+        &aliased_and_inherited("(b as -Nested::EvenSmall -Nested) <= 7"),
+        "Service",
+    )
+    .unwrap_err();
+    assert!(
+        refused_inherited.contains("cannot prove that requirement `go` implies")
+            && refused_inherited.contains("<= 7"),
+        "stricter requirement on inherited domain must be refused: {refused_inherited}"
+    );
+
+    // 3. Transparent type alias (`PosU32`) and closed generic data (`Bounded<10>`).
+    let alias_and_generic_data = |provider_req: &str| {
+        format!(
+            r#"
+domain u32::Positive requires self >= 1;
+data PosU32 = u32 in Positive;
+data Bounded<const Limit: u32> requires self.value <= Limit {{
+    value: u32;
+}}
+boundary trait Service {{
+    machine go(a: PosU32, b: Bounded<10>) -> u32 ensures result >= 1 reaches none;
+}}
+Native satisfies Service {{
+    machine go(a: PosU32, b: Bounded<10>) -> u32 requires {provider_req} ensures result >= 1 reaches none {{
+        a as -Positive
+    }}
+}}
+machine entry() {{
+    let a: u32 = 3;
+    let b: Bounded<10> = Bounded::<10> {{ value: 7 }};
+    let _reply: u32 = Service::go(a as +Positive, b);
+}}
+"#
+        )
+    };
+    assert_eq!(
+        supplied(
+            &alias_and_generic_data("(a as -Positive) >= 1 && b.value <= 10"),
+            "Service",
+        )
+        .unwrap(),
+        ["entry", "Native::go"]
+    );
+    let refused_generic = supplied(&alias_and_generic_data("b.value <= 9"), "Service").unwrap_err();
+    assert!(
+        refused_generic.contains("cannot prove that requirement `go` implies")
+            && refused_generic.contains("b.value <= 9"),
+        "stricter requirement on closed generic data must be refused: {refused_generic}"
+    );
+}

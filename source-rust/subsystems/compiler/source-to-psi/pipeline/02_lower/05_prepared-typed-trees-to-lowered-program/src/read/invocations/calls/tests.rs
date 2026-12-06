@@ -487,15 +487,15 @@ fn loan_rule_violations_and_interrupt_handoff_faults_are_classified() {
     };
     let call_expr = TableCallExpression {
         target_symbol: target,
-        installed_interrupt_operation: Some(interrupt_request.clone()),
+        installed_interrupt_operation: Some(Box::new(interrupt_request.clone())),
         ..Default::default()
     };
     let call_expr_handle = typed
         .expression_table
-        .insert(ExpressionNode::Call(call_expr.clone()));
+        .insert(ExpressionNode::Call(Box::new(call_expr.clone())));
     let call_stmt = TableCall {
         target_symbol: target,
-        installed_interrupt_operation: Some(interrupt_request),
+        installed_interrupt_operation: Some(Box::new(interrupt_request)),
         ..Default::default()
     };
 

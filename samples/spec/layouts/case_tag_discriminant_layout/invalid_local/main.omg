@@ -18,7 +18,7 @@ machine eval(packet: Packet) -> u64
         true -> inspect(local_packet),
         _ -> 0u64
     }
-    machine inspect(p: Packet) -> u64 {
+    machine inspect(p: Packet) -> u64 ensures result <= 64u64 {
         transition p {
             Packet::Bounded { payload } -> (64u64 - payload),
             Packet::Empty {} -> 0u64

@@ -69,7 +69,7 @@ crashes? Trap
             _ -> reject(tokens)
         }
     }
-    machine store(tokens: @mutable Tokens) blocks? terminates? {
+    machine store(tokens: @mutable Tokens) requires tokens.count >= 0 && tokens.count < 51 blocks? terminates? {
         tokens.values[tokens.count as - |numeric_policy|::Saturating] = tokens.value;
         tokens.count = tokens.count + 1;
         tokens.value = 0 as + |numeric_policy|::Saturating;
@@ -88,7 +88,7 @@ crashes? Trap
             _ -> reject(tokens)
         }
     }
-    machine final_store(tokens: @mutable Tokens) {
+    machine final_store(tokens: @mutable Tokens) requires tokens.count >= 0 && tokens.count < 51 {
         tokens.values[tokens.count as - |numeric_policy|::Saturating] = tokens.value;
         tokens.count = tokens.count + 1;
     }

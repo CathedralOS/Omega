@@ -557,11 +557,11 @@ impl SyntaxCopy<'_> {
                 cleanup_selection: domain
                     .cleanup_selection
                     .as_ref()
-                    .map(|selection| self.copy_static_machine_argument(other, selection)),
+                    .map(|selection| Box::new(self.copy_static_machine_argument(other, selection))),
                 access_policy: domain
                     .access_policy
                     .as_ref()
-                    .map(|policy| self.copy_static_machine_argument(other, policy)),
+                    .map(|policy| Box::new(self.copy_static_machine_argument(other, policy))),
                 classification: domain.classification,
                 predicate_presence: domain.predicate_presence,
                 facts: self.copy_domain_fact_span(other, domain.facts),
@@ -613,7 +613,7 @@ impl SyntaxCopy<'_> {
             cleanup_selection: data
                 .cleanup_selection
                 .as_ref()
-                .map(|selection| self.copy_static_machine_argument(other, selection)),
+                .map(|selection| Box::new(self.copy_static_machine_argument(other, selection))),
             supply_mode: data.supply_mode,
             lifetime_parameters: data.lifetime_parameters.clone(),
             type_parameters: self.copy_type_parameter_span(other, data.type_parameters),
@@ -631,26 +631,30 @@ impl SyntaxCopy<'_> {
                 .generic_instance
                 .map(|origin| self.copy_type_reference_handle(other, origin)),
             properties: data.properties,
-            quotient: data.quotient.as_ref().map(|quotient| QuotientDefinition {
-                carrier: self.copy_type_reference_handle(other, quotient.carrier),
-                relation: self.copy_item_identifier_span(other, quotient.relation),
-                relation_arguments: self
-                    .copy_type_reference_handle_span(other, quotient.relation_arguments),
-                equivalence: quotient.equivalence.as_ref().map(|selection| {
-                    QuotientEquivalenceSelection {
-                        relation: self.copy_item_identifier_span(other, selection.relation),
-                        relation_arguments: self
-                            .copy_type_reference_handle_span(other, selection.relation_arguments),
-                        trait_name: selection.trait_name.clone(),
-                        trait_arguments: self
-                            .copy_type_reference_handle_span(other, selection.trait_arguments),
-                        conformance_name: selection.conformance_name.clone(),
-                        conformance_arguments: self.copy_type_reference_handle_span(
-                            other,
-                            selection.conformance_arguments,
-                        ),
-                    }
-                }),
+            quotient: data.quotient.as_ref().map(|quotient| {
+                Box::new(QuotientDefinition {
+                    carrier: self.copy_type_reference_handle(other, quotient.carrier),
+                    relation: self.copy_item_identifier_span(other, quotient.relation),
+                    relation_arguments: self
+                        .copy_type_reference_handle_span(other, quotient.relation_arguments),
+                    equivalence: quotient.equivalence.as_ref().map(|selection| {
+                        QuotientEquivalenceSelection {
+                            relation: self.copy_item_identifier_span(other, selection.relation),
+                            relation_arguments: self.copy_type_reference_handle_span(
+                                other,
+                                selection.relation_arguments,
+                            ),
+                            trait_name: selection.trait_name.clone(),
+                            trait_arguments: self
+                                .copy_type_reference_handle_span(other, selection.trait_arguments),
+                            conformance_name: selection.conformance_name.clone(),
+                            conformance_arguments: self.copy_type_reference_handle_span(
+                                other,
+                                selection.conformance_arguments,
+                            ),
+                        }
+                    }),
+                })
             }),
             requires_facts: self.copy_domain_fact_span(other, data.requires_facts),
             members: self.copy_data_member_span(other, data.members),
@@ -880,7 +884,7 @@ impl SyntaxCopy<'_> {
                         type_reference: this.copy_type_reference_handle(other, *type_reference),
                     },
                     TypeParameterKind::Proof { contract } => TypeParameterKind::Proof {
-                        contract: this.copy_state_signature(other, contract),
+                        contract: Box::new(this.copy_state_signature(other, contract)),
                     },
                     TypeParameterKind::Machine { contract } => TypeParameterKind::Machine {
                         contract: contract.as_ref().map(|contract| match contract {
@@ -891,9 +895,9 @@ impl SyntaxCopy<'_> {
                                 MachineParameterContract::RequirementIdentity
                             }
                             MachineParameterContract::Structural(signature) => {
-                                MachineParameterContract::Structural(
+                                MachineParameterContract::Structural(Box::new(
                                     this.copy_state_signature(other, signature),
-                                )
+                                ))
                             }
                             MachineParameterContract::Nominal {
                                 requirement,

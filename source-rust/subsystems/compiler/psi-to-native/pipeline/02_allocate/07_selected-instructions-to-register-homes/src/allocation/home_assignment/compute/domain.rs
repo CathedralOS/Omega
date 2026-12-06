@@ -53,7 +53,11 @@ pub(crate) fn build_domains<'a>(
     legality: &'a FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
 ) -> Result<Vec<AllocationDomain<'a>>, RegisterHomeError> {
-    let mut referenced_cache = None;
+    let referenced = legality
+        .virtual_registers
+        .iter()
+        .any(|register| register.spans.is_empty())
+        .then(|| super::super::physical_requirement::referenced_in_relations(ranges));
     for (register, range) in legality
         .virtual_registers
         .iter()
@@ -63,8 +67,7 @@ pub(crate) fn build_domains<'a>(
             function,
             register,
             range,
-            ranges,
-            &mut referenced_cache,
+            referenced.as_ref(),
         )?;
     }
     if ranges.tied_pairs.is_empty() && ranges.edge_transfers.is_empty() {

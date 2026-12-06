@@ -81,6 +81,24 @@ impl LockSubject {
     }
 }
 
+/// Symmetry-preserving overlap check for lock resources and formal subjects
+/// (e.g. `FixedIndex(0)` overlapping `AllElements` or `ProviderResult` aliases).
+pub trait ConflictCheck {
+    fn conflicts_with(&self, other: &Self) -> bool;
+}
+
+impl ConflictCheck for LockSubject {
+    fn conflicts_with(&self, other: &Self) -> bool {
+        LockSubject::conflicts_with(self, other)
+    }
+}
+
+impl ConflictCheck for LockResource {
+    fn conflicts_with(&self, other: &Self) -> bool {
+        LockResource::conflicts_with(self, other)
+    }
+}
+
 /// Resolved lock identity within a machine body or concurrent composition.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LockResource {
@@ -514,6 +532,9 @@ pub struct LockOrderSummary {
     pub held_while_unmasked: Vec<(LockSubject, MachineId, OperationId)>,
     /// Whether this machine may enable maskable interrupts (directly or via callees).
     pub enables_interrupts: bool,
+    /// Whether this machine definitely executes an unmasked point (`sti`) on
+    /// every normal return path (Must-unmask, unlike the May flag `enables_interrupts`).
+    pub(in crate::storage::synchronization) definitely_enables_interrupts: bool,
     /// Whether this machine definitely leaves maskable interrupts disabled on normal return.
     pub masks_on_return: bool,
     /// Actual parameter origins of each returned reference. An empty source

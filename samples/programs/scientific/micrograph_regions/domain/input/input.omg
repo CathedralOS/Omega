@@ -115,7 +115,7 @@ terminates?
             false -> blocks? trailing()
         }
     }
-    machine store(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
+    machine store(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping) -> bool requires position >= 0 && position < 64 blocks? terminates? {
         mutable number: Token;
         blocks? token(@mutable number);
         transition number.valid && number.value <= 255 {
@@ -123,7 +123,7 @@ terminates?
             false -> false
         }
     }
-    machine accepted(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
+    machine accepted(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool requires position >= 0 && position < 64 blocks? terminates? {
         image.pixels[position as - |numeric_policy|::Wrapping] = value as - |numeric_policy|::Wrapping;
         image.labels[position as - |numeric_policy|::Wrapping] = 0;
         transition { _ -> blocks? pixels(image, position + 1) }

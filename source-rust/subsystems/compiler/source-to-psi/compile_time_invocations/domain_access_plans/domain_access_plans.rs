@@ -232,17 +232,13 @@ impl DemandedValues for AccessPlans {
             Ok(plan) => AccessPlanJudgment::Checked(plan),
             Err(reason) => AccessPlanJudgment::Unjudged(reason),
         };
-        let policy = program
-            .domain_definitions
-            .get_mut(demand.handle)
-            .access_policy
-            .as_mut()
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error("evaluated access plan lost its policy")
-                        .with_refusal_kind(DriverRefusalKind::DomainAccessPlanInvalid),
-                ]
-            })?;
+        let mut domain = program.domain_definitions.get_mut(demand.handle);
+        let policy = domain.access_policy.as_mut().ok_or_else(|| {
+            vec![
+                Diagnostic::error("evaluated access plan lost its policy")
+                    .with_refusal_kind(DriverRefusalKind::DomainAccessPlanInvalid),
+            ]
+        })?;
         policy.plan = judgment;
         Ok(())
     }

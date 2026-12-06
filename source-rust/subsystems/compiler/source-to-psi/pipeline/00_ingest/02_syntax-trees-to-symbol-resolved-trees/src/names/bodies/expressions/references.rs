@@ -309,7 +309,7 @@ pub(in crate::names) fn assign_member_symbol(
         && symbol.is_valid()
     {
         member.member_symbol = symbol;
-        member.case_variant = case_variant;
+        member.case_variant = case_variant.map(Box::new);
     }
 }
 
@@ -672,7 +672,7 @@ pub(in crate::names) fn normalize_qualified_case_value(
         .clone();
     let owner_name = &name[..name.len() - case.len() - 2];
     *expression_table.expression_mut(expression) =
-        ExpressionNode::StructLiteral(TableStructLiteral {
+        ExpressionNode::StructLiteral(Box::new(TableStructLiteral {
             zero_omitted_fields: false,
             application_type: Default::default(),
             type_name: DiagnosticName::new(owner_name, source_span),
@@ -680,7 +680,7 @@ pub(in crate::names) fn normalize_qualified_case_value(
             case_name: Some(case_name),
             case_symbol: Some(case_symbol),
             fields: Default::default(),
-        });
+        }));
     true
 }
 

@@ -6,7 +6,7 @@ use crate::operations::LoweringError;
 
 pub(crate) fn lower(
     operation: &Operation,
-    value_types: &std::collections::BTreeMap<semantic_vocabulary::ValueId, ScalarType>,
+    value_types: &crate::operations::ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
     let invalid = LoweringError::VerifiedIeeeFloatMalformed(operation.id);
     let result = operation.result.scalar().ok_or(invalid.clone())?;

@@ -60,7 +60,7 @@ fn multiply(
 fn safe_fixture() -> (
     PropositionContext,
     Vec<Proposition>,
-    BTreeSet<ValueId>,
+    Vec<ValueId>,
     IntegerCorrelatedForbiddenRootWitness,
 ) {
     let integer_type = i8_type();
@@ -116,7 +116,7 @@ fn safe_fixture() -> (
     (
         context,
         axioms,
-        BTreeSet::from([ValueId::new(1).expect("root")]),
+        vec![ValueId::new(1).expect("root")],
         witness,
     )
 }
@@ -192,7 +192,7 @@ fn checks_when_forbidden_roots_cover_the_complete_interval() {
     let checked = check_integer_correlated_forbidden_root_witness(
         &context,
         &axioms,
-        &BTreeSet::from([ValueId::new(20).expect("root")]),
+        &[ValueId::new(20).expect("root")],
         &witness,
     )
     .expect("whole interval forbidden");

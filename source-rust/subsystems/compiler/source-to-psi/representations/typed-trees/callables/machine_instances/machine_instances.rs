@@ -700,12 +700,14 @@ impl TypedTrees {
         if specializations.next().is_some() {
             return Err("callable has multiple capture or specialization receipts");
         }
-        let capture =
-            self.with_captured_declarations_for_instance(instance, |rows| match rows {
-                [] => Ok(None),
-                [(handle, position)] => Ok(Some((*handle, *position as usize))),
-                _ => Err("callable has multiple capture or specialization receipts"),
-            })?;
+        let capture = match self
+            .captured_machine_applications
+            .declarations_for_instance(instance)
+        {
+            [] => Ok(None),
+            [(handle, position)] => Ok(Some((*handle, *position as usize))),
+            _ => Err("callable has multiple capture or specialization receipts"),
+        }?;
         match (first_spec, capture) {
             (Some(_), Some(_)) => Err("callable has multiple capture or specialization receipts"),
             (Some(spec), None) => Ok(Some(spec)),

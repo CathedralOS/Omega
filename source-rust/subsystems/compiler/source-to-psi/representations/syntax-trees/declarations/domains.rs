@@ -14,10 +14,10 @@ pub struct DomainDefinition {
     pub index_arguments: HandleSpan<crate::types::TypeReferenceHandle>,
     pub is_public: bool,
     pub alias: Option<DomainAliasDefinition>,
-    pub cleanup_selection: Option<crate::expression::StaticMachineArgument>,
+    pub cleanup_selection: Option<Box<crate::expression::StaticMachineArgument>>,
     /// The policy named after `access`: its plan states who may
     /// introduce the domain and who may read or write what it governs.
-    pub access_policy: Option<crate::expression::StaticMachineArgument>,
+    pub access_policy: Option<Box<crate::expression::StaticMachineArgument>>,
     pub classification: Option<language_core::DomainClassification>,
     pub predicate_presence: language_core::DomainPredicatePresence,
     pub facts: HandleSpan<ProofFact>,

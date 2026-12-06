@@ -1,6 +1,4 @@
 use crate::source_state::declared_bindings::{BindingScope, StateDeclarationIndex};
-use crate::source_state::machine_declarations::MachinePositionIndex;
-use crate::source_state::type_parameters::TypeParameterIndex;
 use crate::source_state::{constant::ConstDeclaration, data, machine};
 use arena::{Handle, HandleSpan, OwnedIndex};
 use std::sync::{Arc, OnceLock};
@@ -546,92 +544,18 @@ pub(crate) mod relationships {
     }
 }
 pub(crate) use relationships::SymbolRows;
-pub(crate) mod requirement_applications {
-    use super::relationships::SymbolRows;
-    use crate::source_state::callable_applications::AppliedCallableSignature;
-    use arena::Handle;
-    use symbols::SymbolHandle;
-
-    #[derive(Clone, Default)]
-    pub(crate) struct RequirementApplicationIndex {
-        rows: SymbolRows<Handle<AppliedCallableSignature>>,
-        by_template: SymbolRows<Handle<AppliedCallableSignature>>,
-        captured_by_instance:
-            SymbolRows<(Handle<crate::source_state::CapturedMachineApplication>, u32)>,
-    }
-
-    impl RequirementApplicationIndex {
-        pub(crate) fn densify(&mut self) {
-            self.rows.densify();
-            self.by_template.densify();
-            self.captured_by_instance.densify();
-        }
-    }
-
-    impl crate::source_state::TypedTrees {
-        pub(crate) fn with_requirement_application_index<R>(
-            &self,
-            run: impl FnOnce(&RequirementApplicationIndex) -> R,
-        ) -> R {
-            self.declaration_indexes.requirement_applications.with(
-                (
-                    self.applied_callable_signatures.revision(),
-                    self.captured_machine_applications.revision(),
-                ),
-                || {
-                    let mut rows = Vec::new();
-                    let mut by_template = Vec::new();
-                    for (handle, application) in self.applied_callable_signatures.iter() {
-                        if let Some(symbol) = application.requirement_instance_symbol() {
-                            rows.push((symbol, handle));
-                        }
-                        if let Some(template) = application.requirement_template_symbol() {
-                            by_template.push((template, handle));
-                        }
-                    }
-                    let mut captured_by_instance = Vec::new();
-                    for (handle, application) in self.captured_machine_applications.iter() {
-                        for (position, declaration) in application.declarations.iter().enumerate() {
-                            captured_by_instance
-                                .push((declaration.instance, (handle, position as u32)));
-                        }
-                    }
-                    RequirementApplicationIndex {
-                        rows: SymbolRows::new(rows),
-                        by_template: SymbolRows::new(by_template),
-                        captured_by_instance: SymbolRows::new(captured_by_instance),
-                    }
-                },
-                run,
-            )
-        }
-
-        pub(crate) fn with_captured_declarations_for_instance<R>(
-            &self,
-            instance: SymbolHandle,
-            run: impl FnOnce(&[(Handle<crate::source_state::CapturedMachineApplication>, u32)]) -> R,
-        ) -> R {
-            if !instance.is_valid() || self.captured_machine_applications.is_empty() {
-                return run(&[]);
-            }
-            self.with_requirement_application_index(|index| {
-                run(index.captured_by_instance.get(instance))
-            })
-        }
-
-        pub(crate) fn closed_requirement_signature(
-            &self,
-            symbol: SymbolHandle,
-        ) -> Option<&AppliedCallableSignature> {
-            let handle =
-                self.with_requirement_application_index(|index| index.rows.first(symbol).copied())?;
-            Some(self.applied_callable_signatures.get(handle))
-        }
+impl crate::source_state::TypedTrees {
+    pub(crate) fn closed_requirement_signature(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<&crate::source_state::callable_applications::AppliedCallableSignature> {
+        let handle = self
+            .applied_callable_signatures
+            .first_requirement_instance(symbol)?;
+        Some(self.applied_callable_signatures.get(handle))
     }
 }
-use crate::source_state::types::TypeReferenceHandle;
 use relationships::{DataMemberIndex, DataMemberScope, FirstSymbolPositions};
-use requirement_applications::RequirementApplicationIndex;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -1085,7 +1009,9 @@ pub(crate) mod tests {
             program.data_type_parameter_by_symbol(original),
             Some(program.data_type_parameters.get(last))
         );
-        program.data_type_parameters.get_mut(first).symbol = replacement;
+        program
+            .data_type_parameters
+            .mutate_handle(first, |parameter| parameter.symbol = replacement);
         assert_eq!(
             program.first_data_type_parameter_by_symbol(original),
             Some(program.data_type_parameters.get(last))
@@ -1093,7 +1019,11 @@ pub(crate) mod tests {
         assert!(program.data_type_parameter_by_symbol(replacement).is_some());
 
         let mut snapshot = program.clone();
-        snapshot.data_type_parameters.get_mut(first).kind = TypeParameterKind::Implementation;
+        snapshot
+            .data_type_parameters
+            .mutate_handle(first, |parameter| {
+                parameter.kind = TypeParameterKind::Implementation;
+            });
         assert_eq!(
             snapshot
                 .first_data_type_parameter_by_symbol(replacement)
@@ -1267,10 +1197,6 @@ use arena::HandleKeyMap as HashMap;
 
 type StatePositionIndex = SymbolRows<(u32, u32)>;
 
-pub use crate::source_state::data_definitions::DataDefinitionIndex;
-
-type DomainPositionIndex = SymbolRows<usize>;
-
 /// Every input the call-target index reads: each arena's freshness stamp and the
 /// complete machine and trait rosters, generation included. Statement and expression
 /// storage is absent, so body edits keep this signature-only index.
@@ -1291,33 +1217,6 @@ pub struct CallTargetIndex {
     pub trait_by_symbol: arena::HandleKeyMap<SymbolHandle, u32>,
     pub trait_signature: arena::HandleKeyMap<SymbolHandle, (u32, u32)>,
     pub parameter_contract: arena::HandleKeyMap<SymbolHandle, Handle<data::TypeParameter>>,
-}
-
-#[derive(Clone, Default)]
-pub struct IsolationVerdicts {
-    pub isolation: HashMap<
-        (
-            TypeReferenceHandle,
-            bool,
-            Vec<(SymbolHandle, TypeReferenceHandle)>,
-        ),
-        bool,
-    >,
-    pub storage_match: HashMap<(TypeReferenceHandle, TypeReferenceHandle), bool>,
-    pub reference_free: HashMap<
-        (
-            TypeReferenceHandle,
-            Vec<(SymbolHandle, TypeReferenceHandle)>,
-        ),
-        bool,
-    >,
-    pub carry_write: HashMap<
-        (
-            TypeReferenceHandle,
-            Vec<(SymbolHandle, TypeReferenceHandle)>,
-        ),
-        bool,
-    >,
 }
 
 #[derive(Clone, Default)]
@@ -1355,12 +1254,9 @@ pub struct DeclarationIndexes {
     states: OwnedIndex<StatePositionIndex, (u64, u64, HandleSpan<machine::Machine>)>,
     pub(crate) state_declarations: OwnedIndex<StateDeclarationIndex, BindingScope>,
     data_members: OwnedIndex<DataMemberIndex, DataMemberScope>,
-    domains: OwnedIndex<DomainPositionIndex, DomainDeclarationScope>,
     call_targets: OwnedIndex<CallTargetIndex, CallTargetScope>,
-    requirement_applications: OwnedIndex<RequirementApplicationIndex, (u64, u64)>,
     domain_candidates: OwnedIndex<DomainCandidateIndex, DomainDeclarationScope>,
     operator_spellings: OwnedIndex<OperatorSpellingIndex, OperatorSpellingScope>,
-    isolation: OwnedIndex<IsolationVerdicts>,
 }
 
 impl PartialEq for DeclarationIndexes {
@@ -1381,48 +1277,30 @@ impl crate::source_state::TypedTrees {
     pub(crate) fn seal_declaration_indexes(&mut self) {
         self.declaration_indexes.state_declarations.unseal();
         self.declaration_indexes.states.clear();
-        let any_symbol = self.symbols.root();
-        self.with_machine_position_index(|_| ());
         self.with_state_position_index(|_| ());
         self.prepare_root_state_declarations();
         self.with_data_members(|_| ());
-        self.with_data_definition_index(|_| ());
         self.declaration_indexes.constants = (!self.roots.const_declarations.is_empty())
             .then(|| Arc::new(PublishedConstantRows::from_program(self)));
-        self.data_type_parameter_by_symbol(any_symbol);
-        self.domain_position_by_symbol(any_symbol);
         self.with_call_target_index(|_| ());
-        self.with_requirement_application_index(|_| ());
         self.with_operator_spelling_index(|_| ());
         let indexes = &mut self.declaration_indexes;
         indexes
             .state_declarations
             .seal_with(StateDeclarationIndex::densify);
-        self.tables.machines.seal();
         indexes.states.seal_with(SymbolRows::densify);
         indexes.data_members.seal_with(DataMemberIndex::densify);
-        self.tables.data_definitions.seal();
-        self.tables.data_type_parameters.seal();
-        indexes.domains.seal_with(SymbolRows::densify);
         indexes.call_targets.seal();
-        indexes
-            .requirement_applications
-            .seal_with(RequirementApplicationIndex::densify);
         indexes.operator_spellings.seal();
     }
 
     pub(crate) fn unseal_declaration_indexes(&mut self) {
         let indexes = &mut self.declaration_indexes;
         indexes.state_declarations.unseal();
-        self.tables.machines.unseal();
         indexes.states.unseal();
         indexes.data_members.unseal();
-        self.tables.data_definitions.unseal();
-        self.tables.data_type_parameters.unseal();
-        indexes.domains.unseal();
         indexes.constants = None;
         indexes.call_targets.unseal();
-        indexes.requirement_applications.unseal();
         indexes.operator_spellings.unseal();
     }
 
@@ -1430,19 +1308,16 @@ impl crate::source_state::TypedTrees {
         if !symbol.is_valid() {
             return None;
         }
-        self.with_machine_position_index(|index| {
-            index.first(symbol).map(|position| *position as usize)
-        })
+        self.tables
+            .machines
+            .first_position_for_symbol(self.roots.machines, symbol)
+            .map(|position| position as usize)
     }
 
     pub fn machine_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<u32> {
-        self.with_machine_position_index(|index| index.get(symbol).to_vec())
-    }
-
-    fn with_machine_position_index<R>(&self, run: impl FnOnce(&MachinePositionIndex) -> R) -> R {
         self.tables
             .machines
-            .with_root_index(self.roots.machines, run)
+            .positions_for_symbol(self.roots.machines, symbol)
     }
 
     pub fn machine_by_symbol(&self, symbol: SymbolHandle) -> Option<&machine::Machine> {
@@ -1530,7 +1405,10 @@ impl crate::source_state::TypedTrees {
         &self,
         symbol: SymbolHandle,
     ) -> Option<&machine::Machine> {
-        let direct = self.with_machine_position_index(|index| index.first(symbol).copied());
+        let direct = self
+            .tables
+            .machines
+            .first_position_for_symbol(self.roots.machines, symbol);
         let containing = self.with_state_position_index(|index| {
             index
                 .first(symbol)
@@ -1588,21 +1466,6 @@ impl crate::source_state::TypedTrees {
         SymbolRows::new(rows)
     }
 
-    fn with_type_parameter_index<Result>(
-        &self,
-        run: impl FnOnce(&TypeParameterIndex) -> Result,
-    ) -> Result {
-        self.data_type_parameters.with_index(run)
-    }
-
-    pub(crate) fn with_type_parameter_declarations<R>(
-        &self,
-        symbol: SymbolHandle,
-        read: impl FnOnce(&[Handle<data::TypeParameter>]) -> R,
-    ) -> R {
-        self.with_type_parameter_index(|index| read(index.get(symbol)))
-    }
-
     pub fn data_type_parameter_by_symbol(
         &self,
         symbol: SymbolHandle,
@@ -1615,34 +1478,28 @@ impl crate::source_state::TypedTrees {
         &self,
         symbol: SymbolHandle,
     ) -> Option<arena::Handle<data::TypeParameter>> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        self.with_type_parameter_index(|index| index.get(symbol).last().copied())
+        self.data_type_parameters
+            .handles_for_symbol(symbol)
+            .last()
+            .copied()
     }
 
     pub fn first_data_type_parameter_by_symbol(
         &self,
         symbol: SymbolHandle,
     ) -> Option<&data::TypeParameter> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        let handle = self.with_type_parameter_index(|index| index.first(symbol).copied())?;
+        let handle = self
+            .data_type_parameters
+            .handles_for_symbol(symbol)
+            .first()
+            .copied()?;
         Some(self.data_type_parameters.get(handle))
     }
 
-    pub fn with_data_definition_index<R>(&self, run: impl FnOnce(&DataDefinitionIndex) -> R) -> R {
+    pub fn data_definition_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
         self.tables
             .data_definitions
-            .with_index(self.roots.data_definitions, run)
-    }
-
-    pub fn data_definition_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        self.with_data_definition_index(|index| index.first_position(symbol))
+            .first_position_for_symbol(self.roots.data_definitions, symbol)
     }
 
     pub fn data_definition_by_symbol(&self, symbol: SymbolHandle) -> Option<&data::DataDefinition> {
@@ -1668,24 +1525,23 @@ impl crate::source_state::TypedTrees {
         &self,
         symbol: SymbolHandle,
     ) -> Option<&data::DataDefinition> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        let position = self.with_data_definition_index(|index| {
-            let [position] = index.positions_for_symbol(symbol) else {
-                return None;
-            };
-            Some(*position as usize)
-        })?;
+        let position = self
+            .tables
+            .data_definitions
+            .unique_position_for_symbol(self.roots.data_definitions, symbol)?;
         self.data_definitions().get(position)
     }
 
     pub fn data_definition_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<u32> {
-        self.with_data_definition_index(|index| index.positions_for_symbol(symbol).to_vec())
+        self.tables
+            .data_definitions
+            .positions_for_symbol(self.roots.data_definitions, symbol)
     }
 
     pub fn data_definition_positions_for_name(&self, name: &str) -> Vec<u32> {
-        self.with_data_definition_index(|index| index.positions_for_name(name).to_vec())
+        self.tables
+            .data_definitions
+            .positions_for_name(self.roots.data_definitions, name)
     }
 
     fn published_constants(&self) -> Option<&PublishedConstantRows> {
@@ -1746,22 +1602,9 @@ impl crate::source_state::TypedTrees {
     }
 
     pub fn domain_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
-        if !symbol.is_valid() {
-            return None;
-        }
-        self.declaration_indexes.domains.with(
-            self.domain_declaration_scope(),
-            || {
-                SymbolRows::new(
-                    self.domain_definitions()
-                        .iter()
-                        .enumerate()
-                        .map(|(position, domain)| (domain.symbol, position))
-                        .collect(),
-                )
-            },
-            |index| index.first(symbol).copied(),
-        )
+        self.tables
+            .domain_definitions
+            .first_position_for_symbol(self.roots.domain_definitions, symbol)
     }
 
     pub fn with_call_target_index<R>(&self, run: impl FnOnce(&CallTargetIndex) -> R) -> R {

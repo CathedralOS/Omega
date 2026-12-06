@@ -37,7 +37,7 @@ terminates?
         true -> windows(result),
         false -> bad()
     }
-    machine windows(result: @|local|::Alignment) terminates? {
+    machine windows(result: @|local|::Alignment) terminates? requires result.columns >= 0 && result.columns <= 32 {
         let first_window: @[u8] = trace_window(@result.first_trace, result.columns);
         let second_window: @[u8] = trace_window(@result.second_trace, result.columns);
         transition first_window.length == second_window.length {

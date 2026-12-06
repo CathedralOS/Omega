@@ -71,9 +71,9 @@ machine gap(a: u32, b: u32) -> u32 {
 /// covers it; `early_exit` builds an owned record in the enclosing machine and
 /// another in the blocks? arm, then leaves the enclosing machine via `transition`.
 pub const CONTROL_FLOW: &str = r"data Counter { value: u32; }
-machine read(counter: @Counter) -> u32 { counter.value }
+machine read(counter: @Counter) -> u32 ensures result == counter.value { counter.value }
 machine guarded_crash(code: u32) -> u32
-crashes Trap code == 0
+crashes? Trap code == 0
 {
     let seen: u32 = match code {
         0 -> { let made: Counter = Counter { value: 3 }; crash Trap; },

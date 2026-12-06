@@ -176,6 +176,7 @@ terminates by cursor -> |nat|::Nat::Descending in 0..=15
         requires pos < cursor
         requires cursor <= live
         requires live <= 15
+        ensures result == live + 1
     {
         context.values[cursor] = context.values[cursor - 1];
         let next: u64 = cursor - 1;
@@ -187,6 +188,7 @@ terminates by cursor -> |nat|::Nat::Descending in 0..=15
     machine place(context: @mutable Main, key: i32, pos: u64, live: u64) -> u64
         requires pos <= live
         requires live <= 15
+        ensures result == live + 1
     {
         context.values[pos] = key;
         context.live = live + 1;

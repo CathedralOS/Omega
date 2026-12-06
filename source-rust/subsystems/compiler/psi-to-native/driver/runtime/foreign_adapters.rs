@@ -4,7 +4,6 @@
 
 pub(crate) use entry_planning::PlannedForeignAdapter;
 pub(crate) type EncodedForeignAdapter = encoded_body::entries::EncodedForeignAdapter;
-pub(crate) use resolved_layout::entries::ResolvedForeignAdapter;
 pub(crate) type ObjectForeignAdapter = published_object::ForeignAdapterObject;
 
 pub(crate) fn plan(
@@ -24,8 +23,7 @@ pub(crate) fn compile(
     plan(request)
         .map(|planned| entry_planning::plan(entry_planning::ForeignAdapterBinding(planned)))
         .and_then(encode)
-        .and_then(place)
-        .and_then(construct)
+        .and_then(publish)
 }
 
 pub(crate) fn encode(
@@ -35,12 +33,8 @@ pub(crate) fn encode(
         .map_err(|reason| format!("foreign runtime adapter physical transport: {reason:?}"))
 }
 
-pub(crate) fn place(adapter: EncodedForeignAdapter) -> Result<ResolvedForeignAdapter, String> {
-    placement::resolve(adapter).map_err(|error| error.to_string())
-}
-
-pub(crate) fn construct(adapter: ResolvedForeignAdapter) -> Result<ObjectForeignAdapter, String> {
-    object_file::publish(adapter)
+pub(crate) fn publish(adapter: EncodedForeignAdapter) -> Result<ObjectForeignAdapter, String> {
+    placement::publish(adapter)
 }
 
 /// Exercise the runtime adapter compiler with the explicit ABI inputs supplied

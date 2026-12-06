@@ -188,8 +188,9 @@ impl<'t> Program<'t> {
         &self,
         entry: Option<MachineId>,
         diagnostic: MachineId,
-    ) -> Checked<Vec<MachineId>> {
+    ) -> Checked<(Vec<MachineId>, Vec<MachineId>)> {
         let mut private = Vec::new();
+        let mut private_helpers = Vec::new();
         let mut fixed = self.symbols.map(|_, _| false);
         for id in entry
             .iter()
@@ -264,23 +265,25 @@ impl<'t> Program<'t> {
                     .owned_conformance_realization(self.typed.lifetime_declaration_owner(*symbol))
                     .is_none()
                 && machine.satisfies.is_empty()
-                && !contracts.iter().any(|clause| {
+            {
+                private_helpers.push(id);
+                if !contracts.iter().any(|clause| {
                     clause.kind == SignatureContractKind::Requires
                         && clause.keyword_source_span.is_some()
-                })
-            {
-                private.push(id);
+                }) {
+                    private.push(id);
+                }
             }
         }
         // Build/preparation code and declaration sidecars can refer to a
         // subject helper without becoming one of this module's callers.
         // Any such use keeps the input boundary open. A reached subset is
         // never mistaken for the helper's complete possible-use set.
-        if private.is_empty() {
-            return Ok(private);
+        if private_helpers.is_empty() {
+            return Ok((private, private_helpers));
         }
-        let mut targets = Vec::with_capacity(private.len() * 2);
-        for id in &private {
+        let mut targets = Vec::with_capacity(private_helpers.len() * 2);
+        for id in &private_helpers {
             let symbol = *terminal_check_tables::row(&self.symbols, *id, *id, Construct::Machine)?;
             targets.push(symbol);
             let (_, state) = self.declaration(*id, symbol)?;
@@ -295,14 +298,48 @@ impl<'t> Program<'t> {
         // private helper are checked in the main closure (which still enforces
         // `referenced_outside`) and in their own witnesses.
         if witness_subjects.is_some() {
-            return Ok(private);
+            private_helpers.sort_unstable();
+            private_helpers.dedup();
+            return Ok((private, private_helpers));
+        }
+        let sym_key = |symbol: SymbolHandle| (symbol.generation(), symbol.arena_index());
+        let mut lowered_root_keys: Vec<(u32, u32)> =
+            self.symbols.values().copied().map(sym_key).collect();
+        lowered_root_keys.sort_unstable();
+        lowered_root_keys.dedup();
+        let has_root =
+            |symbol: SymbolHandle| lowered_root_keys.binary_search(&sym_key(symbol)).is_ok();
+        let mut lowered_symbols: Vec<SymbolHandle> = self.symbols.values().copied().collect();
+        for machine in self.typed.machines() {
+            if machine.is_public || has_root(machine.symbol) {
+                continue;
+            }
+            let mut scope = self.typed.symbols.get(machine.symbol).parent;
+            while scope.is_valid() {
+                if incomplete_scopes.contains_key(&scope) {
+                    break;
+                }
+                if let Some(owner) = self.typed.machine_by_symbol(scope) {
+                    if owner.body_status != MachineBodyStatus::Complete {
+                        break;
+                    }
+                    if has_root(scope) {
+                        lowered_symbols.push(machine.symbol);
+                        break;
+                    }
+                }
+                let parent = self.typed.symbols.get(scope).parent;
+                if parent == scope {
+                    break;
+                }
+                scope = parent;
+            }
         }
         let lowered =
-            crate::declare::references::LoweredSymbols::new(self.symbols.values().copied())
-                .ok_or_else(invalid)?;
+            crate::declare::references::LoweredSymbols::new(lowered_symbols).ok_or_else(invalid)?;
         // The closure and every witness of this program ask the same walk.
         let references = self.shared.declaration_references(self.typed);
-        private.retain(|id| {
+        private_helpers.retain(|id| {
             let symbol = *self.symbols.get(*id).expect("candidate was read above");
             let state = self
                 .declaration(*id, symbol)
@@ -312,7 +349,10 @@ impl<'t> Program<'t> {
                 .iter()
                 .all(|symbol| !references.referenced_outside(*symbol, &lowered))
         });
-        Ok(private)
+        private_helpers.sort_unstable();
+        private_helpers.dedup();
+        private.retain(|id| private_helpers.binary_search(id).is_ok());
+        Ok((private, private_helpers))
     }
 
     /// Select exact local calls whose bodies contribute to operational outcome analysis.

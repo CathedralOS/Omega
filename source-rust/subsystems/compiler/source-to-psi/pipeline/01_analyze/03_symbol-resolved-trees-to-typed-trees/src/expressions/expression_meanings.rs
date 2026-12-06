@@ -43,6 +43,8 @@ pub(crate) fn prepare_in_cohort(
     for (handle, node) in program.expression_table.iter_expressions_from(frontier + 1) {
         if matches!(node, crate::source_state::expression::ExpressionNode::Binary(binary)
             if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact)
+            || matches!(node, crate::source_state::expression::ExpressionNode::Unary(unary)
+                if unary.operator == crate::source_state::expression::UnaryOperator::LogicalNot)
             || crate::expressions::operator_calls::forms(program, handle)[0].is_some()
         {
             operator_sites.push(handle);

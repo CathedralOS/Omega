@@ -1,9 +1,9 @@
 /*
 We project the staged result of whichever allocation procedure ran
 (`StagedAllocation`) into one `AllocationOutput` borrow and admit it as
-`RetainedAllocation`. Publication separates the issued `AllocatedBody` from
-optional replay evidence. Machine lowering reads the body representation;
-explicit validation reads the producer's retained recovery and manifest history.
+`RetainedAllocation`. Publication lowers the admitted allocation directly into
+`MachineBody` and retains optional allocation and post-allocation replay
+evidence separately when explicit verification is requested.
 */
 
 macro_rules! allocation_output {
@@ -149,9 +149,10 @@ pub enum AllocationAdmissionError {
 
 failed_display!(AllocationAdmissionError, "allocation admission failed");
 
-/// The next stage's issued representation and optional producer replay evidence.
+/// The framed native body and optional producer replay evidence.
 #[derive(Debug)]
 pub struct AllocationResult {
-    pub program: allocated_body::AllocatedBody,
+    pub program: crate::FramedNativeBody,
     pub replay: Option<RetainedAllocation>,
+    pub machine_replay: Option<crate::post_allocation::RetainedPostAllocationMachine>,
 }

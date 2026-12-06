@@ -670,24 +670,25 @@ fn runtime_source(
     let (body, node) = if statement {
         let body = typed
             .statement_table
-            .insert_statements([StatementNode::Call(TableCall {
+            .insert_statements([StatementNode::Call(Box::new(TableCall {
                 runtime_call: Some(binding),
                 authored_call_selection: Some(occurrence),
                 ..Default::default()
-            })]);
+            }))]);
         (
             body,
             crate::source_state::SourceNode::Statement(body.handles().next().unwrap()),
         )
     } else {
-        let call = typed
-            .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
-                authored_operator: None,
-                runtime_call: Some(binding),
-                authored_call_selection: Some(occurrence),
-                ..Default::default()
-            }));
+        let call =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    authored_operator: None,
+                    runtime_call: Some(binding),
+                    authored_call_selection: Some(occurrence),
+                    ..Default::default()
+                })));
         typed
             .expression_table
             .attach_authored_selection_occurrences(call, [occurrence]);

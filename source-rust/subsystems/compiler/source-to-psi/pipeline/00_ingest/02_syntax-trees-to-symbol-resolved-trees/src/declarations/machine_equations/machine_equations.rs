@@ -268,16 +268,58 @@ fn selected_machine(trees: &SymbolResolvedTrees, symbol: symbols::SymbolHandle) 
 struct CompletionScan {
     binders: BinderClosures,
     call_callees: Vec<ExpressionHandle>,
+    machine_by_symbol: Vec<Option<u32>>,
+    declares_recovery: Vec<bool>,
 }
 
 impl CompletionScan {
-    fn new(trees: &SymbolResolvedTrees, sources: &SourceLinks) -> Result<Self, Vec<Diagnostic>> {
+    fn new(
+        syntax: &SyntaxTrees,
+        trees: &SymbolResolvedTrees,
+        sources: &SourceLinks,
+    ) -> Result<Option<Self>, Vec<Diagnostic>> {
+        let mut declares_recovery: Vec<bool> = trees
+            .machines
+            .iter()
+            .map(|machine| machine.has_structural_type_equations)
+            .collect();
+        for (declaration, machine) in &sources.declarations {
+            if let Some(slot) = declares_recovery.get_mut(*declaration)
+                && !*slot
+                && requirement_equations(syntax, machine)
+                    .iter()
+                    .any(type_equations::TypeEquation::requires_argument_recovery)
+            {
+                *slot = true;
+            }
+        }
+        if !declares_recovery.iter().any(|&declares| declares) {
+            return Ok(None);
+        }
+        let max_symbol_index = trees
+            .machines
+            .iter()
+            .filter(|machine| machine.symbol.is_valid())
+            .map(|machine| machine.symbol.arena_index() as usize)
+            .max();
+        let mut machine_by_symbol = vec![None; max_symbol_index.map_or(0, |index| index + 1)];
+        for (index, machine) in trees.machines.iter().enumerate() {
+            if machine.symbol.is_valid() {
+                let slot = &mut machine_by_symbol[machine.symbol.arena_index() as usize];
+                if slot.is_none() {
+                    *slot = Some(index as u32);
+                }
+            }
+        }
+        let lookup = |symbol: symbols::SymbolHandle| -> Option<usize> {
+            lookup_selected_machine(trees, &machine_by_symbol, symbol)
+        };
         for conformance in &trees.conformances {
             for row in &conformance.rows {
                 if [row.realization_machine, row.realization_state]
                     .into_iter()
                     .any(|symbol| {
-                        selected_machine(trees, symbol).is_some_and(|index| {
+                        lookup(symbol).is_some_and(|index| {
                             trees.machines[index].has_structural_type_equations
                         })
                     })
@@ -335,18 +377,26 @@ impl CompletionScan {
         }
         call_callees.sort_unstable_by_key(expression_key);
         call_callees.dedup();
-        Ok(Self {
+        Ok(Some(Self {
             binders: BinderClosures::build(trees),
             call_callees,
-        })
+            machine_by_symbol,
+            declares_recovery,
+        }))
+    }
+
+    fn selected_machine(
+        &self,
+        trees: &SymbolResolvedTrees,
+        symbol: symbols::SymbolHandle,
+    ) -> Option<usize> {
+        lookup_selected_machine(trees, &self.machine_by_symbol, symbol)
     }
 
     /* The selected machine whose omitted arguments this expression's call recovers. */
     fn expression<'trees>(
         &self,
-        syntax: &SyntaxTrees,
         trees: &'trees SymbolResolvedTrees,
-        sources: &SourceLinks,
         resolved: ExpressionHandle,
     ) -> Result<
         Option<(
@@ -357,22 +407,18 @@ impl CompletionScan {
     > {
         match trees.tables.bodies.expressions.expression(resolved) {
             ExpressionNode::Call(call) => Ok(self
-                .call(
-                    syntax,
-                    trees,
-                    sources,
-                    call.target_symbol,
-                    &call.machine_arguments,
-                )?
-                .map(|index| (index, call))),
+                .call(trees, call.target_symbol, &call.machine_arguments)?
+                .map(|index| (index, call.as_ref()))),
             ExpressionNode::Name(path)
                 if self
                     .call_callees
                     .binary_search_by_key(&expression_key(&resolved), expression_key)
                     .is_err()
-                    && selected_machine(trees, path.symbol).is_some_and(|index| {
-                        trees.machines[index].has_structural_type_equations
-                    }) =>
+                    && self
+                        .selected_machine(trees, path.symbol)
+                        .is_some_and(|index| {
+                            trees.machines[index].has_structural_type_equations
+                        }) =>
             {
                 Err(vec![
                     Diagnostic::error(
@@ -391,9 +437,7 @@ impl CompletionScan {
     /* The selected machine whose omitted arguments this call statement recovers. */
     fn statement<'trees>(
         &self,
-        syntax: &SyntaxTrees,
         trees: &'trees SymbolResolvedTrees,
-        sources: &SourceLinks,
         resolved: Handle<Statement>,
     ) -> Result<Option<(usize, &'trees crate::source_resolved::statement::Call)>, Vec<Diagnostic>>
     {
@@ -401,35 +445,91 @@ impl CompletionScan {
             return Ok(None);
         };
         Ok(self
-            .call(
-                syntax,
-                trees,
-                sources,
-                call.target_symbol,
-                &call.machine_arguments,
-            )?
+            .call(trees, call.target_symbol, &call.machine_arguments)?
             .map(|index| (index, call)))
     }
 
     fn call(
         &self,
-        syntax: &SyntaxTrees,
         trees: &SymbolResolvedTrees,
-        sources: &SourceLinks,
         target: symbols::SymbolHandle,
         arguments: &[crate::source_resolved::expression::StaticMachineArgument],
     ) -> Result<Option<usize>, Vec<Diagnostic>> {
-        let callee = selected_machine(trees, target);
-        reject_machine_arguments(trees, callee, arguments)?;
+        let callee = self.selected_machine(trees, target);
+        self.reject_machine_arguments(trees, callee, arguments)?;
         let Some(index) = callee else {
             return Ok(None);
         };
-        if !completes_call(syntax, trees, sources, &self.binders, index, arguments)? {
+        if !completes_call(
+            trees,
+            &self.binders,
+            &self.declares_recovery,
+            index,
+            arguments,
+        )? {
             return Ok(None);
         }
         require_closed_selected_arguments(&self.binders, trees, arguments)?;
         Ok(Some(index))
     }
+
+    fn reject_machine_arguments(
+        &self,
+        trees: &SymbolResolvedTrees,
+        callee: Option<usize>,
+        arguments: &[crate::source_resolved::expression::StaticMachineArgument],
+    ) -> Result<(), Vec<Diagnostic>> {
+        let parameters = callee.map(|index| trees.machine_type_parameters(&trees.machines[index]));
+        for (position, argument) in arguments.iter().enumerate() {
+            let fills_requirement = parameters
+                .and_then(|parameters| parameters.get(position))
+                .is_some_and(|parameter| {
+                    matches!(
+                        parameter.kind,
+                        crate::source_resolved::data::TypeParameterKind::Machine { .. }
+                    )
+                });
+            if !fills_requirement
+                && self
+                    .selected_machine(trees, argument.symbol)
+                    .is_some_and(|index| trees.machines[index].has_structural_type_equations)
+            {
+                return Err(vec![
+                    Diagnostic::error(
+                        "machine structural equation remains unsolved in a noncall static argument",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::UnsolvedStructuralEquationSelection,
+                    ),
+                ]);
+            }
+            if let Some(application) = &argument.application {
+                self.reject_machine_arguments(trees, None, &application.arguments)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn lookup_selected_machine(
+    trees: &SymbolResolvedTrees,
+    machine_by_symbol: &[Option<u32>],
+    symbol: symbols::SymbolHandle,
+) -> Option<usize> {
+    if !symbol.is_valid() {
+        return None;
+    }
+    let declaration = trees.symbols.get(symbol);
+    let owner = match declaration.kind {
+        symbols::SymbolKind::Machine => symbol,
+        symbols::SymbolKind::State => declaration.parent,
+        _ => return None,
+    };
+    if !owner.is_valid() {
+        return None;
+    }
+    let index = (*machine_by_symbol.get(owner.arena_index() as usize)?)? as usize;
+    (trees.machines[index].symbol == owner).then_some(index)
 }
 
 fn expression_key(handle: &ExpressionHandle) -> (u32, u32) {
@@ -446,15 +546,19 @@ fn completion_needed(
     trees: &SymbolResolvedTrees,
     sources: &SourceLinks,
 ) -> bool {
-    let Ok(scan) = CompletionScan::new(trees, sources) else {
-        return true;
+    let scan = match CompletionScan::new(syntax, trees, sources) {
+        Ok(Some(scan)) => scan,
+        Ok(None) => return false,
+        Err(_) => return true,
     };
-    sources.expressions.iter().any(|(_, resolved)| {
-        !matches!(scan.expression(syntax, trees, sources, *resolved), Ok(None))
-    }) || sources
-        .statements
+    sources
+        .expressions
         .iter()
-        .any(|(_, resolved)| !matches!(scan.statement(syntax, trees, sources, *resolved), Ok(None)))
+        .any(|(_, resolved)| !matches!(scan.expression(trees, *resolved), Ok(None)))
+        || sources
+            .statements
+            .iter()
+            .any(|(_, resolved)| !matches!(scan.statement(trees, *resolved), Ok(None)))
 }
 
 pub(crate) fn complete(
@@ -465,10 +569,12 @@ pub(crate) fn complete(
 ) -> Result<(), Vec<Diagnostic>> {
     let selection = selection.with_array_lengths(argument_types::array_lengths(trees, sources));
     let selection = &selection;
-    let scan = CompletionScan::new(trees, sources)?;
+    let Some(scan) = CompletionScan::new(syntax, trees, sources)? else {
+        return Ok(());
+    };
     let mut completed_type_roots = Vec::new();
     for (original, resolved) in &sources.expressions {
-        let Some((index, call)) = scan.expression(syntax, trees, sources, *resolved)? else {
+        let Some((index, call)) = scan.expression(trees, *resolved)? else {
             continue;
         };
         let syntax_trees::expression::ExpressionNode::Call(authored) =
@@ -493,7 +599,7 @@ pub(crate) fn complete(
         completed_type_roots.extend(roots);
     }
     for (original, resolved) in &sources.statements {
-        let Some((index, call)) = scan.statement(syntax, trees, sources, *resolved)? else {
+        let Some((index, call)) = scan.statement(trees, *resolved)? else {
             continue;
         };
         let StatementNode::Call(statement) = syntax.statements.statement(*original).clone() else {
@@ -550,24 +656,13 @@ pub(crate) fn complete(
     `relay<const Count>`).
 */
 fn completes_call(
-    syntax: &SyntaxTrees,
     trees: &SymbolResolvedTrees,
-    sources: &SourceLinks,
     binders: &BinderClosures,
+    declares_recovery: &[bool],
     index: usize,
     arguments: &[crate::source_resolved::expression::StaticMachineArgument],
 ) -> Result<bool, Vec<Diagnostic>> {
-    let declares = trees.machines[index].has_structural_type_equations
-        || sources
-            .declarations
-            .iter()
-            .find(|(declaration, _)| *declaration == index)
-            .is_some_and(|(_, machine)| {
-                requirement_equations(syntax, machine)
-                    .iter()
-                    .any(type_equations::TypeEquation::requires_argument_recovery)
-            });
-    if !declares {
+    if !declares_recovery.get(index).copied().unwrap_or(false) {
         return Ok(false);
     }
     let closure = classify_selected_arguments(binders, trees, arguments);
@@ -599,53 +694,6 @@ fn supplies_complete_tuple(
 ) -> bool {
     let machine = &trees.machines[index];
     arguments.len() == machine.type_parameters.count() as usize + machine.conformance_bounds.len()
-}
-
-/*
-    A machine with structural equations can be selected without a call only
-    where a callee's `machine` requirement parameter receives it. That callee
-    invokes it through the requirement, and each invocation is an ordinary call
-    whose selection must recover the remaining binders from its actual argument
-    types and then prove the equation as the callee's type predicate; a binder
-    it cannot recover leaves the call incomplete and rejects. Reflection visitors
-    take this route: `visit_runtime_fields<T, CompactBinary::packed_field>`
-    supplies only `Kind` per field, and `Element`/`N` come from the field loan.
-    Any other noncall position, including a nested application argument, would
-    keep the equation unsolved and still rejects here.
-*/
-fn reject_machine_arguments(
-    trees: &SymbolResolvedTrees,
-    callee: Option<usize>,
-    arguments: &[crate::source_resolved::expression::StaticMachineArgument],
-) -> Result<(), Vec<Diagnostic>> {
-    let parameters = callee.map(|index| trees.machine_type_parameters(&trees.machines[index]));
-    for (position, argument) in arguments.iter().enumerate() {
-        let fills_requirement = parameters
-            .and_then(|parameters| parameters.get(position))
-            .is_some_and(|parameter| {
-                matches!(
-                    parameter.kind,
-                    crate::source_resolved::data::TypeParameterKind::Machine { .. }
-                )
-            });
-        if !fills_requirement
-            && selected_machine(trees, argument.symbol)
-                .is_some_and(|index| trees.machines[index].has_structural_type_equations)
-        {
-            return Err(vec![
-                Diagnostic::error(
-                    "machine structural equation remains unsolved in a noncall static argument",
-                )
-                .with_refusal_kind(
-                    diagnostics::ResolutionRefusalKind::UnsolvedStructuralEquationSelection,
-                ),
-            ]);
-        }
-        if let Some(application) = &argument.application {
-            reject_machine_arguments(trees, None, &application.arguments)?;
-        }
-    }
-    Ok(())
 }
 
 /*

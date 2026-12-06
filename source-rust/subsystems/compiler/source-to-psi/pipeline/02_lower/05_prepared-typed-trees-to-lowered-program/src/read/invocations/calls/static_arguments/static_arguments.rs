@@ -144,154 +144,433 @@ impl<'t> Program<'t> {
                 *self.typed.type_reference_table.type_reference(reference)
             && !crate::source_state::domain::index_argument_is_closed(self.typed, reference)
         {
-            use crate::source_state::expression::{BinaryOperator, ExpressionHandle};
-            enum Work {
-                Expr(ExpressionHandle, usize),
-                Combine(BinaryOperator, semantic_vocabulary::IntegerType),
+            use crate::source_state::expression::{BinaryOperator, UnaryOperator};
+            enum OpenConstWork {
+                Eval(
+                    crate::source_state::expression::ExpressionHandle,
+                    ScalarType,
+                    usize,
+                ),
+                Unary(UnaryOperator, ScalarType),
+                Binary {
+                    operator: BinaryOperator,
+                    operand_type: ScalarType,
+                    count_type: Option<semantic_vocabulary::IntegerType>,
+                },
             }
-            let mut work = vec![Work::Expr(root_expr, 0)];
-            let mut values: Vec<ScalarTerm> = Vec::new();
-            let mut ok = true;
+            let mut work = vec![OpenConstWork::Eval(root_expr, scalar_type, 0)];
+            let mut terms: Vec<ScalarTerm> = Vec::new();
+            let mut failed = false;
             while let Some(step) = work.pop() {
                 match step {
-                    Work::Expr(expression, depth) => {
+                    OpenConstWork::Eval(expression, expected, depth) => {
                         if depth > 64
                             || !self.typed.expression_table.expression_is_valid(expression)
                         {
-                            ok = false;
+                            failed = true;
                             break;
                         }
                         match self.typed.expression_table.expression(expression) {
-                            ExpressionNode::Boolean(value)
-                                if scalar_type == ScalarType::Boolean =>
-                            {
-                                values.push(ScalarTerm::Boolean(*value));
+                            ExpressionNode::Boolean(value) if expected == ScalarType::Boolean => {
+                                terms.push(ScalarTerm::Boolean(*value));
                             }
                             ExpressionNode::Integer(literal) => {
                                 let source = SourceOrigin::of(
                                     self.typed.expression_table.source_span(expression),
                                 );
-                                if let Ok((value, int_ty)) =
-                                    self.literal(id, literal, Some(scalar_type), source)
-                                {
-                                    values.push(ScalarTerm::Integer {
-                                        scalar_type: int_ty,
-                                        value,
-                                    });
-                                } else {
-                                    ok = false;
+                                let Ok((value, int_ty)) =
+                                    self.literal(id, literal, Some(expected), source)
+                                else {
+                                    failed = true;
                                     break;
-                                }
+                                };
+                                terms.push(ScalarTerm::Integer {
+                                    scalar_type: int_ty,
+                                    value,
+                                });
                             }
                             ExpressionNode::Name(path) => {
                                 let Some(name_sym) = path.resolved_symbol() else {
-                                    ok = false;
+                                    failed = true;
                                     break;
                                 };
                                 if let Some(input) = self.const_scope.iter().find(|input| {
                                     input.owner == id
                                         && input.symbol == name_sym
-                                        && input.scalar_type == scalar_type
+                                        && input.scalar_type == expected
                                 }) {
-                                    values.push(ScalarTerm::value(input.value, input.scalar_type));
-                                } else {
-                                    let arg =
-                                        crate::source_state::expression::StaticMachineArgument {
-                                            symbol: name_sym,
-                                            ..Default::default()
-                                        };
-                                    let Ok(expr) = self
-                                        .typed
-                                        .prepare_callable_scalar_argument(primitive, &arg)
-                                    else {
-                                        ok = false;
-                                        break;
-                                    };
-                                    match expr {
-                                        ExpressionNode::Integer(literal) => {
-                                            let source = SourceOrigin::of(
-                                                self.typed.expression_table.source_span(expression),
-                                            );
-                                            if let Ok((value, int_ty)) = self.literal(
-                                                id,
-                                                &literal,
-                                                Some(scalar_type),
-                                                source,
-                                            ) {
-                                                values.push(ScalarTerm::Integer {
-                                                    scalar_type: int_ty,
-                                                    value,
-                                                });
-                                            } else {
-                                                ok = false;
-                                                break;
-                                            }
-                                        }
-                                        ExpressionNode::Boolean(value) => {
-                                            values.push(ScalarTerm::Boolean(value));
-                                        }
-                                        _ => {
-                                            ok = false;
+                                    terms.push(ScalarTerm::value(input.value, input.scalar_type));
+                                    continue;
+                                }
+                                let expected_primitive = match expected {
+                                    ScalarType::Integer(carrier) if !carrier.is_address() => {
+                                        let Some(fixed) = carrier.bits().and_then(|bits| {
+                                            numerics::integer_carrier::FixedInteger::new(
+                                                carrier.sign(),
+                                                u64::from(bits),
+                                            )
+                                        }) else {
+                                            failed = true;
                                             break;
-                                        }
+                                        };
+                                        PrimitiveType::Integer(fixed)
+                                    }
+                                    ScalarType::Boolean => PrimitiveType::Bool,
+                                    _ => {
+                                        failed = true;
+                                        break;
+                                    }
+                                };
+                                let arg = crate::source_state::expression::StaticMachineArgument {
+                                    symbol: name_sym,
+                                    ..Default::default()
+                                };
+                                match self
+                                    .typed
+                                    .prepare_callable_scalar_argument(expected_primitive, &arg)
+                                {
+                                    Ok(ExpressionNode::Integer(literal)) => {
+                                        let source = SourceOrigin::of(
+                                            self.typed.expression_table.source_span(expression),
+                                        );
+                                        let Ok((value, int_ty)) =
+                                            self.literal(id, &literal, Some(expected), source)
+                                        else {
+                                            failed = true;
+                                            break;
+                                        };
+                                        terms.push(ScalarTerm::Integer {
+                                            scalar_type: int_ty,
+                                            value,
+                                        });
+                                    }
+                                    Ok(ExpressionNode::Boolean(value))
+                                        if expected == ScalarType::Boolean =>
+                                    {
+                                        terms.push(ScalarTerm::Boolean(value));
+                                    }
+                                    _ => {
+                                        failed = true;
+                                        break;
                                     }
                                 }
                             }
-                            ExpressionNode::Binary(binary)
-                                if matches!(
-                                    binary.operator,
-                                    BinaryOperator::Add
-                                        | BinaryOperator::Subtract
-                                        | BinaryOperator::Multiply
-                                ) =>
-                            {
-                                let ScalarType::Integer(int_ty) = scalar_type else {
-                                    ok = false;
+                            ExpressionNode::Unary(unary) => match unary.operator {
+                                UnaryOperator::LogicalNot if expected == ScalarType::Boolean => {
+                                    work.push(OpenConstWork::Unary(unary.operator, expected));
+                                    work.push(OpenConstWork::Eval(
+                                        unary.operand,
+                                        expected,
+                                        depth + 1,
+                                    ));
+                                }
+                                UnaryOperator::BitwiseNot
+                                    if matches!(expected, ScalarType::Integer(_)) =>
+                                {
+                                    work.push(OpenConstWork::Unary(unary.operator, expected));
+                                    work.push(OpenConstWork::Eval(
+                                        unary.operand,
+                                        expected,
+                                        depth + 1,
+                                    ));
+                                }
+                                _ => {
+                                    failed = true;
                                     break;
-                                };
-                                work.push(Work::Combine(binary.operator, int_ty));
-                                work.push(Work::Expr(binary.right, depth + 1));
-                                work.push(Work::Expr(binary.left, depth + 1));
+                                }
+                            },
+                            ExpressionNode::Binary(binary)
+                                if binary.policy
+                                    == numerics::arithmetic::ArithmeticDomain::Exact =>
+                            {
+                                match binary.operator {
+                                    BinaryOperator::Add
+                                    | BinaryOperator::Subtract
+                                    | BinaryOperator::Multiply
+                                    | BinaryOperator::Divide
+                                    | BinaryOperator::Modulo
+                                    | BinaryOperator::BitwiseAnd
+                                    | BinaryOperator::BitwiseOr
+                                    | BinaryOperator::BitwiseXor
+                                        if matches!(expected, ScalarType::Integer(_)) =>
+                                    {
+                                        work.push(OpenConstWork::Binary {
+                                            operator: binary.operator,
+                                            operand_type: expected,
+                                            count_type: None,
+                                        });
+                                        work.push(OpenConstWork::Eval(
+                                            binary.right,
+                                            expected,
+                                            depth + 1,
+                                        ));
+                                        work.push(OpenConstWork::Eval(
+                                            binary.left,
+                                            expected,
+                                            depth + 1,
+                                        ));
+                                    }
+                                    BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
+                                        if matches!(expected, ScalarType::Integer(_)) =>
+                                    {
+                                        let count_scalar = self
+                                            .infer_open_const_scalar_type(
+                                                id,
+                                                binary.right,
+                                                depth + 1,
+                                            )
+                                            .unwrap_or(expected);
+                                        let ScalarType::Integer(count_type) = count_scalar else {
+                                            failed = true;
+                                            break;
+                                        };
+                                        work.push(OpenConstWork::Binary {
+                                            operator: binary.operator,
+                                            operand_type: expected,
+                                            count_type: Some(count_type),
+                                        });
+                                        work.push(OpenConstWork::Eval(
+                                            binary.right,
+                                            count_scalar,
+                                            depth + 1,
+                                        ));
+                                        work.push(OpenConstWork::Eval(
+                                            binary.left,
+                                            expected,
+                                            depth + 1,
+                                        ));
+                                    }
+                                    BinaryOperator::Equal
+                                    | BinaryOperator::NotEqual
+                                    | BinaryOperator::Less
+                                    | BinaryOperator::LessOrEqual
+                                    | BinaryOperator::Greater
+                                    | BinaryOperator::GreaterOrEqual
+                                        if expected == ScalarType::Boolean =>
+                                    {
+                                        let Some(operand_type) = self
+                                            .infer_open_const_scalar_type(
+                                                id,
+                                                binary.left,
+                                                depth + 1,
+                                            )
+                                            .or_else(|| {
+                                                self.infer_open_const_scalar_type(
+                                                    id,
+                                                    binary.right,
+                                                    depth + 1,
+                                                )
+                                            })
+                                        else {
+                                            failed = true;
+                                            break;
+                                        };
+                                        work.push(OpenConstWork::Binary {
+                                            operator: binary.operator,
+                                            operand_type,
+                                            count_type: None,
+                                        });
+                                        work.push(OpenConstWork::Eval(
+                                            binary.right,
+                                            operand_type,
+                                            depth + 1,
+                                        ));
+                                        work.push(OpenConstWork::Eval(
+                                            binary.left,
+                                            operand_type,
+                                            depth + 1,
+                                        ));
+                                    }
+                                    _ => {
+                                        failed = true;
+                                        break;
+                                    }
+                                }
                             }
                             _ => {
-                                ok = false;
+                                failed = true;
                                 break;
                             }
                         }
                     }
-                    Work::Combine(op, int_ty) => {
-                        let (Some(right), Some(left)) = (values.pop(), values.pop()) else {
-                            ok = false;
+                    OpenConstWork::Unary(operator, expected) => {
+                        let Some(operand) = terms.pop() else {
+                            failed = true;
                             break;
                         };
-                        let combined = match op {
-                            BinaryOperator::Add => ScalarTerm::ExactIntegerAdd {
-                                scalar_type: int_ty,
-                                left: Box::new(left),
-                                right: Box::new(right),
-                            },
-                            BinaryOperator::Subtract => ScalarTerm::ExactIntegerSubtract {
-                                scalar_type: int_ty,
-                                left: Box::new(left),
-                                right: Box::new(right),
-                            },
-                            BinaryOperator::Multiply => ScalarTerm::ExactIntegerMultiply {
-                                scalar_type: int_ty,
-                                left: Box::new(left),
-                                right: Box::new(right),
-                            },
+                        let operand = Box::new(operand);
+                        match (operator, expected) {
+                            (UnaryOperator::LogicalNot, ScalarType::Boolean) => {
+                                terms.push(ScalarTerm::BooleanNot { operand });
+                            }
+                            (UnaryOperator::BitwiseNot, ScalarType::Integer(int_ty)) => {
+                                terms.push(ScalarTerm::IntegerBitwiseNot {
+                                    scalar_type: int_ty,
+                                    operand,
+                                });
+                            }
                             _ => {
-                                ok = false;
+                                failed = true;
+                                break;
+                            }
+                        }
+                    }
+                    OpenConstWork::Binary {
+                        operator,
+                        operand_type,
+                        count_type,
+                    } => {
+                        let (Some(right), Some(left)) = (terms.pop(), terms.pop()) else {
+                            failed = true;
+                            break;
+                        };
+                        let left = Box::new(left);
+                        let right = Box::new(right);
+                        let built = match (operand_type, operator) {
+                            (ScalarType::Integer(int_ty), BinaryOperator::Add) => {
+                                ScalarTerm::ExactIntegerAdd {
+                                    scalar_type: int_ty,
+                                    left,
+                                    right,
+                                }
+                            }
+                            (ScalarType::Integer(int_ty), BinaryOperator::Subtract) => {
+                                ScalarTerm::ExactIntegerSubtract {
+                                    scalar_type: int_ty,
+                                    left,
+                                    right,
+                                }
+                            }
+                            (ScalarType::Integer(int_ty), BinaryOperator::Multiply) => {
+                                ScalarTerm::ExactIntegerMultiply {
+                                    scalar_type: int_ty,
+                                    left,
+                                    right,
+                                }
+                            }
+                            (ScalarType::Integer(int_ty), BinaryOperator::Divide) => {
+                                ScalarTerm::ExactIntegerDivide {
+                                    scalar_type: int_ty,
+                                    left,
+                                    right,
+                                }
+                            }
+                            (ScalarType::Integer(int_ty), BinaryOperator::Modulo) => {
+                                ScalarTerm::ExactIntegerRemainder {
+                                    scalar_type: int_ty,
+                                    left,
+                                    right,
+                                }
+                            }
+                            (ScalarType::Integer(int_ty), BinaryOperator::BitwiseAnd) => {
+                                ScalarTerm::IntegerBitwiseAnd {
+                                    scalar_type: int_ty,
+                                    left,
+                                    right,
+                                }
+                            }
+                            (ScalarType::Integer(int_ty), BinaryOperator::BitwiseOr) => {
+                                ScalarTerm::IntegerBitwiseOr {
+                                    scalar_type: int_ty,
+                                    left,
+                                    right,
+                                }
+                            }
+                            (ScalarType::Integer(int_ty), BinaryOperator::BitwiseXor) => {
+                                ScalarTerm::IntegerBitwiseXor {
+                                    scalar_type: int_ty,
+                                    left,
+                                    right,
+                                }
+                            }
+                            (ScalarType::Integer(value_type), BinaryOperator::ShiftLeft) => {
+                                let Some(count_type) = count_type else {
+                                    failed = true;
+                                    break;
+                                };
+                                ScalarTerm::ExactIntegerShiftLeft {
+                                    value_type,
+                                    count_type,
+                                    value: left,
+                                    count: right,
+                                }
+                            }
+                            (ScalarType::Integer(value_type), BinaryOperator::ShiftRight) => {
+                                let Some(count_type) = count_type else {
+                                    failed = true;
+                                    break;
+                                };
+                                ScalarTerm::ExactIntegerShiftRight {
+                                    value_type,
+                                    count_type,
+                                    value: left,
+                                    count: right,
+                                }
+                            }
+                            (ScalarType::Boolean, BinaryOperator::Equal) => {
+                                ScalarTerm::BooleanEqual { left, right }
+                            }
+                            (ScalarType::Boolean, BinaryOperator::NotEqual) => {
+                                ScalarTerm::BooleanNot {
+                                    operand: Box::new(ScalarTerm::BooleanEqual { left, right }),
+                                }
+                            }
+                            (ScalarType::Integer(int_ty), BinaryOperator::Equal) => {
+                                ScalarTerm::IntegerEqual {
+                                    scalar_type: int_ty,
+                                    left,
+                                    right,
+                                }
+                            }
+                            (ScalarType::Integer(int_ty), BinaryOperator::NotEqual) => {
+                                ScalarTerm::BooleanNot {
+                                    operand: Box::new(ScalarTerm::IntegerEqual {
+                                        scalar_type: int_ty,
+                                        left,
+                                        right,
+                                    }),
+                                }
+                            }
+                            (ScalarType::Integer(int_ty), BinaryOperator::Less) => {
+                                ScalarTerm::IntegerLessThan {
+                                    scalar_type: int_ty,
+                                    left,
+                                    right,
+                                }
+                            }
+                            (ScalarType::Integer(int_ty), BinaryOperator::LessOrEqual) => {
+                                ScalarTerm::IntegerLessOrEqual {
+                                    scalar_type: int_ty,
+                                    left,
+                                    right,
+                                }
+                            }
+                            (ScalarType::Integer(int_ty), BinaryOperator::Greater) => {
+                                ScalarTerm::IntegerLessThan {
+                                    scalar_type: int_ty,
+                                    left: right,
+                                    right: left,
+                                }
+                            }
+                            (ScalarType::Integer(int_ty), BinaryOperator::GreaterOrEqual) => {
+                                ScalarTerm::IntegerLessOrEqual {
+                                    scalar_type: int_ty,
+                                    left: right,
+                                    right: left,
+                                }
+                            }
+                            _ => {
+                                failed = true;
                                 break;
                             }
                         };
-                        values.push(combined);
+                        terms.push(built);
                     }
                 }
             }
-            if ok
-                && values.len() == 1
-                && let Some(term) = values.pop()
+            if !failed
+                && terms.len() == 1
+                && let Some(term) = terms.pop()
                 && term.scalar_type() == scalar_type
             {
                 return Ok(term);
@@ -321,6 +600,67 @@ impl<'t> Program<'t> {
             ExpressionNode::Boolean(value) => ScalarTerm::Boolean(value),
             _ => return Err(foreign("static value did not retain its scalar meaning")),
         })
+    }
+
+    fn infer_open_const_scalar_type(
+        &self,
+        id: MachineId,
+        expression: crate::source_state::expression::ExpressionHandle,
+        depth: usize,
+    ) -> Option<semantic_vocabulary::ScalarType> {
+        use crate::source_state::expression::{BinaryOperator, UnaryOperator};
+        use semantic_vocabulary::ScalarType;
+
+        if depth > 64 || !self.typed.expression_table.expression_is_valid(expression) {
+            return None;
+        }
+        match self.typed.expression_table.expression(expression) {
+            ExpressionNode::Boolean(_) => Some(ScalarType::Boolean),
+            ExpressionNode::Integer(literal) => {
+                literal.landing()?;
+                let source = SourceOrigin::of(self.typed.expression_table.source_span(expression));
+                self.literal(id, literal, None, source)
+                    .ok()
+                    .map(|(_, int_ty)| ScalarType::Integer(int_ty))
+            }
+            ExpressionNode::Name(path) => {
+                let name_sym = path.resolved_symbol()?;
+                self.const_scope
+                    .iter()
+                    .find(|input| input.owner == id && input.symbol == name_sym)
+                    .map(|input| input.scalar_type)
+            }
+            ExpressionNode::Unary(unary) => match unary.operator {
+                UnaryOperator::LogicalNot => Some(ScalarType::Boolean),
+                UnaryOperator::BitwiseNot => {
+                    self.infer_open_const_scalar_type(id, unary.operand, depth + 1)
+                }
+                UnaryOperator::Dereference => None,
+            },
+            ExpressionNode::Binary(binary) => match binary.operator {
+                BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessOrEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterOrEqual => Some(ScalarType::Boolean),
+                BinaryOperator::Add
+                | BinaryOperator::Subtract
+                | BinaryOperator::Multiply
+                | BinaryOperator::Divide
+                | BinaryOperator::Modulo
+                | BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseOr
+                | BinaryOperator::BitwiseXor => self
+                    .infer_open_const_scalar_type(id, binary.left, depth + 1)
+                    .or_else(|| self.infer_open_const_scalar_type(id, binary.right, depth + 1)),
+                BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight => {
+                    self.infer_open_const_scalar_type(id, binary.left, depth + 1)
+                }
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// The canonical values a call binds the requirement's parameters to.
@@ -923,8 +1263,22 @@ impl<'t> Program<'t> {
         value: &semantic_vocabulary::ScalarTerm,
         source: SourceOrigin,
     ) -> Checked<Expression> {
+        use crate::body::{Policy, Strict};
         use semantic_vocabulary::ScalarTerm;
+
         let scalar_type = value.scalar_type();
+        let binary = |operation: Strict,
+                      policy: Option<Policy>,
+                      left: &ScalarTerm,
+                      right: &ScalarTerm|
+         -> Checked<ExpressionKind> {
+            Ok(ExpressionKind::Strict {
+                operation,
+                policy,
+                left: Box::new(self.scalar_term_operand(id, slots, left, source)?),
+                right: Box::new(self.scalar_term_operand(id, slots, right, source)?),
+            })
+        };
         let kind = match value {
             ScalarTerm::Value { id: value, .. } => {
                 let input = self
@@ -945,24 +1299,96 @@ impl<'t> Program<'t> {
             ScalarTerm::Integer { value, .. } => ExpressionKind::Integer(*value),
             ScalarTerm::WideInteger { value, .. } => ExpressionKind::WideInteger(value.clone()),
             ScalarTerm::Boolean(value) => ExpressionKind::Boolean(*value),
-            ScalarTerm::ExactIntegerAdd { left, right, .. } => ExpressionKind::Strict {
-                operation: crate::body::Strict::Add,
-                policy: None,
-                left: Box::new(self.scalar_term_operand(id, slots, left, source)?),
-                right: Box::new(self.scalar_term_operand(id, slots, right, source)?),
+            ScalarTerm::IeeeFloatLiteral(value) => ExpressionKind::Float(*value),
+            ScalarTerm::Application { application, .. } => ExpressionKind::ScalarApplication {
+                application: *application,
             },
-            ScalarTerm::ExactIntegerSubtract { left, right, .. } => ExpressionKind::Strict {
-                operation: crate::body::Strict::Subtract,
-                policy: None,
-                left: Box::new(self.scalar_term_operand(id, slots, left, source)?),
-                right: Box::new(self.scalar_term_operand(id, slots, right, source)?),
-            },
-            ScalarTerm::ExactIntegerMultiply { left, right, .. } => ExpressionKind::Strict {
-                operation: crate::body::Strict::Multiply,
-                policy: None,
-                left: Box::new(self.scalar_term_operand(id, slots, left, source)?),
-                right: Box::new(self.scalar_term_operand(id, slots, right, source)?),
-            },
+            ScalarTerm::BooleanNot { operand } => ExpressionKind::Not(Box::new(
+                self.scalar_term_operand(id, slots, operand, source)?,
+            )),
+            ScalarTerm::IntegerBitwiseNot { operand, .. } => ExpressionKind::BitwiseNot(Box::new(
+                self.scalar_term_operand(id, slots, operand, source)?,
+            )),
+            ScalarTerm::IntegerWiden { operand, .. }
+            | ScalarTerm::IntegerExactCast { operand, .. } => ExpressionKind::Cast(Box::new(
+                self.scalar_term_operand(id, slots, operand, source)?,
+            )),
+            ScalarTerm::ExactIntegerAdd { left, right, .. } => {
+                binary(Strict::Add, None, left, right)?
+            }
+            ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
+                binary(Strict::Subtract, None, left, right)?
+            }
+            ScalarTerm::ExactIntegerMultiply { left, right, .. } => {
+                binary(Strict::Multiply, None, left, right)?
+            }
+            ScalarTerm::ExactIntegerDivide { left, right, .. } => {
+                binary(Strict::Divide, None, left, right)?
+            }
+            ScalarTerm::ExactIntegerRemainder { left, right, .. } => {
+                binary(Strict::Remainder, None, left, right)?
+            }
+            ScalarTerm::ExactIntegerShiftLeft { value, count, .. } => {
+                binary(Strict::ShiftLeft, None, value, count)?
+            }
+            ScalarTerm::ExactIntegerShiftRight { value, count, .. } => {
+                binary(Strict::ShiftRight, None, value, count)?
+            }
+            ScalarTerm::WrappingIntegerAdd { left, right, .. } => {
+                binary(Strict::Add, Some(Policy::Wrapping), left, right)?
+            }
+            ScalarTerm::WrappingIntegerSubtract { left, right, .. } => {
+                binary(Strict::Subtract, Some(Policy::Wrapping), left, right)?
+            }
+            ScalarTerm::WrappingIntegerMultiply { left, right, .. } => {
+                binary(Strict::Multiply, Some(Policy::Wrapping), left, right)?
+            }
+            ScalarTerm::WrappingIntegerDivide { left, right, .. } => {
+                binary(Strict::Divide, Some(Policy::Wrapping), left, right)?
+            }
+            ScalarTerm::WrappingIntegerRemainder { left, right, .. } => {
+                binary(Strict::Remainder, Some(Policy::Wrapping), left, right)?
+            }
+            ScalarTerm::WrappingIntegerShiftLeft { value, count, .. } => {
+                binary(Strict::ShiftLeft, Some(Policy::Wrapping), value, count)?
+            }
+            ScalarTerm::WrappingIntegerShiftRight { value, count, .. } => {
+                binary(Strict::ShiftRight, Some(Policy::Wrapping), value, count)?
+            }
+            ScalarTerm::SaturatingIntegerAdd { left, right, .. } => {
+                binary(Strict::Add, Some(Policy::Saturating), left, right)?
+            }
+            ScalarTerm::SaturatingIntegerSubtract { left, right, .. } => {
+                binary(Strict::Subtract, Some(Policy::Saturating), left, right)?
+            }
+            ScalarTerm::SaturatingIntegerMultiply { left, right, .. } => {
+                binary(Strict::Multiply, Some(Policy::Saturating), left, right)?
+            }
+            ScalarTerm::SaturatingIntegerDivide { left, right, .. } => {
+                binary(Strict::Divide, Some(Policy::Saturating), left, right)?
+            }
+            ScalarTerm::SaturatingIntegerRemainder { left, right, .. } => {
+                binary(Strict::Remainder, Some(Policy::Saturating), left, right)?
+            }
+            ScalarTerm::IntegerBitwiseAnd { left, right, .. } => {
+                binary(Strict::BitwiseAnd, None, left, right)?
+            }
+            ScalarTerm::IntegerBitwiseOr { left, right, .. } => {
+                binary(Strict::BitwiseOr, None, left, right)?
+            }
+            ScalarTerm::IntegerBitwiseXor { left, right, .. } => {
+                binary(Strict::BitwiseXor, None, left, right)?
+            }
+            ScalarTerm::BooleanEqual { left, right }
+            | ScalarTerm::IntegerEqual { left, right, .. } => {
+                binary(Strict::Equal, None, left, right)?
+            }
+            ScalarTerm::IntegerLessThan { left, right, .. } => {
+                binary(Strict::Less, None, left, right)?
+            }
+            ScalarTerm::IntegerLessOrEqual { left, right, .. } => {
+                binary(Strict::LessOrEqual, None, left, right)?
+            }
             _ => {
                 return Err(refuse_at(
                     id,
@@ -1659,7 +2085,7 @@ mod tests {
             .expect_err("float scalar value parameter remains unsupported");
         assert_eq!(unsupported_carrier.reason, RefusalReason::Unsupported);
 
-        let unsupported_term = program
+        let wrapping = program
             .scalar_term_operand(
                 id,
                 &[],
@@ -1670,7 +2096,28 @@ mod tests {
                 },
                 unpositioned(),
             )
-            .expect_err("wrapping const expression remains unsupported");
+            .expect("wrapping const expression lowers to strict wrapping operation");
+        assert!(matches!(
+            wrapping.kind,
+            ExpressionKind::Strict {
+                operation: crate::body::Strict::Add,
+                policy: Some(crate::body::Policy::Wrapping),
+                ..
+            }
+        ));
+
+        let unsupported_term = program
+            .scalar_term_operand(
+                id,
+                &[],
+                &ScalarTerm::StructuralRead {
+                    root: semantic_vocabulary::PlaceId::new(1).expect("nonzero"),
+                    path: Vec::new(),
+                    scalar_type: u64_ty,
+                },
+                unpositioned(),
+            )
+            .expect_err("structural read cannot be lowered as a pure const actual");
         assert_eq!(unsupported_term.reason, RefusalReason::Unsupported);
     }
 

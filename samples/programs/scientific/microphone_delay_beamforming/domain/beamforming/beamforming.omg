@@ -9,7 +9,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures 
     records.best = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> decode(records, 0) }
     machine decode(records: @mutable |records|::Beamforming, channel: u64) -> u64
-    requires channel < 3 terminates? {
+    requires channel < 3 ensures result <= 4 terminates? {
         let base: u64 = channel * 12;
         transition base <= 24 {
             true -> header(records, channel, base),
@@ -17,7 +17,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures 
         }
     }
     machine header(records: @mutable |records|::Beamforming, channel: u64, base: u64) -> u64
-    requires channel < 3 requires base <= 24 terminates? {
+    requires channel < 3 requires base <= 24 ensures result <= 4 terminates? {
         let enabled: u64 = records.raw[base];
         let timestamp: u64 = records.raw[base + 1];
         let horizontal: u64 = records.raw[base + 2];
@@ -29,7 +29,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures 
     }
     machine timing(records: @mutable |records|::Beamforming, channel: u64, base: u64, enabled: u64,
                  timestamp: u64, horizontal: u64, vertical: u64) -> u64
-    requires channel < 3 requires base <= 24 requires enabled <= 1 terminates? {
+    requires channel < 3 requires base <= 24 requires enabled <= 1 ensures result <= 4 terminates? {
         transition enabled == 0 || timestamp == 0 {
             true -> save(records, channel, base, enabled, horizontal, vertical),
             false -> invalid(2)
@@ -37,7 +37,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures 
     }
     machine save(records: @mutable |records|::Beamforming, channel: u64, base: u64,
                enabled: u64, horizontal: u64, vertical: u64) -> u64
-    requires channel < 3 requires base <= 24 requires enabled <= 1 terminates? {
+    requires channel < 3 requires base <= 24 requires enabled <= 1 ensures result <= 4 terminates? {
         records.enabled[channel] = enabled;
         records.horizontal[channel] = horizontal;
         records.vertical[channel] = vertical;
@@ -45,7 +45,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures 
         transition { _ -> sample(records, channel, base, 0) }
     }
     machine sample(records: @mutable |records|::Beamforming, channel: u64, base: u64, position: u64) -> u64
-    requires channel < 3 requires base <= 24 requires position < 8 terminates? {
+    requires channel < 3 requires base <= 24 requires position < 8 ensures result <= 4 terminates? {
         let index: u64 = base + 4 + position;
         transition index < 36 {
             true -> copy(records, channel, base, position, index),
@@ -53,7 +53,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures 
         }
     }
     machine copy(records: @mutable |records|::Beamforming, channel: u64, base: u64, position: u64, index: u64) -> u64
-    requires channel < 3 requires base <= 24 requires position < 8 requires index < 36 terminates? {
+    requires channel < 3 requires base <= 24 requires position < 8 requires index < 36 ensures result <= 4 terminates? {
         let amplitude: u64 = records.raw[index];
         transition amplitude <= 8 {
             true -> accumulate_amplitude(records, channel, base, position, amplitude),
@@ -63,7 +63,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures 
     machine accumulate_amplitude(records: @mutable |records|::Beamforming, channel: u64, base: u64,
                     position: u64, amplitude: u64) -> u64
     requires channel < 3 requires base <= 24 requires position < 8
-    requires amplitude <= 8 terminates? {
+    requires amplitude <= 8 ensures result <= 4 terminates? {
         records.samples[channel][position] = (amplitude as i64 + |numeric_policy|::Wrapping) - 4;
         let next: u64 = position + 1;
         transition next < 8 {
@@ -71,26 +71,26 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures 
             false -> next_channel(records, channel + 1)
         }
     }
-    machine next_channel(records: @mutable |records|::Beamforming, next: u64) -> u64 terminates? {
+    machine next_channel(records: @mutable |records|::Beamforming, next: u64) -> u64 ensures result <= 4 terminates? {
         transition next < 3 {
             true -> decode(records, next),
             false -> ready(records)
         }
     }
-    machine ready(records: @mutable |records|::Beamforming) -> u64 terminates? {
+    machine ready(records: @mutable |records|::Beamforming) -> u64 ensures result <= 4 terminates? {
         transition records.active > 0 {
             true -> direction(records, 0),
             false -> invalid(3)
         }
     }
     machine direction(records: @mutable |records|::Beamforming, direction: u64) -> u64
-    requires direction < 4 terminates? {
+    requires direction < 4 ensures result <= 4 terminates? {
         records.energy[direction] = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> accumulate(records, direction, 0, 0, 0 as + |numeric_policy|::Wrapping) }
     }
     machine accumulate(records: @mutable |records|::Beamforming, direction: u64, position: u64,
                      channel: u64, total: i64 in |numeric_policy|::Wrapping) -> u64
-    requires direction < 4 requires position < 4 requires channel < 3 terminates? {
+    requires direction < 4 requires position < 4 requires channel < 3 ensures result <= 4 terminates? {
         let horizontal: u64 = records.horizontal[channel];
         let vertical: u64 = records.vertical[channel];
         transition records.enabled[channel] == 0 {
@@ -100,7 +100,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures 
     }
     machine delay(records: @mutable |records|::Beamforming, direction: u64, position: u64, channel: u64,
                 total: i64 in |numeric_policy|::Wrapping, horizontal: u64, vertical: u64) -> u64
-    requires direction < 4 requires position < 4 requires channel < 3 terminates? {
+    requires direction < 4 requires position < 4 requires channel < 3 ensures result <= 4 terminates? {
         transition horizontal <= 2 && vertical <= 2 {
             true -> select(records, direction, position, channel, total, horizontal, vertical),
             false -> invalid(4)
@@ -109,7 +109,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures 
     machine select(records: @mutable |records|::Beamforming, direction: u64, position: u64, channel: u64,
                  total: i64 in |numeric_policy|::Wrapping, horizontal: u64, vertical: u64) -> u64
     requires direction < 4 requires position < 4 requires channel < 3
-    requires horizontal <= 2 requires vertical <= 2 terminates? {
+    requires horizontal <= 2 requires vertical <= 2 ensures result <= 4 terminates? {
         let offset: u64 = match direction {
             0 -> horizontal,
             1 -> 2 - horizontal,
@@ -124,13 +124,13 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures 
     }
     machine add(records: @mutable |records|::Beamforming, direction: u64, position: u64, channel: u64,
               total: i64 in |numeric_policy|::Wrapping, index: u64) -> u64
-    requires direction < 4 requires position < 4 requires channel < 3 requires index < 8 terminates? {
+    requires direction < 4 requires position < 4 requires channel < 3 requires index < 8 ensures result <= 4 terminates? {
         let next: i64 in |numeric_policy|::Wrapping = total + records.samples[channel][index];
         transition { _ -> next_sample(records, direction, position, channel + 1, next) }
     }
     machine next_sample(records: @mutable |records|::Beamforming, direction: u64, position: u64,
                       channel: u64, total: i64 in |numeric_policy|::Wrapping) -> u64
-    requires direction < 4 requires position < 4 terminates? {
+    requires direction < 4 requires position < 4 ensures result <= 4 terminates? {
         transition channel < 3 {
             true -> accumulate(records, direction, position, channel, total),
             false -> store(records, direction, position, total)
@@ -138,7 +138,7 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures 
     }
     machine store(records: @mutable |records|::Beamforming, direction: u64, position: u64,
                 total: i64 in |numeric_policy|::Wrapping) -> u64
-    requires direction < 4 requires position < 4 terminates? {
+    requires direction < 4 requires position < 4 ensures result <= 4 terminates? {
         records.waveform[direction][position] = total;
         records.energy[direction] = records.energy[direction] + total * total;
         let next: u64 = position + 1;
@@ -147,21 +147,21 @@ public machine analyze(records: @mutable |records|::Beamforming) -> u64 ensures 
             false -> score(records, direction)
         }
     }
-    machine score(records: @mutable |records|::Beamforming, direction: u64) -> u64 requires direction < 4 terminates? {
+    machine score(records: @mutable |records|::Beamforming, direction: u64) -> u64 requires direction < 4 ensures result <= 4 terminates? {
         transition records.energy[direction] > records.best {
             true -> maximum(records, direction),
             false -> advance(records, direction + 1)
         }
     }
-    machine maximum(records: @mutable |records|::Beamforming, direction: u64) -> u64 requires direction < 4 terminates? {
+    machine maximum(records: @mutable |records|::Beamforming, direction: u64) -> u64 requires direction < 4 ensures result <= 4 terminates? {
         records.best = records.energy[direction];
         transition { _ -> advance(records, direction + 1) }
     }
-    machine advance(records: @mutable |records|::Beamforming, next: u64) -> u64 terminates? {
+    machine advance(records: @mutable |records|::Beamforming, next: u64) -> u64 ensures result <= 4 terminates? {
         transition next < 4 {
             true -> direction(records, next),
             false -> invalid(0)
         }
     }
-    machine invalid(status: u64) -> u64 requires status <= 4 { status }
+    machine invalid(status: u64) -> u64 requires status <= 4 ensures result <= 4 { status }
 }

@@ -1508,6 +1508,10 @@ machine lower_contract_operand(src: @[u8], prog: @|arena|::ProgramArena, ts: @|l
     }
 }
 
+machine contract_arithmetic_operator(k: u16) -> bool {
+    k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS || k == |lex|::TOK_STAR || k == |lex|::TOK_SLASH
+}
+
 machine lower_contract_atom(
     src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, base: u64,
     expected_ty: u16, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR
@@ -1535,7 +1539,7 @@ machine lower_contract_atom(
     machine do_paren_arith(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, inner_i: u64, pos: u64, base: u64, exp_ty: u16, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let is_nested_lp: bool = inner_i < 4093 && ctok_kind(ts, inner_i) == |lex|::TOK_LPAREN;
         let has_as: bool = inner_i < 4093 && ctok_kind(ts, inner_i + 1) == |lex|::TOK_AS;
-        let has_op: bool = inner_i < 4093 && (ctok_kind(ts, inner_i + 1) == |lex|::TOK_PLUS || ctok_kind(ts, inner_i + 1) == |lex|::TOK_MINUS || ctok_kind(ts, inner_i + 1) == |lex|::TOK_STAR || ctok_kind(ts, inner_i + 1) == |lex|::TOK_SLASH);
+        let has_op: bool = inner_i < 4093 && contract_arithmetic_operator(ctok_kind(ts, inner_i + 1));
         let leaf_exp: u16 = match has_as || is_nested_lp { true -> |fir|::TY_NONE, _ -> exp_ty };
         let l0: ExprResult = match is_nested_lp {
             true -> do_inner_bin(src, prog, ts, inner_i + 1, pos, base, |fir|::TY_NONE, subst_did, subst_ca, res_vid, ir),
@@ -1565,7 +1569,7 @@ machine lower_contract_atom(
     requires cur < 4094 terminates? {
         let is_lit_lhs: bool = ctok_kind(ts, cur) == |lex|::TOK_INT && cur < 4092;
         let op_k: u16 = ctok_kind(ts, cur + 1);
-        let is_op: bool = op_k == |lex|::TOK_PLUS || op_k == |lex|::TOK_MINUS || op_k == |lex|::TOK_STAR || op_k == |lex|::TOK_SLASH;
+        let is_op: bool = contract_arithmetic_operator(op_k);
         transition is_lit_lhs && is_op && exp_ty == |fir|::TY_NONE {
             true -> do_lit_lhs_bin(src, prog, ts, cur, op_k, pos, base, subst_did, subst_ca, res_vid, ir),
             _ -> do_std_bin(src, prog, ts, cur, pos, base, exp_ty, subst_did, subst_ca, res_vid, ir)
@@ -1585,7 +1589,7 @@ machine lower_contract_atom(
         }
         machine loop_b(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, lhs: ExprResult, pos: u64, base: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
             let k: u16 = ctok_kind(ts, lhs.next_tok);
-            let is_b: bool = k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS || k == |lex|::TOK_STAR || k == |lex|::TOK_SLASH;
+            let is_b: bool = contract_arithmetic_operator(k);
             transition lhs.val_id > 0 && is_b && lhs.next_tok < 4094 {
                 true -> step_b(src, prog, ts, lhs, k, pos, base, subst_did, subst_ca, res_vid, ir),
                 _ -> lhs
@@ -1644,7 +1648,7 @@ machine lower_contract_arith(
     }
     machine walk(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, acc: ExprResult, base: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let k: u16 = ctok_kind(ts, acc.next_tok);
-        let is_op: bool = k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS || k == |lex|::TOK_STAR || k == |lex|::TOK_SLASH;
+        let is_op: bool = contract_arithmetic_operator(k);
         transition is_op && acc.next_tok < 4094 && is_int_type(acc.type_id) {
             true -> step(src, prog, ts, acc, k, base, subst_did, subst_ca, res_vid, ir),
             _ -> acc
@@ -1967,7 +1971,7 @@ machine is_contract_arith_paren(ts: @|lex|::SmallTokenStream, i: u64) -> bool te
         let ak: u16 = ctok_kind(ts, cur + 1);
         transition {
             k == |lex|::TOK_LPAREN -> scan(ts, cur + 1, d + 1),
-            k == |lex|::TOK_RPAREN && d == 1 -> (ak == |lex|::TOK_LT || ak == |lex|::TOK_LE || ak == |lex|::TOK_GT || ak == |lex|::TOK_GE || ak == |lex|::TOK_EQ2 || ak == |lex|::TOK_NEQ || ak == |lex|::TOK_PLUS || ak == |lex|::TOK_MINUS || ak == |lex|::TOK_STAR || ak == |lex|::TOK_SLASH || ak == |lex|::TOK_AS),
+            k == |lex|::TOK_RPAREN && d == 1 -> (ak == |lex|::TOK_LT || ak == |lex|::TOK_LE || ak == |lex|::TOK_GT || ak == |lex|::TOK_GE || ak == |lex|::TOK_EQ2 || ak == |lex|::TOK_NEQ || contract_arithmetic_operator(ak) || ak == |lex|::TOK_AS),
             k == |lex|::TOK_RPAREN -> scan(ts, cur + 1, d - 1),
             _ -> scan(ts, cur + 1, d)
         }
@@ -2556,6 +2560,8 @@ data ContractTermRange [copy] {
 data PendingContractTerms {
     ranges: [ContractTermRange; 128];
     count: u64;
+    deferred_arithmetic: bool;
+    arithmetic_pass: bool;
 }
 
 // Lower one ContractSpan into erased instructions + emit `emit_op` (OP_ASSUME / OP_ASSERT_REQ / OP_ASSERT_ENS / OP_PROOF_ASSERT / OP_PROOF_ASSUME).
@@ -2582,12 +2588,20 @@ machine emit_one_contract(
             true -> emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, @mutable cts, 1, end, @mutable pending, ir),
             _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
         };
+        let formed: bool = match ok && pending.deferred_arithmetic && end > 1 && end <= 128 {
+            true -> {
+                pending.arithmetic_pass = true;
+                emit_terms(src, prog, c, emit_op, subst_did, subst_ca, res_vid, err_pos, @mutable cts, 1, end, @mutable pending, ir)
+            },
+            _ -> ok
+        };
         ir.erased_mode = old_em;
-        ok
+        formed
     }
 
-    // Each top-level conjunct is required. Establish it before checking the
-    // next conjunct, so the latter can use its path facts for arithmetic.
+    // First establish required conjuncts that contain no contract arithmetic.
+    // A disjunction or negation stays intact: neither can lend a guard from
+    // just one of its operands to a sibling division.
     machine emit_terms(
         src: @[u8], prog: @|arena|::ProgramArena, c: |arena|::ContractSpan, emit_op: u8,
         subst_did: u64, subst_ca: u64, res_vid: u64, err_pos: u64, ts: @mutable |lex|::SmallTokenStream,
@@ -2609,12 +2623,20 @@ machine emit_one_contract(
                 }
             },
             _ -> {
-                let count: u64 = ts.count;
-                ts.count = end - 1;
-                let res: ExprResult = lower_contract_bool_expr(src, prog, ts, start, c.start, subst_did, subst_ca, res_vid, ir);
-                ts.count = count;
-                let ok: bool = emit_result(res, end, c.kind, emit_op, err_pos, ir);
                 let n: u64 = pending.count;
+                let schedule: bool = n > 0 || pending.deferred_arithmetic;
+                let arithmetic: bool = schedule && contains_arithmetic(ts, start, end);
+                let ok: bool = match {
+                    arithmetic && !pending.arithmetic_pass -> { pending.deferred_arithmetic = true; true },
+                    !arithmetic && pending.arithmetic_pass -> true,
+                    _ -> {
+                        let count: u64 = ts.count;
+                        ts.count = end - 1;
+                        let res: ExprResult = lower_contract_bool_expr(src, prog, ts, start, c.start, subst_did, subst_ca, res_vid, ir);
+                        ts.count = count;
+                        emit_result(res, end, c.kind, emit_op, err_pos, ir)
+                    }
+                };
                 transition {
                     !ok -> false,
                     n == 0 -> true,
@@ -2626,6 +2648,14 @@ machine emit_one_contract(
                     _ -> |fir|::fail_ir_diag(ir, 118, err_pos)
                 }
             }
+        }
+    }
+    machine contains_arithmetic(ts: @|lex|::SmallTokenStream, i: u64, end: u64) -> bool terminates? {
+        let k: u16 = ctok_kind(ts, i);
+        transition {
+            i >= end || i >= 128 -> false,
+            contract_arithmetic_operator(k) -> true,
+            _ -> contains_arithmetic(ts, i + 1, end)
         }
     }
     machine emit_pending(
@@ -4207,9 +4237,19 @@ machine lower_slice_arg(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::To
     let pos: u64 = tok_abs_start(ts, i, base);
     transition {
         i < 4088 && tok_kind(ts, i) == |lex|::TOK_AT -> parse_at_slice(src, prog, ts, i, want_elem, want_mut, pos, base, ir),
+        !want_mut && i < 4090 && tok_kind(ts, i) == |lex|::TOK_IDENT && tok_kind(ts, i + 1) == |lex|::TOK_LBRACKET
+            -> pass_or_slice_range(src, prog, ts, i, want_elem, want_mut, pos, base, ir),
         i < |lex|::TOK_LAST && !want_mut && (want_elem == |fir|::TY_U8 || want_elem == |fir|::TY_NONE) && tok_kind(ts, i) == |lex|::TOK_STRING
             -> make_from_str(src, ts, i, pos, ir),
         _ -> pass_through_slice(src, ts, i, want_mut, pos, base, ir)
+    }
+    machine pass_or_slice_range(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, want_elem: u16, want_mut: bool, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires i < 4090 terminates? {
+        let pid: u64 = lookup_place(src, ir, pos, tok_len(ts, i));
+        transition pid > 0 && pid < 128 && ir.places[pid].type_id == |fir|::TY_SLICE {
+            true -> dispatch_range(src, prog, ts, i, want_elem, want_mut, pos, base, ir),
+            _ -> pass_through_slice(src, ts, i, want_mut, pos, base, ir)
+        }
     }
     machine pass_through_slice(src: @[u8], ts: @|lex|::TokenStream, i: u64, want_mut: bool, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let res: ExprResult = lower_leaf(src, ts, i, base, |fir|::TY_NONE, ir);
@@ -8994,7 +9034,7 @@ requires i < 4093 terminates? {
         let carrier: u16 = atomic_member_carrier(prog, fp.member_slot);
         transition {
             carrier != 0 && !force_move -> member(src, ts, base, pid, fp, is_deref, carrier, expected_ty, pos, ir),
-            is_arr_len -> lower_field_arr_len(prog, fp.member_slot, fp.next_tok + 2, pos, ir),
+            is_arr_len && fp.member_slot < |arena|::MAX_MEMBERS && fp.next_tok < 4093 -> lower_field_arr_len(prog, fp.member_slot, fp.next_tok + 2, pos, ir),
             is_dyn_arr -> lower_dyn_arr_read(src, prog, ts, fp.next_tok + 1, pos, pid, fp.byte_off, fp.member_slot, expected_ty, base, ir),
             fp.ok && (expected_ty == |fir|::TY_NONE || fp.type_id == expected_ty) && cur_ic < 1023
                 -> emit_fr(fp.next_tok, pos, cur_ic + 1, pid, fp.leaf_slot, fp.byte_off, fp.type_id, is_deref, do_move, ir),
@@ -9291,7 +9331,7 @@ machine lower_idx_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::Tok
         let is_sub_fld: bool = base_ok && |fir|::is_data_type(ety) && idx_r.next_tok < 4092
             && tok_kind(ts, idx_r.next_tok + 1) == |lex|::TOK_DOT && is_field_name_tok(tok_kind(ts, idx_r.next_tok + 2));
         transition {
-            is_sub_fld -> step_ifa_sub(src, prog, ts, idx_r.next_tok + 1, pos, cur_ic + 1, pid, idx_r.val_id, arr_off, stride, te.array_len, ety, base, ir),
+            is_sub_fld && idx_r.next_tok < 4092 && cur_ic < 1023 && arr_off <= 1048575 && stride <= 1048575 && te.array_len <= 16777215 -> step_ifa_sub(src, prog, ts, idx_r.next_tok + 1, pos, cur_ic + 1, pid, idx_r.val_id, arr_off, stride, te.array_len, ety, base, ir),
             base_ok && is_uint_e -> push_ifa(idx_r.next_tok + 1, pos, cur_ic + 1, pid, idx_r.val_id, arr_off | (stride << 20) | (te.array_len << 40), ety, ir),
             _ -> err_expr_d(ir, 160, pos)
         }
@@ -11627,7 +11667,7 @@ requires i < 4090 terminates? {
             let is_m: bool = !is_blk_ack && cur < 4090 && tok_kind(ts, cur) == |lex|::TOK_MATCH;
             let raw: ExprResult = match is_nc || is_nqc {
                 true -> {
-                    let inner: ExprResult = match is_nc {
+                    let inner: ExprResult = match is_nc && nc_i < 4094 {
                         true -> lower_call(src, prog, mono, prov, ts, nc_i, base, |fir|::TY_BOOL, ir),
                         _ -> match nc_i < 4089 {
                             true -> lower_qualified_atom(src, prog, mono, prov, ts, nc_i, base, |fir|::TY_BOOL, ir),
@@ -11712,8 +11752,8 @@ requires i < 4090 terminates? {
 
 machine compute_atom_base_exp(prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, k0: u16, k1: u16, expected_ty: u16) -> u16 terminates? {
     let is_neg_lit: bool = i < 4092 && k0 == |lex|::TOK_MINUS && (k1 == |lex|::TOK_INT || k1 == |lex|::TOK_FLOAT);
-    let as_i: u64 = match is_neg_lit { true -> i + 2, _ -> match i < 4093 { true -> i + 1, _ -> 4095 } };
-    let k_as: u16 = match is_neg_lit { true -> tok_kind(ts, i + 2), _ -> k1 };
+    let as_i: u64 = match is_neg_lit && i < 4092 { true -> i + 2, _ -> match i < 4093 { true -> i + 1, _ -> 4095 } };
+    let k_as: u16 = match is_neg_lit && i < 4092 { true -> tok_kind(ts, i + 2), _ -> k1 };
     let has_at_cast: bool = k0 == |lex|::TOK_AT && (
         (i < 4093 && tok_kind(ts, i + 2) == |lex|::TOK_AS)
         || (i < 4092 && tok_kind(ts, i + 3) == |lex|::TOK_AS)
@@ -12900,7 +12940,7 @@ machine lower_pat_int(src: @[u8], ts: @|lex|::TokenStream, cur: u64, ty: u16, ba
     let neg_f: u64 = match is_neg { true -> 1, _ -> 0 };
     let ok: bool = tok_i < |lex|::TOK_LAST && tok_kind(ts, tok_i) == |lex|::TOK_INT && parsed.ok && (sty == |fir|::TY_NONE || sty == ty);
     let vid: u64 = match ok { true -> emit_val_inst(|fir|::OP_CONST_INT, ty, neg_f, 0, parsed.val, p_pos, ir), _ -> 0 };
-    transition vid > 0 {
+    transition vid > 0 && tok_i < |lex|::TOK_LAST {
         true -> ExprResult { val_id: vid, type_id: ty, next_tok: tok_i + 1 },
         _ -> err_expr_d(ir, 175, p_pos)
     }
@@ -14565,7 +14605,7 @@ requires lb_i < 4094 terminates? {
             true -> c.next_tok + 1,
             _ -> 0
         };
-        transition is_term {
+        transition is_term && c.next_tok < |lex|::TOK_LAST {
             true -> ExprResult { val_id: c.val_id, type_id: c.type_id, next_tok: c.next_tok + 1 },
             _ -> cont(src, prog, mono, prov, ts, next_i, cur, pos, base, expected_ty, ir)
         }

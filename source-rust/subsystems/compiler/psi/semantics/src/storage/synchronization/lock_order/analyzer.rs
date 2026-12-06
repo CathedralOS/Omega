@@ -140,6 +140,7 @@ pub(super) struct BodyAnalysis {
     pub(super) all_protocol_events: Vec<ProtocolEvent<LockResource>>,
     pub(super) exit_held: Vec<(LockResource, SpinCondition)>,
     pub(super) prepared_workers: Vec<PreparedWorker>,
+    pub(super) spawns_async_callbacks: bool,
 }
 
 /// Value of a local place during polynomial-time lock-order dataflow.
@@ -310,6 +311,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     all_protocol_events,
                     exit_held,
                     prepared_workers: Vec::new(),
+                    spawns_async_callbacks: false,
                 });
             }
             if let Some((subject, while_value)) = signal_wait(&wait)
@@ -338,6 +340,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     }],
                     exit_held: Vec::new(),
                     prepared_workers: Vec::new(),
+                    spawns_async_callbacks: false,
                 });
             }
         }
@@ -426,9 +429,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut block_async_backed: Vec<Option<Vec<AsyncBackedField<LockResource>>>> =
             vec![None; block_count];
         let mut block_guaranteed_writes: Vec<Option<Vec<LockResource>>> = vec![None; block_count];
+        let mut block_path_writes: Vec<Option<Vec<LockResource>>> = vec![None; block_count];
         let mut block_guaranteed_enabling_writes: Vec<Option<Vec<LockResource>>> =
             vec![None; block_count];
+        let mut block_may_have_crashed = vec![false; block_count];
         let mut block_must_unmasked: Vec<Option<bool>> = vec![None; block_count];
+        let mut block_saw_must_unmasked: Vec<Option<bool>> = vec![None; block_count];
         let mut block_definitely_unmasked_in_block = vec![false; block_count];
 
         reachable[entry_idx] = true;
@@ -437,8 +443,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         block_places[entry_idx] = entry_places;
         block_async_backed[entry_idx] = Some(Vec::new());
         block_guaranteed_writes[entry_idx] = Some(Vec::new());
+        block_path_writes[entry_idx] = Some(Vec::new());
         block_guaranteed_enabling_writes[entry_idx] = Some(Vec::new());
         block_must_unmasked[entry_idx] = Some(entry_mask == MaskState::MayUnmasked);
+        block_saw_must_unmasked[entry_idx] = Some(entry_mask == MaskState::MayUnmasked);
 
         let mut worklist = vec![entry_idx];
         let mut in_queue = vec![false; block_count];
@@ -448,12 +456,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut all_constraints: Vec<LockOrderEdge<LockResource>> = Vec::new();
         let mut all_unmasked: Vec<(LockResource, MachineId, OperationId)> = Vec::new();
         let mut enables_interrupts = false;
+        let mut spawns_async_callbacks = false;
         let mut exit_held: Vec<(LockResource, SpinCondition)> = Vec::new();
         let mut exit_stores: Option<Vec<(LockResource, Scalar)>> = None;
         let mut exit_mask: Option<MaskState> = None;
         let mut exit_async_backed: Option<Vec<AsyncBackedField<LockResource>>> = None;
         let mut exit_guaranteed_writes: Option<Vec<LockResource>> = None;
         let mut exit_guaranteed_enabling_writes: Option<Vec<LockResource>> = None;
+        let mut exit_saw_must_unmasked: Option<bool> = None;
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
         let self_enabling_spin = self
             .spins
@@ -521,15 +531,18 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             let mut places = block_places[b_idx].clone();
             let mut async_backed = block_async_backed[b_idx].clone().unwrap_or_default();
             let mut guaranteed_writes = block_guaranteed_writes[b_idx].clone().unwrap_or_default();
+            let mut path_writes = block_path_writes[b_idx].clone().unwrap_or_default();
             let mut guaranteed_enabling_writes = block_guaranteed_enabling_writes[b_idx]
                 .clone()
                 .unwrap_or_default();
             let mut must_unmasked =
                 block_must_unmasked[b_idx].unwrap_or(entry_mask == MaskState::MayUnmasked);
             let mut saw_must_unmasked = must_unmasked;
+            let mut saw_must_unmasked_path =
+                block_saw_must_unmasked[b_idx].unwrap_or(entry_mask == MaskState::MayUnmasked);
             let mut scalars: Facts<ValueId, Scalar> = Facts::default();
             let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
-            let mut may_have_crashed = false;
+            let mut may_have_crashed = block_may_have_crashed[b_idx];
             let alloc_base = next_alloc_base[b_idx];
 
             for (op_idx, op) in block.operations.iter().enumerate() {
@@ -552,9 +565,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         });
                     let held_before_call = !held.is_empty();
                     let mut call_enables = false;
+                    let mut call_definitely_enables = false;
                     let (call_may_diverge, call_may_crash) = self.step_declared_call(
                         machine,
                         op,
+                        alloc_base + op_idx,
                         &call,
                         &mut places,
                         &mut held,
@@ -575,13 +590,19 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut cycle_wait_formals,
                         &mut async_backed,
                         &mut guaranteed_writes,
+                        &mut path_writes,
                         &mut guaranteed_enabling_writes,
+                        &mut call_definitely_enables,
+                        &mut spawns_async_callbacks,
                         may_have_crashed,
                         preceded_by_crash_or_wait,
                     );
                     if call_enables {
                         enables_interrupts = true;
+                    }
+                    if call_definitely_enables {
                         saw_must_unmasked = true;
+                        saw_must_unmasked_path = true;
                         must_unmasked = mask == MaskState::MayUnmasked;
                     } else if mask == MaskState::Masked {
                         must_unmasked = false;
@@ -675,8 +696,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 {
                                     unknown_while_holding.get_or_insert((machine.id, op.id));
                                 }
-                                if callee.summary.enables_interrupts && targets.len() == 1 {
+                                if callee.summary.definitely_enables_interrupts
+                                    && targets.len() == 1
+                                {
                                     saw_must_unmasked = true;
+                                    saw_must_unmasked_path = true;
                                     must_unmasked = !callee.summary.masks_on_return;
                                 } else if callee.summary.masks_on_return {
                                     must_unmasked = false;
@@ -684,7 +708,15 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 callee_may_diverge |= callee.summary.may_diverge;
                                 machine_may_crash |= callee.summary.may_crash;
                                 callee_prepares_workers |= callee.summary.prepares_workers;
+                                spawns_async_callbacks |= callee.spawns_async_callbacks
+                                    || !callee.summary.spawns_async_workers_on.is_empty();
                                 if targets.len() == 1 {
+                                    record_guaranteed_writes_from_summary(
+                                        &callee.summary.guaranteed_writes,
+                                        call.structural_arguments,
+                                        &places,
+                                        &mut path_writes,
+                                    );
                                     if !may_have_crashed {
                                         record_guaranteed_writes_from_summary(
                                             &callee.summary.guaranteed_writes,
@@ -714,7 +746,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     machine.id,
                                     op.id,
                                     &async_backed,
-                                    &guaranteed_writes,
+                                    &path_writes,
                                     &mut cycle_wait_formals,
                                     &mut unresolved_binding,
                                 );
@@ -817,6 +849,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             enables_interrupts = true;
                             must_unmasked = true;
                             saw_must_unmasked = true;
+                            saw_must_unmasked_path = true;
                             for (resource, _) in &held {
                                 insert_unmasked(
                                     &mut all_unmasked,
@@ -835,10 +868,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             },
                         ..
                     } => {
+                        // Writing RFLAGS may enable interrupts (May-unmasked for lock
+                        // preemption) or clear IF (so it cannot prove Must-unmasked).
                         mask = MaskState::MayUnmasked;
                         enables_interrupts = true;
-                        must_unmasked = true;
-                        saw_must_unmasked = true;
+                        must_unmasked = false;
                         for (resource, _) in &held {
                             insert_unmasked(&mut all_unmasked, resource.clone(), machine.id, op.id);
                         }
@@ -877,13 +911,27 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         &init.value
                                         && let Some(field_decl) =
                                             terminal_psi::live_field_by_id(direct, init.field)
-                                        && let Some(target) =
-                                            resolve_resource(&places, src.place, &src.path)
+                                        && let Some(binding) =
+                                            capture_argument_binding(&places, src)
                                     {
-                                        field_refs.push((
-                                            vec![StructuralPathSegment::Field(field_decl.identity)],
-                                            target,
-                                        ));
+                                        let seg = StructuralPathSegment::Field(field_decl.identity);
+                                        match binding {
+                                            LockBinding::Resource(target)
+                                            | LockBinding::Reference(target) => {
+                                                field_refs.push((vec![seg], target));
+                                            }
+                                            LockBinding::Record {
+                                                fields: sub_fields, ..
+                                            } => {
+                                                for (sub_path, target) in sub_fields {
+                                                    let mut full =
+                                                        Vec::with_capacity(1 + sub_path.len());
+                                                    full.push(seg.clone());
+                                                    full.extend(sub_path);
+                                                    field_refs.push((full, target));
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -895,13 +943,23 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         guard: None,
                                     },
                                 );
+                            } else if super::transfer::structural_type_is_purely_owned(
+                                self.module,
+                                res.structural_type,
+                            ) {
+                                places.insert(
+                                    res.place,
+                                    LockBinding::Resource(LockTargets::One(LockResource::local(
+                                        alloc_base + op_idx,
+                                        Vec::new(),
+                                    ))),
+                                );
                             }
                         }
                     }
                     OperationKind::MoveStructuralValue { source } => {
                         if let Some(res) = op.result.structural()
-                            && source.path.is_empty()
-                            && let Some(binding) = places.get(&source.place).cloned()
+                            && let Some(binding) = capture_argument_binding(&places, source)
                         {
                             places.insert(res.place, binding);
                         }
@@ -934,7 +992,27 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         } else {
                             // Replacing a field invalidates its previous backing, including
                             // a cleanup derived from the old reference. Siblings stay known.
-                            let target = resolve_resource(&places, value.place, &value.path);
+                            let mut additions = Vec::new();
+                            if let Some(binding) = capture_argument_binding(&places, value) {
+                                match binding {
+                                    LockBinding::Resource(target)
+                                    | LockBinding::Reference(target) => {
+                                        additions.push((full_path.clone(), target));
+                                    }
+                                    LockBinding::Record {
+                                        fields: sub_fields, ..
+                                    } => {
+                                        for (sub_path, target) in sub_fields {
+                                            let mut joined = Vec::with_capacity(
+                                                full_path.len() + sub_path.len(),
+                                            );
+                                            joined.extend(full_path.iter().cloned());
+                                            joined.extend(sub_path);
+                                            additions.push((joined, target));
+                                        }
+                                    }
+                                }
+                            }
                             if let Some(LockBinding::Record { fields, guard }) =
                                 places.get_mut(destination)
                             {
@@ -942,18 +1020,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     !path.starts_with(&full_path) && !full_path.starts_with(path)
                                 });
                                 *guard = None;
-                                if let Some(target) = target {
-                                    fields.push((full_path, target));
-                                }
+                                fields.extend(additions);
                             } else {
-                                let fields = target
-                                    .into_iter()
-                                    .map(|target| (full_path.clone(), target))
-                                    .collect();
                                 places.insert(
                                     *destination,
                                     LockBinding::Record {
-                                        fields,
+                                        fields: additions,
                                         guard: None,
                                     },
                                 );
@@ -978,8 +1050,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             {
                                 full_path.push(StructuralPathSegment::Field(decl.identity));
                             }
-                            if let Some(target) = resolve_resource(&places, *source, &full_path) {
-                                places.insert(res.place, LockBinding::Reference(target));
+                            if let Some(binding) =
+                                places.get(source).and_then(|b| b.project(&full_path))
+                            {
+                                places.insert(res.place, binding);
                             }
                         }
                     }
@@ -1006,19 +1080,25 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }
                         if !matches!(event, AtomicAccessEvent::Load { .. }) {
                             if let Some(target) = resolved {
-                                if !may_have_crashed && let Some(lock) = target.exact() {
+                                if let Some(lock) = target.exact() {
                                     match event {
                                         AtomicAccessEvent::Store { value, .. }
                                         | AtomicAccessEvent::Swap { value, .. } => {
-                                            insert_resource(&mut guaranteed_writes, lock.clone());
-                                            if scalars
-                                                .get(value)
-                                                .is_none_or(|&s| !is_zero_scalar(s))
-                                            {
+                                            insert_resource(&mut path_writes, lock.clone());
+                                            if !may_have_crashed {
                                                 insert_resource(
-                                                    &mut guaranteed_enabling_writes,
+                                                    &mut guaranteed_writes,
                                                     lock.clone(),
                                                 );
+                                                if scalars
+                                                    .get(value)
+                                                    .is_none_or(|&s| !is_zero_scalar(s))
+                                                {
+                                                    insert_resource(
+                                                        &mut guaranteed_enabling_writes,
+                                                        lock.clone(),
+                                                    );
+                                                }
                                             }
                                         }
                                         AtomicAccessEvent::ReadModifyWrite {
@@ -1033,11 +1113,17 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                             .get(operand)
                                             .is_some_and(|&s| !is_zero_scalar(s)) =>
                                         {
-                                            insert_resource(&mut guaranteed_writes, lock.clone());
-                                            insert_resource(
-                                                &mut guaranteed_enabling_writes,
-                                                lock.clone(),
-                                            );
+                                            insert_resource(&mut path_writes, lock.clone());
+                                            if !may_have_crashed {
+                                                insert_resource(
+                                                    &mut guaranteed_writes,
+                                                    lock.clone(),
+                                                );
+                                                insert_resource(
+                                                    &mut guaranteed_enabling_writes,
+                                                    lock.clone(),
+                                                );
+                                            }
                                         }
                                         _ => {}
                                     }
@@ -1148,6 +1234,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut exit_guaranteed_enabling_writes,
                         &guaranteed_enabling_writes,
                     );
+                    exit_saw_must_unmasked = Some(
+                        exit_saw_must_unmasked.map_or(saw_must_unmasked_path, |prev| {
+                            prev && saw_must_unmasked_path
+                        }),
+                    );
                     exit_mask = Some(exit_mask.map_or(mask, |prev| prev.join(mask)));
                 }
                 Terminator::Jump { .. }
@@ -1243,10 +1334,16 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             &mut block_guaranteed_writes[successor],
                             &guaranteed_writes,
                         );
+                        let path_written_changed =
+                            intersect_resources(&mut block_path_writes[successor], &path_writes);
                         let enabling_changed = intersect_resources(
                             &mut block_guaranteed_enabling_writes[successor],
                             &guaranteed_enabling_writes,
                         );
+                        let crash_changed = may_have_crashed && !block_may_have_crashed[successor];
+                        if crash_changed {
+                            block_may_have_crashed[successor] = true;
+                        }
                         let must_unmasked_changed = match block_must_unmasked[successor] {
                             None => {
                                 block_must_unmasked[successor] = Some(must_unmasked);
@@ -1258,10 +1355,24 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 next != prev
                             }
                         };
+                        let saw_unmasked_changed = match block_saw_must_unmasked[successor] {
+                            None => {
+                                block_saw_must_unmasked[successor] = Some(saw_must_unmasked_path);
+                                true
+                            }
+                            Some(prev) => {
+                                let next = prev && saw_must_unmasked_path;
+                                block_saw_must_unmasked[successor] = Some(next);
+                                next != prev
+                            }
+                        };
                         if (async_changed
                             || written_changed
+                            || path_written_changed
                             || enabling_changed
-                            || must_unmasked_changed)
+                            || crash_changed
+                            || must_unmasked_changed
+                            || saw_unmasked_changed)
                             && !in_queue[successor]
                         {
                             in_queue[successor] = true;
@@ -1348,6 +1459,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         if callee_body.summary.unknown_while_holding.is_some() {
                             unknown_while_holding.get_or_insert((machine.id, cleanup_op));
                         }
+                        record_guaranteed_writes_from_summary(
+                            &callee_body.summary.guaranteed_writes,
+                            structural_arguments,
+                            &places,
+                            &mut path_writes,
+                        );
                         if !may_have_crashed {
                             record_guaranteed_writes_from_summary(
                                 &callee_body.summary.guaranteed_writes,
@@ -1378,7 +1495,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             machine.id,
                             cleanup_op,
                             &async_backed,
-                            &guaranteed_writes,
+                            &path_writes,
                             &mut cycle_wait_formals,
                             &mut unresolved_binding,
                         );
@@ -1474,6 +1591,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 Terminator::Crash { .. } => {
                     block_may_crash[b_idx] = true;
                     machine_may_crash = true;
+                    intersect_resources(&mut exit_guaranteed_writes, &[]);
+                    intersect_resources(&mut exit_guaranteed_enabling_writes, &[]);
+                    exit_saw_must_unmasked = Some(false);
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, cleanup_op));
                     }
@@ -1803,6 +1923,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 constraints: formal_constraints,
                 held_while_unmasked: formal_unmasked,
                 enables_interrupts,
+                definitely_enables_interrupts: exit_saw_must_unmasked.unwrap_or(false),
                 masks_on_return: exit_mask == Some(MaskState::Masked),
                 returned_guard,
                 returned_references: self.returned_references(machine),
@@ -1826,6 +1947,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             all_protocol_events,
             exit_held,
             prepared_workers,
+            spawns_async_callbacks,
         })
     }
 
@@ -1834,6 +1956,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         &mut self,
         machine: &TerminalMachine,
         op: &Operation,
+        alloc_id: usize,
         call: &terminal_psi::ModuleInvocationInputs<'_, TargetMachineCallable>,
         places: &mut Facts<PlaceId, LockBinding>,
         held: &mut Vec<(LockResource, SpinCondition)>,
@@ -1854,7 +1977,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         cycle_wait_formals: &mut Vec<usize>,
         async_backed: &mut Vec<AsyncBackedField<LockResource>>,
         guaranteed_writes: &mut Vec<LockResource>,
+        path_writes: &mut Vec<LockResource>,
         guaranteed_enabling_writes: &mut Vec<LockResource>,
+        call_definitely_enables: &mut bool,
+        spawns_async_callbacks: &mut bool,
         may_have_crashed: bool,
         preceded_by_crash_or_wait: bool,
     ) -> (bool, bool) {
@@ -1867,25 +1993,31 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 call.structural_arguments,
                 self.boundary,
             ) {
+                *spawns_async_callbacks = true;
                 let Some(cb_body) = self.summarize_machine(cb_id, MaskState::MayUnmasked) else {
                     unresolved_binding.get_or_insert(PrivateWaitFailure {
                         machine: machine.id,
                         operation: op.id,
                         cause: ProgressFailure::Unproved,
                     });
+                    spin_state.mark_non_interrupt_unresolved();
                     continue;
                 };
                 if let Some(failure) = cb_body.summary.unresolved_binding {
                     unresolved_binding.get_or_insert(failure);
+                    spin_state.mark_non_interrupt_unresolved();
                 }
-                if let Some(self_loop) =
-                    cb_body.all_constraints.iter().find(|e| e.before == e.after)
+                if let Some(self_loop) = cb_body
+                    .all_constraints
+                    .iter()
+                    .find(|e| e.before.conflicts_with(&e.after))
                 {
                     unresolved_binding.get_or_insert(PrivateWaitFailure {
                         machine: self_loop.machine,
                         operation: self_loop.operation,
                         cause: ProgressFailure::Deadlock,
                     });
+                    spin_state.mark_non_interrupt_unresolved();
                 }
                 if !cb_body.summary.holds_on_return.is_empty()
                     || cb_body.summary.unknown_while_holding.is_some()
@@ -1897,6 +2029,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         operation: op.id,
                         cause: ProgressFailure::Unproved,
                     });
+                    spin_state.mark_non_interrupt_unresolved();
                 }
                 if !cb_body.summary.constraints.is_empty() {
                     let cb_param_count = self
@@ -1918,6 +2051,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         |subject| substitute_in_bindings(subject, &cb_bindings),
                     ) {
                         unresolved_binding.get_or_insert(failure);
+                        spin_state.mark_non_interrupt_unresolved();
                     }
                 }
                 record_async_worker_mutations(
@@ -1928,9 +2062,15 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 );
             }
             // `OwnedActivation::Prepare`: record worker entry and actual structural arguments.
+            // `prepare(work, backing)` passes only the leading input arguments to `worker_entry`;
+            // the trailing stack backing slice is retained by the activation owner, never passed
+            // into the worker body.
             if let Some(&worker_entry) = self.prepared_by_boundary.get(&slot) {
-                let arguments: Vec<Option<LockBinding>> = call
+                let worker_inputs = call
                     .structural_arguments
+                    .split_last()
+                    .map_or(&[][..], |(_, inputs)| inputs);
+                let arguments: Vec<Option<LockBinding>> = worker_inputs
                     .iter()
                     .map(|arg| capture_argument_binding(places, arg))
                     .collect();
@@ -2023,6 +2163,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if callee.summary.unknown_while_holding.is_some() {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
                     }
+                    record_guaranteed_writes_from_summary(
+                        &callee.summary.guaranteed_writes,
+                        call.structural_arguments,
+                        places,
+                        path_writes,
+                    );
                     if !may_have_crashed {
                         record_guaranteed_writes_from_summary(
                             &callee.summary.guaranteed_writes,
@@ -2037,6 +2183,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             guaranteed_enabling_writes,
                         );
                     }
+                    *call_definitely_enables |= callee.summary.definitely_enables_interrupts;
+                    *spawns_async_callbacks |= callee.spawns_async_callbacks
+                        || !callee.summary.spawns_async_workers_on.is_empty();
                     record_async_worker_subjects(
                         &callee.summary.spawns_async_workers_on,
                         call.structural_arguments,
@@ -2053,7 +2202,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         machine.id,
                         op.id,
                         async_backed,
-                        guaranteed_writes,
+                        path_writes,
                         cycle_wait_formals,
                         unresolved_binding,
                     );
@@ -2067,7 +2216,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         );
                     }
                     *callee_prepares_workers |= callee.summary.prepares_workers;
-                    bind_returned_value(&callee.summary, op, call.structural_arguments, places);
+                    bind_returned_value(
+                        self.module,
+                        &callee.summary,
+                        op,
+                        alloc_id,
+                        call.structural_arguments,
+                        places,
+                    );
                     if !callee.prepared_workers.is_empty() {
                         let caller_args: Vec<Option<LockBinding>> = call
                             .structural_arguments
@@ -2136,8 +2292,17 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         && held.is_empty()
                         && let Some(callee_machine) = self.module.machine(callee_id)
                     {
+                        let may_acquire_lock =
+                            callee_machine.operations().any(|op| {
+                                matches!(
+                                    op.kind,
+                                    OperationKind::AtomicAccess { event, .. }
+                                        if !matches!(event, AtomicAccessEvent::Store { .. })
+                                )
+                            }) || super::super::spin::may_spin(self.module, callee_machine);
                         if callee_machine.contract.termination
                             == semantic_vocabulary::Termination::Terminates
+                            && !may_acquire_lock
                         {
                             def_stores.clear();
                             *mask = MaskState::MayUnmasked;
@@ -2145,11 +2310,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             return (false, !callee_machine.contract.crash_routes.is_empty());
                         }
                         if !call.structural_arguments.is_empty()
-                            && super::super::spin::atomic_dependent_cycle_status(
-                                self.module,
-                                callee_machine,
-                                self.boundary,
-                            ) != super::super::spin::AtomicCycleStatus::PrivateOrUnresolved
+                            && matches!(
+                                super::super::spin::atomic_dependent_cycle_status(
+                                    self.module,
+                                    callee_machine,
+                                    self.boundary,
+                                ),
+                                super::super::spin::AtomicCycleStatus::SharedParameters(_)
+                            )
                         {
                             let mut shared_formals = Vec::new();
                             let all_shared_formals = call.structural_arguments.iter().all(|arg| {
@@ -2187,7 +2355,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 for param in shared_formals {
                                     let backed = async_backed.iter().any(|entry| {
                                         matches!(&entry.mutated, LockResource::Formal(s) if s.parameter == param)
-                                            && async_entry_is_enabled(entry, guaranteed_writes)
+                                            && async_entry_is_enabled(entry, path_writes)
                                     });
                                     if !backed && !cycle_wait_formals.contains(&param) {
                                         cycle_wait_formals.push(param);
@@ -2243,6 +2411,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         events,
                     ) {
                         unresolved_binding.get_or_insert(failure);
+                        spin_state.mark_non_interrupt_unresolved();
                     }
                 } else if let Some((subject, while_value)) = signal_wait(&wait) {
                     let summary = LockOrderSummary {
@@ -2271,6 +2440,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         events,
                     ) {
                         unresolved_binding.get_or_insert(failure);
+                        spin_state.mark_non_interrupt_unresolved();
                     }
                 } else {
                     unresolved_binding.get_or_insert(PrivateWaitFailure {
@@ -2278,6 +2448,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         operation: op.id,
                         cause: ProgressFailure::Unproved,
                     });
+                    spin_state.mark_non_interrupt_unresolved();
                     unknown_call.get_or_insert((machine.id, op.id));
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
@@ -2293,6 +2464,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             | Some(SelectedCall::ImportedEffects(_, Some(summary))) => {
                 let held_before_call = !held.is_empty();
                 *callee_prepares_workers |= summary.prepares_workers;
+                *call_definitely_enables |= summary.definitely_enables_interrupts;
+                *spawns_async_callbacks |= !summary.spawns_async_workers_on.is_empty();
                 spin_state.merge_callee_observations(&summary, call.structural_arguments, places);
                 if let Err(failure) = apply_callee_summary(
                     &summary,
@@ -2331,6 +2504,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 if summary.unknown_while_holding.is_some() {
                     unknown_while_holding.get_or_insert((machine.id, op.id));
                 }
+                record_guaranteed_writes_from_summary(
+                    &summary.guaranteed_writes,
+                    call.structural_arguments,
+                    places,
+                    path_writes,
+                );
                 if !may_have_crashed {
                     record_guaranteed_writes_from_summary(
                         &summary.guaranteed_writes,
@@ -2361,7 +2540,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     machine.id,
                     op.id,
                     async_backed,
-                    guaranteed_writes,
+                    path_writes,
                     cycle_wait_formals,
                     unresolved_binding,
                 );
@@ -2374,7 +2553,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         places,
                     );
                 }
-                bind_returned_value(&summary, op, call.structural_arguments, places);
+                bind_returned_value(
+                    self.module,
+                    &summary,
+                    op,
+                    alloc_id,
+                    call.structural_arguments,
+                    places,
+                );
                 return (summary.may_diverge, summary.may_crash);
             }
             Some(SelectedCall::ImportedEffects(_, None)) => {
@@ -3027,5 +3213,179 @@ fn propagate_cycle_wait_formals(
                 cause: ProgressFailure::Unproved,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod path_write_tests {
+    use super::*;
+    use language_core::atomic::MemoryOrdering;
+    use semantic_vocabulary::{
+        ContractId, CrashCause, EdgeId, IntegerSign, IntegerType, IntegerValue, ScalarType,
+        StructuralPlaceKind, StructuralTypeId, Termination, ValueId,
+    };
+    use terminal_psi::{
+        Block, CrashRouteBucket, MachineContract, Operation, OperationResult,
+        RegisterTargetApplicability, StructuralAccess, StructuralMultiplicity,
+        StructuralParameterDeclaration, StructuralPathSegment, StructuralPlaceDeclaration,
+        TerminalIdentityIndex, TerminalMachineResult, ValueDeclaration,
+    };
+
+    fn fallible_then_store_module(may_crash: bool) -> TerminalModule {
+        let entry_id = MachineId::new(1).unwrap();
+        let fallible_id = MachineId::new(2).unwrap();
+        let state_ty = StructuralTypeId::new(1).unwrap();
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let field = |n| StructuralPathSegment::Field(TerminalIdentityIndex(n));
+
+        let p_shared = PlaceId::new(1).unwrap();
+        let b_entry = BlockId::new(1).unwrap();
+        let v_one = ValueId::new(1).unwrap();
+
+        let mut entry_block = Block::plain(
+            b_entry,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        entry_block.operations.push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::CallUnit {
+                callee: fallible_id,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        ));
+        entry_block.operations.push(Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                id: v_one,
+                scalar_type: ScalarType::Integer(u64_ty),
+                qualifications: Default::default(),
+            }),
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(1),
+            },
+        ));
+        entry_block.operations.push(Operation::unsuspended(
+            OperationId::new(3).unwrap(),
+            OperationResult::Unit,
+            OperationKind::AtomicAccess {
+                place: p_shared,
+                path: vec![field(1)],
+                event: AtomicAccessEvent::Store {
+                    value: v_one,
+                    ordering: MemoryOrdering::Publish,
+                },
+                resident_obligation: None,
+            },
+        ));
+
+        let mut entry_contract = MachineContract::empty(ContractId::new(1).unwrap());
+        entry_contract.termination = Termination::Terminates;
+        entry_contract.result = TerminalMachineResult::Unit;
+        entry_contract.structural_parameters = vec![StructuralParameterDeclaration {
+            place: p_shared,
+            position: 0,
+            structural_type: state_ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }];
+        let entry_machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: entry_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: p_shared,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }],
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: b_entry,
+            blocks: vec![entry_block],
+            contract: entry_contract,
+        };
+
+        let b_fallible = BlockId::new(2).unwrap();
+        let fallible_block = Block::plain(
+            b_fallible,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(2).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        let mut fallible_contract = MachineContract::empty(ContractId::new(2).unwrap());
+        fallible_contract.termination = Termination::Terminates;
+        fallible_contract.result = TerminalMachineResult::Unit;
+        if may_crash {
+            fallible_contract.crash_routes = vec![CrashRouteBucket {
+                cause: CrashCause::Abort,
+                alternatives: Vec::new(),
+            }];
+        }
+        let fallible_machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: fallible_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: b_fallible,
+            blocks: vec![fallible_block],
+            contract: fallible_contract,
+        };
+
+        let mut module = TerminalModule::for_entry(entry_id);
+        module.machines = vec![entry_machine, fallible_machine];
+        module
+    }
+
+    #[test]
+    fn fallible_predecessor_keeps_exit_guaranteed_writes_empty() {
+        let no_boundary = |_: BoundaryMachineId| None;
+
+        let crashing = fallible_then_store_module(true);
+        let mut analyzer = Analyzer::new(&crashing, &no_boundary);
+        let body = analyzer
+            .summarize_machine(MachineId::new(1).unwrap(), MaskState::MayUnmasked)
+            .expect("entry analysis should succeed");
+        assert!(
+            body.summary.guaranteed_writes.is_empty(),
+            "a write after a potentially crashing call must not enter exit guaranteed_writes"
+        );
+
+        let total = fallible_then_store_module(false);
+        let mut analyzer = Analyzer::new(&total, &no_boundary);
+        let body = analyzer
+            .summarize_machine(MachineId::new(1).unwrap(), MaskState::MayUnmasked)
+            .expect("entry analysis should succeed");
+        assert_eq!(
+            body.summary.guaranteed_writes,
+            vec![LockSubject {
+                parameter: 0,
+                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
+            }],
+            "a write after a non-crashing call enters exit guaranteed_writes"
+        );
     }
 }

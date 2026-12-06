@@ -9,7 +9,6 @@
     mathematical core on every covered certificate.
 */
 
-use std::collections::BTreeSet;
 pub use terminal_psi::{ProofNode, ProofRule};
 
 use semantic_vocabulary::{
@@ -193,7 +192,7 @@ pub fn accept_certificate(
         goal,
         assumptions,
         semantic_axioms,
-        &BTreeSet::new(),
+        &[],
         proof,
     )
 }
@@ -212,7 +211,7 @@ pub fn accept_certificate_over_data(
         .validate(goal)
         .map_err(ProofError::MalformedProposition)?;
     let mut acceptance = AcceptanceBuilder::default();
-    check_node(context, &[], &[], &BTreeSet::new(), proof, &mut acceptance)?;
+    check_node(context, &[], &[], &[], proof, &mut acceptance)?;
     if &proof.conclusion != goal {
         return Err(ProofError::CertificateConclusionMismatch(
             crate::StatementMismatch::between(goal, &proof.conclusion),
@@ -234,7 +233,7 @@ pub fn accept_certificate_with_machine_parameters(
     goal: &Proposition,
     assumptions: &[Proposition],
     semantic_axioms: &[Proposition],
-    machine_parameter_values: &BTreeSet<ValueId>,
+    machine_parameter_values: &[ValueId],
     proof: &ProofNode,
 ) -> Result<CertificateAcceptance, ProofError> {
     #[cfg(test)]
@@ -285,7 +284,7 @@ fn re_decide_in_mathematical_core(
     goal: &Proposition,
     assumptions: &[Proposition],
     semantic_axioms: &[Proposition],
-    machine_parameter_values: &BTreeSet<ValueId>,
+    machine_parameter_values: &[ValueId],
     proof: &ProofNode,
 ) -> Result<MathematicalCoreDecision, ProofError> {
     verify_bounded_certificate_with_machine_parameters(
@@ -405,7 +404,7 @@ struct RuleScope<'a> {
     context: &'a PropositionContext,
     assumptions: AssumptionScope<'a>,
     semantic_axioms: &'a [Proposition],
-    machine_parameter_values: &'a BTreeSet<ValueId>,
+    machine_parameter_values: &'a [ValueId],
 }
 
 /// The two possible values of one Boolean, in either order.
@@ -462,7 +461,7 @@ fn check_node_locally(
     context: &PropositionContext,
     assumptions: AssumptionScope<'_>,
     semantic_axioms: &[Proposition],
-    machine_parameter_values: &BTreeSet<ValueId>,
+    machine_parameter_values: &[ValueId],
     proof: &ProofNode,
     acceptance: &mut AcceptanceBuilder,
 ) -> Result<(), ProofError> {

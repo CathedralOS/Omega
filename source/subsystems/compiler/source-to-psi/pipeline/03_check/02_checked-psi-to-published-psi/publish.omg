@@ -1,0 +1,234 @@
+/*
+Stage 03_check/02_checked-psi-to-published-psi:
+Seals an already-checked `FlatIR` body for publication, validating its
+checker verdict, body shape, and provider-demand closure without touching
+source bytes or cross-stage modules.
+*/
+
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/check_state.omg as cst;
+
+public const PUB_OK: u8 = 0;
+public const PUB_ERR_UNCHECKED: u8 = 1;
+public const PUB_ERR_INVALID_DECL: u8 = 2;
+public const PUB_ERR_EMPTY_BODY: u8 = 3;
+public const PUB_ERR_UNRESOLVED_PROVIDER: u8 = 4;
+public const PUB_ERR_AMBIGUOUS_PROVIDER: u8 = 5;
+
+public data PublishedBodyMeta [copy] {
+    ok: bool;
+    err_code: u8;
+    decl_id: u32;
+    block_count: u32;
+    inst_count: u32;
+    provider_demand_count: u32;
+    derived_crashes: u8;
+    derived_reaches: u64;
+    sealed: bool;
+}
+
+public machine empty_published_meta() -> PublishedBodyMeta terminates? {
+    PublishedBodyMeta {
+        ok: false,
+        err_code: PUB_ERR_UNCHECKED,
+        decl_id: 0,
+        block_count: 0,
+        inst_count: 0,
+        provider_demand_count: 0,
+        derived_crashes: 0,
+        derived_reaches: 0,
+        sealed: false
+    }
+}
+
+machine fail_meta(code: u8, did: u64) -> PublishedBodyMeta terminates? {
+    let did32: u32 = match did <= 4294967295u64 { true -> did as u32, _ -> 4294967295u32 };
+    PublishedBodyMeta {
+        ok: false,
+        err_code: code,
+        decl_id: did32,
+        block_count: 0,
+        inst_count: 0,
+        provider_demand_count: 0,
+        derived_crashes: 0,
+        derived_reaches: 0,
+        sealed: false
+    }
+}
+
+machine boundary_owner_of_callee(prog: @|arena|::ProgramArena, callee_did: u64) -> u64 terminates? {
+    transition callee_did > 0 && callee_did < 512 && callee_did <= prog.decl_count {
+        true -> inspect_decl(prog, callee_did),
+        _ -> 0
+    }
+    machine inspect_decl(prog: @|arena|::ProgramArena, did: u64) -> u64
+    requires did < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_bop: bool = (d.flags & |arena|::FLAG_BOUNDARY_OP) != 0;
+        let par: u64 = d.parent_decl;
+        transition is_bop && par > 0 && par < 512 {
+            true -> check_parent(prog, par),
+            _ -> 0
+        }
+    }
+    machine check_parent(prog: @|arena|::ProgramArena, par: u64) -> u64
+    requires par < 512 terminates? {
+        transition prog.decls[par].kind == |arena|::DECL_BOUNDARY {
+            true -> par,
+            _ -> 0
+        }
+    }
+}
+
+// Count calls in `ir` that target boundary requirements owned by a `DECL_BOUNDARY`.
+public machine count_provider_demands(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR) -> u32 terminates? {
+    walk(prog, ir, 1, 0)
+    machine walk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, i: u64, acc: u32) -> u32 terminates? {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> step(prog, ir, i, acc),
+            _ -> acc
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, i: u64, acc: u32) -> u32
+    requires i < |fir|::MAX_INSTS terminates? {
+        let ins: |fir|::Inst = ir.insts[i];
+        let is_demand: bool = ins.op == |fir|::OP_CALL
+            && boundary_owner_of_callee(prog, ins.arg0) > 0;
+        let next_acc: u32 = match is_demand && acc < 4294967295u32 {
+            true -> acc + 1,
+            _ -> acc
+        };
+        walk(prog, ir, i + 1, next_acc)
+    }
+}
+
+// Verify that every boundary provider demanded by `ir` has a unique binding in `prov`.
+public machine verify_provider_demand_closure(
+    prog: @|arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    ir: @|fir|::FlatIR
+) -> u8 terminates? {
+    walk(prog, prov, ir, 1)
+    machine walk(
+        prog: @|arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
+        ir: @|fir|::FlatIR,
+        i: u64
+    ) -> u8 terminates? {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> step(prog, prov, ir, i),
+            _ -> PUB_OK
+        }
+    }
+    machine step(
+        prog: @|arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
+        ir: @|fir|::FlatIR,
+        i: u64
+    ) -> u8
+    requires i < |fir|::MAX_INSTS terminates? {
+        let ins: |fir|::Inst = ir.insts[i];
+        let owner: u64 = match ins.op == |fir|::OP_CALL {
+            true -> boundary_owner_of_callee(prog, ins.arg0),
+            _ -> 0
+        };
+        transition owner > 0 {
+            true -> check_slot(prog, prov, ir, i, owner),
+            _ -> walk(prog, prov, ir, i + 1)
+        }
+    }
+    machine check_slot(
+        prog: @|arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
+        ir: @|fir|::FlatIR,
+        i: u64,
+        owner: u64
+    ) -> u8
+    requires i < |fir|::MAX_INSTS terminates? {
+        let res: |arena|::ProviderLookupRes = |arena|::lookup_provider(prov, owner, 0);
+        transition res.ambiguous {
+            true -> PUB_ERR_AMBIGUOUS_PROVIDER,
+            _ -> match res.found {
+                true -> walk(prog, prov, ir, i + 1),
+                _ -> PUB_ERR_UNRESOLVED_PROVIDER
+            }
+        }
+    }
+}
+
+// Seal a checked `FlatIR` body into a `PublishedBodyMeta` record.
+// Refuses fail-closed if the checker verdict is false or the body is empty.
+public machine publish_checked_body(
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState
+) -> PublishedBodyMeta terminates? {
+    transition !cs.ok {
+        true -> fail_meta(PUB_ERR_UNCHECKED, ir.decl_id),
+        _ -> check_shape(prog, ir, cs)
+    }
+    machine check_shape(
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState
+    ) -> PublishedBodyMeta terminates? {
+        let decl_bad: bool = ir.decl_id == 0 || ir.decl_id >= 512
+            || (prog.decl_count > 0 && ir.decl_id > prog.decl_count);
+        let body_empty: bool = ir.block_count == 0 || ir.inst_count == 0;
+        transition decl_bad {
+            true -> fail_meta(PUB_ERR_INVALID_DECL, ir.decl_id),
+            _ -> match body_empty {
+                true -> fail_meta(PUB_ERR_EMPTY_BODY, ir.decl_id),
+                _ -> seal_ok(prog, ir, cs)
+            }
+        }
+    }
+    machine seal_ok(
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState
+    ) -> PublishedBodyMeta terminates? {
+        let did32: u32 = match ir.decl_id <= 4294967295u64 { true -> ir.decl_id as u32, _ -> 4294967295u32 };
+        let blk32: u32 = match ir.block_count <= 4294967295u64 { true -> ir.block_count as u32, _ -> 4294967295u32 };
+        let ins32: u32 = match ir.inst_count <= 4294967295u64 { true -> ir.inst_count as u32, _ -> 4294967295u32 };
+        let demands: u32 = count_provider_demands(prog, ir);
+        PublishedBodyMeta {
+            ok: true,
+            err_code: PUB_OK,
+            decl_id: did32,
+            block_count: blk32,
+            inst_count: ins32,
+            provider_demand_count: demands,
+            derived_crashes: cs.derived_crashes,
+            derived_reaches: cs.derived_reaches,
+            sealed: true
+        }
+    }
+}
+
+// Seal a checked `FlatIR` body and enforce provider-demand closure against `prov`.
+public machine publish_checked_body_with_providers(
+    prog: @|arena|::ProgramArena,
+    prov: @|arena|::ProviderTable,
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState
+) -> PublishedBodyMeta terminates? {
+    let base: PublishedBodyMeta = publish_checked_body(prog, ir, cs);
+    transition !base.ok {
+        true -> base,
+        _ -> check_prov(prog, prov, ir, base)
+    }
+    machine check_prov(
+        prog: @|arena|::ProgramArena,
+        prov: @|arena|::ProviderTable,
+        ir: @|fir|::FlatIR,
+        base: PublishedBodyMeta
+    ) -> PublishedBodyMeta terminates? {
+        let rc: u8 = verify_provider_demand_closure(prog, prov, ir);
+        transition rc == PUB_OK {
+            true -> base,
+            _ -> fail_meta(rc, ir.decl_id)
+        }
+    }
+}

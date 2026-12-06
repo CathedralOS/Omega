@@ -117,7 +117,7 @@ fn call(
         .insert_expression_handles([operand]);
     program
         .expression_table
-        .insert(ExpressionNode::Call(TableCallExpression {
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
             authored_operator: None,
             runtime_call: None,
             authored_call_selection: None,
@@ -141,7 +141,7 @@ fn call(
             arguments,
             evidence_arguments: Box::new([]),
             operational_acknowledgement: Default::default(),
-        }))
+        })))
 }
 
 fn returns(program: &mut TypedTrees, value: ExpressionHandle) -> StatementNode {
@@ -560,13 +560,13 @@ fn source_with_child_telescope(
         .lexical_owner = counted;
     let statement_nodes = program
         .statement_table
-        .insert_statements([StatementNode::Call(TableCall {
+        .insert_statements([StatementNode::Call(Box::new(TableCall {
             authored_machine_application: application,
             target_symbol: sized_state,
             target: Identifier::generated("sized"),
             machine_arguments: Box::new([three]),
             ..Default::default()
-        })]);
+        }))]);
     push_machine(
         &mut program,
         counted,
@@ -620,7 +620,7 @@ fn calls(program: &TypedTrees, machine: SymbolHandle) -> Vec<&TableCallExpressio
                 _ => return None,
             };
             match program.expression_table.expression(value) {
-                ExpressionNode::Call(call) => Some(call),
+                ExpressionNode::Call(call) => Some(call.as_ref()),
                 _ => None,
             }
         })
@@ -650,11 +650,13 @@ fn qualified_operator_labels_do_not_hide_actual_attachment_obligations() {
             .iter()
             .position(|machine| machine.symbol == relay.machine)
             .unwrap();
-        let machine = program.machine_mut(position);
-        machine.spelling = Some(language_core::operator_spelling::OperatorSpelling::Add);
-        machine.attached_data = Some(Identifier::generated("Distance"));
-        if attached {
-            machine.attached_data_application = attachment;
+        {
+            let mut machine = program.machine_mut(position);
+            machine.spelling = Some(language_core::operator_spelling::OperatorSpelling::Add);
+            machine.attached_data = Some(Identifier::generated("Distance"));
+            if attached {
+                machine.attached_data_application = attachment;
+            }
         }
         prepare(&mut program).unwrap();
         assert_eq!(program.deferred_refusal(main).is_some(), attached);
@@ -722,10 +724,11 @@ fn a_retained_type_parameter_stays_open_and_keeps_its_selected_declaration() {
     let carrier = named(&mut program, boolean, "bool");
     program
         .data_type_parameters
-        .get_mut(parameters.start())
-        .kind = TypeParameterKind::Const {
-        type_reference: carrier,
-    };
+        .mutate_handle(parameters.start(), |parameter| {
+            parameter.kind = TypeParameterKind::Const {
+                type_reference: carrier,
+            };
+        });
     assert!(
         typed_trees::static_operand_binding::named_type(&mut program, &selected, relay.machine)
             .is_err(),
@@ -1508,9 +1511,13 @@ fn an_unserved_child_telescope_leaves_the_whole_specialization_unwritten() {
     let child = program.machine_by_symbol(nested.machine).unwrap();
     let own = child.type_parameters.handles().last().unwrap();
     let child_state = child.states.start();
-    program.data_type_parameters.get_mut(own).kind = TypeParameterKind::Const {
-        type_reference: wide_type,
-    };
+    program
+        .data_type_parameters
+        .mutate_handle(own, |parameter| {
+            parameter.kind = TypeParameterKind::Const {
+                type_reference: wide_type,
+            };
+        });
     let enclosing = named(&mut program, relay.parameter, "T");
     let item = program.machine_states.get(child_state).parameters.start();
     program.state_parameters.get_mut(item).type_reference = enclosing;
@@ -1803,19 +1810,21 @@ fn copied_progress_keeps_its_promise_and_rebinds_private_witnesses() {
             .iter()
             .position(|machine| machine.symbol == relay.machine)
             .unwrap();
-        let original = program.machine_mut(position);
-        original.termination_plan.interface =
-            TerminationInterface::Published(TerminationGuarantee::Terminates {
-                premises: vec![ProgressPremise {
-                    profile: SemanticDomainId::default(),
-                    subject: ProgressSubject {
-                        root: relay.item,
-                        projections: Vec::new(),
-                    },
-                }],
-            });
-        original.termination_plan.implementation_witness = Some(witness.clone());
-        let original_plan = original.termination_plan.clone();
+        let original_plan = {
+            let mut original = program.machine_mut(position);
+            original.termination_plan.interface =
+                TerminationInterface::Published(TerminationGuarantee::Terminates {
+                    premises: vec![ProgressPremise {
+                        profile: SemanticDomainId::default(),
+                        subject: ProgressSubject {
+                            root: relay.item,
+                            projections: Vec::new(),
+                        },
+                    }],
+                });
+            original.termination_plan.implementation_witness = Some(witness.clone());
+            original.termination_plan.clone()
+        };
         if !missing_custody {
             program.ranking_expression_custody.push(
                 crate::source_state::ranking::RankingExpressionCustody {
@@ -2036,12 +2045,12 @@ fn callback_consumer(source: &mut Source) -> CallbackConsumer {
             symbol: callback,
             name: Identifier::from("Visit"),
             kind: TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(StateSignature {
+                contract: MachineParameterContract::Structural(Box::new(StateSignature {
                     symbol: callback,
                     parameters,
                     return_type: reference,
                     ..Default::default()
-                }),
+                })),
             },
             ..Default::default()
         },
@@ -2420,14 +2429,14 @@ fn statement_callback_source() -> (
         .lexical_owner = source.relay.machine;
     let item = name(program, source.relay.item, "item");
     let arguments = program.statement_table.insert_expression_handles([item]);
-    let statement = StatementNode::Call(TableCall {
+    let statement = StatementNode::Call(Box::new(TableCall {
         target_symbol: consumer.state,
         target: Identifier::from("consume"),
         authored_machine_application: application,
         machine_arguments: static_arguments.into_boxed_slice(),
         arguments,
         ..Default::default()
-    });
+    }));
     let item = name(program, source.relay.item, "item");
     let result = returns(program, item);
     let statements = program
@@ -2747,14 +2756,16 @@ fn copied_layout_queries_keep_the_kind_and_substitute_the_exact_type_operand() {
         query.arguments = HandleSpan::empty();
         query.machine_arguments = Box::new([]);
         query.authored_machine_application = arena::Handle::invalid();
-        query.layout_query = Some(DataLayoutQueryRequest::Type {
+        query.layout_query = Some(Box::new(DataLayoutQueryRequest::Type {
             kind,
             operand: StaticMachineArgument {
                 type_reference: parameter,
                 ..argument(source.relay.parameter, "T")
             },
-        });
-        let expression = program.expression_table.insert(ExpressionNode::Call(query));
+        }));
+        let expression = program
+            .expression_table
+            .insert(ExpressionNode::Call(Box::new(query)));
         let body = returns(program, expression);
         let statements = program.statement_table.insert_statements([body]);
         let state = program
@@ -2777,7 +2788,7 @@ fn copied_layout_queries_keep_the_kind_and_substitute_the_exact_type_operand() {
         .unwrap();
         let copied = copy_declarations(program, source.relay.machine, &[operand]).unwrap();
         let copied_calls = calls(program, copied.machine);
-        let query = copied_calls[0].layout_query.as_ref().unwrap();
+        let query = copied_calls[0].layout_query.as_deref().unwrap();
         let DataLayoutQueryRequest::Type {
             kind: copied_kind,
             operand,
@@ -2971,14 +2982,19 @@ fn nested_const_callback_applications_keep_their_values_in_the_selected_tuple() 
         .program
         .data_type_parameter_handle_by_symbol(consumer.callback)
         .unwrap();
-    let TypeParameterKind::Machine {
-        contract: MachineParameterContract::Structural(signature),
-    } = &mut source.program.data_type_parameters.get_mut(binder).kind
-    else {
-        panic!("binder")
-    };
-    signature.parameters = HandleSpan::empty();
-    signature.return_type = unit;
+    source
+        .program
+        .data_type_parameters
+        .mutate_handle(binder, |parameter| {
+            let TypeParameterKind::Machine {
+                contract: MachineParameterContract::Structural(signature),
+            } = &mut parameter.kind
+            else {
+                panic!("binder")
+            };
+            signature.parameters = HandleSpan::empty();
+            signature.return_type = unit;
+        });
     let state = source
         .program
         .machine_by_symbol(consumer.machine)

@@ -499,7 +499,7 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
     use crate::source_state::name::Identifier;
     let (typed, [served, _]) = unit_machines();
     let call = |target_symbol| {
-        ExpressionNode::Call(TableCallExpression {
+        ExpressionNode::Call(Box::new(TableCallExpression {
             authored_operator: None,
             operational_acknowledgement: Default::default(),
             runtime_call: None,
@@ -523,7 +523,7 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
             native_code_layout: None,
             arguments: Default::default(),
             evidence_arguments: Box::new([]),
-        })
+        }))
     };
     let refused_foreign = |node: ExpressionNode| {
         let mut copy = typed.clone();
@@ -558,10 +558,10 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
             statements
                 .statement_table
                 .insert(crate::source_state::statement::StatementNode::Call(
-                    crate::source_state::statement::TableCall {
+                    Box::new(crate::source_state::statement::TableCall {
                         target_symbol,
                         ..Default::default()
-                    },
+                    }),
                 ));
         let refusal = Program::new(&statements, false)
             .call_statement_at(machine(), &[], handle)
@@ -576,11 +576,11 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
     // require their actual authored owner, rather than acquiring one here.
     let runtime_call = Some(crate::source_state::callable_values::RuntimeCallBinding::default());
     assert_eq!(
-        refused_foreign(ExpressionNode::Call(TableCallExpression {
+        refused_foreign(ExpressionNode::Call(Box::new(TableCallExpression {
             authored_operator: None,
             runtime_call,
             ..Default::default()
-        })),
+        }))),
         "authored occurrence without its source machine"
     );
     let mut statements = typed.clone();
@@ -588,10 +588,10 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
         statements
             .statement_table
             .insert(crate::source_state::statement::StatementNode::Call(
-                crate::source_state::statement::TableCall {
+                Box::new(crate::source_state::statement::TableCall {
                     runtime_call,
                     ..Default::default()
-                },
+                }),
             ));
     let refusal = Program::new(&statements, false)
         .call_statement_at(machine(), &[], handle)
@@ -699,22 +699,22 @@ fn targetless_runtime_calls_keep_their_actual_authored_caller() {
         let (body, node) = if statement {
             let body = typed
                 .statement_table
-                .insert_statements([StatementNode::Call(TableCall {
+                .insert_statements([StatementNode::Call(Box::new(TableCall {
                     runtime_call,
                     ..Default::default()
-                })]);
+                }))]);
             (
                 body,
                 crate::source_state::SourceNode::Statement(body.start()),
             )
         } else {
-            let handle = typed
-                .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
+            let handle = typed.expression_table.insert(ExpressionNode::Call(Box::new(
+                TableCallExpression {
                     authored_operator: None,
                     runtime_call,
                     ..Default::default()
-                }));
+                },
+            )));
             let body = typed
                 .statement_table
                 .insert_statements([StatementNode::Expression(handle)]);
@@ -1229,7 +1229,7 @@ fn old_retains_the_existing_scalar_or_storage_input_and_its_policy() {
             .insert_expression_handles(arguments.iter().copied());
         typed
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 authored_operator: None,
                 operational_acknowledgement: Default::default(),
                 runtime_call: None,
@@ -1253,7 +1253,7 @@ fn old_retains_the_existing_scalar_or_storage_input_and_its_policy() {
                 native_code_layout: None,
                 arguments,
                 evidence_arguments: Box::new([]),
-            }))
+            })))
     };
     let old = call(&mut typed, builtin, &[named]);
     let dereferenced = typed.expression_table.insert(ExpressionNode::Unary(
@@ -2737,7 +2737,7 @@ fn a_comparison_of_embedded_integers_is_a_mathematical_proposition() {
         let arguments = typed.expression_table.insert_expression_handles([argument]);
         typed
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 authored_operator: None,
                 operational_acknowledgement: Default::default(),
                 runtime_call: None,
@@ -2761,7 +2761,7 @@ fn a_comparison_of_embedded_integers_is_a_mathematical_proposition() {
                 native_code_layout: None,
                 arguments,
                 evidence_arguments: Box::new([]),
-            }))
+            })))
     };
     let literal = |typed: &mut TypedTrees, value| {
         typed
@@ -3277,13 +3277,13 @@ fn cast_and_domain_removal_violations_reject_instead_of_refusing_unsupported() {
         body_status: crate::source_state::machine::MachineBodyStatus::Complete,
         ..Default::default()
     });
-    let unit_call = typed.expression_table.insert(ExpressionNode::Call(
+    let unit_call = typed.expression_table.insert(ExpressionNode::Call(Box::new(
         crate::source_state::expression::TableCallExpression {
             target_symbol: caller,
             target: "served".into(),
             ..Default::default()
         },
-    ));
+    )));
 
     let make_cast = |typed: &mut TypedTrees,
                      value: ExpressionHandle,
@@ -4327,7 +4327,7 @@ fn spec_ruled_query_template_and_domain_cast_refusals_reject_as_violations() {
             name: "F".into(),
             symbol: fn_param_a,
             kind: TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(fn_sig_u8.clone()),
+                contract: MachineParameterContract::Structural(Box::new(fn_sig_u8.clone())),
             },
             bounds: Default::default(),
         },
@@ -4335,7 +4335,7 @@ fn spec_ruled_query_template_and_domain_cast_refusals_reject_as_violations() {
             name: "H".into(),
             symbol: fn_param_u64,
             kind: TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(fn_sig_u64),
+                contract: MachineParameterContract::Structural(Box::new(fn_sig_u64)),
             },
             bounds: Default::default(),
         },
@@ -4344,7 +4344,7 @@ fn spec_ruled_query_template_and_domain_cast_refusals_reject_as_violations() {
         name: "G".into(),
         symbol: fn_param_b,
         kind: TypeParameterKind::Machine {
-            contract: MachineParameterContract::Structural(fn_sig_u8),
+            contract: MachineParameterContract::Structural(Box::new(fn_sig_u8)),
         },
         bounds: Default::default(),
     }]);
@@ -4848,13 +4848,14 @@ fn spec_ruled_quotient_refusals_reject_as_violations() {
     let left_args = typed
         .expression_table
         .insert_expression_handles([left_name]);
-    let call_rep_left = typed
-        .expression_table
-        .insert(ExpressionNode::Call(TableCallExpression {
-            target_symbol: rep,
-            arguments: left_args,
-            ..Default::default()
-        }));
+    let call_rep_left =
+        typed
+            .expression_table
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                target_symbol: rep,
+                arguments: left_args,
+                ..Default::default()
+            })));
     let cong_eq = typed
         .expression_table
         .insert(ExpressionNode::Binary(TableBinaryExpression {
@@ -5380,10 +5381,10 @@ fn spec_ruled_family_and_float_meaning_refusals_reject_as_violations() {
     let bad_wrapper_call =
         typed
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 target_symbol: bad_wrapper,
                 ..Default::default()
-            }));
+            })));
 
     let mut program = Program::new(&typed, false);
     let id = program.reserve_row(caller).unwrap();

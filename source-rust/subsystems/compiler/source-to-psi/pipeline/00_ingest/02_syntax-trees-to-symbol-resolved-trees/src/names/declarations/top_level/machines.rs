@@ -209,7 +209,6 @@ pub(in crate::names) fn assign_machine_symbols(
         let expression_scope = MachineScope {
             attached_machines: &attached_machines,
             binder_roles: &binder_roles,
-            resolution_indexes: &program.resolution_indexes,
             symbol: machine_symbol,
             lexical_requirements: LexicalRequirements::none(),
             type_parameters: &local_type_parameters,

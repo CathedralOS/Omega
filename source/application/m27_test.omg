@@ -22,6 +22,7 @@ are allocated only inside their own leaf group machines so frames never nest sim
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/pipeline_ir.omg as pir;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
@@ -713,6 +714,102 @@ machine test_g10_compile_control_and_grants(av: @mutable |cspec|::CliArgv) -> bo
         && neg_net == 64 && neg_prg == 64 && neg_unk == 64 && codes_ok
 }
 
+machine test_body_ast_leaf() -> bool terminates? {
+    mutable ast: |pir|::BodyAst;
+    |pir|::body_ast_reset(@mutable ast, |pir|::decl_id_of(7), |pir|::file_id_of(2));
+    let n0: |pir|::AstExprNode = |pir|::AstExprNode { kind: 1, flags: 0, a: 42, b: 0, extra_start: 0, extra_len: 0 };
+    let sp0: |pir|::ByteSpan = |pir|::ByteSpan { start_byte: 10, len: 2 };
+    let e1: |pir|::ExprId = |pir|::body_ast_push_expr(@mutable ast, n0, sp0);
+    let sn0: |pir|::AstStmtNode = |pir|::AstStmtNode { kind: 3, flags: 0, a: e1.raw, b: 0, extra_start: 0, extra_len: 0 };
+    let s1: |pir|::StmtId = |pir|::body_ast_push_stmt(@mutable ast, sn0, sp0);
+    let x1: u32 = |pir|::body_ast_push_extra(@mutable ast, 99);
+    let tn0: |pir|::AstTypeSyntaxNode = |pir|::AstTypeSyntaxNode { kind: 2, flags: 0, a: 4, b: 0 };
+    let t1: |pir|::TypeSyntaxId = |pir|::body_ast_push_ty(@mutable ast, tn0, sp0);
+    let handles_ok: bool = |pir|::file_id_is_none(|pir|::file_id_none())
+        && !|pir|::decl_id_is_none(ast.decl_id)
+        && e1.raw == 1 && s1.raw == 1 && x1 == 1 && t1.raw == 1
+        && ast.ok && ast.expr_count == 1 && ast.stmt_count == 1
+        && ast.extra_count == 1 && ast.ty_count == 1
+        && ast.exprs[1].a == 42 && ast.expr_spans[1].start_byte == 10
+        && ast.extra[1] == 99;
+    |pir|::body_ast_reset(@mutable ast, |pir|::decl_id_of(8), |pir|::file_id_of(2));
+    handles_ok && ast.expr_count == 0 && ast.stmt_count == 0 && ast.decl_id.raw == 8
+}
+
+machine test_side_tables_leaf() -> bool terminates? {
+    mutable syms: |pir|::BodySymbols;
+    mutable tys: |pir|::BodyTypes;
+    mutable prep: |pir|::BodyPrepared;
+    |pir|::body_symbols_reset(@mutable syms, 4, 2);
+    |pir|::body_types_reset(@mutable tys, 4);
+    |pir|::body_prepared_reset(@mutable prep, |pir|::spec_id_of(3), |pir|::decl_id_of(7), 4);
+    let s_ok: bool = |pir|::body_symbols_set_expr(@mutable syms, |pir|::expr_id_of(1), |pir|::symbol_id_of(11))
+        && |pir|::body_symbols_set_ty(@mutable syms, |pir|::type_syntax_id_of(1), |pir|::symbol_id_of(12))
+        && !|pir|::body_symbols_set_expr(@mutable syms, |pir|::expr_id_none(), |pir|::symbol_id_of(1))
+        && !|pir|::body_symbols_set_expr(@mutable syms, |pir|::expr_id_of(5), |pir|::symbol_id_of(1));
+    let t_ok: bool = |pir|::body_types_set_expr(@mutable tys, |pir|::expr_id_of(1), |pir|::type_id_of(5))
+        && |pir|::body_types_push_coercion(@mutable tys, |pir|::expr_id_of(1), 2, |pir|::type_id_of(6))
+        && tys.expr_types[1].raw == 5 && tys.coercion_count == 1 && tys.coercion_target[1].raw == 6;
+    let p_ok: bool = |pir|::body_prepared_set_expr(@mutable prep, |pir|::expr_id_of(1), |pir|::type_id_of(5), |pir|::symbol_id_of(11))
+        && |pir|::body_prepared_push_const(@mutable prep, |pir|::expr_id_of(1), 1234)
+        && prep.spec_id.raw == 3 && prep.const_count == 1 && prep.const_val[1] == 1234;
+    mutable st: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    |pir|::pipeline_stats_record_ir(@mutable st, 3, 25, true, false);
+    |pir|::pipeline_stats_record_emit(@mutable st, 128);
+    |pir|::pipeline_stats_record_alloc(@mutable st, 4096, 4096);
+    let thr: u64 = |pir|::pipeline_stats_throughput_kib_s(1048576, 1000000);
+    s_ok && t_ok && p_ok
+        && st.bodies_lowered == 1 && st.bodies_checked == 1 && st.bodies_optimized == 0
+        && st.psi_blocks_count == 3 && st.psi_ops_count == 25
+        && st.bodies_emitted == 1 && st.code_bytes == 128
+        && st.allocated_bytes == 4096 && st.peak_live_bytes == 4096
+        && thr >= 900 && thr <= 1100
+}
+
+machine test_pipeline_debug_cli(av: @mutable |cspec|::CliArgv) -> bool terminates? {
+    |cspec|::argv_reset(av);
+    let c0: [u8; 5]  = "check";
+    let f1: [u8; 7]  = "--stats";
+    let f2: [u8; 8]  = "--no-opt";
+    let f3: [u8; 10] = "--dump-ast";
+    let f4: [u8; 14] = "--dump-symbols";
+    let f5: [u8; 12] = "--dump-types";
+    let f6: [u8; 12] = "--dump-specs";
+    let f7: [u8; 10] = "--dump-psi";
+    let f8: [u8; 14] = "--dump-checked";
+    let f9: [u8; 14] = "--dump-psi-opt";
+    let f10: [u8; 16] = "--dump-published";
+    let inp: [u8; 8] = "main.omg";
+    _ = |cspec|::argv_push(av, @c0[..]);
+    _ = |cspec|::argv_push(av, @f1[..]);
+    _ = |cspec|::argv_push(av, @f2[..]);
+    _ = |cspec|::argv_push(av, @f3[..]);
+    _ = |cspec|::argv_push(av, @f4[..]);
+    _ = |cspec|::argv_push(av, @f5[..]);
+    _ = |cspec|::argv_push(av, @f6[..]);
+    _ = |cspec|::argv_push(av, @f7[..]);
+    _ = |cspec|::argv_push(av, @f8[..]);
+    _ = |cspec|::argv_push(av, @f9[..]);
+    _ = |cspec|::argv_push(av, @f10[..]);
+    _ = |cspec|::argv_push(av, @inp[..]);
+    mutable plan: |cspec|::SpecCliPlan;
+    let ok_rc: u8 = |cspec|::parse_spec_cli(av, @mutable plan);
+    let all_dumps: u32 = |pir|::DUMP_AST | |pir|::DUMP_SYMBOLS | |pir|::DUMP_TYPES
+        | |pir|::DUMP_SPECS | |pir|::DUMP_PSI | |pir|::DUMP_CHECKED
+        | |pir|::DUMP_PSI_OPT | |pir|::DUMP_PUBLISHED;
+
+    // Negative twin: unknown --dump-* flag -> EXIT_USAGE_ERROR (64)
+    |cspec|::argv_reset(av);
+    let bad: [u8; 12] = "--dump-bogus";
+    _ = |cspec|::argv_push(av, @c0[..]);
+    _ = |cspec|::argv_push(av, @bad[..]);
+    mutable bad_plan: |cspec|::SpecCliPlan;
+    let neg_rc: u8 = |cspec|::parse_spec_cli(av, @mutable bad_plan);
+
+    ok_rc == 0 && plan.stats && plan.disable_optimization
+        && plan.dump_mask == all_dumps && neg_rc == 64
+}
+
 // --- Public Layer 20 Diagnostic Entry Point (returns 0 on 10/10 pass, or 1..10 failing group) ---
 // Allocates `PsiMemArena` (~20 KiB), `PsiHostEnv` (~11.5 KiB), and `CliArgv` (~2.2 KiB) strictly in this leaf frame.
 
@@ -746,6 +843,10 @@ public machine run_all_diag() -> u64 terminates? {
         transition test_g9_saved_psi_trust_and_batch_run(av) { true -> g10(av), _ -> 9 }
     }
     machine g10(av: @mutable |cspec|::CliArgv) -> u64 terminates? {
-        transition test_g10_compile_control_and_grants(av) { true -> 0, _ -> 10 }
+        let ok: bool = test_g10_compile_control_and_grants(av)
+            && test_body_ast_leaf()
+            && test_side_tables_leaf()
+            && test_pipeline_debug_cli(av);
+        transition ok { true -> 0, _ -> 10 }
     }
 }

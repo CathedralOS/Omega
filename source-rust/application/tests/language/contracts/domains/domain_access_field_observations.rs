@@ -648,7 +648,7 @@ fn resident_access_lifecycle_refuses_forged_vacancy_and_unproved_no_wrap() {
             "forged Extent::Vacant cast",
             "        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =\n            |extent|::VacantContentTransfer::transfer(granted)\n                as + |extent|::Extent::Granted + |extent|::Extent::Vacant;",
             "        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =\n            granted as = |extent|::Extent::Granted + |extent|::Extent::Vacant;",
-            "this cast adds `Extent::Vacant` in a machine that is not one of the domain's establishment routes",
+            "fresh content needs an authorized introduction: this cast adds `Extent::Vacant`, which carries content, and no conservation law of this machine transfers it",
         ),
         (
             "unproved Extent::Granted no_wrap in ExtentRootProvider",

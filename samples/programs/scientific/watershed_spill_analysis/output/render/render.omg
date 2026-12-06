@@ -32,7 +32,7 @@ public machine grid(values: @[i32 in |numeric_policy|::Wrapping; 25]) terminates
             _ -> done()
         }
     }
-    machine emit(values: @[i32 in |numeric_policy|::Wrapping; 25], index: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine emit(values: @[i32 in |numeric_policy|::Wrapping; 25], index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 25 terminates? {
         number(values[index as - |numeric_policy|::Wrapping]);
         transition index % 5 == 4 {
             true -> newline(values, index),

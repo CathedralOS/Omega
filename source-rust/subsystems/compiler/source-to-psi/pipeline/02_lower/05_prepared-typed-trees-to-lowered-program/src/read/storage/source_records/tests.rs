@@ -354,13 +354,14 @@ fn const_applications_share_identity_after_literal_evaluation() {
     use crate::source_state::{data::TypeParameterKind, expression::ExpressionNode};
 
     let mut fixture = AppliedFixture::new(Default::default());
-    fixture
-        .typed
-        .data_type_parameters
-        .get_mut(fixture.template.type_parameters.start())
-        .kind = TypeParameterKind::Const {
-        type_reference: fixture.u64_type,
-    };
+    fixture.typed.data_type_parameters.mutate_handle(
+        fixture.template.type_parameters.start(),
+        |parameter| {
+            parameter.kind = TypeParameterKind::Const {
+                type_reference: fixture.u64_type,
+            };
+        },
+    );
     let crate::source_state::data::DataMember::Variant(case) =
         &fixture.typed.data_members(&fixture.template)[1]
     else {

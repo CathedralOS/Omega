@@ -3360,6 +3360,146 @@ machine entry() -> u32 reaches none { selected::<Owner>(7u32) }
 }
 
 #[test]
+fn same_family_record_transport_through_generic_calls_accepts_proved_and_refuses_unproved() {
+    for (premise, accepts) in [("requires M == N", true), ("", false)] {
+        let text = format!(
+            r#"
+data Bucket<const Limit: u64> [copy] {{
+    value: u64;
+}}
+machine take_doubled<const N: u64>(b: Bucket<2 * N>) -> u64
+requires N < 1000
+reaches none {{
+    b.value
+}}
+machine pass_algebraic<const N: u64>(b: Bucket<N + N>) -> u64
+requires N < 1000
+reaches none {{
+    take_doubled::<N>(b)
+}}
+machine bump<const N: u64>(b: @mutable Bucket<N>) reaches none {{
+    b.value = b.value +% 1u64;
+}}
+machine forward_bump<const M: u64, const N: u64>(b: @mutable Bucket<M>)
+{premise}
+reaches none {{
+    bump::<N>(b);
+}}
+machine entry() -> u64 reaches none {{
+    mutable b: Bucket<6> = Bucket {{ value: 5u64 }};
+    let a: u64 = pass_algebraic::<3>(b);
+    forward_bump::<6, 6>(@mutable b);
+    a +% b.value
+}}
+"#
+        );
+        let typed = crate::prepare_fixture(typed(&text));
+        let verdicts = crate::judge_compilation(
+            crate::lowering::prepare_compilation(
+                &typed,
+                crate::lowering::Compilation {
+                    calling: None,
+                    providers: None,
+                    declaration_metadata: &[],
+                    entries: &[entry(typed.trees())],
+                    subjects: &[None],
+                    purpose: source_provenance::DependencyScope::Product,
+                    selected: &[],
+                    bindings: &[],
+                    supplies: &[],
+                },
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .expect("fixture must lower to checker input")
+            .program,
+        );
+        if accepts {
+            assert!(
+                verdicts
+                    .iter()
+                    .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+                "{verdicts:?}"
+            );
+        } else {
+            assert!(
+                verdicts.iter().any(|verdict| matches!(
+                    verdict,
+                    Ok(RouteVerdict::Rejected { unproved, .. })
+                        if unproved.iter().any(|obligation| {
+                            matches!(
+                                obligation.kind,
+                                terminal_check_tables::obligations::ObligationKind::RecordIndexCompatibility { .. }
+                            )
+                        })
+                )),
+                "expected RecordIndexCompatibility refusal, got: {verdicts:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn selection_row_accepts_same_const_generic_requirement_and_refuses_unequal_index() {
+    for (owner_index, accepts) in [("2 + 2", true), ("2 + 3", false)] {
+        let text = format!(
+            r#"
+trait G<const N: u64> {{
+    machine go() -> u32 reaches none;
+}}
+Owner satisfies G<{owner_index}> {{
+    machine go() -> u32 reaches none {{ 42u32 }}
+}}
+Selected satisfies G<4> {{
+    G::go = Owner::go;
+}}
+machine entry() -> u32 reaches none {{
+    Selected::go()
+}}
+"#
+        );
+        let typed = crate::prepare_fixture(typed(&text));
+        let verdicts = crate::judge_compilation(
+            crate::lowering::prepare_compilation(
+                &typed,
+                crate::lowering::Compilation {
+                    calling: None,
+                    providers: None,
+                    declaration_metadata: &[],
+                    entries: &[entry(typed.trees())],
+                    subjects: &[None],
+                    purpose: source_provenance::DependencyScope::Product,
+                    selected: &[],
+                    bindings: &[],
+                    supplies: &[],
+                },
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .expect("fixture must lower to checker input")
+            .program,
+        );
+        if accepts {
+            assert!(
+                verdicts
+                    .iter()
+                    .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+                "{verdicts:?}"
+            );
+        } else {
+            assert!(
+                verdicts.iter().any(|verdict| matches!(
+                    verdict,
+                    Ok(RouteVerdict::FallBack(refusal))
+                        if refusal
+                            .detail
+                            .contains("selection row cannot rebind a declared conformer")
+                )),
+                "expected selection row refusal, got: {verdicts:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn an_own_progress_promise_does_not_change_a_silent_requirement_contract() {
     let mut published = Vec::new();
     for contract in ["terminates?", ""] {

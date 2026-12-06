@@ -1,3 +1,4 @@
+use super::generic_origins::GenericOriginIndex;
 use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
 use crate::source_resolved as resolved;
 use crate::source_resolved::SymbolResolvedTrees;
@@ -12,6 +13,7 @@ use crate::types::type_reference::direct::lower_fixed_array_type;
 
 fn lower_type_argument_handles(
     source_trees: &SymbolResolvedTrees,
+    origins: Option<&GenericOriginIndex>,
     typed_trees: &mut typed::TypedTrees,
     declaration: symbols::SymbolHandle,
     arguments: HandleSpan<resolved::types::TypeReferenceHandle>,
@@ -26,6 +28,7 @@ fn lower_type_argument_handles(
     {
         let argument = lower_operand_from_table(
             source_trees,
+            origins,
             typed_trees,
             *argument,
             exposure,
@@ -40,15 +43,24 @@ fn lower_type_argument_handles(
 
 pub(crate) fn lower_type_reference_handle_from_table_with_context(
     source_trees: &SymbolResolvedTrees,
+    origins: Option<&GenericOriginIndex>,
     typed_trees: &mut typed::TypedTrees,
     type_reference: resolved::types::TypeReferenceHandle,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
-    lower_operand_from_table(source_trees, typed_trees, type_reference, exposure, None)
+    lower_operand_from_table(
+        source_trees,
+        origins,
+        typed_trees,
+        type_reference,
+        exposure,
+        None,
+    )
 }
 
 fn lower_operand_from_table(
     source_trees: &SymbolResolvedTrees,
+    origins: Option<&GenericOriginIndex>,
     typed_trees: &mut typed::TypedTrees,
     type_reference: resolved::types::TypeReferenceHandle,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
@@ -63,6 +75,7 @@ fn lower_operand_from_table(
             } => {
                 let referee = lower_type_reference_handle_from_table_with_context(
                     source_trees,
+                    origins,
                     typed_trees,
                     *referee,
                     exposure,
@@ -81,12 +94,14 @@ fn lower_operand_from_table(
             } => {
                 let base_type = lower_type_reference_handle_from_table_with_context(
                     source_trees,
+                    origins,
                     typed_trees,
                     *base_type,
                     exposure,
                 )?;
                 let constraints = lower_type_constraint_node_span_from_table(
                     source_trees,
+                    origins,
                     typed_trees,
                     *constraints,
                     exposure,
@@ -104,15 +119,24 @@ fn lower_operand_from_table(
             } => {
                 let element_type = lower_type_reference_handle_from_table_with_context(
                     source_trees,
+                    origins,
                     typed_trees,
                     *element_type,
                     exposure,
                 )?;
-                lower_fixed_array_type(source_trees, typed_trees, element_type, length, exposure)
+                lower_fixed_array_type(
+                    source_trees,
+                    origins,
+                    typed_trees,
+                    element_type,
+                    length,
+                    exposure,
+                )
             }
             resolved::types::TypeReferenceNode::Slice { element_type } => {
                 let element_type = lower_type_reference_handle_from_table_with_context(
                     source_trees,
+                    origins,
                     typed_trees,
                     *element_type,
                     exposure,
@@ -130,6 +154,7 @@ fn lower_operand_from_table(
                 if arguments.is_empty()
                     && let Some(application) = super::generic_origins::region_application(
                         source_trees,
+                        origins,
                         base_name,
                         *base_symbol,
                         lifetime_arguments,
@@ -137,6 +162,7 @@ fn lower_operand_from_table(
                 {
                     super::direct::lower_type_reference_handle_with_context(
                         source_trees,
+                        origins,
                         typed_trees,
                         application,
                         exposure,
@@ -144,6 +170,7 @@ fn lower_operand_from_table(
                 } else {
                     let lowered_arguments = lower_type_argument_handles(
                         source_trees,
+                        origins,
                         typed_trees,
                         *base_symbol,
                         *arguments,
@@ -161,14 +188,15 @@ fn lower_operand_from_table(
                         &lowered_slice,
                     )?;
 
-                    super::retain_type_reference_selection(
-                source_trees,
-                typed_trees,
-                base_name,
-                *base_symbol,
-                exposure,
-                crate::declaration_selection::AuthoredDeclarationSelectionKind::TypeReference,
-            )?;
+                    super::retain_type_reference_selection_with_origins(
+                    source_trees,
+                    origins,
+                    typed_trees,
+                    base_name,
+                    *base_symbol,
+                    exposure,
+                    crate::declaration_selection::AuthoredDeclarationSelectionKind::TypeReference,
+                )?;
                     super::retain_operation_record(source_trees, typed_trees, *base_symbol);
                     Ok(typed_trees.type_reference_table.insert(
                         typed::types::TypeReferenceNode::Generic {
@@ -199,6 +227,7 @@ fn lower_operand_from_table(
             resolved::types::TypeReferenceNode::Named { symbol, name } => {
                 super::lower_named_type_reference(
                     source_trees,
+                    origins,
                     typed_trees,
                     *symbol,
                     name,
@@ -215,6 +244,7 @@ fn lower_operand_from_table(
             } => {
                 let expansion = lower_type_reference_handle_from_table_with_context(
                     source_trees,
+                    origins,
                     typed_trees,
                     *expansion,
                     None,
@@ -235,6 +265,7 @@ fn lower_operand_from_table(
                 };
                 let application = lower_type_reference_handle_from_table_with_context(
                     source_trees,
+                    origins,
                     typed_trees,
                     *application,
                     exposure,

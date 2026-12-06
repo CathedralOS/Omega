@@ -3,7 +3,9 @@ use io/input/input.omg;
 public machine decode(input: @|input|::Input, truss: @mutable |model|::Truss) terminates? {
     truss.valid = false;
     transition input.count >= 2 && input.tokens[0] >= 2 && input.tokens[0] <= 8 && input.tokens[1] >= 0 && input.tokens[1] <= 16 { true -> dimensions(input, truss), false -> done() }
-    machine dimensions(input: @|input|::Input, truss: @mutable |model|::Truss) terminates? {
+    machine dimensions(input: @|input|::Input, truss: @mutable |model|::Truss)
+    requires input.tokens[0] >= 2 && input.tokens[0] <= 8 && input.tokens[1] >= 0 && input.tokens[1] <= 16
+    terminates? {
         truss.nodes = input.tokens[0] as u64;
         truss.bars = input.tokens[1] as u64;
         transition input.count == 2 + 6 * truss.nodes + 3 * truss.bars { true -> nodes(input, truss, 0), false -> done() }

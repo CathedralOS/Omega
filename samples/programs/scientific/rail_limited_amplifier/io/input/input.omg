@@ -21,7 +21,9 @@ public machine parse(bytes: @[u8]) -> Inputs terminates? {
             false -> finish(input)
         }
     }
-    machine character(bytes: @[u8], index: u64, input: Inputs) -> Inputs terminates? {
+    machine character(bytes: @[u8], index: u64, input: Inputs) -> Inputs
+    requires index < bytes.length
+    terminates? {
         let byte: i32 = |numeric_conversion|::widen_u8_to_i32(bytes[index]);
         transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
             true -> separator(bytes, index, input),
@@ -91,7 +93,9 @@ machine commit(input: Inputs) -> Inputs {
             false -> invalid(input)
         }
     }
-    machine store(input: Inputs) -> Inputs {
+    machine store(input: Inputs) -> Inputs
+    requires (input.count as - |numeric_policy|::Wrapping) >= 0 && (input.count as - |numeric_policy|::Wrapping) < 10
+    {
         mutable changed: Inputs = input;
         let slot: i32 = changed.count as - |numeric_policy|::Wrapping;
         let value: i32 in |numeric_policy|::Wrapping = match changed.negative {

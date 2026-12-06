@@ -342,7 +342,7 @@ pub enum StatementNode {
     Assembly(AssemblyControlPoint),
     AssemblyFact(TableAssemblyFact),
     Assignment(TableAssignment),
-    Call(TableCall),
+    Call(Box<TableCall>),
     Expression(ExpressionHandle),
     Evaluate {
         expression: ExpressionHandle,
@@ -357,7 +357,7 @@ impl StatementNode {
         let StatementNode::Call(call) = self else {
             return None;
         };
-        Some(call)
+        Some(call.as_ref())
     }
 
     pub fn as_expression(&self) -> Option<&ExpressionHandle> {
@@ -416,7 +416,7 @@ pub struct TableCall {
     pub runtime_call: Option<crate::source_state::callable_values::RuntimeCallBinding>,
     pub unresolved_name: crate::source_symbols::UnresolvedName,
     pub installed_interrupt_operation:
-        Option<crate::source_state::expression::InstalledInterruptOperationRequest>,
+        Option<Box<crate::source_state::expression::InstalledInterruptOperationRequest>>,
     pub authored_machine_application:
         crate::source_state::static_applications::StaticMachineApplicationHandle,
     pub receiver_root_symbol: SymbolHandle,
@@ -434,7 +434,7 @@ pub struct TableCall {
     pub source_span: SourceSpan,
     pub authored_call_selection:
         Option<crate::source_selections::AuthoredDeclarationSelectionOccurrenceId>,
-    pub reflected_field_origin: Option<ReflectedFieldCallOrigin>,
+    pub reflected_field_origin: Option<Box<ReflectedFieldCallOrigin>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]

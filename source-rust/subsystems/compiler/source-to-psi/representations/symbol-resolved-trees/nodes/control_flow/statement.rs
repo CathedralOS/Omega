@@ -235,6 +235,7 @@ pub struct CallStorage {
     pub unresolved_name: crate::source_symbols::UnresolvedName,
     pub receiver_root_symbol: SymbolHandle,
     pub receiver: HandleSpan<DiagnosticName>,
+    pub lifetime_arguments: Box<[DiagnosticName]>,
     pub machine_arguments: Box<[crate::source_resolved::expression::StaticMachineArgument]>,
     pub arguments: HandleSpan<crate::source_resolved::expression::ExpressionHandle>,
     pub evidence_arguments: Box<[DiagnosticName]>,
@@ -654,7 +655,7 @@ impl StatementTable {
                         .source_statement_path_members
                         .span_or_empty(call.receiver),
                 );
-                self.insert(StatementNode::Call(TableCall {
+                self.insert(StatementNode::Call(Box::new(TableCall {
                     callee: if call.callee.is_valid() {
                         transplant
                             .source_expressions
@@ -669,6 +670,7 @@ impl StatementTable {
                     target_symbol: call.target_symbol,
                     receiver,
                     target: call.target.clone(),
+                    lifetime_arguments: call.lifetime_arguments.clone(),
                     machine_arguments: call.machine_arguments.clone(),
                     arguments,
                     evidence_arguments: call.evidence_arguments.clone(),
@@ -678,7 +680,7 @@ impl StatementTable {
                     authored_static_argument_selections: call
                         .authored_static_argument_selections
                         .clone(),
-                }))
+                })))
             }
             Statement::ProofOutputBindingStatement(package) => {
                 let call = transplant.expression(expressions, package.call);
@@ -926,7 +928,7 @@ pub enum StatementNode {
     RootBinding(RootBinding),
     AssemblyFact(TableAssemblyFact),
     Assignment(TableAssignment),
-    Call(TableCall),
+    Call(Box<TableCall>),
     ProofOutputBindingStatement(ProofOutputBindingStatement),
     Expression(crate::source_resolved::expression::ExpressionHandle),
     Evaluate {
@@ -965,6 +967,7 @@ pub struct TableCall {
     pub target_symbol: SymbolHandle,
     pub receiver: HandleSpan<DiagnosticName>,
     pub target: DiagnosticName,
+    pub lifetime_arguments: Box<[DiagnosticName]>,
     pub machine_arguments: Box<[crate::source_resolved::expression::StaticMachineArgument]>,
     pub arguments: HandleSpan<crate::source_resolved::expression::ExpressionHandle>,
     pub evidence_arguments: Box<[DiagnosticName]>,
@@ -1132,10 +1135,10 @@ mod tests {
         table
             .nodes
             .statements
-            .insert(StatementNode::Call(TableCall {
+            .insert(StatementNode::Call(Box::new(TableCall {
                 authored_call_selection: Some(extension),
                 ..Default::default()
-            }));
+            })));
         let target = table
             .nodes
             .transition_targets

@@ -190,7 +190,6 @@ fn alias_subjects_use_exact_headers_roles_and_lexical_frontiers() {
                 lexical_requirements: LexicalRequirements::none(),
                 attached_machines: &attached,
                 binder_roles: &binder_roles,
-                resolution_indexes: &program.resolution_indexes,
                 type_parameters: &[],
                 attached_data_symbol: SymbolHandle::invalid(),
                 inherited_data_members: None,

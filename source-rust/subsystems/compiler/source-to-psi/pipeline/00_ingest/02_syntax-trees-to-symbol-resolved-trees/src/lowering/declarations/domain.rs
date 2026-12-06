@@ -112,12 +112,16 @@ pub(crate) fn lower_domain_definition(
         cleanup_selection: domain
             .cleanup_selection
             .as_ref()
-            .map(|selection| lower_static_machine_argument(lowerer, syntax_trees, selection))
+            .map(|selection| {
+                lower_static_machine_argument(lowerer, syntax_trees, selection).map(Box::new)
+            })
             .transpose()?,
         access_policy: domain
             .access_policy
             .as_ref()
-            .map(|policy| lower_static_machine_argument(lowerer, syntax_trees, policy))
+            .map(|policy| {
+                lower_static_machine_argument(lowerer, syntax_trees, policy).map(Box::new)
+            })
             .transpose()?,
         classification: domain.classification,
         predicate_presence: domain.predicate_presence,

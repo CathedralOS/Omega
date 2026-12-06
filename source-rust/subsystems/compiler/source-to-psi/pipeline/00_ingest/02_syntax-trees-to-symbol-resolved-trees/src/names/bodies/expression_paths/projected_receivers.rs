@@ -130,18 +130,18 @@ pub(in crate::names) fn call_target(
             let reference = match declaration.kind {
                 SymbolKind::Parameter => {
                     &parameters
-                        .get(
-                            machine
-                                .resolution_indexes
-                                .parameter_position(parameters, name.symbol)?
-                                as usize,
-                        )?
+                        .get(crate::source_resolved::lookup_indexes::parameter_position(
+                            parameters,
+                            name.symbol,
+                        )? as usize)?
                         .type_reference
                 }
                 SymbolKind::Local => {
-                    let position = machine
-                        .resolution_indexes
-                        .local_statement_position(machine.prior_statements, name.symbol)?;
+                    let position =
+                        crate::source_resolved::lookup_indexes::local_statement_position(
+                            machine.prior_statements,
+                            name.symbol,
+                        )?;
                     let Statement::LocalData(local) = &machine.prior_statements[position as usize]
                     else {
                         return None;
@@ -173,16 +173,13 @@ pub(in crate::names) fn call_target(
                     if !owner.is_valid() {
                         return None;
                     }
-                    let definition = &machine.data_definitions[machine
-                        .resolution_indexes
-                        .data_definition_position(machine.data_definitions, owner)?
-                        as usize];
+                    let definition = machine.data_definitions.by_symbol(owner)?;
                     let members = machine
                         .data_members
                         .span_or_empty(definition.storage.members);
                     let payload = if let Some(case) = &member.case_variant {
                         let mut variants = members.iter().filter_map(|node| match node {
-                            DataMember::Variant(variant) if variant.name == *case => Some(variant),
+                            DataMember::Variant(variant) if variant.name == **case => Some(variant),
                             _ => None,
                         });
                         let variant = variants.next()?;

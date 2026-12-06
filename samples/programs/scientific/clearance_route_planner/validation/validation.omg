@@ -99,7 +99,9 @@ public machine cut(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
         }
     }
     machine column(scene: @|fixtures|::Scene, planner: @|graph|::Planner, radius: i64 in |numeric_policy|::Wrapping,
-                 from: i32, to: i32) -> bool terminates? {
+                 from: i32, to: i32) -> bool
+    requires from >= 0 && from < 6
+    terminates? {
         transition to >= 0 && to < 6 && from >= 0 && from < 6 {
             true -> edge(scene, planner, radius, from, to),
             false -> row(scene, planner, radius, from + 1)

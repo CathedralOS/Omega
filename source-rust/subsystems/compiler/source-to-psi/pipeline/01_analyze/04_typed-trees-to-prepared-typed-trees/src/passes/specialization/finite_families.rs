@@ -463,14 +463,14 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
             };
             let row_expr = program
                 .expression_table
-                .insert(ExpressionNode::MachineValue(MachineValue {
+                .insert(ExpressionNode::MachineValue(Box::new(MachineValue {
                     type_reference: row_type,
                     selected: row_selected,
                     application: Default::default(),
                     conformance: value.conformance,
                     requirement: value.requirement,
                     requirement_binding: value.requirement_binding.clone(),
-                }));
+                })));
             fields.push(TableStructLiteralField {
                 name: field_name.clone(),
                 field_symbol,
@@ -969,19 +969,18 @@ fn ensure_dispatch_machine(
                 source_declarations::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedCall,
             )
             .ok();
-        let call_expr =
-            program
-                .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
-                    runtime_call: Some(RuntimeCallBinding {
-                        callee: member_expr,
-                        contract: info.row_contracts[row_idx],
-                    }),
-                    authored_call_selection: occurrence,
-                    target: Identifier::generated("$callable"),
-                    arguments: args_span,
-                    ..Default::default()
-                }));
+        let call_expr = program
+            .expression_table
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                runtime_call: Some(RuntimeCallBinding {
+                    callee: member_expr,
+                    contract: info.row_contracts[row_idx],
+                }),
+                authored_call_selection: occurrence,
+                target: Identifier::generated("$callable"),
+                arguments: args_span,
+                ..Default::default()
+            })));
         if let Some(occurrence) = occurrence {
             program
                 .expression_table

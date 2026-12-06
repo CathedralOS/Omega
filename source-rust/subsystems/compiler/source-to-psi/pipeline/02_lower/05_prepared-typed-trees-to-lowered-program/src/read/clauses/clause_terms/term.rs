@@ -1655,7 +1655,10 @@ impl Program<'_> {
                         ));
                     }
                     ExpressionNode::Call(call) if call.layout_query.is_some() => {
-                        let query = call.layout_query.as_ref().expect("matched a layout query");
+                        let query = call
+                            .layout_query
+                            .as_deref()
+                            .expect("matched a layout query");
                         if matches!(query, crate::source_state::expression::DataLayoutQueryRequest::LocationAlignment) {
                             let [operand] = table.expression_handles(call.arguments) else {
                                 return Err(violation("location alignment needs one operand"));
@@ -2157,12 +2160,42 @@ impl Program<'_> {
                                     "clause application result type differs from the expected carrier",
                                 ));
                             }
-                            let body = body.ok_or_else(|| {
-                                unavailable("called value machine in a clause is not one expression")
-                            })?;
-                            let position = program
-                                .clause_term(id, callee, body, ClauseUse::Operand(result, values))?
-                                .operand(id)?;
+                            let position = match body {
+                                Some(body) => program
+                                    .clause_term(
+                                        id,
+                                        callee,
+                                        body,
+                                        ClauseUse::Operand(result, values),
+                                    )?
+                                    .operand(id)?,
+                                None => {
+                                    let mut positions = program
+                                        .with_value_dispatch(
+                                            id,
+                                            callee,
+                                            callee.owner,
+                                            true,
+                                            |program, local_scope, expr, _premise| {
+                                                program
+                                                    .clause_term(
+                                                        id,
+                                                        local_scope,
+                                                        expr,
+                                                        ClauseUse::Operand(result, values),
+                                                    )?
+                                                    .operand(id)
+                                            },
+                                        )?
+                                        .filter(|positions| positions.len() == 1)
+                                        .ok_or_else(|| {
+                                            unavailable(
+                                                "called value machine in a clause is not one expression",
+                                            )
+                                        })?;
+                                    positions.pop().expect("single operand arm")
+                                }
+                            };
                             // The operands the body added name the callee's
                             // formals; the caller's table holds them at the
                             // caller's arguments.
@@ -3255,45 +3288,35 @@ impl Program<'_> {
         self.within_clause_call(id, source, unfolded, retain_inputs, |program, callee, body, expected, actual_places| {
             let value = match usage {
                 ClauseUse::Proposition => ClauseTerm::Proposition(program.predicate_body(id,callee,body,expected)?),
-                ClauseUse::Value(_) => {
-                    let (expr, premise) = match body {
-                        Some(body) => (body, None),
-                        None => {
-                            let (expr, premise) = program
-                                .closed_value_dispatch(id, callee, callee.owner)?
-                                .ok_or_else(|| {
-                                    unavailable(
-                                        "called value machine in a clause is not one expression",
+                ClauseUse::Value(_) => match body {
+                    Some(body) => {
+                        program.clause_term(id, callee, body, ClauseUse::Value(Some(expected)))?
+                    }
+                    None => {
+                        let mut values = program
+                            .with_value_dispatch(
+                                id,
+                                callee,
+                                callee.owner,
+                                true,
+                                |program, local_scope, expr, _premise| {
+                                    program.clause_term(
+                                        id,
+                                        local_scope,
+                                        expr,
+                                        ClauseUse::Value(Some(expected)),
                                     )
-                                })?;
-                            (expr, Some(premise))
-                        }
-                    };
-                    let reading_dispatch = premise.is_some();
-                    if let Some(premise) = premise {
-                        program.enclosing_requires.push(premise);
-                        program
-                            .unfolding_calls
-                            .last_mut()
-                            .expect("dispatch unfolds its owner")
-                            .reading_dispatch = true;
+                                },
+                            )?
+                            .filter(|values| values.len() == 1)
+                            .ok_or_else(|| {
+                                unavailable(
+                                    "called value machine in a clause is not one expression",
+                                )
+                            })?;
+                        values.pop().expect("single value arm")
                     }
-                    let read = program.clause_term(
-                        id,
-                        callee,
-                        expr,
-                        ClauseUse::Value(Some(expected)),
-                    );
-                    if reading_dispatch {
-                        program
-                            .unfolding_calls
-                            .last_mut()
-                            .expect("dispatch unfolds its owner")
-                            .reading_dispatch = false;
-                        program.enclosing_requires.pop();
-                    }
-                    read?
-                }
+                },
                 _ => unreachable!("every other use was read above"),
             };
             let admit_result = matches!(usage, ClauseUse::Value(_))
@@ -3597,11 +3620,11 @@ mod classification_tests {
         let corrupted_embed =
             typed
                 .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                     target_symbol: embed_symbol,
                     static_machine_parameter: owner,
                     ..Default::default()
-                }));
+                })));
 
         let bad_cast = typed
             .expression_table
@@ -3625,10 +3648,10 @@ mod classification_tests {
         let bad_arity_embed =
             typed
                 .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                     target_symbol: embed_symbol,
                     ..Default::default()
-                }));
+                })));
 
         let typed_literal = typed.expression_table.insert(ExpressionNode::Integer(
             IntegerLiteral::from_value(7).with_landing(IntegerLanding {
@@ -3652,12 +3675,13 @@ mod classification_tests {
                     right: zero,
                 }));
 
-        let old_call = typed
-            .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
-                target_symbol: old_symbol,
-                ..Default::default()
-            }));
+        let old_call =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    target_symbol: old_symbol,
+                    ..Default::default()
+                })));
 
         // Retained Unsupported: mathematical literal exceeding 128 bits.
         let huge_literal = typed.expression_table.insert(ExpressionNode::Integer(

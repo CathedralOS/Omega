@@ -26,6 +26,7 @@ pub fn parse_text(text: &str) -> Result<ParsedText<'_>, SourceParseError> {
         })?;
     let source = SourceId::default();
     let mut syntax = SyntaxTrees::new(source);
+    syntax.reserve_for_source_bytes(text.len());
     source_parser::parse_into(&mut syntax, source, &tokens).map_err(|error| {
         SourceParseError::Parse {
             message: error.message,

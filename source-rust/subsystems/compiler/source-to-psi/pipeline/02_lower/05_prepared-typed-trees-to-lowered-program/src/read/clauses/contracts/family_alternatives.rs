@@ -187,39 +187,79 @@ impl Program<'_> {
             chosen
         };
         type FoundPartition = Option<(usize, Vec<Vec<Option<TypeReferenceHandle>>>)>;
+        let declared_equation_binders: Vec<SymbolHandle> = self
+            .typed
+            .declared_type_equations
+            .span_or_empty(machine.declared_type_equations)
+            .iter()
+            .filter_map(|equation| {
+                self.typed
+                    .contains_type_reference(equation.parameter)
+                    .then(|| types.type_reference(equation.parameter).as_named_symbol())
+                    .flatten()
+            })
+            .collect();
         let mut found: FoundPartition = None;
+        let mut fixed: Vec<(usize, TypeReferenceHandle)> = Vec::new();
         let record_partition = |found: &mut FoundPartition,
+                                fixed: &mut Vec<(usize, TypeReferenceHandle)>,
                                 position: usize,
                                 listed: Vec<TypeReferenceHandle>|
          -> Checked<()> {
-            let mut alternatives: Vec<Vec<Option<TypeReferenceHandle>>> = Vec::new();
+            let mut unique: Vec<TypeReferenceHandle> = Vec::new();
             for reference in listed {
                 let identity = self.typed.normalized_type_identity(reference);
-                if !alternatives.iter().any(|known| {
-                    known[position].is_some_and(|reference| {
-                        self.typed.normalized_type_identity(reference) == identity
-                    })
-                }) {
-                    let mut arguments = vec![None; parameters.len()];
-                    arguments[position] = Some(reference);
-                    alternatives.push(arguments);
+                if !unique
+                    .iter()
+                    .any(|known| self.typed.normalized_type_identity(*known) == identity)
+                {
+                    unique.push(reference);
                 }
             }
+            // A singleton equality (`T == X`) fixes one binder without creating a
+            // Cartesian product alongside another binder's finite family.
+            if let [only] = unique.as_slice() {
+                let identity = self.typed.normalized_type_identity(*only);
+                if let Some((_, existing)) = fixed.iter().find(|(pos, _)| *pos == position) {
+                    if self.typed.normalized_type_identity(*existing) == identity {
+                        return Ok(());
+                    }
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Machine("finite family listed by two clauses"),
+                    ));
+                }
+                fixed.push((position, *only));
+                return Ok(());
+            }
+            let alternatives: Vec<Vec<Option<TypeReferenceHandle>>> = unique
+                .into_iter()
+                .map(|reference| {
+                    let mut arguments = vec![None; parameters.len()];
+                    arguments[position] = Some(reference);
+                    arguments
+                })
+                .collect();
             if let Some((existing_position, existing)) = found {
-                let same = *existing_position == position
-                    && existing.len() == alternatives.len()
-                    && existing.iter().all(|left| {
-                        left[position].is_some_and(|left_ref| {
-                            let left_id = self.typed.normalized_type_identity(left_ref);
-                            alternatives.iter().any(|right| {
-                                right[position].is_some_and(|right_ref| {
-                                    self.typed.normalized_type_identity(right_ref) == left_id
+                if *existing_position == position {
+                    let intersected: Vec<_> = existing
+                        .iter()
+                        .filter(|left| {
+                            left[position].is_some_and(|left_ref| {
+                                let left_id = self.typed.normalized_type_identity(left_ref);
+                                alternatives.iter().any(|right| {
+                                    right[position].is_some_and(|right_ref| {
+                                        self.typed.normalized_type_identity(right_ref) == left_id
+                                    })
                                 })
                             })
                         })
-                    });
-                if same {
-                    return Ok(());
+                        .cloned()
+                        .collect();
+                    if !intersected.is_empty() {
+                        *existing = intersected;
+                        return Ok(());
+                    }
                 }
                 return Err(refuse_at(
                     id,
@@ -231,6 +271,7 @@ impl Program<'_> {
         };
         let mut guarded_types = Vec::new();
         let mut scan_clause_expression = |found: &mut FoundPartition,
+                                          fixed: &mut Vec<(usize, TypeReferenceHandle)>,
                                           expression: ExpressionHandle,
                                           binders: &[(SymbolHandle, usize)]|
          -> Checked<()> {
@@ -243,12 +284,19 @@ impl Program<'_> {
                 let mut disjuncts = Vec::new();
                 self.connective_parts(expression, BinaryOperator::Or, &mut disjuncts);
                 for &(binder, position) in binders {
+                    // A structural definition in `declared_type_equations` (such
+                    // as `Kind == FixedVec<Element, N>`) is already bound in
+                    // every check form by `assume_type_equations`; do not let it
+                    // compete with another binder's finite family partition.
+                    if disjuncts.len() == 1 && declared_equation_binders.contains(&binder) {
+                        continue;
+                    }
                     let listed: Vec<_> = disjuncts
                         .iter()
                         .filter_map(|&disjunct| disjunct_alternative(binder, disjunct))
                         .collect();
                     if listed.len() == disjuncts.len() {
-                        record_partition(found, position, listed)?;
+                        record_partition(found, fixed, position, listed)?;
                         break;
                     }
                     // An unguarded disjunct leaves other types possible. Keep the
@@ -283,7 +331,7 @@ impl Program<'_> {
                 "fact span",
             )? {
                 let expression = self.fact(id, fact)?;
-                scan_clause_expression(&mut found, expression, &own_binders)?;
+                scan_clause_expression(&mut found, &mut fixed, expression, &own_binders)?;
             }
         }
         // Entry-established parameters (`owned`, `@`, `@mutable`; never
@@ -341,7 +389,12 @@ impl Program<'_> {
                         };
                         for fact in self.typed.proof_facts.span_or_empty(definition.facts) {
                             if let ProofFact::Expression(expression) = fact {
-                                scan_clause_expression(&mut found, *expression, &own_binders)?;
+                                scan_clause_expression(
+                                    &mut found,
+                                    &mut fixed,
+                                    *expression,
+                                    &own_binders,
+                                )?;
                             }
                         }
                     }
@@ -385,15 +438,42 @@ impl Program<'_> {
                     if !data_binders.is_empty() {
                         for fact in self.typed.proof_facts.span_or_empty(data.requires_facts) {
                             if let ProofFact::Expression(expression) = fact {
-                                scan_clause_expression(&mut found, *expression, &data_binders)?;
+                                scan_clause_expression(
+                                    &mut found,
+                                    &mut fixed,
+                                    *expression,
+                                    &data_binders,
+                                )?;
                             }
                         }
                     }
                 }
             }
         }
-        match found {
-            Some((_, alternatives)) => Ok(alternatives
+        if let Some((partition_pos, mut alternatives)) = found {
+            for &(fixed_pos, fixed_ref) in &fixed {
+                if fixed_pos == partition_pos {
+                    let fixed_id = self.typed.normalized_type_identity(fixed_ref);
+                    alternatives.retain(|arguments| {
+                        arguments[partition_pos].is_some_and(|candidate| {
+                            self.typed.normalized_type_identity(candidate) == fixed_id
+                        })
+                    });
+                    if alternatives.is_empty() {
+                        let mut single = vec![None; parameters.len()];
+                        single[fixed_pos] = Some(fixed_ref);
+                        alternatives.push(single);
+                    }
+                }
+            }
+            for &(fixed_pos, fixed_ref) in &fixed {
+                if fixed_pos != partition_pos {
+                    for arguments in &mut alternatives {
+                        arguments[fixed_pos] = Some(fixed_ref);
+                    }
+                }
+            }
+            return Ok(alternatives
                 .into_iter()
                 .map(|arguments| crate::read::TypeAlternative {
                     arguments: arguments
@@ -405,134 +485,142 @@ impl Program<'_> {
                         .collect(),
                     remainder: None,
                 })
-                .collect()),
-            None => {
-                // Follow exact plain type forwarding as well as local guards.
-                // The mapping names root binders, not spelling or the callee's
-                // declaration ordinal. A closed argument has no root binder.
-                let mut instances = vec![(
-                    symbol,
-                    (0..parameters.len()).map(Some).collect::<Vec<_>>(),
-                    None::<usize>,
-                )];
-                let mut visited = arena::HandleKeyMap::<SymbolHandle, Vec<usize>>::default();
-                visited.insert(symbol, vec![0]);
-                let mut active = arena::HandleKeyMap::<SymbolHandle, usize>::default();
-                let mut pending_instances = vec![(0, true)];
-                let mut selected = None;
-                while let Some((instance, entering)) = pending_instances.pop() {
-                    let (owner, mapping, parent) = &instances[instance];
-                    let owner = *owner;
-                    if !entering {
-                        active.remove(&owner);
+                .collect());
+        }
+        if !fixed.is_empty() {
+            let mut arguments = vec![crate::read::AlternativeArgument::Rigid; parameters.len()];
+            for (fixed_pos, fixed_ref) in fixed {
+                arguments[fixed_pos] = crate::read::AlternativeArgument::Written(fixed_ref);
+            }
+            return Ok(vec![crate::read::TypeAlternative {
+                arguments,
+                remainder: None,
+            }]);
+        }
+        {
+            // Follow exact plain type forwarding as well as local guards.
+            // The mapping names root binders, not spelling or the callee's
+            // declaration ordinal. A closed argument has no root binder.
+            let mut instances = vec![(
+                symbol,
+                (0..parameters.len()).map(Some).collect::<Vec<_>>(),
+                None::<usize>,
+            )];
+            let mut visited = arena::HandleKeyMap::<SymbolHandle, Vec<usize>>::default();
+            visited.insert(symbol, vec![0]);
+            let mut active = arena::HandleKeyMap::<SymbolHandle, usize>::default();
+            let mut pending_instances = vec![(0, true)];
+            let mut selected = None;
+            while let Some((instance, entering)) = pending_instances.pop() {
+                let (owner, mapping, parent) = &instances[instance];
+                let owner = *owner;
+                if !entering {
+                    active.remove(&owner);
+                    continue;
+                }
+                debug_assert!(
+                    parent.is_none_or(|parent| {
+                        parent < instance && active.get(&instances[parent].0) == Some(&parent)
+                    }),
+                    "LIFO DFS stack keeps each introducing caller active below its child"
+                );
+                let mapping = mapping.clone();
+                active.insert(owner, instance);
+                pending_instances.push((instance, false));
+                let (current, state) = self.declaration(id, owner)?;
+                let current_parameters = self.typed.machine_type_parameters(current);
+                if current_parameters.len() != mapping.len() {
+                    return Err(foreign_identity(
+                        id,
+                        "static partition lost its forwarded binder roster",
+                    ));
+                }
+                let statements = self.typed.statement_table.statements(state.statement_nodes);
+                let mut pending = statements
+                    .iter()
+                    .filter_map(|statement| {
+                        let crate::source_state::statement::StatementNode::Transition(transition) =
+                            statement
+                        else {
+                            return None;
+                        };
+                        match transition.guard {
+                            crate::source_state::statement::TransitionGuardNode::When(guard) => {
+                                Some(guard)
+                            }
+                            _ => None,
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                while let Some(expression) = pending.pop() {
+                    match table.expression(expression) {
+                        ExpressionNode::Unary(unary)
+                            if unary.operator == UnaryOperator::LogicalNot =>
+                        {
+                            pending.push(unary.operand)
+                        }
+                        ExpressionNode::Binary(binary)
+                            if matches!(
+                                binary.operator,
+                                BinaryOperator::And | BinaryOperator::Or
+                            ) =>
+                        {
+                            pending.push(binary.left);
+                            pending.push(binary.right);
+                        }
+                        ExpressionNode::Binary(binary)
+                            if binary.operator == BinaryOperator::Equal
+                                && operand(binary.left).is_some()
+                                && operand(binary.right).is_some() =>
+                        {
+                            let Some((position, reference)) = current_parameters
+                                .iter()
+                                .enumerate()
+                                .find_map(|(position, parameter)| {
+                                    alternative(parameter, expression)
+                                        .map(|reference| (position, reference))
+                                })
+                            else {
+                                return unserved(
+                                    "static partition needs a binder and a closed type",
+                                );
+                            };
+                            let Some(position) = mapping[position] else {
+                                continue;
+                            };
+                            if selected.is_some_and(|selected| selected != position) {
+                                return unserved("static partition over independent type binders");
+                            }
+                            selected = Some(position);
+                            guarded_types.push((position, reference));
+                        }
+                        _ => {}
+                    }
+                }
+                let mut calls = PartitionCalls::default();
+                crate::source_state::references::visit_machine(self.typed, &mut calls, current);
+                for (target, application) in calls.calls {
+                    let Some(callee) = self.entered_machine(target) else {
+                        continue;
+                    };
+                    if !application.is_valid() {
                         continue;
                     }
-                    debug_assert!(
-                        parent.is_none_or(|parent| {
-                            parent < instance && active.get(&instances[parent].0) == Some(&parent)
-                        }),
-                        "LIFO DFS stack keeps each introducing caller active below its child"
-                    );
-                    let mapping = mapping.clone();
-                    active.insert(owner, instance);
-                    pending_instances.push((instance, false));
-                    let (current, state) = self.declaration(id, owner)?;
-                    let current_parameters = self.typed.machine_type_parameters(current);
-                    if current_parameters.len() != mapping.len() {
-                        return Err(foreign_identity(
-                            id,
-                            "static partition lost its forwarded binder roster",
-                        ));
-                    }
-                    let statements = self.typed.statement_table.statements(state.statement_nodes);
-                    let mut pending = statements
-                        .iter()
-                        .filter_map(|statement| {
-                            let crate::source_state::statement::StatementNode::Transition(
-                                transition,
-                            ) = statement
-                            else {
-                                return None;
-                            };
-                            match transition.guard {
-                                crate::source_state::statement::TransitionGuardNode::When(
-                                    guard,
-                                ) => Some(guard),
-                                _ => None,
-                            }
+                    let (declaration, _) = self.declaration(id, callee)?;
+                    let parameters = self.typed.machine_type_parameters(declaration);
+                    if parameters.is_empty()
+                        || parameters.iter().any(|parameter| {
+                            parameter.kind != crate::source_state::data::TypeParameterKind::Type
                         })
-                        .collect::<Vec<_>>();
-                    while let Some(expression) = pending.pop() {
-                        match table.expression(expression) {
-                            ExpressionNode::Unary(unary)
-                                if unary.operator == UnaryOperator::LogicalNot =>
-                            {
-                                pending.push(unary.operand)
-                            }
-                            ExpressionNode::Binary(binary)
-                                if matches!(
-                                    binary.operator,
-                                    BinaryOperator::And | BinaryOperator::Or
-                                ) =>
-                            {
-                                pending.push(binary.left);
-                                pending.push(binary.right);
-                            }
-                            ExpressionNode::Binary(binary)
-                                if binary.operator == BinaryOperator::Equal
-                                    && operand(binary.left).is_some()
-                                    && operand(binary.right).is_some() =>
-                            {
-                                let Some((position, reference)) = current_parameters
-                                    .iter()
-                                    .enumerate()
-                                    .find_map(|(position, parameter)| {
-                                        alternative(parameter, expression)
-                                            .map(|reference| (position, reference))
-                                    })
-                                else {
-                                    return unserved(
-                                        "static partition needs a binder and a closed type",
-                                    );
-                                };
-                                let Some(position) = mapping[position] else {
-                                    continue;
-                                };
-                                if selected.is_some_and(|selected| selected != position) {
-                                    return unserved(
-                                        "static partition over independent type binders",
-                                    );
-                                }
-                                selected = Some(position);
-                                guarded_types.push((position, reference));
-                            }
-                            _ => {}
-                        }
+                    {
+                        continue;
                     }
-                    let mut calls = PartitionCalls::default();
-                    crate::source_state::references::visit_machine(self.typed, &mut calls, current);
-                    for (target, application) in calls.calls {
-                        let Some(callee) = self.entered_machine(target) else {
-                            continue;
-                        };
-                        if !application.is_valid() {
-                            continue;
-                        }
-                        let (declaration, _) = self.declaration(id, callee)?;
-                        let parameters = self.typed.machine_type_parameters(declaration);
-                        if parameters.is_empty()
-                            || parameters.iter().any(|parameter| {
-                                parameter.kind != crate::source_state::data::TypeParameterKind::Type
-                            })
-                        {
-                            continue;
-                        }
-                        let prepared =
-                            self.application_bindings(id, owner, callee, application, &[])?;
-                        if prepared.inherited {
-                            continue;
-                        }
-                        let arguments = prepared.parameters.iter().map(|parameter| {
+                    let prepared =
+                        self.application_bindings(id, owner, callee, application, &[])?;
+                    if prepared.inherited {
+                        continue;
+                    }
+                    let arguments = prepared.parameters.iter().map(|parameter| {
                             let binding = prepared.bindings.get(&parameter.symbol).ok_or_else(|| {
                                 foreign_identity(id, "static partition lost a declared binder")
                             })?;
@@ -544,120 +632,116 @@ impl Program<'_> {
                             }
                             Ok(reference)
                         }).collect::<Checked<Vec<_>>>()?;
-                        let mut forwarded = Vec::with_capacity(arguments.len());
-                        for argument in arguments {
-                            if let crate::source_state::types::TypeReferenceNode::Named {
-                                symbol,
-                                ..
-                            } = types.type_reference(argument)
-                                && let Some(position) = current_parameters
-                                    .iter()
-                                    .position(|parameter| parameter.symbol == *symbol)
-                            {
-                                forwarded.push(mapping[position]);
-                                continue;
-                            }
-                            let inputs = crate::source_state::references::type_reference_inputs(
-                                self.typed, argument,
-                            );
-                            if inputs.symbols.iter().any(|symbol| {
-                                current_parameters
-                                    .iter()
-                                    .any(|parameter| parameter.symbol == *symbol)
-                            }) {
-                                return unserved(
-                                    "static partition cannot invert a constructed type argument",
-                                );
-                            }
-                            // Use the same closed-carrier admission as guard
-                            // alternatives; no physical layout stands for a type.
-                            if self.scalar_type(id, argument).is_err() {
-                                let Some(data) = self.typed.closed_data_definition(argument) else {
-                                    return unserved(
-                                        "static partition forwards neither a binder nor a closed type",
-                                    );
-                                };
-                                crate::read::source_records::source_application(
-                                    self.typed, data, argument, id,
-                                )?;
-                            }
-                            forwarded.push(None);
-                        }
-                        if forwarded.iter().all(Option::is_none) {
-                            continue;
-                        }
-                        if visited.get(&callee).is_some_and(|known| {
-                            known
+                    let mut forwarded = Vec::with_capacity(arguments.len());
+                    for argument in arguments {
+                        if let crate::source_state::types::TypeReferenceNode::Named {
+                            symbol, ..
+                        } = types.type_reference(argument)
+                            && let Some(position) = current_parameters
                                 .iter()
-                                .any(|instance| instances[*instance].1 == forwarded)
-                        }) {
+                                .position(|parameter| parameter.symbol == *symbol)
+                        {
+                            forwarded.push(mapping[position]);
                             continue;
                         }
-                        // Keep the body's existing expansion boundary: exact
-                        // recurrence reuses its tuple; a new mapping cannot
-                        // re-enter a template on its introducing ancestry.
-                        // The scoped index makes this check independent of
-                        // the number of unrelated declarations already seen.
-                        if active.contains_key(&callee) {
+                        let inputs = crate::source_state::references::type_reference_inputs(
+                            self.typed, argument,
+                        );
+                        if inputs.symbols.iter().any(|symbol| {
+                            current_parameters
+                                .iter()
+                                .any(|parameter| parameter.symbol == *symbol)
+                        }) {
                             return unserved(
-                                "recursive static partition forwarding changes its arguments",
+                                "static partition cannot invert a constructed type argument",
                             );
                         }
-                        let next = instances.len();
-                        instances.push((callee, forwarded, Some(instance)));
-                        visited.entry(callee).or_default().push(next);
-                        pending_instances.push((next, true));
-                    }
-                }
-                // Keep any partition the body already requires. Otherwise the
-                // entry clauses can supply a useful type to distinguish.
-                let position = match selected {
-                    Some(position) => position,
-                    None => {
-                        if let Some(alternatives) =
-                            self.carrier_family_alternatives(id, machine, parameters)?
-                        {
-                            return Ok(alternatives);
+                        // Use the same closed-carrier admission as guard
+                        // alternatives; no physical layout stands for a type.
+                        if self.scalar_type(id, argument).is_err() {
+                            let Some(data) = self.typed.closed_data_definition(argument) else {
+                                return unserved(
+                                    "static partition forwards neither a binder nor a closed type",
+                                );
+                            };
+                            crate::read::source_records::source_application(
+                                self.typed, data, argument, id,
+                            )?;
                         }
-                        let Some(&(position, _)) = guarded_types.first() else {
-                            return unserved(
-                                "type parameter that has no complete static partition",
-                            );
-                        };
-                        position
+                        forwarded.push(None);
                     }
-                };
-                let mut listed = Vec::new();
-                for (binder, reference) in guarded_types {
-                    if binder != position {
+                    if forwarded.iter().all(Option::is_none) {
                         continue;
                     }
-                    let identity = self.typed.normalized_type_identity(reference);
-                    if !listed
-                        .iter()
-                        .any(|&known| self.typed.normalized_type_identity(known) == identity)
-                    {
-                        listed.push(reference);
+                    if visited.get(&callee).is_some_and(|known| {
+                        known
+                            .iter()
+                            .any(|instance| instances[*instance].1 == forwarded)
+                    }) {
+                        continue;
                     }
+                    // Keep the body's existing expansion boundary: exact
+                    // recurrence reuses its tuple; a new mapping cannot
+                    // re-enter a template on its introducing ancestry.
+                    // The scoped index makes this check independent of
+                    // the number of unrelated declarations already seen.
+                    if active.contains_key(&callee) {
+                        return unserved(
+                            "recursive static partition forwarding changes its arguments",
+                        );
+                    }
+                    let next = instances.len();
+                    instances.push((callee, forwarded, Some(instance)));
+                    visited.entry(callee).or_default().push(next);
+                    pending_instances.push((next, true));
                 }
-                let mut alternatives = listed
-                    .iter()
-                    .map(|reference| {
-                        let mut arguments =
-                            vec![crate::read::AlternativeArgument::Rigid; parameters.len()];
-                        arguments[position] = crate::read::AlternativeArgument::Written(*reference);
-                        crate::read::TypeAlternative {
-                            arguments,
-                            remainder: None,
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                alternatives.push(crate::read::TypeAlternative {
-                    arguments: vec![crate::read::AlternativeArgument::Rigid; parameters.len()],
-                    remainder: Some((position, listed)),
-                });
-                Ok(alternatives)
             }
+            // Keep any partition the body already requires. Otherwise the
+            // entry clauses can supply a useful type to distinguish.
+            let position = match selected {
+                Some(position) => position,
+                None => {
+                    if let Some(alternatives) =
+                        self.carrier_family_alternatives(id, machine, parameters)?
+                    {
+                        return Ok(alternatives);
+                    }
+                    let Some(&(position, _)) = guarded_types.first() else {
+                        return unserved("type parameter that has no complete static partition");
+                    };
+                    position
+                }
+            };
+            let mut listed = Vec::new();
+            for (binder, reference) in guarded_types {
+                if binder != position {
+                    continue;
+                }
+                let identity = self.typed.normalized_type_identity(reference);
+                if !listed
+                    .iter()
+                    .any(|&known| self.typed.normalized_type_identity(known) == identity)
+                {
+                    listed.push(reference);
+                }
+            }
+            let mut alternatives = listed
+                .iter()
+                .map(|reference| {
+                    let mut arguments =
+                        vec![crate::read::AlternativeArgument::Rigid; parameters.len()];
+                    arguments[position] = crate::read::AlternativeArgument::Written(*reference);
+                    crate::read::TypeAlternative {
+                        arguments,
+                        remainder: None,
+                    }
+                })
+                .collect::<Vec<_>>();
+            alternatives.push(crate::read::TypeAlternative {
+                arguments: vec![crate::read::AlternativeArgument::Rigid; parameters.len()],
+                remainder: Some((position, listed)),
+            });
+            Ok(alternatives)
         }
     }
 

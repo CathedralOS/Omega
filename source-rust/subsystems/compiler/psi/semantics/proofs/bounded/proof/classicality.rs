@@ -69,13 +69,7 @@ impl AcceptedProofRule {
     /// that decision are marked: `false` on an older row does not say the
     /// core derives it.
     pub const fn is_provisional(self) -> bool {
-        matches!(
-            self,
-            Self::IeeeFloatOrderChain
-                | Self::FloatMeaningNormalization
-                | Self::FloatIntegerConversion
-                | Self::IntegerFloatExact
-        )
+        matches!(self, Self::FloatMeaningNormalization)
     }
 
     pub const fn cites_semantic_axioms(self) -> bool {

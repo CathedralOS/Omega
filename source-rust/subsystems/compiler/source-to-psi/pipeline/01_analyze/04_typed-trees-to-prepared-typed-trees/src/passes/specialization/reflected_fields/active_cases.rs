@@ -254,13 +254,13 @@ pub(super) fn expand(
         let arguments = program.expression_table.insert_expression_handles(actuals);
         let visit = expression(
             program,
-            ExpressionNode::Call(TableCallExpression {
+            ExpressionNode::Call(Box::new(TableCallExpression {
                 target_symbol: entry,
                 target: branch_name,
                 arguments,
                 operational_acknowledgement: call.operational_acknowledgement,
                 ..Default::default()
-            }),
+            })),
             span,
         );
         arms.push(case_arm(program, &sum, &case.variant, subject, visit, span));
@@ -273,7 +273,7 @@ pub(super) fn expand(
     dispatcher.install(program, MachinePurpose::ActiveCaseDispatcher, arms);
     // Ordinary call arguments evaluate both operands once, in source order.
     // The application's two callback interfaces have already been checked.
-    Ok(vec![StatementNode::Call(TableCall {
+    Ok(vec![StatementNode::Call(Box::new(TableCall {
         target_symbol: entry,
         target,
         arguments: call.arguments,
@@ -281,7 +281,7 @@ pub(super) fn expand(
         discards_result: call.discards_result,
         source_span: span,
         ..Default::default()
-    })])
+    }))])
 }
 
 fn structural_binder(parameter: &TypeParameter) -> Served<&StateSignature> {

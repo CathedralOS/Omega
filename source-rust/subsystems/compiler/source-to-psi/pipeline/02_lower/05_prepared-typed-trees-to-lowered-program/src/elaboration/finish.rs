@@ -161,7 +161,7 @@ pub(super) fn finish_reading_into<'source>(
             break components;
         }
     };
-    let private_inputs = program.private_input_contracts(entry, diagnostic)?;
+    let (private_inputs, private_helpers) = program.private_input_contracts(entry, diagnostic)?;
     program.finish_operational_envelopes(&bodies, &components)?;
     program.finish_declarations(diagnostic)?;
     program.prepare_external_providers(diagnostic)?;
@@ -323,6 +323,25 @@ pub(super) fn finish_reading_into<'source>(
         publication::reach::retain_check_form_envelopes(&mut elaboration, &checking_envelopes)
             .map_err(declaration_error)?;
     }
+    if let Some((machine_id, req_template)) = program.witness_boundary_requirement
+        && let Some((owner, requirement_sig)) = program
+            .typed
+            .trait_machine_signature(req_template)
+            .filter(|(owner, _)| owner.is_boundary)
+    {
+        let callable_text = program
+            .typed
+            .trait_requirement_callable_identity_text(owner, requirement_sig);
+        if !callable_text.is_empty() {
+            super::witnesses::record_witness_boundary_conformance(
+                program.typed,
+                &mut elaboration,
+                machine_id,
+                req_template,
+                &callable_text,
+            );
+        }
+    }
     qualifications::publish_access_plans(diagnostic, &program, &mut elaboration.module)?;
     program.publish_access_view_inputs(diagnostic, &mut elaboration.module)?;
     program.publish_access_lifecycles(diagnostic, &mut elaboration.module)?;
@@ -427,6 +446,7 @@ pub(super) fn finish_reading_into<'source>(
     program.publish_machine_rows(&mut elaboration);
     elaboration.machines = program.symbols;
     elaboration.private_inputs = private_inputs;
+    elaboration.private_helpers = private_helpers;
     elaboration.selections = program.selections;
     elaboration.applications = program.applications;
     elaboration.generic_binders = program.generic_binders;

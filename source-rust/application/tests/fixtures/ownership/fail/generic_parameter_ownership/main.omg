@@ -1,4 +1,4 @@
-// This unused declaration must be valid for every admitted T.
-// Expected: reject the normal return that loses possible linear contents.
-machine abandon<T>(value: T) {}
+// This unused declaration must be valid for every admitted linear T.
+// Expected: reject the normal return that loses linear contents.
+machine abandon<T [linear]>(value: T) {}
 machine main() {}

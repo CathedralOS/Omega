@@ -1,6 +1,6 @@
 use crate::source_resolved::SymbolResolvedTrees;
-use crate::source_resolved::data::{DataDefinition, DataMember, TypeParameter};
-use crate::source_resolved::lookup_indexes::ResolvedIndexes;
+use crate::source_resolved::data::{DataMember, TypeParameter};
+use crate::source_resolved::data_definitions::DataDefinitions;
 use crate::source_resolved::trait_definition::ConformanceRowSource;
 use crate::source_resolved::type_aliases::TypeAliasDefinition;
 use crate::source_resolved::types::TypeReference;
@@ -710,6 +710,13 @@ pub(in crate::names) struct LexicalRequirements<'program> {
     requirements: Option<&'program arena::HandleKeyMap<SymbolHandle, Vec<SymbolHandle>>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::names) enum RequirementLookup {
+    Unique(SymbolHandle),
+    Ambiguous,
+    NotFound,
+}
+
 impl LexicalRequirements<'_> {
     pub(in crate::names) fn none() -> Self {
         Self {
@@ -720,22 +727,23 @@ impl LexicalRequirements<'_> {
 
     /*
         The trait's own requirement wins, as its own declaration shadows an
-        inherited one of the same name. An inherited name must select one
-        requirement: a short name is not a row identity, so a name several
-        parents declare stays with ordinary resolution.
+        inherited one of the same name. An overloaded or inherited-ambiguous
+        requirement family still shadows outer free declarations so Stage 03
+        can select among the trait's own rows by operand types without leaking
+        to an unrelated root machine.
     */
-    pub(in crate::names) fn select(&self, symbols: &SymbolTable, name: &str) -> SymbolHandle {
-        self.select_in(symbols, self.owner, name)
+    pub(in crate::names) fn lookup(&self, symbols: &SymbolTable, name: &str) -> RequirementLookup {
+        self.lookup_in(symbols, self.owner, name)
     }
 
-    pub(in crate::names) fn select_in(
+    pub(in crate::names) fn lookup_in(
         &self,
         symbols: &SymbolTable,
         owner: SymbolHandle,
         name: &str,
-    ) -> SymbolHandle {
+    ) -> RequirementLookup {
         if !owner.is_valid() {
-            return SymbolHandle::invalid();
+            return RequirementLookup::NotFound;
         }
         let Some(requirements) = self.requirements.and_then(|scopes| scopes.get(&owner)) else {
             let direct = symbols
@@ -747,7 +755,7 @@ impl LexicalRequirements<'_> {
                         && symbols.name(member) == name
                         && symbols.symbol_source_is_selected(member)
                 });
-            return unique_requirement(direct);
+            return unique_requirement_lookup(direct);
         };
         // A targeted refinement clause has its own symbol for checking its
         // text. Only the base requirement it narrows can be called.
@@ -759,19 +767,34 @@ impl LexicalRequirements<'_> {
             .filter(|&member| symbols.get(member).parent == owner);
         if let Some(member) = own.next() {
             return if own.next().is_none() {
-                member
+                RequirementLookup::Unique(member)
             } else {
-                SymbolHandle::invalid()
+                RequirementLookup::Ambiguous
             };
         }
-        unique_requirement(matching)
+        unique_requirement_lookup(matching)
+    }
+
+    pub(in crate::names) fn select_in(
+        &self,
+        symbols: &SymbolTable,
+        owner: SymbolHandle,
+        name: &str,
+    ) -> SymbolHandle {
+        match self.lookup_in(symbols, owner, name) {
+            RequirementLookup::Unique(selected) => selected,
+            RequirementLookup::Ambiguous | RequirementLookup::NotFound => SymbolHandle::invalid(),
+        }
     }
 }
 
-fn unique_requirement(mut matching: impl Iterator<Item = SymbolHandle>) -> SymbolHandle {
+fn unique_requirement_lookup(
+    mut matching: impl Iterator<Item = SymbolHandle>,
+) -> RequirementLookup {
     match (matching.next(), matching.next()) {
-        (Some(selected), None) => selected,
-        _ => SymbolHandle::invalid(),
+        (Some(selected), None) => RequirementLookup::Unique(selected),
+        (Some(_), Some(_)) => RequirementLookup::Ambiguous,
+        (None, _) => RequirementLookup::NotFound,
     }
 }
 
@@ -824,7 +847,6 @@ pub(in crate::names) struct MachineScope<'program> {
     pub(in crate::names) attached_machines: &'program AttachedMachines,
     /* Each callee's binder roles, which decide how a static argument reads. */
     pub(in crate::names) binder_roles: &'program BinderRoles,
-    pub(in crate::names) resolution_indexes: &'program ResolvedIndexes,
     pub(in crate::names) type_parameters: &'program [crate::source_resolved::data::TypeParameter],
     pub(in crate::names) attached_data_symbol: SymbolHandle,
     pub(in crate::names) inherited_data_members:
@@ -847,7 +869,7 @@ pub(in crate::names) struct MachineScope<'program> {
         body resolution (field-initializer resolution), where nested method
         receivers do not occur.
     */
-    pub(in crate::names) data_definitions: &'program OrderedRootArena<DataDefinition>,
+    pub(in crate::names) data_definitions: &'program DataDefinitions,
     /* Alias headers supply argument roles, never runtime receiver members. */
     pub(in crate::names) type_aliases: &'program OrderedRootArena<TypeAliasDefinition>,
     pub(in crate::names) conformances:
@@ -872,8 +894,7 @@ pub(in crate::names) struct MachineScope<'program> {
 pub(in crate::names) struct ContractScopeContext<'program> {
     pub(in crate::names) attached_machines: &'program AttachedMachines,
     pub(in crate::names) binder_roles: &'program BinderRoles,
-    pub(in crate::names) resolution_indexes: &'program ResolvedIndexes,
-    pub(in crate::names) data_definitions: &'program OrderedRootArena<DataDefinition>,
+    pub(in crate::names) data_definitions: &'program DataDefinitions,
     pub(in crate::names) type_aliases: &'program OrderedRootArena<TypeAliasDefinition>,
     pub(in crate::names) conformances:
         &'program OrderedRootArena<crate::source_resolved::trait_definition::Conformance>,
@@ -904,7 +925,6 @@ impl<'program> ContractScopeContext<'program> {
             lexical_requirements,
             attached_machines: self.attached_machines,
             binder_roles: self.binder_roles,
-            resolution_indexes: self.resolution_indexes,
             type_parameters,
             attached_data_symbol,
             inherited_data_members,
@@ -1109,10 +1129,7 @@ impl MachineScope<'_> {
             return None;
         }
         for hop in hops {
-            let definition = &self.data_definitions[self
-                .resolution_indexes
-                .data_definition_position(self.data_definitions, current_symbol)?
-                as usize];
+            let definition = self.data_definitions.by_symbol(current_symbol)?;
             let field = self
                 .data_members
                 .span_or_empty(definition.storage.members)

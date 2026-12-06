@@ -22,8 +22,8 @@ pub struct DataDefinitionStorage {
     pub generic_instance: Option<TypeReference>,
     pub conformance_bounds: Vec<crate::source_resolved::machine::GenericConformanceBound>,
     pub properties: DataProperties,
-    pub cleanup_selection: Option<crate::source_resolved::expression::StaticMachineArgument>,
-    pub quotient: Option<QuotientDefinition>,
+    pub cleanup_selection: Option<Box<crate::source_resolved::expression::StaticMachineArgument>>,
+    pub quotient: Option<Box<QuotientDefinition>>,
     pub requires_facts: HandleSpan<crate::source_resolved::domain::ProofFact>,
     pub zero_gated: bool,
     pub retired_identities: Vec<u64>,
@@ -124,7 +124,7 @@ pub enum TypeParameterKind {
         type_reference: TypeReference,
     },
     Proof {
-        contract: crate::source_resolved::signature::StateSignature,
+        contract: Box<crate::source_resolved::signature::StateSignature>,
     },
     Machine {
         contract: MachineParameterContract,
@@ -161,7 +161,7 @@ pub enum MachineParameterContract {
     /// Pending declaration inference; never admitted to typed publication.
     Inferred,
     RequirementIdentity,
-    Structural(crate::source_resolved::signature::StateSignature),
+    Structural(Box<crate::source_resolved::signature::StateSignature>),
     AuthoredNominal {
         requirement: Vec<DiagnosticName>,
         trait_arguments: HandleSpan<crate::source_resolved::types::TypeReference>,
@@ -176,7 +176,7 @@ pub enum MachineParameterContract {
 
 impl Default for MachineParameterContract {
     fn default() -> Self {
-        Self::Structural(crate::source_resolved::signature::StateSignature::default())
+        Self::Structural(Box::default())
     }
 }
 

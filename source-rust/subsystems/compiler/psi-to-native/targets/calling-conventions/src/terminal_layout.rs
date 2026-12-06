@@ -15,7 +15,6 @@ use semantic_vocabulary::{
     StructuralTypeId,
 };
 use std::cell::RefCell;
-use std::collections::BTreeSet;
 use terminal_psi::{StructuralFieldType, StructuralTypeDeclaration, StructuralTypeShape};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -609,10 +608,10 @@ impl<'a> StructuralLayouts<'a> {
     pub fn required_scalar_extents(
         &self,
         roots: impl IntoIterator<Item = StructuralTypeId>,
-    ) -> Result<BTreeSet<ScalarApplicationId>, TerminalLayoutError> {
+    ) -> Result<Vec<ScalarApplicationId>, TerminalLayoutError> {
         let mut known = self.shapes.map(|_, shape| shape.ok());
         let mut active = self.declarations.map(|_, _| false);
-        let mut required = BTreeSet::new();
+        let mut required = Vec::new();
         for root in roots {
             resolve_structural_shape(
                 root,
@@ -621,11 +620,13 @@ impl<'a> StructuralLayouts<'a> {
                 &mut known,
                 &mut active,
                 &mut |_, application| {
-                    required.insert(application);
+                    required.push(application);
                     Ok(None)
                 },
             )?;
         }
+        required.sort_unstable();
+        required.dedup();
         Ok(required)
     }
 }

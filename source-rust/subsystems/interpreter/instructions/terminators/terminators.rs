@@ -8,6 +8,8 @@
 */
 
 mod cleanup_delta;
+#[cfg(test)]
+mod tests;
 
 pub(crate) mod completion;
 pub(crate) mod structural_return;
@@ -28,7 +30,7 @@ use crate::engine::execution::{
     TerminatorFlow,
 };
 use crate::storage::runtime_rows::RuntimeRows;
-use semantic_vocabulary::{BlockId, EdgeId, PlaceId, ValueId};
+use semantic_vocabulary::{BlockId, ClaimId, EdgeId, PlaceId, ValueId};
 use terminal_psi::{
     StructuralAccess, StructuralAffineDiscard, StructuralArgument, StructuralMultiplicity,
     StructuralPathSegment, TerminalMachineResult, Terminator,
@@ -350,6 +352,13 @@ impl TerminalExecution<'_> {
         )
     }
 
+    fn holds_frontier_lower_bound(&self, lower_bound: &[ClaimId]) -> bool {
+        lower_bound.windows(2).all(|claims| claims[0] < claims[1])
+            && lower_bound
+                .iter()
+                .all(|claim| self.live_claims.contains_key(claim))
+    }
+
     pub(crate) fn settle_crash(
         &mut self,
         terminator: &Terminator,
@@ -365,7 +374,7 @@ impl TerminalExecution<'_> {
         else {
             unreachable!("dispatched settle_crash")
         };
-        if frontier_lower_bound.iter().ne(self.live_claims.keys()) {
+        if !self.holds_frontier_lower_bound(frontier_lower_bound) {
             return Err(malformed());
         }
         if let Err(error) = meter.charge_terminator(terminator) {
@@ -404,12 +413,7 @@ impl TerminalExecution<'_> {
         if declaration.completion != terminal_psi::BoundaryCompletion::External(*kind)
             || arguments.len() != 1
             || !structural_arguments.is_empty()
-            || frontier_lower_bound
-                .windows(2)
-                .any(|claims| claims[0] >= claims[1])
-            || frontier_lower_bound
-                .iter()
-                .any(|claim| !self.live_claims.contains_key(claim))
+            || !self.holds_frontier_lower_bound(frontier_lower_bound)
         {
             return Err(malformed());
         }

@@ -25,14 +25,14 @@ crashes? Trap
             false -> blocks? trailing(application)
         }
     }
-    machine token(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) crashes? Trap terminates? blocks? {
+    machine token(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 27 crashes? Trap terminates? blocks? {
         transition blocks? |input|::read_integer(application) {
             |model|::IntegerRead::Value { value } -> blocks? store(application, index, value),
             _ -> invalid(application)
         }
     }
     machine store(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
-                value: i32 in |numeric_policy|::Wrapping) crashes? Trap terminates? blocks? {
+                value: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 27 crashes? Trap terminates? blocks? {
         application.raw[index as - |numeric_policy|::Wrapping] = value;
         transition { _ -> blocks? input(application, index + 1) }
     }

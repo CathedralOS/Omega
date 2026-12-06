@@ -1051,11 +1051,11 @@ mod authored_type_occurrence_tests {
                 .insert_many([crate::source_state::data::TypeParameter {
                     kind: crate::source_state::data::TypeParameterKind::Machine {
                         contract: crate::source_state::data::MachineParameterContract::Structural(
-                            crate::source_state::signature::StateSignature {
+                            Box::new(crate::source_state::signature::StateSignature {
                                 symbol: signature,
                                 return_type: reference,
                                 ..Default::default()
-                            },
+                            }),
                         ),
                     },
                     ..Default::default()

@@ -33,7 +33,7 @@ fn repeated_machine(error: crate::descriptor_results::DescriptorGraphError) -> S
 
 pub struct SynchronousCallClosure<'module> {
     pub machines: Vec<&'module terminal_psi::TerminalMachine>,
-    pub boundaries: BTreeSet<BoundaryMachineId>,
+    pub boundaries: Vec<BoundaryMachineId>,
 }
 
 pub struct SynchronousCallGraph<'module> {
@@ -219,7 +219,7 @@ impl<'module> SynchronousCallGraph<'module> {
         let mut pending: Vec<_> = roots.into_iter().collect();
         let roots = pending.clone();
         let mut machines = Vec::new();
-        let mut boundaries = BTreeSet::new();
+        let mut boundaries = Vec::new();
         let mut callable_reach = None;
         while let Some(callable) = pending.pop() {
             if !visited.insert(callable) {
@@ -227,7 +227,7 @@ impl<'module> SynchronousCallGraph<'module> {
             }
             if let TargetMachineCallable::Boundary(boundary) = callable {
                 let callee = self.boundary_callee(boundary)?;
-                boundaries.insert(boundary);
+                boundaries.push(boundary);
                 if let Some(callee) = callee
                     && installation_requirements.binary_search(&boundary).is_err()
                 {
@@ -339,6 +339,8 @@ impl<'module> SynchronousCallGraph<'module> {
                 }
             }
         }
+        boundaries.sort_unstable();
+        boundaries.dedup();
         Ok(SynchronousCallClosure {
             machines,
             boundaries,

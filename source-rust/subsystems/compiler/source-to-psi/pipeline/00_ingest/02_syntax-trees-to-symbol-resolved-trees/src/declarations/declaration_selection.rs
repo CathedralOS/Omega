@@ -179,7 +179,6 @@ impl<'base> ConstantSelection<'base> {
                     )]
                 })?
                 .finish();
-            base.resolution_indexes = Default::default();
             self.retained = Some(SelectionBase::Shared(Arc::new(base)));
         }
         Ok(self)

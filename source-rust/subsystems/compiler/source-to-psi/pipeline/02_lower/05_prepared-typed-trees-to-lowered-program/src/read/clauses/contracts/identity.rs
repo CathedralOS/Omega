@@ -839,64 +839,52 @@ impl Program<'_> {
                         "unfolded call's result differs from its written carrier",
                     ));
                 }
-                let branches = match body {
-                    Some(body) => vec![(body, None)],
+                let read_operand_arm =
+                    |program: &mut Self,
+                     arm_scope: &ClauseScope<'_>,
+                     value: crate::source_state::expression::ExpressionHandle,
+                     premise: Option<semantic_vocabulary::Proposition>|
+                     -> Checked<_> {
+                        let mut values = Vec::new();
+                        let root = program
+                            .clause_term(
+                                id,
+                                arm_scope,
+                                value,
+                                ClauseUse::Operand(expected, &mut values),
+                            )?
+                            .operand(id)?;
+                        // The callee's formals name the caller's places.
+                        let Proposition::DeclarationIdentity(rebound) =
+                            &Self::rebind_clause_proposition(
+                                id,
+                                &Proposition::DeclarationIdentity(
+                                    semantic_vocabulary::ClauseIdentity {
+                                        values,
+                                        left: root,
+                                        right: root,
+                                    },
+                                ),
+                                places,
+                            )?
+                        else {
+                            unreachable!("DeclarationIdentity rebinds to DeclarationIdentity");
+                        };
+                        let premises = premise
+                            .map(|premise| Self::rebind_clause_proposition(id, &premise, places))
+                            .transpose()?
+                            .into_iter()
+                            .collect();
+                        Ok((premises, rebound.values.clone(), root))
+                    };
+                let arms = match body {
+                    Some(body) => vec![read_operand_arm(program, callee, body, None)?],
                     None => program
-                        .value_dispatch_arms(id, callee, callee.owner, false)?
+                        .with_value_dispatch(id, callee, callee.owner, false, read_operand_arm)?
                         .ok_or_else(|| {
                             unserved("called value machine in a clause is not one expression")
-                        })?
-                        .into_iter()
-                        .map(|(value, premise)| (value, Some(premise)))
-                        .collect(),
+                        })?,
                 };
-                let mut arms = Vec::with_capacity(branches.len());
-                for (value, premise) in branches {
-                    let dispatching = premise.is_some();
-                    if let Some(premise) = &premise {
-                        program.enclosing_requires.push(premise.clone());
-                        program
-                            .unfolding_calls
-                            .last_mut()
-                            .expect("dispatch unfolds its owner")
-                            .reading_dispatch = true;
-                    }
-                    let mut values = Vec::new();
-                    let read = program
-                        .clause_term(id, callee, value, ClauseUse::Operand(expected, &mut values))
-                        .and_then(|term| term.operand(id));
-                    if dispatching {
-                        program
-                            .unfolding_calls
-                            .last_mut()
-                            .expect("dispatch unfolds its owner")
-                            .reading_dispatch = false;
-                        program.enclosing_requires.pop();
-                    }
-                    let root = read?;
-                    // The callee's formals name the caller's places.
-                    let Proposition::DeclarationIdentity(rebound) =
-                        &Self::rebind_clause_proposition(
-                            id,
-                            &Proposition::DeclarationIdentity(
-                                semantic_vocabulary::ClauseIdentity {
-                                    values,
-                                    left: root,
-                                    right: root,
-                                },
-                            ),
-                            places,
-                        )?
-                    else {
-                        unreachable!("DeclarationIdentity rebinds to DeclarationIdentity");
-                    };
-                    let premises = premise
-                        .map(|premise| Self::rebind_clause_proposition(id, &premise, places))
-                        .transpose()?
-                        .into_iter()
-                        .collect();
-                    arms.push((premises, rebound.values.clone(), root));
-                }
                 Ok(((expected, arms), false))
             },
         )?;
@@ -1297,7 +1285,7 @@ mod tests {
         });
         let call_expr = typed
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression::default()));
+            .insert(ExpressionNode::Call(Box::default()));
 
         let id = MachineId::new(1).unwrap();
         let scope = empty_scope();

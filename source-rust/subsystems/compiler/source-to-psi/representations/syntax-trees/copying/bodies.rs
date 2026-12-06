@@ -104,7 +104,7 @@ impl SyntaxCopy<'_> {
                 })),
                 ..Default::default()
             },
-            TypeReferenceNode::StaticSelection(argument) => argument.clone(),
+            TypeReferenceNode::StaticSelection(argument) => (**argument).clone(),
             TypeReferenceNode::ConstExpression(expression) => {
                 match self.expressions.expression(*expression) {
                     ExpressionNode::Integer(literal) => StaticMachineArgument {
@@ -698,12 +698,12 @@ impl SyntaxCopy<'_> {
             TypeReferenceNode::StaticSelection(selection) => {
                 let selection = self.copy_static_machine_argument(other, selection);
                 self.type_references
-                    .insert(TypeReferenceNode::StaticSelection(selection))
+                    .insert(TypeReferenceNode::StaticSelection(Box::new(selection)))
             }
             TypeReferenceNode::ConstructorCarrier(selection) => {
                 let selection = self.copy_static_machine_argument(other, selection);
                 self.type_references
-                    .insert(TypeReferenceNode::ConstructorCarrier(selection))
+                    .insert(TypeReferenceNode::ConstructorCarrier(Box::new(selection)))
             }
             TypeReferenceNode::Callable { signature } => {
                 let signature =
@@ -1056,6 +1056,7 @@ impl SyntaxCopy<'_> {
                 target_is_static: call.target_is_static,
                 receiver: self.copy_expression_handle(other, call.receiver),
                 target: call.target.clone(),
+                lifetime_arguments: call.lifetime_arguments.clone(),
                 machine_arguments: call
                     .machine_arguments
                     .iter()
@@ -1113,14 +1114,16 @@ impl SyntaxCopy<'_> {
             }),
             ExpressionNode::RequirementBinding(binding) => {
                 let machine = self.copy_expression_handle(other, binding.machine);
-                ExpressionNode::RequirementBinding(crate::expression::TableRequirementBinding {
-                    machine,
-                    trait_name: binding.trait_name.clone(),
-                    trait_lifetime_arguments: binding.trait_lifetime_arguments.clone(),
-                    trait_arguments: self
-                        .copy_type_reference_handle_span(other, binding.trait_arguments),
-                    requirement: binding.requirement.clone(),
-                })
+                ExpressionNode::RequirementBinding(Box::new(
+                    crate::expression::TableRequirementBinding {
+                        machine,
+                        trait_name: binding.trait_name.clone(),
+                        trait_lifetime_arguments: binding.trait_lifetime_arguments.clone(),
+                        trait_arguments: self
+                            .copy_type_reference_handle_span(other, binding.trait_arguments),
+                        requirement: binding.requirement.clone(),
+                    },
+                ))
             }
             ExpressionNode::StructLiteral(struct_literal) => {
                 ExpressionNode::StructLiteral(TableStructLiteral {

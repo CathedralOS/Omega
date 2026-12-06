@@ -46,7 +46,7 @@ fn shared_case_subject_syntax() -> (SyntaxTrees, ExpressionHandle, ExpressionHan
             qualifier: None,
             member: Identifier::generated("a"),
             position: None,
-            case_variant: Some(Identifier::generated("Both")),
+            case_variant: Some(Box::new(Identifier::generated("Both"))),
         }));
     (source, membership, payload)
 }
@@ -88,7 +88,7 @@ fn expression_copy_preserves_shared_subject_and_isolates_transactions() {
                 qualifier: None,
                 member: Identifier::generated("a"),
                 position: None,
-                case_variant: Some(Identifier::generated("Both")),
+                case_variant: Some(Box::new(Identifier::generated("Both"))),
             }));
     let children =
         source
@@ -1011,6 +1011,7 @@ fn syntax_trees_extend_from_preserves_statement_call_arguments() {
             target_is_static: false,
             receiver: self_value,
             target: Identifier::generated("take_non_negative"),
+            lifetime_arguments: Box::default(),
             machine_arguments: Box::default(),
             arguments: HandleSpan::from_parts(argument, 1),
             evidence_arguments: Box::default(),
@@ -1097,6 +1098,7 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
             target_is_static: false,
             receiver: player,
             target: Identifier::generated("xp_required"),
+            lifetime_arguments: Box::default(),
             machine_arguments: Box::default(),
             arguments: nested_arguments,
             evidence_arguments: Box::default(),
@@ -1123,6 +1125,7 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
             target_is_static: false,
             receiver: ExpressionHandle::invalid(),
             target: Identifier::generated("max"),
+            lifetime_arguments: Box::default(),
             machine_arguments: Box::default(),
             arguments: max_arguments,
             evidence_arguments: Box::default(),

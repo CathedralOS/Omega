@@ -641,7 +641,7 @@ machine publish_signal(sig: @Signal) terminates? {
     sig.ready.store(1, Publish);
 }
 
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine wait_b_then_pub_a<'s>(input: PairRef<'s>) -> u8 terminates? {
     await_signal(@input.pair.b);
@@ -988,7 +988,7 @@ machine await_signal(sig: @Signal) terminates? {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) terminates? { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine w1<'s>(input: TrioRef<'s>) -> u8 terminates? { await_signal(@input.trio.b); publish_signal(@input.trio.a); 1 }
 machine w2<'s>(input: TrioRef<'s>) -> u8 terminates? { await_signal(@input.trio.c); publish_signal(@input.trio.b); 2 }
@@ -1270,7 +1270,7 @@ machine acquire(lock: @Lock) terminates? {
     machine done() {}
 }
 machine release(lock: @Lock) terminates? { lock.word.store(0, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine phil1<'s>(r: TableRef<'s>) -> u8 terminates? {
     acquire(@r.table.a); acquire(@r.table.b); release(@r.table.b); release(@r.table.a); 1
@@ -1373,7 +1373,7 @@ machine await_signal(sig: @Signal) terminates? {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) terminates? { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine waiter_holding<'s>(r: SharedRef<'s>) -> u8 terminates? {
     acquire(@r.shared.lock);
@@ -1493,7 +1493,7 @@ machine await_signal(sig: @Signal) terminates? {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) terminates? { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine w1<'s>(r: ChainRef<'s>) -> u8 terminates? {
     acquire(@r.chain.lock);
@@ -1744,7 +1744,7 @@ machine await_signal(sig: @Signal) terminates? {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) terminates? { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine waiter<'s>(r: PairRef<'s>) -> u8 terminates? {
     await_signal(r.sig);
@@ -1806,7 +1806,7 @@ machine await_signal(sig: @Signal) terminates? {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) terminates? { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 machine maybe_crash(cond: bool) crashes? Abort terminates? {
     match cond {
         true -> { crash Abort; },
@@ -1884,7 +1884,7 @@ machine await_signal(sig: @Signal) terminates? {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) terminates? { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine maybe_release_waiter<'s>(r: SharedRef<'s>) -> u8 terminates? {
     acquire(@r.shared.lock);
@@ -2098,7 +2098,7 @@ machine await_signal(sig: @Signal) terminates? {
 }
 machine publish_signal(sig: @Signal) terminates? { sig.ready.store(1, Publish); }
 machine reset_signal(sig: @Signal) terminates? { sig.ready.store(0, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine waiter<'s>(r: SigRef<'s>) -> u8 terminates? { await_signal(r.sig); 1 }
 machine flicker<'s>(r: SigRef<'s>) -> u8 terminates? {
@@ -2185,7 +2185,7 @@ machine await_signal(sig: @Signal) terminates? {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) terminates? { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine guard_waiter<'s>(r: SharedRef<'s>) -> u8 terminates? {
     let { lock, done } = move r;
@@ -2256,7 +2256,7 @@ machine acquire(lock: @Lock) reaches none terminates? {
     machine done() reaches none {}
 }
 machine release(lock: @Lock) reaches none terminates? { lock.word.store(0, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine do_ba(pair: @Pair) -> u8 reaches none terminates? {
     acquire(@pair.second);
@@ -2450,7 +2450,7 @@ machine acquire(lock: @Lock) reaches none terminates? {
     machine done() reaches none {}
 }
 machine release(lock: @Lock) reaches none terminates? { lock.word.store(0, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine do_ab(pair: @Pair) -> u8 reaches none terminates? {
     acquire(@pair.first);
@@ -2542,7 +2542,7 @@ machine await_signal(sig: @Signal) terminates? {
     machine done() {}
 }
 machine write_runtime(sig: @Signal, v: u32) terminates? { sig.ready.store(v, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine waiter<'s>(r: SigRef<'s>) -> u8 terminates? { await_signal(r.sig); 1 }
 machine writer<'s>(r: SigRef<'s>) -> u8 terminates? { write_runtime(r.sig, r.val); 2 }
@@ -2659,7 +2659,7 @@ machine await_signal(sig: @Signal) terminates? {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) terminates? { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine branch_waiter<'s>(r: SharedRef<'s>) -> u8 terminates? {
     acquire(@r.shared.lock);
@@ -2748,7 +2748,7 @@ machine helper_publish(sig: @Signal, cond: bool) crashes? Abort terminates? {
     maybe_crash(cond);
     publish_signal(sig);
 }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine waiter<'s>(r: SigRef<'s>) -> u8 terminates? { await_signal(r.sig); 1 }
 machine notifier<'s>(r: SigRef<'s>) -> u8 crashes? Abort terminates? {
@@ -2814,7 +2814,7 @@ machine await_signal(sig: @Signal) terminates? {
     machine done() {}
 }
 machine reset_signal(sig: @Signal) terminates? { sig.ready.store(0, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine waiter<'s>(r: SigRef<'s>) -> u8 terminates? { await_signal(r.sig); 1 }
 machine maybe_reset<'s>(r: SigRef<'s>) -> u8 terminates? {
@@ -2909,7 +2909,7 @@ machine await_signal(sig: @Signal) terminates? {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) terminates? { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes? Abort terminates? { crash Abort; }
+machine fail() -> u8 crashes Abort terminates? { crash Abort; }
 
 machine w1<'s>(r: PairRef<'s>) -> u8 terminates? { await_signal(@r.pair.s1); 1 }
 machine w2<'s>(r: PairRef<'s>) -> u8 terminates? { await_signal(@r.pair.s2); publish_signal(@r.pair.s1); 2 }

@@ -276,13 +276,12 @@ pub(crate) fn emit<'a>(
         let entry = entry_planning::plan(entry_planning::CallableEntryBinding(entry));
         let entry = native_encoding::encode(entry)
             .map_err(|reason| realization_error("component entry encoding", reason))?;
-        let entry = placement::resolve(entry)
+        let entry = placement::publish(entry)
             .map_err(|reason| realization_error("component entry layout", reason))?;
         let object = physical
             .bind(&Default::default())?
             .encode()?
-            .layout()?
-            .construct_object()?;
+            .publish_object()?;
         let slot = target::component_export_slot(
             artifact.view().identity().vocabulary_marker.get(),
             artifact.view().identity().program_fingerprint.as_bytes(),
@@ -290,7 +289,7 @@ pub(crate) fn emit<'a>(
         );
         let function = image_emission::prepare_component_function_image(
             object.projection.into_object(),
-            object_file::publish(entry),
+            entry,
             slot,
         )
         .map_err(|why| vec![why])?;

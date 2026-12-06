@@ -176,14 +176,16 @@ pub(crate) fn settle_machine_ranking_defaults(
         })
         .collect::<Vec<_>>();
     for (ordinal, position, view) in defaults {
-        let witness = program
-            .machine_mut(ordinal)
-            .termination_plan
-            .implementation_witness
-            .as_mut()
-            .expect("the authored ranking witness was present");
-        witness.ranking_view = view;
-        witness.view_path = view.canonical_path().unwrap_or_default().to_string();
+        {
+            let mut machine = program.machine_mut(ordinal);
+            let witness = machine
+                .termination_plan
+                .implementation_witness
+                .as_mut()
+                .expect("the authored ranking witness was present");
+            witness.ranking_view = view;
+            witness.view_path = view.canonical_path().unwrap_or_default().to_string();
+        }
         program.ranking_expression_custody[position].view =
             RankingViewSelection::CanonicalDefault(view);
     }

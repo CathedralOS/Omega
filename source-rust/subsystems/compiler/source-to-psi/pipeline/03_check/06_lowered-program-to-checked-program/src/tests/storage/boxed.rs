@@ -154,10 +154,20 @@ ensures relevant_box(a, b)
 }}
 "
     ));
-    let [law] = unproved(&verdicts)[..] else {
-        panic!("one unproved law: {verdicts:?}")
-    };
-    // A typed definition must form even before a machine uses it.
-    assert_eq!(law.machine, "relevant_box");
-    assert!(law.detail.contains("NonStrictBoxDomain"), "{law:?}");
+    let violations: Vec<_> = verdicts
+        .iter()
+        .filter_map(|verdict| match verdict {
+            RouteVerdict::Rejected { violations, .. } => Some(violations.iter()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(
+        violations.iter().any(|violation| {
+            violation
+                .statement
+                .contains("mathematical expression has sort Type, expected Strict")
+        }),
+        "expected sort rejection for Box over relevant proposition: {verdicts:?}"
+    );
 }

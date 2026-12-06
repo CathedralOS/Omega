@@ -257,12 +257,23 @@ impl TypedTrees {
             }
             _ => return None,
         };
-        let contract = self.trait_definition_by_symbol(contract_symbol)?;
-        if contract.is_boundary
-            || contract.name.as_str() != "FixedLayout"
-            || self.symbols.symbol_source_origin(contract.symbol)
+        // During stage-03 typing, a domain-qualified `LayoutStorage<T, L>` in a
+        // data, domain, or trait declaration can be checked before `FixedLayout`
+        // is lowered into `self.traits` (for example when a user or system file
+        // is parsed before `core/layout.omg`). Fall back to `self.symbols`,
+        // which already carries the resolved toolchain trait symbol and source.
+        let is_fixed_layout = match self.trait_definition_by_symbol(contract_symbol) {
+            Some(contract) => !contract.is_boundary && contract.name.as_str() == "FixedLayout",
+            None => {
+                self.symbols.symbols().nodes().is_valid(contract_symbol)
+                    && self.symbols.get(contract_symbol).kind == symbols::SymbolKind::Trait
+                    && self.symbols.name(contract_symbol) == "FixedLayout"
+            }
+        };
+        if !is_fixed_layout
+            || self.symbols.symbol_source_origin(contract_symbol)
                 != Some(source_admission::SourceOrigin::Toolchain)
-            || self.symbols.symbol_source_span(contract.symbol)?.source_id
+            || self.symbols.symbol_source_span(contract_symbol)?.source_id
                 != self
                     .symbols
                     .symbol_source_span(constructor.symbol)?
@@ -279,7 +290,7 @@ impl TypedTrees {
             application,
             semantic_type: *semantic_type,
             policy: *policy,
-            contract: contract.symbol,
+            contract: contract_symbol,
         })
     }
 

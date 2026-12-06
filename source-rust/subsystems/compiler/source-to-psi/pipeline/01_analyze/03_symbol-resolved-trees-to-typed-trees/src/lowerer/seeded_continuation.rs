@@ -177,7 +177,6 @@ impl SeededTypingBase {
         };
         resolved.symbols = symbols.clone();
         typed.symbols = symbols;
-        resolved.resolution_indexes = Default::default();
         Ok(Self {
             resolved: Arc::new(resolved),
             typed: Arc::new(typed),
@@ -277,6 +276,9 @@ fn lower_seeded_extension(
     let mut lowerer = Lowerer {
         typed_trees: candidate,
         source_trees: &source,
+        generic_origins: crate::types::type_reference::generic_origins::GenericOriginIndex::build(
+            &source,
+        ),
         source_owner: SymbolHandle::invalid(),
         type_reference_exposure: Some(AuthoredDeclarationSelectionExposure::PrivateImplementation),
         admits_contract_policy_operators: false,
@@ -361,6 +363,9 @@ fn lower_body_completion(
     let mut lowerer = Lowerer {
         typed_trees: candidate,
         source_trees: &source,
+        generic_origins: crate::types::type_reference::generic_origins::GenericOriginIndex::build(
+            &source,
+        ),
         source_owner: SymbolHandle::invalid(),
         type_reference_exposure: Some(AuthoredDeclarationSelectionExposure::PrivateImplementation),
         admits_contract_policy_operators: false,

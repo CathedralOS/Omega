@@ -568,3 +568,87 @@ fn an_unsigned_zero_add_keeps_its_existing_guard_in_a_relative_order_proof() {
         Ok(Proposition::LessThan(root, target))
     );
 }
+
+#[test]
+fn wrapping_division_and_remainder_bounds_require_constant_nonzero_divisor_and_no_min_overflow() {
+    let ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let context = value_context(ScalarType::Integer(ty), 2);
+    let left = value(1, ty);
+    let right = value(2, ty);
+    let div = ScalarTerm::WrappingIntegerDivide {
+        scalar_type: ty,
+        left: Box::new(left.clone()),
+        right: Box::new(right.clone()),
+    };
+    let rem = ScalarTerm::WrappingIntegerRemainder {
+        scalar_type: ty,
+        left: Box::new(left.clone()),
+        right: Box::new(right.clone()),
+    };
+    let div_form = check_integer_affine_witness(
+        &context,
+        &[],
+        &affine_witness(left.clone(), div.clone(), vec![], vec![]),
+    )
+    .unwrap();
+    let rem_form = check_integer_affine_witness(
+        &context,
+        &[],
+        &affine_witness(left.clone(), rem.clone(), vec![], vec![]),
+    )
+    .unwrap();
+
+    // Positive: left in [10, 127], right in [10, 10] => left /% right >= 1 and left %% right <= 9.
+    let lower_evidence = Proposition::Conjunction(vec![
+        Proposition::LessOrEqual(literal(ty, 10), left.clone()),
+        Proposition::LessOrEqual(left.clone(), literal(ty, 127)),
+        Proposition::LessOrEqual(literal(ty, 10), right.clone()),
+        Proposition::LessOrEqual(right.clone(), literal(ty, 10)),
+    ]);
+    assert_eq!(
+        map!(&div_form => &lower_evidence),
+        Ok(Proposition::LessOrEqual(literal(ty, 1), div.clone()))
+    );
+    let upper_evidence = Proposition::Conjunction(vec![
+        Proposition::LessOrEqual(left.clone(), literal(ty, 127)),
+        Proposition::LessOrEqual(literal(ty, 10), left.clone()),
+        Proposition::LessOrEqual(right.clone(), literal(ty, 10)),
+        Proposition::LessOrEqual(literal(ty, 10), right.clone()),
+    ]);
+    assert_eq!(
+        map!(&rem_form => &upper_evidence),
+        Ok(Proposition::LessOrEqual(rem.clone(), literal(ty, 9)))
+    );
+
+    // Negative twin 1: signed MIN /% -1 and MIN %% -1 must reject for overflow.
+    let overflow_evidence = Proposition::Conjunction(vec![
+        Proposition::LessOrEqual(literal(ty, -128), left.clone()),
+        Proposition::LessOrEqual(left.clone(), literal(ty, 0)),
+        Proposition::LessOrEqual(literal(ty, -2), right.clone()),
+        Proposition::LessOrEqual(right.clone(), literal(ty, -1)),
+    ]);
+    assert_eq!(
+        map!(&div_form => &overflow_evidence),
+        Err(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)
+    );
+    assert_eq!(
+        map!(&rem_form => &overflow_evidence),
+        Err(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)
+    );
+
+    // Negative twin 2: divisor interval spanning zero must reject.
+    let zero_spanning = Proposition::Conjunction(vec![
+        Proposition::LessOrEqual(literal(ty, 10), left.clone()),
+        Proposition::LessOrEqual(left, literal(ty, 20)),
+        Proposition::LessOrEqual(literal(ty, -1), right.clone()),
+        Proposition::LessOrEqual(right, literal(ty, 1)),
+    ]);
+    assert_eq!(
+        map!(&div_form => &zero_spanning),
+        Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch)
+    );
+    assert_eq!(
+        map!(&rem_form => &zero_spanning),
+        Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch)
+    );
+}

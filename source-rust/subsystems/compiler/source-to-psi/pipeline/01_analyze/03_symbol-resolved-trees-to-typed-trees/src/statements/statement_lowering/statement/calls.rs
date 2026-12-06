@@ -12,12 +12,53 @@ pub(crate) fn lower_call_statement(
     lowerer: &mut Lowerer,
     call: &resolved::statement::TableCall,
 ) -> Result<StatementNode, Diagnostic> {
+    let mut node = lower_call(lowerer, call)?;
+    if !call.lifetime_arguments.is_empty() {
+        let source = Some(lowerer.source_trees);
+        match &mut node {
+            StatementNode::Call(typed_call) => {
+                typed_call.authored_machine_application =
+                    crate::signatures::lexical_context::pin_call_lifetimes(
+                        source,
+                        &mut lowerer.typed_trees,
+                        lowerer.source_owner,
+                        typed::references::StaticArgumentCall::Statement(typed_call),
+                        &call.lifetime_arguments,
+                    )?;
+            }
+            StatementNode::Expression(expression) => {
+                crate::signatures::lexical_context::pin_expression_lifetimes(
+                    source,
+                    &mut lowerer.typed_trees,
+                    lowerer.source_owner,
+                    *expression,
+                    &call.lifetime_arguments,
+                )?;
+            }
+            _ => {
+                return Err(
+                    Diagnostic::error("explicit call lifetimes need a declared target")
+                        .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
+                        .with_source_span(call.target.source_span()),
+                );
+            }
+        }
+    }
+    Ok(node)
+}
+
+fn lower_call(
+    lowerer: &mut Lowerer,
+    call: &resolved::statement::TableCall,
+) -> Result<StatementNode, Diagnostic> {
     if crate::expressions::runtime_callables::callee_is_value(
         Some(lowerer.source_trees),
         &lowerer.source_trees.tables.bodies.expressions,
         call.callee,
     ) {
-        return Ok(StatementNode::Call(lower_ordinary_call(lowerer, call)?));
+        return Ok(StatementNode::Call(Box::new(lower_ordinary_call(
+            lowerer, call,
+        )?)));
     }
     let table = resolved_statements(lowerer.source_trees);
     let arguments = table.expression_handles(call.arguments);
@@ -109,7 +150,7 @@ pub(crate) fn lower_call_statement(
             // protocol call typing spells is not that call.
             lowered.authored_call_selection = None;
         }
-        return Ok(StatementNode::Call(lowered));
+        return Ok(StatementNode::Call(Box::new(lowered)));
     }
     if let Some(request) = crate::expressions::product_selections::request(
         lowerer.source_trees,
@@ -156,7 +197,9 @@ pub(crate) fn lower_call_statement(
             .attach_authored_selection_occurrences(expression, occurrences);
         return Ok(StatementNode::Expression(expression));
     }
-    Ok(StatementNode::Call(lower_ordinary_call(lowerer, call)?))
+    Ok(StatementNode::Call(Box::new(lower_ordinary_call(
+        lowerer, call,
+    )?)))
 }
 
 fn lower_ordinary_call(
@@ -224,7 +267,7 @@ fn lower_ordinary_call(
     Ok(typed::statement::TableCall {
         runtime_call: None,
         unresolved_name: call.unresolved_name,
-        installed_interrupt_operation,
+        installed_interrupt_operation: installed_interrupt_operation.map(Box::new),
         authored_machine_application: Default::default(),
         receiver_root_symbol: call.receiver_root_symbol,
         receiver_symbol: call.receiver_symbol,

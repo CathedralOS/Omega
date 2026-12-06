@@ -42,10 +42,6 @@ pub(super) type EncodedPrivateBody = PrivateBody<
     super::callable_objects::EncodedCallable,
     encoded_body::entries::EncodedPrivateEntry,
 >;
-pub(super) type LaidOutPrivateBody = PrivateBody<
-    super::callable_objects::LaidOutCallable,
-    resolved_layout::entries::ResolvedPrivateEntry,
->;
 
 pub(super) struct PrivateBody<Callable, Entry> {
     callable: Callable,
@@ -107,31 +103,19 @@ impl BoundPrivateBody {
     }
 }
 
-impl EncodedPrivateBody {
-    pub(super) fn layout(self) -> Result<LaidOutPrivateBody, Vec<Diagnostic>> {
-        Ok(PrivateBody {
-            callable: self.callable.layout()?,
-            entry: placement::resolve(self.entry)
-                .map_err(|error| realization_error("callback entry layout", error))?,
-        })
-    }
-}
-
 pub(super) struct PrivateBodyObject {
     pub object: PrivateFunctionObject,
     pub physical_original: native_artifact::PrivatePhysicalOriginal,
     pub stage_originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
 }
 
-impl LaidOutPrivateBody {
-    pub(super) fn text_byte_count(&self) -> u64 {
-        self.callable.text_byte_count()
-    }
-
-    pub(super) fn construct_object(self) -> Result<PrivateBodyObject, Vec<Diagnostic>> {
-        let emitted = self.callable.construct_object()?;
+impl EncodedPrivateBody {
+    pub(super) fn publish_object(self) -> Result<PrivateBodyObject, Vec<Diagnostic>> {
+        let entry = placement::publish(self.entry)
+            .map_err(|error| realization_error("callback entry layout", error))?;
+        let emitted = self.callable.publish_object()?;
         let object = image_emission::bind_private_function_entry(
-            object_file::publish(self.entry),
+            entry,
             Arc::new(emitted.projection.into_object()),
         )
         .map_err(|error| realization_error("callback entry ABI", error))?;

@@ -171,7 +171,7 @@ impl<'a> Analysis<'a> {
     /// A call made while a window is open, unless the callee's contract
     /// rules out observing the incomplete owner (`fences`). The arguments
     /// are judged by the ordinary use check of the call itself. Without the
-    /// module the callee's contract is unknown, and the call is not served.
+    /// module the callee's contract is unavailable, which is a malformed handoff.
     pub(super) fn fenced(
         &self,
         state: &State,
@@ -186,7 +186,7 @@ impl<'a> Analysis<'a> {
         };
         let fences = || {
             self.fences.ok_or(
-                Error::unsupported(
+                Error::malformed(
                     "a call while an owned value is out of borrowed storage needs its exact module",
                 )
                 .at(site),
@@ -838,10 +838,10 @@ impl<'a> Analysis<'a> {
                     unused || owned_there.is_some_and(|there| there.regions[raw].is_none());
                 if forgotten && let Some(region) = &outgoing.regions[raw] {
                     if !region.available(&[]) {
-                        return Err(Error::unsupported(
-                            "borrowed block storage still owes restoration at its last use",
-                        )
-                        .at(Site::Edge(edge)));
+                        return Err(Error::Violation {
+                            detail: "borrowed block storage still owes restoration at its last use",
+                            site: Some(Site::Edge(edge)),
+                        });
                     }
                     if unused && target.is_some() && bound_output && pass.settled() {
                         borrowed_header_ends.push(*place);
@@ -869,22 +869,23 @@ impl<'a> Analysis<'a> {
                     }
                 }
             }
-            // "At reconvergence, predecessors must agree on the exact live
-            // ownership and open restoration obligations." An owned root an
-            // arrival holds more of is made equal on its edge by discarding
-            // the difference; lent storage is not this machine's to discard,
-            // so an arrival that differs from the settled frontier of its
-            // target in lent storage is outside what this schedule serves.
+            // "At joins, predecessors must agree on exact live ownership and
+            // open restoration obligations; repairing one branch never repairs
+            // another" (`ownership.md`). An owned root an arrival holds more
+            // of is made equal on its edge by discarding the difference; lent
+            // storage is not this machine's to discard, so an arrival that
+            // differs from the settled frontier of its target in lent storage
+            // violates the join rule.
             if let Some(there) = owned_there {
                 for (raw, root) in self.roots.iter().enumerate() {
                     if root.as_ref().is_some_and(|root| {
                         root.parameter && !root.owned && (root.affine || self.placed_transfers)
                     }) && outgoing.regions[raw] != there.regions[raw]
                     {
-                        return Err(Error::unsupported(
-                            "arrivals that disagree on a window open in borrowed storage",
-                        )
-                        .at(Site::Edge(edge)));
+                        return Err(Error::Violation {
+                            detail: "arrivals that disagree on a window open in borrowed storage",
+                            site: Some(Site::Edge(edge)),
+                        });
                     }
                 }
             }
@@ -901,10 +902,10 @@ impl<'a> Analysis<'a> {
                             .as_ref()
                             .map(|region| region.view(&capture.path));
                         if held != joined {
-                            return Err(Error::unsupported(
-                                "arrivals that disagree on a window held by a live reference",
-                            )
-                            .at(Site::Edge(edge)));
+                            return Err(Error::Violation {
+                                detail: "arrivals that disagree on a window held by a live reference",
+                                site: Some(Site::Edge(edge)),
+                            });
                         }
                     }
                 }

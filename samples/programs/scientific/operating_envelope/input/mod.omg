@@ -20,7 +20,7 @@ public machine parse(packet: @mutable Packet, bytes: @[u8; 256]) terminates? {
         }
     }
     machine byte(packet: @mutable Packet, bytes: @[u8; 256], cursor: i32 in |numeric_policy|::Wrapping,
-               value: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool) terminates? {
+               value: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool) requires cursor >= 0 && cursor < 256 terminates? {
         let character: i32 = |numeric_conversion|::widen_u8_to_i32(bytes[cursor as - |numeric_policy|::Wrapping]);
         transition character {
             10 -> finish(packet, value, negative, started),
@@ -89,18 +89,18 @@ machine append(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping
         true -> write(packet, value, negative),
         _ -> false
     }
-    machine write(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping, negative: bool) -> bool {
+    machine write(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping, negative: bool) -> bool requires packet.count >= 0 && packet.count < 26 {
         transition negative {
             true -> minus(packet, value),
             _ -> plus(packet, value)
         }
     }
-    machine minus(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine minus(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping) -> bool requires packet.count >= 0 && packet.count < 26 {
         packet.values[packet.count as - |numeric_policy|::Wrapping] = (0 - value) as - |numeric_policy|::Wrapping;
         packet.count = packet.count + 1;
         true
     }
-    machine plus(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine plus(packet: @mutable Packet, value: i32 in |numeric_policy|::Wrapping) -> bool requires packet.count >= 0 && packet.count < 26 {
         packet.values[packet.count as - |numeric_policy|::Wrapping] = value as - |numeric_policy|::Wrapping;
         packet.count = packet.count + 1;
         true

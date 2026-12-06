@@ -107,10 +107,11 @@ fn an_implementation_of_another_service_application_is_refused() {
 }
 
 // A selected implementation is checked in its conformance witness, where its
-// nested `machine ok() -> i32 { 0i32 }` is an exact checked call in the same
-// unit. Its body-derived `result == 0i32` proves the implementation's
-// `ensures result == 0i32` (`wiki/spec/language/state_contracts.md`, "Local
-// call summaries"); the twin's `ok()` returns 1 and the `ensures` fails.
+// nested `machine ok() -> i32 ensures result == 0i32 { 0i32 }` declares its
+// result contract (`wiki/spec/language/state_contracts.md`, "Explicit call
+// contracts") and proves the implementation's `ensures result == 0i32`; the
+// twin's `ok()` ensures and returns 1, so `Evaluator::evaluate`'s `ensures`
+// fails.
 #[test]
 fn a_selected_implementation_uses_its_nested_machines_results() {
     let positive = "source-rust/application/tests/fixtures/providers/run/nested_result_summary";
@@ -119,7 +120,10 @@ fn a_selected_implementation_uses_its_nested_machines_results() {
         |directory: &str| std::fs::read_to_string(fixture(directory).join("main.omg")).unwrap();
     let body = |text: &str| text[text.find("boundary trait").unwrap()..].to_owned();
     assert_eq!(
-        body(&source(positive)).replace("            0i32\n", "            1i32\n"),
+        body(&source(positive)).replace(
+            "        machine ok() -> i32 ensures result == 0i32 {\n            0i32\n",
+            "        machine ok() -> i32 ensures result == 1i32 {\n            1i32\n",
+        ),
         body(&source(negative))
     );
     assert_interpreted_and_compiled_return(&fixture(positive));
@@ -158,7 +162,10 @@ fn assert_one_source_phase(output: &Output, stage: &str) {
         .filter(|line| line.contains(" ms  Product (") && line.contains(stage))
         .collect();
     assert_eq!(work.len(), 1, "{stage}: {stderr}");
-    assert!(work[0].ends_with("[n=1]"), "{stage}: {stderr}");
+    assert!(
+        work[0].ends_with("[n=1]") || work[0].contains("[n=1]  ("),
+        "{stage}: {stderr}"
+    );
 }
 
 fn assert_one_source_publication(output: &Output) {

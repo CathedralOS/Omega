@@ -49,7 +49,7 @@ pub(crate) use declaration_tables_and_index::{
 pub use evidence_and_inspection::evidence;
 pub use expressions::constant_values::*;
 pub use frozen::{FrozenTypedTrees, ProductSourceIdentity};
-pub use machine_declarations::MachineDeclarationTable;
+pub use machine_declarations::{MachineDeclarationTable, MachineMut};
 pub use machine_parameter_signatures::MachineParameterSignatureQueries;
 pub use machine_specializations::MachineSpecializations;
 pub use selection_exclusions::AuthoredSelectionExclusions;
@@ -59,7 +59,7 @@ pub use source_review::{
     SourceLayoutRealizationCoordinate, SourceNode, SourceRecordCleanup, SourceRecordCorrespondence,
     SourceTypeApplication, SourceTypeScope,
 };
-pub use spelled_declarations::SpelledDeclarationTable;
+pub use spelled_declarations::{DomainDeclarationTable, DomainMut, SpelledDeclarationTable};
 pub use storage::{HandleSet, TypedTreeRoots, TypedTreeTables};
 pub use symbol_rebinding::{PreparedSymbolRebinding, SymbolRebinding};
 pub use type_parameters::TypeParameterTable;
@@ -84,8 +84,9 @@ pub use access_views::{
 };
 pub use calls::{signature, static_applications};
 pub use commitments::{
-    CapturedMachineApplication, CapturedMachineDeclaration, CapturedMachineState,
-    CapturedMemberClosure, ClosedConformanceApplication, ClosedConformanceApplicationCommitment,
+    CapturedMachineApplication, CapturedMachineApplicationMut, CapturedMachineApplicationTable,
+    CapturedMachineDeclaration, CapturedMachineState, CapturedMemberClosure,
+    ClosedConformanceApplication, ClosedConformanceApplicationCommitment,
     ClosedConformanceApplicationSite, ClosedConformanceConstArgument, ClosedConformanceRowIdentity,
     DataImplementationApplication, MachineSpecialization, StaticRequirementDispatch,
     TraitImplementationApplication,

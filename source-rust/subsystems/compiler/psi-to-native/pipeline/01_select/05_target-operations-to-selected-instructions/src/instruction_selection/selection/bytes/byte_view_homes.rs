@@ -1,6 +1,5 @@
 use selected_instructions::VirtualRegisterId;
 use semantic_vocabulary::{PlaceId, StructuralPlaceKind, ValueId};
-use std::collections::BTreeSet;
 
 use crate::instruction_selection::SelectedInstructionError;
 
@@ -44,7 +43,7 @@ pub(crate) fn view_backing_roots(
                 views,
                 view.source,
                 view.root_length,
-                &mut BTreeSet::new(),
+                &mut Vec::new(),
             )
             .map(Some),
         };
@@ -63,7 +62,7 @@ pub(crate) fn view_backing_roots(
     }) {
         return Ok(None);
     }
-    bound_view_roots(source, views, place, extent, &mut BTreeSet::new()).map(Some)
+    bound_view_roots(source, views, place, extent, &mut Vec::new()).map(Some)
 }
 
 fn bound_view_roots(
@@ -71,7 +70,7 @@ fn bound_view_roots(
     views: &[ByteViewHomes],
     parameter: PlaceId,
     extent: ValueId,
-    explored: &mut BTreeSet<PlaceId>,
+    explored: &mut Vec<PlaceId>,
 ) -> Result<Vec<(PlaceId, ValueId)>, SelectedInstructionError> {
     let roots = transitive_view_roots(source, views, parameter, extent, explored)?;
     if roots.is_empty() {
@@ -85,11 +84,12 @@ fn transitive_view_roots(
     views: &[ByteViewHomes],
     parameter: PlaceId,
     extent: ValueId,
-    explored: &mut BTreeSet<PlaceId>,
+    explored: &mut Vec<PlaceId>,
 ) -> Result<Vec<(PlaceId, ValueId)>, SelectedInstructionError> {
-    if !explored.insert(parameter) {
+    if explored.contains(&parameter) {
         return Ok(Vec::new());
     }
+    explored.push(parameter);
     if let Some(view) = views.iter().find(|view| view.place == parameter) {
         return match view.root {
             Some(root) => Ok(vec![(root, view.root_length)]),
@@ -104,7 +104,7 @@ fn bound_view_roots_recurse(
     views: &[ByteViewHomes],
     parameter: PlaceId,
     extent: ValueId,
-    explored: &mut BTreeSet<PlaceId>,
+    explored: &mut Vec<PlaceId>,
 ) -> Result<Vec<(PlaceId, ValueId)>, SelectedInstructionError> {
     let Some(contract) = source.structural.as_ref() else {
         return Err(SelectedInstructionError::custody());
@@ -116,7 +116,7 @@ fn bound_view_roots_recurse(
         return Err(SelectedInstructionError::custody());
     };
     let bound_root = |place: PlaceId,
-                      explored: &mut BTreeSet<PlaceId>|
+                      explored: &mut Vec<PlaceId>|
      -> Result<Vec<(PlaceId, ValueId)>, SelectedInstructionError> {
         if views.iter().any(|view| view.place == place) {
             return transitive_view_roots(source, views, place, extent, explored);

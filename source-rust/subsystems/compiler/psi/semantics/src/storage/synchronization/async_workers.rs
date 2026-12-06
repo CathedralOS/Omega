@@ -70,10 +70,6 @@ pub(super) fn async_mutating_callback_fields(
             Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) => *referent,
             _ => ty,
         };
-        let mut distinct_mutated_params: Vec<usize> =
-            mutated_fields.iter().map(|(p, _, _)| *p).collect();
-        distinct_mutated_params.sort_unstable();
-        distinct_mutated_params.dedup();
         let mut mutations = Vec::new();
         for &(param_idx, ref path, unblocked) in &mutated_fields {
             let Some(formal) = cb_machine.structural_parameters.get(param_idx) else {
@@ -91,23 +87,19 @@ pub(super) fn async_mutating_callback_fields(
                     (unwrap_reference(actual_ty) == formal_ty).then_some(arg_idx)
                 })
                 .collect();
-            let mutated_params_of_ty = distinct_mutated_params
-                .iter()
-                .filter(|&&p| {
-                    cb_machine
-                        .structural_parameters
-                        .get(p)
-                        .is_some_and(|f| unwrap_reference(f.structural_type) == formal_ty)
-                })
-                .count();
-            // Fail closed when multiple borrowed actuals share `formal_ty` and
-            // fewer callback parameters of that type are mutated.
-            if matching_actuals.is_empty() || matching_actuals.len() > mutated_params_of_ty {
+            // Fail closed when zero or multiple borrowed actuals share `formal_ty`,
+            // avoiding cross-producting mutated fields across distinct arguments.
+            if matching_actuals.len() != 1 {
                 continue;
             }
             let blocked_on = if unblocked {
                 None
             } else {
+                // Fail closed if the callback blocks on a different parameter
+                // whose writes we cannot match against `arg_index`.
+                if blocked_wait_fields.iter().any(|(p, _)| *p != param_idx) {
+                    continue;
+                }
                 let mut wait_paths: Vec<Vec<terminal_psi::StructuralPathSegment>> =
                     blocked_wait_fields
                         .iter()
@@ -258,35 +250,74 @@ type ParamPath = (usize, Vec<terminal_psi::StructuralPathSegment>);
 
 fn normalize_path(
     segments: &[terminal_psi::StructuralPathSegment],
-) -> Vec<terminal_psi::StructuralPathSegment> {
-    segments
-        .iter()
-        .filter_map(|seg| match seg {
+) -> Option<Vec<terminal_psi::StructuralPathSegment>> {
+    let mut out = Vec::with_capacity(segments.len());
+    for seg in segments {
+        match seg {
             terminal_psi::StructuralPathSegment::Field(id) => {
-                Some(terminal_psi::StructuralPathSegment::Field(*id))
+                out.push(terminal_psi::StructuralPathSegment::Field(*id));
             }
             terminal_psi::StructuralPathSegment::FixedIndex(idx) => {
-                Some(terminal_psi::StructuralPathSegment::FixedIndex(*idx))
+                out.push(terminal_psi::StructuralPathSegment::FixedIndex(*idx));
             }
+            terminal_psi::StructuralPathSegment::Referent => {}
             terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
             | terminal_psi::StructuralPathSegment::FixedRange { .. }
-            | terminal_psi::StructuralPathSegment::AllElements => {
-                Some(terminal_psi::StructuralPathSegment::AllElements)
-            }
-            terminal_psi::StructuralPathSegment::Referent
+            | terminal_psi::StructuralPathSegment::AllElements
             | terminal_psi::StructuralPathSegment::RepresentationView { .. }
-            | terminal_psi::StructuralPathSegment::Case(_) => None,
-        })
-        .collect()
+            | terminal_psi::StructuralPathSegment::Case(_) => return None,
+        }
+    }
+    Some(out)
 }
 
 fn append_path(
     prefix: &[terminal_psi::StructuralPathSegment],
     suffix: &[terminal_psi::StructuralPathSegment],
-) -> Vec<terminal_psi::StructuralPathSegment> {
+) -> Option<Vec<terminal_psi::StructuralPathSegment>> {
     let mut out = prefix.to_vec();
-    out.extend(normalize_path(suffix));
-    out
+    out.extend(normalize_path(suffix)?);
+    Some(out)
+}
+
+fn is_in_call_cycle(
+    module: &TerminalModule,
+    target: MachineId,
+    boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
+) -> bool {
+    let mut visited = Facts::<MachineId, ()>::default();
+    let mut stack = vec![target];
+    while let Some(current) = stack.pop() {
+        let Some(machine) = module.machine(current) else {
+            continue;
+        };
+        let mut visit_call = |callee: TargetMachineCallable| {
+            if let Some(SelectedCall::Local(callee_id)) = SelectedCall::resolve(callee, boundary) {
+                if callee_id == target {
+                    return true;
+                }
+                if visited.insert(callee_id, ()).is_none() {
+                    stack.push(callee_id);
+                }
+            }
+            false
+        };
+        for block in &machine.blocks {
+            for op in &block.operations {
+                if let Some(call) = op.declared_invocation()
+                    && visit_call(call.callee)
+                {
+                    return true;
+                }
+            }
+            if let Some((_, call)) = block.terminator.declared_invocation()
+                && visit_call(call.callee)
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn op_may_block(
@@ -443,7 +474,9 @@ fn mutated_atomic_fields(
                                 if let Some(origins) = place_origin.get(&source.place).cloned() {
                                     let projected: Vec<ParamPath> = origins
                                         .into_iter()
-                                        .map(|(p, pref)| (p, append_path(&pref, &source.path)))
+                                        .filter_map(|(p, pref)| {
+                                            Some((p, append_path(&pref, &source.path)?))
+                                        })
                                         .collect();
                                     record_origins(
                                         &mut place_origin,
@@ -453,35 +486,24 @@ fn mutated_atomic_fields(
                                     );
                                 }
                             }
-                            _ => {
-                                let mut uses = Vec::new();
-                                op.kind.clone().map_structural_uses(&mut |p| {
-                                    if let Some(origins) = place_origin.get(&p) {
-                                        uses.extend(origins.iter().cloned());
-                                    }
-                                    p
-                                });
-                                if !uses.is_empty() {
+                            OperationKind::StructuralLeafCopy { source, path } => {
+                                if let Some(origins) = place_origin.get(source).cloned() {
+                                    let projected: Vec<ParamPath> = origins
+                                        .into_iter()
+                                        .filter_map(|(p, pref)| {
+                                            Some((p, append_path(&pref, path)?))
+                                        })
+                                        .collect();
                                     record_origins(
                                         &mut place_origin,
                                         res.place,
-                                        &uses,
+                                        &projected,
                                         &mut changed,
                                     );
                                 }
                             }
+                            _ => {}
                         }
-                    }
-                    if let OperationKind::StoreStructuralField {
-                        destination, value, ..
-                    } = &op.kind
-                        && let Some(origins) = place_origin.get(&value.place).cloned()
-                    {
-                        let projected: Vec<ParamPath> = origins
-                            .into_iter()
-                            .map(|(p, pref)| (p, append_path(&pref, &value.path)))
-                            .collect();
-                        record_origins(&mut place_origin, *destination, &projected, &mut changed);
                     }
                 }
                 match &block.terminator {
@@ -545,15 +567,22 @@ fn mutated_atomic_fields(
                     {
                         let projected: Vec<ParamPath> = origins
                             .iter()
-                            .map(|(p, pref)| (*p, append_path(pref, &actual.path)))
+                            .filter_map(|(p, pref)| Some((*p, append_path(pref, &actual.path)?)))
                             .collect();
-                        callee_params.push((idx, projected));
+                        if !projected.is_empty() {
+                            callee_params.push((idx, projected));
+                        }
                     }
                 }
                 if !callee_params.is_empty() {
+                    // A non-`Terminates` callee that is not part of a call-graph cycle
+                    // still executes its entry prefix before reaching any internal loop
+                    // or blocking call; `reachable_and_unblocked_blocks` excludes every
+                    // cycle and post-blocking block inside the callee itself.
                     let callee_unblocked = call_unblocked
-                        && callee.contract.termination
-                            == semantic_vocabulary::Termination::Terminates;
+                        && (callee.contract.termination
+                            == semantic_vocabulary::Termination::Terminates
+                            || !is_in_call_cycle(module, callee_id, boundary));
                     worklist.push((callee_id, callee_unblocked, callee_params));
                 }
             }
@@ -563,15 +592,47 @@ fn mutated_atomic_fields(
                 continue;
             }
             let mut op_unblocked = caller_unblocked && unblocked_blocks.get(&block.id).is_some();
+            let mut block_scalars: Facts<semantic_vocabulary::ValueId, super::Scalar> =
+                Facts::default();
             for op in &block.operations {
+                if let Some(value) = super::spin::constant(op) {
+                    if let Some(res) = op.result.scalar() {
+                        block_scalars.insert(res.id, value);
+                    }
+                    continue;
+                }
                 if let OperationKind::AtomicAccess {
                     place, path, event, ..
                 } = &op.kind
                     && let Some(origins) = place_origin.get(place)
                 {
-                    if !matches!(event, AtomicAccessEvent::Load { .. }) {
+                    let is_enabling_write = match event {
+                        AtomicAccessEvent::Store { .. } | AtomicAccessEvent::Swap { .. } => true,
+                        AtomicAccessEvent::ReadModifyWrite {
+                            operation:
+                                terminal_psi::AtomicReadModifyWrite::FetchAdd
+                                | terminal_psi::AtomicReadModifyWrite::FetchSub
+                                | terminal_psi::AtomicReadModifyWrite::FetchOr
+                                | terminal_psi::AtomicReadModifyWrite::FetchXor,
+                            operand,
+                            ..
+                        } => block_scalars.get(operand).is_some_and(|s| {
+                            !matches!(
+                                s,
+                                super::Scalar::Integer {
+                                    value: semantic_vocabulary::IntegerValue::Unsigned(0)
+                                        | semantic_vocabulary::IntegerValue::Signed(0),
+                                    ..
+                                } | super::Scalar::Boolean(false)
+                            )
+                        }),
+                        _ => false,
+                    };
+                    if is_enabling_write {
                         for (p, pref) in origins {
-                            let full_path = append_path(pref, path);
+                            let Some(full_path) = append_path(pref, path) else {
+                                continue;
+                            };
                             if let Some(existing) = mutated
                                 .iter_mut()
                                 .find(|(ep, epath, _)| ep == p && *epath == full_path)
@@ -582,9 +643,19 @@ fn mutated_atomic_fields(
                             }
                         }
                     }
-                    if !op_unblocked && !matches!(event, AtomicAccessEvent::Store { .. }) {
+                    if !op_unblocked
+                        && matches!(
+                            event,
+                            AtomicAccessEvent::Load { .. }
+                                | AtomicAccessEvent::CompareExchange { .. }
+                                | AtomicAccessEvent::CompareExchangeOnce { .. }
+                        )
+                    {
                         for (p, pref) in origins {
-                            let entry_path = (*p, append_path(pref, path));
+                            let Some(full_path) = append_path(pref, path) else {
+                                continue;
+                            };
+                            let entry_path = (*p, full_path);
                             if !blocked_wait_fields.contains(&entry_path) {
                                 blocked_wait_fields.push(entry_path);
                             }
@@ -637,9 +708,232 @@ fn propagate_edge_origins(
         {
             let projected: Vec<ParamPath> = origins
                 .into_iter()
-                .map(|(p, pref)| (p, append_path(&pref, &arg.path)))
+                .filter_map(|(p, pref)| Some((p, append_path(&pref, &arg.path)?)))
                 .collect();
             record_origins(place_origin, formal.place, &projected, changed);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use language_core::atomic::MemoryOrdering;
+    use semantic_vocabulary::{
+        ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue, ScalarType,
+        StructuralPlaceKind, StructuralTypeId, Termination, ValueId,
+    };
+    use terminal_psi::{
+        Block, MachineContract, Operation, OperationResult, RegisterTargetApplicability,
+        StructuralMultiplicity, StructuralParameterDeclaration, StructuralPathSegment,
+        StructuralPlaceDeclaration, TerminalIdentityIndex, TerminalMachineResult, ValueDeclaration,
+    };
+
+    fn non_terminating_wrapper_module(cyclic_callee: bool) -> TerminalModule {
+        let entry_id = MachineId::new(1).unwrap();
+        let helper_id = MachineId::new(2).unwrap();
+        let state_ty = StructuralTypeId::new(1).unwrap();
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let field = |n| StructuralPathSegment::Field(TerminalIdentityIndex(n));
+
+        let shared_param = |place: PlaceId| StructuralParameterDeclaration {
+            place,
+            position: 0,
+            structural_type: state_ty,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::SharedBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        };
+        let shared_arg = |place: PlaceId| StructuralArgument {
+            place,
+            path: Vec::new(),
+            access: StructuralAccess::SharedBorrow,
+        };
+
+        // Entry machine: delegates straight to `helper(&shared)`.
+        let p_entry = PlaceId::new(1).unwrap();
+        let b_entry = BlockId::new(1).unwrap();
+        let mut entry_block = Block::plain(
+            b_entry,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        entry_block.operations.push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::CallUnit {
+                callee: helper_id,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: vec![shared_arg(p_entry)],
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        ));
+        let mut entry_contract = MachineContract::empty(ContractId::new(1).unwrap());
+        entry_contract.termination = Termination::NoGuarantee;
+        entry_contract.result = TerminalMachineResult::Unit;
+        entry_contract.structural_parameters = vec![shared_param(p_entry)];
+        let entry_machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: entry_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: p_entry,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }],
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: b_entry,
+            blocks: vec![entry_block],
+            contract: entry_contract,
+        };
+
+        // Helper machine: writes field 1 before entering a spin loop loading field 2.
+        // When `cyclic_callee` is true, it also calls itself, forming a call-graph cycle.
+        let p_helper = PlaceId::new(2).unwrap();
+        let b_start = BlockId::new(2).unwrap();
+        let b_spin = BlockId::new(3).unwrap();
+        let v_one = ValueId::new(1).unwrap();
+        let v_loaded = ValueId::new(2).unwrap();
+
+        let mut start_block = Block::plain(
+            b_start,
+            Vec::new(),
+            Terminator::Jump {
+                edge: EdgeId::new(2).unwrap(),
+                target: b_spin,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        start_block.operations.push(Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                id: v_one,
+                scalar_type: ScalarType::Integer(u64_ty),
+                qualifications: Default::default(),
+            }),
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(1),
+            },
+        ));
+        start_block.operations.push(Operation::unsuspended(
+            OperationId::new(3).unwrap(),
+            OperationResult::Unit,
+            OperationKind::AtomicAccess {
+                place: p_helper,
+                path: vec![field(1)],
+                event: AtomicAccessEvent::Store {
+                    value: v_one,
+                    ordering: MemoryOrdering::Publish,
+                },
+                resident_obligation: None,
+            },
+        ));
+
+        let mut spin_block = Block::plain(
+            b_spin,
+            Vec::new(),
+            Terminator::Jump {
+                edge: EdgeId::new(3).unwrap(),
+                target: b_spin,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        spin_block.operations.push(Operation::unsuspended(
+            OperationId::new(4).unwrap(),
+            OperationResult::Scalar(ValueDeclaration {
+                id: v_loaded,
+                scalar_type: ScalarType::Integer(u64_ty),
+                qualifications: Default::default(),
+            }),
+            OperationKind::AtomicAccess {
+                place: p_helper,
+                path: vec![field(2)],
+                event: AtomicAccessEvent::Load {
+                    ordering: MemoryOrdering::Receive,
+                },
+                resident_obligation: None,
+            },
+        ));
+        if cyclic_callee {
+            spin_block.operations.push(Operation::unsuspended(
+                OperationId::new(5).unwrap(),
+                OperationResult::Unit,
+                OperationKind::CallUnit {
+                    callee: helper_id,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: vec![shared_arg(p_helper)],
+                    claim_transfers: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+            ));
+        }
+
+        let mut helper_contract = MachineContract::empty(ContractId::new(2).unwrap());
+        helper_contract.termination = Termination::NoGuarantee;
+        helper_contract.result = TerminalMachineResult::Unit;
+        helper_contract.structural_parameters = vec![shared_param(p_helper)];
+        let helper_machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: helper_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: p_helper,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }],
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: b_start,
+            blocks: vec![start_block, spin_block],
+            contract: helper_contract,
+        };
+
+        let mut module = TerminalModule::for_entry(entry_id);
+        module.machines = vec![entry_machine, helper_machine];
+        module
+    }
+
+    #[test]
+    fn acyclic_non_terminating_callee_keeps_unblocked_startup_write_while_call_cycle_stays_blocked()
+    {
+        let field = |n| StructuralPathSegment::Field(TerminalIdentityIndex(n));
+        let no_boundary = |_: BoundaryMachineId| None;
+
+        let acyclic = non_terminating_wrapper_module(false);
+        let (mutated, waits) = mutated_atomic_fields(&acyclic, &acyclic.machines[0], &no_boundary);
+        assert_eq!(mutated, vec![(0, vec![field(1)], true)]);
+        assert_eq!(waits, vec![(0, vec![field(2)])]);
+
+        let cyclic = non_terminating_wrapper_module(true);
+        let (mutated, waits) = mutated_atomic_fields(&cyclic, &cyclic.machines[0], &no_boundary);
+        assert_eq!(mutated, vec![(0, vec![field(1)], false)]);
+        assert_eq!(waits, vec![(0, vec![field(2)])]);
     }
 }

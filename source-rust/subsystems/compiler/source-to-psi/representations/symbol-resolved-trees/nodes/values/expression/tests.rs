@@ -244,15 +244,17 @@ fn expression_table_copies_table_payloads_without_tree_roundtrip() {
             value: open,
         },
     ]);
-    let root = source.insert(ExpressionNode::StructLiteral(TableStructLiteral {
-        zero_omitted_fields: false,
-        application_type: Default::default(),
-        type_name: DiagnosticName::generated("Room"),
-        type_symbol: SymbolHandle::from_arena_index(5),
-        case_name: None,
-        case_symbol: None,
-        fields,
-    }));
+    let root = source.insert(ExpressionNode::StructLiteral(Box::new(
+        TableStructLiteral {
+            zero_omitted_fields: false,
+            application_type: Default::default(),
+            type_name: DiagnosticName::generated("Room"),
+            type_symbol: SymbolHandle::from_arena_index(5),
+            case_name: None,
+            case_symbol: None,
+            fields,
+        },
+    )));
 
     let mut copied = ExpressionTable::new();
     let copied_root = copied.copy_from(&source, root);
@@ -615,7 +617,7 @@ fn insert_every_node_kind(table: &mut ExpressionTable) -> super::ExpressionHandl
         CompilerDerivedSelectionPartition::from_compiler_ordinal(9),
     );
     let arguments = table.insert_expression_handles([array, cast]);
-    let call = table.insert(ExpressionNode::Call(TableCallExpression {
+    let call = table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
         // This nominal call carries its declaration in target_symbol.
         callee: super::ExpressionHandle::invalid(),
         target_is_static: true,
@@ -625,11 +627,12 @@ fn insert_every_node_kind(table: &mut ExpressionTable) -> super::ExpressionHandl
         callback_result_relation: SymbolHandle::invalid(),
         target: DiagnosticName::generated("measure"),
         requirement_application: arena::Handle::invalid(),
+        lifetime_arguments: Box::from([DiagnosticName::generated("scope")]),
         machine_arguments: Box::default(),
         arguments,
         evidence_arguments: Box::from([DiagnosticName::generated("witness")]),
         operational_acknowledgement: Default::default(),
-    }));
+    })));
     table.set_source_span(call, span(30));
     table.attach_authored_selection_occurrences(call, [call_occurrence, root_occurrence]);
     table.set_authored_expression_exposure(
@@ -682,15 +685,17 @@ fn insert_every_node_kind(table: &mut ExpressionTable) -> super::ExpressionHandl
             value: cell,
         },
     ]);
-    let literal = table.insert(ExpressionNode::StructLiteral(TableStructLiteral {
-        zero_omitted_fields: false,
-        application_type: Default::default(),
-        type_name: DiagnosticName::generated("Room"),
-        type_symbol: SymbolHandle::from_arena_index(11),
-        case_name: Some(DiagnosticName::generated("Open")),
-        case_symbol: Some(SymbolHandle::from_arena_index(12)),
-        fields,
-    }));
+    let literal = table.insert(ExpressionNode::StructLiteral(Box::new(
+        TableStructLiteral {
+            zero_omitted_fields: false,
+            application_type: Default::default(),
+            type_name: DiagnosticName::generated("Room"),
+            type_symbol: SymbolHandle::from_arena_index(11),
+            case_name: Some(DiagnosticName::generated("Open")),
+            case_symbol: Some(SymbolHandle::from_arena_index(12)),
+            fields,
+        },
+    )));
     table.set_source_span(literal, span(60));
 
     let counter = insert_name(table, &["cell"], &[], SymbolHandle::invalid());
@@ -701,7 +706,7 @@ fn insert_every_node_kind(table: &mut ExpressionTable) -> super::ExpressionHandl
         qualifier_symbol: SymbolHandle::invalid(),
         member: DiagnosticName::generated("count"),
         position: None,
-        case_variant: Some(DiagnosticName::generated("Full")),
+        case_variant: Some(Box::new(DiagnosticName::generated("Full"))),
     }));
     let borrowed = table.insert(ExpressionNode::Borrow(TableBorrowExpression {
         target: count,
@@ -791,7 +796,7 @@ expression #31 = ArrayLiteral(#7+2) at 0:0..0 exposure None partition None occur
 expression #32 = Boolean(true) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #33 = Unary(TableUnaryExpression { operator: LogicalNot, operand: #32 }) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #34 = Cast(TableCastExpression { value: #33, target_type: #5, target_label: #11+1, domain: Exact, semantic_domain: #12+1, semantic_domain_arguments: #0@0+0, semantic_domain_symbol: #6, form: Value }) at 7:40..45 exposure None partition Some(CompilerDerivedSelectionPartition(9)) occurrences #0@0+0
-expression #35 = Call(TableCallExpression { callee: #0@0, target_is_static: true, authored_call_binding: None, receiver: #28, target_symbol: #7, callback_result_relation: #0@0, target: "measure", requirement_application: #0@0, machine_arguments: [], arguments: #5+2, evidence_arguments: ["witness"], operational_acknowledgement: CallOperationalAcknowledgement { origin: Source, acknowledges_suspend: false, acknowledges_block: false } }) at 7:30..35 exposure Some(PublicInterface) partition None occurrences #6+2
+expression #35 = Call(TableCallExpression { callee: #0@0, target_is_static: true, authored_call_binding: None, receiver: #28, target_symbol: #7, callback_result_relation: #0@0, target: "measure", requirement_application: #0@0, lifetime_arguments: ["scope"], machine_arguments: [], arguments: #5+2, evidence_arguments: ["witness"], operational_acknowledgement: CallOperationalAcknowledgement { origin: Source, acknowledges_suspend: false, acknowledges_block: false, suspend_modality: Never, block_modality: Never } }) at 7:30..35 exposure Some(PublicInterface) partition None occurrences #6+2
 expression #36 = Integer(IntegerLiteral { text: "0", landing: None }) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #37 = Range(TableRangeExpression { start: #36, end: #0@0, end_inclusive: false }) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #38 = String([72, 97, 108, 108]) at 0:0..0 exposure None partition None occurrences #0@0+0

@@ -46,6 +46,7 @@ use {omega}/language/core/fence_ordering.omg;
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/activation.omg;
 use {omega}/language/core/task.omg;
+use {omega}/language/core/never.omg;
 
 data Cells {
     b: AtomicBool;
@@ -63,7 +64,7 @@ data Cells {
 
 data CellsRef<'s> { cells: @'s Cells; }
 
-machine fail() -> u8 crashes? Abort { crash Abort; }
+machine fail() -> |never|::Never crashes? Abort { crash Abort; }
 
 machine fence_producer<'s>(r: CellsRef<'s>) -> u8 {
     r.cells.payload.store(0x1234_5678u64, NoOrdering);

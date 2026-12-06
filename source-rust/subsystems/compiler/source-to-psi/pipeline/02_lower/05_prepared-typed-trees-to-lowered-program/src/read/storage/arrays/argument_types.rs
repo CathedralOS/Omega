@@ -91,28 +91,37 @@ impl Program<'_> {
                     {
                         return false;
                     }
-                    return actual_fields.iter().zip(expected_fields).all(|(af, ef)| {
+                    let mut matched_descendant = false;
+                    for (af, ef) in actual_fields.iter().zip(expected_fields) {
                         if af.identity != ef.identity || af.byte_predicates != ef.byte_predicates {
                             return false;
                         }
                         if af.value_type == ef.value_type {
-                            return true;
+                            continue;
                         }
                         match (af.value_type, ef.value_type) {
                             (
                                 ValueType::Record(a_st, a_qual, a_reg),
                                 ValueType::Record(e_st, e_qual, e_reg),
-                            ) if a_qual == e_qual && a_reg == e_reg => self
-                                .array_storage_matches_depth(
+                            ) if a_qual == e_qual
+                                && a_reg == e_reg
+                                && self.array_storage_matches_depth(
                                     a_st,
                                     e_st,
                                     length_matches,
                                     leaf_matches,
                                     step + 1,
-                                ),
-                            _ => false,
+                                ) =>
+                            {
+                                matched_descendant = true;
+                            }
+                            _ => return false,
                         }
-                    });
+                    }
+                    // Records with identical field types (such as phantom-indexed data
+                    // like `Bucket<M>` vs `Bucket<N>`) differ only in nominal indices,
+                    // not array extents; leave them to nominal/same-family checking.
+                    return matched_descendant;
                 }
                 _ => return false,
             }

@@ -634,7 +634,7 @@ pub(super) fn walk(
         }
     }
     let (reference_graph, mut references) = if needs_storage_flow {
-        let walks = walks.ok_or(Error::unsupported(
+        let walks = walks.ok_or(Error::malformed(
             "conditional storage analysis requires its exact module",
         ))?;
         // Element references through slices track both slice backing and reference residence.

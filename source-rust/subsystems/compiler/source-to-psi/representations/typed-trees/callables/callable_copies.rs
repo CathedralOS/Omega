@@ -146,11 +146,11 @@ impl<'source, 'target, 'records> TypeCopy<'source, 'target, 'records> {
                     *type_reference = self.ty(*type_reference)
                 }
                 TypeParameterKind::Proof { contract } => {
-                    *contract = self.signature(contract.clone())
+                    **contract = self.signature((**contract).clone())
                 }
                 TypeParameterKind::Machine { contract } => match contract {
                     MachineParameterContract::Structural(required) => {
-                        *required = self.signature(required.clone())
+                        **required = self.signature((**required).clone())
                     }
                     MachineParameterContract::Nominal {
                         receiving_arguments,
@@ -890,10 +890,10 @@ mod build_request_copy_tests {
             });
         let prepared = source
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 build_selection: preparation,
                 ..Default::default()
-            }));
+            })));
         source
             .expression_table
             .retain_build_selection_inputs(
@@ -911,11 +911,11 @@ mod build_request_copy_tests {
             .insert_expression_handles([prepared]);
         let commit = source
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 build_selection: request,
                 arguments,
                 ..Default::default()
-            }));
+            })));
         source
             .expression_table
             .retain_build_selection_inputs(

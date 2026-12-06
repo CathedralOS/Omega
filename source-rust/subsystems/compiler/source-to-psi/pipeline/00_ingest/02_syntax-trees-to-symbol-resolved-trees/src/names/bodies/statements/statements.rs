@@ -110,10 +110,7 @@ fn assign_machine_references(
         }
         let machine_symbol = machine.symbol;
         let machine_type_parameters = machine.type_parameters;
-        let data_definition = program
-            .resolution_indexes
-            .data_definition_position(data_definitions, machine.attached_data_symbol)
-            .map(|position| &data_definitions[position as usize]);
+        let data_definition = data_definitions.by_symbol(machine.attached_data_symbol);
         let inherited_data_members = data_definition
             .map(|data_definition| data_members.span_or_empty(data_definition.members));
         let invocation_scope = crate::names::scopes::declaration_type_scope(
@@ -141,7 +138,6 @@ fn assign_machine_references(
         let machine_scope = MachineScope {
             attached_machines,
             binder_roles,
-            resolution_indexes: &program.resolution_indexes,
             symbol: machine_symbol,
             lexical_requirements: trait_scopes.machine_requirements(machine.symbol),
             type_parameters: &lexical_type_parameters,

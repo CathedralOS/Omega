@@ -37,7 +37,7 @@ public machine parse(input:@mutable Input) -> bool reaches |process_authority|::
  machine byte(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,character:i32) -> bool blocks? terminates? {
   transition character >= 48 && character <= 57 { true -> blocks? digit(input,bytes,character), false -> blocks? symbol(input,bytes,character) }
  }
- machine digit(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,character:i32) -> bool blocks? terminates? {
+ machine digit(input:@mutable Input,bytes:u32 in |numeric_policy|::Saturating,character:i32) -> bool requires character >= 48 && character <= 57 blocks? terminates? {
   let value:u64 in |numeric_policy|::Wrapping=(character as u64 + |numeric_policy|::Wrapping)-48;
   input.active=true;
   transition input.exponent_mode { true -> blocks? exponent(input,bytes,value), false -> blocks? mantissa(input,bytes,value) }

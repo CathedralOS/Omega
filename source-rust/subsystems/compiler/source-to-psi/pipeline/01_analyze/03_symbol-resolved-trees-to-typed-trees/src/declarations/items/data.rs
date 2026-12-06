@@ -108,7 +108,7 @@ fn lower_data_definition_contents(
                         ))
                     })
                     .transpose()?;
-                Ok::<_, Diagnostic>(typed::data::QuotientDefinition {
+                Ok::<_, Diagnostic>(Box::new(typed::data::QuotientDefinition {
                     carrier: lower_type_reference_into_table(lowerer, &quotient.carrier)?,
                     relation: lower_names(&quotient.relation),
                     relation_symbol: quotient.relation_symbol,
@@ -143,7 +143,7 @@ fn lower_data_definition_contents(
                             })
                         })
                         .transpose()?,
-                })
+                }))
             })
             .transpose()?,
         requires_facts: lower_proof_facts(lowerer, data_definition.requires_facts)?,

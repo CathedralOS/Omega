@@ -7,13 +7,16 @@ version.workspace = true
 [lib]
 path = "allocate_registers.rs"
 
+[features]
+test-support = []
+
 [dependencies]
 rayon = "1.11"
 worker-budget = { path = "../../../../foundation/worker-budget" }
 selected-body = { path = "../../../representations/selected-instructions/published" }
-allocated-body = { path = "../../../representations/register-homes/published" }
-allocated-body-issuer = { path = "../../../representations/register-homes/published/issuer" }
+post-allocation-machine = { path = "../../../representations/post-allocation-machine" }
 operation-evidence = { path = "../../../representations/operation-evidence" }
+operation-operands = { path = "../../../representations/operation-operands" }
 physical-program = { path = "../../../representations/post-allocation-machine/body-facts" }
 optimization-core = { path = "../../../representations/optimization-records" }
 register-environment = { path = "../../../targets/register-environment" }
@@ -23,8 +26,16 @@ selected-instructions = { path = "../../../representations/selected-instructions
 target = { path = "../../../targets/target" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 terminal-psi = { path = "../../../../psi" }
+terminal-semantics = { path = "../../../../psi/semantics" }
 selected-instruction-analyses = { path = "../../../representations/selected-instructions/analyses" }
-
-[dev-dependencies]
-operation-operands = { path = "../../../representations/operation-operands" }
+runtime-abi = { path = "../../../targets/runtime-abi" }
+installation-admission = { path = "../../../verification/installation-admission" }
+structural-storage-queries = { path = "../../../representations/structural-storage/queries" }
 target-vocabulary = { path = "../../../representations/target-operations/target-vocabulary" }
+physical-recipes = { path = "../../../representations/selected-instructions/physical-recipes" }
+frame-admission = { path = "../../../representations/machine-code/frame-admission" }
+machine-code = { path = "../../../representations/machine-code" }
+target-x86_64 = { path = "../../../targets/target-x86_64" }
+target-aarch64 = { path = "../../../targets/target-aarch64" }
+calling-conventions = { path = "../../../targets/calling-conventions" }
+diagnostics = { path = "../../../../../../foundation/diagnostics" }

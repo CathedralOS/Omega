@@ -211,7 +211,7 @@ impl ExpressionTable {
                         }
                     })
                     .collect();
-                self.insert(ExpressionNode::Call(TableCallExpression {
+                self.insert(ExpressionNode::Call(Box::new(TableCallExpression {
                     callee,
                     target_is_static: call.target_is_static,
                     authored_call_binding: call.authored_call_binding,
@@ -220,11 +220,12 @@ impl ExpressionTable {
                     callback_result_relation: call.callback_result_relation,
                     target: call.target,
                     requirement_application: call.requirement_application,
+                    lifetime_arguments: call.lifetime_arguments,
                     machine_arguments,
                     arguments,
                     evidence_arguments: call.evidence_arguments,
                     operational_acknowledgement: call.operational_acknowledgement,
-                }))
+                })))
             }
             ExpressionNode::Float(value) => self.insert(ExpressionNode::Float(value)),
             ExpressionNode::UndeterminedNaN(format) => {
@@ -311,7 +312,7 @@ impl ExpressionTable {
             }
             ExpressionNode::RequirementBinding(binding) => {
                 let machine = self.copy_graph(source, binding.machine, copies);
-                self.insert(ExpressionNode::RequirementBinding(
+                self.insert(ExpressionNode::RequirementBinding(Box::new(
                     crate::expression::TableRequirementBinding {
                         machine,
                         trait_name: binding.trait_name,
@@ -322,19 +323,21 @@ impl ExpressionTable {
                         requirement: binding.requirement,
                         requirement_symbol: binding.requirement_symbol,
                     },
-                ))
+                )))
             }
             ExpressionNode::StructLiteral(literal) => {
                 let fields = self.copy_struct_literal_fields(source, literal.fields, copies);
-                self.insert(ExpressionNode::StructLiteral(TableStructLiteral {
-                    zero_omitted_fields: literal.zero_omitted_fields,
-                    application_type: literal.application_type,
-                    type_name: literal.type_name,
-                    type_symbol: literal.type_symbol,
-                    case_name: literal.case_name,
-                    case_symbol: literal.case_symbol,
-                    fields,
-                }))
+                self.insert(ExpressionNode::StructLiteral(Box::new(
+                    TableStructLiteral {
+                        zero_omitted_fields: literal.zero_omitted_fields,
+                        application_type: literal.application_type,
+                        type_name: literal.type_name,
+                        type_symbol: literal.type_symbol,
+                        case_name: literal.case_name,
+                        case_symbol: literal.case_symbol,
+                        fields,
+                    },
+                )))
             }
             ExpressionNode::String(value) => self.insert(ExpressionNode::String(value)),
             ExpressionNode::Unary(unary) => {

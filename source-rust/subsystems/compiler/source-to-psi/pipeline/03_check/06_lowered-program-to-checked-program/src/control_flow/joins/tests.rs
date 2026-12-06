@@ -685,3 +685,202 @@ fn nested_transitions_preserve_monotone_parameter_bounds_in_ensures() {
         "decrementing s must not prove result >= s: {negative:?}"
     );
 }
+
+#[test]
+fn single_arrival_domain_drop_keeps_parameter_identity_after_predecessor_join_weakens() {
+    let source = r#"
+        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+        public machine number(value: i64 in |numeric_policy|::Wrapping)
+        terminates?
+        {
+            transition { _ -> digits(value, 1000000000000000000i64 as + |numeric_policy|::Wrapping, false) }
+            machine digits(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool)
+            terminates?
+            requires (divisor as - |numeric_policy|::Wrapping) >= 1
+            {
+                let digit: i64 in |numeric_policy|::Wrapping = value / divisor;
+                transition (digit as - |numeric_policy|::Wrapping) != 0 || started || (divisor as - |numeric_policy|::Wrapping) == 1 {
+                    true -> emit(value, divisor, digit),
+                    false -> advance(value, divisor, false)
+                }
+            }
+            machine emit(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, digit: i64 in |numeric_policy|::Wrapping)
+            terminates?
+            requires (divisor as - |numeric_policy|::Wrapping) >= 1
+            {
+                transition { _ -> advance(value % divisor, divisor, true) }
+            }
+            machine advance(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool) terminates? {
+                transition (divisor as - |numeric_policy|::Wrapping) >= 10 {
+                    true -> digits(value, divisor / 10, started),
+                    false -> done()
+                }
+            }
+            machine done() {}
+        }
+    "#;
+    let positive = judged_with_core(source);
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "guard divisor >= 10 must prove wrapping divisor / 10 >= 1 across domain-drop block: {positive:?}"
+    );
+
+    let broken = source.replace(
+        "(divisor as - |numeric_policy|::Wrapping) >= 10",
+        "(divisor as - |numeric_policy|::Wrapping) >= 9",
+    );
+    let negative = judged_with_core(&broken);
+    assert!(
+        negative
+            .iter()
+            .any(|verdict| !matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "guard divisor >= 9 must not prove divisor / 10 >= 1: {negative:?}"
+    );
+}
+
+#[test]
+fn inline_match_preserves_interval_bounds_and_boolean_equality_guards() {
+    let source = r#"
+        public machine prefix_and_bool_eq(
+            edge: @[u8],
+            has_top: bool,
+            suffix_len: u32,
+            row_odd: bool,
+            col_odd: bool,
+            comps: u64
+        ) -> u64
+        requires edge.length >= 4u64 && (comps == 1u64 || comps == 3u64 || comps == 4u64)
+        ensures result >= 1u64 && result <= 12u64
+        terminates? {
+            let top: u64 = match has_top {
+                true -> 4u64,
+                false -> 0u64
+            };
+            let prefix: @[u8] = @edge[0u64..top];
+            let started: u32 = match suffix_len == 0u32 {
+                true -> 1u32,
+                false -> suffix_len
+            };
+            let dec: u32 = started - 1u32;
+            let same_parity: u64 = match row_odd == col_odd {
+                true -> 2u64,
+                false -> 1u64
+            };
+            match prefix.length <= 4u64 && dec <= suffix_len {
+                true -> comps + same_parity,
+                false -> comps
+            }
+        }
+    "#;
+    let positive = judged_with_core(source);
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "{positive:?}"
+    );
+
+    // Negative twin: `comps == 1 || 3 || 5` does not prove `comps <= 4`.
+    let negative_source = r#"
+        public machine bad_disjunction(comps: u64) -> u64
+        requires comps == 1u64 || comps == 3u64 || comps == 5u64
+        ensures result <= 4u64
+        terminates? {
+            comps
+        }
+    "#;
+    let negative = judged_with_core(negative_source);
+    assert!(
+        negative.iter().any(|verdict| matches!(
+            verdict,
+            crate::RouteVerdict::Rejected { unproved, .. }
+                if unproved
+                    .iter()
+                    .any(|failure| matches!(failure.kind, ObligationKind::NormalGuarantee { .. }))
+        )),
+        "comps == 5 must fail result <= 4: {negative:?}"
+    );
+}
+
+#[test]
+fn sequential_match_refutes_contradictory_disjunction_arms_without_assumption_shift() {
+    let source = r#"
+        machine resolve_cues_off(a: u64, b: u64, c: u64) -> u64
+        requires b <= c terminates? { b }
+
+        machine resolve_cues_end(a: u64, b: u64, c: u64) -> u64
+        requires b <= c terminates? { c }
+
+        public machine read_dur(
+            src_len: u64,
+            seg_start: u64,
+            seg_end: u64,
+            cues_off: u64,
+            cues_end: u64,
+            seek_cues_rel: u64,
+            has_seek_cues: bool
+        ) -> u64
+        requires seg_start <= seg_end && seg_end <= src_len && src_len <= 1073741824u64
+        terminates? {
+            let resolved_coff: u64 = match cues_off == 0u64 && has_seek_cues && seek_cues_rel <= seg_end - seg_start {
+                true -> resolve_cues_off(src_len, seg_start + seek_cues_rel, seg_end),
+                false -> cues_off
+            };
+            let resolved_cend: u64 = match cues_off == 0u64 && resolved_coff != 0u64 {
+                true -> resolve_cues_end(src_len, seg_start + seek_cues_rel, seg_end),
+                false -> cues_end
+            };
+            resolved_coff ^ resolved_cend
+        }
+    "#;
+    let positive = judged_with_core(source);
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "{positive:?}"
+    );
+
+    // Negative twin: omitting `seek_cues_rel <= seg_end - seg_start` leaves `seg_start + seek_cues_rel <= seg_end` unproved.
+    let negative_source = r#"
+        machine resolve_cues_off(a: u64, b: u64, c: u64) -> u64
+        requires b <= c terminates? { b }
+
+        machine resolve_cues_end(a: u64, b: u64, c: u64) -> u64
+        requires b <= c terminates? { c }
+
+        public machine read_dur(
+            src_len: u64,
+            seg_start: u64,
+            seg_end: u64,
+            cues_off: u64,
+            cues_end: u64,
+            seek_cues_rel: u64,
+            has_seek_cues: bool
+        ) -> u64
+        requires seg_start <= seg_end && seg_end <= src_len && src_len <= 1073741824u64
+        terminates? {
+            let resolved_coff: u64 = match cues_off == 0u64 && has_seek_cues && seek_cues_rel <= seg_end {
+                true -> resolve_cues_off(src_len, seg_start, seg_end),
+                false -> cues_off
+            };
+            let resolved_cend: u64 = match cues_off == 0u64 && resolved_coff != 0u64 {
+                true -> resolve_cues_end(src_len, seg_start + seek_cues_rel, seg_end),
+                false -> cues_end
+            };
+            resolved_coff ^ resolved_cend
+        }
+    "#;
+    let negative = judged_with_core(negative_source);
+    assert!(
+        negative.iter().any(|verdict| matches!(
+            verdict,
+            crate::RouteVerdict::Rejected { unproved, .. }
+                if !unproved.is_empty()
+        )),
+        "missing seg_end - seg_start guard must reject: {negative:?}"
+    );
+}

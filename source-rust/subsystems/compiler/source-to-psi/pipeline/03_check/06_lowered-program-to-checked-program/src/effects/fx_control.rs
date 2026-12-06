@@ -3,13 +3,21 @@
 //! (`wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions`).
 
 use crate::refusal;
-use semantic_vocabulary::{BlockId, OperationId, PlaceId, StructuralPlaceKind};
+use semantic_vocabulary::{
+    BlockId, CanonicalStructuralPathSegment, OperationId, PlaceId, StructuralPlaceKind,
+};
+use std::collections::BTreeSet;
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{Checked, Construct, RefusalReason};
 use terminal_psi::{
-    FxStateOperation, Operation, OperationKind, RegisterAccessEvent, StructuralStorageUse,
-    TerminalMachine, Terminator,
+    FxStateOperation, Operation, OperationKind, RegisterAccessEvent, StructuralPathSegment,
+    StructuralStorageUse, TerminalMachine, Terminator,
 };
+
+type CanonicalImageKey = (
+    PlaceId,
+    Vec<CanonicalStructuralPathSegment<terminal_psi::TerminalIdentityIndex>>,
+);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ControlState {
@@ -20,35 +28,31 @@ enum ControlState {
 #[derive(Clone, PartialEq, Eq)]
 struct State {
     control: ControlState,
-    /// Dense table indexed by `PlaceId` marking unaliased local roots currently
-    /// holding a canonical `fxsave64` image captured while
+    /// Set of resolved `(root, static_path)` locations on exclusive storage
+    /// currently holding a canonical `fxsave64` image captured while
     /// `control == ControlState::Canonical` and unmodified since.
-    canonical_images: Vec<bool>,
+    canonical_images: BTreeSet<CanonicalImageKey>,
 }
 
 impl State {
-    fn entry(place_slots: usize) -> Self {
+    fn entry() -> Self {
         Self {
             control: ControlState::Canonical,
-            canonical_images: vec![false; place_slots],
+            canonical_images: BTreeSet::new(),
         }
     }
 
-    fn slot(place: PlaceId) -> usize {
-        usize::try_from(place.get()).unwrap_or(usize::MAX)
+    fn invalidate_root(&mut self, root: PlaceId) {
+        self.canonical_images.retain(|(place, _)| *place != root);
     }
 
-    fn set_canonical(&mut self, place: PlaceId, canonical: bool) {
-        if let Some(entry) = self.canonical_images.get_mut(Self::slot(place)) {
-            *entry = canonical;
-        }
+    fn mark_canonical(&mut self, key: CanonicalImageKey) {
+        self.invalidate_root(key.0);
+        self.canonical_images.insert(key);
     }
 
-    fn is_canonical(&self, place: PlaceId) -> bool {
-        self.canonical_images
-            .get(Self::slot(place))
-            .copied()
-            .unwrap_or(false)
+    fn is_canonical(&self, key: &CanonicalImageKey) -> bool {
+        self.canonical_images.contains(key)
     }
 
     fn join(&mut self, incoming: &Self) -> bool {
@@ -59,18 +63,130 @@ impl State {
             self.control = ControlState::Arbitrary(op);
             changed = true;
         }
-        for (current, other) in self
-            .canonical_images
-            .iter_mut()
-            .zip(incoming.canonical_images.iter())
-        {
-            if *current && !*other {
-                *current = false;
-                changed = true;
-            }
+        let before = self.canonical_images.len();
+        self.canonical_images
+            .retain(|key| incoming.canonical_images.contains(key));
+        if self.canonical_images.len() != before {
+            changed = true;
         }
         changed
     }
+}
+
+fn descriptor_place_is_immutable(
+    machine: &TerminalMachine,
+    place: PlaceId,
+    producer: OperationId,
+) -> bool {
+    for operation in machine.operations() {
+        if operation.id == producer {
+            continue;
+        }
+        if operation
+            .result
+            .structural()
+            .is_some_and(|result| result.place == place)
+        {
+            return false;
+        }
+        for (used, access) in operation.kind.storage_uses() {
+            let pure_read = access.is_some_and(|op| op.reads_and_writes() == (true, false));
+            if pure_read {
+                continue;
+            }
+            let touches = match used {
+                StructuralStorageUse::Place(used_place) => used_place == place,
+                StructuralStorageUse::Projection(projection) => projection.root == place,
+                StructuralStorageUse::Canonical { root, .. }
+                | StructuralStorageUse::ObservedField { root, .. } => root == place,
+                StructuralStorageUse::Element { .. } | StructuralStorageUse::Type(_) => false,
+            };
+            if touches {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn resolve_storage_location(
+    machine: &TerminalMachine,
+    place: PlaceId,
+    path: &[StructuralPathSegment],
+) -> Option<CanonicalImageKey> {
+    let mut current_place = place;
+    let mut current_path: Vec<StructuralPathSegment> = path.to_vec();
+    for _ in 0..16 {
+        let Some((producer, _)) = machine.producing_operation(current_place) else {
+            break;
+        };
+        if !descriptor_place_is_immutable(machine, current_place, producer.id) {
+            break;
+        }
+        match &producer.kind {
+            OperationKind::MoveStructuralValue { source } => {
+                let mut next_path = source.path.clone();
+                next_path.extend(current_path);
+                current_place = source.place;
+                current_path = next_path;
+            }
+            OperationKind::EstablishReference {
+                source,
+                storage: None,
+            } => {
+                let mut next_path = source.path.clone();
+                if matches!(current_path.first(), Some(StructuralPathSegment::Referent)) {
+                    next_path.extend_from_slice(&current_path[1..]);
+                } else {
+                    next_path.extend(current_path);
+                }
+                current_place = source.place;
+                current_path = next_path;
+            }
+            _ => break,
+        }
+    }
+    let static_path = current_path
+        .iter()
+        .map(|segment| match segment {
+            StructuralPathSegment::Field(field) => {
+                Some(CanonicalStructuralPathSegment::Field(*field))
+            }
+            StructuralPathSegment::Case(case) => Some(CanonicalStructuralPathSegment::Case(*case)),
+            StructuralPathSegment::FixedIndex(index) => {
+                Some(CanonicalStructuralPathSegment::FixedIndex(*index))
+            }
+            StructuralPathSegment::Referent => Some(CanonicalStructuralPathSegment::Referent),
+            StructuralPathSegment::RuntimeIndex { .. }
+            | StructuralPathSegment::AllElements
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::RepresentationView { .. } => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((current_place, static_path))
+}
+
+fn resolve_root_place(machine: &TerminalMachine, place: PlaceId) -> PlaceId {
+    let mut current = place;
+    for _ in 0..16 {
+        let Some((producer, _)) = machine.producing_operation(current) else {
+            break;
+        };
+        if !descriptor_place_is_immutable(machine, current, producer.id) {
+            break;
+        }
+        match &producer.kind {
+            OperationKind::MoveStructuralValue { source }
+            | OperationKind::EstablishReference {
+                source,
+                storage: None,
+            } => {
+                current = source.place;
+            }
+            _ => break,
+        }
+    }
+    current
 }
 
 fn is_exclusive_root(machine: &TerminalMachine, place: PlaceId) -> bool {
@@ -85,6 +201,8 @@ fn is_exclusive_root(machine: &TerminalMachine, place: PlaceId) -> bool {
                         op.kind,
                         OperationKind::EstablishStructuralLocal {}
                             | OperationKind::EstablishZeroedStructural {}
+                            | OperationKind::EstablishRecord { .. }
+                            | OperationKind::EstablishStructuralArray { .. }
                     )
                 })
             }
@@ -133,9 +251,10 @@ fn operation_uses_floating_controls(operation: &Operation) -> bool {
     )
 }
 
-fn invalidated_roots(operation: &Operation, out: &mut Vec<PlaceId>) {
+fn invalidated_roots(machine: &TerminalMachine, operation: &Operation, out: &mut Vec<PlaceId>) {
     if let Some(result) = operation.result.structural() {
         out.push(result.place);
+        out.push(resolve_root_place(machine, result.place));
     }
     for (used, access) in operation.kind.storage_uses() {
         let pure_read = access.is_some_and(|op| op.reads_and_writes() == (true, false));
@@ -151,6 +270,7 @@ fn invalidated_roots(operation: &Operation, out: &mut Vec<PlaceId>) {
         };
         if let Some(root) = root {
             out.push(root);
+            out.push(resolve_root_place(machine, root));
         }
     }
 }
@@ -174,14 +294,8 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
         return Ok(());
     };
 
-    let place_slots = machine
-        .structural_places
-        .iter()
-        .map(|row| usize::try_from(row.id.get()).unwrap_or(0))
-        .max()
-        .map_or(0, |max_id| max_id + 1);
     let mut entry_states: Vec<Option<State>> = vec![None; machine.blocks.len()];
-    entry_states[entry_idx] = Some(State::entry(place_slots));
+    entry_states[entry_idx] = Some(State::entry());
     let mut worklist = vec![entry_idx];
 
     while let Some(idx) = worklist.pop() {
@@ -196,16 +310,23 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                     operation: FxStateOperation::Save,
                     source,
                 } => {
-                    let canonical = source.path.is_empty()
-                        && is_exclusive_root(machine, source.place)
-                        && state.control == ControlState::Canonical;
-                    state.set_canonical(source.place, canonical);
+                    let root = resolve_root_place(machine, source.place);
+                    state.invalidate_root(source.place);
+                    state.invalidate_root(root);
+                    if let Some(key) = resolve_storage_location(machine, source.place, &source.path)
+                        && is_exclusive_root(machine, key.0)
+                        && state.control == ControlState::Canonical
+                    {
+                        state.mark_canonical(key);
+                    }
                 }
                 OperationKind::FxState {
                     operation: FxStateOperation::Restore,
                     source,
                 } => {
-                    if source.path.is_empty() && state.is_canonical(source.place) {
+                    if let Some(key) = resolve_storage_location(machine, source.place, &source.path)
+                        && state.is_canonical(&key)
+                    {
                         state.control = ControlState::Canonical;
                     } else {
                         state.control = ControlState::Arbitrary(operation.id);
@@ -230,9 +351,9 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
                         ));
                     }
                     let mut touched = Vec::new();
-                    invalidated_roots(operation, &mut touched);
+                    invalidated_roots(machine, operation, &mut touched);
                     for place in touched {
-                        state.set_canonical(place, false);
+                        state.invalidate_root(place);
                     }
                 }
             }

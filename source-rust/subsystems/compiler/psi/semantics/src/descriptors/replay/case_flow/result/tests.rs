@@ -18,7 +18,10 @@ fn machine(id: u64, root: u64, successors: &[Vec<u32>]) -> DescriptorMachine {
             place: place(root).root,
             definition: DescriptorDefinition::Local,
         }],
-        place_types: BTreeMap::from([(place(root).root, StructuralTypeId::new(1).unwrap())]),
+        place_types: crate::descriptors::descriptor_results::FlatIdMap::from([(
+            place(root).root,
+            StructuralTypeId::new(1).unwrap(),
+        )]),
         entry: position(0),
         flow: successors
             .iter()
@@ -55,7 +58,7 @@ fn machine(id: u64, root: u64, successors: &[Vec<u32>]) -> DescriptorMachine {
         unsigned_index_literals: Vec::new(),
         payload_scalar_definitions: BTreeMap::new(),
         payload_scalar_postconditions: BTreeMap::new(),
-        payload_scalar_parameters: BTreeMap::new(),
+        payload_scalar_parameters: crate::descriptors::descriptor_results::FlatIdMap::new(),
         scalar_payload_reads: BTreeMap::new(),
         payload_edge_predicates: BTreeMap::new(),
         payload_scalar_bindings: BTreeMap::new(),

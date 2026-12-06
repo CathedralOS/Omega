@@ -75,7 +75,7 @@ pub(super) fn derive_source_evaluated_mechanisms(
     )?;
     let mut admitted_mechanisms = Vec::new();
     let mut cohort_rows: Vec<TerminalAuthorityPolicyRow> = Vec::new();
-    for rows in demanded.into_values() {
+    for rows in demanded {
         let requirement = rows.requirement;
         let Some((provider_plan, row)) = rows.selected_external else {
             continue;
@@ -224,8 +224,9 @@ fn join_import_coverage_rows<'input>(
     installed_calling: &'input [calling_conventions::BoundaryCallingApplication],
     external_binding_rows: &'input [calling_conventions::ExternalBindingRow],
     native_callbacks: &'input [NativeCallbackArgumentProposal],
-) -> Result<BTreeMap<BoundaryMachineId, ImportCoverageRows<'input>>, Vec<Diagnostic>> {
-    let mut boundary_identities = BTreeMap::new();
+) -> Result<Vec<ImportCoverageRows<'input>>, Vec<Diagnostic>> {
+    let mut boundary_identities: Vec<(BoundaryMachineId, &'input str)> =
+        Vec::with_capacity(plan.boundary_machines.len());
     for boundary in &plan.boundary_machines {
         let requirement = plan.identities.text(boundary.identity).ok_or_else(|| {
             vec![
@@ -233,17 +234,19 @@ fn join_import_coverage_rows<'input>(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
             ]
         })?;
-        if boundary_identities
-            .insert(boundary.id, requirement)
-            .is_some()
-        {
-            return Err(vec![
-                Diagnostic::error("external-binding plan repeats a boundary declaration identity")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
-            ]);
-        }
+        boundary_identities.push((boundary.id, requirement));
     }
-    let mut demanded = BTreeMap::new();
+    boundary_identities.sort_unstable_by_key(|(id, _)| *id);
+    if boundary_identities
+        .windows(2)
+        .any(|pair| pair[0].0 == pair[1].0)
+    {
+        return Err(vec![
+            Diagnostic::error("external-binding plan repeats a boundary declaration identity")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]);
+    }
+    let mut demanded: Vec<ImportCoverageRows<'input>> = Vec::new();
     let mut callback_boundaries = native_callbacks
         .iter()
         .map(|callback| {
@@ -277,7 +280,8 @@ fn join_import_coverage_rows<'input>(
             ),
             _ => continue,
         };
-        let Some(requirement) = boundary_identities.get(boundary) else {
+        let Ok(identity_index) = boundary_identities.binary_search_by_key(boundary, |(id, _)| *id)
+        else {
             return Err(vec![
                 Diagnostic::error(format!(
                     "external-binding demand cites absent boundary {boundary:?}"
@@ -285,19 +289,23 @@ fn join_import_coverage_rows<'input>(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
             ]);
         };
-        demanded
-            .entry(*boundary)
-            .or_insert_with(|| ImportCoverageRows {
-                boundary: *boundary,
-                requirement,
-                selected_count: 0,
-                selected_external: None,
-                native_binding: None,
-                native_binding_count: 0,
-                external: None,
-                external_count: 0,
-                callbacks: Vec::new(),
-            });
+        let requirement = boundary_identities[identity_index].1;
+        if let Err(position) = demanded.binary_search_by_key(boundary, |row| row.boundary) {
+            demanded.insert(
+                position,
+                ImportCoverageRows {
+                    boundary: *boundary,
+                    requirement,
+                    selected_count: 0,
+                    selected_external: None,
+                    native_binding: None,
+                    native_binding_count: 0,
+                    external: None,
+                    external_count: 0,
+                    callbacks: Vec::new(),
+                },
+            );
+        }
         if let Some(matching) = site
             .operation()
             .and_then(|operation| callback_boundaries.get_mut(&(machine, operation)))
@@ -314,7 +322,7 @@ fn join_import_coverage_rows<'input>(
     let mut has_external_demand = false;
     for provider_plan in selected_plans.plans() {
         for row in &provider_plan.rows {
-            for rows in demanded.values_mut() {
+            for rows in &mut demanded {
                 let requirement = rows.requirement;
                 if selected_plans.selected_row_matches_requirement(
                     requirement,
@@ -339,7 +347,7 @@ fn join_import_coverage_rows<'input>(
     }
     if has_external_demand {
         for external in external_binding_rows {
-            for rows in demanded.values_mut() {
+            for rows in &mut demanded {
                 let requirement = rows.requirement;
                 let Some((provider_plan, _)) = rows.selected_external else {
                     continue;
@@ -357,7 +365,8 @@ fn join_import_coverage_rows<'input>(
     }
 
     for row in &native_bindings.rows {
-        if let Some(rows) = demanded.get_mut(&row.boundary) {
+        if let Ok(position) = demanded.binary_search_by_key(&row.boundary, |rows| rows.boundary) {
+            let rows = &mut demanded[position];
             rows.native_binding = Some(row);
             rows.native_binding_count += 1;
         }
@@ -376,22 +385,31 @@ fn join_import_coverage_rows<'input>(
                 count,
             )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
         };
-        let requirement = boundary_identities.get(&boundary).copied().ok_or_else(|| {
-            vec![
-                Diagnostic::error(format!(
-                    "native callback operation {} cites absent boundary {:?}",
-                    callback.terminal_operation.get(),
-                    boundary,
-                ))
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
-            ]
-        })?;
-        let rows = demanded.get_mut(&boundary).ok_or_else(|| {
-            vec![
-                Diagnostic::error("native callback has no demanded selected registrar")
+        let requirement = boundary_identities
+            .binary_search_by_key(&boundary, |(id, _)| *id)
+            .ok()
+            .map(|index| boundary_identities[index].1)
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error(format!(
+                        "native callback operation {} cites absent boundary {:?}",
+                        callback.terminal_operation.get(),
+                        boundary,
+                    ))
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
-            ]
-        })?;
+                ]
+            })?;
+        let position = demanded
+            .binary_search_by_key(&boundary, |rows| rows.boundary)
+            .map_err(|_| {
+                vec![
+                    Diagnostic::error("native callback has no demanded selected registrar")
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                        ),
+                ]
+            })?;
+        let rows = &mut demanded[position];
         authenticate_callback_application(
             input,
             requirement,

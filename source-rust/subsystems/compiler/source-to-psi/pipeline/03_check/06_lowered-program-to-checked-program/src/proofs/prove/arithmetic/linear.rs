@@ -15,9 +15,8 @@ use super::super::*;
 use semantic_vocabulary::IntegerMathLiteral;
 use std::collections::BTreeMap;
 
-/// The most equation uses one chain may take, counting a coefficient of `k`
-/// as `k` uses.
-const MOST_STEPS: u128 = 32;
+/// Each chain may cite this many equations, each scaled and translated once.
+const MAX_CHAIN_EQUATIONS: usize = 32;
 const MAX_EQUATIONS: usize = 256;
 
 /// A linear form over mathematical integer atoms: the sum of each atom times
@@ -374,20 +373,26 @@ impl CachedLinearSystem {
         if residual != 0 {
             return None;
         }
-        let steps = coefficients
+        let selected = self.selected_equations(coefficients)?;
+        Some((transported, left, right, selected, self.values.clone()))
+    }
+
+    fn selected_equations(&self, coefficients: Vec<i128>) -> Option<Vec<(Equation, i128)>> {
+        let used = coefficients
             .iter()
-            .try_fold(0u128, |sum, c| sum.checked_add(c.unsigned_abs()))?;
-        if steps == 0 || steps > MOST_STEPS {
+            .filter(|&&coefficient| coefficient != 0)
+            .count();
+        if !(1..=MAX_CHAIN_EQUATIONS).contains(&used) {
             return None;
         }
-        let selected: Vec<(Equation, i128)> = self
-            .equations
-            .iter()
-            .zip(coefficients)
-            .filter(|(_, coefficient)| *coefficient != 0)
-            .map(|(equation, coefficient)| (equation.clone(), coefficient))
-            .collect();
-        Some((transported, left, right, selected, self.values.clone()))
+        Some(
+            self.equations
+                .iter()
+                .zip(coefficients)
+                .filter(|(_, coefficient)| *coefficient != 0)
+                .map(|(equation, coefficient)| (equation.clone(), coefficient))
+                .collect(),
+        )
     }
 
     fn solve_order(
@@ -429,19 +434,7 @@ impl CachedLinearSystem {
         } else if residual > 0 {
             return None;
         }
-        let steps = coefficients
-            .iter()
-            .try_fold(0u128, |sum, c| sum.checked_add(c.unsigned_abs()))?;
-        if steps == 0 || steps > MOST_STEPS {
-            return None;
-        }
-        let selected: Vec<(Equation, i128)> = self
-            .equations
-            .iter()
-            .zip(coefficients)
-            .filter(|(_, coefficient)| *coefficient != 0)
-            .map(|(equation, coefficient)| (equation.clone(), coefficient))
-            .collect();
+        let selected = self.selected_equations(coefficients)?;
         Some((transported, left, right, selected, self.values.clone()))
     }
 }
@@ -1314,14 +1307,30 @@ impl Prover<'_> {
                     endpoint,
                 },
             );
-            for _ in 0..uses.unsigned_abs() {
-                let offset = Form::of(&end)?.plus(&Form::of(low)?, -1)?.term()?;
-                let translated = translate(relation.clone(), offset)?;
-                let (shifted_low, shifted_high) = ends(&translated)?;
-                let regrouped = self.closed(order(&end, shifted_low))?;
-                end = shifted_high.clone();
-                chain = chain_math(chain_math(chain, regrouped)?, translated)?;
-            }
+            // Scale the oriented equation before translating it to the current endpoint.
+            let relation = if uses.unsigned_abs() == 1 {
+                relation
+            } else {
+                let factor = literal_term(uses.checked_abs()?)?;
+                let nonnegative = self.closed(order(&literal_term(0)?, &factor))?;
+                let product = |term: &IntegerMathTerm| {
+                    IntegerMathTerm::Multiply(Box::new(factor.clone()), Box::new(term.clone()))
+                };
+                node(
+                    order(&product(low), &product(high)),
+                    ProofRule::IntegerMultiplyOrder {
+                        nonnegative: Box::new(nonnegative),
+                        relation: Box::new(relation),
+                    },
+                )
+            };
+            let (scaled_low, _) = ends(&relation)?;
+            let offset = Form::of(&end)?.plus(&Form::of(scaled_low)?, -1)?.term()?;
+            let translated = translate(relation, offset)?;
+            let (shifted_low, shifted_high) = ends(&translated)?;
+            let regrouped = self.closed(order(&end, shifted_low))?;
+            end = shifted_high.clone();
+            chain = chain_math(chain_math(chain, regrouped)?, translated)?;
         }
         let closing = if strict {
             self.closed(Proposition::IntegerMathLessThan(end, to.clone()))?

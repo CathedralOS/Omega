@@ -5,7 +5,7 @@ machine larger(a: u32, b: u32) -> u32 {
 machine band(x: u32) -> u32 {
     match { x < 10 -> 1, x < 20 -> { let mid: u32 = 2; mid }, _ -> 3 }
 }
-machine twice(value: u32) -> u32 { value * 2 }
+machine twice(value: u32) -> u32 requires value <= 1000 { value * 2 }
 machine as_argument(a: u32, b: u32) -> u32 {
     twice(match { a == b -> 5, _ -> 0 })
 }

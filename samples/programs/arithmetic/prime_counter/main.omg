@@ -62,7 +62,9 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine test_divisor(main: @mutable Main) terminates? blocks? {
+    machine test_divisor(main: @mutable Main)
+    requires main.d >= 1
+    terminates? blocks? {
         transition main.n % main.d == 0 {
             true -> blocks? mark_composite(main),
             _ -> blocks? next_divisor(main)
@@ -85,7 +87,9 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine bump_divisor(main: @mutable Main) terminates? blocks? {
+    machine bump_divisor(main: @mutable Main)
+    requires main.d < 21
+    terminates? blocks? {
         main.d = main.d + 1;
         transition {
             _ -> blocks? inner(main)
@@ -117,7 +121,9 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine bump_candidate(main: @mutable Main) terminates? blocks? {
+    machine bump_candidate(main: @mutable Main)
+    requires main.n < 21
+    terminates? blocks? {
         main.n = main.n + 1;
         transition {
             _ -> blocks? outer(main)

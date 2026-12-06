@@ -44,10 +44,10 @@ pub(crate) fn settle_native_lifecycles<'execution>(
     Vec<Diagnostic>,
 > {
     let module = input.module();
-    let primitive_plans: std::collections::BTreeMap<
+    let mut primitive_plans: Vec<(
         semantic_vocabulary::BoundaryMachineId,
         &TerminalAccessLifecyclePlan,
-    > = input
+    )> = input
         .plan()
         .structural_types
         .access_lifecycles()
@@ -60,6 +60,17 @@ pub(crate) fn settle_native_lifecycles<'execution>(
         })
         .map(|plan| (plan.boundary, plan))
         .collect();
+    primitive_plans.sort_by_key(|(boundary, _)| *boundary);
+    let mut write = 0;
+    for read in 0..primitive_plans.len() {
+        if write > 0 && primitive_plans[write - 1].0 == primitive_plans[read].0 {
+            primitive_plans[write - 1] = primitive_plans[read];
+        } else {
+            primitive_plans[write] = primitive_plans[read];
+            write += 1;
+        }
+    }
+    primitive_plans.truncate(write);
     if primitive_plans.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
@@ -83,9 +94,11 @@ pub(crate) fn settle_native_lifecycles<'execution>(
                 else {
                     continue;
                 };
-                let Some(&plan) = primitive_plans.get(boundary) else {
+                let Ok(plan_index) = primitive_plans.binary_search_by_key(boundary, |(id, _)| *id)
+                else {
                     continue;
                 };
+                let plan = primitive_plans[plan_index].1;
                 if operations
                     .binary_search_by_key(&operation.id, |(_, id)| *id)
                     .is_err()

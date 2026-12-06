@@ -1,6 +1,5 @@
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{BlockId, PlaceId, StructuralPlaceKind};
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::StructuralTypeShape;
 use terminal_psi::{Block, StructuralParameterDeclaration, TerminalMachine};
 
@@ -433,12 +432,12 @@ pub fn projection_before_edge<'edge>(
 }
 
 pub(crate) struct StorageNames {
-    behind: BTreeMap<BlockId, BTreeSet<PlaceId>>,
+    behind: Vec<(BlockId, PlaceId)>,
 }
 
 impl StorageNames {
     pub(crate) fn captured_roots(&self) -> impl Iterator<Item = PlaceId> + '_ {
-        self.behind.values().flat_map(|roots| roots.iter().copied())
+        self.behind.iter().map(|&(_, root)| root)
     }
 }
 
@@ -466,12 +465,13 @@ impl<'a> StoragePredecessors<'a> {
     }
 
     pub(crate) fn storage_names(&self, block: BlockId, root: PlaceId) -> StorageNames {
-        let mut behind: BTreeMap<BlockId, BTreeSet<PlaceId>> = BTreeMap::new();
+        let mut behind: Vec<(BlockId, PlaceId)> = Vec::new();
         let mut pending = vec![(block, root)];
         while let Some((block, root)) = pending.pop() {
-            if !behind.entry(block).or_default().insert(root) {
+            let Err(slot) = behind.binary_search(&(block, root)) else {
                 continue;
-            }
+            };
+            behind.insert(slot, (block, root));
             let first = self.incoming.partition_point(|&(target, _)| target < block);
             for &(_, source) in self.incoming[first..]
                 .iter()

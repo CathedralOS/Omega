@@ -537,6 +537,27 @@ fn typed_const_record_members_keep_the_declared_schema_requirement() {
     }
 }
 
+#[test]
+fn overloaded_trait_requirements_shadow_unique_outer_free_machine() {
+    let text = r#"
+        public machine scoped(value: bool) -> bool { value }
+        trait RequiredScope {
+            machine scoped(value: u32) -> u32;
+            machine scoped(value: u64) -> u64;
+            machine forward(value: u64) -> u64 { scoped(value) }
+        }
+        ActualScope satisfies RequiredScope {
+            machine scoped(value: u32) -> u32 { value }
+            machine scoped(value: u64) -> u64 { value }
+        }
+    "#;
+    let call = resolved_call(text, "scoped");
+    assert!(
+        !call.target_symbol.is_valid(),
+        "overloaded trait requirement must stay unresolved for Stage 03 overload selection instead of escaping to outer `scoped(bool)`"
+    );
+}
+
 fn resolved_call(text: &str, target: &str) -> ResolvedCall {
     resolved_call_in("", text, target)
 }

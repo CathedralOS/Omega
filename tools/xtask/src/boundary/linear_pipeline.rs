@@ -11,19 +11,15 @@ fn recycled(root: &str, path: &str) -> bool {
         .is_ok_and(|relative| relative.iter().any(|component| component == "_recycling"))
 }
 
-pub(super) const NATIVE_STAGES: [&str; 13] = [
+pub(super) const NATIVE_STAGES: [&str; 9] = [
     "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_target-bound-program-to-abstract-operations",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/08_register-homes-to-post-allocation-machine",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/13_resolved-layout-to-placed-functions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/14_placed-functions-to-objects",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image",
 ];
 pub(super) const SOURCE_DRIVER: &str = "source-rust/subsystems/compiler/source-to-psi";
@@ -595,7 +591,7 @@ mod tests {
         const SOURCE_RECORDS: &str =
             "source-rust/subsystems/compiler/source-to-psi/representations/new-records";
         const ENCODING: &str = "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission";
-        let stage11 = NATIVE_STAGES[8];
+        let stage11 = NATIVE_STAGES[6];
         let publication = PSI_STAGES[7];
         let receipts =
             "source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts";
@@ -606,7 +602,7 @@ mod tests {
                     "records",
                     RECORDS,
                     &[
-                        ("allocation", NATIVE_STAGES[6], None),
+                        ("allocation", NATIVE_STAGES[5], None),
                         ("helper", "helper", None),
                         ("encoding", ENCODING, None),
                     ],
@@ -626,7 +622,7 @@ mod tests {
                 ),
                 pkg(
                     "allocation",
-                    NATIVE_STAGES[6],
+                    NATIVE_STAGES[5],
                     &[("records", RECORDS, None)],
                 ),
                 pkg("selection", NATIVE_STAGES[4], &[]),
@@ -833,7 +829,7 @@ mod tests {
         packages.push(pkg(
             "image-emission",
             native_stages::IMAGE_EMISSION,
-            &[(name(NATIVE_STAGES[11]), NATIVE_STAGES[11], None)],
+            &[(name(NATIVE_STAGES[7]), NATIVE_STAGES[7], None)],
         ));
         packages.push(pkg(
             "native-artifact",
@@ -872,12 +868,12 @@ mod tests {
         .collect();
         let stage_06 = name(NATIVE_STAGES[4]);
         let stage_07_name = name(NATIVE_STAGES[5]);
-        let stage_14 = name(NATIVE_STAGES[11]);
+        let stage_12 = name(NATIVE_STAGES[7]);
         for chain in [
             format!(": {stage_07_name} -> {stage_06} "),
             format!(": {stage_07_name} -> shared -> {stage_06} "),
-            format!(": image-emission -> {stage_14} "),
-            format!(": native-artifact -> image-emission -> {stage_14} "),
+            format!(": image-emission -> {stage_12} "),
+            format!(": native-artifact -> image-emission -> {stage_12} "),
         ] {
             assert!(
                 errors.iter().any(|error| error.contains(&chain)),
@@ -989,7 +985,7 @@ mod tests {
             v.contains("01_tokens-to-syntax-trees -> shared -> 00_source-files-to-tokens")
         }));
         assert!(errors.iter().any(|error| error.contains(
-            "06_selected-instructions-to-selected-instructions -> 08_register-homes-to-post-allocation-machine"
+            "06_selected-instructions-to-selected-instructions -> 11_bound-framed-machine-to-selected-form-encoding"
         )));
         assert!(errors.iter().any(|error| error.contains(
             "06_lowered-program-to-checked-program -> shared -> 00_source-files-to-tokens"

@@ -93,6 +93,6 @@ fn an_extent_call_that_may_crash_is_refused() {
             "machine width() -> u64 crashes? Trap { crash Trap; }",
         ),
         // `width()` in `[u8; width()]`.
-        "main.omg:11:30",
+        "main.omg:11:26",
     );
 }

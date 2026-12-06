@@ -838,7 +838,8 @@ fn selected_ranking_views_check_their_own_subject_and_catalog_header() {
         typed_with_ranking_catalog("machine entry(n: u32) terminates by n -> Slice::Length {}");
     let verdicts = crate::tests::boundary_calls::compilation_results_of(&scalar_length);
     assert!(verdicts.iter().any(|verdict| matches!(verdict,
-        Err(crate::CompilationRefusal::Elaboration(refusal)) | Ok(RouteVerdict::FallBack(refusal)) if refusal.detail.contains("non-collection storage")
+        Ok(RouteVerdict::Rejected { violations, .. })
+            if violations.iter().any(|violation| violation.statement.contains("collection measurement requires readable collection storage"))
     )), "an acyclic clause still owes collection formation: {:?}", observed_verdicts(&verdicts));
     for (text, diagnostic) in [
         (

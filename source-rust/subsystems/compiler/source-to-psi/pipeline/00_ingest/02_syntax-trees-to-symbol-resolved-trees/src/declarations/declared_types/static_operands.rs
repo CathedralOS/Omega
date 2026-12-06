@@ -245,7 +245,7 @@ impl Expansion<'_, '_> {
         let formed = through_alias.as_mut().unwrap_or(syntax);
         let reference = formed
             .type_references
-            .insert(TypeReferenceNode::ConstructorCarrier(path));
+            .insert(TypeReferenceNode::ConstructorCarrier(Box::new(path)));
         let mut literal = syntax_trees::expression::TableStructLiteral {
             constructor_name: name,
             fields: Default::default(),

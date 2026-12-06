@@ -439,7 +439,7 @@ fn infer_structural(
                 .data_type_parameters
                 .get_mut(usage.forwarded)
                 .kind = TypeParameterKind::Machine {
-                contract: MachineParameterContract::Structural(combined),
+                contract: MachineParameterContract::Structural(Box::new(combined)),
             };
             // A combined signature no longer tracks one single source parameter;
             // downstream forwarding reads the combined signature directly.
@@ -482,7 +482,7 @@ fn infer_structural(
         .data_type_parameters
         .get_mut(usage.forwarded)
         .kind = TypeParameterKind::Machine {
-        contract: MachineParameterContract::Structural(signature),
+        contract: MachineParameterContract::Structural(Box::new(signature)),
     };
     origins[usage.forwarded.arena_index() as usize] = Some(origin);
     Ok(true)

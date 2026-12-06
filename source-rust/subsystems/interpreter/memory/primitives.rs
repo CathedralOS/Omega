@@ -71,5 +71,6 @@ pub(crate) mod primitive_storage;
 pub(crate) mod runtime_indexes;
 pub(crate) mod runtime_rows;
 pub(crate) mod scalar_storage;
+pub(crate) mod sorted_id_tables;
 pub(crate) mod storage_addresses;
 pub(crate) mod structural_identities;

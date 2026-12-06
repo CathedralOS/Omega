@@ -189,6 +189,7 @@ pub fn prepare_typed_trees<'a>(
                     ]
                 })?;
             }
+            passes::domain_applications::prepare_pending(&mut program);
         }
     }
     passes::integer_families::prepare(&mut program).map_err(|reason| {

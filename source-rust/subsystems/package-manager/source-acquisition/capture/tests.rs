@@ -13,12 +13,7 @@ impl Drop for TemporaryDirectory {
 }
 
 fn temporary_directory() -> TemporaryDirectory {
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path =
-        std::env::temp_dir().join(format!("omega-source-view-{}-{nonce}", std::process::id()));
+    let path = crate::test_support::temp_root("source-view");
     std::fs::create_dir(&path).unwrap();
     TemporaryDirectory(std::fs::canonicalize(&path).unwrap())
 }

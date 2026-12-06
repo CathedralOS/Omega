@@ -235,7 +235,10 @@ fn declared_member(
     member: &TableMemberExpression,
 ) -> (SymbolHandle, Option<resolved::name::DiagnosticName>) {
     if member.member_symbol.is_valid() {
-        return (member.member_symbol, member.case_variant.clone());
+        return (
+            member.member_symbol,
+            member.case_variant.as_deref().cloned(),
+        );
     }
     if member.qualifier.is_some() {
         return program
@@ -253,7 +256,7 @@ fn declared_member(
             (
                 field.symbol,
                 if payload {
-                    member.case_variant.clone()
+                    member.case_variant.as_deref().cloned()
                 } else {
                     None
                 },
@@ -264,7 +267,12 @@ fn declared_member(
                 .and_then(|p| operation_field(p, expressions, member))
                 .map(|symbol| (symbol, None))
         })
-        .unwrap_or_else(|| (member.member_symbol, member.case_variant.clone()))
+        .unwrap_or_else(|| {
+            (
+                member.member_symbol,
+                member.case_variant.as_deref().cloned(),
+            )
+        })
 }
 
 fn operation_field(

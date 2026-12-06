@@ -93,6 +93,9 @@ struct Permissions<'a> {
     graph: DescriptorRowView<'a>,
     // Each public requirement accounts for every selected target body.
     routed_providers: Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>,
+    // Sorted private helpers that cannot be entered directly from outside a
+    // package (never public, separately callable, or provider realizations).
+    private_helpers: Vec<MachineId>,
     /// The same rows sorted by machine, for lookup and for checking callers
     /// in a fixed order.
     by_id: Vec<&'a DescriptorMachine>,
@@ -179,16 +182,6 @@ impl<'a> Permissions<'a> {
         include_contents: bool,
         requirements: &mut Vec<PolicyRequirement>,
     ) -> Judged<()> {
-        if query
-            .steps
-            .iter()
-            .any(|step| matches!(step, DescriptorContentsStep::Element { selector: None, .. }))
-        {
-            return Err(failure(
-                machine,
-                "the compiler cannot identify which element this operation uses",
-            ));
-        }
         let body = self.machine(machine)?;
         let contract = terminal_payload_contract(body, query.root).ok_or_else(|| {
             failure(
@@ -292,13 +285,27 @@ impl<'a> Permissions<'a> {
         requirements: &mut Vec<PolicyRequirement>,
     ) {
         let types = &self.module.types.structural_types;
-        if let Some(field) = crate::runtime_structural_field(types.iter(), carrier, selected) {
+        let (base_carrier, tail) = match selected
+            .iter()
+            .rposition(|segment| matches!(segment, StructuralPathSegment::AllElements))
+        {
+            Some(index) => {
+                let Some(resolved) =
+                    crate::qualification_path_carrier(types.iter(), carrier, &selected[..=index])
+                else {
+                    return;
+                };
+                (resolved, &selected[index + 1..])
+            }
+            None => (carrier, selected),
+        };
+        if let Some(field) = crate::runtime_structural_field(types.iter(), base_carrier, tail) {
             self.push_scalar_set(
                 crate::scalar_qualifications::field_qualifications(self.module, field.id),
                 requirements,
             );
         } else if let Some(tip) =
-            crate::runtime_structural_path_tip(types.iter(), carrier, selected)
+            crate::runtime_structural_path_tip(types.iter(), base_carrier, tail)
         {
             match &tip.shape {
                 StructuralTypeShape::PrimitiveScalar(_) => {
@@ -381,11 +388,24 @@ impl<'a> Permissions<'a> {
                 return Ok(());
             }
             let relative = if prefix.len() <= selected.len()
-                && StructuralPathQualification::selected_suffix(prefix, &selected[..prefix.len()])
+                && (StructuralPathQualification::selected_suffix(prefix, &selected[..prefix.len()])
                     .is_some()
+                    || StructuralPathQualification::selected_suffix(
+                        &selected[..prefix.len()],
+                        prefix,
+                    )
+                    .is_some())
             {
                 selected[prefix.len()..].to_vec()
-            } else if include_contents && StructuralPathQualification::selected_suffix(prefix, selected).is_some() {
+            } else if include_contents
+                && selected.len() < prefix.len()
+                && (StructuralPathQualification::selected_suffix(prefix, selected).is_some()
+                    || StructuralPathQualification::selected_suffix(
+                        selected,
+                        &prefix[..selected.len()],
+                    )
+                    .is_some())
+            {
                 // Observing a whole value also observes its governed parts.
                 Vec::new()
             } else {
@@ -400,7 +420,11 @@ impl<'a> Permissions<'a> {
                     "access through a reference stored inside this value has not been checked yet",
                 ));
             }
-            requirements.push(PolicyRequirement::Structural(id, relative, include_contents));
+            requirements.push(PolicyRequirement::Structural(
+                id,
+                relative,
+                include_contents,
+            ));
             Ok(())
         };
         for id in whole {
@@ -501,7 +525,10 @@ impl<'a> Permissions<'a> {
     fn callers(&mut self, subject: &Subject) -> Judged<Vec<Subject>> {
         // Literal storage has no lending activation. Its declaration can be in
         // another machine, so its place cannot be looked up in this frame.
-        if matches!(subject.source, DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { .. })) {
+        if matches!(
+            subject.source,
+            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { .. })
+        ) {
             return Ok(Vec::new());
         }
         let current = self.descriptor(subject.machine)?;
@@ -531,6 +558,23 @@ impl<'a> Permissions<'a> {
             ..self
                 .incoming
                 .partition_point(|row| row.0 <= subject.machine);
+        if range.is_empty()
+            && let Some(boundary) = self.uncalled_routed_boundary(subject)?
+        {
+            let query = self.query(subject.machine, &subject.source)?;
+            let public_input = self.public_input(
+                PublicRequirement::Boundary(boundary),
+                subject.machine,
+                &query,
+            )?;
+            return Ok(vec![Subject {
+                machine: subject.machine,
+                position: subject.position,
+                source: subject.source.clone(),
+                active_principal: subject.active_principal,
+                public_input: Some(public_input),
+            }]);
+        }
         let mut result = Vec::new();
         for index in range {
             let (_, caller, position, owner, ref invocation) = self.incoming[index];
@@ -595,10 +639,62 @@ impl<'a> Permissions<'a> {
         }
         Ok(result)
     }
+    fn uncalled_routed_boundary(
+        &self,
+        subject: &Subject,
+    ) -> Judged<Option<semantic_vocabulary::BoundaryMachineId>> {
+        if subject.public_input.is_some()
+            || self.module.entry == Some(TargetMachineCallable::Machine(subject.machine))
+            || matches!(subject.source, DescriptorSourceOrigin::OwnerBacking(_))
+            || matches!(
+                subject.source,
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { .. })
+            )
+            || self
+                .incoming
+                .binary_search_by_key(&subject.machine, |row| row.0)
+                .is_ok()
+            || self
+                .module
+                .interfaces
+                .provider_exports
+                .iter()
+                .any(|export| {
+                    export
+                        .members
+                        .iter()
+                        .any(|member| member.machine == subject.machine)
+                })
+        {
+            return Ok(None);
+        }
+        let Some(&(boundary, _)) = self
+            .routed_providers
+            .iter()
+            .find(|&&(_, body)| body == subject.machine)
+        else {
+            return Ok(None);
+        };
+        let current = self.descriptor(subject.machine)?;
+        let root = self.query(subject.machine, &subject.source)?.root;
+        if !matches!(
+            current.place_definition(root),
+            Some(DescriptorDefinition::Parameter { .. })
+        ) {
+            return Ok(None);
+        }
+        Ok(Some(boundary))
+    }
     fn is_entry(&self, subject: &Subject) -> Judged<bool> {
         if self.module.entry.is_none()
-            || self.module.entry == Some(TargetMachineCallable::Machine(subject.machine))
+            && self
+                .private_helpers
+                .binary_search(&subject.machine)
+                .is_err()
         {
+            return Ok(self.uncalled_routed_boundary(subject)?.is_none());
+        }
+        if self.module.entry == Some(TargetMachineCallable::Machine(subject.machine)) {
             return Ok(true);
         }
         let current = self.machine(subject.machine)?;
@@ -647,7 +743,10 @@ impl<'a> Permissions<'a> {
                     // A generated witness lends only its own formal. A value
                     // independently acquired by the implementation has no
                     // lineage back to that formal.
-                    if matches!(subject.source, DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { .. })) {
+                    if matches!(
+                        subject.source,
+                        DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { .. })
+                    ) {
                         return Ok(false);
                     }
                     let root = self.query(subject.machine, &subject.source)?.root;
@@ -918,7 +1017,7 @@ impl<'a> Permissions<'a> {
             let mut enforce = |path: &[StructuralPathSegment], allowed: &[Caller], denied| {
                 if (path.len() > selected.len() && !include_contents)
                     || (StructuralPathQualification::selected_suffix(path, &selected).is_none()
-                    && StructuralPathQualification::selected_suffix(&selected, path).is_none())
+                        && StructuralPathQualification::selected_suffix(&selected, path).is_none())
                 {
                     return Ok(());
                 }
@@ -1005,17 +1104,40 @@ impl<'a> Permissions<'a> {
             let retained = matches!(subject.source, DescriptorSourceOrigin::OwnerBacking(_));
             visited.insert(subject.clone(), !retained);
             let mut requirements = Vec::new();
-            if let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { machine, place }) = &subject.source {
+            if let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
+                machine,
+                place,
+            }) = &subject.source
+            {
                 if operation.reads_and_writes().1 {
-                    return Err(failure(subject.machine, "immutable byte literal storage cannot be modified"));
+                    return Err(failure(
+                        subject.machine,
+                        "immutable byte literal storage cannot be modified",
+                    ));
                 }
-                if !matches!(self.descriptor(*machine)?.place_definition(*place), Some(DescriptorDefinition::Literal)) {
-                    return Err(failure(subject.machine, "the backing has no unique byte literal declaration"));
+                if !matches!(
+                    self.descriptor(*machine)?.place_definition(*place),
+                    Some(DescriptorDefinition::Literal)
+                ) {
+                    return Err(failure(
+                        subject.machine,
+                        "the backing has no unique byte literal declaration",
+                    ));
                 }
                 let contract = terminal_payload_contract(self.machine(*machine)?, *place)
-                    .ok_or_else(|| failure(subject.machine, "the byte literal has no declared access contract"))?;
+                    .ok_or_else(|| {
+                        failure(
+                            subject.machine,
+                            "the byte literal has no declared access contract",
+                        )
+                    })?;
                 self.policy_requirements(
-                    *machine, &[], &contract.qualifications, contract.projected_qualifications.iter(), include_contents, &mut requirements,
+                    *machine,
+                    &[],
+                    &contract.qualifications,
+                    contract.projected_qualifications.iter(),
+                    include_contents,
+                    &mut requirements,
                 )?;
             } else if !retained {
                 let query = self.query(subject.machine, &subject.source)?;
@@ -1183,11 +1305,25 @@ impl<'a> Permissions<'a> {
         let block = self.block(machine, position.0)?;
         if position.1 as usize == block.operations.len()
             && operation == AccessOperation::Read
-            && let Terminator::StructuralCase { source, path, cases } = &block.terminator
+            && let Terminator::StructuralCase {
+                source,
+                path,
+                cases,
+            } = &block.terminator
             && query.root == *source
-            && self.descriptor(machine)?.place_types.get(source).and_then(|root_type|
-                contents_membership_path(&self.module.types.structural_types, *root_type, &query.steps)
-            ).as_deref() == Some(path)
+            && self
+                .descriptor(machine)?
+                .place_types
+                .get(source)
+                .and_then(|root_type| {
+                    contents_membership_path(
+                        &self.module.types.structural_types,
+                        *root_type,
+                        &query.steps,
+                    )
+                })
+                .as_deref()
+                == Some(path)
         {
             // Matching reads the tag and the bound scalar payloads. Passing an
             // intact structural payload along an edge preserves its own policy.
@@ -1462,13 +1598,21 @@ fn closed_callers(
     match source_witnesses {
         [] if has_routed_providers && !module.interfaces.program_entry_contracts.is_empty() => {}
         [witness] => {
-            boundary_accesses::witnessed_requirement(module, source_witnesses, entry, witness.owner)?;
+            boundary_accesses::witnessed_requirement(
+                module,
+                source_witnesses,
+                entry,
+                witness.owner,
+            )?;
         }
         _ => return None,
     }
     if !module.interfaces.provider_exports.is_empty()
         || !module.interfaces.callback_applications.is_empty()
-        || !module.interfaces.installed_interrupt_registrations.is_empty()
+        || !module
+            .interfaces
+            .installed_interrupt_registrations
+            .is_empty()
         || !module.interfaces.boundary_application_candidates.is_empty()
         || !module.execution.task_activation_demands.is_empty()
         || !module.execution.suspension_call_sites.is_empty()
@@ -1477,7 +1621,10 @@ fn closed_callers(
         || module.interfaces.boundary_machines.iter().any(|header| {
             !header.program_local_root_introductions.is_empty()
                 || header.declaration.as_ref().is_some_and(|declaration| {
-                    matches!(declaration.execution, terminal_psi::CheckedBoundaryExecution::OwnedActivation(_))
+                    matches!(
+                        declaration.execution,
+                        terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+                    )
                 })
         })
     {
@@ -1486,22 +1633,45 @@ fn closed_callers(
 
     // Include all candidate bodies, every declared target entry, and every
     // function available by address, whether or not the current target uses it.
-    let addresses = module.machines.iter().flat_map(|machine| machine.operations()).filter_map(|op| {
-        match op.kind {
+    let addresses = module
+        .machines
+        .iter()
+        .flat_map(|machine| machine.operations())
+        .filter_map(|op| match op.kind {
             OperationKind::MachineAddress { machine } => Some(machine),
             _ => None,
-        }
-    });
+        });
     let roots = std::iter::once(entry)
-        .chain(module.interfaces.program_entry_contracts.iter().map(|row| row.entry))
-        .chain(module.interfaces.provider_candidates.iter().map(|row| row.candidate))
-        .chain(module.execution.callables.descriptors.iter().map(|row| row.machine))
+        .chain(
+            module
+                .interfaces
+                .program_entry_contracts
+                .iter()
+                .map(|row| row.entry),
+        )
+        .chain(
+            module
+                .interfaces
+                .provider_candidates
+                .iter()
+                .map(|row| row.candidate),
+        )
+        .chain(
+            module
+                .execution
+                .callables
+                .descriptors
+                .iter()
+                .map(|row| row.machine),
+        )
         .chain(addresses);
     let values = rows.analyses().ok()?.callable_values().ok()?;
     let summary = crate::callable_values::reachable_callable_invocations(values, roots).ok()?;
-    if summary.invocations.iter().any(|row| {
-        row.invocation.boundary.is_none() && !row.targets_are_resolved()
-    }) {
+    if summary
+        .invocations
+        .iter()
+        .any(|row| row.invocation.boundary.is_none() && !row.targets_are_resolved())
+    {
         return None;
     }
     Some(summary.reached_machines)
@@ -1511,6 +1681,7 @@ pub(super) fn validate(
     rows: &DescriptorRowSource<'_, '_>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
+    private_helpers: &[MachineId],
 ) -> Judged<()> {
     let module = rows.module();
     let has_rules = |id| has_operation_rules(module, id);
@@ -1661,9 +1832,31 @@ pub(super) fn validate(
             "memory access repeats a function identity",
         ));
     }
+    let mut private_helpers = private_helpers.to_vec();
+    if !private_helpers.is_empty() {
+        let mut separately_callable: std::collections::BTreeSet<_> = module
+            .execution
+            .callables
+            .descriptors
+            .iter()
+            .map(|descriptor| descriptor.machine)
+            .collect();
+        for machine in &module.machines {
+            separately_callable.extend(machine.operations().filter_map(|operation| {
+                match &operation.kind {
+                    OperationKind::MachineAddress { machine } => Some(*machine),
+                    _ => None,
+                }
+            }));
+        }
+        private_helpers.retain(|id| !separately_callable.contains(id));
+        private_helpers.sort_unstable();
+        private_helpers.dedup();
+    }
     let mut permissions = Permissions {
         module,
         routed_providers,
+        private_helpers,
         graph: graph.view(),
         by_id: by_id.clone(),
         analysis: DescriptorAnalysis::with_borrowed_storage_slots(
@@ -1735,7 +1928,8 @@ pub(super) fn validate(
                 .get(position.1 as usize)
                 && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
                 && let OperationKind::BoundaryCall { boundary, .. } = &op.kind
-                && let Some(bodies) = boundary_accesses::routed_bodies(&permissions.routed_providers, *boundary)
+                && let Some(bodies) =
+                    boundary_accesses::routed_bodies(&permissions.routed_providers, *boundary)
             {
                 for &(_, callee) in bodies {
                     permissions.incoming.push((
@@ -1781,6 +1975,51 @@ pub(super) fn validate(
     if let Some(live) = &live {
         permissions.incoming.retain(|(callee, caller, ..)| {
             live.binary_search(callee).is_err() || live.binary_search(caller).is_ok()
+        });
+    } else if module.entry.is_none() && !permissions.private_helpers.is_empty() {
+        // A private helper folded into an enclosing SCC can leave an uncalled
+        // body whose stale calls would otherwise look like unauthorized callers
+        // of the SCC entry. Keep only private helpers reachable from a package
+        // entry, provider, callback, or separately callable root.
+        let mut worklist: Vec<MachineId> = module
+            .machines
+            .iter()
+            .map(|machine| machine.id)
+            .filter(|id| permissions.private_helpers.binary_search(id).is_err())
+            .collect();
+        let mut reachable: Vec<MachineId> = worklist.clone();
+        reachable.sort_unstable();
+        let mut edges: Vec<(MachineId, MachineId)> = permissions
+            .incoming
+            .iter()
+            .map(|&(callee, caller, ..)| (caller, callee))
+            .chain(module.machines.iter().flat_map(|machine| {
+                machine
+                    .module_invocations()
+                    .map(move |call| (machine.id, call.inputs.callee))
+            }))
+            .collect();
+        edges.sort_unstable();
+        edges.dedup();
+        while let Some(caller) = worklist.pop() {
+            let start = edges.partition_point(|&(from, _)| from < caller);
+            for &(_, callee) in edges[start..]
+                .iter()
+                .take_while(|&&(from, _)| from == caller)
+            {
+                if let Err(pos) = reachable.binary_search(&callee) {
+                    reachable.insert(pos, callee);
+                    worklist.push(callee);
+                }
+            }
+        }
+        permissions.incoming.retain(|(_, caller, ..)| {
+            permissions.private_helpers.binary_search(caller).is_err()
+                || reachable.binary_search(caller).is_ok()
+        });
+        roots.retain(|id| {
+            permissions.private_helpers.binary_search(id).is_err()
+                || reachable.binary_search(id).is_ok()
         });
     }
     permissions

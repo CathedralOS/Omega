@@ -396,46 +396,48 @@ impl<'t> Program<'t> {
         // A static type argument has already fixed these formals. Runtime
         // operands must have that region, just as for a named parameter.
         free.retain(|parameter| !bound.iter().any(|(fixed, _)| fixed == parameter));
-        // An explicit static lifetime argument (`callee::<'a>(...)`) fixes that
-        // lifetime parameter to `'a` so it never shortens to an intersection.
-        if !from_callback_parameter && application.is_valid() {
-            let source_app = self
+        // A lifetime named directly at the call constrains both the outer
+        // loan of a borrowed formal and any occurrence inside its value.
+        let table = &self.typed.expression_table;
+        if !from_callback_parameter
+            && table.static_machine_application_is_valid(application)
+            && !table
+                .static_machine_application_lifetimes(application)
+                .is_empty()
+        {
+            use crate::source_state::type_identity::lifetime_parameter_identity;
+            let caller = table.static_machine_application(application).lexical_owner;
+            let written = self
                 .typed
-                .expression_table
-                .static_machine_application(application);
-            let lifetime_bindings = self
-                .typed
-                .expression_table
-                .static_machine_application_lifetimes(application);
-            if !lifetime_bindings.is_empty() {
-                let lifetime_owner = if source_app.lifetime_binding_declaration.is_valid() {
-                    source_app.lifetime_binding_declaration
-                } else {
-                    target
-                };
-                for binding in lifetime_bindings {
-                    let formal = crate::source_state::type_identity::lifetime_parameter_identity(
-                        self.typed,
-                        lifetime_owner,
-                        binding.parameter.as_str(),
-                    )
-                    .or_else(|| {
-                        crate::source_state::type_identity::lifetime_parameter_identity(
-                            self.typed,
-                            target,
-                            binding.parameter.as_str(),
-                        )
-                    });
-                    let actual = crate::source_state::type_identity::lifetime_parameter_identity(
-                        self.typed,
-                        source_app.lexical_owner,
-                        binding.argument.as_str(),
-                    );
-                    if let (Some(formal), Some(actual)) = (formal, actual)
-                        && !bound.iter().any(|(known, _)| *known == formal)
-                    {
-                        bound.push((formal, crate::read::regions::Region::Parameter(actual)));
+                .static_application_lifetimes_for_declaration(application, target)
+                .map_err(|detail| crate::reject(id, source, detail))?;
+            for binding in written.iter() {
+                let formal =
+                    lifetime_parameter_identity(self.typed, target, binding.parameter.as_str())
+                        .ok_or_else(|| identity(id, "explicit call lifetime lost its formal"))?;
+                let actual =
+                    lifetime_parameter_identity(self.typed, caller, binding.argument.as_str())
+                        .ok_or_else(|| {
+                            crate::reject(
+                                id,
+                                source,
+                                "explicit lifetime argument is outside the caller's scope",
+                            )
+                        })?;
+                let region = crate::read::regions::Region::Parameter(actual);
+                if let Some((_, prior)) = bound.iter().find(|(parameter, _)| *parameter == formal) {
+                    if *prior != region {
+                        return Err(crate::reject(
+                            id,
+                            source,
+                            "explicit lifetime differs from the static type argument",
+                        ));
                     }
+                } else {
+                    bound.push((formal, region));
+                }
+                if !free.contains(&formal) {
+                    free.push(formal);
                 }
             }
         }
@@ -544,7 +546,15 @@ impl<'t> Program<'t> {
         if !free.is_empty()
             && let (Some(result), Some(expected)) = (declared_result, expected)
         {
-            self.unify(id, None, &free, result, expected, &mut bound)?;
+            let pinned: Vec<_> = bound
+                .iter()
+                .filter_map(|(formal, _)| free.contains(formal).then_some(*formal))
+                .collect();
+            let site = (!pinned.is_empty()).then_some(crate::read::regions::CallRegionSite {
+                origin: source,
+                fixed: &pinned,
+            });
+            self.unify(id, site, &free, result, expected, &mut bound)?;
         }
         // A concrete expected result, static lifetime argument, writable
         // destination (`@mutable`/`@write`), or contravariant callback

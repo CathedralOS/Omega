@@ -4026,3 +4026,313 @@ machine main() -> bool {
         "{errors:?}"
     );
 }
+
+#[test]
+fn declared_type_equations_and_singletons_coexist_with_a_finite_family_partition() {
+    // A structural type equation (`Kind == Boxed<Element, N>`) defines `Kind`
+    // in every alternative while `Element == u8 || Element == i32` partitions
+    // `Element` into its finite family.
+    let positive = r#"
+data Boxed<T, const N: u64> {
+    items: [T; N];
+    length: u64;
+}
+machine inner<Kind, Element, const N: u64>(value: @Boxed<Element, N>) -> u64
+requires Kind == Boxed<Element, N> && (Element == u8 || Element == i32)
+{
+    value.length
+}
+machine caller<Kind>(value: @Kind) -> u64
+requires Kind == u32 || Kind == Boxed<i32, 4>
+{
+    transition {
+        Kind == Boxed<i32, 4> -> inner::<Kind, i32, 4>(value),
+        _ -> 0u64
+    }
+}
+machine main() -> u64 {
+    mutable b: Boxed<i32, 4>;
+    caller::<Boxed<i32, 4>>(@b)
+}
+"#;
+    let verdicts = judge_prepared_source(positive);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "positive declared-equation + finite-family program must pass: {verdicts:?}"
+    );
+
+    // Negative twin: a contract failure inside the template body must reject
+    // rather than being bypassed by the partition.
+    let bad_body = positive.replace(
+        "requires Kind == Boxed<Element, N> && (Element == u8 || Element == i32)",
+        "requires Kind == Boxed<Element, N> && (Element == u8 || Element == i32)\nensures result <= N",
+    );
+    assert_ne!(bad_body, positive);
+    let rejected = judge_prepared_source(&bad_body);
+    assert!(
+        rejected.iter().any(|verdict| matches!(
+            verdict,
+            Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty()
+        )),
+        "unproved postcondition in partitioned template must reject: {rejected:?}"
+    );
+
+    // Negative twin: calling with an element outside the finite family rejects
+    // at structural-equation resolution.
+    let bad_element = r#"
+data Boxed<T, const N: u64> {
+    items: [T; N];
+    length: u64;
+}
+machine inner<Kind, Element, const N: u64>(value: @Boxed<Element, N>) -> u64
+requires Kind == Boxed<Element, N> && (Element == u8 || Element == i32)
+{
+    value.length
+}
+machine main() -> u64 {
+    mutable b: Boxed<bool, 4>;
+    inner::<Boxed<bool, 4>, bool, 4>(@b)
+}
+"#;
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let source_id = sources
+        .add_checked_instance(
+            "bad_element/source.omg".into(),
+            bad_element,
+            "bad_element".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let tokens = crate::frontend_fixture::Lexer::new(bad_element)
+        .tokenize()
+        .unwrap();
+    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).unwrap();
+    let resolution_errors =
+        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
+            syntax,
+            sources: Some(std::sync::Arc::new(sources)),
+            top_level_bindings: Vec::new(),
+            retained_base: None,
+        })
+        .expect_err("unlisted Element = bool must reject");
+    assert!(
+        resolution_errors.iter().any(|error| error
+            .message
+            .contains("requires type predicate does not hold")),
+        "unlisted Element = bool must fail the requires type predicate: {resolution_errors:?}"
+    );
+
+    // Closed singleton equality (`Kind == Boxed<u8, 4>`) also combines cleanly
+    // with a finite-family partition on another binder without creating a
+    // Cartesian product.
+    let singleton_and_family = r#"
+data Boxed<T, const N: u64> {
+    items: [T; N];
+    length: u64;
+}
+machine inner<Kind, Element>(value: @Boxed<u8, 4>) -> u64
+requires Kind == Boxed<u8, 4>
+requires Element == u8 || Element == i32
+{
+    value.length
+}
+machine main() -> u64 {
+    mutable b: Boxed<u8, 4>;
+    inner::<Boxed<u8, 4>, i32>(@b)
+}
+"#;
+    let verdicts = judge_prepared_source(singleton_and_family);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
+        "singleton + finite family must pass: {verdicts:?}"
+    );
+
+    // Two independent multi-way finite families remain refused rather than
+    // silently forming a Cartesian product.
+    let two_families = r#"
+machine entry<Left, Right>()
+requires Left == u8 || Left == u16
+requires Right == i32 || Right == i64
+{}
+"#;
+    let typed = crate::tests::boundary_calls::typed(two_families);
+    let forms = crate::lowering::elaborate_generic_forms(
+        &typed,
+        &[crate::tests::boundary_calls::entry(&typed)],
+    );
+    assert!(
+        matches!(
+            forms,
+            Err(ref refusal) if refusal.reason == RefusalReason::Unsupported
+        ),
+        "two independent multi-way families must stay refused: {forms:?}"
+    );
+}
+
+#[test]
+fn open_const_generic_call_expressions_judge_arithmetic_bitwise_shifts_and_comparisons() {
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram, TerminalScalarValue,
+    };
+
+    let assert_runs_to = |source: &str, expected: u128| {
+        let verdicts = judge_prepared_source(source);
+        assert!(
+            !verdicts.is_empty()
+                && verdicts
+                    .iter()
+                    .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+            "all forms (generic and closed) must pass: {verdicts:?}"
+        );
+        let Ok(RouteVerdict::Accepted(accepted)) = &verdicts[0] else {
+            unreachable!();
+        };
+        let publication = accepted.publish_invocation().unwrap();
+        let program = TerminalProgram::borrow(publication.artifact.view()).unwrap();
+        let mut instance = program.instantiate(Default::default()).unwrap();
+        let actual = instance
+            .invoke(&mut terminal_work::WorkMeter::with_budget(1_000))
+            .unwrap();
+        assert!(
+            matches!(
+                actual,
+                TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                    TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(value),
+                        ..
+                    }
+                )) if value == expected
+            ),
+            "expected unsigned {expected}, got {actual:?}"
+        );
+    };
+
+    let positive_div = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine div_const<const N: u64, const D: u64>() -> u64
+requires D > 0u64
+ensures result == N / D
+{
+    leaf::<N / D>()
+}
+machine main() -> u64 { div_const::<14u64, 3u64>() }
+"#;
+    assert_runs_to(positive_div, 4);
+
+    // Negative twin: without `requires D > 0u64`, the body's `leaf::<N / D>()`
+    // argument must fail exact-division proof checking.
+    let negative_div = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine div_const<const N: u64, const D: u64>() -> u64 {
+    leaf::<N / D>()
+}
+machine main() -> u64 { div_const::<14u64, 3u64>() }
+"#;
+    let div_verdicts = judge_prepared_source(negative_div);
+    assert!(
+        div_verdicts.iter().any(
+            |v| matches!(v, Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty())
+        ),
+        "open const division without nonzero divisor guard must fail proof checking: {div_verdicts:?}"
+    );
+
+    let positive_rem = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine rem_const<const N: u64, const D: u64>() -> u64
+requires D > 0u64
+ensures result == N % D
+{
+    leaf::<N % D>()
+}
+machine main() -> u64 { rem_const::<14u64, 3u64>() }
+"#;
+    assert_runs_to(positive_rem, 2);
+
+    let negative_rem = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine rem_const<const N: u64, const D: u64>() -> u64 {
+    leaf::<N % D>()
+}
+machine main() -> u64 { rem_const::<14u64, 3u64>() }
+"#;
+    let rem_verdicts = judge_prepared_source(negative_rem);
+    assert!(
+        rem_verdicts.iter().any(
+            |v| matches!(v, Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty())
+        ),
+        "open const remainder without nonzero divisor guard must fail proof checking: {rem_verdicts:?}"
+    );
+
+    let positive_shift = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine shr_const<const N: u64, const S: u64>() -> u64
+requires S < 64u64
+ensures result == (N >> S)
+{
+    leaf::<(N >> S)>()
+}
+machine main() -> u64 { shr_const::<20u64, 2u64>() }
+"#;
+    assert_runs_to(positive_shift, 5);
+
+    let negative_shift = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine shr_const<const N: u64, const S: u64>() -> u64 {
+    leaf::<(N >> S)>()
+}
+machine main() -> u64 { shr_const::<20u64, 2u64>() }
+"#;
+    let shift_verdicts = judge_prepared_source(negative_shift);
+    assert!(
+        shift_verdicts.iter().any(
+            |v| matches!(v, Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty())
+        ),
+        "open const shift without shift-count bound must fail proof checking: {shift_verdicts:?}"
+    );
+
+    let positive_bitwise_and_bool = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine leaf_flag<const Flag: bool>() -> u64
+ensures result <= 1u64
+{
+    transition { Flag -> 1u64, _ -> 0u64 }
+}
+machine require_flag<const Flag: bool>() -> u64
+requires Flag
+ensures result == 1u64
+{
+    1u64
+}
+machine combine<const N: u64, const M: u64, const B: bool>() -> u64
+requires N < M
+{
+    let masked: u64 = leaf::<(N & 15u64) | 2u64>();
+    let inverted: u64 = leaf::<(~N) & 15u64>();
+    let cmp: u64 = require_flag::<(N < M)>();
+    let flipped: u64 = leaf_flag::<!B>();
+    masked + inverted + cmp + flipped
+}
+machine main() -> u64 { combine::<21u64, 30u64, false>() }
+"#;
+    // (21 & 15) | 2 = 7; (~21) & 15 = 10; (21 < 30) = 1; !false = 1 => 19.
+    assert_runs_to(positive_bitwise_and_bool, 19);
+
+    let negative_comparison =
+        positive_bitwise_and_bool.replace("requires N < M", "requires N <= M");
+    let comparison_verdicts = judge_prepared_source(&negative_comparison);
+    assert!(
+        comparison_verdicts.iter().any(
+            |v| matches!(v, Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty())
+        ),
+        "open const comparison without strict ordering guard must fail proof checking: {comparison_verdicts:?}"
+    );
+}

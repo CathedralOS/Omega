@@ -234,7 +234,7 @@ impl<'t> Program<'t> {
         // Taken before anything nested is read, so no argument sees it.
         let expected = self.expected.take();
         // A layout query names no declaration; typing kept its operand.
-        if let Some(query) = &call.layout_query {
+        if let Some(query) = call.layout_query.as_deref() {
             if matches!(
                 query,
                 crate::source_state::expression::DataLayoutQueryRequest::LocationAlignment

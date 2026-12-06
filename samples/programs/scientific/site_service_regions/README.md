@@ -45,26 +45,38 @@ the application harness always checks it separately.
 
 ## Reproduction
 
-From repository root, set `OMEGA_LIBRARY_ROOT` to this checkout's
-`source/library` and use a compiler built from its recorded base. First prepare
-and review the existing system package through the ordinary documented workflow:
+From the repository root on Linux x86-64, run the full sample gate for the
+partition and its invalid quota control. The positive project reads `input.txt`,
+the frozen two-site split. The negative must fail at the constraint on `quota`.
 
-```text
-omega packages update --project samples/cli/scientific/site_service_regions --target linux_x86_64
-omega packages update --resume --project samples/cli/scientific/site_service_regions
-omega --check --target linux_x86_64 samples/cli/scientific/site_service_regions/main.omg
-omega --target linux_x86_64 samples/cli/scientific/site_service_regions/main.omg
-omega run samples/cli/scientific/site_service_regions/main.omg < samples/cli/scientific/site_service_regions/data/split.txt
-omega --check samples/cli/scientific/site_service_regions/invalid/negative_quota.omg
+```sh
+project=samples/programs/scientific/site_service_regions
+mbx xtask sample-gate --target linux_x86_64 --no-cache --jobs 1 --exact \
+  --filter "$project,$project/invalid"
 ```
 
-Only resume after reviewing and accepting the precise pending package decisions.
-Generated binaries, outputs, diagnostic logs and run receipts go in ignored
-`build/`. Terminal `interp exit: <expected status>` must be observed explicitly; a
-`DECLINED` is reported as an unsupported comparison. The recorded comparison checked termination, stdout and
-stderr between engines and forwards the
-native streams. The output oracles check those streams against expected values. Both
-engines run the application’s geometry assertions.
+To run the same input manually, use the compiler and library from the same
+checkout. Prepare the bundled system package first.
+
+```sh
+export OMEGA_LIBRARY_ROOT="$PWD/source/library"
+omega packages update --project "$project" --target linux_x86_64
+```
+
+If the update requests review, record each decision in the review document and
+run `omega packages update --resume --project "$project"`. Then check the source,
+build the native application and run the same Build entry with Psi.
+
+```sh
+omega --check --target linux_x86_64 "$project/main.omg"
+omega build --target linux_x86_64 "$project/build.omg"
+omega run --target linux_x86_64 "$project/build.omg" < "$project/data/split.txt"
+omega --check --target linux_x86_64 "$project/invalid/negative_quota.omg"
+```
+
+Run the published native executable with the same input. Both native and Psi
+should exit 0 and report two cells of area 50 each. The separate quota check
+should exit 1 with the diagnostic in `invalid/expected.txt`.
 
 ## Semantic overlap review
 

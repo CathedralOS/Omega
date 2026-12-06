@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use crate::operations::ValueTypeTable;
 
 use abstract_operations::AbstractOperation;
 use semantic_vocabulary::ScalarType;
@@ -8,7 +8,7 @@ use crate::operations::LoweringError;
 
 pub(crate) fn lower(
     operation: &Operation,
-    value_types: &BTreeMap<semantic_vocabulary::ValueId, ScalarType>,
+    value_types: &ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
     let OperationKind::TrappingInteger {
         operation: primitive,
