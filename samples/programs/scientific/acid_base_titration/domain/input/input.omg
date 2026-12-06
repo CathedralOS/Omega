@@ -55,7 +55,9 @@ terminates? {
         }
     }
     machine append(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
-                 digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? terminates? {
+                 digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number
+    requires byte >= 48 && byte <= 57
+    blocks? terminates? {
         let next: i64 in |numeric_policy|::Wrapping = accumulated * 10 + ((byte - 48) as i64 + |numeric_policy|::Wrapping);
         transition point { true -> blocks? following(reader, sign, next, digits + 1, true, fractional + 1),
                            _ -> blocks? following(reader, sign, next, digits + 1, false, fractional) }
@@ -163,7 +165,9 @@ terminates? {
             _ -> false
         }
     }
-    machine store(reader: @mutable Reader, input: @mutable Input, item: Number) -> bool blocks? terminates? crashes? Trap {
+    machine store(reader: @mutable Reader, input: @mutable Input, item: Number) -> bool
+    requires input.count >= 0 && input.count < 22
+    blocks? terminates? crashes? Trap {
         input.values[input.count as - |numeric_policy|::Wrapping] = item.value;
         input.count = input.count + 1;
         transition { _ -> blocks? scan(reader, input) }
@@ -186,7 +190,9 @@ machine validate(input: @Input) -> bool terminates? {
             _ -> true
         }
     }
-    machine volume(input: @Input, position: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine volume(input: @Input, position: i32 in |numeric_policy|::Wrapping) -> bool
+    requires position >= 6 && position < 22
+    terminates? {
         transition input.values[position as - |numeric_policy|::Wrapping] >= 0.0 && input.values[position as - |numeric_policy|::Wrapping] <= 1000.0 {
             true -> volumes(input, position + 1),
             _ -> false
