@@ -800,7 +800,7 @@ fn a_conditional_public_postcondition_uses_the_actual_boolean_argument() {
         let source = format!(
             "public machine stop(fatal: bool) -> u32 ensures !fatal crashes? Trap {{ \
              transition fatal {{ true -> fail(), false -> 7u32 }} \
-             machine fail() -> u32 crashes Trap {{ crash Trap; }} }} \
+             machine fail() -> u32 ensures false crashes Trap {{ crash Trap; }} }} \
              machine main() -> u32 crashes? Trap {{ stop({actual}) }}"
         );
         scalar_postcondition_call(
@@ -820,7 +820,7 @@ fn a_conditional_public_postcondition_uses_the_actual_integer_argument() {
         let source = format!(
             "public machine stop(fatal: u32) -> u32 ensures fatal == 0 crashes? Trap {{ \
              transition fatal == 0 {{ true -> 7u32, false -> fail() }} \
-             machine fail() -> u32 crashes Trap {{ crash Trap; }} }} \
+             machine fail() -> u32 ensures false crashes Trap {{ crash Trap; }} }} \
              machine main() -> u32 crashes? Trap {{ stop({actual}) }}"
         );
         let judged = accepted(&source);
@@ -879,7 +879,7 @@ fn an_integer_postcondition_uses_the_requirement_instead_of_the_private_member()
                   Stops satisfies Answer { \
                     machine answer(fatal: u32) -> u32 crashes? Trap ensures fatal == 0 { \
                       transition fatal == 0 { true -> 7u32, false -> fail() } \
-                      machine fail() -> u32 crashes Trap { crash Trap; } \
+                      machine fail() -> u32 ensures false crashes Trap { crash Trap; } \
                     } \
                   } \
                   machine main() crashes? Trap { Stops::answer(1); }";
@@ -922,7 +922,7 @@ fn a_computed_integer_actual_uses_the_public_postcondition_and_receiving_source(
                   Stops satisfies Answer { \
                     machine answer(fatal: u32) -> u32 crashes? Trap ensures fatal == 0 { \
                       transition fatal == 0 { true -> 7u32, false -> fail() } \
-                      machine fail() -> u32 crashes Trap { crash Trap; } \
+                      machine fail() -> u32 ensures false crashes Trap { crash Trap; } \
                     } \
                   } \
                   machine main() crashes? Trap { Stops::answer(0u32 + 1); }";
