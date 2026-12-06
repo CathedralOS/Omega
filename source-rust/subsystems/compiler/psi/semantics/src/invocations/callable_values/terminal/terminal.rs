@@ -395,6 +395,37 @@ fn project_callable_values<'m>(
                             result.id,
                         )?
                     }
+                    O::ElementViewRead {
+                        source,
+                        index,
+                        obligation,
+                        path,
+                        ..
+                    } if matches!(result.scalar_type, ScalarType::Callable(_)) => {
+                        let root = *flow
+                            .place_types
+                            .get(&source.place)
+                            .ok_or("callable element view read lost its structural type")?;
+                        let mut selected = source.path.clone();
+                        selected.push(terminal_psi::StructuralPathSegment::RuntimeIndex {
+                            index: *index,
+                            obligation: *obligation,
+                        });
+                        selected.extend_from_slice(path);
+                        let resolved = crate::resolved_structural_path(
+                            module.types.structural_types.iter(),
+                            root,
+                            &selected,
+                        )?;
+                        CallableDefinition::Stored {
+                            position,
+                            location: DescriptorLocation {
+                                root: source.place,
+                                path: resolved,
+                            },
+                            storage_contract: None,
+                        }
+                    }
                     _ if body.has_primary_invocation(position) => {
                         CallableDefinition::Invocation(position)
                     }
@@ -754,4 +785,335 @@ pub fn stored_callable_definition(
             location,
             storage_contract: None,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        ContractId, IntegerSign, IntegerType, ObligationId, ScalarQualificationSetId,
+        StructuralPlaceKind,
+    };
+    use terminal_psi::{
+        ArrayExtent, Block, BoundaryMachineResult, ElementViewRegion, MachineContract, Operation,
+        OperationResult, RegisterTargetApplicability, StructuralArgument, StructuralMultiplicity,
+        StructuralOperationResult, StructuralPlaceDeclaration, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalCallableContract, TerminalCallableEnvelope,
+        TerminalCallableTermination, TerminalIdentityIndex, TerminalMachine,
+        TerminalMachineDescriptor, TerminalMachineDescriptorOrigin, TerminalMachineResult,
+        ValueDeclaration,
+    };
+
+    fn base_module() -> TerminalModule {
+        let contract = CallableContractId::new(1).unwrap();
+        let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        module
+            .execution
+            .callables
+            .contracts
+            .push(TerminalCallableContract {
+                id: contract,
+                identity: TerminalIdentityIndex(1),
+                requirement: None,
+                scalar_parameters: Vec::new(),
+                parameter_order: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: BoundaryMachineResult::Unit,
+                proof_result: TerminalMachineResult::Unit,
+                entry_claim_paths: Vec::new(),
+                result_claim_paths: Vec::new(),
+                result_reference_regions: Vec::new(),
+                proof: MachineContract::empty(ContractId::new(1).unwrap()),
+                evidence_contract: Vec::new(),
+                envelope: TerminalCallableEnvelope {
+                    service_reach: Vec::new(),
+                    invocations: Vec::new(),
+                    suspends: false,
+                    blocks: false,
+                    termination: TerminalCallableTermination::NotGuaranteed,
+                },
+            });
+        for (descriptor, target) in [(1, 2), (2, 3)] {
+            module
+                .execution
+                .callables
+                .descriptors
+                .push(TerminalMachineDescriptor {
+                    id: MachineDescriptorId::new(descriptor).unwrap(),
+                    contract,
+                    machine: MachineId::new(target).unwrap(),
+                    origin: TerminalMachineDescriptorOrigin {
+                        application: TerminalIdentityIndex(descriptor as u32 + 1),
+                        conformance: None,
+                        requirement: None,
+                    },
+                    refinement_obligations: Vec::new(),
+                    refinement_evidence: Vec::new(),
+                });
+        }
+        let decl = |id, shape| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            shape,
+            requires: Vec::new(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+        };
+        module.types.structural_types = vec![
+            decl(
+                1,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Callable(contract)),
+            ),
+            decl(
+                2,
+                StructuralTypeShape::FixedArray {
+                    element: StructuralTypeId::new(1).unwrap(),
+                    length: ArrayExtent::Literal(2),
+                },
+            ),
+            decl(
+                3,
+                StructuralTypeShape::ElementView {
+                    element: StructuralTypeId::new(1).unwrap(),
+                    access: Some(StructuralAccess::SharedBorrow),
+                },
+            ),
+        ];
+        module
+    }
+
+    fn empty_machine(id: u64) -> TerminalMachine {
+        let entry = BlockId::new(1).unwrap();
+        TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: MachineId::new(id).unwrap(),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry,
+            blocks: vec![Block::plain(
+                entry,
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge: EdgeId::new(1).unwrap(),
+                    cleanup_actions: Vec::new(),
+                },
+            )],
+            contract: MachineContract::empty(ContractId::new(1).unwrap()),
+        }
+    }
+
+    #[test]
+    fn element_view_read_of_callable_resolves_to_backing_array_descriptors() {
+        let contract = CallableContractId::new(1).unwrap();
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let mut module = base_module();
+        let mut main = empty_machine(1);
+        let p_array = PlaceId::new(1).unwrap();
+        let p_view = PlaceId::new(2).unwrap();
+        main.structural_places = vec![
+            StructuralPlaceDeclaration {
+                id: p_array,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: OperationId::new(3).unwrap(),
+                    structural_type: StructuralTypeId::new(2).unwrap(),
+                },
+            },
+            StructuralPlaceDeclaration {
+                id: p_view,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: OperationId::new(4).unwrap(),
+                    structural_type: StructuralTypeId::new(3).unwrap(),
+                },
+            },
+        ];
+        let v_f1 = ValueId::new(1).unwrap();
+        let v_f2 = ValueId::new(2).unwrap();
+        let v_len = ValueId::new(3).unwrap();
+        let v_idx = ValueId::new(4).unwrap();
+        let v_read = ValueId::new(5).unwrap();
+        main.blocks[0].operations = vec![
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(ValueDeclaration {
+                    id: v_f1,
+                    scalar_type: ScalarType::Callable(contract),
+                    qualifications: ScalarQualificationSetId::ZERO,
+                }),
+                O::SelectMachine {
+                    descriptor: MachineDescriptorId::new(1).unwrap(),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Scalar(ValueDeclaration {
+                    id: v_f2,
+                    scalar_type: ScalarType::Callable(contract),
+                    qualifications: ScalarQualificationSetId::ZERO,
+                }),
+                O::SelectMachine {
+                    descriptor: MachineDescriptorId::new(2).unwrap(),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(3).unwrap(),
+                OperationResult::Structural(StructuralOperationResult {
+                    place: p_array,
+                    structural_type: StructuralTypeId::new(2).unwrap(),
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                    claims: Vec::new(),
+                }),
+                O::EstablishScalarArray {
+                    elements: vec![v_f1, v_f2],
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(4).unwrap(),
+                OperationResult::Structural(StructuralOperationResult {
+                    place: p_view,
+                    structural_type: StructuralTypeId::new(3).unwrap(),
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                    claims: Vec::new(),
+                }),
+                O::EstablishElementView {
+                    destination: p_view,
+                    source: StructuralArgument {
+                        place: p_array,
+                        path: Vec::new(),
+                        access: StructuralAccess::SharedBorrow,
+                    },
+                    element: StructuralTypeId::new(1).unwrap(),
+                    region: ElementViewRegion::WholeCollection,
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(5).unwrap(),
+                OperationResult::Scalar(ValueDeclaration {
+                    id: v_len,
+                    scalar_type: u64_ty,
+                    qualifications: ScalarQualificationSetId::ZERO,
+                }),
+                O::ElementViewLength {
+                    source: StructuralArgument {
+                        place: p_view,
+                        path: Vec::new(),
+                        access: StructuralAccess::SharedBorrow,
+                    },
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(6).unwrap(),
+                OperationResult::Scalar(ValueDeclaration {
+                    id: v_idx,
+                    scalar_type: u64_ty,
+                    qualifications: ScalarQualificationSetId::ZERO,
+                }),
+                O::IntegerConstant {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(0),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(7).unwrap(),
+                OperationResult::Scalar(ValueDeclaration {
+                    id: v_read,
+                    scalar_type: ScalarType::Callable(contract),
+                    qualifications: ScalarQualificationSetId::ZERO,
+                }),
+                O::ElementViewRead {
+                    source: StructuralArgument {
+                        place: p_view,
+                        path: Vec::new(),
+                        access: StructuralAccess::SharedBorrow,
+                    },
+                    index: v_idx,
+                    length: v_len,
+                    obligation: ObligationId::new(1).unwrap(),
+                    path: Vec::new(),
+                },
+            ),
+        ];
+        module.machines = vec![main, empty_machine(2), empty_machine(3)];
+
+        let program = terminal_callable_values(&module).unwrap();
+        let resolved = resolve_callable_value(
+            &program,
+            CallableValueQuery::Scalar {
+                machine: MachineId::new(1).unwrap(),
+                value: v_read,
+                contract,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            resolved.descriptors,
+            vec![
+                MachineDescriptorId::new(1).unwrap(),
+                MachineDescriptorId::new(2).unwrap(),
+            ]
+        );
+        assert!(resolved.unresolved_ceilings.is_empty());
+    }
+
+    #[test]
+    fn non_callable_operation_producing_callable_type_stays_refused() {
+        let contract = CallableContractId::new(1).unwrap();
+        let mut module = base_module();
+        let mut main = empty_machine(1);
+        let v_flag = ValueId::new(1).unwrap();
+        let v_bad = ValueId::new(2).unwrap();
+        main.blocks[0].operations = vec![
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(ValueDeclaration {
+                    id: v_flag,
+                    scalar_type: ScalarType::Boolean,
+                    qualifications: ScalarQualificationSetId::ZERO,
+                }),
+                O::BooleanConstant { value: true },
+            ),
+            Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Scalar(ValueDeclaration {
+                    id: v_bad,
+                    scalar_type: ScalarType::Callable(contract),
+                    qualifications: ScalarQualificationSetId::ZERO,
+                }),
+                O::BooleanNot { operand: v_flag },
+            ),
+        ];
+        module.machines = vec![main, empty_machine(2), empty_machine(3)];
+
+        let program = terminal_callable_values(&module).unwrap();
+        assert_eq!(
+            resolve_callable_value(
+                &program,
+                CallableValueQuery::Scalar {
+                    machine: MachineId::new(1).unwrap(),
+                    value: v_bad,
+                    contract,
+                },
+            ),
+            Err("callable provenance uses an unsupported scalar definition")
+        );
+    }
 }
