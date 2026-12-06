@@ -2,7 +2,7 @@ use {omega}/language/core/access/access.omg;
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/reflect/reflect.omg;
 
-data Token [linear] { id: u64; guard: u64; }
+public data Token [linear] { id: u64; guard: u64; }
 machine consume_token(token: Token) { let Token { id as _, guard as _ } = move token; }
 public data Value { number: Token; }
 public domain Value::Placed access ValueAccess;
