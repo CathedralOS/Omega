@@ -251,6 +251,22 @@ fn a_writable_holder_fixes_the_lifetime_of_an_adopted_view() {
     );
 }
 
+#[test]
+fn a_later_writable_argument_keeps_earlier_shared_inputs_exact() {
+    let source = format!("{HOLDER}
+        machine store<'a>(first: @'a [u8], second: @'a [u8], destination: @mutable Holder<'a>) {{
+            destination.name = first;
+        }}
+        machine forward<'left, 'right>(left: @'left [u8], right: @'right [u8], slot: @mutable Holder<'left>) {{
+            store(left, right, slot);
+        }}
+        machine build_entry() {{}}
+    ");
+    accepted(&source.replace("store(left, right, slot)", "store(left, left, slot)"));
+    let reason = refusal(&source);
+    assert!(reason.contains("lifetime"), "{reason}");
+}
+
 /// A record result at a lifetime no input names: the caller chooses it
 /// (lifetimes.md, "Caller-chosen result lifetimes"), and here uses the
 /// result where no place decides the choice. The body builds its view from

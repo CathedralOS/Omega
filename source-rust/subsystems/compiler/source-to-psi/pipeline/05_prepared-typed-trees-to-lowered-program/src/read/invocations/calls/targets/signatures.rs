@@ -499,13 +499,35 @@ impl<'t> Program<'t> {
         let mut fixed: Vec<_> = bound
             .iter()
             .filter_map(|(parameter, region)| {
-                matches!(
+                (!matches!(
                     self.resolved(*region),
-                    crate::read::regions::Region::Parameter(_)
-                )
+                    crate::read::regions::Region::Variable(_)
+                ))
                 .then_some(*parameter)
             })
             .collect();
+        for (declared, _, borrowed) in &formals {
+            if let Some(borrowed) = borrowed
+                && borrowed.access != language_core::ReferenceAccess::Shared
+            {
+                // The referent can be overwritten. Shortening its inner regions
+                // would let the callee store a short-lived view in the caller's slot.
+                // A slice's first region is the outer loan of the backing.
+                let skip_outer =
+                    usize::from(borrowed.referent == crate::body::BorrowedReferent::Slice);
+                for region in self
+                    .region_tuple(declared.regions())
+                    .iter()
+                    .skip(skip_outer)
+                {
+                    if let crate::read::regions::Region::Parameter(parameter) = region
+                        && !fixed.contains(parameter)
+                    {
+                        fixed.push(*parameter);
+                    }
+                }
+            }
+        }
         let intersect = self.intersecting_call_parameters(id, &signature, &free, &fixed);
         if let Some(span) = source.span() {
             let requires = match &callee {
@@ -624,26 +646,6 @@ impl<'t> Program<'t> {
             let at = argument_source(&expr);
             read.push(expr);
             emitted_results.push(emitted_result);
-            if let Some(borrowed) = borrowed
-                && borrowed.access != language_core::ReferenceAccess::Shared
-            {
-                // The referent can be overwritten. Shortening its inner regions
-                // would let the callee store a short-lived view in the caller's slot.
-                // A slice's first region is the outer loan of the backing.
-                let skip_outer =
-                    usize::from(borrowed.referent == crate::body::BorrowedReferent::Slice);
-                for region in self
-                    .region_tuple(declared.regions())
-                    .iter()
-                    .skip(skip_outer)
-                {
-                    if let crate::read::regions::Region::Parameter(parameter) = region
-                        && !fixed.contains(parameter)
-                    {
-                        fixed.push(*parameter);
-                    }
-                }
-            }
             let site = Some(crate::read::regions::CallRegionSite {
                 origin: at,
                 fixed: &fixed,

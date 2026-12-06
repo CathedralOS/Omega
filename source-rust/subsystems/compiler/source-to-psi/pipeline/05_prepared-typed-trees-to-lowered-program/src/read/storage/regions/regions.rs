@@ -1208,6 +1208,9 @@ impl Program<'_> {
         free: &[LifetimeParameterIdentity],
         fixed: &[LifetimeParameterIdentity],
     ) -> Vec<LifetimeParameterIdentity> {
+        if free.is_empty() {
+            return Vec::new();
+        }
         let mut counts = vec![0; free.len()];
         let mut invariant = fixed.to_vec();
         for (position, formal) in signature.parameters.iter().enumerate() {
@@ -1217,17 +1220,12 @@ impl Program<'_> {
             {
                 // The callback consumes these lifetimes. Its caller cannot
                 // replace a parameter by a shorter lifetime of its choice.
-                for input in &contract.signature.parameters {
-                    for region in self.region_tuple(input.regions()) {
+                let inputs = contract.signature.parameters.iter().map(|ty| ty.regions());
+                let loans = contract.signature.borrowed.iter().map(|loan| loan.regions);
+                for regions in inputs.chain(loans) {
+                    for &region in self.region_tuple(regions) {
                         if let Region::Parameter(parameter) = region {
-                            invariant.push(*parameter);
-                        }
-                    }
-                }
-                for loan in &contract.signature.borrowed {
-                    for region in self.region_tuple(loan.regions) {
-                        if let Region::Parameter(parameter) = region {
-                            invariant.push(*parameter);
+                            invariant.push(parameter);
                         }
                     }
                 }
