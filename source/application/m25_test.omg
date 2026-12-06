@@ -678,12 +678,38 @@ machine test_g11_elf64_verify() -> bool terminates? {
     img.bytes[0] = 0;
     let neg_hdr: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@img.bytes[..], img.len);
 
+    // Negative twins 5-7: Static ELF64 publication must refuse unresolved
+    // Windows DLL import and IAT relocations (whether flagged or only in fixups[]).
+    mutable neg_img: |elf64|::Elf64Image;
+    out.fixups[0] = |emit|::Fixup {
+        kind: |emit|::FIXUP_DLL_IMPORT,
+        patch_pos: 0,
+        target_id: |emit|::WIN32_IMP_GET_CMDLINE_W,
+    };
+    out.fixup_count = 1;
+    out.has_dll_import = 1;
+    out.dll_imp_mask = 1;
+    let neg_dll_flagged: bool = !|elf64|::emit_elf64(@out, 1, @mutable neg_img) && !neg_img.ok;
+
+    out.has_dll_import = 0;
+    out.dll_imp_mask = 0;
+    let neg_dll_unflagged: bool = !|elf64|::emit_elf64(@out, 1, @mutable neg_img) && !neg_img.ok;
+
+    out.fixups[0] = |emit|::Fixup {
+        kind: |emit|::FIXUP_IAT_EXIT_PROCESS,
+        patch_pos: 0,
+        target_id: 0,
+    };
+    out.has_iat_fixup = 1;
+    let neg_iat: bool = !|elf64|::emit_elf64(@out, 1, @mutable neg_img) && !neg_img.ok;
+
     built
         && pos.ok && pos.machine_arch == 62 && pos.entry_addr == 4194424
         && !neg_wx.ok && neg_wx.err_code == |cst|::CHK_OBJ_WX_VIOLATION
         && !neg_rel.ok && neg_rel.err_code == |cst|::CHK_OBJ_ENTRY_OR_RELOC
         && !neg_sz.ok && neg_sz.err_code == |cst|::CHK_OBJ_SECTION_OVERLAP
         && !neg_hdr.ok && neg_hdr.err_code == |cst|::CHK_OBJ_HEADER
+        && neg_dll_flagged && neg_dll_unflagged && neg_iat
 }
 
 // --- G12: Published Mach-O ARM64 Verification, Tamper Twins & M25 Diagnostic Messages ---

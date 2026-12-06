@@ -179,9 +179,38 @@ machine write_start_and_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffe
     }
 }
 
+// Static non-PE publication cannot resolve Windows PE IAT or DLL import fixups.
+// Refuse any buffer that flags external imports or carries an unresolved
+// `FIXUP_IAT_EXIT_PROCESS` / `FIXUP_DLL_IMPORT` entry (or an out-of-range
+// fixup count).
+public machine static_code_has_no_external_relocs(out: @|emit|::OutputBuffer) -> bool terminates? {
+    transition out.has_iat_fixup == 0
+        && out.has_dll_import == 0
+        && out.dll_imp_mask == 0
+        && out.fixup_count <= |emit|::OUT_MAX_FIXUPS {
+        true -> scan(out, 0),
+        _ -> false
+    }
+    machine scan(out: @|emit|::OutputBuffer, i: u64) -> bool
+    requires out.fixup_count <= |emit|::OUT_MAX_FIXUPS terminates? {
+        transition i < out.fixup_count {
+            true -> check(out, i),
+            _ -> true
+        }
+    }
+    machine check(out: @|emit|::OutputBuffer, i: u64) -> bool
+    requires out.fixup_count <= |emit|::OUT_MAX_FIXUPS, i < out.fixup_count terminates? {
+        let kind: u8 = out.fixups[i].kind;
+        transition kind == |emit|::FIXUP_IAT_EXIT_PROCESS || kind == |emit|::FIXUP_DLL_IMPORT {
+            true -> false,
+            _ -> scan(out, i + 1)
+        }
+    }
+}
+
 public machine emit_elf64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Elf64Image) -> bool terminates? {
     reset_elf64(img);
-    transition out.ok && out.len <= |emit|::OUT_BUF_CAP && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && static_code_has_no_external_relocs(out) && out.len <= |emit|::OUT_BUF_CAP && main_decl_id > 0 && main_decl_id < 512 {
         true -> check_main(out, main_decl_id, img),
         _ -> false
     }
@@ -387,7 +416,7 @@ public machine emit_elf64_debug(
     img: @mutable Elf64Image
 ) -> bool terminates? {
     reset_elf64(img);
-    transition out.ok && out.len > 0 && out.len <= 57344 && main_decl_id > 0 && main_decl_id < 512 {
+    transition out.ok && static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= 57344 && main_decl_id > 0 && main_decl_id < 512 {
         true -> check_main(out, main_decl_id, ut, lm, src_name, img),
         _ -> false
     }
