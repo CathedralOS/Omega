@@ -320,9 +320,14 @@ impl<'t> Program<'t> {
                 if parameter.bounds == crate::source_state::data::DataProperties::default() {
                     continue;
                 }
-                let Some(reference) = actual.static_operand().filter(|_| {
-                    parameter.kind == crate::source_state::data::TypeParameterKind::Type
-                }) else {
+                if parameter.kind != crate::source_state::data::TypeParameterKind::Type {
+                    return Err(crate::reject(
+                        id,
+                        self.declared_at(requirement.symbol),
+                        "requirement non-type parameter cannot declare data property bounds",
+                    ));
+                }
+                let Some(reference) = actual.static_operand() else {
                     return foreign("a bounded requirement parameter needs a static type argument");
                 };
                 type_argument_meets_bounds(self.typed, parameter, reference).map_err(|reason| {
@@ -358,44 +363,29 @@ impl<'t> Program<'t> {
             ));
         }
         let (rigid, mut bound) = match arguments {
-            RequirementValues::Bound(arguments) => {
-                let binders = self.requirement_binders(id, requirement)?;
-                if binders.len() != arguments.len()
-                    || binders
-                        .iter()
-                        .zip(arguments)
-                        .any(|((_, scalar_type), value)| value.scalar_type() != *scalar_type)
-                {
-                    return foreign("value arguments that are not the requirement's parameters");
-                }
-                (
-                    Vec::new(),
-                    binders
-                        .iter()
-                        .map(|(symbol, _)| *symbol)
-                        .zip(arguments.iter().cloned())
-                        .collect::<Vec<_>>(),
-                )
-            }
-            RequirementValues::BoundWithEnclosing {
-                arguments,
-                enclosing,
+            RequirementValues::Bound(values)
+            | RequirementValues::BoundWithEnclosing {
+                arguments: values, ..
             } => {
                 let binders = self.requirement_binders(id, requirement)?;
-                if binders.len() != arguments.len()
+                if binders.len() != values.len()
                     || binders
                         .iter()
-                        .zip(arguments)
+                        .zip(values)
                         .any(|((_, scalar_type), value)| value.scalar_type() != *scalar_type)
                 {
                     return foreign("value arguments that are not the requirement's parameters");
                 }
+                let enclosing = match arguments {
+                    RequirementValues::BoundWithEnclosing { enclosing, .. } => enclosing.to_vec(),
+                    RequirementValues::Bound(_) | RequirementValues::Rigid => Vec::new(),
+                };
                 (
-                    enclosing.to_vec(),
+                    enclosing,
                     binders
                         .iter()
                         .map(|(symbol, _)| *symbol)
-                        .zip(arguments.iter().cloned())
+                        .zip(values.iter().cloned())
                         .collect::<Vec<_>>(),
                 )
             }
@@ -667,5 +657,190 @@ impl<'t> Program<'t> {
                 ..Default::default()
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::data::{DataProperties, TypeParameter, TypeParameterKind};
+    use crate::source_state::machine::Machine;
+    use crate::source_state::name::Identifier;
+    use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+    use numerics::integer_carrier::FixedInteger;
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarTerm, ScalarType};
+    use symbols::{BuiltinTypeAtom, SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn callable_signature_reader_classifies_positive_violation_foreign_and_unsupported() {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Machine, SymbolNameRef::Static("clean_req")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("x")),
+                (
+                    SymbolKind::Machine,
+                    SymbolNameRef::Static("bounded_val_req"),
+                ),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("N")),
+                (SymbolKind::Machine, SymbolNameRef::Static("bodyless_empty")),
+                (SymbolKind::Machine, SymbolNameRef::Static("default_req")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let clean_sym = handles[handles.len() - 6];
+        let x_sym = handles[handles.len() - 5];
+        let bounded_val_sym = handles[handles.len() - 4];
+        let const_n_sym = handles[handles.len() - 3];
+        let bodyless_empty_sym = handles[handles.len() - 2];
+        let default_req_sym = handles[handles.len() - 1];
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u64_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(64)))
+            .expect("u64 builtin");
+        let u64_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u64_sym,
+            name: Identifier::generated("u64"),
+        });
+
+        let mut clean_req = StateSignature {
+            symbol: clean_sym,
+            name: Identifier::generated("clean_req"),
+            return_type: u64_ref,
+            ..Default::default()
+        };
+        typed.push_state_signature_parameter(
+            &mut clean_req,
+            StateParameter {
+                symbol: x_sym,
+                name: Identifier::generated("x"),
+                type_reference: u64_ref,
+                ..Default::default()
+            },
+        );
+
+        let bounded_const_params = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: const_n_sym,
+            name: Identifier::generated("N"),
+            kind: TypeParameterKind::Const {
+                type_reference: u64_ref,
+            },
+            bounds: DataProperties {
+                multiplicity: language_core::Multiplicity::Unrestricted,
+            },
+        }]);
+        let bounded_val_req = StateSignature {
+            symbol: bounded_val_sym,
+            name: Identifier::generated("bounded_val_req"),
+            type_parameters: bounded_const_params,
+            return_type: u64_ref,
+            ..Default::default()
+        };
+
+        // Insert a bodyless machine with zero states (violating Stage 01's 1-state invariant).
+        typed.push_machine(Machine {
+            symbol: bodyless_empty_sym,
+            name: Identifier::generated("bodyless_empty"),
+            supply_mode: source_declarations::MachineSupplyMode::Boundary,
+            body_is_present: false,
+            ..Default::default()
+        });
+        let bodyless_empty_sig = StateSignature {
+            symbol: bodyless_empty_sym,
+            name: Identifier::generated("bodyless_empty"),
+            return_type: u64_ref,
+            ..Default::default()
+        };
+
+        let default_req = StateSignature {
+            symbol: default_req_sym,
+            name: Identifier::generated("default_req"),
+            is_default: true,
+            return_type: u64_ref,
+            ..Default::default()
+        };
+
+        let id = MachineId::new(1).expect("nonzero machine id");
+        let mut program = Program::new(&typed, false);
+
+        // Positive: clean requirement with u64 formal and u64 return lowers cleanly.
+        let (lowered, names) = program
+            .declared_requirement_signature(id, &clean_req, &[])
+            .expect("clean requirement must lower");
+        let u64_integer = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type");
+        let u64_type = ValueType::plain(ScalarType::Integer(u64_integer));
+        assert_eq!(lowered.parameters, vec![u64_type]);
+        assert_eq!(lowered.result, Some(u64_type));
+        assert_eq!(names.machine, "clean_req");
+
+        // Violation: value/const parameter carrying data property bounds.
+        let violation = program
+            .declared_requirement_signature(id, &bounded_val_req, &[])
+            .expect_err("bounded const requirement parameter must reject");
+        assert_eq!(violation.reason, RefusalReason::Violation);
+        assert!(
+            violation
+                .detail
+                .contains("requirement value parameter cannot declare data property bounds")
+        );
+
+        // ForeignIdentity: mismatched bound value arguments supplied for requirement.
+        let stray_arg = ScalarTerm::Value {
+            id: ValueId::new(1).expect("nonzero value id"),
+            scalar_type: ScalarType::Integer(u64_integer),
+        };
+        let bad_args = program
+            .declared_requirement_signature(id, &clean_req, &[stray_arg])
+            .expect_err("extra value arguments must refuse as ForeignIdentity");
+        assert_eq!(bad_args.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            bad_args.detail,
+            "value arguments that are not the requirement's parameters"
+        );
+
+        // ForeignIdentity: bodyless machine contract without its unique entry state.
+        let no_entry = program
+            .declared_requirement_signature(id, &bodyless_empty_sig, &[])
+            .expect_err("bodyless machine without entry state must refuse as ForeignIdentity");
+        assert_eq!(no_entry.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            no_entry.detail,
+            "bodyless machine contract without its unique entry"
+        );
+
+        // Unsupported: default requirement outside a non-boundary trait.
+        let default_refusal = program
+            .declared_requirement_signature(id, &default_req, &[])
+            .expect_err("default requirement outside non-boundary trait stays Unsupported");
+        assert_eq!(default_refusal.reason, RefusalReason::Unsupported);
+        assert!(
+            default_refusal
+                .detail
+                .contains("default or native-callback requirement")
+        );
+
+        // Unsupported: static_requirement_signature rejects boundary default requirement.
+        let empty_scope = crate::read::traits::RequirementTypeScope {
+            values: Default::default(),
+            source: std::sync::Arc::new(Default::default()),
+        };
+        let boundary_default = program
+            .static_requirement_signature(id, &default_req, empty_scope, true, true)
+            .expect_err("boundary default requirement stays Unsupported");
+        assert_eq!(boundary_default.reason, RefusalReason::Unsupported);
+        assert!(
+            boundary_default
+                .detail
+                .contains("static requirement with unrepresented binders, defaults or callbacks")
+        );
     }
 }

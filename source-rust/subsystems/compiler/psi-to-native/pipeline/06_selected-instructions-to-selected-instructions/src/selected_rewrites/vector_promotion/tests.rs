@@ -4501,7 +4501,7 @@ fn late_vzeroupper_placement_inserts_before_calls_and_returns_only_for_vector256
     let store128_key = keys.packed_store_128.expect("x86-64 packed_store_128");
     let vzeroupper_key = keys.vzeroupper.expect("x86-64 vzeroupper");
     let call_key = keys.call_unit[0];
-    let jump_key = keys.jump;
+    let br_key = keys.conditional_branch;
     let ret_key = keys.return_unit;
 
     let load256_row = env.constraint(load256_key).unwrap();
@@ -4510,6 +4510,7 @@ fn late_vzeroupper_placement_inserts_before_calls_and_returns_only_for_vector256
     let load128_row = env.constraint(load128_key).unwrap();
     let store128_row = env.constraint(store128_key).unwrap();
     let vzeroupper_row = env.constraint(vzeroupper_key).unwrap();
+    let br_row = env.constraint(br_key).unwrap();
     let call_row = env.constraint(call_key).unwrap();
 
     let gpr_class = load256_row.operands[0].class;
@@ -4608,22 +4609,32 @@ fn late_vzeroupper_placement_inserts_before_calls_and_returns_only_for_vector256
                     &[ptr, v_sum],
                 ),
             ],
-            terminator: SelectedTerminator::Jump {
+            terminator: SelectedTerminator::ConditionalBranch {
                 instruction: SelectedInstruction {
                     id: SelectedInstructionId(3),
-                    kind: SelectedInstructionKind::Jump,
-                    constraint: jump_key,
+                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                    constraint: br_key,
                     operands: vec![],
-                    implicit_uses: vec![],
+                    implicit_uses: br_row.implicit_uses.clone(),
                     implicit_defs: vec![],
-                    clobbers: vec![],
+                    clobbers: br_row.clobbers.clone(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
-                successor: SelectedSuccessor {
+                when_nonzero: SelectedSuccessor {
+                    block: SelectedBlockId(0),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: BlockId::new(1).unwrap(),
+                    psi_edge: Some(EdgeId::new(1).unwrap()),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+                when_zero: SelectedSuccessor {
                     block: SelectedBlockId(1),
                     role: SelectedSuccessorRole::Semantic,
                     source_target: BlockId::new(2).unwrap(),
-                    psi_edge: Some(EdgeId::new(1).unwrap()),
+                    psi_edge: Some(EdgeId::new(3).unwrap()),
                     structural_case: None,
                     bindings: vec![],
                     structural_bindings: vec![],
@@ -6999,4 +7010,315 @@ fn licm_preserves_edge_transfer_and_tied_definitions_inside_loop() {
     let block2_ids: Vec<_> = func.blocks[2].instructions.iter().map(|i| i.id).collect();
     assert_eq!(preheader_ids, vec![SelectedInstructionId(12)]);
     assert_eq!(block2_ids, vec![SelectedInstructionId(10)]);
+}
+
+#[test]
+fn folds_boolean_branches_for_immediate_one_not_chain_and_less_or_equal() {
+    use selected_instructions::{SelectedSuccessor, SelectedSuccessorRole};
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let cmp_key = keys.compare_i64;
+    let cmpz_key = keys.compare_i64_zero;
+    let cmp_imm_key = keys.compare_i64_immediate;
+    let mat_key = keys.materialize_boolean;
+    let br_key = keys.conditional_branch;
+    let ret_key = keys.return_unit;
+
+    let cmp_row = env.constraint(cmp_key).unwrap();
+    let cmpz_row = env.constraint(cmpz_key).unwrap();
+    let cmp_imm_row = env.constraint(cmp_imm_key).unwrap();
+    let mat_row = env.constraint(mat_key).unwrap();
+    let br_row = env.constraint(br_key).unwrap();
+    let gpr_class = cmp_row.operands[0].class;
+
+    let v_lhs = VirtualRegisterId(0);
+    let v_rhs = VirtualRegisterId(1);
+    let v_cmp = VirtualRegisterId(2);
+    let v_not = VirtualRegisterId(3);
+    let mk_vreg = |id: VirtualRegisterId, origin: VirtualRegisterOrigin| VirtualRegister {
+        id,
+        class: gpr_class,
+        scalar_type: i64_ty(),
+        origin,
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let make_vregs = || {
+        vec![
+            mk_vreg(
+                v_lhs,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+            ),
+            mk_vreg(
+                v_rhs,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 1,
+                },
+            ),
+            mk_vreg(
+                v_cmp,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(1),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+            mk_vreg(
+                v_not,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(3),
+                    source_value: ValueId::new(4).unwrap(),
+                },
+            ),
+        ]
+    };
+    let mk_inst = |id: u32,
+                   kind: SelectedInstructionKind,
+                   key: register_model::RegisterConstraintKey,
+                   row: &RegisterInstructionConstraint,
+                   ops: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: ops
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| op_from(row, i, v))
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+    let succ = |blk: u32, src: u64, edge: u64| SelectedSuccessor {
+        block: SelectedBlockId(blk),
+        role: SelectedSuccessorRole::Semantic,
+        source_target: BlockId::new(src).unwrap(),
+        psi_edge: Some(EdgeId::new(edge).unwrap()),
+        structural_case: None,
+        bindings: vec![],
+        structural_bindings: vec![],
+        work: vec![],
+    };
+    let ret_block = |blk: u32, src: u64, id: u32, edge: u64| SelectedBlock {
+        id: SelectedBlockId(blk),
+        origin: SelectedBlockOrigin::Source(BlockId::new(src).unwrap()),
+        instructions: vec![],
+        terminator: SelectedTerminator::Return {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind: SelectedInstructionKind::ReturnUnit,
+                constraint: ret_key,
+                operands: vec![],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            psi_return_edge: EdgeId::new(edge).unwrap(),
+        },
+    };
+
+    // Case 1: CompareI64 + MaterializeBooleanI64LessOrEqual -> BooleanNot -> CompareI64Immediate(1)
+    // Double inversion cancels out: `true_is_when_zero` becomes false, yielding direct
+    // `ConditionalBranchI64LessThan` with swapped operands `(v_rhs, v_lhs)`.
+    let mut func_swap = base_function(
+        vec![],
+        make_vregs(),
+        vec![],
+        SelectedInstructionId(20),
+        ret_key,
+    );
+    func_swap.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                mk_inst(
+                    0,
+                    SelectedInstructionKind::CompareI64,
+                    cmp_key,
+                    cmp_row,
+                    &[v_lhs, v_rhs],
+                ),
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::MaterializeBooleanI64LessOrEqual,
+                    mat_key,
+                    mat_row,
+                    &[v_cmp],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::CompareI64Zero,
+                    cmpz_key,
+                    cmpz_row,
+                    &[v_cmp],
+                ),
+                mk_inst(
+                    3,
+                    SelectedInstructionKind::MaterializeBooleanEqual,
+                    mat_key,
+                    mat_row,
+                    &[v_not],
+                ),
+                mk_inst(
+                    4,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(1),
+                    },
+                    cmp_imm_key,
+                    cmp_imm_row,
+                    &[v_not],
+                ),
+            ],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(5),
+                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                    constraint: br_key,
+                    operands: vec![],
+                    implicit_uses: br_row.implicit_uses.clone(),
+                    implicit_defs: vec![],
+                    clobbers: br_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                when_nonzero: succ(1, 2, 1),
+                when_zero: succ(2, 3, 2),
+            },
+        },
+        ret_block(1, 2, 10, 3),
+        ret_block(2, 3, 11, 4),
+    ]
+    .into();
+    assert!(super::cleanup::fold_boolean_branches(
+        &mut func_swap,
+        &std::collections::HashSet::new()
+    ));
+    assert_eq!(func_swap.blocks[0].instructions.len(), 1);
+    assert_eq!(
+        func_swap.blocks[0].instructions[0].kind,
+        SelectedInstructionKind::CompareI64
+    );
+    assert_eq!(
+        func_swap.blocks[0].instructions[0].operands[0].virtual_register,
+        v_rhs
+    );
+    assert_eq!(
+        func_swap.blocks[0].instructions[0].operands[1].virtual_register,
+        v_lhs
+    );
+    assert_eq!(
+        func_swap.blocks[0].instructions[0].operands[0].operand,
+        cmp_row.operands[0].operand
+    );
+    assert_eq!(
+        func_swap.blocks[0].instructions[0].operands[1].operand,
+        cmp_row.operands[1].operand
+    );
+    assert!(matches!(
+        func_swap.blocks[0].terminator,
+        SelectedTerminator::ConditionalBranchI64LessThan {
+            when_less: SelectedSuccessor {
+                block: SelectedBlockId(2),
+                ..
+            },
+            when_not_less: SelectedSuccessor {
+                block: SelectedBlockId(1),
+                ..
+            },
+            ..
+        }
+    ));
+
+    // Case 2: CompareI64Immediate(15) + MaterializeBooleanU64LessOrEqual -> CompareI64Immediate(1)
+    // Safe fallthrough inversion swaps `when_nonzero` and `when_zero`, bumping immediate to `16`.
+    let mut func_bump = base_function(
+        vec![],
+        make_vregs(),
+        vec![],
+        SelectedInstructionId(20),
+        ret_key,
+    );
+    func_bump.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                mk_inst(
+                    0,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(15),
+                    },
+                    cmp_imm_key,
+                    cmp_imm_row,
+                    &[v_lhs],
+                ),
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::MaterializeBooleanU64LessOrEqual,
+                    mat_key,
+                    mat_row,
+                    &[v_cmp],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(1),
+                    },
+                    cmp_imm_key,
+                    cmp_imm_row,
+                    &[v_cmp],
+                ),
+            ],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(5),
+                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                    constraint: br_key,
+                    operands: vec![],
+                    implicit_uses: br_row.implicit_uses.clone(),
+                    implicit_defs: vec![],
+                    clobbers: br_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                when_nonzero: succ(1, 2, 1),
+                when_zero: succ(2, 3, 2),
+            },
+        },
+        ret_block(1, 2, 10, 3),
+        ret_block(2, 3, 11, 4),
+    ]
+    .into();
+    assert!(super::cleanup::fold_boolean_branches(
+        &mut func_bump,
+        &std::collections::HashSet::new()
+    ));
+    assert_eq!(func_bump.blocks[0].instructions.len(), 1);
+    assert_eq!(
+        func_bump.blocks[0].instructions[0].kind,
+        SelectedInstructionKind::CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(16),
+        }
+    );
+    assert!(matches!(
+        func_bump.blocks[0].terminator,
+        SelectedTerminator::ConditionalBranchU64LessThan {
+            when_less: SelectedSuccessor {
+                block: SelectedBlockId(2),
+                ..
+            },
+            when_not_less: SelectedSuccessor {
+                block: SelectedBlockId(1),
+                ..
+            },
+            ..
+        }
+    ));
 }

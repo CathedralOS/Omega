@@ -127,7 +127,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> blocks? bad(main)
         }
     }
-    machine write_cell(main: @mutable Main) terminates? blocks? {
+    machine write_cell(main: @mutable Main) requires main.x < 30 && main.level >= 0 && main.level < 8 terminates? blocks? {
         main.c = main.ramp[main.level]; // runtime-indexed READ into a scalar
         main.line[main.x] = main.c;     // runtime-indexed WRITE from that scalar
         main.x = main.x + 1;
@@ -140,7 +140,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         |console|::Console::write_line(@main.line[..]);
         transition main.y < 16 { true -> blocks? y_bump(main), _ -> blocks? bad(main) }
     }
-    machine y_bump(main: @mutable Main) terminates? blocks? {
+    machine y_bump(main: @mutable Main) requires main.y < 16 terminates? blocks? {
         main.y = main.y + 1;
         transition { _ -> blocks? row_loop(main) }
     }
@@ -151,7 +151,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         // reads the DIRECT incoming edge; frame_loop's guard is far upstream).
         transition main.frame < 60 { true -> blocks? advance(main), _ -> blocks? finish(main) }
     }
-    machine advance(main: @mutable Main) terminates? blocks? {
+    machine advance(main: @mutable Main) requires main.frame < 60 terminates? blocks? {
         main.frame = main.frame + 1;
         transition { _ -> blocks? frame_loop(main) }
     }

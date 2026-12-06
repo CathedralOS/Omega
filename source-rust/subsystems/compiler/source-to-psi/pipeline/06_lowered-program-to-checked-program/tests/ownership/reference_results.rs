@@ -654,3 +654,68 @@ machine exercise() reaches Writer, Reader {{
         "expected stale mutable-loan CallRequirement refusal, got: {rejection:?}"
     );
 }
+
+#[test]
+fn parent_slice_backing_an_affine_array_container_releases_after_branch_discard() {
+    let source = r#"
+data Segment<'input> {
+    case Missing;
+    case Bytes(values: @'input [u8]);
+}
+machine use_seg(s: @[Segment; 1]) -> bool { true }
+machine main() {
+    mutable storage: [u8; 7] = [99, 1, 2, 3, 4, 5, 77];
+    let segs: [Segment; 1] = [Segment::Bytes { values: @storage[1..3] }];
+    let flag: bool = use_seg(@segs);
+    transition flag {
+        true -> done_true(),
+        false -> done_false()
+    }
+    machine done_true() {}
+    machine done_false() {}
+}
+"#;
+    let program = Program::of(source);
+    program.judged(|_| {}).accepted();
+
+    // Negative twin 1: dropping the follow-up ReleaseReference installed after
+    // branch-edge DiscardRoot leaves a dead stored parent slice without
+    // explicit disposition.
+    let refusal = program
+        .judged_in("main", |machine| {
+            let mut removed = false;
+            for block in &mut machine.blocks {
+                if block.id != machine.entry
+                    && let Some(pos) = block
+                        .operations
+                        .iter()
+                        .position(|op| matches!(op.kind, OperationKind::ReleaseReference { .. }))
+                {
+                    block.operations.remove(pos);
+                    removed = true;
+                    break;
+                }
+            }
+            assert!(
+                removed,
+                "expected a follow-up ReleaseReference in a branch successor block"
+            );
+        })
+        .refused();
+    assert!(refusal.detail.contains(DEAD_REFERENCE), "{refusal:?}");
+
+    // Negative twin 2: mutating an element inside `@storage[1..3]` while `segs`
+    // still borrows it through the subslice is rejected as a loan conflict.
+    let conflict = source.replace(
+        "let flag: bool = use_seg(@segs);",
+        "storage[1] = 1; let flag: bool = use_seg(@segs);",
+    );
+    match Program::of(&conflict).judged(|_| {}) {
+        program::Verdict::Refused(refusal) => assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::Conflict
+        ),
+        program::Verdict::Rejected(rejection) => assert!(!rejection.conflicts.is_empty()),
+        other => panic!("expected overlapping loan conflict, got {other:?}"),
+    }
+}

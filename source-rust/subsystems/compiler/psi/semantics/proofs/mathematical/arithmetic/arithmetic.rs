@@ -20,6 +20,7 @@ use crate::substitution::shift;
 use crate::term::{Level, Sort, Term, TermArena, TermHandle};
 
 mod clamp;
+mod compare;
 mod core;
 mod mul;
 mod order;
@@ -177,12 +178,47 @@ pub struct IntegerClampLaws {
     pub int_lt_to_sub_pos: u32,
 }
 
+/// Declaration indices of `Two`-valued integer comparison operators and
+/// structural `int_eq_bool` soundness/completeness over [`IntegerCore`] alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegerCompareOps {
+    pub nat_eq_bool: u32,
+    pub nat_eq_bool_refl: u32,
+    pub nat_eq_bool_true_to_eq: u32,
+    pub int_is_nonneg: u32,
+    pub int_is_pos: u32,
+    pub int_le_bool: u32,
+    pub int_lt_bool: u32,
+    pub int_eq_bool: u32,
+    pub int_eq_bool_refl: u32,
+    pub int_eq_bool_true_to_eq: u32,
+    pub int_eq_to_eq_bool_true: u32,
+}
+
+/// Declaration indices of order-bridging biconditional soundness/completeness
+/// theorems over [`IntegerOrderLaws`] and [`IntegerCompareOps`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegerCompareLaws {
+    pub int_le_bool_true_to_le: u32,
+    pub int_le_to_le_bool_true: u32,
+    pub int_le_bool_false_to_lt: u32,
+    pub int_lt_to_le_bool_false: u32,
+    pub int_lt_bool_true_to_lt: u32,
+    pub int_lt_to_lt_bool_true: u32,
+    pub int_lt_bool_false_to_le: u32,
+    pub int_le_to_lt_bool_false: u32,
+    pub int_eq_bool_false_to_ne: u32,
+    pub int_ne_to_eq_bool_false: u32,
+}
+
 /// Lazily-emitted checked integer theory in a caller's `(TermArena, Vec<Declaration>)`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IntegerTheory {
     core: Option<IntegerCore>,
+    compare_ops: Option<IntegerCompareOps>,
     order: Option<IntegerOrderLaws>,
     clamp: Option<IntegerClampLaws>,
+    compare: Option<IntegerCompareLaws>,
     mul: Option<IntegerMulLaws>,
     pow2: Option<IntegerPow2Laws>,
 }
@@ -192,12 +228,20 @@ impl IntegerTheory {
         self.core
     }
 
+    pub fn compare_ops(&self) -> Option<IntegerCompareOps> {
+        self.compare_ops
+    }
+
     pub fn pow2_laws(&self) -> Option<IntegerPow2Laws> {
         self.pow2
     }
 
     pub fn clamp_laws(&self) -> Option<IntegerClampLaws> {
         self.clamp
+    }
+
+    pub fn compare_laws(&self) -> Option<IntegerCompareLaws> {
+        self.compare
     }
 
     pub fn ensure_core(
@@ -239,6 +283,40 @@ impl IntegerTheory {
         let cl = clamp::emit_clamp_laws(arena, declarations, c, o)?;
         self.clamp = Some(cl);
         Some((c, o, cl))
+    }
+
+    pub fn ensure_compare_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(IntegerCore, IntegerCompareOps)> {
+        let c = self.ensure_core(arena, declarations)?;
+        if let Some(ops) = self.compare_ops {
+            return Some((c, ops));
+        }
+        let ops = compare::emit_compare_ops(arena, declarations, c)?;
+        self.compare_ops = Some(ops);
+        Some((c, ops))
+    }
+
+    pub fn ensure_compare_laws(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(
+        IntegerCore,
+        IntegerOrderLaws,
+        IntegerCompareOps,
+        IntegerCompareLaws,
+    )> {
+        let (_, ops) = self.ensure_compare_ops(arena, declarations)?;
+        let (c, o) = self.ensure_order_laws(arena, declarations)?;
+        if let Some(cmp) = self.compare {
+            return Some((c, o, ops, cmp));
+        }
+        let cmp = compare::emit_compare_laws(arena, declarations, c, o, ops)?;
+        self.compare = Some(cmp);
+        Some((c, o, ops, cmp))
     }
 
     pub fn ensure_mul_laws(

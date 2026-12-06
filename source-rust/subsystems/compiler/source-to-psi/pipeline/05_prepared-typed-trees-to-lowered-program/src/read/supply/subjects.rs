@@ -800,8 +800,7 @@ impl Program<'_> {
                 // Definitions returning indexed data are checked by the
                 // mathematical reader (`families::evidence_definition`).
                 if self.returns_indexed_data(definition)
-                    || self.predicate_result(definition).is_none()
-                    || self.kernel_term_proposition(definition)
+                    || self.kernel_mathematical_definition(definition)
                 {
                     return Ok(());
                 }

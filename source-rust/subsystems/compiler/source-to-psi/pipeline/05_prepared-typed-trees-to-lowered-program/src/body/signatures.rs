@@ -545,7 +545,11 @@ impl Signature {
                 .borrowed
                 .iter()
                 .map(|borrowed| StaticBorrowed {
-                    proof_width: borrowed.proof_fields.len(),
+                    proof_scalars: borrowed
+                        .proof_fields
+                        .iter()
+                        .map(|&(_, scalar)| scalar)
+                        .collect(),
                     position: borrowed.position,
                     access: borrowed.access,
                 })

@@ -56,6 +56,13 @@ impl Denotation {
                     ) && let Some(read) = self.data_payload_read(cur)?
                     {
                         read
+                    } else if matches!(cur, ScalarTerm::StructuralRead { .. })
+                        && let Some(indexed) = {
+                            let carrier = self.carrier(cur.scalar_type())?;
+                            self.indexed_structural_read(cur, carrier)?
+                        }
+                    {
+                        indexed
                     } else {
                         let key = match cur.integer_value() {
                             Some((ity, v)) => {
@@ -351,7 +358,7 @@ impl Denotation {
         let Some(d) = self
             .declarations
             .get(head as usize)
-            .filter(|d| d.is_assumption())
+            .filter(|d| d.is_assumption() || self.is_integer_compare_bool(head))
         else {
             return false;
         };
@@ -456,8 +463,9 @@ impl Denotation {
                     return if self
                         .declarations
                         .get(declaration as usize)
-                        .is_some_and(Declaration::is_assumption)
-                    {
+                        .is_some_and(|d| {
+                            d.is_assumption() || self.is_integer_compare_bool(declaration)
+                        }) {
                         BooleanHead::Neutral
                     } else {
                         BooleanHead::Unsupported

@@ -961,6 +961,42 @@ impl SampleCompiler<'_> {
     }
 }
 
+// Keep the complete trace on disk. Only diagnostic bytes count against the
+// output bound when reporting a failed package command.
+fn review_diagnostic(path: &Path) -> Result<String, String> {
+    use std::io::{BufRead, BufReader, Read};
+
+    const LIMIT: usize = 16 * 1024 * 1024;
+    let at_path = |error: std::io::Error| format!("{}: {error}", path.display());
+    let mut input = BufReader::new(fs::File::open(path).map_err(at_path)?);
+    let mut diagnostic = Vec::new();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let count = input
+            .by_ref()
+            .take(LIMIT as u64 + 1)
+            .read_until(b'\n', &mut line)
+            .map_err(at_path)?;
+        if count == 0 {
+            break;
+        }
+        if line.starts_with(b"omega_review_timings ") {
+            if count > LIMIT && !line.ends_with(b"\n") {
+                input.skip_until(b'\n').map_err(at_path)?;
+            }
+        } else if count > LIMIT - diagnostic.len() {
+            return Err(format!(
+                "{} exceeds the diagnostic byte limit; complete output is retained",
+                path.display()
+            ));
+        } else {
+            diagnostic.extend_from_slice(&line);
+        }
+    }
+    Ok(String::from_utf8_lossy(&diagnostic).into_owned())
+}
+
 fn settle_review(
     cli: SampleCompiler<'_>,
     sample_dir: &Path,
@@ -969,15 +1005,23 @@ fn settle_review(
     source_inputs: &[String],
     cli_args: &[String],
 ) -> Result<(), String> {
-    let mut update = cli.command();
-    update
-        .args(["packages", "update", "--project"])
-        .arg(sample_dir)
-        .args(["--target", target]);
+    // Retain the last review stage in each command's stderr even if the gate
+    // stops the package manager before it can write its review.
+    let package_update = || {
+        let mut command = cli.command();
+        command
+            .env("OMEGA_REVIEW_TIMINGS", "1")
+            .args(["packages", "update", "--project"])
+            .arg(sample_dir)
+            .stdin(Stdio::null());
+        command
+    };
+    let mut update = package_update();
+    update.args(["--target", target]);
     with_cli_args(&mut update, cli_args, CliCommand::PackageUpdate);
     with_source_inputs(&mut update, source_inputs);
-    update.stdin(Stdio::null());
-    let out = execution::output(&mut update, evidence, "update")?;
+    let mut command_name = "update";
+    let mut status = execution::run(&mut update, evidence, command_name)?;
     let review_path = sample_dir
         .join("build/package-manager")
         .join(format!("review-{target}.txt"));
@@ -1004,36 +1048,24 @@ fn settle_review(
                 "sha256": execution::digest(&review_path)?, "modified_unix_nanos": fs::metadata(&review_path).and_then(|m| m.modified()).map_err(|e| e.to_string())?
                     .duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos()}),
             )?;
-            let mut resume_cmd = cli.command();
-            resume_cmd
-                .args(["packages", "update", "--project"])
-                .arg(sample_dir)
-                .arg("--resume");
+            let mut resume_cmd = package_update();
+            resume_cmd.arg("--resume");
             with_cli_args(&mut resume_cmd, cli_args, CliCommand::PackageUpdate);
-            resume_cmd.stdin(Stdio::null());
-            let resume = execution::output(&mut resume_cmd, evidence, "resume")?;
-            if !resume.status.success() {
-                return Err(format!(
-                    "resume-failed ({}): {}{}",
-                    resume.status,
-                    String::from_utf8_lossy(&resume.stdout),
-                    String::from_utf8_lossy(&resume.stderr)
-                ));
-            }
-        } else if !out.status.success() {
-            return Err(format!(
-                "update failed ({}): {}{}",
-                out.status,
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ));
+            command_name = "resume";
+            status = execution::run(&mut resume_cmd, evidence, command_name)?;
         }
-    } else if !out.status.success() {
+    }
+    if !status.success() {
+        let stdout = execution::read_bounded(&evidence.join(format!("{command_name}.stdout")))?;
+        let diagnostic = review_diagnostic(&evidence.join(format!("{command_name}.stderr")))?;
+        let failure = if command_name == "resume" {
+            "resume-failed"
+        } else {
+            "update failed"
+        };
         return Err(format!(
-            "update failed ({}): {}{}",
-            out.status,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            "{failure} ({status}): {}{diagnostic}",
+            String::from_utf8_lossy(&stdout),
         ));
     }
     retain_accepted_inputs(sample_dir, evidence)
@@ -2101,6 +2133,26 @@ mod tests {
         assert!(completed.load(std::sync::atomic::Ordering::SeqCst));
     }
 
+    #[test]
+    fn large_review_timing_rows_leave_room_for_the_package_diagnostic() {
+        use std::io::Write;
+
+        let dir = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let path = dir.join("update.stderr");
+        let mut stderr = fs::File::create(&path).unwrap();
+        stderr.write_all(b"omega_review_timings ").unwrap();
+        for _ in 0..257 {
+            stderr.write_all(&[b'x'; 65536]).unwrap();
+        }
+        stderr.write_all(b"\n  error: missing evidence\n").unwrap();
+        drop(stderr);
+        assert_eq!(
+            review_diagnostic(&path).unwrap(),
+            "  error: missing evidence\n"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn failed_preparation_reports_the_child_status_and_following_diagnostic_lines() {
@@ -2132,6 +2184,18 @@ mod tests {
                 )
                 .unwrap();
             }
+            let stage = "omega_review_timings note=stage_started stage=candidate_compilation";
+            let script = if name == "silent" {
+                script.to_owned()
+            } else {
+                script.replacen(
+                    "#!/bin/sh\n",
+                    &format!(
+                        "#!/bin/sh\n[ \"$OMEGA_REVIEW_TIMINGS\" = 1 ] && echo '{stage}' >&2\n"
+                    ),
+                    1,
+                )
+            };
             fs::write(&cli, script).unwrap();
             fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
             let evidence = directory.join(format!("{name}-evidence"));
@@ -2156,11 +2220,22 @@ mod tests {
             );
             assert!(report.contains(evidence.to_str().unwrap()), "{report}");
             let command = if name == "resume" { "resume" } else { "update" };
-            let stderr = fs::read_to_string(evidence.join(format!("{command}.stderr"))).unwrap();
-            assert!(
-                report.contains(&stderr),
-                "the report must retain the complete child diagnostic"
+            let receipt: serde_json::Value = serde_json::from_slice(
+                &fs::read(evidence.join(format!("{command}.json"))).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                receipt["environment_overrides"]["OMEGA_REVIEW_TIMINGS"],
+                "1"
             );
+            let stderr = fs::read_to_string(evidence.join(format!("{command}.stderr"))).unwrap();
+            if name == "silent" {
+                assert!(stderr.is_empty());
+            } else {
+                let diagnostic = stderr.strip_prefix(&format!("{stage}\n")).unwrap();
+                assert!(report.contains(diagnostic), "{report}");
+                assert!(!report.contains(stage), "{report}");
+            }
             if name != "silent" {
                 assert!(
                     report.contains("  error: missing access evidence"),

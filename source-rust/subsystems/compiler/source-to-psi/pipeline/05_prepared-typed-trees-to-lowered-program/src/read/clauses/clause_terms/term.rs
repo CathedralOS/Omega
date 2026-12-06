@@ -1578,7 +1578,7 @@ impl Program<'_> {
                 .static_member(name.static_application)
                 .ok_or_else(|| unavailable("foundation type without its member"))?;
             return self
-                .foundation_type_clause(id, scope, member)
+                .foundation_type_clause(id, scope, expression, member, None)
                 .map(ClauseTerm::Proposition);
         }
         if matches!(usage, ClauseUse::ProofRelevantType) {
