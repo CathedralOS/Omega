@@ -452,7 +452,7 @@ machine type_byte_size(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates?
     }
 }
 
-machine aggregate_carrier(ty: u16) -> bool {
+machine aggregate_carrier(ty: u16) -> bool terminates? {
     |fir|::is_data_type(ty) || ty == |fir|::TY_SLICE || ty == |fir|::TY_ARRAY
 }
 
