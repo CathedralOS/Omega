@@ -20,15 +20,13 @@ pub(super) struct SubjectBindings<'b, B> {
 }
 
 impl<B: crate::Bindings<Error = crate::Unbound>> SubjectBindings<'_, B> {
-    fn remap(&self, root: PlaceId) -> Result<PlaceId, crate::Unbound> {
+    fn remap(&self, root: PlaceId) -> PlaceId {
         if root == self.subject {
-            terminal_check_tables::program::self_place().ok_or(crate::Unbound::Unsupported(
-                "domain predicate has no self place coordinate",
-            ))
+            terminal_check_tables::program::self_place().expect("self place coordinate is non-zero")
         } else {
-            Err(crate::Unbound::Unsupported(
-                "a domain predicate names storage other than its subject",
-            ))
+            // Pass a place distinct from `self_place()` so the inner binding
+            // reports `ForeignIdentity` on its exact machine and construct.
+            PlaceId::new(u64::MAX).expect("non-zero place")
         }
     }
 }
@@ -37,15 +35,14 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
     type Error = crate::Unbound;
 
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
-        let root = self.remap(root)?;
-        self.inner.whole_input(root)
+        self.inner.whole_input(self.remap(root))
     }
 
     fn identity_input(
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
     ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
-        let root = self.remap(subject.root())?;
+        let root = self.remap(subject.root());
         self.inner
             .identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
                 root,
@@ -64,8 +61,8 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
         path: &[CanonicalStructuralPathSegment],
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
-        let root = self.remap(root)?;
-        self.inner.field(version, root, path, scalar_type)
+        self.inner
+            .field(version, self.remap(root), path, scalar_type)
     }
 
     fn structural_read(
@@ -74,8 +71,7 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
         path: &[semantic_vocabulary::ScalarReadProjection],
         ty: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
-        let root = self.remap(root)?;
-        self.inner.structural_read(root, path, ty)
+        self.inner.structural_read(self.remap(root), path, ty)
     }
 
     fn extent(
@@ -84,8 +80,7 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
         path: &[CanonicalStructuralPathSegment],
         scalar_type: semantic_vocabulary::IntegerType,
     ) -> Result<ScalarTerm, Self::Error> {
-        let root = self.remap(root)?;
-        self.inner.extent(root, path, scalar_type)
+        self.inner.extent(self.remap(root), path, scalar_type)
     }
 
     fn byte_predicate(
@@ -94,8 +89,7 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
     ) -> Result<ScalarTerm, Self::Error> {
-        let root = self.remap(root)?;
-        self.inner.byte_predicate(predicate, root, path)
+        self.inner.byte_predicate(predicate, self.remap(root), path)
     }
 
     fn case(
@@ -104,8 +98,7 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, Self::Error> {
-        let root = self.remap(root)?;
-        self.inner.case(root, path, case)
+        self.inner.case(self.remap(root), path, case)
     }
 
     fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
