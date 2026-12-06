@@ -1352,6 +1352,20 @@ machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -
                 "/../../../../../../../source/library/system/targets/uefi_x86_64/tables.omg"
             )),
         ),
+        (
+            "targets/uefi_x86_64/session.omg",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../../../../../source/library/system/targets/uefi_x86_64/session.omg"
+            )),
+        ),
+        (
+            "targets/uefi_x86_64/table_views.omg",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../../../../../source/library/system/targets/uefi_x86_64/table_views.omg"
+            )),
+        ),
     ] {
         parse_file(
             system_root.join(file),
@@ -1373,6 +1387,7 @@ machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -
         core!("conversion.omg"),
         core!("device.omg"),
         core!("extent.omg"),
+        core!("foundation.omg"),
         core!("integer/integer.omg"),
         core!("layout.omg"),
         core!("nat.omg"),
@@ -1393,8 +1408,13 @@ machine main(terminal: @mutable |handoff|::UefiOsHandoffTerminal, ready: bool) -
             source_provenance::DependencyScope::Product,
         );
     }
-    let mut request = crate::resolution::ResolutionRequest::new(syntax.unwrap());
+    let syntax = syntax.unwrap();
+    let bindings = crate::resolution::test_support::fixture_local_and_core_imports(
+        &syntax, &sources, &core_root,
+    );
+    let mut request = crate::resolution::ResolutionRequest::new(syntax);
     request.sources = Some(std::sync::Arc::new(sources));
+    request.top_level_bindings = bindings;
     request.top_level_bindings.push(
         crate::source_symbols::SourceScopedTopLevelBinding::file_import(
             main_id, handoff_id, "handoff",
