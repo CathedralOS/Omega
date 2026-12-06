@@ -10,7 +10,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **STATIC-MACHINE-MIGRATION.** (covers **NAMED-IMPLEMENTATION-CONFORMANCE-MIGRATION**, **TRAIT-IMPLEMENTATION-SOURCE-MIGRATION**) Finish static machines, implementations and `dropped by`.
   - On `windows_arm64`, run all six static-machine families, including their nested projects. The families are [positional_implementation_binder](samples/spec/language/positional_implementation_binder), [open_const_implementation](samples/spec/language/open_const_implementation), [open_record_const_implementation](samples/spec/language/open_record_const_implementation), [named_conformance_dispatch](samples/spec/language/named_conformance_dispatch), [generic_calling_policy](samples/spec/build/generic_calling_policy), and [domain_selected_cleanup](samples/spec/resources/domain_selected_cleanup). Use `mbx xtask sample-gate --filter <family-path>` on a Windows ARM64 host. Record native/Psi agreement for each positive and the specified diagnostic for each negative.
-  - Finish `generic_calling_policy` on Windows x86-64 and macOS x86-64. On macOS x86-64, [the previous run](https://github.com/CathedralOS/Omega/pull/7893) left 21 of 33 cases outstanding.
+  - Finish `generic_calling_policy` on macOS x86-64. On macOS x86-64, [the previous run](https://github.com/CathedralOS/Omega/pull/7893) left 21 of 33 cases outstanding.
 
 ## Lowering, checker, and data-flow
 
