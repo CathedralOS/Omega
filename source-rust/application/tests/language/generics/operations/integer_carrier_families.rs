@@ -519,10 +519,6 @@ machine keep<T>(x: u<flag::<T>()>) -> u<flag::<T>()> { x }
 machine main() { let _: u13 = keep::<bool>(5u13); }",
         r"
 machine flag<T>() -> bool { true }
-machine first_byte<T>(bytes: [u8; flag::<T>()]) -> u8 { bytes[0u64] }
-machine main() { let arr: [u8; 1] = [7u8]; let _: u8 = first_byte::<bool>(arr); }",
-        r"
-machine flag<T>() -> bool { true }
 data Box<T> { value: u<flag::<T>()>; }
 machine main() { let _: Box<bool> = Box::<bool> { value: 1u1 }; }",
     ] {
@@ -537,6 +533,14 @@ machine main() { let _: Box<bool> = Box::<bool> { value: 1u1 }; }",
             "noninteger width/extent must reject cleanly, not as unsupported:\n{report}"
         );
     }
+
+    assert_refusal(
+        r"
+machine flag<T>() -> bool { true }
+machine first_byte<T>(bytes: [u8; flag::<T>()]) -> u8 { bytes[0u64] }
+machine main() { let arr: [u8; 1] = [7u8]; let _: u8 = first_byte::<bool>(arr); }",
+        "a fixed-array extent requires an integer, found `bool`",
+    );
 
     // Negative twin 2: zero width (`0u64`) in specialized width and generic record field,
     // plus an unproved open width without a positivity postcondition.
@@ -562,31 +566,28 @@ machine main() { let _: u13 = keep::<bool>(5u13); }",
 
     // Negative twin 3: mismatched concrete carrier for specialized width, extent,
     // and generic record field.
-    for case in [
+    let scalar_mismatch = "scalar carrier `u12` but its context requires `u13`";
+    assert_refusal(
         r"
 machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
 machine keep<T>(x: u<bits::<T>()>) -> u<bits::<T>()> { x }
 machine main() { let _: u13 = keep::<bool>(5u12); }",
+        scalar_mismatch,
+    );
+    assert_refusal(
         r"
 machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
 machine first_byte<T>(bytes: [u8; bits::<T>()]) -> u8 { bytes[0u64] }
 machine main() { let arr: [u8; 12] = [7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]; let _: u8 = first_byte::<bool>(arr); }",
+        "expects an array with 13 elements but the supplied array has 12",
+    );
+    assert_refusal(
         r"
 machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
 data Box<T> { value: u<bits::<T>()>; }
 machine main() { let _: Box<bool> = Box::<bool> { value: 5u12 }; }",
-    ] {
-        let (out, report) = program::invoke(case, &["--check"]);
-        assert_eq!(
-            out.status.code(),
-            Some(1),
-            "expected mismatched carrier refusal: {case}\n{report}"
-        );
-        assert!(
-            !report.contains("not supported yet"),
-            "mismatched concrete carrier must reject cleanly, not as unsupported:\n{report}"
-        );
-    }
+        scalar_mismatch,
+    );
 }
 
 #[test]
