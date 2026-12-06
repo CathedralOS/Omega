@@ -140,8 +140,10 @@ impl<'source> Program<'source> {
                 .map(|part| part.as_str())
                 .collect::<Vec<_>>()
                 .join("::");
-            let mut refusal =
-                unsupported("domain alias constituent without a resolved declaration");
+            let mut refusal = crate::publication::identity(
+                id,
+                "domain alias constituent without a resolved declaration",
+            );
             refusal
                 .detail
                 .push_str(&format!(": `{path}` in `{}`", domain.name));
