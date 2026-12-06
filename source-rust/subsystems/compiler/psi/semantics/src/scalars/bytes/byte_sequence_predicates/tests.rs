@@ -334,10 +334,12 @@ fn computed_scalars_follow_typed_operations_and_memoize_shared_inputs() {
             },
         ),
     ];
-    let types = operations
-        .iter()
-        .map(|op| (op.result.scalar_ref().unwrap().id, integer))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let types = arena::IdTable::from_rows(
+        operations
+            .iter()
+            .map(|op| (op.result.scalar_ref().unwrap().id, integer)),
+    )
+    .expect("dense scalar value ids");
     let mut constants = ScalarConstants::for_values(
         operations
             .iter()
@@ -361,7 +363,7 @@ fn computed_scalars_follow_typed_operations_and_memoize_shared_inputs() {
     );
     assert!(scalar_operation_origin(&operations[2], id(99), &types).is_none());
     let mut wrong_types = types.clone();
-    wrong_types.insert(id(2), ScalarType::Boolean);
+    *wrong_types.get_mut(id(2)).expect("value 2") = ScalarType::Boolean;
     assert!(scalar_operation_origin(&operations[2], id(3), &wrong_types).is_none());
 }
 

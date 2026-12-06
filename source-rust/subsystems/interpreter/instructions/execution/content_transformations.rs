@@ -48,13 +48,14 @@ impl TerminalExecution<'_> {
             }
         }
         let mut actual = Vec::new();
-        let types = module
+        let mut types = module
             .types
             .structural_types
             .iter()
             .map(|declaration| (declaration.id, declaration))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        let boundaries = module
+            .collect::<Vec<_>>();
+        types.sort_unstable_by_key(|(id, _)| *id);
+        let mut boundaries = module
             .types
             .structural_types
             .iter()
@@ -68,7 +69,9 @@ impl TerminalExecution<'_> {
                         declaration.nominal_cleanup.as_ref().map(|_| declaration.id)
                     }),
             )
-            .collect::<std::collections::BTreeSet<_>>();
+            .collect::<Vec<_>>();
+        boundaries.sort_unstable();
+        boundaries.dedup();
         for parent in parents {
             if parent.access != terminal_psi::StructuralAccess::Owned {
                 return Err(invalid());

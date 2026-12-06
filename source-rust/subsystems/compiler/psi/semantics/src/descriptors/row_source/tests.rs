@@ -404,7 +404,7 @@ fn builders_reading_a_bundle_answer_as_their_module_entry_points() {
             crate::references::validate_provider_reference_outputs(&module),
             "{twin} provider reference outputs"
         );
-        let value_types = std::collections::BTreeMap::<ValueId, ScalarType>::new();
+        let value_types = arena::IdTable::<ValueId, ScalarType>::default();
         for body in &module.machines {
             assert_eq!(
                 crate::target_scalar_ranges_in(&analyses, body, &value_types),
