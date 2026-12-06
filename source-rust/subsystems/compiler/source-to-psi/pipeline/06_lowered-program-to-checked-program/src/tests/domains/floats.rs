@@ -106,22 +106,22 @@ fn what_is_not_computed_with_a_float_is_refused_by_name() {
         (
             "machine build_entry(value: f32) { use(value + value); }
 machine use(value: f32) { }",
-            "typing operand types while reading the body of `build_entry`",
+            "rejected: operand types while reading the body of `build_entry`",
         ),
         (
             "machine build_entry(value: f32) { check(value == value); }
 machine check(same: bool) { }",
-            "typing operand types while reading the body of `build_entry`",
+            "rejected: operand types while reading the body of `build_entry`",
         ),
         (
             "machine build_entry(value: f32) { check(value < value); }
 machine check(less: bool) { }",
-            "typing operand types while reading the body of `build_entry`",
+            "rejected: operand types while reading the body of `build_entry`",
         ),
         (
             "machine build_entry(value: f32) { use(value as f64); }
 machine use(value: f64) { }",
-            "expression exact carrier conversion has no canonical declaration \
+            "exact carrier conversion has no canonical declaration \
              while reading the body of `build_entry`",
         ),
         (

@@ -5,9 +5,9 @@ use symbols::{BuiltinTypeAtom, PrimitiveType};
 use terminal_check_tables::Checked;
 
 use crate::body::{Expression, ExpressionKind, Policy, Qualification, Strict, ValueType};
-use crate::read::refuse_at;
+use crate::publication::identity as foreign;
 use crate::source_state::expression::BinaryOperator;
-use crate::{SourceOrigin, Unserved, reject};
+use crate::{SourceOrigin, reject};
 
 /// Returns the expected type hint for the partner of a binary arithmetic
 /// operand. For address `+`/`-`, keeps the `u64` offset type instead of turning
@@ -40,10 +40,9 @@ pub(super) fn arithmetic_operand_hint(
         | PrimitiveType::F32
         | PrimitiveType::F64
         | PrimitiveType::Selector
-        | PrimitiveType::UnboundedInteger(_) => Err(refuse_at(
-            id,
-            Unserved::Typing("address arithmetic operand carrier"),
-        )),
+        | PrimitiveType::UnboundedInteger(_) => {
+            Err(foreign(id, "address arithmetic operand carrier"))
+        }
     }
 }
 
@@ -54,17 +53,18 @@ fn address_arithmetic_result(
     operator: BinaryOperator,
     left: ScalarType,
     right: ScalarType,
+    source: SourceOrigin,
 ) -> Checked<(Strict, ScalarType)> {
-    let unserved = || refuse_at(id, Unserved::Expression("arithmetic on an address"));
+    let invalid = || reject(id, source, "arithmetic on an address");
     let primitive = |scalar| {
         PrimitiveType::from_builtin_atom(crate::read::types::scalar_atom(scalar, id)?)
-            .ok_or_else(unserved)
+            .ok_or_else(invalid)
     };
     let selected = crate::source_state::operator::builtin_integer_result_carrier(
         operator,
         [primitive(left)?, primitive(right)?],
     )
-    .ok_or_else(unserved)?;
+    .ok_or_else(invalid)?;
     let result = match selected {
         PrimitiveType::Addr => {
             if matches!(left, ScalarType::Integer(integer) if integer.is_address()) {
@@ -81,13 +81,13 @@ fn address_arithmetic_result(
         | PrimitiveType::F64
         | PrimitiveType::Selector
         | PrimitiveType::UnboundedInteger(_) => {
-            return Err(unserved());
+            return Err(invalid());
         }
     };
     let operation = match operator {
         BinaryOperator::Add => Strict::Add,
         BinaryOperator::Subtract => Strict::Subtract,
-        _ => return Err(unserved()),
+        _ => return Err(invalid()),
     };
     let admitted = match (result, left, right) {
         (ScalarType::Integer(result), ScalarType::Integer(left), ScalarType::Integer(right)) => {
@@ -100,7 +100,7 @@ fn address_arithmetic_result(
         _ => false,
     };
     if !admitted {
-        return Err(refuse_at(id, Unserved::Typing("operand types")));
+        return Err(reject(id, source, "operand types"));
     }
     Ok((operation, result))
 }
@@ -134,18 +134,16 @@ pub(in crate::read) fn binary_expression(
                 .is_some_and(|value| value.qualification().is_none())
         };
         if suffix.is_some() || !plain(&left) || !plain(&right) {
-            return Err(refuse_at(
-                id,
-                Unserved::Expression("arithmetic on an address"),
-            ));
+            return Err(reject(id, source, "arithmetic on an address"));
         }
         let (Some(left_type), Some(right_type)) = (
             left.result.and_then(ValueType::scalar),
             right.result.and_then(ValueType::scalar),
         ) else {
-            return Err(refuse_at(id, Unserved::Typing("operand types")));
+            return Err(reject(id, source, "operand types"));
         };
-        let (operation, result) = address_arithmetic_result(id, operator, left_type, right_type)?;
+        let (operation, result) =
+            address_arithmetic_result(id, operator, left_type, right_type, source)?;
         (Some(operation), None, ValueType::plain(result))
     } else {
         binary_selection(
@@ -202,9 +200,9 @@ pub(in crate::read) fn binary_selection(
         /// Two integers; result is `bool`.
         Ordering,
     }
-    let unserved = |what| refuse_at(id, Unserved::Expression(what));
     if suffix.is_some() {
-        let operation = crate::policy::suffixed(operator).map_err(unserved)?;
+        let operation =
+            crate::policy::suffixed(operator).map_err(|what| reject(id, source, what))?;
         if anonymous == (true, true) {
             return Err(reject(id, source, crate::policy::WHOLLY_ANONYMOUS));
         }
@@ -220,11 +218,9 @@ pub(in crate::read) fn binary_selection(
                     ));
                 }
                 Some(ValueType::Scalar(ScalarType::Integer(_), Qualification::NONE)) => {}
-                Some(ValueType::Scalar(..) | ValueType::Record(..)) => {
+                Some(ValueType::Scalar(..) | ValueType::Record(..) | ValueType::Rigid(_))
+                | None => {
                     return Err(reject(id, source, crate::policy::QUALIFIED_OPERAND));
-                }
-                Some(ValueType::Rigid(_)) | None => {
-                    return Err(unserved(crate::policy::QUALIFIED_OPERAND));
                 }
             }
         }
@@ -239,9 +235,8 @@ pub(in crate::read) fn binary_selection(
             ));
         }
     }
-    let typing = |what| refuse_at(id, Unserved::Typing(what));
     let (Some(left_type), Some(right_type)) = (left, right) else {
-        return Err(typing("Unit operand"));
+        return Err(reject(id, source, "Unit operand"));
     };
     // Built-in operators accept plain or policy-qualified scalars only (domains.md);
     // domain-qualified operands require user-defined operators and arrive as calls.
@@ -254,22 +249,21 @@ pub(in crate::read) fn binary_selection(
     let (Some((left_type, left_policy)), Some((right_type, right_policy))) =
         (carried(left_type), carried(right_type))
     else {
-        return Err(refuse_at(
+        return Err(reject(
             id,
-            Unserved::Expression(
-                "operator on an operand that is not a plain or policy-qualified scalar",
-            ),
+            source,
+            "operator on an operand that is not a plain or policy-qualified scalar",
         ));
     };
     let (operation, operands) = match operator {
         BinaryOperator::And | BinaryOperator::Or => {
             if left_type != ScalarType::Boolean || right_type != ScalarType::Boolean {
-                return Err(typing("short-circuit operand is not bool"));
+                return Err(reject(id, source, "short-circuit operand is not bool"));
             }
             return Ok((None, None, ValueType::plain(ScalarType::Boolean)));
         }
         BinaryOperator::CaseMembership => {
-            return Err(refuse_at(id, Unserved::Expression("case membership")));
+            return Err(reject(id, source, "case membership"));
         }
         BinaryOperator::Add => (Strict::Add, Operands::Arithmetic),
         BinaryOperator::Subtract => (Strict::Subtract, Operands::Arithmetic),
@@ -293,7 +287,7 @@ pub(in crate::read) fn binary_selection(
     let operand_policy = operator
         .core_integer_policy(Policy::domain(left_policy), Policy::domain(right_policy))
         .map(Policy::of_domain)
-        .ok_or_else(|| typing("operands under two arithmetic policies"))?;
+        .ok_or_else(|| reject(id, right_source, "operands under two arithmetic policies"))?;
     // Mixing a policy-qualified operand with a plain operand requires matching
     // types (except for shift counts).
     if !operator.is_shift()
@@ -409,7 +403,7 @@ pub(in crate::read) fn binary_selection(
         | Operands::Bitwise
         | Operands::Shift
         | Operands::Equality
-        | Operands::Ordering => return Err(typing("operand types")),
+        | Operands::Ordering => return Err(reject(id, right_source, "operand types")),
     };
     Ok((
         Some(operation),

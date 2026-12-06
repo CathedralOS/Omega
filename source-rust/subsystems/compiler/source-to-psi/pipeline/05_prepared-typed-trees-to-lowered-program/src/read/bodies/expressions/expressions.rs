@@ -16,6 +16,7 @@ pub(in crate::read) use binary::{binary_expression, binary_selection};
 pub(in crate::read) use equivalence::same_computation;
 
 use crate::body::{Expression, ExpressionKind, Qualification, ValueType};
+use crate::publication::identity as foreign;
 use crate::read::authority::Access;
 use crate::read::{Program, Slot, refuse_at, symbol_kind};
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode, TableNamePath};
@@ -35,12 +36,7 @@ impl<'t> Program<'t> {
             .get(id)
             .copied()
             .filter(|owner| self.typed.symbols.symbols().nodes().is_valid(*owner))
-            .ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Declaration("authored occurrence without its source machine"),
-                )
-            })?;
+            .ok_or_else(|| foreign(id, "authored occurrence without its source machine"))?;
         Ok(SourceOrigin::AuthoredNode {
             source_member: id,
             owner,
@@ -57,23 +53,25 @@ impl<'t> Program<'t> {
     ) -> Checked<usize> {
         let typed = self.typed;
         if path.reserved_result_of.is_valid() {
-            return Err(refuse_at(
+            return Err(reject(
                 id,
-                Unserved::Expression("reserved result outside a contract term"),
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "reserved result outside a contract term",
             ));
         }
         let symbol = path.resolved_symbol().ok_or_else(|| {
-            refuse_at(
-                id,
-                if path.static_application.is_valid() {
-                    Unserved::Expression("applied name used as a plain value binding")
-                } else {
-                    Unserved::Spelling("name without a symbol")
-                },
-            )
+            if path.static_application.is_valid() {
+                reject(
+                    id,
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "applied name used as a plain value binding",
+                )
+            } else {
+                foreign(id, "name without a symbol")
+            }
         })?;
         if typed.expression_table.name_path_members(path.members).len() != 1 {
-            return Err(refuse_at(id, Unserved::Expression("projected name path")));
+            return Err(foreign(id, "projected name path"));
         }
         // ponytail: linear over the body's slots; bodies in the subset hold a
         // handful of locals.
@@ -192,16 +190,16 @@ impl<'t> Program<'t> {
     ) -> Checked<ExpressionHandle> {
         let table = &self.typed.expression_table;
         if !table.expression_is_valid(expression) {
-            return Err(refuse_at(id, Unserved::Expression("missing expression")));
+            return Err(foreign(id, "missing expression"));
         }
         if let ExpressionNode::Name(path) = table.expression(expression)
             && let Some(constant) = self.typed.named_const_declaration(path)
             && constant.evaluated_value.is_some()
         {
             if !table.expression_is_valid(constant.materialized_initializer) {
-                return Err(refuse_at(
+                return Err(foreign(
                     id,
-                    Unserved::Expression("evaluated constant has no materialized initializer"),
+                    "evaluated constant has no materialized initializer",
                 ));
             }
             return Ok(constant.materialized_initializer);
@@ -221,11 +219,10 @@ impl<'t> Program<'t> {
                 let position = self.slot_of(id, slots, path)?;
                 let slot = &slots[position];
                 if !slot.erased || slot.borrowed.is_some() || slot.value_type != expected {
-                    return Err(refuse_at(
+                    return Err(reject(
                         id,
-                        Unserved::Expression(
-                            "erased argument needs a proof binding of its declared type",
-                        ),
+                        SourceOrigin::of(self.typed.expression_table.source_span(handle)),
+                        "erased argument needs a proof binding of its declared type",
                     ));
                 }
                 Ok(Expression {
@@ -262,7 +259,7 @@ impl<'t> Program<'t> {
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
         let (kind, result) = match node {
             ExpressionNode::MachineValue(_) => {
-                return unserved("erased runtime machine construction");
+                return Err(reject(id, source, "erased runtime machine construction"));
             }
             ExpressionNode::Integer(literal) => {
                 let (value, integer) = self.literal(id, literal, expected, source)?;
@@ -332,9 +329,11 @@ impl<'t> Program<'t> {
                     Ok(operands)
                 })?;
                 if !discarded.is_empty() {
-                    return unserved(
+                    return Err(reject(
+                        id,
+                        source,
                         "an erased application discards an operand that needs formation",
-                    );
+                    ));
                 }
                 let term = crate::body::scalar_clause_value(operands);
                 if let Some(term) = &term {
@@ -349,9 +348,11 @@ impl<'t> Program<'t> {
                             | semantic_vocabulary::scalar_integer_literal!()
                             | ScalarTerm::IeeeFloatLiteral(_) => {}
                             _ => {
-                                return unserved(
+                                return Err(reject(
+                                    id,
+                                    source,
                                     "an erased application operand needs runtime formation",
-                                );
+                                ));
                             }
                         }
                     }
