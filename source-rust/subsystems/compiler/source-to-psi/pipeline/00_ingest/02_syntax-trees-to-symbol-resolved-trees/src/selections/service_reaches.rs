@@ -169,7 +169,9 @@ pub(crate) fn normalize_service_reaches(
             machine.service_reach_is_installation_bound,
         )?;
         if machine.service_reach_row != row {
-            program.machines[ordinal].service_reach_row = row;
+            program
+                .machines
+                .mutate_at(ordinal, |machine| machine.service_reach_row = row);
         }
         if let Some(authored) = authored {
             new_authored_rows.push(authored);

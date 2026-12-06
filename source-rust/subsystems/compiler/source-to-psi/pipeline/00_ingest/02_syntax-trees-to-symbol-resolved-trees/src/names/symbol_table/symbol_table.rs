@@ -91,7 +91,7 @@ pub(super) fn extend_symbol_table(
             continue;
         }
         let symbol = extension.insert_top_level([machine_symbol_seed(&machine, has_sources)])[0];
-        program.machines[index].symbol = symbol;
+        program.machines.set_symbol(index, symbol);
     }
     extend_root_family!(
         propositions,
@@ -274,11 +274,11 @@ pub(super) fn build_symbol_table(
             program.conformances[ordinal].symbol = conformance_symbol;
         }
     }
-    for index in 0..program.machines.len() {
-        if !program.machines[index].lexical_parent.is_valid() {
-            program.machines[index].symbol = root_children.next().unwrap_or_default();
+    program.machines.for_each_mut(|machine| {
+        if !machine.lexical_parent.is_valid() {
+            machine.symbol = root_children.next().unwrap_or_default();
         }
-    }
+    });
     install_root_family!(propositions, insert_proposition_symbol_children);
     install_root_family!(
         mathematical_definitions,
@@ -324,7 +324,7 @@ pub(super) fn insert_selected_machine_children(
             let parent = program.machines.get(machine.lexical_parent).symbol;
             let children =
                 extension.append_children(parent, [machine_symbol_seed(&machine, has_sources)]);
-            program.machines[index].symbol = children.start();
+            program.machines.set_symbol(index, children.start());
             children.start()
         } else {
             machine.symbol
