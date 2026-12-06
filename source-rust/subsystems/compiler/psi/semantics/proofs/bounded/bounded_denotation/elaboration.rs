@@ -1111,17 +1111,28 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                 )
                 .map_err(BoundedDenotationError::Certificate)?;
-                let d = self.denotation.subtraction_antitone_evidence(
+                if let Some(ev) = self.denotation.subtraction_antitone_evidence(
                     &smaller.conclusion,
                     se,
                     &larger.conclusion,
                     le,
                     oe,
                     &proof.conclusion,
-                )?;
-                self.finish_or_instance(
+                )? {
+                    self.rules
+                        .insert(AcceptedProofRule::IntegerSubtractAntitone);
+                    return Ok(ev);
+                }
+                let is_saturating = crate::unsigned_difference(&smaller.conclusion)
+                    .zip(crate::unsigned_difference(&larger.conclusion))
+                    .is_some_and(|(a, b)| a.saturated || b.saturated);
+                if !is_saturating {
+                    return Err(BoundedDenotationError::Unsupported(
+                        "integer subtract antitone",
+                    ));
+                }
+                self.rule_instance(
                     AcceptedProofRule::IntegerSubtractAntitone,
-                    d,
                     vec![
                         smaller.conclusion.clone(),
                         larger.conclusion.clone(),
@@ -1483,34 +1494,28 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                 )
                 .map_err(BoundedDenotationError::Certificate)?;
-                let (mut ps, mut evs, mut ax_ev, mut bd_ev) =
-                    (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                let (mut ax_ev, mut bd_ev) = (Vec::new(), Vec::new());
                 for i in cits.semantic_axioms {
                     let (p, v) = self.cited_axiom(i)?;
-                    ax_ev.push((p.clone(), v));
-                    ps.push(p);
-                    evs.push(v);
+                    ax_ev.push((p, v));
                 }
                 for i in cits.assumptions {
                     let (p, v) = self.ambient_premise(i)?;
-                    bd_ev.push((p.clone(), v));
-                    ps.push(p);
-                    evs.push(v);
+                    bd_ev.push((p, v));
                 }
-                let d = self.denotation.correlated_forbidden_roots_evidence(
-                    witness,
-                    &chk,
-                    &ax_ev,
-                    &bd_ev,
-                    &proof.conclusion,
-                )?;
-                self.finish_or_instance(
-                    AcceptedProofRule::IntegerCorrelatedForbiddenRoots,
-                    d,
-                    ps,
-                    evs,
-                    &proof.conclusion,
-                )
+                self.rules
+                    .insert(AcceptedProofRule::IntegerCorrelatedForbiddenRoots);
+                self.denotation
+                    .correlated_forbidden_roots_evidence(
+                        witness,
+                        &chk,
+                        &ax_ev,
+                        &bd_ev,
+                        &proof.conclusion,
+                    )?
+                    .ok_or(BoundedDenotationError::Unsupported(
+                        "integer correlated forbidden roots",
+                    ))
             }
             ProofRule::IntegerPowerOfTwoOrder { order } => {
                 let ev = ops.take(order);
