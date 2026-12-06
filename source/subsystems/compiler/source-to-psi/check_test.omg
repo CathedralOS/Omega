@@ -1247,9 +1247,9 @@ machine test_check_m10_self_recursion_and_signed_measure(
     let t2_n: [u8; 57] = "machine down_bad(n:i64)->i64 terminates by n{down_bad(n)}";
     let ok2n: bool = !compile_and_check(@t2_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_TERM_NONNEGATIVE;
 
-    let named: [u8; 173] = "data Steps{} measure Steps::Value(v:i8)->i8{v} machine down(n:i8)->i8 requires n>=-2i8 terminates by n -> Steps::Value in -2..=127{transition n>-2i8{true->down(n-1i8),_->n}}";
+    let named: [u8; 186] = "data Steps{} measure Steps::Complement(v:i8)->i8{5i8-v} machine up(n:i8)->i8 requires n>=4i8,n<=7i8 terminates by n -> Steps::Complement in -2..=1{transition n<7i8{true->up(n+1i8),_->n}}";
     let named_ok: bool = compile_and_check_mono(@named[..], ts, prog, mono, ir, cs);
-    let preserving: [u8; 169] = "data Steps{} measure Steps::Value(v:i8)->i8{v} machine down(n:i8)->i8 requires n>=-2i8 terminates by n -> Steps::Value in -2..=127{transition n>-2i8{true->down(n),_->n}}";
+    let preserving: [u8; 184] = "data Steps{} measure Steps::Complement(v:i8)->i8{0i8} machine up(n:i8)->i8 requires n>=4i8,n<=7i8 terminates by n -> Steps::Complement in -2..=1{transition n<7i8{true->up(n+1i8),_->n}}";
     let preserving_ok: bool = !compile_and_check_mono(@preserving[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_TERM_NO_DECREASE;
     let no_floor: [u8; 161] = "data Steps{} measure Steps::Value(v:i8)->i8{v} machine down(n:i8)->i8 requires n>=-2i8 terminates by n -> Steps::Value{transition n>-2i8{true->down(n-1i8),_->n}}";
     let no_floor_ok: bool = compile_and_check_mono(@no_floor[..], ts, prog, mono, ir, cs);
