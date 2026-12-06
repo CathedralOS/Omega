@@ -2,6 +2,7 @@
 // are dropped. Record that mapping here before checking; publishing it does
 // not establish an input fact or select a provider.
 
+use super::{identity, identity_at};
 use crate::source_state::TypedTrees;
 use proof_applications::{ProofApplicationCall, ProofApplicationMachine, ProofCallMachine};
 use semantic_vocabulary::MachineId;
@@ -23,13 +24,6 @@ fn non_callable_source(
     machine: &terminal_psi::TerminalMachine,
     logical_requirements: &[MachineId],
 ) -> Checked<Option<&'static str>> {
-    let unavailable = |reason| {
-        refuse(
-            machine.id,
-            Construct::Machine,
-            Unserved::Declaration(reason),
-        )
-    };
     let symbol = *terminal_check_tables::row(
         &elaboration.machines,
         machine.id,
@@ -37,13 +31,15 @@ fn non_callable_source(
         Construct::Machine,
     )?;
     if !typed.symbols.symbols().nodes().is_valid(symbol) {
-        return Err(unavailable(
+        return Err(identity(
+            machine.id,
             "proof source frame has a stale declaration owner",
         ));
     }
     if logical_requirements.binary_search(&machine.id).is_ok() {
         if !machine.blocks.is_empty() || machine.declaration.is_some() {
-            return Err(unavailable(
+            return Err(identity(
+                machine.id,
                 "logical proof requirement supplies an executable declaration or body",
             ));
         }
@@ -98,13 +94,7 @@ pub(crate) fn declare(
             .ok()
             .and_then(|position| position.checked_add(1))
             .map(ProofDeclarationId)
-            .ok_or_else(|| {
-                refuse(
-                    machine.id,
-                    Construct::Machine,
-                    Unserved::Declaration("proof declaration coordinate overflow"),
-                )
-            })?;
+            .ok_or_else(|| identity(machine.id, "proof declaration coordinate overflow"))?;
         if let Some(reason) =
             non_callable_source(typed, elaboration, machine, &logical_requirements)?
         {
@@ -183,29 +173,26 @@ pub(crate) fn declare(
     let mut boundary_headers =
         Vec::with_capacity(elaboration.module.interfaces.boundary_machines.len());
     for boundary in &elaboration.module.interfaces.boundary_machines {
-        let unavailable =
-            |reason| refuse(context, Construct::Machine, Unserved::Declaration(reason));
+        let foreign = |reason| identity(context, reason);
         let declaration = match &boundary.declaration {
             Some(declaration) => ProofScopeDeclaration::Callable(declaration.source.clone()),
             None if boundary.kind == semantic_vocabulary::BoundaryRequirementKind::Operator => {
                 let symbol = elaboration.boundaries.get(boundary.id).ok_or_else(|| {
-                    unavailable("proof operator requirement lost its exact source owner")
+                    foreign("proof operator requirement lost its exact source owner")
                 })?;
                 let overload = elaboration
                     .module
                     .identities
                     .text(boundary.identity)
                     .filter(|identity| !identity.is_empty())
-                    .ok_or_else(|| {
-                        unavailable("proof operator requirement lost its exact overload")
-                    })?;
+                    .ok_or_else(|| foreign("proof operator requirement lost its exact overload"))?;
                 ProofScopeDeclaration::Operator(
                     terminal_psi::BoundaryOperatorRequirement::new(
                         boundary.owner.clone(),
                         overload.to_owned(),
                         typed.symbols.symbol_package_identity(*symbol),
                     )
-                    .map_err(unavailable)?,
+                    .map_err(foreign)?,
                 )
             }
             None if elaboration
@@ -225,7 +212,7 @@ pub(crate) fn declare(
                 ProofScopeDeclaration::Nominal(boundary.identity)
             }
             None => {
-                return Err(unavailable(
+                return Err(foreign(
                     "proof boundary requirement has no exact checked declaration",
                 ));
             }
@@ -234,7 +221,7 @@ pub(crate) fn declare(
             .ok()
             .and_then(|position| position.checked_add(1))
             .map(ProofDeclarationId)
-            .ok_or_else(|| unavailable("proof declaration coordinate overflow"))?;
+            .ok_or_else(|| foreign("proof declaration coordinate overflow"))?;
         scope.declarations.insert(declaration);
         scope.callables.insert(ProofCallableAssociation::Callable {
             declaration: id,
@@ -246,10 +233,10 @@ pub(crate) fn declare(
             let symbol = *elaboration
                 .boundaries
                 .get(boundary.id)
-                .ok_or_else(|| unavailable("proof boundary lost its exact source association"))?;
+                .ok_or_else(|| foreign("proof boundary lost its exact source association"))?;
             let header =
                 boundary_header(typed, &elaboration.module, id, boundary, callable, symbol)
-                    .map_err(unavailable)?;
+                    .map_err(foreign)?;
             let executable = header.compiler_evaluation.as_ref().is_ok_and(|facts| {
                 facts.invocation_refusal.is_none()
                     || (callable.execution == terminal_psi::CheckedBoundaryExecution::Provider
@@ -261,7 +248,7 @@ pub(crate) fn declare(
             let package = if boundary.kind == semantic_vocabulary::BoundaryRequirementKind::Operator
             {
                 let symbol = elaboration.boundaries.get(boundary.id).ok_or_else(|| {
-                    unavailable("proof operator requirement lost its exact source owner")
+                    foreign("proof operator requirement lost its exact source owner")
                 })?;
                 typed.symbols.symbol_package_identity(*symbol)
             } else {
@@ -294,20 +281,18 @@ pub(crate) fn declare(
         let requirement = boundary_declaration_for(boundary);
         let realization = declaration_for(candidate);
         let (Ok((requirement, _)), Ok(realization)) = (requirement, realization) else {
-            return Err(refuse(
+            return Err(identity(
                 candidate,
-                Construct::Machine,
-                Unserved::Declaration("provider candidate without its proof declarations"),
+                "provider candidate without its proof declarations",
             ));
         };
         if !matches!(
             scope.declaration(realization),
             Some(ProofScopeDeclaration::Callable(_))
         ) {
-            return Err(refuse(
+            return Err(identity(
                 candidate,
-                Construct::Machine,
-                Unserved::Declaration("provider candidate has no executable proof declaration"),
+                "provider candidate has no executable proof declaration",
             ));
         }
         scope
@@ -316,13 +301,8 @@ pub(crate) fn declare(
             .insert((requirement, realization));
     }
     for machine in &elaboration.module.machines {
-        let id = declaration_for(machine.id).map_err(|_| {
-            refuse(
-                machine.id,
-                Construct::Machine,
-                Unserved::Declaration("proof machine lost its declaration"),
-            )
-        })?;
+        let id = declaration_for(machine.id)
+            .map_err(|_| identity(machine.id, "proof machine lost its declaration"))?;
         if matches!(
             scope.declaration(id),
             Some(ProofScopeDeclaration::Unavailable(_))
@@ -335,13 +315,9 @@ pub(crate) fn declare(
             machine.id,
             Construct::Machine,
         )?;
-        let source = typed.machine_by_symbol(symbol).ok_or_else(|| {
-            refuse(
-                machine.id,
-                Construct::Machine,
-                Unserved::Declaration("proof machine lost its exact typed owner"),
-            )
-        })?;
+        let source = typed
+            .machine_by_symbol(symbol)
+            .ok_or_else(|| identity(machine.id, "proof machine lost its exact typed owner"))?;
         let saved = machine
             .declaration
             .as_ref()
@@ -374,11 +350,7 @@ pub(crate) fn declare(
                 if let OperationKind::BoundaryCall { boundary, .. } = &operation.kind {
                     let (callee, executable) =
                         boundary_declaration_for(*boundary).map_err(|reason| {
-                            refuse(
-                                machine.id,
-                                Construct::Operation(operation.id),
-                                Unserved::Declaration(reason),
-                            )
+                            identity_at(machine.id, Construct::Operation(operation.id), reason)
                         })?;
                     boundary_calls.push(ProofApplicationCall {
                         callee,
@@ -410,11 +382,7 @@ pub(crate) fn declare(
                 },
                 Terminator::ExternalCompletion { boundary, .. } => {
                     let (callee, _) = boundary_declaration_for(*boundary).map_err(|reason| {
-                        refuse(
-                            machine.id,
-                            Construct::Block(block.id),
-                            Unserved::Declaration(reason),
-                        )
+                        identity_at(machine.id, Construct::Block(block.id), reason)
                     })?;
                     boundary_calls.push(ProofApplicationCall {
                         callee,
@@ -620,11 +588,7 @@ pub(crate) fn declare(
             .first()
             .map(|machine| machine.id)
             .unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
-        return Err(refuse(
-            machine,
-            Construct::Machine,
-            Unserved::Declaration("competing proof-scope publication"),
-        ));
+        return Err(identity(machine, "competing proof-scope publication"));
     }
     for request in &mut elaboration.module.interfaces.calling_policy_requests {
         if let Ok(instances) = &mut request.instances {
@@ -638,17 +602,7 @@ pub(crate) fn declare(
                             "calling policy lost its checked proof declaration".into()
                         })
                     })
-                    .map_err(|reason| {
-                        let mut refused = refuse(
-                            MachineId::new(1).expect("1 is nonzero"),
-                            Construct::Machine,
-                            Unserved::Declaration(
-                                "calling policy proof declaration is unavailable",
-                            ),
-                        );
-                        refused.detail = reason;
-                        refused
-                    })?;
+                    .map_err(|reason| identity(MachineId::new(1).expect("1 is nonzero"), reason))?;
                 instance.policy_declaration = Ok(declaration);
             }
         }
@@ -818,10 +772,9 @@ fn selection_requests(
             Ok(all)
         })();
         let target = requests.get_mut(selected.emitted_caller).ok_or_else(|| {
-            refuse(
+            identity(
                 selected.emitted_caller,
-                Construct::Machine,
-                Unserved::Declaration("selected call has no emitted proof-scope caller"),
+                "selected call has no emitted proof-scope caller",
             )
         })?;
         match (target, result) {
@@ -832,10 +785,9 @@ fn selection_requests(
     }
     for machine in &elaboration.module.machines {
         let result = requests.get_mut(machine.id).ok_or_else(|| {
-            refuse(
+            identity(
                 machine.id,
-                Construct::Machine,
-                Unserved::Declaration("proof selection requests lost their emitted caller"),
+                "proof selection requests lost their emitted caller",
             )
         })?;
         if let Ok(requests) = result {
