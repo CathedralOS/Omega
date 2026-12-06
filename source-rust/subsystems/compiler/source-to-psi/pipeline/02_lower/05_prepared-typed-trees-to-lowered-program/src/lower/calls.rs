@@ -926,7 +926,11 @@ impl Lowering<'_> {
         arguments: &Arguments,
     ) -> Checked<bool> {
         let signature = self.target_signature(callable, required_contract)?;
-        if crate::body::inhabitation::excludes_result(&self.records.inhabitation, signature.result)
+        if signature.operational.must_crash
+            || crate::body::inhabitation::excludes_result(
+                &self.records.inhabitation,
+                signature.result,
+            )
         {
             return Ok(false);
         }
