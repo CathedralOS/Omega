@@ -1212,6 +1212,21 @@ impl Inputs {
                 member_arena,
                 expanding,
             )?,
+            TypeReferenceNode::Slice { .. }
+                if observed_through.is_some_and(|borrow| {
+                    matches!(
+                        typed.type_reference_table.type_reference(borrow),
+                        TypeReferenceNode::Reference {
+                            access: language_core::ReferenceAccess::Shared,
+                            ..
+                        }
+                    )
+                }) =>
+            {
+                // Formation checked the exact slice type. Keep its source occurrence;
+                // an opaque shared slice contributes no scalar premise to refinement.
+                observed_through
+            }
             TypeReferenceNode::Named { symbol, .. }
                 if typed.symbols.builtin_type_atom(*symbol).is_some() =>
             {

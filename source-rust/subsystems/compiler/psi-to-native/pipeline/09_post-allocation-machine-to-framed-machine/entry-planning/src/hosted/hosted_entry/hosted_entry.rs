@@ -32,6 +32,7 @@ pub fn plan_hosted_entry(
     let mut imports = Vec::new();
     let call_overhead = match mode {
         HostedEntryMode::LoaderStack => 0,
+        HostedEntryMode::LinuxArguments => 16,
         HostedEntryMode::Receiver if target == NativeTarget::windows_x64() => 72,
         HostedEntryMode::OwnedStack if target == NativeTarget::windows_x64() => 40,
         _ if target.architecture == Architecture::X86_64 => 8,
@@ -39,6 +40,16 @@ pub fn plan_hosted_entry(
     };
     match mode {
         HostedEntryMode::LoaderStack => plan_loader(target, &mut operations)?,
+        HostedEntryMode::LinuxArguments => {
+            operations.push(if target == NativeTarget::linux_x64() {
+                Operation::X86Fixed(X86Template::LinuxArgumentViews)
+            } else if target == NativeTarget::linux_arm64() {
+                Operation::A64Fixed(A64Template::LinuxArgumentViews)
+            } else {
+                return Err("kernel argument views require the Linux initial-stack ABI");
+            });
+            plan_loader(target, &mut operations)?;
+        }
         HostedEntryMode::OwnedStack if target.architecture == Architecture::X86_64 => {
             reference(
                 &mut operations,
@@ -646,6 +657,33 @@ fn x86_template_effects(
 ) {
     use X86Template::*;
     match template {
+        LinuxArgumentViews => {
+            reads.extend([
+                R::X86Rsp,
+                R::X86Rax,
+                R::X86Rdi,
+                R::X86Rsi,
+                R::X86Rdx,
+                R::X86R10,
+                R::X86R8,
+                R::X86R9,
+                R::X86Rcx,
+            ]);
+            writes.extend([
+                R::X86Rsp,
+                R::X86Rax,
+                R::X86Rdi,
+                R::X86Rsi,
+                R::X86Rdx,
+                R::X86R10,
+                R::X86R8,
+                R::X86R9,
+                R::X86Rcx,
+                R::X86R11,
+            ]);
+            used.extend([S::StackPointer, S::Flags]);
+            clobbered.extend([S::StackPointer, S::Flags]);
+        }
         AlignStack | ObserverFrame | ObserverStack => {
             reads.push(R::X86Rsp);
             writes.push(R::X86Rsp);
@@ -763,6 +801,12 @@ fn a64_template_effects(
                 reads.extend([x(0), x(8)]);
                 writes.push(x(8));
             }
+        }
+        LinuxArgumentViews => {
+            reads.extend((0..=8).map(x));
+            writes.extend((0..=8).map(x));
+            used.extend([S::StackPointer, S::Flags]);
+            clobbered.extend([S::StackPointer, S::Flags]);
         }
         SaveLoaderFrame => {
             reads.extend([x(29), x(30)]);

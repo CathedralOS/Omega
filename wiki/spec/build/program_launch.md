@@ -70,7 +70,8 @@ read the raw line under the platform's command-line access contract.
 ### Linux CLI entry
 
 At native Linux process startup the kernel supplies `argc` and `argv` on the
-initial stack. The compiler-generated adapter for an argument-bearing entry
+initial stack. Build selects the argument-bearing entry with
+`linux_x86_64::CliEntry` or `linux_arm64::CliEntry`. Its compiler-generated adapter
 lends the entry a read-only list of read-only byte slices (`@[@[u8]]`). The
 installed contract covers the `argc` pointer slots and each string through its
 terminating NUL. The adapter determines each length before lending the bytes

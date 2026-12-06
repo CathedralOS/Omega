@@ -1,0 +1,7 @@
+use main.omg as app;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "linux_cli_entry" };
+    Build::bind(plan, linux_x86_64::CliEntry, |app|::start);
+    Build::bind(plan, linux_arm64::CliEntry, |app|::start);
+}

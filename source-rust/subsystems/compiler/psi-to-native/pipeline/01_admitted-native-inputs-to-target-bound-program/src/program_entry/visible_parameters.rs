@@ -65,6 +65,43 @@ pub(super) fn from_terminal(
     }
     let arguments = slot.visible_parameters;
     let parameters = &machine.structural_parameters;
+    if slot.schema == target::ProgramEntrySchema::LinuxCliApplication {
+        let [parameter] = parameters.as_slice() else {
+            return Err("Linux CLI entry must receive one argument list".into());
+        };
+        if machine.parameter_order != [BoundaryParameterKind::Structural]
+            || checked.parameter_types.len() != 1
+            || parameter.access != terminal_psi::StructuralAccess::SharedBorrow
+            || method.has_result
+            || !method.entry_claims.is_empty()
+            || !machine.entry_claims.is_empty()
+        {
+            return Err("Linux CLI entry requires a shared list and returns Unit".into());
+        }
+        let Some(terminal_psi::StructuralTypeShape::ElementView {
+            element,
+            access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
+        }) = module
+            .structural_type(parameter.structural_type)
+            .map(|carrier| &carrier.shape)
+        else {
+            return Err("Linux CLI entry requires a shared slice argument".into());
+        };
+        if !module
+            .structural_type(*element)
+            .is_some_and(|carrier| carrier.shape.is_shared_readable_byte_view())
+        {
+            return Err("Linux CLI entry requires read-only byte slices as its elements".into());
+        }
+        return Ok(vec![SelectedProgramEntrySignature::physical_parameter(
+            program_entry_contracts::ProgramStorageEntryRootRole::ProcessArguments,
+            0,
+            checked.parameter_types[0],
+            calling_conventions::ValueShape::integer(16, 8),
+            false,
+            false,
+        )]);
+    }
     if slot.schema == target::ProgramEntrySchema::UefiPhysicalImage {
         if parameters.len() != arguments.len()
             || machine.parameter_order.len() != arguments.len()

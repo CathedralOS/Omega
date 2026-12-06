@@ -265,6 +265,7 @@ impl SelectedProgramEntrySignature {
             target::ProgramEntrySchema::HostedApplication => 1,
             target::ProgramEntrySchema::ProgramStorageApplication => 2,
             target::ProgramEntrySchema::UefiPhysicalImage => 3,
+            target::ProgramEntrySchema::LinuxCliApplication => 4,
         });
         push_string(
             &mut canonical,
@@ -325,6 +326,7 @@ impl SelectedProgramEntrySignature {
                 ProgramStorageEntryRootRole::InitialStorage => 2,
                 ProgramStorageEntryRootRole::EfiBootSession => 3,
                 ProgramStorageEntryRootRole::EfiSystemTable => 4,
+                ProgramStorageEntryRootRole::ProcessArguments => 5,
             });
             canonical.extend_from_slice(
                 &u64::try_from(parameter.visible_parameter_index)
@@ -422,7 +424,12 @@ impl SelectedProgramEntrySignature {
             );
         }
         if self.visible_parameters.iter().any(|parameter| {
-            let layout_valid = if is_uefi_physical {
+            let layout_valid = if self.target_slot.schema
+                == target::ProgramEntrySchema::LinuxCliApplication
+            {
+                parameter.extent_value_layout.is_none()
+                    && parameter.value_shape == calling_conventions::ValueShape::integer(16, 8)
+            } else if is_uefi_physical {
                 parameter.extent_value_layout.is_none()
                     && parameter.value_shape == calling_conventions::ValueShape::integer(8, 8)
             } else {
