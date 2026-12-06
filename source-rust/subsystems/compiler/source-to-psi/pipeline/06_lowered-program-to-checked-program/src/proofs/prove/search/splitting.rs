@@ -425,46 +425,34 @@ impl<'a> Prover<'a> {
         Some(branches)
     }
 
-    /// A bound on a weighted sum can exclude an endpoint of an operand even
-    /// when its own interval still includes it. Split on the checked Boolean
-    /// comparison at that endpoint and prove the goal under both outcomes.
+    /// A mathematical bound on a sum can rule out a scalar comparison even
+    /// when the operands' separate intervals allow it. Test the requested
+    /// order itself: one Boolean case gives the goal, and the other must
+    /// contradict the facts in scope.
     pub(in crate::proofs::prove) fn split_integer_bound(
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        if self.floor_only() || self.branch || order_with_closed_endpoint(goal).is_none() {
+        if self.floor_only() || self.branch {
             return None;
         }
-        let subjects = self.definition_closure(proposition_subjects(goal));
-        let comparison = self.facts.iter().find_map(|fact| {
-            let (false, left, right) = order_with_closed_endpoint(fact.proposition())? else {
-                return None;
-            };
-            let subject = if left.integer_value().is_some() {
-                right
-            } else {
-                left
-            };
-            let ScalarTerm::Value {
-                id,
-                scalar_type: ScalarType::Integer(integer),
-            } = subject
-            else {
-                return None;
-            };
-            if !subjects.contains(subject)
-                || !self.facts.iter().any(|other| {
-                    let relation = other.proposition();
-                    math_order_with_closed_endpoint(relation).is_some()
-                        && relation.any_value_id(|value| value == *id)
-                        && relation.any_value_id(|value| value != *id)
-                })
-            {
-                return None;
-            }
-            ScalarTerm::integer_less_than(*integer, left.clone(), right.clone()).ok()
-        })?;
-        self.split_boolean(comparison, goal)
+        let (strict, left, right) = order_with_closed_endpoint(goal)?;
+        let ScalarType::Integer(integer) = left.scalar_type() else {
+            return None;
+        };
+        let mut operands = Vec::new();
+        for subject in self.definition_closure(proposition_subjects(goal)) {
+            collect_term_values(&subject, &mut operands);
+        }
+        if !self.facts.iter().any(|fact| {
+            math_order_with_closed_endpoint(fact.proposition()).is_some()
+                && fact.proposition().any_value_id(|id| operands.contains(&id))
+        }) {
+            return None;
+        }
+        let (lower, upper) = if strict { (left, right) } else { (right, left) };
+        let test = ScalarTerm::integer_less_than(integer, lower.clone(), upper.clone()).ok()?;
+        self.split_boolean(test, goal)
     }
 
     /// A Boolean equality can describe two cases for the same result. If neither
