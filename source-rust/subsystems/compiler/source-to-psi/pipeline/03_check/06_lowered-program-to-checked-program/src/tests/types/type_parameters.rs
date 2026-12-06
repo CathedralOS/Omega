@@ -4177,3 +4177,162 @@ requires Right == i32 || Right == i64
         "two independent multi-way families must stay refused: {forms:?}"
     );
 }
+
+#[test]
+fn open_const_generic_call_expressions_judge_arithmetic_bitwise_shifts_and_comparisons() {
+    use terminal_interpreter::{
+        TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram, TerminalScalarValue,
+    };
+
+    let assert_runs_to = |source: &str, expected: u128| {
+        let verdicts = judge_prepared_source(source);
+        assert!(
+            !verdicts.is_empty()
+                && verdicts
+                    .iter()
+                    .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+            "all forms (generic and closed) must pass: {verdicts:?}"
+        );
+        let Ok(RouteVerdict::Accepted(accepted)) = &verdicts[0] else {
+            unreachable!();
+        };
+        let publication = accepted.publish_invocation().unwrap();
+        let program = TerminalProgram::borrow(publication.artifact.view()).unwrap();
+        let mut instance = program.instantiate(Default::default()).unwrap();
+        let actual = instance
+            .invoke(&mut terminal_work::WorkMeter::with_budget(1_000))
+            .unwrap();
+        assert!(
+            matches!(
+                actual,
+                TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                    TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(value),
+                        ..
+                    }
+                )) if value == expected
+            ),
+            "expected unsigned {expected}, got {actual:?}"
+        );
+    };
+
+    let positive_div = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine div_const<const N: u64, const D: u64>() -> u64
+requires D > 0u64
+ensures result == N / D
+{
+    leaf::<N / D>()
+}
+machine main() -> u64 { div_const::<14u64, 3u64>() }
+"#;
+    assert_runs_to(positive_div, 4);
+
+    // Negative twin: without `requires D > 0u64`, the body's `leaf::<N / D>()`
+    // argument must fail exact-division proof checking.
+    let negative_div = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine div_const<const N: u64, const D: u64>() -> u64 {
+    leaf::<N / D>()
+}
+machine main() -> u64 { div_const::<14u64, 3u64>() }
+"#;
+    let div_verdicts = judge_prepared_source(negative_div);
+    assert!(
+        div_verdicts.iter().any(
+            |v| matches!(v, Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty())
+        ),
+        "open const division without nonzero divisor guard must fail proof checking: {div_verdicts:?}"
+    );
+
+    let positive_rem = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine rem_const<const N: u64, const D: u64>() -> u64
+requires D > 0u64
+ensures result == N % D
+{
+    leaf::<N % D>()
+}
+machine main() -> u64 { rem_const::<14u64, 3u64>() }
+"#;
+    assert_runs_to(positive_rem, 2);
+
+    let negative_rem = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine rem_const<const N: u64, const D: u64>() -> u64 {
+    leaf::<N % D>()
+}
+machine main() -> u64 { rem_const::<14u64, 3u64>() }
+"#;
+    let rem_verdicts = judge_prepared_source(negative_rem);
+    assert!(
+        rem_verdicts.iter().any(
+            |v| matches!(v, Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty())
+        ),
+        "open const remainder without nonzero divisor guard must fail proof checking: {rem_verdicts:?}"
+    );
+
+    let positive_shift = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine shr_const<const N: u64, const S: u64>() -> u64
+requires S < 64u64
+ensures result == (N >> S)
+{
+    leaf::<(N >> S)>()
+}
+machine main() -> u64 { shr_const::<20u64, 2u64>() }
+"#;
+    assert_runs_to(positive_shift, 5);
+
+    let negative_shift = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine shr_const<const N: u64, const S: u64>() -> u64 {
+    leaf::<(N >> S)>()
+}
+machine main() -> u64 { shr_const::<20u64, 2u64>() }
+"#;
+    let shift_verdicts = judge_prepared_source(negative_shift);
+    assert!(
+        shift_verdicts.iter().any(
+            |v| matches!(v, Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty())
+        ),
+        "open const shift without shift-count bound must fail proof checking: {shift_verdicts:?}"
+    );
+
+    let positive_bitwise_and_bool = r#"
+machine leaf<const K: u64>() -> u64 ensures result == K { K }
+machine leaf_flag<const Flag: bool>() -> u64
+ensures result <= 1u64
+{
+    transition { Flag -> 1u64, _ -> 0u64 }
+}
+machine require_flag<const Flag: bool>() -> u64
+requires Flag
+ensures result == 1u64
+{
+    1u64
+}
+machine combine<const N: u64, const M: u64, const B: bool>() -> u64
+requires N < M
+{
+    let masked: u64 = leaf::<(N & 15u64) | 2u64>();
+    let inverted: u64 = leaf::<(~N) & 15u64>();
+    let cmp: u64 = require_flag::<(N < M)>();
+    let flipped: u64 = leaf_flag::<!B>();
+    masked + inverted + cmp + flipped
+}
+machine main() -> u64 { combine::<21u64, 30u64, false>() }
+"#;
+    // (21 & 15) | 2 = 7; (~21) & 15 = 10; (21 < 30) = 1; !false = 1 => 19.
+    assert_runs_to(positive_bitwise_and_bool, 19);
+
+    let negative_comparison =
+        positive_bitwise_and_bool.replace("requires N < M", "requires N <= M");
+    let comparison_verdicts = judge_prepared_source(&negative_comparison);
+    assert!(
+        comparison_verdicts.iter().any(
+            |v| matches!(v, Ok(RouteVerdict::Rejected { unproved, .. }) if !unproved.is_empty())
+        ),
+        "open const comparison without strict ordering guard must fail proof checking: {comparison_verdicts:?}"
+    );
+}
