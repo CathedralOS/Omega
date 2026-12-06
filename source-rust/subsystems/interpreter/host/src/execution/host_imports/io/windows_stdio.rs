@@ -94,6 +94,25 @@ impl WindowsStdIoOperation {
     }
 }
 
+fn service_is_allowed_stdio(
+    module: &terminal_psi::TerminalModule,
+    service: semantic_vocabulary::ServiceId,
+    allowed_paths: &[&str],
+) -> bool {
+    if module.core_filesystem_service(service).is_ok() {
+        return false;
+    }
+    let Some(identity) = module
+        .service(service)
+        .and_then(|row| module.identities.text(row.identity))
+    else {
+        return false;
+    };
+    allowed_paths
+        .iter()
+        .any(|name| identity == terminal_psi::core_marker_service_application(name))
+}
+
 fn reaches_only_stdio(
     program: &TerminalProgram,
     declaration: &BoundaryMachineDeclaration,
@@ -101,18 +120,7 @@ fn reaches_only_stdio(
 ) -> bool {
     let mut saw_any = false;
     for service in declaration.reach_beyond_owning_supply() {
-        if program.module().core_filesystem_service(service).is_ok() {
-            return false;
-        }
-        let Some(identity) = program
-            .module()
-            .service(service)
-            .and_then(|row| program.module().identities.text(row.identity))
-        else {
-            return false;
-        };
-        let short = identity.split_once("::").map_or(identity, |(_, path)| path);
-        if !allowed_paths.contains(&short) {
+        if !service_is_allowed_stdio(program.module(), service, allowed_paths) {
             return false;
         }
         saw_any = true;
@@ -261,7 +269,7 @@ impl<'input> WindowsStdIoImport<'input> {
                 let buf_valid = matches!(
                     buf_shape,
                     Some(StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }))
-                    if *access == Some(expected_buf_access)
+                    if access.is_none_or(|access| access == expected_buf_access)
                 ) && buf_formal.access == expected_buf_access
                     && buf_formal.multiplicity == StructuralMultiplicity::Unrestricted
                     && buf_formal.qualifications.is_empty()
@@ -520,12 +528,14 @@ impl TerminalEffectHandler for WindowsStdIoImport<'_> {
                         "Windows stdio WriteFile requires synchronous null overlapped",
                     ));
                 }
-                let [byte_buffer] = byte_buffers else {
-                    return Err(invalid());
-                };
-                if byte_buffer.argument_index() != 0 {
+                if !byte_buffers.is_empty() {
                     return Err(invalid());
                 }
+                let bytes = call
+                    .byte_sequence_arguments
+                    .first()
+                    .and_then(|bytes| bytes.as_deref())
+                    .ok_or_else(invalid)?;
                 let descriptor = match i64::try_from(*handle).map_err(|_| invalid())? {
                     HANDLE_STDOUT => 1,
                     HANDLE_STDERR => 2,
@@ -536,7 +546,6 @@ impl TerminalEffectHandler for WindowsStdIoImport<'_> {
                         return self.i32_result(0);
                     }
                 };
-                let bytes = byte_buffer.bytes();
                 let count_u32 = u32::try_from(bytes.len()).map_err(|_| invalid())?;
                 self.output.append(descriptor, &[bytes])?;
                 stage_u32(storage_buffers, 1, count_u32)?;
@@ -544,5 +553,58 @@ impl TerminalEffectHandler for WindowsStdIoImport<'_> {
                 self.i32_result(1)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::service_is_allowed_stdio;
+    use semantic_vocabulary::ServiceId;
+    use terminal_psi::{
+        ServiceDeclaration, TerminalIdentityTableBuilder, TerminalModule,
+        core_marker_service_application,
+    };
+
+    fn service_id(raw: u64) -> ServiceId {
+        ServiceId::new(raw).unwrap()
+    }
+
+    fn module_with_service(identity: &str) -> TerminalModule {
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let service_identity = identities.intern(identity);
+        let mut module = TerminalModule::declarations();
+        module.interfaces.services.push(ServiceDeclaration {
+            id: service_id(1),
+            identity: service_identity,
+            parents: Vec::new(),
+        });
+        module.identities = identities.build();
+        module
+    }
+
+    #[test]
+    fn admits_canonical_core_stdio_services_and_refuses_spoofed_or_non_stdio() {
+        let allowed = ["StandardInput", "StandardOutput", "StandardError"];
+        for canonical in allowed {
+            let module = module_with_service(&core_marker_service_application(canonical));
+            assert!(
+                service_is_allowed_stdio(&module, service_id(1), &allowed),
+                "expected canonical Core {canonical} service to be admitted"
+            );
+        }
+
+        let spoofed = module_with_service(
+            "trait-application(declaration(nominal\\(package-owner\\(32:00\\)\\,path\\(StandardOutput\\)\\)),arguments(),lifetimes())",
+        );
+        assert!(
+            !service_is_allowed_stdio(&spoofed, service_id(1), &["StandardOutput"]),
+            "package-owned StandardOutput must be refused"
+        );
+
+        let other_core = module_with_service(&core_marker_service_application("ProcessArguments"));
+        assert!(
+            !service_is_allowed_stdio(&other_core, service_id(1), &allowed),
+            "non-stdio Core service must be refused"
+        );
     }
 }

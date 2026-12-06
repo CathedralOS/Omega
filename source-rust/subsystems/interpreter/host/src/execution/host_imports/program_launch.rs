@@ -770,9 +770,7 @@ fn execute_grant(
     };
     prepared.observe_abnormal_exit();
 
-    let cleanup_timeout = Duration::from_millis(250)
-        .min(timeout / 4)
-        .max(Duration::from_millis(1));
+    let cleanup_timeout = Duration::from_millis(250);
     let capture_limits = BoundedCaptureLimits::new(
         stdout_cap,
         stderr_cap,
