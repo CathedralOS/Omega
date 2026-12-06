@@ -660,25 +660,8 @@ impl<'a> Prover<'a> {
         part: &Proposition,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        if order_with_closed_endpoint(part).is_some()
-            || math_order_with_closed_endpoint(part).is_some()
-        {
-            let local = node(
-                part.clone(),
-                ProofRule::Assumption {
-                    index: self.assumptions.len(),
-                },
-            );
-            // The kernel pushes `part` onto the assumption stack for this
-            // disjunction branch, so any nested `ImplicationIntroduction`
-            // built while proving `opposite` (such as `restate_integer_relation`)
-            // binds its premise one slot deeper than `self.assumptions`.
-            self.assumptions.scoped_depth += 1;
-            let contradiction = self.refute(part, |_, _| Some(local), goal);
-            self.assumptions.scoped_depth -= 1;
-            if let Some(contradiction) = contradiction {
-                return Some(contradiction);
-            }
+        if let Some(contradiction) = self.refute_branch_assumption(part, goal) {
+            return Some(contradiction);
         }
         self.prove_under(part, goal).ok()
     }
@@ -828,19 +811,139 @@ impl<'a> Prover<'a> {
 
     /// `premise => conclusion`: the kernel adds the premise as the next
     /// assumption and checks the conclusion under it, as it does a split
-    /// alternative.
+    /// alternative. When the premise already contradicts known bounds (for
+    /// example, the non-ASCII lead-byte guards of a fixed-array UTF-8 clause
+    /// under `AsciiOnly`), refute it in place instead of cloning every fact in
+    /// `prove_under`.
     pub(in crate::proofs::prove) fn implication(
         &mut self,
         premise: &Proposition,
         conclusion: &Proposition,
         goal: &Proposition,
     ) -> Result<ProofNode, Unproven> {
-        let body = self.prove_under(premise, conclusion)?;
+        let body = match self.refute_branch_assumption(premise, conclusion) {
+            Some(contradiction) => contradiction,
+            None => self.prove_under(premise, conclusion)?,
+        };
         Ok(node(
             goal.clone(),
             ProofRule::ImplicationIntroduction {
                 body: Box::new(body),
             },
         ))
+    }
+
+    fn refute_branch_assumption(
+        &mut self,
+        premise: &Proposition,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        if !can_refute_assumption(premise) {
+            return None;
+        }
+        let local = node(
+            premise.clone(),
+            ProofRule::Assumption {
+                index: self.assumptions.len(),
+            },
+        );
+        // The kernel pushes `premise` onto the assumption stack for this
+        // disjunction branch or implication introduction, so any nested
+        // `ImplicationIntroduction` built while proving `opposite` (such as
+        // `restate_integer_relation`) binds its premise one slot deeper than
+        // `self.assumptions`.
+        let case_split = std::mem::replace(&mut self.case_split, false);
+        self.assumptions.scoped_depth += 1;
+        let contradiction = self.refute_assumption(premise, &local, goal);
+        self.assumptions.scoped_depth -= 1;
+        self.case_split = case_split;
+        contradiction
+    }
+
+    fn refute_assumption(
+        &mut self,
+        premise: &Proposition,
+        assumption: &ProofNode,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        if order_with_closed_endpoint(premise).is_some()
+            || math_order_with_closed_endpoint(premise).is_some()
+        {
+            return self.refute(premise, |_, _| Some(assumption.clone()), goal);
+        }
+        if let Proposition::Equal(left, right) = premise {
+            if left.integer_value().is_some() && right.integer_value().is_some() {
+                let negation = self.closed(Proposition::Implication {
+                    premise: Box::new(premise.clone()),
+                    conclusion: Box::new(Proposition::Falsehood),
+                })?;
+                let absurd = node(
+                    Proposition::Falsehood,
+                    ProofRule::ImplicationElimination {
+                        implication: Box::new(negation),
+                        premise: Box::new(assumption.clone()),
+                    },
+                );
+                return Some(ex_falso(absurd, goal));
+            }
+            let (term, literal, eq_proof) = if right.integer_value().is_some() {
+                (left, right, assumption.clone())
+            } else if left.integer_value().is_some() {
+                (right, left, flip(assumption.clone()).ok()?)
+            } else {
+                return None;
+            };
+            let (strict, endpoint) = if let Ok(proof) =
+                self.prove_direct(&Proposition::LessThan(term.clone(), literal.clone()))
+            {
+                (proof, 0)
+            } else if let Ok(proof) =
+                self.prove_direct(&Proposition::LessThan(literal.clone(), term.clone()))
+            {
+                (proof, 1)
+            } else {
+                return None;
+            };
+            let false_relation = node(
+                Proposition::LessThan(literal.clone(), literal.clone()),
+                ProofRule::IntegerOrderSubstitution {
+                    relation: Box::new(strict),
+                    equality: Box::new(eq_proof),
+                    endpoint,
+                },
+            );
+            return Some(ex_falso(self.at_literals(false_relation)?, goal));
+        }
+        if let Proposition::Conjunction(parts) = premise {
+            for (conjunct, part) in parts.iter().enumerate() {
+                if !can_refute_assumption(part) {
+                    continue;
+                }
+                let projected = node(
+                    part.clone(),
+                    ProofRule::ConjunctionElimination {
+                        conjunction: Arc::new(assumption.clone()),
+                        conjunct,
+                    },
+                );
+                if let Some(contradiction) = self.refute_assumption(part, &projected, goal) {
+                    return Some(contradiction);
+                }
+            }
+        }
+        None
+    }
+}
+
+fn can_refute_assumption(premise: &Proposition) -> bool {
+    match premise {
+        Proposition::Equal(left, right) => {
+            left.integer_value().is_some() || right.integer_value().is_some()
+        }
+        Proposition::Conjunction(parts) => parts.iter().any(can_refute_assumption),
+        _ => {
+            order_with_closed_endpoint(premise).is_some()
+                || math_order_with_closed_endpoint(premise).is_some()
+        }
     }
 }
