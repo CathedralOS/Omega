@@ -186,7 +186,7 @@ fn check_prepared_machine(
         analyses,
         tables,
         borrow_ends,
-        &mut super::goals::index_proof(
+        &mut super::goals::StorageIndexOracle::new(
             context,
             graph,
             tables,

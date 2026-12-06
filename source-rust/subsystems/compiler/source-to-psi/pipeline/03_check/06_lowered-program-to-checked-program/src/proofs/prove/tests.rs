@@ -4912,3 +4912,68 @@ fn interior_sum_edges_memoize_without_exhausting_step_budget() {
     assert!(prover.prove(&goal).is_err());
     assert!(!prover.steps_exhausted());
 }
+
+#[test]
+fn proved_constant_u64_resolves_pinned_and_linear_constants_and_skips_ranges() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(ty);
+    let values = IdTable::from_rows((0..4u32).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let v0 = ValueId::new(1).unwrap();
+    let v1 = ValueId::new(2).unwrap();
+    let v2 = ValueId::new(3).unwrap();
+    let v3 = ValueId::new(4).unwrap();
+    let t0 = ScalarTerm::value(v0, scalar_type);
+    let t1 = ScalarTerm::value(v1, scalar_type);
+    let t2 = ScalarTerm::value(v2, scalar_type);
+    let t3 = ScalarTerm::value(v3, scalar_type);
+    let lit = |value: u128| ScalarTerm::integer(ty, IntegerValue::Unsigned(value)).unwrap();
+    let m1 = IntegerMathTerm::embed(t1.clone()).unwrap();
+    let m3 = IntegerMathTerm::embed(t3.clone()).unwrap();
+    let m_lit = |value: u128| {
+        IntegerMathTerm::IntegerLiteral(
+            semantic_vocabulary::IntegerMathLiteral::from_integer_value(IntegerValue::Unsigned(
+                value,
+            )),
+        )
+    };
+    let assumptions = vec![
+        // v0 is pinned to 70 (beyond the old 64-slot linear probe cap) by tight bounds.
+        Proposition::LessOrEqual(lit(70), t0.clone()),
+        Proposition::LessOrEqual(t0.clone(), lit(70)),
+        // v1 is pinned to 7 only via an integer linear combination:
+        // v1 + v3 == 12 and (v1 + v1) + v3 == 19.
+        Proposition::IntegerMathEqual(
+            IntegerMathTerm::Add(Box::new(m1.clone()), Box::new(m3.clone())),
+            m_lit(12),
+        ),
+        Proposition::IntegerMathEqual(
+            IntegerMathTerm::Add(
+                Box::new(IntegerMathTerm::Add(Box::new(m1.clone()), Box::new(m1))),
+                Box::new(m3),
+            ),
+            m_lit(19),
+        ),
+        // v2 is an unpinned range [0, 63] and must return None without probing.
+        Proposition::LessOrEqual(t2.clone(), lit(63)),
+    ];
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    assert_eq!(prover.proved_constant_u64(v0, 128), Some(70));
+    assert_eq!(prover.proved_constant_u64(v0, 64), None);
+    assert_eq!(prover.proved_constant_u64(v1, 64), Some(7));
+    assert_eq!(prover.proved_constant_u64(v2, 64), None);
+    assert!(!prover.steps_exhausted());
+}

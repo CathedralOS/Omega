@@ -122,11 +122,11 @@ use lineage::{
     provider_value_scalar,
 };
 pub(crate) use lineage::{Lineage, StorageAddresses, StorageBoundaries, lineage};
-pub(crate) use loans::IndexRelation;
 #[cfg(test)]
 pub(crate) use loans::reference_graph;
 pub(crate) use loans::reference_graph_with_generic_calls;
 pub use loans::{ConflictingLoan, LoanConflict};
+pub(crate) use loans::{IndexOracle, IndexRelation};
 use log::{Logged, MutationSource, Stored};
 pub(crate) use reaching::Reaching;
 use reaching::{

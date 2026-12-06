@@ -814,6 +814,143 @@ pub(super) fn decide_storage_predicate(
     )
 }
 
+/// Loan checking queries both pairwise index relations and fixed-array store
+/// indices against the same checked facts, memoized per program point.
+pub(super) struct StorageIndexOracle<'a, 'b> {
+    context: &'a PropositionContext,
+    graph: &'a Graph,
+    tables: &'a MachineTables,
+    knowledge: &'b mut KnowledgeIndex<'a>,
+    machine: MachineId,
+    concerns: Construct,
+    activity: &'b mut ProofSearchActivity,
+    relations: std::collections::BTreeMap<
+        (
+            ProgramPoint,
+            places::IndexRelation,
+            IndexSelector,
+            IndexSelector,
+        ),
+        bool,
+    >,
+    fixed_indices: std::collections::HashMap<(ProgramPoint, ValueId), Option<u64>>,
+}
+
+impl<'a, 'b> StorageIndexOracle<'a, 'b> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        context: &'a PropositionContext,
+        graph: &'a Graph,
+        tables: &'a MachineTables,
+        knowledge: &'b mut KnowledgeIndex<'a>,
+        machine: MachineId,
+        concerns: Construct,
+        activity: &'b mut ProofSearchActivity,
+    ) -> Self {
+        Self {
+            context,
+            graph,
+            tables,
+            knowledge,
+            machine,
+            concerns,
+            activity,
+            relations: std::collections::BTreeMap::new(),
+            fixed_indices: std::collections::HashMap::new(),
+        }
+    }
+}
+
+impl places::IndexOracle for StorageIndexOracle<'_, '_> {
+    fn prove_relation(
+        &mut self,
+        point: ProgramPoint,
+        relation: places::IndexRelation,
+        left: IndexSelector,
+        right: IndexSelector,
+    ) -> Checked<bool> {
+        let key = (point, relation, left, right);
+        if let Some(&recorded) = self.relations.get(&key) {
+            return Ok(recorded);
+        }
+        let result = match index_relation(self.tables, self.graph, relation, left, right)? {
+            Some(statement) => decide_storage_predicate(
+                self.context,
+                self.graph,
+                self.tables,
+                self.knowledge,
+                self.machine,
+                self.concerns,
+                point,
+                &statement,
+                self.activity,
+            )?,
+            None => false,
+        };
+        self.relations.insert(key, result);
+        Ok(result)
+    }
+
+    fn prove_fixed_index(
+        &mut self,
+        point: ProgramPoint,
+        index: ValueId,
+        extent: u64,
+    ) -> Checked<Option<u64>> {
+        if extent == 0 {
+            return Ok(None);
+        }
+        let key = (point, index);
+        if let Some(&recorded) = self.fixed_indices.get(&key) {
+            return Ok(recorded.filter(|&k| k < extent));
+        }
+        let resolved = (|| -> Checked<Option<u64>> {
+            let Some(row) = self.tables.values.get(index) else {
+                return Ok(None);
+            };
+            if row.rigid.is_some() || row.scalar_type.as_integer().is_none() {
+                return Ok(None);
+            }
+            let hypotheses =
+                self.knowledge
+                    .full(self.graph, self.tables, self.machine, self.concerns, point)?;
+            let mut prover = prove::Prover::new(
+                self.context,
+                &hypotheses.assumptions,
+                &hypotheses.axioms,
+                &self.tables.values,
+                self.activity,
+            );
+            let Some(candidate) = prover.proved_constant_u64(index, u64::MAX) else {
+                return Ok(None);
+            };
+            let Some(statement) = index_relation(
+                self.tables,
+                self.graph,
+                places::IndexRelation::Equal,
+                IndexSelector::Runtime(index),
+                IndexSelector::Fixed(candidate),
+            )?
+            else {
+                return Ok(None);
+            };
+            let accepted = prover.prove(&statement).is_ok_and(|proof| {
+                proof_admission::accept_certificate(
+                    self.context,
+                    &statement,
+                    &hypotheses.assumptions,
+                    &hypotheses.axioms,
+                    &proof,
+                )
+                .is_ok()
+            });
+            Ok(accepted.then_some(candidate))
+        })()?;
+        self.fixed_indices.insert(key, resolved);
+        Ok(resolved.filter(|&k| k < extent))
+    }
+}
+
 /// Loan conflicts and invariant preservation compare addresses using the
 /// same checked facts available at the operation.
 pub(super) fn index_proof(

@@ -639,6 +639,13 @@ pub(crate) struct Prover<'a> {
     /// lazily once per `Prover` so `translated_fact_order` does not re-denote
     /// every order fact on every subgoal.
     translated_order_facts: Option<Vec<search::translation::TranslatedOrderFact>>,
+    /// Same as `linear_system`, skipping opaque `ScalarTerm::Value` equalities
+    /// that `Form::of_scalar` cannot expand; built lazily once on fallback.
+    linear_only_system: std::cell::OnceCell<Option<Box<arithmetic::linear::CachedLinearSystem>>>,
+    /// Pre-denoted and parsed linear order premises for `linear_order_from_premise`,
+    /// built lazily once per `Prover`.
+    linear_order_premises:
+        std::cell::OnceCell<Option<Box<arithmetic::linear::CachedLinearOrderPremises>>>,
     /// Whether a failed goal may split over a disjunctive fact. Guard
     /// contradiction search disables this to avoid re-entering itself.
     case_split: bool,
@@ -1276,6 +1283,8 @@ impl<'a> Prover<'a> {
             contradiction_result: None,
             linear_system: std::cell::OnceCell::new(),
             translated_order_facts: None,
+            linear_only_system: std::cell::OnceCell::new(),
+            linear_order_premises: std::cell::OnceCell::new(),
             case_split: true,
             remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
             case_combinations_exhausted: false,
@@ -1453,6 +1462,35 @@ impl<'a> Prover<'a> {
             }
         }
         (lower, upper)
+    }
+
+    /// Returns a constant `k < extent` when `value` is pinned to `k` by its
+    /// tightest literal bounds or by the cached linear equation system.
+    pub(crate) fn proved_constant_u64(&mut self, value: ValueId, extent: u64) -> Option<u64> {
+        if extent == 0 {
+            return None;
+        }
+        let ScalarType::Integer(integer) = self.values.scalar_type(value)? else {
+            return None;
+        };
+        let (Some(minimum), Some(maximum)) = (integer.minimum_value(), integer.maximum_value())
+        else {
+            return None;
+        };
+        let (lower, upper) = self.literal_bounds(value);
+        let lo = lower.unwrap_or(minimum);
+        let hi = upper.unwrap_or(maximum);
+        if integer.compare(lo, hi) == Some(Ordering::Equal) {
+            let as_u64 = match lo {
+                IntegerValue::Unsigned(n) => u64::try_from(n).ok(),
+                IntegerValue::Signed(n) => u64::try_from(n).ok(),
+            };
+            if let Some(k) = as_u64.filter(|&k| k < extent) {
+                return Some(k);
+            }
+        }
+        let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
+        self.linear_constant_u64(&subject, extent)
     }
 
     /// Whether the last goal's search ran out of its step budget, so its

@@ -243,6 +243,23 @@ pub(in crate::proofs::prove) struct CachedLinearSystem {
     all_atoms: Vec<IntegerMathTerm>,
 }
 
+pub(in crate::proofs::prove) struct CachedLinearOrderPremises {
+    values: Vec<usize>,
+    checked: Option<OwnedCheckedValueEquations>,
+    premises: Vec<CachedOrderPremise>,
+}
+
+struct CachedOrderPremise {
+    index: usize,
+    prem_math: Proposition,
+    subtract_offset: Option<IntegerMathTerm>,
+    prem_den: Proposition,
+    prem_l: IntegerMathTerm,
+    prem_r: IntegerMathTerm,
+    prem_l_form: Form,
+    prem_r_form: Form,
+}
+
 impl CachedLinearSystem {
     fn denoted(
         &self,
@@ -332,6 +349,19 @@ impl CachedLinearSystem {
             })
             .collect::<Option<Vec<_>>>()?;
         Some((coefficients, residual))
+    }
+
+    fn constant_value(&self, context: &PropositionContext, subject: &ScalarTerm) -> Option<i128> {
+        let query = Proposition::Equal(subject.clone(), subject.clone());
+        let target = match self.denoted(context, &query) {
+            Some(Proposition::Equal(ref denoted_subject, _)) => Form::of_scalar(denoted_subject)?,
+            _ => Form::of_scalar(subject)?,
+        };
+        if target.atoms.is_empty() {
+            return Some(target.constant);
+        }
+        let (_, residual) = self.reduce_target(&target)?;
+        Some(residual)
     }
 
     fn solve_equality(
@@ -899,6 +929,30 @@ impl Prover<'_> {
             .as_deref()
     }
 
+    fn linear_only_system(&self) -> Option<&CachedLinearSystem> {
+        self.linear_only_system
+            .get_or_init(|| self.build_linear_system_with(true).map(Box::new))
+            .as_deref()
+    }
+
+    pub(in crate::proofs::prove) fn linear_constant_u64(
+        &self,
+        subject: &ScalarTerm,
+        extent: u64,
+    ) -> Option<u64> {
+        let system = self.linear_system()?;
+        let value = system.constant_value(self.context, subject).or_else(|| {
+            system
+                .has_opaque_value_equality
+                .then(|| {
+                    self.linear_only_system()?
+                        .constant_value(self.context, subject)
+                })
+                .flatten()
+        })?;
+        u64::try_from(value).ok().filter(|&k| k < extent)
+    }
+
     fn build_linear_system_with(&self, linear_only: bool) -> Option<CachedLinearSystem> {
         let mut count = 0;
         let mut has_math = false;
@@ -999,7 +1053,7 @@ impl Prover<'_> {
             match system.solve_equality(self.context, goal) {
                 Some(solution) => solution,
                 None if system.has_opaque_value_equality => {
-                    let linear_only = self.build_linear_system_with(true)?;
+                    let linear_only = self.linear_only_system()?;
                     linear_only.solve_equality(self.context, goal)?
                 }
                 None => return None,
@@ -1074,7 +1128,7 @@ impl Prover<'_> {
             match system.solve_order(self.context, goal, strict) {
                 Some(solution) => Some(solution),
                 None if system.has_opaque_value_equality => {
-                    let linear_only = self.build_linear_system_with(true)?;
+                    let linear_only = self.linear_only_system()?;
                     linear_only.solve_order(self.context, goal, strict)
                 }
                 None => None,
@@ -1169,7 +1223,11 @@ impl Prover<'_> {
     /// `linear_equations` as a linear equation.
     fn acyclic_value_equalities(&self, linear_only: bool) -> Vec<usize> {
         let mut kept = Vec::new();
-        let mut definitions: Vec<(ScalarTerm, Vec<ScalarTerm>)> = Vec::new();
+        let mut definitions: std::collections::HashMap<
+            &ScalarTerm,
+            Vec<ScalarTerm>,
+            CandidateHash,
+        > = std::collections::HashMap::with_hasher(CandidateHash::default());
         for (index, fact) in self.facts.iter().enumerate() {
             let Proposition::Equal(
                 subject @ (ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }),
@@ -1183,28 +1241,45 @@ impl Prover<'_> {
                 || (linear_only
                     && matches!(subject, ScalarTerm::Value { .. })
                     && Form::of_scalar(definition).is_none())
-                || definitions.iter().any(|(defined, _)| defined == subject)
+                || definitions.contains_key(subject)
             {
                 continue;
             }
-            let mut reached = Vec::new();
-            collect_term_subjects(definition, &mut reached);
-            let direct = reached.clone();
-            let mut cursor = 0;
-            while let Some(term) = reached.get(cursor).cloned() {
-                cursor += 1;
-                if let Some((_, uses)) = definitions.iter().find(|(defined, _)| *defined == term) {
+            let mut direct = Vec::new();
+            collect_term_subjects(definition, &mut direct);
+            let mut seen: std::collections::HashSet<&ScalarTerm, CandidateHash> =
+                std::collections::HashSet::with_hasher(CandidateHash::default());
+            let mut worklist: Vec<&ScalarTerm> = Vec::with_capacity(direct.len());
+            let mut reaches_subject = false;
+            for term in &direct {
+                if term == subject {
+                    reaches_subject = true;
+                    break;
+                }
+                if seen.insert(term) {
+                    worklist.push(term);
+                }
+            }
+            while !reaches_subject {
+                let Some(term) = worklist.pop() else {
+                    break;
+                };
+                if let Some(uses) = definitions.get(term) {
                     for used in uses {
-                        if !reached.contains(used) {
-                            reached.push(used.clone());
+                        if used == subject {
+                            reaches_subject = true;
+                            break;
+                        }
+                        if seen.insert(used) {
+                            worklist.push(used);
                         }
                     }
                 }
             }
-            if reached.contains(subject) {
+            if reaches_subject {
                 continue;
             }
-            definitions.push((subject.clone(), direct));
+            definitions.insert(subject, direct);
             kept.push(index);
         }
         kept
@@ -1340,18 +1415,13 @@ impl Prover<'_> {
         chain_math(chain, closing)
     }
 
-    /// Prove `goal` (`a <= b`) from a single order premise `pl <= pr` (or
-    /// `pl <= end - off`, read as `pl + off <= end`) when both `pl - a` and
-    /// `b - pr` reduce to nonnegative linear combinations of nonnegative atoms
-    /// after substituting acyclic value definitions.
-    fn linear_order_from_premise(&mut self, goal: &Proposition) -> Option<ProofNode> {
-        let is_scalar = matches!(goal, Proposition::LessOrEqual(..));
-        if !matches!(
-            goal,
-            Proposition::LessOrEqual(..) | Proposition::IntegerMathLessOrEqual(..)
-        ) {
-            return None;
-        }
+    fn linear_order_premises(&self) -> Option<&CachedLinearOrderPremises> {
+        self.linear_order_premises
+            .get_or_init(|| self.build_linear_order_premises().map(Box::new))
+            .as_deref()
+    }
+
+    fn build_linear_order_premises(&self) -> Option<CachedLinearOrderPremises> {
         let equation_count = self
             .facts
             .iter()
@@ -1383,26 +1453,7 @@ impl Prover<'_> {
                 Some(checked) => checked.denotation(context, prop).ok(),
             }
         };
-        let transported_goal = denoted(self.context, goal)?;
-        let goal_math = match &transported_goal {
-            Proposition::LessOrEqual(left, right)
-                if left.scalar_type() == right.scalar_type()
-                    && left
-                        .scalar_type()
-                        .as_integer()
-                        .is_some_and(|ty| ty.is_computational() || ty.is_address()) =>
-            {
-                proof_admission::lift_fixed_integer_relation(&transported_goal)?
-            }
-            Proposition::IntegerMathLessOrEqual(..) => transported_goal.clone(),
-            _ => return None,
-        };
-        let Proposition::IntegerMathLessOrEqual(goal_l, goal_r) = &goal_math else {
-            return None;
-        };
-        let goal_l_form = Form::of(goal_l)?;
-        let goal_r_form = Form::of(goal_r)?;
-
+        let mut premises = Vec::new();
         for index in 0..self.facts.len() {
             let prop = self.facts[index].proposition();
             let (prem_math, subtract_offset) = match prop {
@@ -1416,9 +1467,15 @@ impl Prover<'_> {
                 ) if scalar_type.is_computational()
                     && pl.scalar_type().as_integer() == Some(*scalar_type) =>
                 {
-                    let pl_m = IntegerMathTerm::embed(pl.clone())?;
-                    let end_m = IntegerMathTerm::embed(end.as_ref().clone())?;
-                    let off_m = IntegerMathTerm::embed(off.as_ref().clone())?;
+                    let Some(pl_m) = IntegerMathTerm::embed(pl.clone()) else {
+                        continue;
+                    };
+                    let Some(end_m) = IntegerMathTerm::embed(end.as_ref().clone()) else {
+                        continue;
+                    };
+                    let Some(off_m) = IntegerMathTerm::embed(off.as_ref().clone()) else {
+                        continue;
+                    };
                     let shifted = Proposition::IntegerMathLessOrEqual(
                         IntegerMathTerm::Add(Box::new(pl_m), Box::new(off_m.clone())),
                         end_m,
@@ -1452,19 +1509,104 @@ impl Prover<'_> {
             let Some(prem_r_form) = Form::of(prem_r) else {
                 continue;
             };
-            let Some(diff_left) = prem_l_form.plus(&goal_l_form, -1) else {
-                continue;
+            premises.push(CachedOrderPremise {
+                index,
+                prem_math,
+                subtract_offset,
+                prem_l: prem_l.clone(),
+                prem_r: prem_r.clone(),
+                prem_den,
+                prem_l_form,
+                prem_r_form,
+            });
+        }
+        if premises.is_empty() {
+            return None;
+        }
+        Some(CachedLinearOrderPremises {
+            values,
+            checked,
+            premises,
+        })
+    }
+
+    /// Prove `goal` (`a <= b`) from a single order premise `pl <= pr` (or
+    /// `pl <= end - off`, read as `pl + off <= end`) when both `pl - a` and
+    /// `b - pr` reduce to nonnegative linear combinations of nonnegative atoms
+    /// after substituting acyclic value definitions.
+    fn linear_order_from_premise(&mut self, goal: &Proposition) -> Option<ProofNode> {
+        let is_scalar = matches!(goal, Proposition::LessOrEqual(..));
+        if !matches!(
+            goal,
+            Proposition::LessOrEqual(..) | Proposition::IntegerMathLessOrEqual(..)
+        ) {
+            return None;
+        }
+        let (transported_goal, goal_l, goal_r, matches_found, values) = {
+            let cached = self.linear_order_premises()?;
+            let transported_goal = match &cached.checked {
+                None => goal.clone(),
+                Some(checked) => checked.denotation(self.context, goal).ok()?,
             };
-            let Some(diff_right) = goal_r_form.clone().plus(&prem_r_form, -1) else {
-                continue;
+            let goal_math = match &transported_goal {
+                Proposition::LessOrEqual(left, right)
+                    if left.scalar_type() == right.scalar_type()
+                        && left
+                            .scalar_type()
+                            .as_integer()
+                            .is_some_and(|ty| ty.is_computational() || ty.is_address()) =>
+                {
+                    proof_admission::lift_fixed_integer_relation(&transported_goal)?
+                }
+                Proposition::IntegerMathLessOrEqual(..) => transported_goal.clone(),
+                _ => return None,
             };
-            if !is_nonnegative_form(&diff_left) || !is_nonnegative_form(&diff_right) {
-                continue;
+            let Proposition::IntegerMathLessOrEqual(goal_l, goal_r) = &goal_math else {
+                return None;
+            };
+            let goal_l_form = Form::of(goal_l)?;
+            let goal_r_form = Form::of(goal_r)?;
+            let mut matches_found = Vec::new();
+            for (pos, premise) in cached.premises.iter().enumerate() {
+                let Some(diff_left) = premise.prem_l_form.clone().plus(&goal_l_form, -1) else {
+                    continue;
+                };
+                let Some(diff_right) = goal_r_form.clone().plus(&premise.prem_r_form, -1) else {
+                    continue;
+                };
+                if is_nonnegative_form(&diff_left) && is_nonnegative_form(&diff_right) {
+                    matches_found.push((pos, diff_left, diff_right));
+                }
             }
-            let Some(left_bridge) = self.prove_nonneg_form_order(goal_l, prem_l, &diff_left) else {
+            if matches_found.is_empty() {
+                return None;
+            }
+            (
+                transported_goal,
+                goal_l.clone(),
+                goal_r.clone(),
+                matches_found,
+                cached.values.clone(),
+            )
+        };
+
+        for (pos, diff_left, diff_right) in matches_found {
+            let (index, prem_math, subtract_offset, prem_den, prem_l, prem_r) = {
+                let premise = &self.linear_order_premises()?.premises[pos];
+                (
+                    premise.index,
+                    premise.prem_math.clone(),
+                    premise.subtract_offset.clone(),
+                    premise.prem_den.clone(),
+                    premise.prem_l.clone(),
+                    premise.prem_r.clone(),
+                )
+            };
+            let Some(left_bridge) = self.prove_nonneg_form_order(&goal_l, &prem_l, &diff_left)
+            else {
                 continue;
             };
-            let Some(right_bridge) = self.prove_nonneg_form_order(prem_r, goal_r, &diff_right)
+            let Some(right_bridge) = self.prove_nonneg_form_order(&prem_r, &goal_r, &diff_right)
             else {
                 continue;
             };
