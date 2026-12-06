@@ -72,6 +72,7 @@ impl<'t> Program<'t> {
         else {
             return Ok(None);
         };
+        self.visible_to(id, machine.symbol)?;
         let mut argument = |operand, formal| {
             let read = self.expression(id, slots, operand, Some(formal))?;
             if self.same_type(read.result, formal) {
