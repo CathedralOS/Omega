@@ -137,8 +137,8 @@ fn typed_hosted_policy(policy: &str) -> crate::source_state::TypedTrees {
         parse(&mut syntax, id, &tokens).unwrap();
         id
     };
-    let library =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../../../../source/library");
+    let library = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../../source/library");
     let observations = add_file(
         &library.join("core"),
         "byte_observation/byte_observation.omg",
@@ -1256,15 +1256,15 @@ fn blocking_selected_checked_provider_write_frame_round_trips_on_wire() {
     let source = r"
 public data Box [copy] { value: u64; }
 public boundary trait Kernel {
-    machine wait(now: u64) -> u64 reaches none blocks?;
+    machine wait(target: @Box, now: u64) -> u64 reaches none blocks?;
 }
 public NativeKernel satisfies Kernel {
-    machine wait(now: u64) -> u64 reaches none blocks? {
+    machine wait(target: @Box, now: u64) -> u64 reaches none blocks? {
         now
     }
 }
 machine available(target: @mutable Box, now: u64) -> u64 reaches Kernel blocks? {
-    blocks? Kernel::wait(now)
+    blocks? Kernel::wait(@$target, now)
 }
 machine poll(target: @mutable Box, now: u64) -> u64 reaches Kernel blocks? {
     blocks? available(target, now)
