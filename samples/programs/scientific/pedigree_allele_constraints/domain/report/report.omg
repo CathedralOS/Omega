@@ -20,7 +20,7 @@ invokes |console|::Console terminates?
             _ -> done()
         }
     }
-    machine emit_digit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine emit_digit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) requires divisor > 0 terminates? {
         |console|::Console::write_byte((48 + value / divisor) as - |numeric_policy|::Wrapping);
         transition divisor > 1 {
             true -> digit(value % divisor, divisor / 10),
@@ -48,7 +48,7 @@ invokes |console|::Console terminates?
         }
     }
     machine probability(pedigree: @|model|::Pedigree, result: @|solver|::Inference,
-                      position: i32 in |numeric_policy|::Wrapping) terminates? {
+                      position: i32 in |numeric_policy|::Wrapping) requires position >= 0 && position < 18 terminates? {
         let weight: i32 in |numeric_policy|::Wrapping = result.marginals[position as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         transition weight > 0 {
             true -> possible(pedigree, result, position, weight),
@@ -72,7 +72,7 @@ invokes |console|::Console terminates?
         }
     }
     machine constraint(pedigree: @|model|::Pedigree, result: @|solver|::Inference,
-                     person: i32 in |numeric_policy|::Wrapping) terminates? {
+                     person: i32 in |numeric_policy|::Wrapping) requires person >= 0 && person < 6 terminates? {
         let active: i32 = result.active[person as - |numeric_policy|::Wrapping];
         transition active == 1 {
             true -> retained(pedigree, result, person),
