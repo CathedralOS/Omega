@@ -72,8 +72,9 @@ impl Program<'_> {
         let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let typed = self.typed;
         if argument.const_literal.is_some() || argument.evidence_projection.is_some() {
-            return Err(unavailable(
-                "proof supply needs its complete explicit theorem citation",
+            return Err(foreign_at(
+                id,
+                "instantiated theorem citation carries conflicting const or projection metadata",
             ));
         }
         let selection = argument
@@ -127,14 +128,16 @@ impl Program<'_> {
                 .iter()
                 .filter(|binding| binding.parameter == parameter.symbol);
             let (Some(binding), None) = (matching.next(), matching.next()) else {
-                return Err(unavailable(
+                return Err(foreign_at(
+                    id,
                     "cited theorem's proof parameter has no unique explicit actual",
                 ));
             };
             let crate::source_state::static_applications::StaticMachineBindingValue::Proof(inner) =
                 &binding.value
             else {
-                return Err(unavailable(
+                return Err(foreign_at(
+                    id,
                     "cited theorem's proof parameter was supplied with an executable or type binding",
                 ));
             };
@@ -168,8 +171,13 @@ impl Program<'_> {
         {
             return self.stored_theorem(id, argument);
         }
-        if !typed.symbols.symbols().nodes().is_valid(argument.symbol)
-            || argument.application.is_some()
+        if !typed.symbols.symbols().nodes().is_valid(argument.symbol) {
+            return Err(foreign_at(
+                id,
+                "proof citation has an invalid symbol handle",
+            ));
+        }
+        if argument.application.is_some()
             || argument.authored_machine_application.is_valid()
             || argument.const_literal.is_some()
             || argument.evidence_projection.is_some()
@@ -181,7 +189,7 @@ impl Program<'_> {
         if argument.type_reference.is_valid() {
             let retained = typed
                 .static_operand_from_type_reference(argument.type_reference)
-                .map_err(unavailable)?;
+                .map_err(|reason| foreign_at(id, reason))?;
             if retained.symbol != argument.symbol
                 || retained.application.is_some()
                 || retained.authored_machine_application.is_valid()
@@ -230,7 +238,7 @@ impl Program<'_> {
                 .next()
                 .map(|(formal, _)| formal.proof_position)
                 .ok_or_else(|| {
-                    unavailable("forwarded theorem is outside the exact caller header")
+                    foreign_at(id, "forwarded theorem is outside the exact caller header")
                 })?;
             if formals.next().is_some() {
                 return Err(foreign_at(
@@ -305,7 +313,8 @@ impl Program<'_> {
         let mut receiver = projection.term_symbol;
         let literal = loop {
             if !typed.symbols.symbols().nodes().is_valid(receiver) {
-                return Err(unavailable(
+                return Err(foreign_at(
+                    id,
                     "stored theorem citation reads a field of a value with no binding",
                 ));
             }
@@ -315,7 +324,8 @@ impl Program<'_> {
                     && typed.expression_table.expression_is_valid(initializer))
                 .then_some(initializer)
                 .ok_or_else(|| {
-                    unavailable(
+                    foreign_at(
+                        id,
                         "stored theorem citation reads a constant without its evaluated value",
                     )
                 })?
@@ -352,7 +362,8 @@ impl Program<'_> {
             .iter()
             .filter(|field| field.name == projection.member);
         let (Some(field), None) = (fields.next(), fields.next()) else {
-            return Err(unavailable(
+            return Err(foreign_at(
+                id,
                 "stored theorem citation names no unique field of the constant",
             ));
         };
@@ -519,20 +530,15 @@ impl Program<'_> {
                 continue;
             };
             let (contract, carrier_key, inputs) = self.theorem_contract(id, contract)?;
-            let unavailable = || {
-                refuse_at(
-                    id,
-                    Unserved::Declaration("theorem header position overflow"),
-                )
-            };
+            let overflow = || foreign_at(id, "theorem header position overflow");
             parameters.push(terminal_psi::TheoremParameter {
                 machine: id,
-                proof_position: u32::try_from(parameters.len()).map_err(|_| unavailable())?,
+                proof_position: u32::try_from(parameters.len()).map_err(|_| overflow())?,
                 contract,
             });
             prepared.push(PreparedTheoremParameter {
                 binder: parameter.symbol,
-                source_position: u32::try_from(position).map_err(|_| unavailable())?,
+                source_position: u32::try_from(position).map_err(|_| overflow())?,
                 carrier_key,
                 inputs,
             });
@@ -758,7 +764,12 @@ impl Program<'_> {
                 expected: expected.ty,
             },
         )
-        .map_err(|_| unavailable("logical theorem type has no canonical portable identity"))?;
+        .map_err(|_| {
+            foreign_at(
+                id,
+                "logical theorem type has no canonical portable identity",
+            )
+        })?;
         Ok((contract, carrier_key, inputs))
     }
 
@@ -773,7 +784,7 @@ impl Program<'_> {
         let unavailable = |reason| refuse_at(id, Unserved::Declaration(reason));
         let declared = self.data_type(id, sum)?;
         let crate::StorageShape::Sum(cases) = &declared.shape else {
-            return Err(unavailable("logical sum subject is not a sum"));
+            return Err(foreign_at(id, "logical sum subject is not a sum"));
         };
         if !declared.requires.is_empty() || !declared.erased.is_empty() {
             return Err(unavailable(
@@ -1045,5 +1056,12 @@ mod tests {
         let mut module = terminal_psi::TerminalModule::declarations();
         let mismatch = program.publish_theorem_parameters(&mut module).unwrap_err();
         assert_eq!(mismatch.reason, ForeignIdentity);
+
+        // An invalid symbol handle on a proof citation reports ForeignIdentity.
+        let invalid_citation = crate::source_state::expression::StaticMachineArgument::default();
+        let source_refusal = program.theorem_source(id, &invalid_citation).unwrap_err();
+        assert_eq!(source_refusal.reason, ForeignIdentity);
+        let arg_refusal = program.theorem_argument(id, &invalid_citation).unwrap_err();
+        assert_eq!(arg_refusal.reason, ForeignIdentity);
     }
 }
