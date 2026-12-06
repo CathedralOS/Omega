@@ -1498,7 +1498,7 @@ impl<'a> Lowering<'a> {
 
     fn internal(&self, detail: &str) -> Refusal {
         Refusal {
-            reason: RefusalReason::Unsupported,
+            reason: RefusalReason::ForeignIdentity,
             site: terminal_check_tables::RefusalSite::Machine(
                 self.id,
                 self.current.map_or(Construct::Machine, Construct::Block),
