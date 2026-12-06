@@ -53,6 +53,82 @@ impl Denotation {
             })
     }
 
+    /// Join cited identities in either direction, using only the edges of a
+    /// shortest path. All edges must have the carrier of the goal.
+    pub(super) fn identity_chain_evidence(
+        &mut self,
+        goal: TermHandle,
+        identities: &[(TermHandle, TermHandle)],
+    ) -> Option<TermHandle> {
+        let (carrier, start, end) = self.identity_parts(goal)?;
+        if start == end {
+            return Some(self.refl(carrier, start));
+        }
+        let mut neighbors = HashMap::<_, Vec<_>>::new();
+        for &(ty, evidence) in identities {
+            let Some((c, from, to)) = self.identity_parts(ty) else {
+                continue;
+            };
+            if c == carrier && from != to {
+                let edge = Equation {
+                    carrier,
+                    from,
+                    to,
+                    evidence,
+                };
+                neighbors.entry(from).or_default().push((to, edge));
+                neighbors.entry(to).or_default().push((from, edge));
+            }
+        }
+
+        // Search from the end so the recorded edges lead from start to end.
+        let mut pending = std::collections::VecDeque::from([end]);
+        let mut toward_end = HashMap::new();
+        while let Some(at) = pending.pop_front() {
+            if at == start {
+                break;
+            }
+            for &(next, edge) in neighbors.get(&at).into_iter().flatten() {
+                if next != end
+                    && let std::collections::hash_map::Entry::Vacant(slot) = toward_end.entry(next)
+                {
+                    slot.insert(edge);
+                    pending.push_back(next);
+                }
+            }
+        }
+        let mut path = Vec::new();
+        let mut at = start;
+        while at != end {
+            let edge = self.equality_starting_at(*toward_end.get(&at)?, at)?;
+            at = edge.to;
+            path.push(edge);
+        }
+        Some(self.join_identity_path(&path).evidence)
+    }
+
+    /// Balanced composition keeps kernel term depth logarithmic in path length.
+    fn join_identity_path(&mut self, path: &[Equation]) -> Equation {
+        if let [only] = path {
+            return *only;
+        }
+        let (first, second) = path.split_at(path.len() / 2);
+        let left = self.join_identity_path(first);
+        let right = self.join_identity_path(second);
+        Equation {
+            to: right.to,
+            evidence: self.transitivity(
+                left.carrier,
+                left.from,
+                left.to,
+                right.to,
+                left.evidence,
+                right.evidence,
+            ),
+            ..left
+        }
+    }
+
     pub(super) fn transitivity_evidence(
         &mut self,
         first_type: TermHandle,
