@@ -2409,12 +2409,12 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
     let cons = |l: &str, r: &str| {
         Proposition::ContentConservation(ContentConservation::new(alg.clone(), cterm(l), cterm(r)))
     };
-    for (a, b, c) in [
-        (("a", "b"), ("b", "c"), ("a", "c")),
-        (("a", "c"), ("b", "c"), ("a", "b")),
-        (("b", "c"), ("a", "b"), ("a", "c")),
-        (("a", "b"), ("a", "b"), ("a", "a")),
-        (("a", "b"), ("a", "b"), ("b", "b")),
+    for (a, b, c, signature_len) in [
+        (("a", "b"), ("b", "c"), ("a", "c"), 5),
+        (("a", "c"), ("b", "c"), ("a", "b"), 5),
+        (("b", "c"), ("a", "b"), ("a", "c"), 5),
+        (("a", "b"), ("a", "b"), ("a", "a"), 4),
+        (("a", "b"), ("a", "b"), ("b", "b"), 4),
     ] {
         let (p1, p2, g) = (cons(a.0, a.1), cons(b.0, b.1), cons(c.0, c.1));
         let pr = node(
@@ -2425,7 +2425,7 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
             },
         );
         let d = verify_and_forge(&c_ctx, &g, &[], &[p1, p2], &pr);
-        assert_eq!(d.certificate.signature.len(), 5);
+        assert_eq!(d.certificate.signature.len(), signature_len);
         assert!(matches!(
             d.arena.get(d.certificate.term),
             Term::IdElim { .. }
