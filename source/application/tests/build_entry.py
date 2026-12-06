@@ -25,12 +25,25 @@ def check(compiler, directory, diagnostic=None, source="build.omg"):
         raise AssertionError(f"{directory.name}: exit {result.returncode}\n{result.stdout}{result.stderr}")
 
 
+def check_source_paths(compiler, root):
+    directory = root / "source files"
+    directory.mkdir()
+    valid = directory / "valid input.omg"
+    valid.write_text("machine main() {}\n")
+    check(compiler, root, source=str(valid.relative_to(root)))
+
+    invalid = directory / "invalid input.omg"
+    invalid.write_text("machine inspect(v: u16) requires v != 0 {} machine main() { inspect(0u16); }\n")
+    check(compiler, root, "callee requires precondition not proved", source=str(invalid.relative_to(root)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
     compiler = parser.parse_args().compiler.resolve(strict=True)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
+        check_source_paths(compiler, root)
         for name, build, diagnostic in (
             ("valid", ENTRY + "machine helper() { machine build(x: u8) {} }\n", None),
             ("ambiguous", ENTRY + "machine build(other: @mutable BuildPlan) {}\n", "multiple free build machines"),
