@@ -56,3 +56,23 @@ fn reserving_from_source_bytes_preserves_counts_and_page_adoption() {
         ExpressionNode::Integer(literal) if literal.value_i64() == Some(42)
     ));
 }
+
+#[test]
+fn syntax_tree_nodes_stay_compact() {
+    use std::mem::size_of;
+    assert!(
+        size_of::<ExpressionNode>() <= 128,
+        "syntax::ExpressionNode grew to {} bytes",
+        size_of::<ExpressionNode>()
+    );
+    assert!(
+        size_of::<syntax_trees::statement::StatementNode>() <= 96,
+        "syntax::StatementNode grew to {} bytes",
+        size_of::<syntax_trees::statement::StatementNode>()
+    );
+    assert!(
+        size_of::<syntax_trees::types::TypeReferenceNode>() <= 88,
+        "syntax::TypeReferenceNode grew to {} bytes",
+        size_of::<syntax_trees::types::TypeReferenceNode>()
+    );
+}

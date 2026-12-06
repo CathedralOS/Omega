@@ -46,7 +46,7 @@ fn shared_case_subject_syntax() -> (SyntaxTrees, ExpressionHandle, ExpressionHan
             qualifier: None,
             member: Identifier::generated("a"),
             position: None,
-            case_variant: Some(Identifier::generated("Both")),
+            case_variant: Some(Box::new(Identifier::generated("Both"))),
         }));
     (source, membership, payload)
 }
@@ -88,7 +88,7 @@ fn expression_copy_preserves_shared_subject_and_isolates_transactions() {
                 qualifier: None,
                 member: Identifier::generated("a"),
                 position: None,
-                case_variant: Some(Identifier::generated("Both")),
+                case_variant: Some(Box::new(Identifier::generated("Both"))),
             }));
     let children =
         source

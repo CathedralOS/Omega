@@ -555,7 +555,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     let binding =
                         syntax_trees
                             .expressions
-                            .insert(ExpressionNode::RequirementBinding(
+                            .insert(ExpressionNode::RequirementBinding(Box::new(
                                 syntax_trees::expression::TableRequirementBinding {
                                     machine: value,
                                     trait_name,
@@ -563,7 +563,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                                     trait_arguments,
                                     requirement,
                                 },
-                            ));
+                            )));
                     syntax_trees
                         .expressions
                         .set_source_span(binding, start_span);
@@ -1259,7 +1259,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                         .expect("a parsed constructor has a path");
                     let application = syntax_trees
                         .type_references
-                        .insert(TypeReferenceNode::ConstructorCarrier(path));
+                        .insert(TypeReferenceNode::ConstructorCarrier(Box::new(path)));
                     return self.begin_struct_literal(
                         syntax_trees,
                         context,

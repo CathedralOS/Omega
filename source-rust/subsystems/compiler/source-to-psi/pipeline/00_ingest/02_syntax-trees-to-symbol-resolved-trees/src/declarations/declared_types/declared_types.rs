@@ -50,7 +50,7 @@ impl Expansion<'_, '_> {
                     syntax,
                     self.selection,
                     &self.headers,
-                    path,
+                    *path,
                 )?;
                 let node = syntax.type_references.type_reference(carrier).clone();
                 syntax

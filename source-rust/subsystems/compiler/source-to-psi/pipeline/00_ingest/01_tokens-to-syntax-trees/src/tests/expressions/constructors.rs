@@ -73,7 +73,7 @@ fn an_applied_constructor_keeps_the_arguments_on_each_named_owner() {
     else {
         panic!("an applied literal retains its entire scoped selection");
     };
-    let mut segment = path;
+    let mut segment = path.as_ref();
     for (name, argument) in [("Envelope", "u32"), ("Body", "bool")] {
         assert_eq!(segment.path[0].as_str(&parsed), name);
         let application = segment.application.as_ref().unwrap();
