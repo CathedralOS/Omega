@@ -528,7 +528,7 @@ impl<'t> Program<'t> {
                 }
             }
         }
-        let intersect = self.intersecting_call_parameters(id, &signature, &free, &fixed);
+        let intersect = self.intersecting_call_parameters(id, &signature, &free, &mut fixed);
         if let Some(span) = source.span() {
             let requires = match &callee {
                 CallTarget::Boundary { boundary, .. } => self

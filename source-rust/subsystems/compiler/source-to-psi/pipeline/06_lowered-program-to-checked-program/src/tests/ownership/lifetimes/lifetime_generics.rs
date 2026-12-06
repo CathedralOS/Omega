@@ -748,10 +748,14 @@ machine entry(action: Action, left: @[u8], right: @[u8], count: @mutable u64) {
     ));
     assert!(
         refused.iter().any(|verdict| match verdict {
-            Err(crate::CompilationRefusal::Elaboration(refusal))
-            | Ok(RouteVerdict::FallBack(refusal)) => refusal
-                .detail
-                .contains("call that gives one lifetime two regions"),
+            Ok(RouteVerdict::Rejected { violations, .. }) => violations.iter().any(|violation| {
+                violation.statement.contains("distinct") && violation.statement.contains("lifetime")
+            }),
+            Err(crate::CompilationRefusal::Elaboration(refusal)) => {
+                refusal.reason == RefusalReason::Violation
+                    && refusal.detail.contains("distinct")
+                    && refusal.detail.contains("lifetime")
+            }
             _ => false,
         }),
         "{refused:?}"

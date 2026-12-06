@@ -1206,13 +1206,12 @@ impl Program<'_> {
         id: MachineId,
         signature: &crate::body::Signature,
         free: &[LifetimeParameterIdentity],
-        fixed: &[LifetimeParameterIdentity],
+        fixed: &mut Vec<LifetimeParameterIdentity>,
     ) -> Vec<LifetimeParameterIdentity> {
         if free.is_empty() {
             return Vec::new();
         }
         let mut counts = vec![0; free.len()];
-        let mut invariant = fixed.to_vec();
         // Static callbacks are absent from the runtime parameter vector.
         // A callback that consumes an enclosing lifetime keeps it exact.
         if let Some(parameter) = free.first()
@@ -1221,7 +1220,7 @@ impl Program<'_> {
             for operand in self.typed.machine_type_parameters(machine) {
                 if let Some(contract) = self.typed.retained_static_machine_contract(operand.symbol)
                 {
-                    invariant.extend(self.typed.callback_input_lifetimes(contract.signature()));
+                    fixed.extend(self.typed.callback_input_lifetimes(contract.signature()));
                 }
             }
         }
@@ -1237,7 +1236,7 @@ impl Program<'_> {
                 for regions in inputs.chain(loans) {
                     for &region in self.region_tuple(regions) {
                         if let Region::Parameter(parameter) = region {
-                            invariant.push(parameter);
+                            fixed.push(parameter);
                         }
                     }
                 }
@@ -1247,8 +1246,8 @@ impl Program<'_> {
                     && let Some(slot) = free.iter().position(|known| *known == parameter)
                 {
                     counts[slot] += 1;
-                    if !covariant && !invariant.contains(&parameter) {
-                        invariant.push(parameter);
+                    if !covariant && !fixed.contains(&parameter) {
+                        fixed.push(parameter);
                     }
                 }
             };
@@ -1280,7 +1279,7 @@ impl Program<'_> {
             .copied()
             .zip(counts)
             .filter_map(|(parameter, count)| {
-                (count > 1 && !invariant.contains(&parameter)).then_some(parameter)
+                (count > 1 && !fixed.contains(&parameter)).then_some(parameter)
             })
             .collect()
     }
