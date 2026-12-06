@@ -83,6 +83,8 @@ fn completing_a_roster_closure_prepares_every_witness_the_roster_owes() {
 #[test]
 fn modular_witness_uses_callee_headers_without_lowering_transitive_bodies() {
     let procedure = "machine helper(x: u8) requires x < 100u8 { transitive(x); }";
+    let trapping_procedure =
+        "machine helper(x: u8) requires x < 100u8 crashes? Trap { transitive(x); }";
     let scalar = "machine helper(x: u8) -> u8 requires x < 100u8 { transitive(x); x }";
     let scalar_with_guarantee =
         "machine helper(x: u8) -> u8 requires x < 100u8 ensures result == x { transitive(x); x }";
@@ -94,18 +96,19 @@ fn modular_witness_uses_callee_headers_without_lowering_transitive_bodies() {
             false,
             0,
         ),
-        (procedure, "helper(x); x", "crash Trap;", true, 0),
+        (trapping_procedure, "helper(x); x", "crash Trap;", true, 0),
         (scalar, "helper(x)", "", false, 0),
         (scalar_with_guarantee, "helper(x)", "", false, 1),
     ] {
+        let crashes = if expects_trap { "crashes? Trap" } else { "" };
         let program = Program::of(&format!(
             "trait Check {{
-                 machine run(x: u8) -> u8 requires x > 0u8;
+                 machine run(x: u8) -> u8 requires x > 0u8, x < 100u8 {crashes};
              }}
-             machine transitive(x: u8) {{ {crash_body} }}
+             machine transitive(x: u8) requires x < 100u8 {crashes} {{ {crash_body} }}
              {helper}
              Impl satisfies Check {{
-                 machine run(x: u8) -> u8 requires x > 0u8, x < 100u8 {{ {call} }}
+                 machine run(x: u8) -> u8 requires x > 0u8, x < 100u8 {crashes} {{ {call} }}
              }}
              machine main() -> u8 {{ 1u8 }}"
         ));
