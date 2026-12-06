@@ -4695,9 +4695,11 @@ machine resolve_field_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, star
     requires s0 <= src.length, l0 <= src.length - s0, s0 <= 1000000001, l0 <= 1000000000, st.depth < 8 terminates? {
         let end: u64 = s0 + l0;
         let s_raw: u64 = skip_lt_prefix(src, s0, end);
-        transition s_raw <= end && s_raw <= src.length {
-            true -> peel_at_bound(src, prog, s_raw, end - s_raw, max_did, st),
-            _ -> peel_at_bound(src, prog, end, 0, max_did, st)
+        transition {
+            s_raw <= end && end <= src.length && s_raw <= src.length && s_raw <= 2000000001 && end - s_raw <= src.length - s_raw
+                -> peel_at_bound(src, prog, s_raw, end - s_raw, max_did, st),
+            end <= src.length && end <= 2000000001 -> peel_at_bound(src, prog, end, 0, max_did, st),
+            _ -> 0
         }
         machine peel_at_bound(src: @[u8], prog: @mutable |arena|::ProgramArena, s: u64, l: u64, max_did: u64, st: @mutable FieldWrapStack) -> u16
         requires s <= src.length, l <= src.length - s, s <= 2000000001, st.depth < 8 terminates? {
@@ -4888,8 +4890,9 @@ data VariantLayoutRes [copy] {
 machine layout_one_variant(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, v_slot: u64) -> VariantLayoutRes
 requires did < |arena|::MAX_DECLS, v_slot < 128 terminates? {
     let v: |arena|::Variant = prog.variants[v_slot];
-    transition v.first_field <= 512 && v.field_count <= 512 && (v.first_field as u64) + v.field_count <= 512 {
-        true -> walk(src, prog, did, v_slot, v.first_field as u64, v.field_count, 0, 0, 1, 0, 0, 0),
+    let ff: u64 = v.first_field as u64;
+    transition ff <= 512 && v.field_count <= |arena|::MAX_CONTRACTS && ff + v.field_count <= |arena|::MAX_CONTRACTS {
+        true -> walk(src, prog, did, v_slot, ff, v.field_count, 0, 0, 1, 0, 0, 0),
         _ -> VariantLayoutRes { ok: false, any_noncopy: 0, any_linear: 0 }
     }
     machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, v_slot: u64, ff: u64, fc: u64, k: u64, cur_off: u64, max_al: u64, uninh: u8, anc: u8, aln: u8) -> VariantLayoutRes
@@ -4923,8 +4926,9 @@ requires did < |arena|::MAX_DECLS, v_slot < 128 terminates? {
 machine rebase_variant_fields(prog: @mutable |arena|::ProgramArena, v_slot: u64, base_off: u64)
 requires v_slot < 128, base_off <= 64 terminates? {
     let v: |arena|::Variant = prog.variants[v_slot];
-    transition v.first_field <= 512 && v.field_count <= 512 && (v.first_field as u64) + v.field_count <= 512 {
-        true -> walk(prog, v.first_field as u64, v.field_count, 0, base_off),
+    let ff: u64 = v.first_field as u64;
+    transition ff <= 512 && v.field_count <= |arena|::MAX_CONTRACTS && ff + v.field_count <= |arena|::MAX_CONTRACTS {
+        true -> walk(prog, ff, v.field_count, 0, base_off),
         _ -> {}
     }
     machine walk(prog: @mutable |arena|::ProgramArena, ff: u64, fc: u64, k: u64, base_off: u64)
@@ -4946,8 +4950,9 @@ requires v_slot < 128, base_off <= 64 terminates? {
 machine layout_one_sum(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64) -> bool
 requires did < |arena|::MAX_DECLS terminates? {
     let d: |arena|::Decl = prog.decls[did];
-    transition d.first_member <= 128 && d.member_count <= 64 && (d.first_member as u64) + d.member_count <= 128 {
-        true -> walk_v(src, prog, did, d.first_member as u64, d.member_count, 0, 0, 1, 0, 0, 0),
+    let fm: u64 = d.first_member as u64;
+    transition fm <= 128 && d.member_count <= 64 && fm + d.member_count <= 128 {
+        true -> walk_v(src, prog, did, fm, d.member_count, 0, 0, 1, 0, 0, 0),
         _ -> false
     }
     machine walk_v(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, fv: u64, vc: u64, k: u64, max_sz: u64, max_al: u64, any_inh: u8, anc: u8, aln: u8) -> bool
@@ -5153,8 +5158,9 @@ requires did < |arena|::MAX_DECLS terminates? {
         true -> match_span_lifetime_id(src, prog, eff_flt, eff_ltc, d.ret_type_start, d.ret_type_len),
         _ -> 0
     };
-    transition (d.first_param as u64) <= |arena|::MAX_PARAMS && d.param_count <= 255 && (d.first_param as u64) + d.param_count <= 1024 {
-        true -> walk_p(src, prog, did, d.first_param as u64, d.param_count, eff_flt, eff_ltc, ret_is_ref, ret_lt_id, 0, 0, 0, 0),
+    let fp: u64 = d.first_param as u64;
+    transition fp <= |arena|::MAX_PARAMS && d.param_count <= 255 && fp + d.param_count <= |arena|::MAX_PARAMS {
+        true -> walk_p(src, prog, did, fp, d.param_count, eff_flt, eff_ltc, ret_is_ref, ret_lt_id, 0, 0, 0, 0),
         _ -> true
     }
     machine walk_p(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, fp: u64, pc: u64, flt: u64, ltc: u64, ret_is_ref: bool, ret_lt_id: u8, k: u64, ref_cnt: u64, last_ref_p: u8, match_p: u8) -> bool
@@ -5388,8 +5394,9 @@ public machine validate_layout_plan(prog: @mutable |arena|::ProgramArena, plan_i
     machine start_cov(prog: @mutable |arena|::ProgramArena, pid: u64, td: u64, sz: u64, fe: u64, ec: u64, err_pos: u64) -> bool
     requires pid < 64, td < |arena|::MAX_DECLS, fe < 256, ec < 256 terminates? {
         let d: |arena|::Decl = prog.decls[td];
-        transition (d.first_member as u64) <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS && (d.first_member as u64) + d.member_count <= |arena|::MAX_MEMBERS {
-            true -> walk_cov(prog, pid, td, sz, fe, ec, d.first_member as u64, d.member_count, 0, 0, |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID, err_pos),
+        let fm: u64 = d.first_member as u64;
+        transition fm <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS && fm + d.member_count <= |arena|::MAX_MEMBERS {
+            true -> walk_cov(prog, pid, td, sz, fe, ec, fm, d.member_count, 0, 0, |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID, err_pos),
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_LAYOUT_PLAN_INVALID, err_pos)
         }
     }
@@ -5444,9 +5451,10 @@ public machine build_and_intern_layout_storage(prog: @mutable |arena|::ProgramAr
     machine build_entries(prog: @mutable |arena|::ProgramArena, td: u64, pkind: u16, err_pos: u64) -> u16
     requires td < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[td];
+        let fm: u64 = d.first_member as u64;
         let fe: u64 = (prog.layout_plans.entry_count as u64) + 1;
-        transition (d.first_member as u64) <= |arena|::MAX_MEMBERS && d.member_count <= 64 && (d.first_member as u64) + d.member_count <= |arena|::MAX_MEMBERS && fe < 256 {
-            true -> walk_f(prog, td, pkind, d.first_member as u64, d.member_count, fe, 0, 0, 1, err_pos),
+        transition fm <= |arena|::MAX_MEMBERS && d.member_count <= 64 && fm + d.member_count <= |arena|::MAX_MEMBERS && fe < 256 {
+            true -> walk_f(prog, td, pkind, fm, d.member_count, fe, 0, 0, 1, err_pos),
             _ -> 0
         }
     }
@@ -5480,8 +5488,9 @@ public machine build_and_intern_layout_storage(prog: @mutable |arena|::ProgramAr
         let total: u64 = match pkind == 2 { true -> cur_off, _ -> |arena|::align_up(cur_off, eff_al) };
         let pfl: u8 = match pkind == 2 { true -> |arena|::LPF_PACKED, _ -> 0 };
         let pid: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, td as u16, pkind, |arena|::BYTE_ORDER_NATIVE, pfl, total, eff_al, fe as u16, (cnt & 255) as u8);
-        transition pid > 0 && (pid as u64) < 64 && validate_layout_plan(prog, pid as u64, err_pos) {
-            true -> intern_from_plan(prog, td, pid as u64),
+        let pid64: u64 = pid as u64;
+        transition pid64 > 0 && pid64 < 64 && validate_layout_plan(prog, pid64, err_pos) {
+            true -> intern_from_plan(prog, td, pid64),
             _ -> 0
         }
     }
@@ -5771,8 +5780,9 @@ machine find_trait_gparam_slot(src: @[u8], prog: @|arena|::ProgramArena, trait_d
     machine start_s(src: @[u8], prog: @|arena|::ProgramArena, tdid: u64, ns: u64, nl: u64) -> u64
     requires tdid < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[tdid];
-        transition d.first_gparam <= 256 && d.gparam_count <= 256 && (d.first_gparam as u64) + d.gparam_count <= 256 {
-            true -> walk(src, prog, d.first_gparam as u64, d.gparam_count, 0, 0, ns, nl),
+        let fg: u64 = d.first_gparam as u64;
+        transition fg <= 256 && d.gparam_count <= 256 && fg + d.gparam_count <= 256 {
+            true -> walk(src, prog, fg, d.gparam_count, 0, 0, ns, nl),
             _ -> 255
         }
     }
@@ -6585,8 +6595,9 @@ requires sat_did < |arena|::MAX_DECLS terminates? {
     requires sat_did < |arena|::MAX_DECLS, tdid < |arena|::MAX_DECLS terminates? {
         let td: |arena|::Decl = prog.decls[tdid];
         let sat_pos: u64 = prog.decls[sat_did].name_start;
-        transition td.first_gparam <= 256 && td.gparam_count <= 256 && (td.first_gparam as u64) + td.gparam_count <= 256 {
-            true -> walk_gp(src, prog, sat_pos, td.first_gparam as u64, td.gparam_count, 0, 0, a_s, a_l),
+        let fg: u64 = td.first_gparam as u64;
+        transition fg <= 256 && td.gparam_count <= 256 && fg + td.gparam_count <= 256 {
+            true -> walk_gp(src, prog, sat_pos, fg, td.gparam_count, 0, 0, a_s, a_l),
             _ -> true
         }
     }
@@ -8934,8 +8945,9 @@ requires let_idx < 4092 terminates? {
 machine decl_has_ensures(prog: @|arena|::ProgramArena, did: u64) -> bool
 requires did < |arena|::MAX_DECLS terminates? {
     let d: |arena|::Decl = prog.decls[did];
-    transition (d.first_contract as u64) <= |arena|::MAX_CONTRACTS && d.contract_count <= |arena|::MAX_CONTRACTS && (d.first_contract as u64) + d.contract_count <= |arena|::MAX_CONTRACTS {
-        true -> walk(prog, d.first_contract as u64, d.contract_count, 0),
+    let fc: u64 = d.first_contract as u64;
+    transition fc <= |arena|::MAX_CONTRACTS && d.contract_count <= 512 && fc + d.contract_count <= 512 {
+        true -> walk(prog, fc, d.contract_count, 0),
         _ -> false
     }
     machine walk(prog: @|arena|::ProgramArena, fc: u64, cc: u64, k: u64) -> bool
@@ -9148,8 +9160,9 @@ machine resolve_m16_decls(src: @[u8], prog: @mutable |arena|::ProgramArena) -> b
     machine check_some_data(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition d.first_gparam <= 256 && d.gparam_count <= 256 && (d.first_gparam as u64) + d.gparam_count <= 256 {
-            true -> scan_gp(src, prog, did, d.first_gparam as u64, d.gparam_count, 0, 0, 0),
+        let fg: u64 = d.first_gparam as u64;
+        transition fg <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && fg + d.gparam_count <= |arena|::MAX_GPARAMS {
+            true -> scan_gp(src, prog, did, fg, d.gparam_count, 0, 0, 0),
             _ -> true
         }
     }
@@ -9182,9 +9195,10 @@ machine resolve_m16_decls(src: @[u8], prog: @mutable |arena|::ProgramArena) -> b
         prog.some_tbl.some_gparam_idx[did] = first_s;
         let d: |arena|::Decl = prog.decls[did];
         let fs_off: u64 = match first_s > 0 { true -> ((first_s - 1) as u64), _ -> 0 };
+        let fm: u64 = d.first_member as u64;
         let gp_slot: u64 = match d.first_gparam <= 256 { true -> (d.first_gparam as u64) + fs_off, _ -> 256 };
-        transition first_s > 0 && gp_slot < 256 && (d.first_member as u64) <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS && (d.first_member as u64) + d.member_count <= |arena|::MAX_MEMBERS {
-            true -> start_sf(src, prog, did, d.first_member as u64, d.member_count, gp_slot),
+        transition first_s > 0 && gp_slot < 256 && fm <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS && fm + d.member_count <= |arena|::MAX_MEMBERS {
+            true -> start_sf(src, prog, did, fm, d.member_count, gp_slot),
             _ -> true
         }
     }
@@ -9286,9 +9300,10 @@ machine resolve_m16_decls(src: @[u8], prog: @mutable |arena|::ProgramArena) -> b
     machine check_machine_m16(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
+        let fp: u64 = d.first_param as u64;
         let ok_ret: bool = m16_check_type_span(src, prog, d.ret_type_start, d.ret_type_len);
-        transition ok_ret && (d.first_param as u64) <= |arena|::MAX_PARAMS && d.param_count <= 1024 && (d.first_param as u64) + d.param_count <= 1024 {
-            true -> walk_mp(src, prog, d.first_param as u64, d.param_count, 0),
+        transition ok_ret && fp <= |arena|::MAX_PARAMS && d.param_count <= 1024 && fp + d.param_count <= |arena|::MAX_PARAMS {
+            true -> walk_mp(src, prog, fp, d.param_count, 0),
             _ -> ok_ret
         }
         machine walk_mp(src: @[u8], prog: @mutable |arena|::ProgramArena, fp: u64, pc: u64, k: u64) -> bool
@@ -9310,8 +9325,9 @@ machine resolve_m16_decls(src: @[u8], prog: @mutable |arena|::ProgramArena) -> b
     machine check_data_m16(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition (d.flags & |arena|::FLAG_IS_SUM) == 0 && (d.first_member as u64) <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS && (d.first_member as u64) + d.member_count <= |arena|::MAX_MEMBERS {
-            true -> walk_dm(src, prog, d.first_member as u64, d.member_count, 0),
+        let fm: u64 = d.first_member as u64;
+        transition (d.flags & |arena|::FLAG_IS_SUM) == 0 && fm <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS && fm + d.member_count <= |arena|::MAX_MEMBERS {
+            true -> walk_dm(src, prog, fm, d.member_count, 0),
             _ -> true
         }
         machine walk_dm(src: @[u8], prog: @mutable |arena|::ProgramArena, fm: u64, mc: u64, k: u64) -> bool

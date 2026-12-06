@@ -563,8 +563,9 @@ machine count_data_leaves(src: @[u8], prog: @|arena|::ProgramArena, did: u64) ->
     machine start_cnt(src: @[u8], prog: @|arena|::ProgramArena, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition d.kind == |arena|::DECL_DATA && (d.first_member as u64) < |arena|::MAX_MEMBERS && d.member_count < |arena|::MAX_MEMBERS {
-            true -> walk(src, prog, d.file_id as u64, d.first_member as u64, d.member_count, d.mono_origin_decl > 0, 0, 0),
+        let fm: u64 = d.first_member as u64;
+        transition d.kind == |arena|::DECL_DATA && fm < |arena|::MAX_MEMBERS && d.member_count < 512 {
+            true -> walk(src, prog, d.file_id as u64, fm, d.member_count, d.mono_origin_decl > 0, 0, 0),
             _ -> 1
         }
     }
@@ -621,9 +622,10 @@ machine find_data_field(src: @[u8], prog: @|arena|::ProgramArena, data_decl_id: 
     machine start_scan(src: @[u8], prog: @|arena|::ProgramArena, did: u64, f_pos: u64, f_len: u64) -> FieldInfo
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
+        let fm: u64 = d.first_member as u64;
         let f_hash: u64 = |arena|::fnv1a_span(src, f_pos, f_len);
-        transition d.kind == |arena|::DECL_DATA && (d.first_member as u64) < |arena|::MAX_MEMBERS && d.member_count < |arena|::MAX_MEMBERS {
-            true -> walk(src, prog, d.file_id as u64, d.first_member as u64, d.member_count, d.mono_origin_decl > 0, 0, 0, f_pos, f_len, f_hash),
+        transition d.kind == |arena|::DECL_DATA && fm < |arena|::MAX_MEMBERS && d.member_count < 512 {
+            true -> walk(src, prog, d.file_id as u64, fm, d.member_count, d.mono_origin_decl > 0, 0, 0, f_pos, f_len, f_hash),
             _ -> FieldInfo { found: false, field_idx: 0, leaf_slot: 0, byte_off: 0, type_id: |fir|::TY_NONE, member_slot: 0 }
         }
     }

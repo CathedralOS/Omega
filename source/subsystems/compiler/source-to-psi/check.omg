@@ -1053,9 +1053,10 @@ machine data_leaf_count_1(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminat
     machine sum_d(prog: @|arena|::ProgramArena, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
+        let fm: u64 = d.first_member as u64;
         let is_sum: bool = (d.flags & |arena|::FLAG_IS_SUM) != 0;
-        transition !is_sum && d.member_count > 0 && d.member_count <= 64 && d.first_member < 512 && (d.first_member as u64) + d.member_count <= 512 {
-            true -> walk_m(prog, d.first_member as u64, d.member_count, 0, 0),
+        transition !is_sum && d.member_count > 0 && d.member_count <= 64 && fm < 512 && fm + d.member_count <= 512 {
+            true -> walk_m(prog, fm, d.member_count, 0, 0),
             _ -> 1
         }
     }
@@ -1085,9 +1086,10 @@ machine data_rec_leaf_count(prog: @|arena|::ProgramArena, ty: u16, _depth: u64) 
     machine sum_d(prog: @|arena|::ProgramArena, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
+        let fm: u64 = d.first_member as u64;
         let is_sum: bool = (d.flags & |arena|::FLAG_IS_SUM) != 0;
-        transition !is_sum && d.member_count > 0 && d.member_count <= 64 && d.first_member < 512 && (d.first_member as u64) + d.member_count <= 512 {
-            true -> walk_m(prog, d.first_member as u64, d.member_count, 0, 0),
+        transition !is_sum && d.member_count > 0 && d.member_count <= 64 && fm < 512 && fm + d.member_count <= 512 {
+            true -> walk_m(prog, fm, d.member_count, 0, 0),
             _ -> 1
         }
     }
@@ -1746,8 +1748,9 @@ machine seed_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutab
     machine walk_reqs(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, cs: @mutable |cst|::CheckState)
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition d.first_req <= 512 && d.req_count <= 512 && (d.first_req as u64) + d.req_count <= 512 {
-            true -> req_loop(prog, ir, d.first_req as u64, (d.first_req as u64) + d.req_count, cs),
+        let fr: u64 = d.first_req as u64;
+        transition fr <= 512 && d.req_count <= 512 && fr + d.req_count <= 512 {
+            true -> req_loop(prog, ir, fr, fr + d.req_count, cs),
             _ -> {}
         }
     }

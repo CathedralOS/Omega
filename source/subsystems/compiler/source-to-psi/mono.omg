@@ -357,8 +357,9 @@ public machine count_non_lt_gparams(prog: @|arena|::ProgramArena, did: u64) -> u
     machine start_c(prog: @|arena|::ProgramArena, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition (d.first_gparam as u64) <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && (d.first_gparam as u64) + d.gparam_count <= |arena|::MAX_GPARAMS {
-            true -> walk(prog, d.first_gparam as u64, d.gparam_count, 0, 0),
+        let fg: u64 = d.first_gparam as u64;
+        transition fg <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && fg + d.gparam_count <= |arena|::MAX_GPARAMS {
+            true -> walk(prog, fg, d.gparam_count, 0, 0),
             _ -> 0
         }
     }
@@ -386,8 +387,9 @@ public machine get_non_lt_gparam(prog: @|arena|::ProgramArena, did: u64, nth: u6
     machine start_g(prog: @|arena|::ProgramArena, did: u64, nth: u64, empty_gp: |arena|::GenericParam) -> |arena|::GenericParam
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition (d.first_gparam as u64) <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && (d.first_gparam as u64) + d.gparam_count <= |arena|::MAX_GPARAMS {
-            true -> walk(prog, d.first_gparam as u64, d.gparam_count, 0, 0, nth, empty_gp),
+        let fg: u64 = d.first_gparam as u64;
+        transition fg <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && fg + d.gparam_count <= |arena|::MAX_GPARAMS {
+            true -> walk(prog, fg, d.gparam_count, 0, 0, nth, empty_gp),
             _ -> empty_gp
         }
     }
@@ -418,8 +420,9 @@ public machine find_non_lt_gparam(src: @[u8], prog: @|arena|::ProgramArena, did:
     machine start_f(src: @[u8], prog: @|arena|::ProgramArena, did: u64, want_kind: u8, ns: u64, nl: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
-        transition (d.first_gparam as u64) <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && (d.first_gparam as u64) + d.gparam_count <= |arena|::MAX_GPARAMS {
-            true -> walk(src, prog, d.first_gparam as u64, d.gparam_count, 0, 0, want_kind, ns, nl),
+        let fg: u64 = d.first_gparam as u64;
+        transition fg <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && fg + d.gparam_count <= |arena|::MAX_GPARAMS {
+            true -> walk(src, prog, fg, d.gparam_count, 0, 0, want_kind, ns, nl),
             _ -> 0
         }
     }
@@ -2631,9 +2634,10 @@ public machine instantiate_decl(
     machine finish_data(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, template_id: u64, new_did: u64, new_mid: u64, subst: @TypeSubst, depth: u64) -> u64
     requires template_id < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < 128 terminates? {
         let td: |arena|::Decl = prog.decls[template_id];
+        let fm: u64 = td.first_member as u64;
         let nfm: u64 = match prog.member_count < 511 { true -> prog.member_count + 1, _ -> 0 };
-        transition nfm > 0 && (td.first_member as u64) <= |arena|::MAX_MEMBERS && td.member_count <= |arena|::MAX_MEMBERS && (td.first_member as u64) + td.member_count <= |arena|::MAX_MEMBERS {
-            true -> walk_f(src, prog, mono, new_did, new_mid, td.first_member as u64, td.member_count, nfm, 0, 0, 1, 0, 0, 0, subst, depth),
+        transition nfm > 0 && fm <= |arena|::MAX_MEMBERS && td.member_count <= |arena|::MAX_MEMBERS && fm + td.member_count <= |arena|::MAX_MEMBERS {
+            true -> walk_f(src, prog, mono, new_did, new_mid, fm, td.member_count, nfm, 0, 0, 1, 0, 0, 0, subst, depth),
             _ -> 0
         }
     }
