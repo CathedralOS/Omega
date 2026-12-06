@@ -369,8 +369,21 @@ impl PolicySource<'_> {
         owner: SymbolHandle,
         reference: TypeReferenceHandle,
     ) -> Result<PackageReviewTypeIdentity, Vec<Diagnostic>> {
+        self.declared_type_with_exposure(
+            owner,
+            reference,
+            review_evidence::record::PackageReviewSemanticDependencyExposure::PublicInterface,
+        )
+    }
+
+    pub(in crate::planning::package_review) fn declared_type_with_exposure(
+        &self,
+        owner: SymbolHandle,
+        reference: TypeReferenceHandle,
+        exposure: review_evidence::record::PackageReviewSemanticDependencyExposure,
+    ) -> Result<PackageReviewTypeIdentity, Vec<Diagnostic>> {
         let scope = SignatureScope::declaration(self, &[owner])?;
-        self.scoped_type(owner, reference, &scope)
+        self.applied_scoped_type_with_exposure(owner, reference, &scope, &[], exposure)
     }
 
     pub(in crate::planning::package_review) fn scoped_type(
@@ -389,12 +402,25 @@ impl PolicySource<'_> {
         scope: &SignatureScope,
         applications: &[AppliedTypeIdentityScope<'_>],
     ) -> Result<PackageReviewTypeIdentity, Vec<Diagnostic>> {
-        let program = self.typed();
-        self.require_type_dependencies(
+        self.applied_scoped_type_with_exposure(
             owner,
             reference,
+            scope,
+            applications,
             review_evidence::record::PackageReviewSemanticDependencyExposure::PublicInterface,
-        )?;
+        )
+    }
+
+    fn applied_scoped_type_with_exposure(
+        &self,
+        owner: SymbolHandle,
+        reference: TypeReferenceHandle,
+        scope: &SignatureScope,
+        applications: &[AppliedTypeIdentityScope<'_>],
+        exposure: review_evidence::record::PackageReviewSemanticDependencyExposure,
+    ) -> Result<PackageReviewTypeIdentity, Vec<Diagnostic>> {
+        let program = self.typed();
+        self.require_type_dependencies(owner, reference, exposure)?;
         let request = ExactOwnerTypeIdentityRequest {
             type_reference: reference,
             lifetime_scope: Some((owner, &scope.lifetimes)),
