@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Omega — Compiler Status</title>
-  <meta name="description" content="Unfiltered compiler status for Omega across all five hosted targets, six release gates, and repository sample suites." />
+  <meta name="description" content="Unfiltered compiler status for Omega across all six hosted targets, six release gates, 10×10 orthogonal spec-coverage grids, and repository sample suites." />
   <link rel="stylesheet" href="status.css" />
 </head>
 <body>
@@ -17,6 +17,7 @@
       </div>
       <div class="nav-links">
         <a href="../">← Learn Omega</a>
+        <a href="#orthogonal">Spec Grids</a>
         <a href="../benchmarks/">Benchmarks</a>
         <a href="https://github.com/CathedralOS/Omega" target="_blank" rel="noopener">GitHub ↗</a>
         <a href="https://github.com/CathedralOS/Omega/blob/main/wiki/drafts/reference/rust_compiler_completion.md" target="_blank" rel="noopener">Release Criteria ↗</a>
@@ -29,7 +30,7 @@
           <p class="eyebrow" id="metaLine">Loading snapshot…</p>
           <h1>Compiler Status</h1>
           <p class="lede">
-            Unfiltered results from the Rust reference compiler across all five hosted targets and six release gates.
+            Unfiltered results from the Rust reference compiler and the Omega-written product compiler across all six hosted targets, six release gates, and the 10×10 orthogonal specification axes.
             Check-only runs, expected rejections, and unrun platforms are reported separately—never folded into an averaged pass percentage.
           </p>
         </div>
@@ -83,11 +84,34 @@
         </div>
       </section>
 
+      <section class="block" id="orthogonal">
+        <div class="block-head">
+          <div>
+            <p class="kicker">02 · Orthogonal Spec-Coverage Grids</p>
+            <h2>10 × 10 Specification Interaction Matrices</h2>
+            <p class="subcopy" id="orthoSubtitle">Pairwise interactions across all ten orthogonal axes of <code>wiki/spec/</code> for both the Rust reference compiler and the Omega-written product compiler.</p>
+          </div>
+          <div class="legend" aria-label="Grid coverage legend">
+            <span><i class="dot pass"></i>Covered</span>
+            <span><i class="dot partial"></i>Partial</span>
+            <span><i class="dot open"></i>Missing</span>
+            <span><i class="dot not-run"></i>N/A</span>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="host-tabs" id="orthoTabs" role="tablist" aria-label="Orthogonal grid view"></div>
+          <div class="subcopy mono" id="orthoCounts"></div>
+        </div>
+
+        <div class="table-wrap" id="orthoContainer"></div>
+      </section>
+
       <section class="block" id="gates">
         <div class="block-head">
           <div>
-            <p class="kicker">02 · Release Gates</p>
-            <h2>Six Gates × Five Hosted Targets</h2>
+            <p class="kicker">03 · Release Gates</p>
+            <h2>Six Gates × Six Hosted Targets</h2>
           </div>
           <div class="legend" aria-label="Status legend">
             <span><i class="dot pass"></i>Pass</span>
@@ -105,6 +129,7 @@
                 <th class="mono">linux_x86_64</th>
                 <th class="mono">linux_arm64</th>
                 <th class="mono">macos_arm64</th>
+                <th class="mono">macos_x86_64</th>
                 <th class="mono">windows_x86_64</th>
                 <th class="mono">windows_arm64</th>
               </tr>
@@ -118,7 +143,7 @@
       <section class="block" id="suite">
         <div class="block-head">
           <div>
-            <p class="kicker">03 · Unfiltered Sample Suite</p>
+            <p class="kicker">04 · Unfiltered Sample Suite</p>
             <h2>Every Sample Category, Separated by Outcome</h2>
           </div>
           <div class="host-tabs" id="hostTabs" role="tablist" aria-label="Host reports"></div>
@@ -148,7 +173,7 @@
       <section class="block" id="programs">
         <div class="block-head">
           <div>
-            <p class="kicker">04 · End-to-End Software</p>
+            <p class="kicker">05 · End-to-End Software</p>
             <h2>Real Programs in the Repository</h2>
           </div>
           <p class="subcopy">Tracked directly from sample-gate outcomes—never hand-edited.</p>
@@ -158,13 +183,13 @@
 
       <section class="block split" id="benchmarks">
         <div class="panel">
-          <p class="kicker">05 · Native Performance</p>
+          <p class="kicker">06 · Native Performance</p>
           <h2>Benchmarks</h2>
           <div id="benchmarksBody"></div>
         </div>
 
         <div class="panel">
-          <p class="kicker">06 · Verify Locally</p>
+          <p class="kicker">07 · Verify Locally</p>
           <h2>Reproduce This Page</h2>
           <p class="subcopy">
             Every figure above is generated by Rust tooling in <code>tools/xtask</code>. Run the unfiltered gate on your host and pack a fresh snapshot:

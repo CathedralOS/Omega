@@ -1,0 +1,413 @@
+{
+  "schema_version": 1,
+  "axes": [
+    {
+      "id": "A1",
+      "short": "Carriers",
+      "name": "Carriers & Types",
+      "variants": "Fixed u<N>/i<N> (N=1..4096), unbounded u/i, f32/f64, bool, address, SIMD vectors, Atomic<T>, [T; N], [T], records, sums, opaque, some package, runtime callable",
+      "spec": "wiki/spec/language/numeric_values.md"
+    },
+    {
+      "id": "A2",
+      "short": "Numeric",
+      "name": "Numeric Policy",
+      "variants": "Exact (default), Wrapping, Saturating, Trapping, IEEE-754 float (FloatMeaning, NaN/±0, bit cast)",
+      "spec": "wiki/spec/language/numeric_values.md"
+    },
+    {
+      "id": "A3",
+      "short": "Ownership",
+      "name": "Ownership & Custody",
+      "variants": "[copy], affine (move-only), [linear] (dropped by), partial move / field refill, conserved content custody",
+      "spec": "wiki/spec/language/ownership.md"
+    },
+    {
+      "id": "A4",
+      "short": "Access/Life",
+      "name": "Access & Lifetimes",
+      "variants": "Owned, @T, @mutable T, @write T, placed (AccessPolicy), input-related 'a, elided, caller-chosen 'a, mutable local intersection",
+      "spec": "wiki/spec/language/lifetimes.md"
+    },
+    {
+      "id": "A5",
+      "short": "Ceilings",
+      "name": "Operational Ceilings",
+      "variants": "3-state lattice {Never, May (?), Must} × {suspends, blocks, crashes Trap, crashes Abort, terminates} + {reaches, invokes}",
+      "spec": "wiki/spec/language/effects.md"
+    },
+    {
+      "id": "A6",
+      "short": "Domains",
+      "name": "Domains & Contracts",
+      "variants": "Data requires windows, domain T::D requires, as + D / as - D, requires / ensures, F::ensures, old(...), embed(...), terminates by",
+      "spec": "wiki/spec/language/domains.md"
+    },
+    {
+      "id": "A7",
+      "short": "Generics",
+      "name": "Generics & Dispatch",
+      "variants": "Type T, const N: u64, lifetime 'a, static callable const F: Sig, satisfies conformances, boundary trait, some existential, reflect",
+      "spec": "wiki/spec/language/generics.md"
+    },
+    {
+      "id": "A8",
+      "short": "Layouts/Asm",
+      "name": "Layouts, Views & Asm",
+      "variants": "FixedLayout, LayoutStorage, C layout, proof-gated recasts (@a[i..j] as @T), byte views, checked asm, TryFrom / Representation codecs",
+      "spec": "wiki/spec/layouts/plans.md"
+    },
+    {
+      "id": "A9",
+      "short": "Proofs",
+      "name": "Verification & Proofs",
+      "variants": "Lemmas/axioms, Identity, Quotient (MereEquivalence), erased witnesses, --floor-only proof floor, IntegerMultiplyOrder, classicality",
+      "spec": "wiki/spec/proofs/foundation.md"
+    },
+    {
+      "id": "A10",
+      "short": "Build/Pkg",
+      "name": "Build, Trust & Packages",
+      "variants": "ProgramEntry / PhysicalEntry, select_provider, bind_native (DllImport/Syscall/FunctionFieldBinding), Unsafe, ProgramLaunch, external_roots, TaskRuntime, omega.lock",
+      "spec": "wiki/spec/build/entry_roots.md"
+    }
+  ],
+  "compilers": {
+    "rust": {
+      "id": "rust",
+      "label": "Rust reference compiler (source-rust/)",
+      "headline": "21 / 24 pairwise covering items in samples/spec/ · 3 / 24 in Rust integration tests · 0 compiler gaps",
+      "summary": "Upper-triangular 10×10 pairwise matrix across all orthogonal spec axes. Diagonal cells test intra-axis edge cases; off-diagonal cells test cross-axis interactions with positive + negative twins.",
+      "cells": {
+        "A1:A1": { "status": "covered", "label": "u1/u/SIMD", "summary": "Width-1 integers (u1/i1), unbounded i/u, SIMD i16x8 lane ops, and some packages all pass native + Psi twins.", "spec": "wiki/spec/language/numeric_values.md", "sample": "samples/spec/language/width_one_integers" },
+        "A1:A2": { "status": "covered", "label": "Policies", "summary": "Exact, Wrapping, Saturating, Trapping, and IEEE-754 float semantics verified across integer and float carriers.", "spec": "wiki/spec/language/numeric_values.md", "sample": "samples/spec/language/unbounded_integer_ops" },
+        "A1:A3": { "status": "covered", "label": "Move/Copy", "summary": "Copy, affine, and linear multiplicities verified across records, sums, arrays, and opaque handles.", "spec": "wiki/spec/language/ownership.md", "sample": "samples/spec/resources/linear_crash_abandonment" },
+        "A1:A4": { "status": "covered", "label": "Borrows", "summary": "Shared, mutable, write-only, and slice views verified across scalar, record, and array carriers.", "spec": "wiki/spec/language/lifetimes.md", "sample": "samples/spec/language/caller_chosen_lifetime" },
+        "A1:A5": { "status": "covered", "label": "Callables", "summary": "Runtime callables and carriers propagate crash, suspension, and reach ceilings accurately.", "spec": "wiki/spec/language/effects.md", "sample": "samples/spec/language/invokes_callable_ceiling" },
+        "A1:A6": { "status": "covered", "label": "Atomic<D>", "summary": "Qualified atomic parameters (`@Atomic<T in D>`) verified in swap and compare-exchange twins.", "spec": "wiki/spec/language/concurrency.md", "sample": "samples/spec/language/atomic_param_swap_and_bool" },
+        "A1:A7": { "status": "covered", "label": "some S", "summary": "Existential `some S` packages with matching vs conflicting witness types pass native + Psi twins.", "spec": "wiki/spec/language/some_packages.md", "sample": "samples/spec/language/some_package_lifetime" },
+        "A1:A8": { "status": "covered", "label": "SIMD/Views", "summary": "Checked `asm` SIMD (`vpaddw`/`vpsraw`) and fixed-layout views verified on x86-64 and Psi.", "spec": "wiki/spec/language/simd.md", "sample": "samples/spec/language/simd_lane_bounds" },
+        "A1:A9": { "status": "covered", "label": "Unbounded", "summary": "Exact static unbounded `i`/`u` evaluation, proved narrowing, and float consts verified in twins.", "spec": "wiki/spec/proofs/mathematical_bindings.md", "sample": "samples/spec/language/unbounded_integer_ops" },
+        "A1:A10": { "status": "covered", "label": "FFI types", "summary": "C-ABI scalar, struct, pointer, and TaskRuntime carriers verified across build and package review.", "spec": "wiki/spec/build/foreign_bindings.md", "sample": "samples/spec/build/task_runtime_start" },
+
+        "A2:A2": { "status": "covered", "label": "Arithmetic", "summary": "All four integer policies and IEEE-754 float meaning checked with positive and negative twins.", "spec": "wiki/spec/language/numeric_values.md", "sample": "samples/spec/language/width_one_integers" },
+        "A2:A3": { "status": "na", "label": "—", "summary": "Numeric policies operate on copyable scalar carriers; orthogonal to linear/affine custody.", "spec": "wiki/spec/language/numeric_values.md" },
+        "A2:A4": { "status": "covered", "label": "Ref math", "summary": "Numeric operations through shared and mutable borrows preserve range and overflow facts.", "spec": "wiki/spec/language/numeric_values.md" },
+        "A2:A5": { "status": "covered", "label": "Trapping", "summary": "Trapping arithmetic integrates with `crashes? Trap` ceilings and discharges when bounds prove safety.", "spec": "wiki/spec/language/numeric_values.md" },
+        "A2:A6": { "status": "covered", "label": "Range dom", "summary": "Scalar range domains and narrowing checks prove exact arithmetic without overflow.", "spec": "wiki/spec/language/domains.md", "sample": "samples/spec/language/unbounded_integer_ops" },
+        "A2:A7": { "status": "covered", "label": "Generic N", "summary": "Generic const-width and range-parameterized arithmetic verified across specializations.", "spec": "wiki/spec/language/generics.md" },
+        "A2:A8": { "status": "covered", "label": "Bit views", "summary": "Fixed-layout bit representations and float bit-casts agree between Psi and native.", "spec": "wiki/spec/layouts/recasts.md" },
+        "A2:A9": { "status": "covered", "label": "MulOrder", "summary": "`IntegerMultiplyOrder` (`0 <= a && b <= c => a * b <= a * c`) verified with positive + negative twins.", "spec": "wiki/spec/proofs/mathematical_bindings.md", "sample": "samples/spec/verification/integer_multiply_order" },
+        "A2:A10": { "status": "na", "label": "—", "summary": "Numeric policy is target-neutral across build and package boundaries.", "spec": "wiki/spec/language/numeric_values.md" },
+
+        "A3:A3": { "status": "covered", "label": "Linear", "summary": "Affine move-only and `[linear]` (`dropped by`) ownership rules enforced by the lowered-form checker.", "spec": "wiki/spec/language/ownership.md" },
+        "A3:A4": { "status": "covered", "label": "Field loan", "summary": "Per-field borrow tracking allows disjoint field loans and partial moves without invalidating siblings.", "spec": "wiki/spec/language/ownership.md" },
+        "A3:A5": { "status": "covered", "label": "Linear+Trap", "summary": "`[linear]` value abandoned on `crashes? Trap` route vs leaked on normal return passes native + Psi twins.", "spec": "wiki/spec/language/ownership.md", "sample": "samples/spec/resources/linear_crash_abandonment" },
+        "A3:A6": { "status": "covered", "label": "Custody", "summary": "Conserved content custody and invariant windows tracked through field-level domains.", "spec": "wiki/spec/resources/content_custody.md" },
+        "A3:A7": { "status": "covered", "label": "Gen own", "summary": "Generic containers and callbacks preserve affine and linear ownership obligations.", "spec": "wiki/spec/language/generics.md" },
+        "A3:A8": { "status": "partial", "label": "Placed lin", "summary": "Basic placed linear values work; nested placed-field refill windows remain tracked in `TASKS.md`.", "spec": "wiki/spec/resources/storage.md" },
+        "A3:A9": { "status": "partial", "label": "Quotient", "summary": "Quotient (`MereEquivalence`) works on copy/erased carriers; affine quotient interactions need dedicated twins.", "spec": "wiki/spec/proofs/quotients.md" },
+        "A3:A10": { "status": "partial", "label": "Opaque lin", "summary": "Remaining attached `machine Data::op` cleanup definitions are migrating under `STATIC-MACHINE-MIGRATION`.", "spec": "wiki/spec/language/conformances.md" },
+
+        "A4:A4": { "status": "covered", "label": "Lifetimes", "summary": "Input-related, elided, and caller-chosen lifetimes enforced with field-level loan tracking.", "spec": "wiki/spec/language/lifetimes.md", "sample": "samples/spec/language/caller_chosen_lifetime" },
+        "A4:A5": { "status": "covered", "label": "Borrow+Susp", "summary": "Shared borrow held across `suspends?` call vs conflicting mutation passes native + Psi twins.", "spec": "wiki/spec/resources/suspension.md", "sample": "samples/spec/resources/borrow_across_suspension" },
+        "A4:A6": { "status": "covered", "label": "Dom loans", "summary": "Borrowed values preserve domain membership and repair facts across loan release.", "spec": "wiki/spec/language/domains.md" },
+        "A4:A7": { "status": "covered", "label": "'a caller", "summary": "Caller-chosen lifetime (`<'name> -> @'name [u8]`) verified with positive + negative twins.", "spec": "wiki/spec/language/lifetimes.md", "sample": "samples/spec/language/caller_chosen_lifetime" },
+        "A4:A8": { "status": "covered", "label": "MMIO view", "summary": "`FieldAccess::External` read-only status & write-only command vs unauthorized read passes native + Psi twins.", "spec": "wiki/spec/resources/access.md", "sample": "samples/spec/resources/device_access_mmio" },
+        "A4:A9": { "status": "partial", "label": "Erased ref", "summary": "Erased proof witnesses referencing borrowed values are verified in unit tests; no standalone `samples/spec/` twin yet.", "spec": "wiki/spec/proofs/foundation.md" },
+        "A4:A10": { "status": "covered", "label": "Unsafe upg", "summary": "`|unsafe|::upgrade_mutability` with specific `Build::enable_unsafe` vs forbidden parent `Unsafe` passes twins.", "spec": "wiki/spec/resources/native_borrows.md", "sample": "samples/spec/resources/native_borrow_parent_unsafe" },
+
+        "A5:A5": { "status": "covered", "label": "3-state", "summary": "`crashes? Abort`, `suspends?`/`blocks?` May-vs-Must, and `invokes` ceilings all verified in `samples/spec/`.", "spec": "wiki/spec/language/effects.md", "sample": "samples/spec/language/crashes_abort_ceiling" },
+        "A5:A6": { "status": "covered", "label": "Crash guard", "summary": "Contract guards discharge `crashes Trap` preconditions so callers prove crash-freedom.", "spec": "wiki/spec/language/state_contracts.md" },
+        "A5:A7": { "status": "covered", "label": "const F eff", "summary": "Generic `const F` callbacks specialize `suspends?`/`blocks?` and `terminates?` ceilings cleanly.", "spec": "wiki/spec/language/effects.md", "sample": "samples/spec/language/generic_callback_suspend_block" },
+        "A5:A8": { "status": "covered", "label": "Asm+Crash", "summary": "Checked `asm` blocks declare and propagate trap/rank obligations consistently.", "spec": "wiki/spec/language/assembly.md", "sample": "samples/spec/language/simd_lane_bounds" },
+        "A5:A9": { "status": "covered", "label": "Term proof", "summary": "Termination (`terminates by`) and progress proofs discharge operational obligations.", "spec": "wiki/spec/language/termination.md", "sample": "samples/spec/language/generic_callback_termination" },
+        "A5:A10": { "status": "covered", "label": "reaches<=B", "summary": "`reaches <= Console` satisfied under `Build::exclude_service::<Console>` vs Disk reach passes twins.", "spec": "wiki/spec/build/external_roots.md", "sample": "samples/spec/build/external_root_bound" },
+
+        "A6:A6": { "status": "covered", "label": "Contracts", "summary": "Data invariants, `domain T::D`, `requires`/`ensures`, `old(...)`, and repair facts verified across twins.", "spec": "wiki/spec/language/domains.md" },
+        "A6:A7": { "status": "partial", "label": "F::ensures", "summary": "Generic callback postcondition forwarding (`F::ensures`) works in core cases; higher-order edge cases remain.", "spec": "wiki/spec/language/state_contracts.md" },
+        "A6:A8": { "status": "covered", "label": "Layout dom", "summary": "Representation recasts and layout plans enforce domain validity before exposing typed views.", "spec": "wiki/spec/layouts/recasts.md" },
+        "A6:A9": { "status": "covered", "label": "Proof dom", "summary": "Domain membership integrates directly with lemmas, axioms, and arithmetic proof rules.", "spec": "wiki/spec/proofs/contracts.md" },
+        "A6:A10": { "status": "covered", "label": "IssuedBy", "summary": "Sealed `TaskRuntime` and package-issued domain contracts survive package review and lowering.", "spec": "wiki/spec/build/task_runtime.md", "sample": "samples/spec/build/task_runtime_start" },
+
+        "A7:A7": { "status": "partial", "label": "Static arg", "summary": "Type, const, lifetime, and `const F` generics work; some callable-local static arg edge cases remain.", "spec": "wiki/spec/language/generics.md" },
+        "A7:A8": { "status": "covered", "label": "Reflect", "summary": "Compile-time layout reflection and `TryFrom`/`Representation` codecs verified.", "spec": "wiki/spec/language/reflection.md", "sample": "samples/spec/layouts/representation_agreement" },
+        "A7:A9": { "status": "partial", "label": "Gen quot", "summary": "Generic quotient proofs work for simple parameters; parameterized equivalence lemmas need broader twins.", "spec": "wiki/spec/proofs/quotients.md" },
+        "A7:A10": { "status": "covered", "label": "Providers", "summary": "Parameterized boundary traits and `select_provider` (Direct & Independent) verified through review.", "spec": "wiki/spec/build/provider_selection.md", "sample": "samples/spec/build/task_runtime_start" },
+
+        "A8:A8": { "status": "covered", "label": "Codecs", "summary": "`FixedLayout`, `LayoutStorage`, byte views, and `|conversion|::TryFrom` roundtrips agree on Psi and native.", "spec": "wiki/spec/layouts/codecs.md", "sample": "samples/spec/layouts/buffered_representation_agreement" },
+        "A8:A9": { "status": "covered", "label": "Asm rank", "summary": "Checked `asm` clobbers, fences, flags, and ranking edges verified by the lowered-form checker.", "spec": "wiki/spec/language/assembly.md" },
+        "A8:A10": { "status": "partial", "label": "Stack/ABI", "summary": "`EntryStackRealization`, `PrivateCallbackSlot`, and `SupervisorCall` are verified in Rust integration tests.", "spec": "wiki/spec/build/calling_plans.md" },
+
+        "A9:A9": { "status": "covered", "label": "--floor-only", "summary": "Bounded proof floor (`--check --floor-only`) verified in `samples/spec/verification/floor_only_discharge` via `cli_args`.", "spec": "wiki/spec/proofs/foundation.md", "sample": "samples/spec/verification/floor_only_discharge" },
+        "A9:A10": { "status": "partial", "label": "Psi tamper", "summary": "Saved Psi artifact tamper/replay rejection is verified in `source-rust/application/tests/commands/psi/`.", "spec": "wiki/spec/build/embedding.md" },
+
+        "A10:A10": { "status": "covered", "label": "Launch/Task", "summary": "`--allow ProgramLaunch`, `TaskRuntime::start`, `Build::exclude_service`, and `Build::enable_unsafe` all pass `sample-gate`.", "spec": "wiki/spec/build/program_launch.md", "sample": "samples/spec/build/program_launch_grant" }
+      }
+    },
+    "omega": {
+      "id": "omega",
+      "label": "Omega-written compiler (source/)",
+      "headline": "Stage-3/Stage-4 bit-exact self-hosting (#9130) · 286/286 --self-test · spec_parity baseline 812 / 1554",
+      "summary": "Same 10×10 orthogonal axes evaluated against the self-hosted Omega compiler (`source/subsystems/compiler/` and `source/application/`). Tracks A–D are actively closing remaining parity gaps against `source-rust/`.",
+      "cells": {
+        "A1:A1": { "status": "partial", "label": "u8..u64/u1", "summary": "Fixed integers, `u1`/`i1` width bounds, `f32`/`f64`, and SIMD `vpaddw`/NEON exist; unbounded `i`/`u` and arbitrary `u<N>` are partial.", "spec": "wiki/spec/language/numeric_values.md", "sample": "source/subsystems/compiler/source-to-psi/bounded_proof.omg" },
+        "A1:A2": { "status": "partial", "label": "Float/Exact", "summary": "Exact overflow checks and float exact-literal chains work; full Wrapping/Saturating/Trapping parity in progress (Track B).", "spec": "wiki/spec/language/numeric_values.md", "sample": "source/subsystems/compiler/source-to-psi/bounded_proof.omg" },
+        "A1:A3": { "status": "partial", "label": "Move/Linear", "summary": "`[linear]` and `[affine]` tracking present in `check.omg` with `case_copies_test.omg`; cross-carrier parity in progress.", "spec": "wiki/spec/language/ownership.md", "sample": "source/subsystems/compiler/source-to-psi/check.omg" },
+        "A1:A4": { "status": "partial", "label": "Borrows", "summary": "Shared/mutable borrows and field write frames work; caller-chosen result lifetimes under Track B.", "spec": "wiki/spec/language/lifetimes.md", "sample": "source/subsystems/compiler/source-to-psi/check.omg" },
+        "A1:A5": { "status": "partial", "label": "Callables", "summary": "Core effect tags parsed and checked; runtime callable ceiling narrowing in progress (Track B).", "spec": "wiki/spec/language/effects.md", "sample": "source/subsystems/compiler/source-to-psi/lower.omg" },
+        "A1:A6": { "status": "covered", "label": "Domain carr", "summary": "Domain carriers and predicates verified via hosted Rust-vs-Omega comparison suites (`domain_carriers.py`, `domain_predicates.py`).", "spec": "wiki/spec/language/domains.md", "sample": "source/application/tests/domain_carriers.py" },
+        "A1:A7": { "status": "partial", "label": "some S", "summary": "`some` existential mentions exist across 6 files; per-value witness packing/opening scheduled in Track B.", "spec": "wiki/spec/language/some_packages.md", "sample": "source/subsystems/compiler/source-to-psi/mono.omg" },
+        "A1:A8": { "status": "missing", "label": "Layouts", "summary": "`FixedLayout`, `LayoutStorage`, and `TryFrom` codecs are being implemented in Track A.", "spec": "wiki/spec/layouts/plans.md", "sample": "source/subsystems/compiler/source-to-psi/lower.omg" },
+        "A1:A9": { "status": "covered", "label": "Math kernel", "summary": "Constructive dependent type / proof certificate kernel (`math-kernel/`) and affine/float proof chains pass `--self-test`.", "spec": "wiki/spec/proofs/foundation.md", "sample": "source/subsystems/compiler/math-kernel/typing.omg" },
+        "A1:A10": { "status": "partial", "label": "ABI/Entry", "summary": "6-target ABI codegen (`emit.omg`, `emit_arm64.omg`) and `build_entry.py` parity work; full `ProgramArena` cap lift in Track D.", "spec": "wiki/spec/build/calling_plans.md", "sample": "source/subsystems/compiler/psi-to-native/emit.omg" },
+
+        "A2:A2": { "status": "partial", "label": "Policies", "summary": "Exact and float ordering chains verified in `bounded_proof.omg`; saturating/wrapping narrowing parity in Track B.", "spec": "wiki/spec/language/numeric_values.md" },
+        "A2:A3": { "status": "na", "label": "—", "summary": "Numeric policies are orthogonal to linear/affine custody.", "spec": "wiki/spec/language/numeric_values.md" },
+        "A2:A4": { "status": "partial", "label": "Ref math", "summary": "Basic borrowed scalar math works; full `samples/spec/` parity pending Track B.", "spec": "wiki/spec/language/numeric_values.md" },
+        "A2:A5": { "status": "partial", "label": "Trap arith", "summary": "Trap obligations checked in `check.omg`; full 3-state modality parity pending Track B.", "spec": "wiki/spec/language/numeric_values.md" },
+        "A2:A6": { "status": "covered", "label": "Range dom", "summary": "Scalar range domains and counterexample synthesis pass `domain_predicates.py` and `--self-test`.", "spec": "wiki/spec/language/domains.md", "sample": "source/application/tests/domain_predicates.py" },
+        "A2:A7": { "status": "partial", "label": "Const N", "summary": "`MonoTable` specializes generic params; full const-width numeric parity in Track B.", "spec": "wiki/spec/language/generics.md" },
+        "A2:A8": { "status": "missing", "label": "Bit views", "summary": "Layout recasts and bit views queued in Track A.", "spec": "wiki/spec/layouts/recasts.md" },
+        "A2:A9": { "status": "partial", "label": "MulOrder", "summary": "Affine and float order chains exist in `bounded_proof.omg`; `integer_multiply_order` parity in Track B.", "spec": "wiki/spec/proofs/mathematical_bindings.md" },
+        "A2:A10": { "status": "na", "label": "—", "summary": "Numeric policy is target-neutral across build boundaries.", "spec": "wiki/spec/language/numeric_values.md" },
+
+        "A3:A3": { "status": "partial", "label": "Linear", "summary": "`[linear]` and `[affine]` move/drop checks implemented in `check.omg`; full `samples/spec/` parity in Track B.", "spec": "wiki/spec/language/ownership.md", "sample": "source/subsystems/compiler/source-to-psi/check.omg" },
+        "A3:A4": { "status": "partial", "label": "Write frame", "summary": "Field-level `publish_write_frame` works; complex refill windows under Track B.", "spec": "wiki/spec/language/ownership.md" },
+        "A3:A5": { "status": "partial", "label": "Linear+Trap", "summary": "Linear abandonment on crash routes needs parity testing against `samples/spec/resources/linear_crash_abandonment`.", "spec": "wiki/spec/language/ownership.md" },
+        "A3:A6": { "status": "partial", "label": "Custody", "summary": "Basic domain invariants work; conserved custody twins pending parity.", "spec": "wiki/spec/resources/content_custody.md" },
+        "A3:A7": { "status": "partial", "label": "Gen own", "summary": "Monomorphized generic ownership works in self-hosting; edge-case parity in Track B.", "spec": "wiki/spec/language/generics.md" },
+        "A3:A8": { "status": "missing", "label": "Placed lin", "summary": "Placed storage and `AccessPolicy` queued in Track A.", "spec": "wiki/spec/resources/storage.md" },
+        "A3:A9": { "status": "partial", "label": "Quotient", "summary": "`math-kernel/quotient.omg` exists; end-to-end ownership/quotient parity pending.", "spec": "wiki/spec/proofs/quotients.md", "sample": "source/subsystems/compiler/math-kernel/quotient.omg" },
+        "A3:A10": { "status": "partial", "label": "Opaque lin", "summary": "Opaque handles work in self-hosting; package-boundary linear parity pending Track D.", "spec": "wiki/spec/language/conformances.md" },
+
+        "A4:A4": { "status": "partial", "label": "Borrows", "summary": "Shared/mutable borrows and `borrow_at`/`upgrade_mutability` exist; caller-chosen `'a` in Track B.", "spec": "wiki/spec/language/lifetimes.md" },
+        "A4:A5": { "status": "partial", "label": "Borrow+Susp", "summary": "Borrows held across `suspends?` crossings queued in Track B.", "spec": "wiki/spec/resources/suspension.md" },
+        "A4:A6": { "status": "partial", "label": "Dom loans", "summary": "Domain preservation across borrows works for core cases; full parity in Track B.", "spec": "wiki/spec/language/domains.md" },
+        "A4:A7": { "status": "partial", "label": "'a caller", "summary": "Caller-chosen lifetime specialization queued in Track B.", "spec": "wiki/spec/language/lifetimes.md" },
+        "A4:A8": { "status": "missing", "label": "MMIO view", "summary": "`FieldAccess::External` MMIO access policies are being implemented in Track A.", "spec": "wiki/spec/resources/access.md" },
+        "A4:A9": { "status": "partial", "label": "Erased ref", "summary": "Constructive proof kernel handles erased terms; borrow-witness parity pending.", "spec": "wiki/spec/proofs/foundation.md" },
+        "A4:A10": { "status": "partial", "label": "Unsafe", "summary": "`Build::enable_unsafe` enforcement is being wired in Track D1.", "spec": "wiki/spec/resources/native_borrows.md" },
+
+        "A5:A5": { "status": "partial", "label": "Effects", "summary": "`reaches`, `blocks`, `suspends`, `crashes Trap/Abort`, and `invokes` exist in `check.omg`; 3-state modality parity in Track B.", "spec": "wiki/spec/language/effects.md" },
+        "A5:A6": { "status": "partial", "label": "Crash guard", "summary": "Crash guard discharge works in self-hosting; full `samples/spec/` parity in Track B.", "spec": "wiki/spec/language/state_contracts.md" },
+        "A5:A7": { "status": "partial", "label": "const F eff", "summary": "Generic callback operational dependencies (`suspends?`/`blocks?`/`terminates?`) queued in Track B.", "spec": "wiki/spec/language/effects.md" },
+        "A5:A8": { "status": "missing", "label": "Asm+Crash", "summary": "Checked `asm` effect/rank lowering against `samples/spec/` queued after Track A.", "spec": "wiki/spec/language/assembly.md" },
+        "A5:A9": { "status": "covered", "label": "Term/Prog", "summary": "`verify_program_termination`, `verify_deadlock_graph`, and `check_closed_progress` pass `--self-test` and `private_atomic_retry.py`.", "spec": "wiki/spec/language/termination.md", "sample": "source/application/tests/private_atomic_retry.py" },
+        "A5:A10": { "status": "partial", "label": "reaches<=B", "summary": "`Build::exclude_service` and `reaches <= Bound` enforcement being wired in Track D1.", "spec": "wiki/spec/build/external_roots.md" },
+
+        "A6:A6": { "status": "covered", "label": "Contracts", "summary": "Strongest subsystem in `source/`: constructive `math-kernel/`, `bounded_proof.omg`, and hosted comparison suites pass.", "spec": "wiki/spec/language/domains.md", "sample": "source/subsystems/compiler/source-to-psi/bounded_proof.omg" },
+        "A6:A7": { "status": "partial", "label": "F::ensures", "summary": "Generic callback postcondition forwarding queued in Track B.", "spec": "wiki/spec/language/state_contracts.md" },
+        "A6:A8": { "status": "missing", "label": "Layout dom", "summary": "Layout plan domain checks queued in Track A.", "spec": "wiki/spec/layouts/recasts.md" },
+        "A6:A9": { "status": "covered", "label": "Proof dom", "summary": "`audit_all_proof_rules_constructive` and `math_kernel_test.omg` pass.", "spec": "wiki/spec/proofs/contracts.md", "sample": "source/subsystems/compiler/math-kernel/math_kernel_test.omg" },
+        "A6:A10": { "status": "partial", "label": "TaskRuntime", "summary": "`TaskRuntime::start` / `TaskLifecycle::finish` and qualified `@Atomic<T in D>` queued in Track C.", "spec": "wiki/spec/build/task_runtime.md" },
+
+        "A7:A7": { "status": "partial", "label": "MonoTable", "summary": "`mono.omg` (`MonoTable`, `TypeSubst`, `bind_default_trait_args`) self-hosts; `some S` witness packing in Track B.", "spec": "wiki/spec/language/generics.md", "sample": "source/subsystems/compiler/source-to-psi/mono.omg" },
+        "A7:A8": { "status": "missing", "label": "TryFrom", "summary": "`TryFrom` / `Representation` trait dispatch is being implemented in Track A.", "spec": "wiki/spec/layouts/codecs.md" },
+        "A7:A9": { "status": "partial", "label": "Gen proof", "summary": "Kernel supports polymorphic certificates; cross-package lemma citation parity pending.", "spec": "wiki/spec/proofs/foundation.md" },
+        "A7:A10": { "status": "partial", "label": "Providers", "summary": "`verify_provider.omg` and `ProviderTable` work; full `TaskRuntime` provider wiring in Track C.", "spec": "wiki/spec/build/provider_selection.md", "sample": "source/subsystems/compiler/psi-to-native/verify_provider.omg" },
+
+        "A8:A8": { "status": "missing", "label": "Codecs", "summary": "`FixedLayout`, `AccessPolicy`, `LayoutStorage` recasts, and `TryFrom` codecs are active in Track A.", "spec": "wiki/spec/layouts/plans.md" },
+        "A8:A9": { "status": "partial", "label": "Obj verify", "summary": "`obj_verify.omg` and `verify_corresp.omg` verify emitted code correspondence.", "spec": "wiki/spec/language/assembly.md", "sample": "source/subsystems/compiler/psi-to-native/verify_corresp.omg" },
+        "A8:A10": { "status": "partial", "label": "6 targets", "summary": "ELF64 (x64/ARM64), Mach-O ARM64, and PE64 (x64/ARM64) emitters exist; `macho64_x64.omg` queued in Track D2.", "spec": "wiki/spec/build/calling_plans.md", "sample": "source/subsystems/compiler/psi-to-native/pe64.omg" },
+
+        "A9:A9": { "status": "covered", "label": "--floor-only", "summary": "Constructive `math-kernel/` + `bounded_proof.omg` (`--floor-only`, counterexample synthesis) pass `--self-test`.", "spec": "wiki/spec/proofs/foundation.md", "sample": "source/subsystems/compiler/source-to-psi/bounded_proof.omg" },
+        "A9:A10": { "status": "partial", "label": "Self-host", "summary": "Bit-exact Stage-3/Stage-4 self-hosting landed (#9130); full `samples/spec/` parity tracked via `spec_parity.py`.", "spec": "wiki/spec/build/compiler_request.md", "sample": "source/application/tests/spec_parity.py" },
+
+        "A10:A10": { "status": "partial", "label": "Build/Cap", "summary": "`project_loader.omg` + `psi_wire.omg` + `Build::enable_unsafe`/`exclude_service` + 512-decl `ProgramArena` lift active in Tracks D1–D3.", "spec": "wiki/spec/build/declarations.md", "sample": "source/application/project_loader.omg" }
+      }
+    }
+  },
+  "operational_axes": {
+    "contexts": [
+      "Checked body",
+      "Boundary req",
+      "Non-boundary req",
+      "Runtime callable",
+      "Generic const F"
+    ],
+    "rows": [
+      {
+        "axis": "reaches",
+        "spec": "wiki/spec/language/effects.md",
+        "cells": [
+          { "status": "covered", "label": "Inferred & bounded" },
+          { "status": "covered", "label": "Explicit ceiling" },
+          { "status": "covered", "label": "Deferred" },
+          { "status": "covered", "label": "Closed ceiling" },
+          { "status": "covered", "label": "Static binder dep" }
+        ]
+      },
+      {
+        "axis": "invokes",
+        "spec": "wiki/spec/language/effects.md",
+        "cells": [
+          { "status": "covered", "label": "Covered" },
+          { "status": "covered", "label": "invokes_callable" },
+          { "status": "partial", "label": "Unit tests" },
+          { "status": "partial", "label": "Unit tests" },
+          { "status": "partial", "label": "Unit tests" }
+        ]
+      },
+      {
+        "axis": "suspends / suspends?",
+        "spec": "wiki/spec/resources/suspension.md",
+        "cells": [
+          { "status": "covered", "label": "Never / May / Must" },
+          { "status": "covered", "label": "must_suspend_and_block" },
+          { "status": "partial", "label": "Unit tests" },
+          { "status": "partial", "label": "Unit tests" },
+          { "status": "covered", "label": "generic_callback" }
+        ]
+      },
+      {
+        "axis": "blocks / blocks?",
+        "spec": "wiki/spec/language/effects.md",
+        "cells": [
+          { "status": "covered", "label": "Never / May / Must" },
+          { "status": "covered", "label": "must_suspend_and_block" },
+          { "status": "partial", "label": "Unit tests" },
+          { "status": "partial", "label": "Unit tests" },
+          { "status": "covered", "label": "generic_callback" }
+        ]
+      },
+      {
+        "axis": "crashes Trap / crashes? Trap",
+        "spec": "wiki/spec/language/state_contracts.md",
+        "cells": [
+          { "status": "covered", "label": "Never / May / Must" },
+          { "status": "covered", "label": "Covered" },
+          { "status": "covered", "label": "Covered" },
+          { "status": "covered", "label": "Covered" },
+          { "status": "covered", "label": "Covered" }
+        ]
+      },
+      {
+        "axis": "crashes Abort / crashes? Abort",
+        "spec": "wiki/spec/language/process_exit.md",
+        "cells": [
+          { "status": "covered", "label": "crashes_abort_ceiling" },
+          { "status": "partial", "label": "Unit tests" },
+          { "status": "partial", "label": "Unit tests" },
+          { "status": "partial", "label": "Unit tests" },
+          { "status": "partial", "label": "Unit tests" }
+        ]
+      },
+      {
+        "axis": "terminates? / terminates by",
+        "spec": "wiki/spec/language/termination.md",
+        "cells": [
+          { "status": "covered", "label": "terminates by / ?" },
+          { "status": "partial", "label": "Unit tests" },
+          { "status": "partial", "label": "Unit tests" },
+          { "status": "partial", "label": "Unit tests" },
+          { "status": "covered", "label": "generic_callback" }
+        ]
+      }
+    ]
+  },
+  "target_realization": {
+    "targets": [
+      "linux_x86_64",
+      "linux_arm64",
+      "macos_arm64",
+      "macos_x86_64",
+      "windows_x86_64",
+      "windows_arm64",
+      "uefi_x86_64"
+    ],
+    "rows": [
+      {
+        "capability": "Rust: Portable ProgramEntry",
+        "spec": "wiki/spec/build/entry_roots.md",
+        "cells": {
+          "linux_x86_64": { "status": "covered", "label": "Pass" },
+          "linux_arm64": { "status": "covered", "label": "Pass" },
+          "macos_arm64": { "status": "covered", "label": "Pass" },
+          "macos_x86_64": { "status": "covered", "label": "Pass" },
+          "windows_x86_64": { "status": "covered", "label": "Pass" },
+          "windows_arm64": { "status": "covered", "label": "Backfilled" },
+          "uefi_x86_64": { "status": "na", "label": "—" }
+        }
+      },
+      {
+        "capability": "Rust: Native execution on real host",
+        "spec": "wiki/spec/build/testing.md",
+        "cells": {
+          "linux_x86_64": { "status": "covered", "label": "Verified" },
+          "linux_arm64": { "status": "covered", "label": "Verified" },
+          "macos_arm64": { "status": "covered", "label": "Verified" },
+          "macos_x86_64": { "status": "covered", "label": "Verified" },
+          "windows_x86_64": { "status": "covered", "label": "Verified" },
+          "windows_arm64": { "status": "missing", "label": "Needs host" },
+          "uefi_x86_64": { "status": "na", "label": "—" }
+        }
+      },
+      {
+        "capability": "Rust: DllImport / foreign C ABI",
+        "spec": "wiki/spec/build/foreign_bindings.md",
+        "cells": {
+          "linux_x86_64": { "status": "covered", "label": "Pass" },
+          "linux_arm64": { "status": "covered", "label": "Pass" },
+          "macos_arm64": { "status": "covered", "label": "Pass" },
+          "macos_x86_64": { "status": "partial", "label": "Partial" },
+          "windows_x86_64": { "status": "covered", "label": "Pass" },
+          "windows_arm64": { "status": "missing", "label": "Needs host" },
+          "uefi_x86_64": { "status": "na", "label": "—" }
+        }
+      },
+      {
+        "capability": "Rust: FunctionFieldBinding / PhysicalEntry",
+        "spec": "wiki/spec/build/calling_plans.md",
+        "cells": {
+          "linux_x86_64": { "status": "covered", "label": "Pass" },
+          "linux_arm64": { "status": "covered", "label": "Pass" },
+          "macos_arm64": { "status": "covered", "label": "Pass" },
+          "macos_x86_64": { "status": "covered", "label": "Pass" },
+          "windows_x86_64": { "status": "covered", "label": "Pass" },
+          "windows_arm64": { "status": "missing", "label": "Needs host" },
+          "uefi_x86_64": { "status": "partial", "label": "uefi_hello" }
+        }
+      },
+      {
+        "capability": "Omega (source/): Codegen & image emitter",
+        "spec": "wiki/spec/build/calling_plans.md",
+        "cells": {
+          "linux_x86_64": { "status": "covered", "label": "elf64.omg" },
+          "linux_arm64": { "status": "covered", "label": "elf64_arm64" },
+          "macos_arm64": { "status": "covered", "label": "macho64_arm64" },
+          "macos_x86_64": { "status": "partial", "label": "No macho_x64" },
+          "windows_x86_64": { "status": "covered", "label": "pe64.omg" },
+          "windows_arm64": { "status": "covered", "label": "pe64_arm64" },
+          "uefi_x86_64": { "status": "na", "label": "—" }
+        }
+      }
+    ]
+  },
+  "covering_set": [
+    { "id": 1, "group": "Ceilings & Effects", "name": "crashes_abort_ceiling", "status": "covered", "sample": "samples/spec/language/crashes_abort_ceiling", "spec": "wiki/spec/language/process_exit.md", "note": "crashes? Abort vs omitted Abort ceiling (PR #8890)" },
+    { "id": 2, "group": "Ceilings & Effects", "name": "must_suspend_and_block", "status": "covered", "sample": "samples/spec/language/must_suspend_and_block", "spec": "wiki/spec/language/effects.md", "note": "suspends? blocks? vs invalid bare suspends on May callee (PR #8890)" },
+    { "id": 3, "group": "Ceilings & Effects", "name": "invokes_callable_ceiling", "status": "covered", "sample": "samples/spec/language/invokes_callable_ceiling", "spec": "wiki/spec/language/effects.md", "note": "Boundary requirement declaring invokes f vs omitting it (PR #8890)" },
+    { "id": 4, "group": "Ceilings & Effects", "name": "generic_callback_suspend_block", "status": "covered", "sample": "samples/spec/language/generic_callback_suspend_block", "spec": "wiki/spec/language/effects.md", "note": "const F with suspends? narrowing to sync vs parking callback (PR #8890)" },
+    { "id": 5, "group": "Ceilings & Effects", "name": "generic_callback_termination", "status": "covered", "sample": "samples/spec/language/generic_callback_termination", "spec": "wiki/spec/language/termination.md", "note": "const F with terminates? discharged by terminating vs non-terminating callback (PR #8890)" },
+    { "id": 6, "group": "Ceilings & Effects", "name": "linear_crash_abandonment", "status": "covered", "sample": "samples/spec/resources/linear_crash_abandonment", "spec": "wiki/spec/language/ownership.md", "note": "[linear] value abandoned on crashes? Trap route vs leaked on return (PR #8890)" },
+    { "id": 7, "group": "Ceilings & Effects", "name": "borrow_across_suspension", "status": "covered", "sample": "samples/spec/resources/borrow_across_suspension", "spec": "wiki/spec/resources/suspension.md", "note": "Shared borrow held across suspends? call vs conflicting mutation (PR #8890)" },
+    { "id": 8, "group": "Ceilings & Effects", "name": "external_root_bound", "status": "covered", "sample": "samples/spec/build/external_root_bound", "spec": "wiki/spec/build/external_roots.md", "note": "reaches <= Console under Build::exclude_service vs Disk reach (PR #8901)" },
+    { "id": 9, "group": "Carriers & Generics", "name": "simd_lane_bounds", "status": "covered", "sample": "samples/spec/language/simd_lane_bounds", "spec": "wiki/spec/language/simd.md", "note": "Checked asm vpaddw/vpsraw on i16x8 vs out-of-range shift 16 (PR #8901)" },
+    { "id": 10, "group": "Carriers & Generics", "name": "width_one_integers", "status": "covered", "sample": "samples/spec/language/width_one_integers", "spec": "wiki/spec/language/numeric_values.md", "note": "u1 (0..=1) and i1 (-1..=0) vs out-of-range 1i1 (PR #8890)" },
+    { "id": 11, "group": "Carriers & Generics", "name": "unbounded_integer_ops", "status": "covered", "sample": "samples/spec/language/unbounded_integer_ops", "spec": "wiki/spec/language/numeric_values.md", "note": "Exact static unbounded i/u + proved narrowing vs unproved u subtraction (PR #8908)" },
+    { "id": 12, "group": "Carriers & Generics", "name": "some_package_lifetime", "status": "covered", "sample": "samples/spec/language/some_package_lifetime", "spec": "wiki/spec/language/some_packages.md", "note": "some S existential package with matching vs conflicting witness types (PR #8890)" },
+    { "id": 13, "group": "Carriers & Generics", "name": "atomic_compare_exchange_param", "status": "covered", "sample": "samples/spec/language/atomic_param_swap_and_bool", "spec": "wiki/spec/language/concurrency.md", "note": "Qualified @Atomic<T in D> swap and compare-exchange" },
+    { "id": 14, "group": "Carriers & Generics", "name": "caller_chosen_lifetime", "status": "covered", "sample": "samples/spec/language/caller_chosen_lifetime", "spec": "wiki/spec/language/lifetimes.md", "note": "Quoted byte literal at caller-chosen lifetime vs unrelated input borrow (PR #8890)" },
+    { "id": 15, "group": "Resources, Layouts & Proofs", "name": "native_borrow_parent_unsafe", "status": "covered", "sample": "samples/spec/resources/native_borrow_parent_unsafe", "spec": "wiki/spec/resources/native_borrows.md", "note": "upgrade_mutability with specific enable_unsafe vs forbidden parent Unsafe (PR #8901)" },
+    { "id": 16, "group": "Resources, Layouts & Proofs", "name": "device_access_mmio", "status": "covered", "sample": "samples/spec/resources/device_access_mmio", "spec": "wiki/spec/resources/access.md", "note": "FieldAccess::External read-only status & write-only command vs unauthorized read (PR #8901)" },
+    { "id": 17, "group": "Resources, Layouts & Proofs", "name": "entry_stack_budget", "status": "partial", "sample": null, "spec": "wiki/spec/build/calling_plans.md", "note": "Verified in Rust unit/integration tests (EntryStackRealization); no standalone source syntax yet" },
+    { "id": 18, "group": "Resources, Layouts & Proofs", "name": "codec_try_from_roundtrip", "status": "covered", "sample": "samples/spec/layouts/buffered_representation_agreement", "spec": "wiki/spec/layouts/codecs.md", "note": "|conversion|::TryFrom buffered & direct representation agreement" },
+    { "id": 19, "group": "Resources, Layouts & Proofs", "name": "floor_only_discharge", "status": "covered", "sample": "samples/spec/verification/floor_only_discharge", "spec": "wiki/spec/proofs/foundation.md", "note": "--check --floor-only via sample-gate cli_args (PR #8934)" },
+    { "id": 20, "group": "Resources, Layouts & Proofs", "name": "integer_multiply_order", "status": "covered", "sample": "samples/spec/verification/integer_multiply_order", "spec": "wiki/spec/proofs/mathematical_bindings.md", "note": "0 <= a && b <= c => a * b <= a * c vs omitted nonnegativity (PR #8901)" },
+    { "id": 21, "group": "Build, Runtime & Packages", "name": "program_launch_grant", "status": "covered", "sample": "samples/spec/build/program_launch_grant", "spec": "wiki/spec/build/program_launch.md", "note": "--allow ProgramLaunch via sample-gate cli_args (PR #8934)" },
+    { "id": 22, "group": "Build, Runtime & Packages", "name": "task_runtime_start", "status": "covered", "sample": "samples/spec/build/task_runtime_start", "spec": "wiki/spec/build/task_runtime.md", "note": "TaskRuntime::start & TaskLifecycle::finish package review + 6-target twins (PR #8907)" },
+    { "id": 23, "group": "Build, Runtime & Packages", "name": "private_callback_registration", "status": "partial", "sample": null, "spec": "wiki/spec/build/foreign_bindings.md", "note": "PrivateCallbackSlot / native callback verified in source-rust/application/tests/native/" },
+    { "id": 24, "group": "Build, Runtime & Packages", "name": "saved_psi_tamper_rejection", "status": "partial", "sample": null, "spec": "wiki/spec/build/embedding.md", "note": "omega psi inspect --artifact tamper/replay workflow verified in source-rust/application/tests/commands/psi/" }
+  ]
+}
