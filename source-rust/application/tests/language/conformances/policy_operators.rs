@@ -101,9 +101,13 @@ machine value() -> u8 {
     |numeric_policy|::Wrapping::shl_plain_left_wrapping::<u8, u8>(
         4u8, 1u8 as + |numeric_policy|::Wrapping)
 }
+machine main() crashes? Trap {
+    transition value() == 8u8 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
 ";
-    let (valid, report) = invoke_source(SOURCE, &["--check"]);
-    assert!(valid.status.success(), "{report}");
+    assert_source_silent_return(SOURCE);
     for (count, actual) in [
         ("1u8", "carries no domain"),
         ("1u8 as + |numeric_policy|::Trapping", "carries `Trapping`"),
