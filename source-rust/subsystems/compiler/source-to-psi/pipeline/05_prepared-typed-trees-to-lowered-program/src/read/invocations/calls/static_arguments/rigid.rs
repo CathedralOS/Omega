@@ -97,13 +97,13 @@ impl<'t> Program<'t> {
     }
 
     /// A named transition publishes the same binder contract as a call
-    /// expression. Its syntax has no separate static argument application.
+    /// expression. Its syntax has no separate static argument application or
+    /// receiver.
     pub(in crate::read) fn rigid_named_call(
         &mut self,
         id: MachineId,
         slots: &[Slot],
         target: SymbolHandle,
-        receiver: Option<SymbolHandle>,
         arguments: &[ExpressionHandle],
         selection: Option<AuthoredDeclarationSelectionOccurrenceId>,
         source: SourceOrigin,
@@ -124,7 +124,7 @@ impl<'t> Program<'t> {
                 binding: None,
                 unsupported: false,
                 runtime_receiver: false,
-                receiver,
+                receiver: None,
             },
             source,
         )
