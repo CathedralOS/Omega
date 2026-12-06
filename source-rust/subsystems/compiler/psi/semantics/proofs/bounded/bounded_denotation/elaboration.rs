@@ -1349,6 +1349,22 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                 )? {
                     Some(ev)
+                } else if let Some(ev) = self.denotation.direct_quotient_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &defs,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.direct_multiply_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &defs,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
                 } else if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
                     false,
                     rb,
