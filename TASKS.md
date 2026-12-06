@@ -68,7 +68,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 24 samples: "this value's type carries no domain and the parameter it is passed for declares …: a type gains or loses a domain only through a cast that names the d". Families: `w100` 3, `address_model_package` 1, and 20 more.
 
 - **SAMPLE-SECTOR-REACH-AND-RESULT-DOMAIN.** Recheck the remaining historical result-domain failures.
-  - 6 samples: "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set: declar". Families: `case_store_shapes` 1, `const_extent_node_ordinal` 1, and 4 more.
+  - Verify `declaration_predicate_calls` and [the pump solver](samples/programs/scientific/pump_network_operating_point).
 
 - **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 6 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
   - 6 samples across five families: "cannot prove requires contract for call ...".
