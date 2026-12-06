@@ -102,6 +102,7 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_store_32: Some(crate::AARCH64_PACKED_STORE_32),
             packed_materialize_zero: Some(crate::AARCH64_PACKED_MATERIALIZE_ZERO),
             packed_from_gpr64_zero_extend: Some(crate::AARCH64_PACKED_FROM_GPR64_ZERO_EXTEND),
+            packed_to_gpr64: Some(crate::AARCH64_PACKED_TO_GPR64),
             packed_from_gpr64_pair: Some(crate::AARCH64_PACKED_FROM_GPR64_PAIR),
             packed_add_i16x8_reg: Some(crate::AARCH64_PACKED_ADD_I16X8_REG),
             packed_sub_i16x8_reg: Some(crate::AARCH64_PACKED_SUB_I16X8_REG),

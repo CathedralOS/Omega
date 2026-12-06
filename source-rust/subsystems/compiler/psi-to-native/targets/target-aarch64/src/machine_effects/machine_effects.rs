@@ -1046,6 +1046,7 @@ fn encoded_effects(
             effects
         }
         S::PackedFromGpr64ZeroExtend
+        | S::PackedToGpr64
         | S::PackedShiftRightArithmeticI16x8Reg
         | S::PackedWidenU8x8ToI16x8Reg
         | S::PackedNarrowI16x8ToU8x8SaturatingReg

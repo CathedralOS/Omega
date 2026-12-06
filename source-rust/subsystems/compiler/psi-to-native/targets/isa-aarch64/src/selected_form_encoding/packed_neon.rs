@@ -95,6 +95,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedStore32 { .. }
             | Kind::PackedMaterializeZero
             | Kind::PackedFromGpr64ZeroExtend
+            | Kind::PackedToGpr64
             | Kind::PackedFromGpr64Pair
             | Kind::PackedAddI16x8Reg
             | Kind::PackedSubI16x8Reg
@@ -481,9 +482,7 @@ fn encode(
             words.push(0xf101_001f | (u32::from(s0) << 5)); // cmp s0, #64
             words.push(0x5400_0049); // b.ls +8
             words.push(0xd280_0800 | u32::from(s0)); // mov s0, #64
-            words.push(
-                0x8b00_0800 | (u32::from(s0) << 16) | (u32::from(b) << 5) | u32::from(s0),
-            ); // add s0, b, s0, lsl #2
+            words.push(0x8b00_0800 | (u32::from(s0) << 16) | (u32::from(b) << 5) | u32::from(s0)); // add s0, b, s0, lsl #2
             words.push(0x4f00_0400); // movi v0.4s, #0
             for k in 0..16u32 {
                 words.push(0x3dc0_0001 | (k << 10) | (u32::from(a) << 5));
@@ -1294,6 +1293,24 @@ fn encode(
             // fmov d(d), x(s) — writes low 64 bits and zeroes upper 64 bits
             Ok(make_encoded(
                 &[neon_rr(0x9e67_0000, d, s)],
+                operands,
+                vec![0],
+                vec![1],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::PackedToGpr64 => {
+            check_alt(physical, alternative, Fam::PackedToGpr64)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_vec(physical, src_id)?;
+            let d = resolve_gpr(physical, dst_id)?;
+            // fmov x(d), d(s) — copies low 64 bits from NEON register to GPR
+            Ok(make_encoded(
+                &[enc::fmov_to_g(true, d, s)],
                 operands,
                 vec![0],
                 vec![1],
