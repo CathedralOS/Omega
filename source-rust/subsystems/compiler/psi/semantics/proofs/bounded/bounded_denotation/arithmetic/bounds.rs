@@ -882,7 +882,7 @@ impl Denotation {
                 }
             };
         }
-        if ev_v.is_some() {
+        if ev_v.is_some() && !is_add {
             return Ok(None);
         }
         let Some((rexpr, req)) = affine_witness_root_expression(w, defs) else {
@@ -898,8 +898,22 @@ impl Denotation {
         if ity != ty || sib != r || prem != &affine_root_premise(w, lower, l) {
             return Ok(None);
         }
-        let Some((epeq, eplit)) = affine_carrier_endpoint_equality(*ty, lower, ep, defs) else {
-            return Ok(None);
+        let (epeq, eplit) = if is_add {
+            if w.literal_axioms.first().copied().flatten().is_some() {
+                let Some((other, ev, prop)) =
+                    crate::bounded_denotation::vocabulary::affine_equality_for(defs, ep)
+                else {
+                    return Ok(None);
+                };
+                (Some((ev, prop)), other.clone())
+            } else {
+                (None, ep.clone())
+            }
+        } else {
+            let Some((epeq, eplit)) = affine_carrier_endpoint_equality(*ty, lower, ep, defs) else {
+                return Ok(None);
+            };
+            (epeq, eplit)
         };
         let (lt, rt, ept, rext, roott) = (
             self.fixed_scalar_term(l)?,
@@ -969,7 +983,31 @@ impl Denotation {
             )
         };
         let litt = self.fixed_scalar_term(&eplit)?;
-        self.substitute_endpoint_order(lower, epeq, ept, litt, swapped, ord)
+        let expected_bd = self.math_term(bd)?;
+        if !self.arena.structurally_equal(litt, expected_bd) {
+            return Ok(None);
+        }
+        let Some(mut res) = self.substitute_endpoint_order(lower, epeq, ept, litt, swapped, ord)?
+        else {
+            return Ok(None);
+        };
+        if let Some(em_v) = &ev_v {
+            let em_t = self.math_term(em)?;
+            if !self.arena.structurally_equal(swapped, em_t) {
+                let (Some((_, lv)), Some((_, rv)), Some(em_i)) =
+                    (l.integer_value(), r.integer_value(), integer_value_of(em_v))
+                else {
+                    return Ok(None);
+                };
+                let Some(eq) =
+                    self.numeral_binary_equation(BinaryOp::Add, lv, rv, em_i, lt, rt, em_t)?
+                else {
+                    return Ok(None);
+                };
+                res = self.ord_subst(false, !lower, swapped, em_t, litt, eq, res)?;
+            }
+        }
+        Ok(Some(res))
     }
 
     pub(super) fn correlated_multiply_bound_evidence(
@@ -8302,6 +8340,186 @@ mod tests {
                 3
             );
         }
+    }
+
+    #[test]
+    fn correlated_add_arbitrary_and_open_endpoints_derive_without_rule_axioms() {
+        use crate::bounded_denotation::verify_bounded_certificate;
+        use mathematical_kernel::Budget;
+        use semantic_vocabulary::IntegerMathTerm;
+
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let pos_id = ValueId::new(1).unwrap();
+        let start_id = ValueId::new(2).unwrap();
+        let cap_id = ValueId::new(3).unwrap();
+        let rem_id = ValueId::new(4).unwrap();
+        let pos = ScalarTerm::value(pos_id, ScalarType::Integer(u64_ty));
+        let start = ScalarTerm::value(start_id, ScalarType::Integer(u64_ty));
+        let cap = ScalarTerm::value(cap_id, ScalarType::Integer(u64_ty));
+        let rem = ScalarTerm::value(rem_id, ScalarType::Integer(u64_ty));
+        let ulit = |v: u128| ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(v)).unwrap();
+        let ctx = PropositionContext::from_value_types([
+            (pos_id, ScalarType::Integer(u64_ty)),
+            (start_id, ScalarType::Integer(u64_ty)),
+            (cap_id, ScalarType::Integer(u64_ty)),
+            (rem_id, ScalarType::Integer(u64_ty)),
+        ])
+        .unwrap();
+
+        let add_target = ScalarTerm::ExactIntegerAdd {
+            scalar_type: u64_ty,
+            left: Box::new(pos.clone()),
+            right: Box::new(start.clone()),
+        };
+        let math_add = IntegerMathTerm::Add(
+            Box::new(IntegerMathTerm::MathValue {
+                source_type: u64_ty,
+                value: pos_id,
+            }),
+            Box::new(IntegerMathTerm::MathValue {
+                source_type: u64_ty,
+                value: start_id,
+            }),
+        );
+
+        // 1. Non-carrier literal endpoint (`8184`, as in windows_filesystem_reparse_data.omg):
+        //    `pos <= rem` with `rem == 8184 - start` proves `pos + start <= 8184`.
+        let sub_8184 = ScalarTerm::ExactIntegerSubtract {
+            scalar_type: u64_ty,
+            left: Box::new(ulit(8184)),
+            right: Box::new(start.clone()),
+        };
+        let def_rem = Proposition::Equal(rem.clone(), sub_8184);
+        let prem_upper = Proposition::LessOrEqual(pos.clone(), rem.clone());
+        let goal_8184 = Proposition::IntegerMathLessOrEqual(
+            math_add.clone(),
+            IntegerMathTerm::literal(IntegerValue::Unsigned(8184)),
+        );
+        let checked = verify_bounded_certificate(
+            &ctx,
+            &goal_8184,
+            std::slice::from_ref(&prem_upper),
+            std::slice::from_ref(&def_rem),
+            &ProofNode {
+                conclusion: goal_8184.clone(),
+                rule: ProofRule::IntegerAffineBound {
+                    root_bound: Box::new(ProofNode {
+                        conclusion: prem_upper.clone(),
+                        rule: ProofRule::Assumption { index: 0 },
+                    }),
+                    witness: IntegerAffineWitness {
+                        root: rem.clone(),
+                        target: add_target.clone(),
+                        definition_axioms: vec![0],
+                        literal_axioms: vec![None],
+                    },
+                },
+            },
+            &mut Budget::default(),
+        )
+        .expect("correlated add with non-carrier literal endpoint 8184 derives cleanly");
+        assert_eq!(
+            certificate_assumption_closure(&checked.arena, &checked.certificate).len(),
+            3
+        );
+
+        // 2. Open variable endpoint (`cap`): `pos <= rem` with `rem == cap - start`
+        //    proves `pos + start <= cap` (and lower orientation `cap <= pos + start`).
+        let sub_cap = ScalarTerm::ExactIntegerSubtract {
+            scalar_type: u64_ty,
+            left: Box::new(cap.clone()),
+            right: Box::new(start.clone()),
+        };
+        let def_cap_rem = Proposition::Equal(rem.clone(), sub_cap);
+        let goal_cap = Proposition::IntegerMathLessOrEqual(
+            math_add.clone(),
+            IntegerMathTerm::MathValue {
+                source_type: u64_ty,
+                value: cap_id,
+            },
+        );
+        verify_bounded_certificate(
+            &ctx,
+            &goal_cap,
+            std::slice::from_ref(&prem_upper),
+            std::slice::from_ref(&def_cap_rem),
+            &ProofNode {
+                conclusion: goal_cap.clone(),
+                rule: ProofRule::IntegerAffineBound {
+                    root_bound: Box::new(ProofNode {
+                        conclusion: prem_upper.clone(),
+                        rule: ProofRule::Assumption { index: 0 },
+                    }),
+                    witness: IntegerAffineWitness {
+                        root: rem.clone(),
+                        target: add_target.clone(),
+                        definition_axioms: vec![0],
+                        literal_axioms: vec![None],
+                    },
+                },
+            },
+            &mut Budget::default(),
+        )
+        .expect("correlated add with open variable endpoint derives cleanly");
+
+        // 3. Landed non-carrier variable endpoint: `cap == 8184`, `rem == cap - start`, `pos <= rem`
+        //    proves `pos + start <= 8184`.
+        let eq_cap_8184 = Proposition::Equal(cap, ulit(8184));
+        let axioms = vec![eq_cap_8184, def_cap_rem];
+        verify_bounded_certificate(
+            &ctx,
+            &goal_8184,
+            std::slice::from_ref(&prem_upper),
+            &axioms,
+            &ProofNode {
+                conclusion: goal_8184.clone(),
+                rule: ProofRule::IntegerAffineBound {
+                    root_bound: Box::new(ProofNode {
+                        conclusion: prem_upper.clone(),
+                        rule: ProofRule::Assumption { index: 0 },
+                    }),
+                    witness: IntegerAffineWitness {
+                        root: rem.clone(),
+                        target: add_target.clone(),
+                        definition_axioms: vec![1],
+                        literal_axioms: vec![Some(0)],
+                    },
+                },
+            },
+            &mut Budget::default(),
+        )
+        .expect("correlated add with landed non-carrier endpoint derives cleanly");
+
+        // Negative twin: `pos <= 8184 - start` cannot prove `pos + start <= 8183`.
+        let bad_goal = Proposition::IntegerMathLessOrEqual(
+            math_add,
+            IntegerMathTerm::literal(IntegerValue::Unsigned(8183)),
+        );
+        assert!(
+            verify_bounded_certificate(
+                &ctx,
+                &bad_goal,
+                std::slice::from_ref(&prem_upper),
+                std::slice::from_ref(&def_rem),
+                &ProofNode {
+                    conclusion: bad_goal.clone(),
+                    rule: ProofRule::IntegerAffineBound {
+                        root_bound: Box::new(ProofNode {
+                            conclusion: prem_upper.clone(),
+                            rule: ProofRule::Assumption { index: 0 },
+                        }),
+                        witness: IntegerAffineWitness {
+                            root: rem,
+                            target: add_target,
+                            definition_axioms: vec![0],
+                            literal_axioms: vec![None],
+                        },
+                    },
+                },
+                &mut Budget::default(),
+            )
+            .is_err()
+        );
     }
 
     #[test]
