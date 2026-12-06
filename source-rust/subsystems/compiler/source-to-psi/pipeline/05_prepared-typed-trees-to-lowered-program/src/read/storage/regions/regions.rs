@@ -1213,6 +1213,18 @@ impl Program<'_> {
         }
         let mut counts = vec![0; free.len()];
         let mut invariant = fixed.to_vec();
+        // Static callbacks are absent from the runtime parameter vector.
+        // A callback that consumes an enclosing lifetime keeps it exact.
+        if let Some(parameter) = free.first()
+            && let Some(machine) = self.typed.machine_by_symbol(parameter.declaration)
+        {
+            for operand in self.typed.machine_type_parameters(machine) {
+                if let Some(contract) = self.typed.retained_static_machine_contract(operand.symbol)
+                {
+                    invariant.extend(self.typed.callback_input_lifetimes(contract.signature()));
+                }
+            }
+        }
         for (position, formal) in signature.parameters.iter().enumerate() {
             let borrowed = signature.borrowed(position);
             if let Some(semantic_vocabulary::ScalarType::Callable(contract)) = formal.scalar()

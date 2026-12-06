@@ -277,6 +277,35 @@ impl TypedTrees {
         free
     }
 
+    /// Outer lifetimes consumed by a static callback. Its own lifetime
+    /// parameters are bound inside the requirement and cannot pin the caller.
+    pub fn callback_input_lifetimes(
+        &self,
+        signature: &crate::source_state::signature::StateSignature,
+    ) -> Vec<crate::source_state::type_identity::LifetimeParameterIdentity> {
+        let mut free = Vec::new();
+        let mut visited = Vec::new();
+        for parameter in self.state_signature_parameters(signature) {
+            self.collect_type_free_lifetimes(
+                parameter.type_reference,
+                &signature.lifetime_parameters,
+                &mut visited,
+                &mut free,
+            );
+        }
+        free.into_iter()
+            .filter_map(|(name, region)| {
+                region.or_else(|| {
+                    crate::source_state::type_identity::lifetime_parameter_identity(
+                        self,
+                        signature.symbol,
+                        name.as_str(),
+                    )
+                })
+            })
+            .collect()
+    }
+
     fn collect_contract_free_lifetimes(
         &self,
         contract: RuntimeCallableContractHandle,

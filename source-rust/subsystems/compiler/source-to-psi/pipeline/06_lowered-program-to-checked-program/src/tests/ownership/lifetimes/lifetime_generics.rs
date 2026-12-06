@@ -174,12 +174,15 @@ fn a_shared_call_result_keeps_each_input_loan_active() {
     );
     accepted(&source);
     for backing in ["first", "second"] {
-        let changed = source.replace("let size:", &format!("{backing}[0u64] = 5u8; let size:"));
+        let write = format!("{backing}[0u64] = 5u8;");
+        let changed = source.replace("let size:", &format!("{write} let size:"));
+        let start = changed.find(&write).unwrap();
         let verdict = judge_build(&changed);
         assert!(
             matches!(&verdict, Ok(RouteVerdict::Rejected { conflicts, .. })
             if conflicts.iter().any(|row| row.conflict == crate::LoanConflict::ChangeWhileBorrowed
-                && row.statement.contains(backing))),
+                && row.site.span().is_some_and(|site| start <= site.span.start
+                    && site.span.end <= start + write.len()))),
             "writing {backing} with the result live: {verdict:?}"
         );
     }
