@@ -26,7 +26,7 @@ use {omega_bignum}/bignum.omg as bn;
 use {omega_bignum}/float_bits.omg as fbits;
 use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_source_to_psi}/bounded_proof.omg as bp;
+use {compiler_source_to_psi}/pipeline/03_check/00_lowered-psi-to-checked-psi/bounded_proof.omg as bp;
 use {compiler_psi_to_native}/verify_install.omg as vinst;
 use {compiler_psi_to_native}/verify_provider.omg as vprov;
 use {compiler_psi_to_native}/verify_corresp.omg as vcorr;
