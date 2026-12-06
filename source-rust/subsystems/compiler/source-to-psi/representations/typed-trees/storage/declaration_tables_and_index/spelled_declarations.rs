@@ -615,7 +615,7 @@ pub(crate) fn roster_offset<T>(
     (offset < live_len).then_some(offset)
 }
 
-fn insert_handle_ordered<T>(rows: &mut Vec<Handle<T>>, handle: Handle<T>) {
+pub(crate) fn insert_handle_ordered<T>(rows: &mut Vec<Handle<T>>, handle: Handle<T>) {
     match rows.last() {
         None => rows.push(handle),
         Some(last) if last.arena_index() < handle.arena_index() => rows.push(handle),

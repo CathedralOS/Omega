@@ -16,8 +16,8 @@ impl TypedTrees {
         &self,
         symbol: symbols::SymbolHandle,
     ) -> Option<&trait_definition::TraitDefinition> {
-        self.with_call_target_index(|index| index.trait_by_symbol.get(&symbol).copied())
-            .map(|position| self.traits().at(position as usize))
+        self.trait_position_by_symbol(symbol)
+            .map(|position| self.traits().at(position))
     }
 
     pub fn conformance_by_symbol(
@@ -534,13 +534,11 @@ impl TypedTrees {
         &trait_definition::TraitDefinition,
         &signature::StateSignature,
     )> {
-        if let Some((trait_index, signature_index)) =
-            self.with_call_target_index(|index| index.trait_signature.get(&symbol).copied())
-        {
-            let trait_definition = self.traits().at(trait_index as usize);
+        if let Some((trait_index, signature_index)) = self.trait_signature_position(symbol) {
+            let trait_definition = self.traits().at(trait_index);
             let signature = self
                 .trait_machine_signatures(trait_definition)
-                .at(signature_index as usize);
+                .at(signature_index);
             return Some((trait_definition, signature));
         }
         if symbol.is_valid()
