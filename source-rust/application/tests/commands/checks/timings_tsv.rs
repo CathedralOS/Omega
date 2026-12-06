@@ -295,10 +295,10 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
         "Product (linux_x86_64)",
         "Native 05: TargetOperations -> SelectedInstructions",
     );
-    let native_08 = find_row(
+    let native_07 = find_row(
         &rows,
         "Product (linux_x86_64)",
-        "Native 08: RegisterHomes -> PostAllocationMachine",
+        "Native 07: OptimizedInstructions -> PostAllocationMachine",
     );
     let native_11 = find_row(
         &rows,
@@ -324,7 +324,7 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
     assert_nonzero_counts(native_02, "psi_ops", "abstract_ops");
     assert_nonzero_counts(native_04, "abstract_ops", "target_ops");
     assert_nonzero_counts(native_05, "target_ops", "machine_instructions");
-    assert_nonzero_counts(native_08, "machine_instructions", "machine_instructions");
+    assert_nonzero_counts(native_07, "machine_instructions", "machine_instructions");
     assert_nonzero_counts(native_11, "machine_instructions", "machine_instructions");
     assert_nonzero_counts(native_13, "machine_instructions", "emitted_bytes");
     assert_nonzero_counts(native_14, "emitted_bytes", "emitted_bytes");

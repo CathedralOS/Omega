@@ -1,6 +1,5 @@
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::StructuralTypeId;
-use std::collections::BTreeSet;
 use terminal_psi::ByteSequenceCarrier;
 use terminal_psi::{StructuralFieldType, StructuralTypeDeclaration, StructuralTypeShape};
 
@@ -224,7 +223,7 @@ fn owned_shape<'a>(
         types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
         root: StructuralTypeId,
         active: &mut Vec<StructuralTypeId>,
-        complete: &mut BTreeSet<StructuralTypeId>,
+        complete: &mut Vec<StructuralTypeId>,
         shared_byte_slots: bool,
     ) -> bool {
         if complete.contains(&root) {
@@ -306,7 +305,7 @@ fn owned_shape<'a>(
         };
         active.pop();
         if supported {
-            complete.insert(root);
+            complete.push(root);
         }
         supported
     }
@@ -314,7 +313,7 @@ fn owned_shape<'a>(
         types,
         root,
         &mut Vec::new(),
-        &mut BTreeSet::new(),
+        &mut Vec::new(),
         shared_byte_slots,
     )
 }

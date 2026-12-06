@@ -9,8 +9,6 @@ mod required_invocation;
 pub use dominance::{DominanceInterval, dominance_forest, immediate_dominators};
 pub use required_invocation::{InvocationOnReturn, invocation_on_return};
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use arena::NumericId;
 use semantic_vocabulary::CycleComponentId;
 use semantic_vocabulary::MachineId;
@@ -25,15 +23,22 @@ pub enum ControlGraphError {
     UnreachableBlock(BlockId),
 }
 
-pub fn successors(machine: &TerminalMachine) -> BTreeMap<BlockId, Vec<(EdgeId, BlockId)>> {
-    machine
+type SuccessorTable = Vec<(BlockId, Vec<(EdgeId, BlockId)>)>;
+
+pub fn successors(machine: &TerminalMachine) -> SuccessorTable {
+    let mut rows: SuccessorTable = machine
         .blocks
         .iter()
-        .map(|block| {
-            let edges = block.terminator.successor_edges();
-            (block.id, edges)
-        })
-        .collect()
+        .map(|block| (block.id, block.terminator.successor_edges()))
+        .collect();
+    rows.sort_unstable_by_key(|(block, _)| *block);
+    rows
+}
+
+fn successor_index(outgoing: &[(BlockId, Vec<(EdgeId, BlockId)>)], block: BlockId) -> usize {
+    outgoing
+        .binary_search_by_key(&block, |(id, _)| *id)
+        .expect("validated block")
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -135,12 +140,13 @@ pub(crate) fn normal_completion_possible_in<Graph: NormalCompletionGraph>(
     initial: MachineId,
 ) -> Result<bool, Graph::Error> {
     let entry = graph.entry(initial)?;
-    let mut visited = BTreeSet::new();
+    let mut visited = Vec::new();
     let mut pending = vec![(initial, entry)];
     while let Some((machine, block)) = pending.pop() {
-        if !visited.insert((machine, block)) {
+        let Err(slot) = visited.binary_search(&(machine, block)) else {
             continue;
-        }
+        };
+        visited.insert(slot, (machine, block));
         match graph.disposition(machine, block)? {
             NormalCompletionDisposition::Return => return Ok(true),
             NormalCompletionDisposition::Stop => {}
@@ -158,7 +164,7 @@ pub(crate) fn normal_completion_possible_in<Graph: NormalCompletionGraph>(
 
 struct ModuleCompletionGraph<'a> {
     module: &'a terminal_psi::TerminalModule,
-    validated: BTreeSet<MachineId>,
+    validated: Vec<MachineId>,
 }
 impl ModuleCompletionGraph<'_> {
     fn machine(&self, identity: MachineId) -> Result<&TerminalMachine, CompletionGraphError> {
@@ -179,14 +185,14 @@ impl ModuleCompletionGraph<'_> {
 impl NormalCompletionGraph for ModuleCompletionGraph<'_> {
     type Error = CompletionGraphError;
     fn entry(&mut self, identity: MachineId) -> Result<BlockId, Self::Error> {
-        if !self.validated.contains(&identity) {
+        if let Err(slot) = self.validated.binary_search(&identity) {
             validate_control_graph(self.machine(identity)?).map_err(|error| {
                 CompletionGraphError::InvalidControl {
                     machine: identity,
                     error,
                 }
             })?;
-            self.validated.insert(identity);
+            self.validated.insert(slot, identity);
         }
         Ok(self.machine(identity)?.entry)
     }
@@ -233,7 +239,7 @@ pub fn normal_completion_possible(
     normal_completion_possible_in(
         &mut ModuleCompletionGraph {
             module,
-            validated: BTreeSet::new(),
+            validated: Vec::new(),
         },
         initial,
     )
@@ -243,7 +249,7 @@ pub(crate) fn finished_order<Node: Ord + Copy>(
     entry: Node,
     successor: impl Fn(Node, usize) -> Option<Node>,
 ) -> Vec<Node> {
-    let mut entered = BTreeSet::from([entry]);
+    let mut entered = vec![entry];
     let mut finished = Vec::new();
     let mut pending = vec![(entry, 0usize)];
     while let Some((block, position)) = pending.last_mut() {
@@ -253,7 +259,8 @@ pub(crate) fn finished_order<Node: Ord + Copy>(
             continue;
         };
         *position += 1;
-        if entered.insert(target) {
+        if let Err(slot) = entered.binary_search(&target) {
+            entered.insert(slot, target);
             pending.push((target, 0));
         }
     }
@@ -263,38 +270,43 @@ pub(crate) fn finished_order<Node: Ord + Copy>(
 pub(crate) fn cyclic_components(machine: &TerminalMachine) -> Vec<Vec<BlockId>> {
     let outgoing = successors(machine);
     let finished = finished_order(machine.entry, |block, position| {
-        outgoing[&block].get(position).map(|(_, target)| *target)
+        let index = successor_index(&outgoing, block);
+        outgoing[index].1.get(position).map(|(_, target)| *target)
     });
-    let mut incoming = outgoing
-        .keys()
-        .map(|block| (*block, Vec::new()))
-        .collect::<BTreeMap<_, _>>();
+    let mut incoming = vec![Vec::new(); outgoing.len()];
     for (block, edges) in &outgoing {
         for (_, target) in edges {
-            incoming
-                .get_mut(target)
-                .expect("validated target")
-                .push(*block);
+            let target_index = successor_index(&outgoing, *target);
+            incoming[target_index].push(*block);
         }
     }
-    let mut assigned = BTreeSet::new();
+    let mut assigned = vec![false; outgoing.len()];
     let mut components = Vec::new();
     for root in finished.into_iter().rev() {
-        if !assigned.insert(root) {
+        let root_index = successor_index(&outgoing, root);
+        if assigned[root_index] {
             continue;
         }
+        assigned[root_index] = true;
         let mut component = vec![root];
-        let mut pending = vec![root];
-        while let Some(block) = pending.pop() {
-            for predecessor in &incoming[&block] {
-                if assigned.insert(*predecessor) {
-                    component.push(*predecessor);
-                    pending.push(*predecessor);
+        let mut pending = vec![root_index];
+        while let Some(block_index) = pending.pop() {
+            for &predecessor in &incoming[block_index] {
+                let pred_index = successor_index(&outgoing, predecessor);
+                if !assigned[pred_index] {
+                    assigned[pred_index] = true;
+                    component.push(predecessor);
+                    pending.push(pred_index);
                 }
             }
         }
         component.sort();
-        if component.len() > 1 || outgoing[&root].iter().any(|(_, target)| *target == root) {
+        if component.len() > 1
+            || outgoing[root_index]
+                .1
+                .iter()
+                .any(|(_, target)| *target == root)
+        {
             components.push(component);
         }
     }
@@ -310,30 +322,41 @@ pub fn control_cycle_members(
 }
 
 pub(crate) fn validate_control_graph(machine: &TerminalMachine) -> Result<(), ControlGraphError> {
-    let mut blocks = BTreeSet::new();
+    let mut blocks = Vec::with_capacity(machine.blocks.len());
     for block in &machine.blocks {
-        if !blocks.insert(block.id) {
+        let Err(slot) = blocks.binary_search(&block.id) else {
             return Err(ControlGraphError::DuplicateBlock(block.id));
-        }
+        };
+        blocks.insert(slot, block.id);
     }
-    if !blocks.contains(&machine.entry) {
+    if blocks.binary_search(&machine.entry).is_err() {
         return Err(ControlGraphError::MissingEntry(machine.entry));
     }
     let outgoing = successors(machine);
-    for (_, target) in outgoing.values().flatten() {
-        if !blocks.contains(target) {
-            return Err(ControlGraphError::UnknownTarget(*target));
+    for (_, edges) in &outgoing {
+        for (_, target) in edges {
+            if blocks.binary_search(target).is_err() {
+                return Err(ControlGraphError::UnknownTarget(*target));
+            }
         }
     }
-    let mut reached = BTreeSet::new();
-    let mut pending = vec![machine.entry];
-    while let Some(block) = pending.pop() {
-        if reached.insert(block) {
-            pending.extend(outgoing[&block].iter().map(|(_, target)| *target));
+    let mut reached = vec![false; blocks.len()];
+    let entry_index = blocks
+        .binary_search(&machine.entry)
+        .expect("entry checked above");
+    reached[entry_index] = true;
+    let mut pending = vec![entry_index];
+    while let Some(block_index) = pending.pop() {
+        for (_, target) in &outgoing[block_index].1 {
+            let target_index = blocks.binary_search(target).expect("target checked above");
+            if !reached[target_index] {
+                reached[target_index] = true;
+                pending.push(target_index);
+            }
         }
     }
-    if let Some(block) = blocks.difference(&reached).next() {
-        return Err(ControlGraphError::UnreachableBlock(*block));
+    if let Some((index, _)) = reached.iter().enumerate().find(|(_, seen)| !**seen) {
+        return Err(ControlGraphError::UnreachableBlock(blocks[index]));
     }
     Ok(())
 }
@@ -345,35 +368,41 @@ pub fn reverse_postorder(machine: &TerminalMachine) -> Vec<BlockId> {
 
 fn reverse_postorder_from_successors(
     entry: BlockId,
-    outgoing: &BTreeMap<BlockId, Vec<(EdgeId, BlockId)>>,
+    outgoing: &[(BlockId, Vec<(EdgeId, BlockId)>)],
 ) -> Vec<BlockId> {
     let mut finished = finished_order(entry, |block, position| {
-        outgoing[&block].get(position).map(|(_, target)| *target)
+        let index = successor_index(outgoing, block);
+        outgoing[index].1.get(position).map(|(_, target)| *target)
     });
     finished.reverse();
     finished
 }
 
 pub struct DominatorTree {
-    positions: BTreeMap<BlockId, usize>,
+    positions: Vec<(BlockId, usize)>,
     nodes: Vec<DominanceInterval>,
 }
 
 impl DominatorTree {
+    fn position(&self, block: BlockId) -> Option<usize> {
+        self.positions
+            .binary_search_by_key(&block, |(id, _)| *id)
+            .ok()
+            .map(|index| self.positions[index].1)
+    }
+
     pub fn dominates(&self, definition: BlockId, use_block: BlockId) -> bool {
-        let (Some(&definition), Some(&use_block)) = (
-            self.positions.get(&definition),
-            self.positions.get(&use_block),
-        ) else {
+        let (Some(definition), Some(use_block)) =
+            (self.position(definition), self.position(use_block))
+        else {
             return false;
         };
         self.nodes[definition].dominates(&self.nodes[use_block])
     }
 
     pub fn depth(&self, block: BlockId) -> Option<usize> {
-        self.positions
-            .get(&block)
-            .map(|&position| self.nodes[position].depth())
+        self.position(block)
+            .map(|position| self.nodes[position].depth())
     }
 }
 
@@ -385,15 +414,23 @@ pub fn checked_dominators(machine: &TerminalMachine) -> Result<DominatorTree, Co
 pub fn dominators(machine: &TerminalMachine) -> DominatorTree {
     let outgoing = successors(machine);
     let ordered = reverse_postorder_from_successors(machine.entry, &outgoing);
-    let positions = ordered
+    let mut positions: Vec<(BlockId, usize)> = ordered
         .iter()
         .enumerate()
         .map(|(position, block)| (*block, position))
-        .collect::<BTreeMap<_, _>>();
+        .collect();
+    positions.sort_unstable_by_key(|(block, _)| *block);
+    let position_of = |block: BlockId| {
+        positions
+            .binary_search_by_key(&block, |(id, _)| *id)
+            .map(|index| positions[index].1)
+            .expect("validated block")
+    };
     let mut predecessors = vec![Vec::new(); ordered.len()];
     for (block, edges) in &outgoing {
+        let source_position = position_of(*block);
         for (_, target) in edges {
-            predecessors[positions[target]].push(positions[block]);
+            predecessors[position_of(*target)].push(source_position);
         }
     }
     let mut roots = vec![false; ordered.len()];

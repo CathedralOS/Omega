@@ -85,9 +85,9 @@ impl ProductInputSelection {
                     .ok_or("Product type input selection lost its actual argument ordinal")?;
                 #[derive(Default)]
                 struct Inputs {
-                    types: std::collections::HashSet<TypeReferenceHandle, arena::BuildIndexHasher>,
+                    types: crate::storage::HandleSet<crate::source_state::types::TypeReferenceNode>,
                     expressions:
-                        std::collections::HashSet<ExpressionHandle, arena::BuildIndexHasher>,
+                        crate::storage::HandleSet<crate::source_state::expression::ExpressionNode>,
                 }
                 impl Extend<SymbolHandle> for Inputs {
                     fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, _: T) {}

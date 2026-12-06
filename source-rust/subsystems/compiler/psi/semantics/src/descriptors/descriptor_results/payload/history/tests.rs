@@ -47,7 +47,7 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
                 structural_type: carrier,
             },
         }],
-        place_types: BTreeMap::from([(root, carrier)]),
+        place_types: FlatIdMap::from([(root, carrier)]),
         entry: position(1),
         flow: BTreeMap::from([
             (position(1), step(branches)),
@@ -71,7 +71,7 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
         unsigned_index_literals: Vec::new(),
         payload_scalar_definitions: BTreeMap::new(),
         payload_scalar_postconditions: BTreeMap::from([(position(2), vec![condition(1)])]),
-        payload_scalar_parameters: BTreeMap::new(),
+        payload_scalar_parameters: FlatIdMap::new(),
         scalar_payload_reads: BTreeMap::new(),
         payload_edge_predicates: BTreeMap::new(),
         payload_scalar_bindings: BTreeMap::new(),
@@ -1025,7 +1025,7 @@ fn facts_after_an_element_store(
         },
     ];
     machine.place_types =
-        BTreeMap::from([(owner, array.id), (value, element.id), (header, element.id)]);
+        FlatIdMap::from([(owner, array.id), (value, element.id), (header, element.id)]);
     machine.payload_entry_predicates = None;
     machine.payload_scalar_postconditions.clear();
     machine.entry = arrival;

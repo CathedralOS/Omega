@@ -168,7 +168,7 @@ translation cost for a unified ideal API.
 | Zero `OpenOptions` | read-only, mode `0o666` before process umask | read-only, default sharing | native defaults |
 | Paths | NUL-free bytes | re-encoded to UTF-16 | native |
 | Errors | `errno` mapped to `ErrorKind` | Win32 error mapped to `ErrorKind` | native |
-| Directory enumeration | `ReadDir` zero means not started; target implementation owns OS cursor | same | same |
+| Directory enumeration | Zeroed storage is unstarted. A successful open establishes a live OS cursor. | same | same |
 
 ### Filesystem values and partial results
 
@@ -186,7 +186,18 @@ need at most 765 UTF-8 bytes). A supplementary Unicode scalar occupies two
 UTF-16 code units and four UTF-8 bytes; adapters must preserve scalars without
 truncating either encoding. POSIX names keep their original bytes. Malformed
 native records or invalid UTF-16 fail instead of returning a partial name.
-Neither enumeration order nor directory snapshots are promised.
+`Filesystem::open_dir` returns either an error or a linear `ReadDir` owning
+a fresh cursor for that directory. Only the selected opener may establish
+that owner. Clients may move it, lend it to `read_dir_next`, and pass it to
+`close_dir`, which consumes it. The native descriptor stays fixed until close.
+Only the selected advance and close operations may read it. Only the selected
+advance operation may change unread records, the offset, and the end state.
+Advancing it consumes entries from the same open directory, including any
+unconsumed records from the last host read. Two opens on the same path have
+independent positions. End of directory and host failure are distinct results.
+Once a stream reports end, further advances on it also report end.
+The caller can close the stream at any position, including before its first
+entry. Neither enumeration order nor directory snapshots are promised.
 
 `set_times` takes signed whole Unix seconds, including pre-1970 values,
 independent of OS encoding or filesystem range and precision. Adapters unable to

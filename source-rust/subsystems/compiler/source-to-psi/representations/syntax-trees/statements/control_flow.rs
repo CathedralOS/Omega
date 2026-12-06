@@ -90,6 +90,12 @@ impl StatementTable {
         Self::new_with_generation(1)
     }
 
+    pub(crate) fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
+        let statements = source_bytes / 96;
+        self.statements.reserve(statements);
+        self.block_statements.reserve(statements);
+    }
+
     pub fn insert(&mut self, statement: StatementNode) -> StatementHandle {
         self.statements.append(statement)
     }

@@ -60,7 +60,7 @@ pub use source_review::{
     SourceTypeApplication, SourceTypeScope,
 };
 pub use spelled_declarations::SpelledDeclarationTable;
-pub use storage::{TypedTreeRoots, TypedTreeTables};
+pub use storage::{HandleSet, TypedTreeRoots, TypedTreeTables};
 pub use symbol_rebinding::{PreparedSymbolRebinding, SymbolRebinding};
 pub use type_parameters::TypeParameterTable;
 

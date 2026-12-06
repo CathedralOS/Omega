@@ -315,8 +315,7 @@ machine j_read_payload(
     machine finish_len(buf: @[u8], lim: u64, p0: u64, nl_pos: u64, plen: u64, lead_zero: bool, pos: @mutable u64, max_file: u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
     requires lim <= buf.length, p0 <= nl_pos, nl_pos < lim terminates? {
         let d_start: u64 = nl_pos + 1;
-        let ok_bounds: bool = plen <= max_file && plen <= 512 && d_start <= lim && plen < lim - d_start && plen < buf.length - d_start;
-        transition ok_bounds {
+        transition plen <= max_file && plen <= 512 && d_start <= lim && plen < lim - d_start && plen < buf.length - d_start {
             true -> copy_p(buf, lim, d_start, plen, pos, dst, dst_len),
             _ -> false
         }

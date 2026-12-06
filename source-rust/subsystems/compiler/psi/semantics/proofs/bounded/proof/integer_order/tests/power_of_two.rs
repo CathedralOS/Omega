@@ -73,6 +73,38 @@ fn a_lower_exponent_orders_its_powers() {
     .unwrap();
 }
 
+/// Higher literal exponents (`2^8`, `2^16`, `2^32`, `2^63`) must verify within
+/// `DEFAULT_CONVERSION_STEPS` without unfolding `int_pow2` to unary `Nat`.
+#[test]
+fn higher_literal_exponents_order_open_powers_within_default_budget() {
+    let context = context();
+    for low in [8_i128, 16, 32, 63] {
+        let premise = order(number(low), binder());
+        let goal = order(power(number(low)), power(binder()));
+        let proof = rule(premise.clone(), goal.clone());
+        accept_certificate(&context, &goal, std::slice::from_ref(&premise), &[], &proof)
+            .unwrap_or_else(|error| panic!("2^{low} <= 2^N failed: {error:?}"));
+    }
+    // Negative twins for a higher exponent: reversed order and off-by-one target refuse.
+    let premise = order(number(16), binder());
+    for bad_goal in [
+        order(power(binder()), power(number(16))),
+        order(power(number(17)), power(binder())),
+    ] {
+        assert!(
+            accept_certificate(
+                &context,
+                &bad_goal,
+                std::slice::from_ref(&premise),
+                &[],
+                &rule(premise.clone(), bad_goal.clone()),
+            )
+            .is_err(),
+            "{premise:?} |- {bad_goal:?}"
+        );
+    }
+}
+
 /// The twins: a reversed conclusion, an exponent the premise does
 /// not bound, a negative or open low exponent, and a strict premise
 /// are each refused.

@@ -665,9 +665,9 @@ fn windows_indexed_arguments_preserve_boundaries_and_utf16_errors() {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
-fn linux_indexed_arguments_preserve_original_bytes_across_reads() {
+fn posix_indexed_arguments_preserve_original_bytes_across_reads() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
@@ -686,6 +686,44 @@ fn linux_indexed_arguments_preserve_original_bytes_across_reads() {
         "native POSIX argv: {}",
         show(&output)
     );
+}
+
+#[test]
+fn macos_indexed_arguments_agree_between_psi_and_native() {
+    let scratch = TemporaryDirectory::create("omega_macos_indexed_arguments", false).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/arguments/run");
+    let product = scratch.path().join("product");
+    fs::create_dir(&product).unwrap();
+    fs::copy(
+        fixtures.join("windows_indexed/main.omg"),
+        product.join("main.omg"),
+    )
+    .unwrap();
+    fs::copy(
+        fixtures.join("posix_bytes_and_chunks/build.omg"),
+        product.join("build.omg"),
+    )
+    .unwrap();
+    let arguments = ["notes draft", "", "a\"b", "trail \\", "é😀"];
+    for target in ["macos_arm64", "macos_x86_64"] {
+        let native = build_target(&product, target, &scratch.path().join(target));
+        let psi = Command::new(omega_bin())
+            .env("OMEGA_LIBRARY_ROOT", library_root())
+            .current_dir(&product)
+            .args(["run", "--target", target, "build.omg", "--"])
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(psi.status.success(), "{target} Psi: {}", show(&psi));
+        if target == host_target() {
+            let output = Command::new(native).args(arguments).output().unwrap();
+            assert!(
+                output.status.success(),
+                "{target} native: {}",
+                show(&output)
+            );
+        }
+    }
 }
 
 #[test]

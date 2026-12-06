@@ -140,10 +140,9 @@ fn verify_publication(
         component.package_permissions,
         component.semantic_bindings,
     )?;
-    let admitted = native_inputs::admit(component.authorization.into(), issued)
-        .map_err(|why| refuse(why.to_string()))?;
     let selection = provider_realization::bind(provider_realization::PublishedProviderSelection {
-        demand: admitted,
+        authorization: component.authorization.into(),
+        demand: issued,
         components: descriptions,
     })?;
     let description = native_artifact::describe_portable_component(&artifact, selection.plans())

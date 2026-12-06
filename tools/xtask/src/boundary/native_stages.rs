@@ -25,9 +25,6 @@ pub(super) const NATIVE_ARTIFACT: &str =
     native!("/pipeline/03_emit/15_objects-to-image/native-artifact");
 pub(super) const OBJECT_REPLAY: &str = native!("/verification/published-objects");
 pub(super) const PRODUCT_PUBLICATION: &str = "source-rust/subsystems/compiler/build/publication";
-const ADMITTED_NATIVE_INPUTS: &str = native!("/representations/admitted-native-inputs");
-const ADMITTED_NATIVE_INPUTS_ISSUER: &str =
-    native!("/representations/admitted-native-inputs/issuer");
 const TARGET_BOUND_PROGRAM: &str = native!("/representations/target-bound-program");
 const TARGET_BOUND_PROGRAM_ISSUER: &str = native!("/representations/target-bound-program/issuer");
 const BODY_PLAN: &str = native!("/representations/target-operations/body-plan");
@@ -39,8 +36,6 @@ const SELECTED_BODY: &str = native!("/representations/selected-instructions/publ
 const SELECTED_FACTS: &str = native!("/representations/selected-instructions/published/facts");
 const SELECTED_BODY_ISSUER: &str =
     native!("/representations/selected-instructions/published/issuer");
-const ALLOCATED_BODY: &str = native!("/representations/register-homes/published");
-const ALLOCATION_ISSUER: &str = native!("/representations/register-homes/published/issuer");
 const MACHINE_BODY: &str = native!("/representations/post-allocation-machine/published");
 const MACHINE_BODY_ISSUER: &str =
     native!("/representations/post-allocation-machine/published/issuer");
@@ -82,13 +77,12 @@ pub(super) fn scoped_readers() -> Vec<Allowance> {
     ];
     // Published-object replay reconstructs precisely these witnesses.
     for dependency in [
-        stages[3],
+        stages[2],
+        stages[4],
         stages[5],
         stages[6],
-        stages[7],
-        stages[8],
-        stages[11],
-        stages[12],
+        stages[9],
+        stages[10],
         IMAGE_EMISSION,
     ] {
         readers.push((OBJECT_REPLAY, dependency));
@@ -122,24 +116,12 @@ pub(super) fn rules() -> Vec<Rule> {
     rules.push(Rule {
         owners: vec![""],
         forbidden: vec![],
-        forbidden_packages: vec![ADMITTED_NATIVE_INPUTS_ISSUER],
-        reason: "only stage 00 input admission may issue an admitted provider demand",
-        except_package: Some(ADMITTED_NATIVE_INPUTS),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: stages[0],
-            dependency: ADMITTED_NATIVE_INPUTS_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
         forbidden_packages: vec![TARGET_BOUND_PROGRAM_ISSUER],
         reason: "only target binding may issue prepared native executions and bound callables",
         except_package: Some(TARGET_BOUND_PROGRAM),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[1],
+            owner: stages[0],
             dependency: TARGET_BOUND_PROGRAM_ISSUER,
         }],
     });
@@ -151,7 +133,7 @@ pub(super) fn rules() -> Vec<Rule> {
         except_package: Some(BODY_PLAN),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[3],
+            owner: stages[2],
             dependency: PLAN_ISSUER,
         }],
     });
@@ -163,7 +145,7 @@ pub(super) fn rules() -> Vec<Rule> {
         except_package: Some(SELECTION_BODY),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[4],
+            owner: stages[3],
             dependency: SELECTION_BODY_ISSUER,
         }],
     });
@@ -176,7 +158,7 @@ pub(super) fn rules() -> Vec<Rule> {
         except_owners: vec![],
         allowed: vec![
             Allowance {
-                owner: stages[5],
+                owner: stages[4],
                 dependency: SELECTED_BODY_ISSUER,
             },
             Allowance {
@@ -188,24 +170,12 @@ pub(super) fn rules() -> Vec<Rule> {
     rules.push(Rule {
         owners: vec![""],
         forbidden: vec![],
-        forbidden_packages: vec![ALLOCATION_ISSUER],
-        reason: "only register allocation may issue an allocated body",
-        except_package: Some(ALLOCATED_BODY),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: stages[6],
-            dependency: ALLOCATION_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
         forbidden_packages: vec![MACHINE_BODY_ISSUER],
-        reason: "only post-allocation machine lowering may issue a machine body",
+        reason: "only register allocation and post-allocation machine lowering may issue a machine body",
         except_package: Some(MACHINE_BODY),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[7],
+            owner: stages[5],
             dependency: MACHINE_BODY_ISSUER,
         }],
     });
@@ -217,7 +187,7 @@ pub(super) fn rules() -> Vec<Rule> {
         except_package: Some(ENCODED_BODY),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[9],
+            owner: stages[7],
             dependency: ENCODED_BODY_ISSUER,
         }],
     });
@@ -229,7 +199,7 @@ pub(super) fn rules() -> Vec<Rule> {
         except_package: Some(RESOLVED_LAYOUT),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[10],
+            owner: stages[8],
             dependency: RESOLVED_LAYOUT_ISSUER,
         }],
     });
@@ -241,7 +211,7 @@ pub(super) fn rules() -> Vec<Rule> {
         except_package: Some(PLACED_BODY),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[11],
+            owner: stages[9],
             dependency: PLACED_BODY_ISSUER,
         }],
     });
@@ -253,7 +223,7 @@ pub(super) fn rules() -> Vec<Rule> {
         except_package: Some(PUBLISHED_OBJECT),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[12],
+            owner: stages[10],
             dependency: PUBLISHED_OBJECT_ISSUER,
         }],
     });
@@ -280,7 +250,7 @@ pub(super) fn rules() -> Vec<Rule> {
     // emitted object lives in the published-object verifier, outside the pipeline,
     // so no later stage package, image emission included, may depend on them.
     rules.push(Rule {
-        owners: stages[5..].to_vec(),
+        owners: stages[4..].to_vec(),
         forbidden: vec![],
         forbidden_packages: EARLIER_FORMS.to_vec(),
         reason: "selected and later stages must read operands from the owning vocabulary",
@@ -297,8 +267,6 @@ pub(super) fn rules() -> Vec<Rule> {
         owners: vec![
             stages[0],
             stages[1],
-            stages[2],
-            ADMITTED_NATIVE_INPUTS,
             TARGET_BOUND_PROGRAM,
             native!("/representations/abstract-operations"),
             native!("/verification/provider-admission"),
@@ -327,36 +295,13 @@ mod tests {
     use crate::boundary::{Metadata, forbidden_dependency_violations};
 
     #[test]
-    fn target_binding_reads_admitted_native_inputs_without_stage_00_or_issuer() {
-        for (owner, dependency, permitted) in [
-            (NATIVE_STAGES[1], ADMITTED_NATIVE_INPUTS, true),
-            (NATIVE_STAGES[1], NATIVE_STAGES[0], false),
-            (NATIVE_STAGES[1], ADMITTED_NATIVE_INPUTS_ISSUER, false),
-            (DRIVER, ADMITTED_NATIVE_INPUTS_ISSUER, false),
-            (NATIVE_STAGES[0], ADMITTED_NATIVE_INPUTS_ISSUER, true),
-            (ADMITTED_NATIVE_INPUTS, ADMITTED_NATIVE_INPUTS_ISSUER, true),
-        ] {
-            let metadata = Metadata {
-                workspace_root: "/repo".into(),
-                packages: vec![pkg("reader", owner, &[("dependency", dependency, None)])],
-            };
-            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
-            assert_eq!(
-                violations.is_empty(),
-                permitted,
-                "{owner} -> {dependency}: {violations:?}"
-            );
-        }
-    }
-
-    #[test]
     fn abstract_lowering_reads_target_bound_program_without_stage_01_or_issuer() {
         for (owner, dependency, permitted) in [
-            (NATIVE_STAGES[2], TARGET_BOUND_PROGRAM, true),
-            (NATIVE_STAGES[2], NATIVE_STAGES[1], false),
-            (NATIVE_STAGES[2], TARGET_BOUND_PROGRAM_ISSUER, false),
+            (NATIVE_STAGES[1], TARGET_BOUND_PROGRAM, true),
+            (NATIVE_STAGES[1], NATIVE_STAGES[0], false),
+            (NATIVE_STAGES[1], TARGET_BOUND_PROGRAM_ISSUER, false),
             (DRIVER, TARGET_BOUND_PROGRAM_ISSUER, false),
-            (NATIVE_STAGES[1], TARGET_BOUND_PROGRAM_ISSUER, true),
+            (NATIVE_STAGES[0], TARGET_BOUND_PROGRAM_ISSUER, true),
             (TARGET_BOUND_PROGRAM, TARGET_BOUND_PROGRAM_ISSUER, true),
         ] {
             let metadata = Metadata {
@@ -374,8 +319,8 @@ mod tests {
 
     #[test]
     fn selection_can_read_the_plan_and_use_lowering_for_test_fixtures() {
-        let lowering = NATIVE_STAGES[3];
-        let selection = NATIVE_STAGES[4];
+        let lowering = NATIVE_STAGES[2];
+        let selection = NATIVE_STAGES[3];
         for (owner, dependency, kind, permitted) in [
             (selection, BODY_PLAN, None, true),
             (selection, lowering, Some("dev"), true),
@@ -402,13 +347,13 @@ mod tests {
     #[test]
     fn selected_optimization_reads_the_selected_product_without_its_producer_or_issuer() {
         for (owner, dependency, permitted) in [
-            (NATIVE_STAGES[5], SELECTION_BODY, true),
-            (NATIVE_STAGES[5], NATIVE_STAGES[4], false),
-            (NATIVE_STAGES[5], SELECTION_BODY_ISSUER, false),
+            (NATIVE_STAGES[4], SELECTION_BODY, true),
+            (NATIVE_STAGES[4], NATIVE_STAGES[3], false),
+            (NATIVE_STAGES[4], SELECTION_BODY_ISSUER, false),
             (DRIVER, SELECTION_BODY_ISSUER, false),
             (ANALYSES, SELECTION_BODY_ISSUER, false),
             (ANALYSES, SELECTION_BODY, false),
-            (NATIVE_STAGES[4], SELECTION_BODY_ISSUER, true),
+            (NATIVE_STAGES[3], SELECTION_BODY_ISSUER, true),
             (SELECTION_BODY, SELECTION_BODY_ISSUER, true),
         ] {
             let metadata = Metadata {
@@ -429,18 +374,18 @@ mod tests {
         let stage_06_nested =
             native!("/pipeline/01_select/06_selected-instructions-to-selected-instructions/helper");
         for (owner, dependency, permitted) in [
-            (NATIVE_STAGES[6], SELECTED_BODY, true),
-            (NATIVE_STAGES[6], ANALYSES, true),
-            (NATIVE_STAGES[6], NATIVE_STAGES[5], false),
-            (NATIVE_STAGES[6], stage_06_nested, false),
-            (NATIVE_STAGES[6], SELECTED_BODY_ISSUER, false),
+            (NATIVE_STAGES[5], SELECTED_BODY, true),
+            (NATIVE_STAGES[5], ANALYSES, true),
+            (NATIVE_STAGES[5], NATIVE_STAGES[4], false),
+            (NATIVE_STAGES[5], stage_06_nested, false),
+            (NATIVE_STAGES[5], SELECTED_BODY_ISSUER, false),
             (DRIVER, SELECTED_BODY_ISSUER, false),
             (ANALYSES, SELECTED_BODY_ISSUER, false),
             (ANALYSES, SELECTED_BODY, false),
             (ANALYSES, SELECTED_FACTS, true),
             (SELECTED_FACTS, SELECTED_BODY_ISSUER, true),
             (SELECTED_FACTS, ANALYSES, false),
-            (NATIVE_STAGES[5], SELECTED_BODY_ISSUER, true),
+            (NATIVE_STAGES[4], SELECTED_BODY_ISSUER, true),
             (SELECTED_BODY, SELECTED_BODY_ISSUER, true),
             (SELECTED_BODY, ANALYSES, false),
         ] {
@@ -458,36 +403,13 @@ mod tests {
     }
 
     #[test]
-    fn machine_lowering_reads_the_product_without_its_producer_or_issuer() {
-        for (owner, dependency, permitted) in [
-            (NATIVE_STAGES[7], ALLOCATED_BODY, true),
-            (NATIVE_STAGES[7], NATIVE_STAGES[6], false),
-            (NATIVE_STAGES[7], ALLOCATION_ISSUER, false),
-            (DRIVER, ALLOCATION_ISSUER, false),
-            (NATIVE_STAGES[6], ALLOCATION_ISSUER, true),
-            (ALLOCATED_BODY, ALLOCATION_ISSUER, true),
-        ] {
-            let metadata = Metadata {
-                workspace_root: "/repo".into(),
-                packages: vec![pkg("reader", owner, &[("dependency", dependency, None)])],
-            };
-            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
-            assert_eq!(
-                violations.is_empty(),
-                permitted,
-                "{owner} -> {dependency}: {violations:?}"
-            );
-        }
-    }
-
-    #[test]
     fn frame_planning_reads_the_machine_product_without_its_producer_or_issuer() {
         for (owner, dependency, permitted) in [
-            (NATIVE_STAGES[8], MACHINE_BODY, true),
-            (NATIVE_STAGES[8], NATIVE_STAGES[7], false),
-            (NATIVE_STAGES[8], MACHINE_BODY_ISSUER, false),
+            (NATIVE_STAGES[6], MACHINE_BODY, true),
+            (NATIVE_STAGES[6], NATIVE_STAGES[5], false),
+            (NATIVE_STAGES[6], MACHINE_BODY_ISSUER, false),
             (DRIVER, MACHINE_BODY_ISSUER, false),
-            (NATIVE_STAGES[7], MACHINE_BODY_ISSUER, true),
+            (NATIVE_STAGES[5], MACHINE_BODY_ISSUER, true),
             (MACHINE_BODY, MACHINE_BODY_ISSUER, true),
         ] {
             let metadata = Metadata {
@@ -508,15 +430,15 @@ mod tests {
         let input = native!("/representations/abstract-operations/verified-optimization-input");
         for (dependency, kind, permitted) in [
             (input, None, true),
-            (NATIVE_STAGES[2], None, false),
-            (NATIVE_STAGES[2], Some("build"), false),
-            (NATIVE_STAGES[2], Some("dev"), true),
+            (NATIVE_STAGES[1], None, false),
+            (NATIVE_STAGES[1], Some("build"), false),
+            (NATIVE_STAGES[1], Some("dev"), true),
         ] {
             let metadata = Metadata {
                 workspace_root: "/repo".into(),
                 packages: vec![pkg(
                     "reader",
-                    NATIVE_STAGES[3],
+                    NATIVE_STAGES[2],
                     &[("dependency", dependency, kind)],
                 )],
             };
@@ -525,7 +447,7 @@ mod tests {
                 violations.is_empty(),
                 permitted,
                 "{} -> {dependency} ({kind:?}): {violations:?}",
-                NATIVE_STAGES[3]
+                NATIVE_STAGES[2]
             );
         }
     }
@@ -538,7 +460,7 @@ mod tests {
         );
         for (dependency, kind, permitted) in [
             (bound, None, true),
-            (NATIVE_STAGES[8], None, false),
+            (NATIVE_STAGES[6], None, false),
             (entry_planning, None, false),
             (entry_planning, Some("build"), false),
             (entry_planning, Some("dev"), true),
@@ -547,7 +469,7 @@ mod tests {
                 workspace_root: "/repo".into(),
                 packages: vec![pkg(
                     "reader",
-                    NATIVE_STAGES[9],
+                    NATIVE_STAGES[7],
                     &[("dependency", dependency, kind)],
                 )],
             };
@@ -556,7 +478,7 @@ mod tests {
                 violations.is_empty(),
                 permitted,
                 "{} -> {dependency} ({kind:?}): {violations:?}",
-                NATIVE_STAGES[9]
+                NATIVE_STAGES[7]
             );
         }
     }
@@ -564,11 +486,11 @@ mod tests {
     #[test]
     fn layout_resolution_reads_the_encoded_product_without_its_producer_or_issuer() {
         for (owner, dependency, permitted) in [
-            (NATIVE_STAGES[10], ENCODED_BODY, true),
-            (NATIVE_STAGES[10], NATIVE_STAGES[9], false),
-            (NATIVE_STAGES[10], ENCODED_BODY_ISSUER, false),
+            (NATIVE_STAGES[8], ENCODED_BODY, true),
+            (NATIVE_STAGES[8], NATIVE_STAGES[7], false),
+            (NATIVE_STAGES[8], ENCODED_BODY_ISSUER, false),
             (DRIVER, ENCODED_BODY_ISSUER, false),
-            (NATIVE_STAGES[9], ENCODED_BODY_ISSUER, true),
+            (NATIVE_STAGES[7], ENCODED_BODY_ISSUER, true),
             (ENCODED_BODY, ENCODED_BODY_ISSUER, true),
         ] {
             let metadata = Metadata {
@@ -587,15 +509,15 @@ mod tests {
     #[test]
     fn placement_and_object_construction_read_resolved_layout_without_stage_12_or_issuer() {
         for (owner, dependency, permitted) in [
-            (NATIVE_STAGES[11], RESOLVED_LAYOUT, true),
-            (NATIVE_STAGES[12], RESOLVED_LAYOUT, true),
-            (NATIVE_STAGES[12], ENCODED_BODY, true),
-            (NATIVE_STAGES[11], NATIVE_STAGES[10], false),
-            (NATIVE_STAGES[12], NATIVE_STAGES[10], false),
-            (NATIVE_STAGES[11], RESOLVED_LAYOUT_ISSUER, false),
-            (NATIVE_STAGES[12], RESOLVED_LAYOUT_ISSUER, false),
+            (NATIVE_STAGES[9], RESOLVED_LAYOUT, true),
+            (NATIVE_STAGES[10], RESOLVED_LAYOUT, true),
+            (NATIVE_STAGES[10], ENCODED_BODY, true),
+            (NATIVE_STAGES[9], NATIVE_STAGES[8], false),
+            (NATIVE_STAGES[10], NATIVE_STAGES[8], false),
+            (NATIVE_STAGES[9], RESOLVED_LAYOUT_ISSUER, false),
+            (NATIVE_STAGES[10], RESOLVED_LAYOUT_ISSUER, false),
             (DRIVER, RESOLVED_LAYOUT_ISSUER, false),
-            (NATIVE_STAGES[10], RESOLVED_LAYOUT_ISSUER, true),
+            (NATIVE_STAGES[8], RESOLVED_LAYOUT_ISSUER, true),
             (RESOLVED_LAYOUT, RESOLVED_LAYOUT_ISSUER, true),
         ] {
             let metadata = Metadata {
@@ -614,13 +536,13 @@ mod tests {
     #[test]
     fn object_construction_reads_placed_body_without_stage_13_or_issuer() {
         for (owner, dependency, permitted) in [
-            (NATIVE_STAGES[12], PLACED_BODY, true),
-            (NATIVE_STAGES[12], NATIVE_STAGES[11], false),
-            (NATIVE_STAGES[12], PLACED_BODY_ISSUER, false),
+            (NATIVE_STAGES[10], PLACED_BODY, true),
+            (NATIVE_STAGES[10], NATIVE_STAGES[9], false),
+            (NATIVE_STAGES[10], PLACED_BODY_ISSUER, false),
             (DRIVER, PLACED_BODY_ISSUER, false),
-            (OBJECT_REPLAY, NATIVE_STAGES[11], true),
+            (OBJECT_REPLAY, NATIVE_STAGES[9], true),
             (OBJECT_REPLAY, PLACED_BODY_ISSUER, false),
-            (NATIVE_STAGES[11], PLACED_BODY_ISSUER, true),
+            (NATIVE_STAGES[9], PLACED_BODY_ISSUER, true),
             (PLACED_BODY, PLACED_BODY_ISSUER, true),
         ] {
             let metadata = Metadata {
@@ -650,7 +572,7 @@ mod tests {
             for (dependency, permitted) in [
                 (native_object, true),
                 (PUBLISHED_OBJECT, true),
-                (NATIVE_STAGES[12], false),
+                (NATIVE_STAGES[10], false),
                 (PUBLISHED_OBJECT_ISSUER, false),
             ] {
                 let metadata = Metadata {
@@ -667,9 +589,9 @@ mod tests {
         }
         for (owner, dependency, permitted) in [
             (DRIVER, PUBLISHED_OBJECT_ISSUER, false),
-            (OBJECT_REPLAY, NATIVE_STAGES[12], true),
+            (OBJECT_REPLAY, NATIVE_STAGES[10], true),
             (OBJECT_REPLAY, PUBLISHED_OBJECT_ISSUER, false),
-            (NATIVE_STAGES[12], PUBLISHED_OBJECT_ISSUER, true),
+            (NATIVE_STAGES[10], PUBLISHED_OBJECT_ISSUER, true),
             (PUBLISHED_OBJECT, PUBLISHED_OBJECT_ISSUER, true),
         ] {
             let metadata = Metadata {
@@ -694,7 +616,7 @@ mod tests {
             packages: vec![
                 pkg(
                     "frame",
-                    NATIVE_STAGES[8],
+                    NATIVE_STAGES[6],
                     &[("record", vocabulary, None), ("earlier", target, None)],
                 ),
                 pkg(
@@ -784,7 +706,7 @@ mod tests {
                 ),
                 pkg(
                     "stage-02",
-                    NATIVE_STAGES[2],
+                    NATIVE_STAGES[1],
                     &[("legalized", STAGE_04_FORMS[1], None)],
                 ),
                 pkg(

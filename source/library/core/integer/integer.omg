@@ -1,122 +1,76 @@
-// Bounds, bit-width, and signedness queries for the fixed-width integer types
-// (`u8`..`u64`, `i8`..`i64`). Results have no arithmetic policy domain; apply
-// one with `as` when needed, e.g. `|integer|::max::<u32>() as +Wrapping`.
+// Bounds, bit-width, signedness, and family queries for computational integer
+// types (`wiki/spec/language/numeric_values.md`). Results have no arithmetic
+// policy domain; apply one with `as` when needed, e.g.
+// `|integer|::max::<u32>() as +Wrapping`.
 
 public machine min<T>() -> T
-requires
-    T == u8 || T == u16 || T == u32 || T == u64 || T == i8 || T == i16 || T == i32 || T == i64
-ensures
-    (T == u8 && result == 0u8) ||
-    (T == u16 && result == 0u16) ||
-    (T == u32 && result == 0u32) ||
-    (T == u64 && result == 0u64) ||
-    (T == i8 && result == -0x80i8) ||
-    (T == i16 && result == -0x8000i16) ||
-    (T == i32 && result == -0x8000_0000i32) ||
-    (T == i64 && result == -0x8000_0000_0000_0000i64)
+requires carrier::<T>().fixed_width && !carrier::<T>().qualified
+ensures result == bounds::<T>().minimum
 {
-    transition {
-        T == u8 -> (0u8),
-        T == u16 -> (0u16),
-        T == u32 -> (0u32),
-        T == u64 -> (0u64),
-        T == i8 -> (-0x80i8),
-        T == i16 -> (-0x8000i16),
-        T == i32 -> (-0x8000_0000i32),
-        _ -> (-0x8000_0000_0000_0000i64)
-    }
+    bounds::<T>().minimum
 }
 
 public machine max<T>() -> T
-requires
-    T == u8 || T == u16 || T == u32 || T == u64 || T == i8 || T == i16 || T == i32 || T == i64
-ensures
-    (T == u8 && result == 0xFFu8) ||
-    (T == u16 && result == 0xFFFFu16) ||
-    (T == u32 && result == 0xFFFFFFFFu32) ||
-    (T == u64 && result == 0xFFFFFFFFFFFFFFFFu64) ||
-    (T == i8 && result == 0x7Fi8) ||
-    (T == i16 && result == 0x7FFFi16) ||
-    (T == i32 && result == 0x7FFFFFFFi32) ||
-    (T == i64 && result == 0x7FFFFFFFFFFFFFFFi64)
+requires carrier::<T>().fixed_width && !carrier::<T>().qualified
+ensures result == bounds::<T>().maximum
 {
-    transition {
-        T == u8 -> (0xFFu8),
-        T == u16 -> (0xFFFFu16),
-        T == u32 -> (0xFFFFFFFFu32),
-        T == u64 -> (0xFFFFFFFFFFFFFFFFu64),
-        T == i8 -> (0x7Fi8),
-        T == i16 -> (0x7FFFi16),
-        T == i32 -> (0x7FFFFFFFi32),
-        _ -> (0x7FFFFFFFFFFFFFFFi64)
-    }
+    bounds::<T>().maximum
 }
 
 public machine width_bits<T>() -> u64
-requires
-    T == u8 || T == u16 || T == u32 || T == u64 || T == i8 || T == i16 || T == i32 || T == i64
-ensures
-    (T == u8 && result == 8u64) ||
-    (T == u16 && result == 16u64) ||
-    (T == u32 && result == 32u64) ||
-    (T == u64 && result == 64u64) ||
-    (T == i8 && result == 8u64) ||
-    (T == i16 && result == 16u64) ||
-    (T == i32 && result == 32u64) ||
-    (T == i64 && result == 64u64)
+requires carrier::<T>().fixed_width && !carrier::<T>().qualified
+ensures result == carrier::<T>().width_bits
 {
-    transition {
-        T == u8 -> (8u64),
-        T == u16 -> (16u64),
-        T == u32 -> (32u64),
-        T == u64 -> (64u64),
-        T == i8 -> (8u64),
-        T == i16 -> (16u64),
-        T == i32 -> (32u64),
-        _ -> (64u64)
-    }
+    carrier::<T>().width_bits
 }
 
 public machine is_signed<T>() -> bool
-requires
-    T == u8 || T == u16 || T == u32 || T == u64 || T == i8 || T == i16 || T == i32 || T == i64
-ensures
-    (T == u8 && result == false) ||
-    (T == u16 && result == false) ||
-    (T == u32 && result == false) ||
-    (T == u64 && result == false) ||
-    (T == i8 && result == true) ||
-    (T == i16 && result == true) ||
-    (T == i32 && result == true) ||
-    (T == i64 && result == true)
+requires carrier::<T>().fixed_width && !carrier::<T>().qualified
+ensures result == carrier::<T>().signed
 {
-    transition {
-        T == u8 -> (false),
-        T == u16 -> (false),
-        T == u32 -> (false),
-        T == u64 -> (false),
-        T == i8 -> (true),
-        T == i16 -> (true),
-        T == i32 -> (true),
-        _ -> (true)
-    }
+    carrier::<T>().signed
 }
 
-// Classification of a runtime integer type: whether it is an integer, whether
-// it is signed, and whether it has a fixed width (as opposed to unbounded `i`
-// or `u`). Non-integer types (`bool`, `address`, floats, proof-only `Int`/`Nat`,
-// and nominal records) report `integer: false`. Type aliases and domain-
-// qualified types are classified by their underlying type.
+// Classification and semantic width metadata of a runtime integer type:
+// whether it is an integer, whether it is signed, whether it has a fixed
+// width (as opposed to unbounded `i` or `u`), whether it carries any domain
+// or arithmetic-policy qualification, and its semantic bit width (`0u64` when
+// not fixed-width). Non-integer types (`bool`, `address`, floats, proof-only
+// `Int`/`Nat`, and nominal records) report `integer: false`. Transparent
+// aliases keep their underlying type's classification and qualification.
 public data Carrier [copy] {
     integer: bool;
     signed: bool;
     fixed_width: bool;
+    qualified: bool;
+    width_bits: u64;
 }
 
-// Compiler primitive evaluated statically from `T`'s integer kind when its
-// fields are read in static conditions; the placeholder body is never run.
+// Compiler primitive evaluated statically from `T`'s integer kind and width
+// when its fields are read; the placeholder body is never run.
 public machine carrier<T>() -> Carrier {
-    Carrier { integer: false, signed: false, fixed_width: false }
+    Carrier {
+        integer: false,
+        signed: false,
+        fixed_width: false,
+        qualified: false,
+        width_bits: 0u64,
+    }
+}
+
+// Exact least and greatest representable values of an unqualified fixed-width
+// integer carrier `T`.
+public data Bounds<T> {
+    minimum: T;
+    maximum: T;
+}
+
+// Compiler primitive evaluated statically from `T`'s fixed integer endpoints
+// when its fields are read; the placeholder body is never run.
+public machine bounds<T>() -> Bounds<T>
+requires carrier::<T>().fixed_width && !carrier::<T>().qualified
+{
+    Bounds::<T> { minimum: 0, maximum: 0 }
 }
 
 // Type-classification helpers (`numeric_values.md`, "Integer carrier

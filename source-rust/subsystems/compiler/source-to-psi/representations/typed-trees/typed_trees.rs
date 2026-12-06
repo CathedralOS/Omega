@@ -71,7 +71,7 @@ pub struct TypedTrees {
         crate::source_state::ranking::RankingExpressionCustody,
     >,
     pub pending_const_range_endpoints:
-        std::collections::HashSet<crate::source_state::expression::ExpressionHandle>,
+        crate::storage::HandleSet<crate::source_state::expression::ExpressionNode>,
     pub constant_recipes: arena::RootedArena<constant_recipes::RetainedConstantRecipe>,
     pub constant_expression_contexts:
         arena::RootedArena<constant_recipes::ConstantExpressionContext>,

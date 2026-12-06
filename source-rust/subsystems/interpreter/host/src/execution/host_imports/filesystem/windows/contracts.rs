@@ -223,6 +223,25 @@ pub(super) fn select(
                 Signed(64),
                 Unsigned(32),
                 IntegerRecord {
+                    fields: &[Scalar(U, 64), Array(U, 8, 1016)],
+                    access: MutableBorrow,
+                },
+                Unsigned(32),
+            ],
+            Some(Signed(32)),
+            Effect::Query {
+                class: 14,
+                bytes: 1024,
+            },
+            false,
+        ),
+        (
+            b"kernel32.dll",
+            b"GetFileInformationByHandleEx",
+            &[
+                Signed(64),
+                Unsigned(32),
+                IntegerRecord {
                     fields: &[
                         Scalar(U, 64),
                         Scalar(U, 64),

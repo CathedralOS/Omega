@@ -1,1 +1,8 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["Disk"]}
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": [
+    "implementation exceeds the static requirement's authored service ceiling",
+    "its call of `BadLogger::log` contributes `Disk`"
+  ]
+}

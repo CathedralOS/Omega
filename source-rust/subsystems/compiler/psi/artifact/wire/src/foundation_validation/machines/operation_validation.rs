@@ -215,11 +215,12 @@ pub(in crate::foundation_validation) fn validate_structural_parameters(
     module: &TerminalModule,
     parameters: &[StructuralParameterDeclaration],
 ) -> Result<(), CodecError> {
-    let mut places = BTreeSet::new();
+    let mut places = Vec::with_capacity(parameters.len());
     for parameter in parameters {
-        if !places.insert(parameter.place) {
+        if places.contains(&parameter.place) {
             return malformed("structural parameters reuse a place identity");
         }
+        places.push(parameter.place);
         if !has_structural_type(module, parameter.structural_type) {
             return malformed("structural parameter references an unknown type");
         }
@@ -1182,14 +1183,15 @@ pub(in crate::foundation_validation) fn validate_claim_actions(
     arguments: &[StructuralArgument],
     claims: impl Iterator<Item = (ClaimId, u32)>,
 ) -> Result<(), CodecError> {
-    let mut transferred = BTreeSet::new();
+    let mut transferred = Vec::new();
     for (claim, argument_index) in claims {
         if arguments.get(argument_index as usize).is_none() {
             return malformed("claim action has an unknown structural argument index");
         }
-        if !transferred.insert(claim) {
+        if transferred.contains(&claim) {
             return malformed("claim action repeats a claim identity");
         }
+        transferred.push(claim);
         let declared = machine
             .entry_claims
             .iter()

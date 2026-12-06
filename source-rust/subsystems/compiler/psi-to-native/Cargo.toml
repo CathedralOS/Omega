@@ -27,7 +27,6 @@ psi-provider-selections = { path = "../psi/execution-inputs/providers" }
 psi-entry-memory = { path = "../psi/execution-inputs/entry-memory" }
 provider-demand = { path = "representations/admitted-native-inputs/provider-demand" }
 host-provider-inputs = { path = "representations/admitted-native-inputs/host-providers" }
-native-inputs = { package = "psi-to-admitted-native-inputs", path = "pipeline/00_admit/00_psi-to-admitted-native-inputs" }
 declaration-scope = { path = "../foundation/declaration-scope" }
 native-scalar-inputs = { path = "pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program/scalar-applications" }
 published-object-verification = { path = "verification/published-objects" }
@@ -39,7 +38,6 @@ frame-planning = { package = "post-allocation-machine-to-framed-machine", path =
 instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/01_select/05_target-operations-to-selected-instructions" }
 selected-rewrites = { package = "selected-instructions-to-selected-instructions", path = "pipeline/01_select/06_selected-instructions-to-selected-instructions" }
 allocation = { package = "selected-instructions-to-register-homes", path = "pipeline/02_allocate/07_selected-instructions-to-register-homes" }
-machine = { package = "register-homes-to-post-allocation-machine", path = "pipeline/02_allocate/08_register-homes-to-post-allocation-machine" }
 installation-admission = { path = "verification/installation-admission" }
 provider-admission = { path = "verification/provider-admission" }
 function-identity = { path = "representations/function-identity" }

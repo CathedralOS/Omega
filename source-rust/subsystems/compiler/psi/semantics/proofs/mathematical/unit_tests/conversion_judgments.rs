@@ -233,3 +233,222 @@ fn public_conversion_reuses_the_shared_types_formed_sort() {
         assert_eq!(budget.remaining(), 0);
     }
 }
+
+#[test]
+fn conversion_closes_delta_congruent_applications_without_unfolding_shared_head() {
+    let mut arena = TermArena::new();
+    let mut declarations = Vec::new();
+    let mut theory = crate::arithmetic::IntegerTheory::default();
+    let (core, _, _, pow2) = theory
+        .ensure_pow2_laws(&mut arena, &mut declarations)
+        .expect("emit integer pow2 theory");
+    let int = arena.insert(Term::Constant {
+        declaration: core.int,
+        levels: Vec::new(),
+    });
+    let dbl = arena.insert(Term::Constant {
+        declaration: core.int_double,
+        levels: Vec::new(),
+    });
+    let odd = arena.insert(Term::Constant {
+        declaration: core.int_odd,
+        levels: Vec::new(),
+    });
+    let mut cur = arena.insert(Term::Constant {
+        declaration: core.int_one,
+        levels: Vec::new(),
+    });
+    // Build named binary prefix chain 1 -> 2 -> 4 -> 8 -> 16.
+    let mut decl_8 = cur;
+    let mut decl_16_index = 0u32;
+    for step in 0..4 {
+        let body = apply(&mut arena, dbl, cur);
+        let index = declarations.len() as u32;
+        declarations.push(Declaration::definition(0, int, body));
+        cur = arena.insert(Term::Constant {
+            declaration: index,
+            levels: Vec::new(),
+        });
+        if step == 2 {
+            decl_8 = cur;
+        }
+        if step == 3 {
+            decl_16_index = index;
+        }
+    }
+    let decl_16 = cur;
+    let decl_17_body = apply(&mut arena, odd, decl_8);
+    let decl_17_index = declarations.len() as u32;
+    declarations.push(Declaration::definition(0, int, decl_17_body));
+    let decl_17 = arena.insert(Term::Constant {
+        declaration: decl_17_index,
+        levels: Vec::new(),
+    });
+
+    let signature = check_signature(&mut arena, &declarations, &mut default_budget())
+        .expect("valid integer pow2 signature");
+    let context = Context::empty().with_signature(signature);
+
+    let pow2_fn = arena.insert(Term::Constant {
+        declaration: pow2.int_pow2,
+        levels: Vec::new(),
+    });
+    let lhs = apply(&mut arena, pow2_fn, decl_16);
+    let expanded_16 = apply(&mut arena, dbl, decl_8);
+    let rhs = apply(&mut arena, pow2_fn, expanded_16);
+
+    // Positive: `int_pow2 decl_16 == int_pow2 (int_double decl_8)` closes in 1 delta step
+    // without unfolding `int_pow2` to 2^16 unary Nat constructors.
+    let mut one_step = Budget::new(1);
+    assert_eq!(
+        convertible(&mut arena, &context, lhs, rhs, int, &mut one_step),
+        Ok(true),
+    );
+    assert_eq!(one_step.remaining(), 0);
+
+    // Zero budget still reports StepCeiling honestly.
+    let mut zero_steps = Budget::new(0);
+    assert_eq!(
+        convertible(&mut arena, &context, lhs, rhs, int, &mut zero_steps),
+        Err(CoreError::StepCeiling),
+    );
+
+    // Retention is respected: holding `decl_16` opaque prevents unfolding it.
+    let mut retained_budget = Budget::new(256);
+    assert_eq!(
+        convertible_retaining(
+            &mut arena,
+            &context,
+            lhs,
+            rhs,
+            int,
+            &mut retained_budget,
+            &|index| index == decl_16_index || index == pow2.int_pow2,
+        ),
+        Ok(false),
+    );
+
+    // Completeness: a constant function with distinct arguments still falls back to WHNF.
+    let const_zero_ty = pi(&mut arena, int, int);
+    let int_zero = arena.insert(Term::Constant {
+        declaration: core.int_zero,
+        levels: Vec::new(),
+    });
+    let const_zero_body = lambda(&mut arena, int, int_zero);
+    let const_zero_idx = declarations.len() as u32;
+    declarations.push(Declaration::definition(0, const_zero_ty, const_zero_body));
+    let signature2 = check_signature(&mut arena, &declarations, &mut default_budget())
+        .expect("valid signature with const_zero");
+    let context2 = Context::empty().with_signature(signature2);
+    let const_zero = arena.insert(Term::Constant {
+        declaration: const_zero_idx,
+        levels: Vec::new(),
+    });
+    let cz_16 = apply(&mut arena, const_zero, decl_16);
+    let cz_17 = apply(&mut arena, const_zero, decl_17);
+    assert_eq!(
+        convertible(
+            &mut arena,
+            &context2,
+            cz_16,
+            cz_17,
+            int,
+            &mut default_budget()
+        ),
+        Ok(true),
+    );
+
+    // Negative twin: distinct arguments `int_pow2 decl_16` vs `int_pow2 decl_17` never equate.
+    let bad_rhs = apply(&mut arena, pow2_fn, decl_17);
+    assert_eq!(
+        convertible_retaining(
+            &mut arena,
+            &context,
+            lhs,
+            bad_rhs,
+            int,
+            &mut Budget::new(256),
+            &|index| index == pow2.int_pow2,
+        ),
+        Ok(false),
+    );
+}
+
+#[test]
+fn speculative_spine_preserves_dependent_argument_typing_on_fallback() {
+    let mut arena = TermArena::new();
+    let two_ty = two(&mut arena);
+    let zero = two_zero(&mut arena);
+    let one = two_one(&mut arena);
+    let sort0 = type_sort(&mut arena, 0);
+    let two_to_two = pi(&mut arena, two_ty, two_ty);
+
+    // T(b: Two) := case_two (λ_. Type0) Two (Two -> Two) b
+    let b0 = arena.insert(Term::Variable(0));
+    let ty_motive = lambda(&mut arena, two_ty, sort0);
+    let family_at_b = arena.insert(Term::CaseTwo {
+        motive: ty_motive,
+        zero_branch: two_ty,
+        one_branch: two_to_two,
+        scrutinee: b0,
+    });
+    let family_to_two = pi(&mut arena, family_at_b, two_ty);
+    let dep_ty = pi(&mut arena, two_ty, family_to_two);
+
+    // c := λ(b: Two). case_two (λb. T(b) -> Two) (λ(x: Two). x) (λ(f: Two -> Two). f Zero) b
+    let case_motive = lambda(&mut arena, two_ty, family_to_two);
+    let zero_branch = lambda(&mut arena, two_ty, b0);
+    let apply_f_zero = apply(&mut arena, b0, zero);
+    let one_branch = lambda(&mut arena, two_to_two, apply_f_zero);
+    let c_case = arena.insert(Term::CaseTwo {
+        motive: case_motive,
+        zero_branch,
+        one_branch,
+        scrutinee: b0,
+    });
+    let c_body = lambda(&mut arena, two_ty, c_case);
+
+    let declarations = vec![Declaration::definition(0, dep_ty, c_body)];
+    let signature =
+        check_signature(&mut arena, &declarations, &mut default_budget()).expect("valid dep fn");
+    let context = Context::empty().with_signature(signature);
+    let c = arena.insert(Term::Constant {
+        declaration: 0,
+        levels: Vec::new(),
+    });
+
+    let c_zero = apply(&mut arena, c, zero);
+    let lhs = apply(&mut arena, c_zero, zero);
+
+    let const_zero_fn = lambda(&mut arena, two_ty, zero);
+    let const_one_fn = lambda(&mut arena, two_ty, one);
+    let c_one = apply(&mut arena, c, one);
+    let rhs_equal = apply(&mut arena, c_one, const_zero_fn);
+    let rhs_distinct = apply(&mut arena, c_one, const_one_fn);
+
+    // Positive: `c Zero Zero` and `c One (λ_. Zero)` both reduce to `Zero`.
+    assert_eq!(
+        convertible(
+            &mut arena,
+            &context,
+            lhs,
+            rhs_equal,
+            two_ty,
+            &mut default_budget()
+        ),
+        Ok(true),
+    );
+    // Negative twin: `c Zero Zero` and `c One (λ_. One)` reduce to `Zero` vs `One`,
+    // never failing with a type error while probing the mismatched second argument.
+    assert_eq!(
+        convertible(
+            &mut arena,
+            &context,
+            lhs,
+            rhs_distinct,
+            two_ty,
+            &mut default_budget()
+        ),
+        Ok(false),
+    );
+}

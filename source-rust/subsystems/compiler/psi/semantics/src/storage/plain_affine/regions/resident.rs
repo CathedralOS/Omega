@@ -378,11 +378,16 @@ impl Analysis<'_> {
                         | StructuralPathSegment::RuntimeIndex { .. }
                 )
             })
-            || (accessor.kind != Kind::Read && !target.exclusive)
         {
-            return Err(Error::unsupported(
-                "resident field transfer lost its exclusive backing or declared field",
+            return Err(Error::malformed(
+                "resident field transfer lost its declared schema or field",
             ));
+        }
+        if accessor.kind != Kind::Read && !target.exclusive {
+            return Err(Error::Violation {
+                detail: "resident field transfer has no exclusive backing",
+                site: Some(site),
+            });
         }
         let value =
             crate::runtime_structural_path_tip(self.types.iter(), accessor.schema, &slot.path);
@@ -430,20 +435,22 @@ impl Analysis<'_> {
                 v.multiplicity,
                 v.owns_linear_claim,
             ) {
-                return Err(Error::unsupported(
-                    "stable write displaces a nondiscardable value; use swap",
-                ));
+                return Err(Error::Violation {
+                    detail: "stable write displaces a nondiscardable value; use swap",
+                    site: Some(site),
+                });
             }
         }
         if accessor.kind == Kind::Take {
             let path = canonical_affine_inline_region(self.types, accessor.schema, &slot.path)
-                .ok_or(Error::unsupported(
+                .ok_or(Error::malformed(
                     "stable take lacks an exact resident payload path",
                 ))?;
             if !self.check_nominal_ancestors(accessor.schema, None, &path)? {
-                return Err(Error::unsupported(
-                    "stable take crosses an intact nominal wrapper",
-                ));
+                return Err(Error::Violation {
+                    detail: "stable take crosses an intact nominal wrapper",
+                    site: Some(site),
+                });
             }
         }
         for replacement in replacements {
@@ -478,5 +485,106 @@ impl Analysis<'_> {
             state.residents.0.insert(slot, Field::Installed(bindings));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{BoundaryMachineId, ValueId};
+    use terminal_psi::{Operation, OperationKind, OperationResult, TerminalIdentityIndex};
+
+    #[test]
+    fn resident_operation_classifies_schema_defects_and_ownership_violations() {
+        let mut types = super::super::tests::reconvergence_types();
+        types[1].multiplicity = terminal_psi::StructuralMultiplicity::Affine;
+        types[1].owns_linear_claim = true;
+
+        let place = PlaceId::new(1).unwrap();
+        let op = Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::BoundaryCall {
+                boundary: BoundaryMachineId::new(1).unwrap(),
+                arguments: vec![ValueId::new(1).unwrap()],
+                structural_arguments: vec![],
+                completion_receipts: vec![],
+                requirement_obligations: vec![],
+            },
+        );
+        let accessor = placed::StableAccessor {
+            kind: Kind::Write,
+            carrier: types[0].id,
+            schema: types[0].id,
+            field: TerminalIdentityIndex(1),
+        };
+        let make_location = |field, exclusive| Location {
+            slot: Slot {
+                owner: Owner {
+                    place,
+                    path: vec![],
+                },
+                carrier: types[0].id,
+                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(field))],
+            },
+            exclusive,
+        };
+        let fresh_state = || State {
+            erased_sources: Default::default(),
+            regions: vec![Some(Region::new(true))],
+            active: vec![place],
+            claims: Default::default(),
+            residents: Default::default(),
+        };
+
+        let mut check = super::super::tests::owned_analysis(&types);
+
+        // 1. Mismatched field reports Malformed.
+        assert!(matches!(
+            check.resident_operation(
+                &mut fresh_state(),
+                &op,
+                accessor,
+                &[],
+                make_location(2, true),
+                true,
+            ),
+            Err(Error::Malformed {
+                detail: "resident field transfer lost its declared schema or field",
+                ..
+            })
+        ));
+
+        // 2. Non-exclusive backing reports Violation.
+        assert!(matches!(
+            check.resident_operation(
+                &mut fresh_state(),
+                &op,
+                accessor,
+                &[],
+                make_location(1, false),
+                true,
+            ),
+            Err(Error::Violation {
+                detail: "resident field transfer has no exclusive backing",
+                ..
+            })
+        ));
+
+        // 3. Displacing a nondiscardable resident field reports Violation.
+        assert!(matches!(
+            check.resident_operation(
+                &mut fresh_state(),
+                &op,
+                accessor,
+                &[],
+                make_location(1, true),
+                true,
+            ),
+            Err(Error::Violation {
+                detail: "stable write displaces a nondiscardable value; use swap",
+                ..
+            })
+        ));
     }
 }

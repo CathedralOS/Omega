@@ -112,6 +112,17 @@ impl TypeCopy<'_, '_, '_> {
                 .retain_array_extent_argument(copied, argument)
                 .expect("copied array extent child");
         }
+        if let Some((family, argument)) = self
+            .source
+            .type_reference_table
+            .integer_family_argument(reference)
+        {
+            let argument = self.ty(argument);
+            self.target
+                .type_reference_table
+                .retain_integer_family_argument(copied, family, argument)
+                .expect("copied integer family width child");
+        }
         let source_owner = Handle::from_parts(reference.arena_index(), reference.generation());
         let target_owner = Handle::from_parts(copied.arena_index(), copied.generation());
         let source = &self.source.type_reference_table;
@@ -255,6 +266,13 @@ impl TypeRemap<'_, '_> {
             .type_reference_table
             .array_extent_argument(reference);
         if argument.is_valid() {
+            self.ty(argument);
+        }
+        if let Some((_, argument)) = self
+            .target
+            .type_reference_table
+            .integer_family_argument(reference)
+        {
             self.ty(argument);
         }
         let applications = self

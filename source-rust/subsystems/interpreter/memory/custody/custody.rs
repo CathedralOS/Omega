@@ -22,7 +22,7 @@ pub(crate) mod windows {
     use crate::engine::custody::{project_structural_value, verified_structural_place};
     use crate::engine::execution::{LiveClaim, TerminalExecution};
     use semantic_vocabulary::{ClaimId, PlaceId};
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
     use terminal_psi::{
         StructuralAccess, StructuralAffineDiscard, StructuralArgument, StructuralMultiplicity,
         StructuralOperationResult, StructuralPathSegment,
@@ -161,7 +161,7 @@ pub(crate) mod windows {
             hole: &StructuralRuntimePlace,
             result: &StructuralOperationResult,
             frontier: &mut BTreeSet<StructuralAffineDiscard>,
-        ) -> Result<BTreeMap<ClaimId, LiveClaim>, TerminalInterpretError> {
+        ) -> Result<crate::SortedIdMap<ClaimId, LiveClaim>, TerminalInterpretError> {
             let selected = crate::boundary::values::TerminalStructuralValue {
                 opaque_identity: hole.opaque_identity,
                 structural_type: result.structural_type,
@@ -223,7 +223,7 @@ pub(crate) mod windows {
 
         pub(crate) fn stage_window_store_claims(
             &self,
-            claims: &mut BTreeMap<ClaimId, LiveClaim>,
+            claims: &mut crate::SortedIdMap<ClaimId, LiveClaim>,
             destination: PlaceId,
             storage: &crate::boundary::values::TerminalStructuralValue,
             path: &[StructuralPathSegment],
@@ -315,7 +315,7 @@ use terminal_psi::{
 };
 
 pub(crate) fn bind_result_claim(
-    live_claims: &mut BTreeMap<ClaimId, crate::engine::execution::LiveClaim>,
+    live_claims: &mut crate::SortedIdMap<ClaimId, crate::engine::execution::LiveClaim>,
     binding: &StructuralResultClaimBinding,
     result: &StructuralOperationResult,
 ) -> Result<(), TerminalInterpretError> {
@@ -331,7 +331,10 @@ pub(crate) fn bind_result_claim(
     Ok(())
 }
 
-pub(crate) fn place_is_claimed(claims: &BTreeMap<ClaimId, LiveClaim>, place: PlaceId) -> bool {
+pub(crate) fn place_is_claimed(
+    claims: &crate::SortedIdMap<ClaimId, LiveClaim>,
+    place: PlaceId,
+) -> bool {
     claims.values().any(|claim| claim.place == Some(place))
 }
 
@@ -504,7 +507,7 @@ pub(crate) fn commit_cleanup_action(
         crate::storage::element_views::ElementView,
     >,
     frontier: &mut BTreeSet<StructuralAffineDiscard>,
-    live_claims: &mut BTreeMap<ClaimId, LiveClaim>,
+    live_claims: &mut crate::SortedIdMap<ClaimId, LiveClaim>,
     retired_homes: &mut Vec<(
         PlaceId,
         TerminalStructuralValue,
@@ -582,7 +585,7 @@ pub(crate) fn retire_cleanup_home(
     values: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
     scalar_arrays: &mut crate::storage::scalar_array::ScalarArrayBindings,
     frontier: &mut BTreeSet<StructuralAffineDiscard>,
-    claims: &BTreeMap<ClaimId, LiveClaim>,
+    claims: &crate::SortedIdMap<ClaimId, LiveClaim>,
     place: PlaceId,
 ) -> Result<(), TerminalInterpretError> {
     if place_is_claimed(claims, place) {
@@ -626,7 +629,7 @@ pub(crate) fn decompose_owned_subject(
     references: &BTreeMap<StructuralRuntimePlace, crate::storage::reference::ReferenceReferent>,
     cases: &impl CaseSelections,
     frontier: &mut BTreeSet<StructuralAffineDiscard>,
-    claims: &mut BTreeMap<ClaimId, LiveClaim>,
+    claims: &mut crate::SortedIdMap<ClaimId, LiveClaim>,
     subject: &StructuralArgument,
     structural_type: StructuralTypeId,
 ) -> Result<(), TerminalInterpretError> {
@@ -822,8 +825,8 @@ pub(crate) fn bind_entry_claims(
     content_entry_claims: &[terminal_psi::ContentEntryClaim],
     parameters: &[StructuralParameterDeclaration],
     values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
-) -> Result<BTreeMap<ClaimId, LiveClaim>, TerminalInterpretError> {
-    let mut claims = BTreeMap::new();
+) -> Result<crate::SortedIdMap<ClaimId, LiveClaim>, TerminalInterpretError> {
+    let mut claims = crate::SortedIdMap::new();
     for entry_claim in entry_claims {
         let parameter = parameters
             .iter()
@@ -849,21 +852,23 @@ pub(crate) fn bind_entry_claims(
         let parameter = parameters
             .iter()
             .find(|parameter| parameter.place == entry_claim.input.root);
-        claims.entry(entry_claim.claim).or_insert(LiveClaim {
-            place: parameter.map(|_| entry_claim.input.root),
-            path: Vec::new(),
-            multiplicity: parameter.map(|parameter| parameter.multiplicity),
-        });
+        claims.or_insert(
+            entry_claim.claim,
+            LiveClaim {
+                place: parameter.map(|_| entry_claim.input.root),
+                path: Vec::new(),
+                multiplicity: parameter.map(|parameter| parameter.multiplicity),
+            },
+        );
     }
     Ok(claims)
 }
 
 pub(crate) fn verified_structural_place<'v, V: 'v>(
-    values: &'v impl std::borrow::Borrow<BTreeMap<PlaceId, V>>,
+    values: &'v RuntimeRows<PlaceId, V>,
     place: PlaceId,
 ) -> Result<&'v V, TerminalInterpretError> {
     values
-        .borrow()
         .get(&place)
         .ok_or(TerminalInterpretError::VerifiedStructuralPlaceMissing(
             place,
@@ -977,19 +982,25 @@ pub(crate) fn transfer_claims(
         StructuralTypeDeclaration,
     >,
     structural_cases: &impl CaseSelections,
-    caller_claims: &BTreeMap<ClaimId, LiveClaim>,
+    caller_claims: &crate::SortedIdMap<ClaimId, LiveClaim>,
     caller_arguments: &[StructuralArgument],
     transfers: &[ClaimTransfer],
     callee_parameters: &[StructuralParameterDeclaration],
     callee_entry_claims: &[EntryClaim],
     callee_content_entry_claims: &[terminal_psi::ContentEntryClaim],
     callee_values: &RuntimeRows<PlaceId, TerminalStructuralValue>,
-) -> Result<(BTreeMap<ClaimId, LiveClaim>, BTreeMap<ClaimId, LiveClaim>), TerminalInterpretError> {
+) -> Result<
+    (
+        crate::SortedIdMap<ClaimId, LiveClaim>,
+        crate::SortedIdMap<ClaimId, LiveClaim>,
+    ),
+    TerminalInterpretError,
+> {
     if caller_arguments.len() != callee_parameters.len()
         || transfers
             .iter()
             .map(|transfer| transfer.claim)
-            .collect::<BTreeSet<_>>()
+            .collect::<crate::SortedIdSet<_>>()
             .len()
             != transfers.len()
     {
@@ -1059,7 +1070,7 @@ pub(crate) fn transfer_claims(
     }
 
     let mut remaining = caller_claims.clone();
-    let mut callee_claims = BTreeMap::new();
+    let mut callee_claims = crate::SortedIdMap::new();
     for (argument_index, expected) in expected_by_argument {
         let actual = &actual_by_argument[&argument_index];
         if actual.len() != expected.len() {
@@ -1126,26 +1137,29 @@ pub(crate) fn transfer_claims(
         {
             continue;
         }
-        callee_claims.entry(entry_claim.claim).or_insert(LiveClaim {
-            place: None,
-            path: Vec::new(),
-            multiplicity: None,
-        });
+        callee_claims.or_insert(
+            entry_claim.claim,
+            LiveClaim {
+                place: None,
+                path: Vec::new(),
+                multiplicity: None,
+            },
+        );
     }
     Ok((remaining, callee_claims))
 }
 
 pub(crate) fn rebind_structural_result_claims<'a>(
-    caller_claims: &BTreeMap<ClaimId, LiveClaim>,
+    caller_claims: &crate::SortedIdMap<ClaimId, LiveClaim>,
     held_at: impl Fn(ClaimId) -> Option<&'a LiveClaim>,
     source: PlaceId,
     result: &StructuralOperationResult,
     returned_claims: &[StructuralResultClaimBinding],
-) -> Result<BTreeMap<ClaimId, LiveClaim>, TerminalInterpretError> {
+) -> Result<crate::SortedIdMap<ClaimId, LiveClaim>, TerminalInterpretError> {
     let mut unmatched = returned_claims
         .iter()
         .map(|binding| binding.claim)
-        .collect::<BTreeSet<_>>();
+        .collect::<crate::SortedIdSet<_>>();
     if unmatched.len() != returned_claims.len() || returned_claims.len() != result.claims.len() {
         return Err(TerminalInterpretError::ClaimTransferMismatch);
     }
@@ -1207,10 +1221,10 @@ pub(crate) fn validate_boundary_requirements<'value>(
 }
 
 pub(crate) fn complete_claims(
-    caller_claims: &BTreeMap<ClaimId, LiveClaim>,
+    caller_claims: &crate::SortedIdMap<ClaimId, LiveClaim>,
     caller_arguments: &[StructuralArgument],
     receipts: &[CompletionReceipt],
-) -> Result<BTreeMap<ClaimId, LiveClaim>, TerminalInterpretError> {
+) -> Result<crate::SortedIdMap<ClaimId, LiveClaim>, TerminalInterpretError> {
     let held = caller_claims
         .iter()
         .filter_map(|(&claim, live)| Some((claim, live.place?, live.path.as_slice())));

@@ -1,1 +1,8 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["terminat"]}
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "recursive machine-call cycle has no ordinary termination proof",
+    "machine `main` guarantees termination and reaches the cycle through `loop_step`"
+  ]
+}

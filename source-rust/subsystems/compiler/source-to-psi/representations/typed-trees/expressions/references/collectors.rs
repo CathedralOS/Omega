@@ -167,11 +167,11 @@ pub(super) fn visit_machine_value_dependencies(
 
 pub struct ProgramReferences {
     pub declarations: Vec<SymbolHandle>,
-    pub symbols: HashSet<SymbolHandle>,
-    pub callable_uses: HashSet<SymbolHandle>,
-    pub descriptor_symbols: HashSet<SymbolHandle>,
-    pub expressions: HashSet<ExpressionHandle>,
-    pub statements: HashSet<StatementHandle>,
+    pub symbols: crate::storage::HandleSet<symbols::Symbol>,
+    pub callable_uses: crate::storage::HandleSet<symbols::Symbol>,
+    pub descriptor_symbols: crate::storage::HandleSet<symbols::Symbol>,
+    pub expressions: crate::storage::HandleSet<ExpressionNode>,
+    pub statements: crate::storage::HandleSet<StatementNode>,
     pub type_references: Vec<TypeReferenceHandle>,
     pub proof_facts: Vec<arena::Handle<ProofFact>>,
     pub authored_selection_occurrences:
@@ -181,22 +181,23 @@ pub struct ProgramReferences {
 pub(super) struct ReferenceCollector {
     pub(super) selection: DeclarationSelection,
     pub(super) declarations: Vec<SymbolHandle>,
-    pub(super) symbols: HashSet<SymbolHandle>,
-    pub(super) callable_uses: HashSet<SymbolHandle>,
-    pub(super) descriptor_symbols: HashSet<SymbolHandle>,
+    pub(super) symbols: crate::storage::HandleSet<symbols::Symbol>,
+    pub(super) callable_uses: crate::storage::HandleSet<symbols::Symbol>,
+    pub(super) descriptor_symbols: crate::storage::HandleSet<symbols::Symbol>,
     pub(super) classify_static_arguments: Option<StaticArgumentClassifier>,
     pub(super) skip_proof_operands: bool,
     pub(super) skip_published_data_layouts: bool,
-    pub(super) statements: HashSet<StatementHandle>,
-    pub(super) expressions: HashSet<ExpressionHandle>,
+    pub(super) statements: crate::storage::HandleSet<StatementNode>,
+    pub(super) expressions: crate::storage::HandleSet<ExpressionNode>,
     pub(super) track_new_expressions: bool,
-    pub(super) new_expressions: HashSet<ExpressionHandle>,
-    pub(super) types: HashSet<TypeReferenceHandle>,
+    pub(super) new_expressions: crate::storage::HandleSet<ExpressionNode>,
+    pub(super) types: crate::storage::HandleSet<TypeReferenceNode>,
     pub(super) describing_alias_arguments: bool,
-    pub(super) alias_argument_types: HashSet<TypeReferenceHandle>,
-    pub(super) alias_argument_expressions: HashSet<ExpressionHandle>,
-    pub(super) facts: HashSet<arena::Handle<ProofFact>>,
-    pub(super) mathematical_types: HashSet<MathematicalTypeHandle>,
+    pub(super) alias_argument_types: crate::storage::HandleSet<TypeReferenceNode>,
+    pub(super) alias_argument_expressions: crate::storage::HandleSet<ExpressionNode>,
+    pub(super) facts: crate::storage::HandleSet<ProofFact>,
+    pub(super) mathematical_types:
+        crate::storage::HandleSet<crate::source_state::mathematical::MathematicalType>,
     pub(super) authored_selection_occurrences:
         HashSet<crate::source_state::AuthoredDeclarationSelectionOccurrenceId>,
 }
@@ -460,7 +461,9 @@ pub(super) struct TypeOccurrences {
     pub(super) outer_owners: Vec<SymbolHandle>,
     pub(super) types: Vec<TypeOccurrence>,
     pub(super) requirement_applications: Vec<TypeOccurrence>,
-    pub(super) applications: HashSet<StaticMachineApplicationHandle>,
+    pub(super) applications: crate::storage::HandleSet<
+        crate::source_state::static_applications::StaticMachineApplication,
+    >,
     // Set for owner queries, which read only the seen tables below.
     pub(super) operand_owners_only: bool,
     // A parallel owner walk visits only these selected declarations, counted
@@ -684,7 +687,7 @@ pub(super) fn collect_program_references_from(
     finish_references(roots)
 }
 
-pub(super) fn finish_references(roots: ReferenceCollector) -> ProgramReferences {
+pub(super) fn finish_references(mut roots: ReferenceCollector) -> ProgramReferences {
     let mut type_references = roots
         .types
         .into_iter()
@@ -694,16 +697,13 @@ pub(super) fn finish_references(roots: ReferenceCollector) -> ProgramReferences 
     type_references.dedup();
     let mut proof_facts = roots.facts.into_iter().collect::<Vec<_>>();
     proof_facts.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
+    roots.expressions.extend(roots.alias_argument_expressions);
     ProgramReferences {
         callable_uses: roots.callable_uses,
         declarations: roots.declarations,
         symbols: roots.symbols,
         descriptor_symbols: roots.descriptor_symbols,
-        expressions: roots
-            .expressions
-            .into_iter()
-            .chain(roots.alias_argument_expressions)
-            .collect(),
+        expressions: roots.expressions,
         statements: roots.statements,
         type_references,
         proof_facts,

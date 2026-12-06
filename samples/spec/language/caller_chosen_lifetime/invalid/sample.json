@@ -1,1 +1,8 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["lifetime"]}
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "a result lifetime relates the returned view to the input of that lifetime",
+    "while reading the body of `leak`"
+  ]
+}

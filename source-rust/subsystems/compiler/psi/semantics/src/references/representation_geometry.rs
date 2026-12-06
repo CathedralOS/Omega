@@ -336,6 +336,54 @@ pub fn validate_reference_view_target(
     Ok(())
 }
 
+/// Minimum guaranteed alignment of `(source, path)` implied by its enclosing
+/// storage layout across every admitted target realization in `module`, without
+/// clamping to a smaller leaf type alignment (such as `[u8; 512]` inside a
+/// 16-byte-aligned `LayoutStorage`).
+pub fn guaranteed_module_storage_alignment(
+    module: &TerminalModule,
+    source: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Option<u64> {
+    let ViewLayouts {
+        inputs,
+        applications,
+    } = view_layouts(module, source, source).ok()?;
+    let Some(inputs) = inputs else {
+        let mut geometry =
+            ReferenceStorageGeometry::new(module.types.structural_types.iter(), |application| {
+                Err(StorageGeometryError::UnresolvedExtent(application))
+            });
+        return geometry.guaranteed_storage_alignment(source, path);
+    };
+    if inputs.is_empty() {
+        return None;
+    }
+    let mut minimum: Option<u64> = None;
+    for input in inputs {
+        let records = RetainedLayout { module, input };
+        for application in &applications {
+            if !application.target_inputs.contains(input)
+                || records
+                    .realization(application.record, application.id)
+                    .is_err()
+            {
+                return None;
+            }
+        }
+        let carriers = target_carriers(input)?;
+        let mut geometry =
+            ReferenceStorageGeometry::new(module.types.structural_types.iter(), |application| {
+                Err(StorageGeometryError::UnresolvedExtent(application))
+            })
+            .with_target_carriers(Some(carriers))
+            .with_record_storage(records);
+        let aligned = geometry.guaranteed_storage_alignment(source, path)?;
+        minimum = Some(minimum.map_or(aligned, |prev| prev.min(aligned)));
+    }
+    minimum
+}
+
 struct ViewLayouts<'a> {
     inputs: Option<&'a [TargetLayoutInput]>,
     applications: Vec<&'a TargetLayoutApplication>,

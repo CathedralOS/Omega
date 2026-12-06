@@ -108,7 +108,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine sample_guard(main: @mutable Main) terminates? {
         transition main.sample >= 0 && main.sample < 9 { true -> calculate(main), false -> symmetry_guard(main, 0) }
     }
-    machine calculate(main: @mutable Main) terminates? {
+    machine calculate(main: @mutable Main) requires main.sample >= 0 && main.sample < 9 terminates? {
         let ordinal: f64 = |float_operations|::F64::from_i32(main.sample);
         let direction: f64 = -1.0 + ordinal * 0.25;
         main.power = |array|::pattern_power(@main.geometry, direction);
@@ -153,7 +153,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine symmetry_guard(main: @mutable Main, index: i32) terminates? {
         transition index >= 0 && index < 4 { true -> symmetry_pair(main, index), false -> diagnostic(main) }
     }
-    machine symmetry_pair(main: @mutable Main, index: i32) terminates? {
+    machine symmetry_pair(main: @mutable Main, index: i32) requires index >= 0 && index < 4 terminates? {
         let mirror: i32 = 8 - index;
         let difference: f64 = |math|::abs_f64(main.powers[index] - main.powers[mirror]);
         main.symmetry = |math|::max_f64(main.symmetry, difference);

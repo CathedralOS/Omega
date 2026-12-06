@@ -1,40 +1,60 @@
-// Boundary tests verifying that `terminal-runtime` borrows produced Terminal
-// storage without re-decoding and that `compiler` does not depend on runtime crates.
+// Boundary test verifying that `terminal-runtime` borrows produced Terminal
+// storage directly without re-decoding via `TerminalProgram::load`.
+// Cargo dependency boundaries between `compiler`, `omega`, `terminal-runtime`,
+// and `terminal-interpreter` are enforced by `mbx xtask check-boundary`.
 
-#[test]
-fn runtime_borrows_the_produced_terminal_storage() {
-    let source = include_str!("execution/execution.rs");
-    assert!(source.contains("TerminalProgram::borrow(artifact).map_err("));
-    assert!(!source.contains("TerminalProgram::load("));
-    assert!(!source.contains("semantic_bytes()"));
+use crate::embedding::HostedTerminalProgram;
+use crate::{
+    TerminalDomainExitDelegation, TerminalFilesystemDelegation, TerminalNativeServiceDelegation,
+    TerminalProgramLaunchDelegation, TerminalRuntimeError, TerminalRuntimeRequest,
+};
+
+fn bare_request(
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+) -> TerminalRuntimeRequest<'_> {
+    TerminalRuntimeRequest {
+        entry: None,
+        native_provider: None,
+        native_services: TerminalNativeServiceDelegation::Unprovided,
+        filesystem: TerminalFilesystemDelegation::Unprovided,
+        x86_flags: None,
+        memory_ordering: None,
+        artifact,
+        target: None,
+        provisions: None,
+        provider_proposal: None,
+        work_budget: 0,
+        domain_exit: TerminalDomainExitDelegation::Unprovided,
+        output_limits: None,
+        standard_input: None,
+        clock: None,
+        program_launch: TerminalProgramLaunchDelegation::Unprovided,
+        guest_arguments: Vec::new(),
+        containment: None,
+    }
 }
 
 #[test]
-fn compilation_and_cli_do_not_own_runtime_integration() {
-    let compiler = include_str!("../../../compiler/compiler.rs");
-    assert!(!compiler.contains("pub mod runtime"));
-    let manifest = include_str!("../../../compiler/Cargo.toml");
-    let production = manifest.split("[dev-dependencies]").next().unwrap();
-    assert!(!production.contains("terminal-interpreter ="));
-    assert!(!production.contains("terminal-runtime ="));
-    // A test may drive the interpreter directly; the CLI itself reaches it only through the runtime.
-    let cli = include_str!("../../../../application/Cargo.toml");
-    let cli_production = cli.split("[dev-dependencies]").next().unwrap();
-    assert!(!cli_production.contains("terminal-interpreter ="));
-    assert!(cli_production.contains("terminal-runtime ="));
-    let runtime = include_str!("../Cargo.toml");
-    assert!(!runtime.lines().any(|line| line.starts_with("compiler =")));
-    for line in runtime.lines().filter(|line| line.contains("/pipeline/")) {
-        assert_eq!(
-            line,
-            r#"target-vocabulary = { path = "../../compiler/psi-to-native/representations/target-operations/target-vocabulary" }"#,
-            "the only shared native pipeline dependency is the target vocabulary"
-        );
-    }
-    assert!(
-        !runtime
-            .lines()
-            .any(|line| line.starts_with("provider-admission ="))
+fn runtime_borrows_the_produced_terminal_storage() {
+    let module = terminal_psi::TerminalModule::declarations();
+    let record = terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
+    let produced =
+        terminal_codec::CanonicalTerminalArtifact::from_parts(module, record, None).unwrap();
+    let reopened =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&produced.to_bytes()).unwrap();
+
+    // `TerminalProgram::borrow` refuses reopened bytes that lack host producer
+    // trust; a re-decoding `TerminalProgram::load` path would bypass this check.
+    let refused = HostedTerminalProgram::prepare(bare_request(&reopened));
+    assert!(matches!(
+        refused,
+        Err(TerminalRuntimeError::InvalidProvision(message))
+            if message.contains("host's authorization")
+    ));
+
+    let prepared = HostedTerminalProgram::prepare(bare_request(&produced)).unwrap();
+    assert_eq!(
+        prepared.program().terminal_psi(),
+        produced.view().identity()
     );
-    assert!(!runtime.contains("products ="));
 }

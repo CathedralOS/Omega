@@ -3406,6 +3406,15 @@ public machine ieee_f64_to_f32(a: u64) -> u64 terminates? {
     }
 }
 
+machine decode_f64_exp(er: u64) -> i64
+requires er <= 2047
+ensures result >= -1022, result <= 1024 terminates? {
+    transition er == 0 {
+        true -> -1022,
+        _ -> (er as i64) - 1023
+    }
+}
+
 public machine ieee_f64_add(a: u64, b: u64) -> u64 terminates? {
     let sa: u64 = (a >> 63) & 1;
     let sb: u64 = (b >> 63) & 1;
@@ -3425,8 +3434,8 @@ public machine ieee_f64_add(a: u64, b: u64) -> u64 terminates? {
     }
     machine add_fin(sa: u64, ea_r: u64, fa: u64, sb: u64, eb_r: u64, fb: u64) -> u64
     requires ea_r <= 2047, eb_r <= 2047 terminates? {
-        let ea: i64 = match ea_r == 0 { true -> -1022, _ -> (ea_r as i64) - 1023 };
-        let eb: i64 = match eb_r == 0 { true -> -1022, _ -> (eb_r as i64) - 1023 };
+        let ea: i64 = decode_f64_exp(ea_r);
+        let eb: i64 = decode_f64_exp(eb_r);
         let ma_raw: u64 = match ea_r == 0 { true -> fa, _ -> (4503599627370496u64 | fa) };
         let ma: u64 = shl_w(ma_raw, 10);
         let mb_raw: u64 = match eb_r == 0 { true -> fb, _ -> (4503599627370496u64 | fb) };
@@ -3482,8 +3491,8 @@ public machine ieee_f64_mul(a: u64, b: u64) -> u64 terminates? {
     }
     machine mul_fin(sr: u64, ea_r: u64, fa: u64, eb_r: u64, fb: u64) -> u64
     requires ea_r <= 2047, eb_r <= 2047 terminates? {
-        let ea: i64 = match ea_r == 0 { true -> -1022, _ -> (ea_r as i64) - 1023 };
-        let eb: i64 = match eb_r == 0 { true -> -1022, _ -> (eb_r as i64) - 1023 };
+        let ea: i64 = decode_f64_exp(ea_r);
+        let eb: i64 = decode_f64_exp(eb_r);
         let ma_raw: u64 = match ea_r == 0 { true -> fa, _ -> (4503599627370496u64 | fa) };
         let ma: u64 = shl_w(ma_raw, 11);
         let mb_raw: u64 = match eb_r == 0 { true -> fb, _ -> (4503599627370496u64 | fb) };
@@ -3560,9 +3569,9 @@ public machine ieee_f64_fma(a: u64, b: u64, c: u64) -> u64 terminates? {
     }
     machine fma_fin(sp: u64, ea_r: u64, fa: u64, eb_r: u64, fb: u64, sc: u64, ec_r: u64, fc: u64) -> u64
     requires ea_r <= 2047, eb_r <= 2047, ec_r <= 2047 terminates? {
-        let ea: i64 = match ea_r == 0 { true -> -1022, _ -> (ea_r as i64) - 1023 };
-        let eb: i64 = match eb_r == 0 { true -> -1022, _ -> (eb_r as i64) - 1023 };
-        let ec: i64 = match ec_r == 0 { true -> -1022, _ -> (ec_r as i64) - 1023 };
+        let ea: i64 = decode_f64_exp(ea_r);
+        let eb: i64 = decode_f64_exp(eb_r);
+        let ec: i64 = decode_f64_exp(ec_r);
         let ma_raw: u64 = match ea_r == 0 { true -> fa, _ -> (4503599627370496u64 | fa) };
         let ma: u64 = shl_w(ma_raw, 10);
         let mb_raw: u64 = match eb_r == 0 { true -> fb, _ -> (4503599627370496u64 | fb) };

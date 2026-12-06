@@ -155,9 +155,10 @@ impl Analysis<'_> {
             "stable field transfer has no tracked lender",
         ))?;
         if mutates && !root.owned && !root.exclusive {
-            return Err(Error::unsupported(
-                "stable field transfer has no exclusive lender",
-            ));
+            return Err(Error::Violation {
+                detail: "stable field transfer has no exclusive lender",
+                site: Some(site),
+            });
         }
         let incoming = root.parameter && root.exclusive;
         let root_type = root.structural_type;
@@ -181,7 +182,7 @@ impl Analysis<'_> {
                     }))
                 .then_some(index)
             })
-            .ok_or(Error::unsupported(
+            .ok_or(Error::malformed(
                 "stable field transfer lost its declared schema or field",
             ))?;
         let value = crate::runtime_structural_path_tip(
@@ -213,9 +214,10 @@ impl Analysis<'_> {
                 }
                 if accessor.kind == Kind::Take {
                     if !self.nominal_ancestors_partitioned(state, place, &selected)? {
-                        return Err(Error::unsupported(
-                            "stable take crosses an intact nominal wrapper",
-                        ));
+                        return Err(Error::Violation {
+                            detail: "stable take crosses an intact nominal wrapper",
+                            site: Some(site),
+                        });
                     }
                     self.vacate_contents(state, place, &selected)?;
                 }
@@ -229,9 +231,10 @@ impl Analysis<'_> {
                 let mut rel =
                     Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
                 if !region.base || region.contains_partition_with(&selected, &mut rel) {
-                    return Err(Error::unsupported(
-                        "stable write cannot reconstruct an ended owner",
-                    ));
+                    return Err(Error::Violation {
+                        detail: "stable write cannot reconstruct an ended owner",
+                        site: Some(site),
+                    });
                 }
                 match classify_store(self.types, root_type, region, &selected, &mut rel)? {
                     StoreTarget::Occupied
@@ -253,9 +256,10 @@ impl Analysis<'_> {
                                 )
                             }) =>
                     {
-                        return Err(Error::unsupported(
-                            "stable write displaces a nondiscardable value; use swap",
-                        ));
+                        return Err(Error::Violation {
+                            detail: "stable write displaces a nondiscardable value; use swap",
+                            site: Some(site),
+                        });
                     }
                     StoreTarget::Occupied => (),
                     StoreTarget::Vacant => region.set_with(&selected, true, &mut rel),
@@ -398,5 +402,109 @@ mod tests {
         apply(&mut state, Kind::Write, 1, exclusive).unwrap();
         assert!(state.regions[0].as_ref().unwrap().available(&[]));
         assert!(apply(&mut state, Kind::Take, 1, StructuralAccess::SharedBorrow).is_err());
+    }
+
+    #[test]
+    fn placed_and_resident_operations_classify_violations_and_malformed_handoffs() {
+        let mut types = super::super::tests::reconvergence_types();
+        // Mark the second type (field 1's structural payload) as affine with an owned linear claim
+        // so overwriting it via stable write is nondiscardable without being directly Linear.
+        types[1].multiplicity = terminal_psi::StructuralMultiplicity::Affine;
+        types[1].owns_linear_claim = true;
+
+        let place = PlaceId::new(1).unwrap();
+        let make_op = |field| {
+            let receiver = StructuralArgument {
+                place,
+                access: StructuralAccess::MutableBorrow,
+                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(field))],
+            };
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Unit,
+                OperationKind::BoundaryCall {
+                    boundary: BoundaryMachineId::new(1).unwrap(),
+                    arguments: vec![ValueId::new(1).unwrap()],
+                    structural_arguments: vec![receiver],
+                    completion_receipts: vec![],
+                    requirement_obligations: vec![],
+                },
+            )
+        };
+        let make_accessor = |kind, field| StableAccessor {
+            kind,
+            carrier: types[0].id,
+            schema: types[0].id,
+            field: TerminalIdentityIndex(field),
+        };
+        let fresh_state = || State {
+            erased_sources: Default::default(),
+            regions: vec![Some(Region::new(true))],
+            active: vec![place],
+            claims: Default::default(),
+            residents: Default::default(),
+        };
+
+        // 1. Non-exclusive lender refuses as Violation.
+        let mut check = super::super::tests::owned_analysis(&types);
+        check.roots[0].as_mut().unwrap().owned = false;
+        check.roots[0].as_mut().unwrap().exclusive = false;
+        assert!(matches!(
+            check.placed_operation(
+                &mut fresh_state(),
+                &make_op(1),
+                make_accessor(Kind::Write, 1),
+                true,
+            ),
+            Err(Error::Violation {
+                detail: "stable field transfer has no exclusive lender",
+                ..
+            })
+        ));
+
+        // 2. Mismatched schema field refuses as Malformed.
+        let mut check = super::super::tests::owned_analysis(&types);
+        assert!(matches!(
+            check.placed_operation(
+                &mut fresh_state(),
+                &make_op(1),
+                make_accessor(Kind::Write, 2),
+                true,
+            ),
+            Err(Error::Malformed {
+                detail: "stable field transfer lost its declared schema or field",
+                ..
+            })
+        ));
+
+        // 3. Writing to an ended owner refuses as Violation.
+        let mut ended_state = fresh_state();
+        ended_state.regions[0] = Some(Region::new(false));
+        assert!(matches!(
+            check.placed_operation(
+                &mut ended_state,
+                &make_op(1),
+                make_accessor(Kind::Write, 1),
+                true,
+            ),
+            Err(Error::Violation {
+                detail: "stable write cannot reconstruct an ended owner",
+                ..
+            })
+        ));
+
+        // 4. Displacing a nondiscardable occupied field refuses as Violation.
+        assert!(matches!(
+            check.placed_operation(
+                &mut fresh_state(),
+                &make_op(1),
+                make_accessor(Kind::Write, 1),
+                true,
+            ),
+            Err(Error::Violation {
+                detail: "stable write displaces a nondiscardable value; use swap",
+                ..
+            })
+        ));
     }
 }

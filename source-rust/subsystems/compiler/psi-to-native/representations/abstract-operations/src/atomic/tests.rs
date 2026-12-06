@@ -3,6 +3,7 @@ use semantic_vocabulary::{
     IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, StructuralCaseId,
     StructuralFieldId, StructuralPlaceKind,
 };
+use std::collections::BTreeMap;
 use terminal_psi::{
     BindingRelevance, StructuralAccess, StructuralCaseDeclaration, StructuralFieldDeclaration,
     StructuralMultiplicity, StructuralParameterDeclaration, StructuralPathSegment,
@@ -216,8 +217,8 @@ fn replay(
     let entry = BlockId::new(1).unwrap();
     let repeated = BlockId::new(2).unwrap();
     let operation = operation(edge);
-    let blocks = BTreeMap::from([(entry, Vec::new()), (repeated, vec![&operation])]);
-    let predecessors = BTreeMap::from([(repeated, BTreeSet::from([entry, repeated]))]);
+    let blocks = [(entry, Vec::new()), (repeated, vec![&operation])];
+    let predecessors = [(repeated, vec![entry, repeated])];
     let dominators = BTreeMap::from([
         (entry, BTreeSet::from([entry])),
         (repeated, BTreeSet::from([entry, repeated])),
@@ -322,10 +323,7 @@ fn alternatives_reject_a_defined_writer_that_cannot_reach_the_loop() {
             operation: OperationId::new(1).unwrap(),
         }),
     };
-    let predecessors = BTreeMap::from([
-        (repeated, BTreeSet::from([entry, repeated])),
-        (exit, BTreeSet::from([repeated])),
-    ]);
+    let predecessors = [(repeated, vec![entry, repeated]), (exit, vec![repeated])];
     let dominators = BTreeMap::from([
         (entry, BTreeSet::from([entry])),
         (repeated, BTreeSet::from([entry, repeated])),
@@ -333,11 +331,11 @@ fn alternatives_reject_a_defined_writer_that_cannot_reach_the_loop() {
     ]);
     let check = |edge| {
         let repeated_operation = operation(edge);
-        let blocks = BTreeMap::from([
+        let blocks = [
             (entry, Vec::new()),
             (repeated, vec![&repeated_operation]),
             (exit, vec![&after_loop]),
-        ]);
+        ];
         happens_before_atomic_coherence_violation(
             &blocks,
             &predecessors,

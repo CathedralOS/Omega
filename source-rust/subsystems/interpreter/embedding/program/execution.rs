@@ -279,7 +279,7 @@ impl<'artifact> TerminalProgram<'artifact> {
                 processor_state: None,
                 code_identity: self.program.identity.clone(),
                 entry: None,
-                supplies: BTreeMap::new(),
+                supplies: crate::SortedIdMap::new(),
                 folded_constant_target: None,
                 target_machines: None,
                 target_layouts: None,

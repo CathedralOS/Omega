@@ -3,5 +3,10 @@
   "entry": "build.omg",
   "rejection_contains": [
     "owned storage is used after its value was transferred or consumed"
-  ]
+  ],
+  "rejection_at": {
+    "file": "main.omg",
+    "line": 34,
+    "column": 28
+  }
 }

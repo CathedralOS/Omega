@@ -120,6 +120,13 @@ impl SyntaxTrees {
         }
     }
 
+    /// Pre-size hot syntax node arenas for `source_bytes` of Omega source so
+    /// fresh parse pages avoid repeated early `Vec` growth reallocations.
+    pub fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
+        self.roots.items.reserve(source_bytes / 512);
+        self.tables.reserve_for_source_bytes(source_bytes);
+    }
+
     pub fn display_expression_name(&self, handle: ExpressionHandle) -> String {
         self.expressions.expression(handle).display_name(self)
     }
@@ -276,6 +283,13 @@ impl SyntaxTreeTables {
             statements: StatementTable::new_with_generation(generation),
             type_references: TypeReferenceTable::new_with_generation(generation),
         }
+    }
+
+    fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
+        self.items.reserve_for_source_bytes(source_bytes);
+        self.expressions.reserve_for_source_bytes(source_bytes);
+        self.statements.reserve_for_source_bytes(source_bytes);
+        self.type_references.reserve_for_source_bytes(source_bytes);
     }
 
     fn adopt(&mut self, other: Self) {

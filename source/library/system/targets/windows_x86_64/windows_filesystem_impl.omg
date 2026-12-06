@@ -36,6 +36,11 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
     machine unlock_file(handle: u64) -> i32 blocks? {
         blocks? |lock|::windows_filesystem_native_unlock_file(handle)
     }
+    machine directory_page(handle: u64, output: @mutable |win_fs|::WindowsDirectoryPage) -> |win_fs|::WindowsDirectoryPageResult
+    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks? {
+        blocks? |directory_entry|::windows_directory_page(handle, output)
+    }
+
     machine directory_nth(path: @[u8] in |paths|::Path, ordinal: u64) -> |win_fs|::WindowsDirectoryEntryResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks? terminates? {
         blocks? |directory_entry|::windows_filesystem_native_directory_nth(path, ordinal)

@@ -7,7 +7,7 @@ use crate::engine::custody::{
 use crate::engine::execution::{LiveClaim, TerminalExecution};
 use crate::storage::scalar_array::initialization::ArrayRetirement;
 use semantic_vocabulary::StructuralCaseId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use terminal_psi::{
     StructuralAffineDiscard, StructuralArgument, StructuralMultiplicity, StructuralOperationResult,
     StructuralPathSegment,
@@ -22,7 +22,7 @@ pub(crate) enum ResultClaimOrigin {
 pub(crate) struct PreparedConstructorOperands {
     homes: Vec<(Option<semantic_vocabulary::PlaceId>, ArrayRetirement)>,
     frontier: BTreeSet<StructuralAffineDiscard>,
-    claims: BTreeMap<semantic_vocabulary::ClaimId, LiveClaim>,
+    claims: crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>,
 }
 
 impl PreparedConstructorOperands {
@@ -265,7 +265,8 @@ impl TerminalExecution<'_> {
         operands: &[(&StructuralArgument, Vec<StructuralPathSegment>)],
         frontier: &mut BTreeSet<StructuralAffineDiscard>,
         case_membership: &impl Fn(&StructuralAffineDiscard) -> Option<StructuralCaseId>,
-    ) -> Result<BTreeMap<semantic_vocabulary::ClaimId, LiveClaim>, TerminalInterpretError> {
+    ) -> Result<crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>, TerminalInterpretError>
+    {
         let invalid = || TerminalInterpretError::ClaimTransferMismatch;
         let types = self.structural_types();
         let roster = self.program.claim_roster().map_err(|reason| {
@@ -386,7 +387,7 @@ impl TerminalExecution<'_> {
         &mut self,
         frontier: BTreeSet<StructuralAffineDiscard>,
         consumed: &[StructuralArgument],
-        claims: BTreeMap<semantic_vocabulary::ClaimId, LiveClaim>,
+        claims: crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>,
     ) -> Result<(), TerminalInterpretError> {
         self.prepare_constructor_operands(frontier, consumed, claims)?
             .commit(self)?;
@@ -397,7 +398,7 @@ impl TerminalExecution<'_> {
         &self,
         frontier: BTreeSet<StructuralAffineDiscard>,
         consumed: &[StructuralArgument],
-        claims: BTreeMap<semantic_vocabulary::ClaimId, LiveClaim>,
+        claims: crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>,
     ) -> Result<PreparedConstructorOperands, TerminalInterpretError> {
         let homes = consumed
             .iter()

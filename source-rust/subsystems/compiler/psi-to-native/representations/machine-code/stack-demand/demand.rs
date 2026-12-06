@@ -35,10 +35,10 @@ type Error = StackDemandError;
 
 struct Composition {
     active: Vec<bool>,
+    visited: Vec<bool>,
     peaks: Vec<Option<u64>>,
     /// The internal callee whose composed demand set each function's peak.
     peak_callees: Vec<Option<usize>>,
-    machines: BTreeSet<MachineId>,
     reports: BTreeSet<provider_stack_contribution::AdmittedStackContributionReportId>,
     commitments: BTreeSet<provider_stack_contribution::SameStackContributionCommitment>,
     hosted: BTreeSet<[u8; 32]>,
@@ -69,9 +69,9 @@ pub fn derive_physical_stack_demand(
         .map_err(|_| Error::EntryFunctionMissing(entry))?;
     let mut composition = Composition {
         active: vec![false; functions.len()],
+        visited: vec![false; functions.len()],
         peaks: vec![None; functions.len()],
         peak_callees: vec![None; functions.len()],
-        machines: BTreeSet::new(),
         reports: BTreeSet::new(),
         commitments: BTreeSet::new(),
         hosted: BTreeSet::new(),
@@ -94,13 +94,18 @@ pub fn derive_physical_stack_demand(
     {
         return Err(Error::ConflictingTerminalStackEvidence(entry));
     }
+    let contributing_machines = functions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, function)| composition.visited[index].then_some(function.machine))
+        .collect();
     Ok(StackDemand {
         psi: program.psi,
         target: program.target,
         entry,
         ceiling_bytes,
         stack_alignment: 16,
-        contributing_machines: composition.machines,
+        contributing_machines,
         admitted_contribution_report_identities: composition.reports,
         admitted_contribution_commitments: composition.commitments,
         hosted_native_bindings: composition.hosted,
@@ -118,7 +123,7 @@ fn visit(
 ) -> Result<u64, Error> {
     let function = functions[index];
     let machine = function.machine;
-    composition.machines.insert(machine);
+    composition.visited[index] = true;
     if let Some(peak) = composition.peaks[index] {
         return Ok(peak);
     }
@@ -226,7 +231,7 @@ pub struct StackDemand {
     entry: MachineId,
     ceiling_bytes: u64,
     stack_alignment: u32,
-    contributing_machines: std::collections::BTreeSet<MachineId>,
+    contributing_machines: Vec<MachineId>,
     admitted_contribution_report_identities:
         std::collections::BTreeSet<provider_stack_contribution::AdmittedStackContributionReportId>,
     admitted_contribution_commitments:
@@ -295,7 +300,7 @@ impl StackDemand {
         &self.peak_path
     }
 
-    pub const fn contributing_machines(&self) -> &std::collections::BTreeSet<MachineId> {
+    pub fn contributing_machines(&self) -> &[MachineId] {
         &self.contributing_machines
     }
 

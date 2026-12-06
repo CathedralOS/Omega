@@ -140,7 +140,7 @@ pub(super) fn prepare_disposition(
     let supported = if declaration.is_copyable() && declaration.nominal_cleanup.is_some() {
         false
     } else if let Some(selection) = &declaration.nominal_cleanup {
-        let module = module.ok_or(Error::unsupported(
+        let module = module.ok_or(Error::malformed(
             "nominal disposition requires its exact module",
         ))?;
         let cleanup = terminal_psi::OwnedCleanupInvocation {
@@ -154,7 +154,7 @@ pub(super) fn prepare_disposition(
             requirement_obligations: Vec::new(),
         };
         crate::nominal_cleanup::owned_target(types.iter(), module.machines.iter(), &cleanup)
-            .map_err(Error::unsupported)?;
+            .map_err(Error::malformed)?;
         true
     } else if !declaration.owns_linear_claim
         && let StructuralTypeShape::FixedArray { element, length } = declaration.shape

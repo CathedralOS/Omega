@@ -10,3 +10,4 @@ abstract-operations optimizer.
 mod call_accesses;
 pub(crate) use call_accesses::argument_storage_is_closed;
 mod storage_regions;
+pub(crate) use storage_regions::EstablishedLoanFreedom;

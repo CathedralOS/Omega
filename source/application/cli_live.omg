@@ -1145,8 +1145,10 @@ machine strip_qual_prefix(name: @[u8]) -> u64 terminates? {
     }
     machine step(name: @[u8], i: u64, last_after: u64) -> u64
     requires name.length >= 2, name.length <= 2048, i < name.length - 1, last_after <= name.length terminates? {
-        let next_after: u64 = match name[i] == 58 && name[i + 1] == 58 { true -> i + 2, _ -> last_after };
-        transition { _ -> walk(name, i + 1, next_after) }
+        transition name[i] == 58 && name[i + 1] == 58 {
+            true -> walk(name, i + 1, i + 2),
+            _ -> walk(name, i + 1, last_after)
+        }
     }
 }
 

@@ -17,7 +17,7 @@ public machine valid(geometry: @Geometry) -> bool terminates? {
     machine element(geometry: @Geometry, index: i32) -> bool terminates? {
         transition index >= 0 && index < 4 { true -> check(geometry, index), false -> yes() }
     }
-    machine check(geometry: @Geometry, index: i32) -> bool terminates? {
+    machine check(geometry: @Geometry, index: i32) -> bool requires index >= 0 && index < 4 terminates? {
         transition geometry.positions[index] >= -2.0 && geometry.positions[index] <= 2.0 && geometry.weights[index] >= -2.0 && geometry.weights[index] <= 2.0 {
             true -> element(geometry, index + 1),
             false -> no()
@@ -34,7 +34,7 @@ public machine pattern_power(geometry: @Geometry, direction: f64) -> f64 termina
             false -> done(real, imaginary)
         }
     }
-    machine add(geometry: @Geometry, direction: f64, index: i32, real: f64, imaginary: f64) -> f64 terminates? {
+    machine add(geometry: @Geometry, direction: f64, index: i32, real: f64, imaginary: f64) -> f64 requires index >= 0 && index < 4 terminates? {
         let phase: f64 = 6.283185307179586 * geometry.positions[index] * (direction - geometry.steering);
         let cosine: f64 = |phasor|::cosine(phase);
         let sine: f64 = |phasor|::sine(phase);
@@ -54,10 +54,10 @@ public machine duplicates(geometry: @Geometry) -> i32 terminates? {
     machine pair(geometry: @Geometry, left: i32, right: i32, count: i32) -> i32 terminates? {
         transition left >= 0 && left < 3 { true -> right_guard(geometry, left, right, count), false -> done(count) }
     }
-    machine right_guard(geometry: @Geometry, left: i32, right: i32, count: i32) -> i32 terminates? {
+    machine right_guard(geometry: @Geometry, left: i32, right: i32, count: i32) -> i32 requires left >= 0 && left < 3 terminates? {
         transition right >= 0 && right < 4 { true -> compare(geometry, left, right, count), false -> pair(geometry, left + 1, left + 2, count) }
     }
-    machine compare(geometry: @Geometry, left: i32, right: i32, count: i32) -> i32 terminates? {
+    machine compare(geometry: @Geometry, left: i32, right: i32, count: i32) -> i32 requires left >= 0 && left < 3 && right >= 0 && right < 4 terminates? {
         transition geometry.positions[left] == geometry.positions[right] {
             true -> pair(geometry, left, right + 1, count % 7 + 1),
             false -> pair(geometry, left, right + 1, count)

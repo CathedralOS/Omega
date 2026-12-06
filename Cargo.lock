@@ -73,23 +73,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "admitted-native-inputs"
-version = "0.1.0"
-dependencies = [
- "admitted-native-inputs-issuer",
- "provider-demand",
- "psi-authorization",
-]
-
-[[package]]
-name = "admitted-native-inputs-issuer"
-version = "0.1.0"
-
-[[package]]
 name = "admitted-native-inputs-to-target-bound-program"
 version = "0.1.0"
 dependencies = [
- "admitted-native-inputs",
  "admitted-native-inputs-to-target-bound-program",
  "application-identity",
  "arena",
@@ -136,21 +122,6 @@ dependencies = [
  "terminal-work",
  "wire",
 ]
-
-[[package]]
-name = "allocated-body"
-version = "0.1.0"
-dependencies = [
- "allocated-body-issuer",
- "physical-program",
- "register-environment",
- "register-homes",
- "selected-instructions",
-]
-
-[[package]]
-name = "allocated-body-issuer"
-version = "0.1.0"
 
 [[package]]
 name = "ambient-authority"
@@ -1616,13 +1587,11 @@ dependencies = [
  "psi-entry-memory",
  "psi-provider-selections",
  "psi-scalar-applications",
- "psi-to-admitted-native-inputs",
  "published-object",
  "published-object-verification",
  "published-runtime-input",
  "rayon",
  "register-environment",
- "register-homes-to-post-allocation-machine",
  "resolved-layout",
  "runtime-abi",
  "selected-form-encoding-to-resolved-layout",
@@ -2654,18 +2623,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "psi-to-admitted-native-inputs"
-version = "0.1.0"
-dependencies = [
- "admitted-native-inputs",
- "admitted-native-inputs-issuer",
- "provider-demand",
- "psi-authorization",
- "terminal-codec",
- "terminal-psi",
-]
-
-[[package]]
 name = "psm"
 version = "0.1.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2722,7 +2679,6 @@ dependencies = [
  "post-allocation-machine-to-framed-machine",
  "register-environment",
  "register-homes",
- "register-homes-to-post-allocation-machine",
  "register-model",
  "selected-instruction-analyses",
  "selected-instructions-to-register-homes",
@@ -2849,25 +2805,6 @@ dependencies = [
  "target",
  "terminal-psi",
  "wire",
-]
-
-[[package]]
-name = "register-homes-to-post-allocation-machine"
-version = "0.1.0"
-dependencies = [
- "allocated-body",
- "machine-body",
- "machine-body-issuer",
- "optimization-core",
- "post-allocation-machine",
- "rayon",
- "register-homes",
- "register-model",
- "selected-instructions",
- "semantic-vocabulary",
- "target",
- "target-x86_64",
- "worker-budget",
 ]
 
 [[package]]
@@ -3114,12 +3051,13 @@ dependencies = [
 name = "selected-instructions-to-register-homes"
 version = "0.1.0"
 dependencies = [
- "allocated-body",
- "allocated-body-issuer",
+ "machine-body",
+ "machine-body-issuer",
  "operation-evidence",
  "operation-operands",
  "optimization-core",
  "physical-program",
+ "post-allocation-machine",
  "rayon",
  "register-environment",
  "register-homes",
@@ -3130,6 +3068,7 @@ dependencies = [
  "semantic-vocabulary",
  "target",
  "target-vocabulary",
+ "target-x86_64",
  "terminal-psi",
  "worker-budget",
 ]

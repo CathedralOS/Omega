@@ -381,10 +381,12 @@ fn private_windows_filesystem_authority(
                 b"GetFinalPathNameByHandleW",
                 &[Class::FilesystemMetadataQuery],
             ),
+            // The locator covers metadata classes and FileFullDirectoryInfo.
+            // The mapped worker checks the selected class and output shape.
             (
                 b"kernel32.dll",
                 b"GetFileInformationByHandleEx",
-                &[Class::FilesystemMetadataQuery],
+                &[Class::DirectoryEnumeration, Class::FilesystemMetadataQuery],
             ),
             (
                 b"kernel32.dll",

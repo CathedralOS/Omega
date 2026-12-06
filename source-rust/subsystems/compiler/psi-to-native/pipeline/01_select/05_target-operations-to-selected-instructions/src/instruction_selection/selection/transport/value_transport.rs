@@ -1,13 +1,31 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use legalized_operations::{LegalizedScalarReturnValue, LegalizedScalarTerminator as Terminator};
 use semantic_vocabulary::ValueId;
 
+#[derive(Default)]
+pub(crate) struct RequiredValues {
+    values: Vec<ValueId>,
+}
+
+impl RequiredValues {
+    #[inline]
+    pub(crate) fn contains(&self, value: &ValueId) -> bool {
+        self.values.binary_search(value).is_ok()
+    }
+}
+
+impl Extend<ValueId> for RequiredValues {
+    fn extend<T: IntoIterator<Item = ValueId>>(&mut self, iter: T) {
+        self.values.extend(iter);
+        self.values.sort_unstable();
+        self.values.dedup();
+    }
+}
+
 pub(crate) fn required_values(
     function: &legalized_operations::LegalizedScalarFunction,
-) -> BTreeSet<ValueId> {
+) -> RequiredValues {
     let mut pending = Vec::new();
-    let mut incoming = BTreeMap::<ValueId, Vec<ValueId>>::new();
+    let mut incoming: Vec<(ValueId, ValueId)> = Vec::new();
     for block in &function.blocks {
         for instruction in &block.instructions {
             instruction.visit_scalar_operands(|value| pending.push(value));
@@ -21,10 +39,7 @@ pub(crate) fn required_values(
                     .flat_map(|binding| binding.indices.iter().map(|index| index.operand.value)),
             );
             for binding in &successor.bindings {
-                incoming
-                    .entry(binding.parameter)
-                    .or_default()
-                    .push(binding.argument);
+                incoming.push((binding.parameter, binding.argument));
             }
         };
         match &block.terminator {
@@ -93,13 +108,20 @@ pub(crate) fn required_values(
             }
         }
     }
-    let mut required = BTreeSet::new();
+    incoming.sort_unstable_by_key(|(parameter, _)| *parameter);
+    let mut values = Vec::new();
     while let Some(value) = pending.pop() {
-        if required.insert(value)
-            && let Some(arguments) = incoming.get(&value)
+        let Err(position) = values.binary_search(&value) else {
+            continue;
+        };
+        values.insert(position, value);
+        let start = incoming.partition_point(|(parameter, _)| *parameter < value);
+        for &(_, argument) in incoming[start..]
+            .iter()
+            .take_while(|(parameter, _)| *parameter == value)
         {
-            pending.extend(arguments);
+            pending.push(argument);
         }
     }
-    required
+    RequiredValues { values }
 }

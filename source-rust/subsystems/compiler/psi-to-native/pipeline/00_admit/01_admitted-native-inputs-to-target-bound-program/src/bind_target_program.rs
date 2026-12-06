@@ -5,11 +5,6 @@
 //! Callers enter only through [`bind`]. Foreign types and internal modules
 //! stay private:
 //!
-//! Only stage 00 imports the admission issuer:
-//! ```compile_fail,E0432
-//! use admitted_native_inputs_issuer::ADMITTER;
-//! ```
-//!
 //! Internal stage modules are private:
 //! ```compile_fail,E0603
 //! use admitted_native_inputs_to_target_bound_program::calling_policy_plans;
@@ -109,7 +104,8 @@ pub fn bind<R: BindingRequest>(request: R) -> Result<R::Output, R::Error> {
 
 /// Selects native providers for an accepted program or package.
 pub struct PublishedProviderSelection<Publisher> {
-    pub demand: admitted_native_inputs::AdmittedProviderDemand<Publisher>,
+    pub authorization: psi_authorization::AdmittedTerminalArtifact,
+    pub demand: provider_demand::IssuedProviderDemand<Publisher>,
     pub components: BTreeMap<
         semantic_vocabulary::PackageKeyIdentity,
         Arc<component_description::VerifiedComponent>,
@@ -121,7 +117,11 @@ impl<Publisher> sealed::BindingRequestSealed for PublishedProviderSelection<Publ
     type Error = TargetPreparationError;
 
     fn execute(self) -> Result<Self::Output, Self::Error> {
-        provider_selection::select_published_providers(self.demand, self.components)
+        provider_selection::select_published_providers(
+            self.authorization,
+            self.demand,
+            self.components,
+        )
     }
 }
 
@@ -129,7 +129,8 @@ impl<Publisher> BindingRequest for PublishedProviderSelection<Publisher> {}
 
 /// Resolves an accepted program's entry, permissions, and provider plans for its target.
 pub struct PublishedApplicationBinding<'a, Publisher> {
-    pub demand: admitted_native_inputs::AdmittedProviderDemand<Publisher>,
+    pub authorization: psi_authorization::AdmittedTerminalArtifact,
+    pub demand: provider_demand::IssuedProviderDemand<Publisher>,
     pub settings: NativeApplicationSettings<'a>,
     pub components: BTreeMap<
         semantic_vocabulary::PackageKeyIdentity,
@@ -147,6 +148,7 @@ impl<Publisher> sealed::BindingRequestSealed for PublishedApplicationBinding<'_,
 
     fn execute(self) -> Result<Self::Output, Self::Error> {
         published_application::bind_published_application(
+            self.authorization,
             self.demand,
             self.settings,
             self.components,

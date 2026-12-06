@@ -49,16 +49,11 @@ pub(crate) fn evaluate_demanded_values(
     evaluate_demanded_values_with_timings(program, demand, accounting, &mut Default::default())
 }
 
-/// A closed call can introduce a storage type that did not exist when its
-/// template's constants were evaluated. Settle only missing target layouts,
-/// using the same declaration closure, policy execution and accounting as the
-/// original demands. Give stage 04 the layout tables alone.
-pub(crate) fn evaluate_specialized_layouts(
+fn specialized_scopes(
     program: &TypedTrees,
     demand: &ValueDemand<'_>,
     entries: &[(prepared_source::EntryApplication, SymbolHandle)],
-    accounting: &mut SourceCompletionAccounting,
-) -> Result<Option<crate::source_state::layout_storage::EvaluatedLayoutTables>, Vec<Diagnostic>> {
+) -> Result<Vec<FixedLayoutTargetScope>, Vec<Diagnostic>> {
     let mut scopes = demand.layout_scopes.to_vec();
     for (application, closed) in entries {
         let handle = application.in_source(program).ok_or_else(|| {
@@ -79,6 +74,56 @@ pub(crate) fn evaluate_specialized_layouts(
             }
         }
     }
+    Ok(scopes)
+}
+
+/// A machine or data specialization can close a const argument expression that
+/// was open in its template (`u<bits::<T>()>`, `[u8; bits::<T>()]`). Settle
+/// those newly closed expressions using the same checked evaluator and
+/// accounting as the initial demand pass.
+pub(crate) fn evaluate_specialized_const_arguments(
+    program: &mut TypedTrees,
+    demand: &ValueDemand<'_>,
+    entries: &[(prepared_source::EntryApplication, SymbolHandle)],
+    accounting: &mut SourceCompletionAccounting,
+) -> Result<Vec<prepared_source::ValueInputs>, Vec<Diagnostic>> {
+    let scopes = specialized_scopes(program, demand, entries)?;
+    let dependencies = ComputationDependencyRows::of(program);
+    let demanded = demanded_declarations(program, demand.compilation, &scopes, &dependencies)
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+            ]
+        })?;
+    let mut arguments =
+        constants::Arguments::demanded(program, &demanded, demand.constant_providers);
+    if arguments.len() == 0 {
+        return Ok(Vec::new());
+    }
+    settle_in_demand_order(
+        program,
+        demand,
+        &mut [&mut arguments],
+        dependencies,
+        None,
+        accounting,
+        &mut Default::default(),
+    )?;
+    Ok(arguments.into_inputs())
+}
+
+/// A closed call can introduce a storage type that did not exist when its
+/// template's constants were evaluated. Settle only missing target layouts,
+/// using the same declaration closure, policy execution and accounting as the
+/// original demands. Give stage 04 the layout tables alone.
+pub(crate) fn evaluate_specialized_layouts(
+    program: &TypedTrees,
+    demand: &ValueDemand<'_>,
+    entries: &[(prepared_source::EntryApplication, SymbolHandle)],
+    accounting: &mut SourceCompletionAccounting,
+) -> Result<Option<crate::source_state::layout_storage::EvaluatedLayoutTables>, Vec<Diagnostic>> {
+    let scopes = specialized_scopes(program, demand, entries)?;
     if !fixed_layouts::has_missing_closed_storage(program, &scopes) {
         return Ok(None);
     }

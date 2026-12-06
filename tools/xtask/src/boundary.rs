@@ -87,7 +87,6 @@ const PRODUCT_COORDINATOR: &str = "source-rust/subsystems/compiler";
 #[cfg(test)]
 const BUILD_COORDINATOR: &str = "source-rust/subsystems/compiler/build";
 const SOURCE_OPERATIONS: &str = "source-rust/subsystems/source";
-#[cfg(test)]
 const CLI_APPLICATION: &str = "source-rust/application";
 const REVIEW_EVIDENCE: &str = "source-rust/subsystems/package-manager/review/evidence";
 #[cfg(test)]
@@ -258,11 +257,11 @@ pub fn forbidden_rules() -> Vec<Rule> {
         forbidden_packages: vec![VERIFIED_OPTIMIZATION_INPUT],
         allowed: vec![
             Allowance {
-                owner: NATIVE_STAGES[2],
+                owner: NATIVE_STAGES[1],
                 dependency: VERIFIED_OPTIMIZATION_INPUT,
             },
             Allowance {
-                owner: NATIVE_STAGES[3],
+                owner: NATIVE_STAGES[2],
                 dependency: VERIFIED_OPTIMIZATION_INPUT,
             },
         ],
@@ -336,7 +335,7 @@ pub fn forbidden_rules() -> Vec<Rule> {
     });
     rules.extend(native_stages::rules());
     rules.push(rule(
-        NATIVE_STAGES[4..=8].to_vec(),
+        NATIVE_STAGES[3..=6].to_vec(),
         vec![EARLIER_PROGRAM_FORMS, SEALED_TERMINAL_MODULE],
         "physical planning reads the retained target operations",
     ));
@@ -359,6 +358,22 @@ pub fn forbidden_rules() -> Vec<Rule> {
             vec!["source-rust/subsystems/compiler/source-to-psi/representations"],
             vec![],
             "source records cannot depend on the source driver",
+        )
+    });
+    rules.push(Rule {
+        forbidden_packages: vec![INTERPRETER],
+        ..rule(
+            vec![CLI_APPLICATION],
+            vec![],
+            "the CLI reaches interpretation through terminal-runtime, not terminal-interpreter directly",
+        )
+    });
+    rules.push(Rule {
+        forbidden_packages: vec![PRODUCT_COORDINATOR, PROVIDER_ADMISSION],
+        ..rule(
+            vec![RUNTIME_ROOT],
+            vec![],
+            "terminal-runtime cannot depend on the compiler facade or native provider admission",
         )
     });
     rules
@@ -478,7 +493,6 @@ const AFTER_PREPARATION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/selection",
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/representations/register-homes/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
@@ -488,7 +502,6 @@ const AFTER_PREPARATION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/08_register-homes-to-post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
@@ -513,7 +526,6 @@ const AFTER_SELECTION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/selection",
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/representations/register-homes/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
@@ -521,7 +533,6 @@ const AFTER_SELECTION: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/08_register-homes-to-post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
     INSTALLATION_BINDING,
     PROGRAM_ENTRY_CONTRACTS,
@@ -566,7 +577,6 @@ const SELECTION_REPRESENTATIONS: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/selection",
     "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/representations/register-homes/published",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
     "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/published",
@@ -576,7 +586,6 @@ const SELECTION_REPRESENTATIONS: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/05_target-operations-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/06_selected-instructions-to-selected-instructions",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/07_selected-instructions-to-register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/08_register-homes-to-post-allocation-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
@@ -674,6 +683,38 @@ fn transitive_violations(
                         .map_or_else(|| dependency.name.clone(), |package| package.name.clone()),
                 );
                 pending.push((rel, next));
+            }
+        }
+    }
+    Ok(violations)
+}
+
+fn exact_package_forbidden_dependencies(
+    metadata: &Metadata,
+    owner: &str,
+    forbidden: &[&str],
+    reason: &str,
+) -> Result<Vec<String>, String> {
+    let root = Path::new(&metadata.workspace_root);
+    let mut violations = Vec::new();
+    for package in &metadata.packages {
+        let Some(parent) = Path::new(&package.manifest_path).parent() else {
+            continue;
+        };
+        let rel = normalize_relative(root, parent)?;
+        if rel != owner {
+            continue;
+        }
+        for dependency in &package.dependencies {
+            if dependency.kind.as_deref() == Some("dev") {
+                continue;
+            }
+            let Some(path) = dependency.path.as_deref() else {
+                continue;
+            };
+            let dep_rel = normalize_relative(root, Path::new(path))?;
+            if forbidden.contains(&dep_rel.as_str()) {
+                violations.push(format!("{rel} -> {}: {reason}", dependency.name));
             }
         }
     }
@@ -1169,10 +1210,10 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         "source-rust",
         &["publish_package_review_numeric_requirements"],
         &[
-            "source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi/src/provider_supply/package_review.rs",
+            "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/package_review.rs",
         ],
         &[(
-            "source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi/src/source/package_review.rs",
+            "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/package_review.rs",
             "pub(crate) fn publish_package_review_numeric_requirements(",
         )],
         "package numeric review demand can only be issued when publishing the accepted provider request",
@@ -1182,7 +1223,7 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         &["issue_target_provider_demand"],
         &[
             "source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers/publication.rs",
-            "source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi/src/provider_supply/demand.rs",
+            "source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/demand.rs",
         ],
         &[],
         "only the accepted source judgment can issue target provider demand for its published artifact",
@@ -1544,7 +1585,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         violations.extend(transitive_exact_violations(
             &metadata,
             &[
-                linear_pipeline::NATIVE_STAGES[1],
+                linear_pipeline::NATIVE_STAGES[0],
                 TARGET_BOUND_PROGRAM,
                 "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/proposal",
                 PUBLISHED_RUNTIME_INPUT,
@@ -1646,7 +1687,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         // Native planning now owns trust reconstruction as a private operation.
         violations.extend(dependency_violations(
             &metadata,
-            linear_pipeline::NATIVE_STAGES[1],
+            linear_pipeline::NATIVE_STAGES[0],
             &native_driver_owners[1..],
         )?);
         let mut runtime_owners = vec![
@@ -1672,6 +1713,12 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             &metadata,
             NATIVE_PROVIDER_RUNTIME_ROOT,
             &native_provider_owners,
+        )?);
+        violations.extend(exact_package_forbidden_dependencies(
+            &metadata,
+            PRODUCT_COORDINATOR,
+            &[INTERPRETER, RUNTIME_ROOT],
+            "the compiler facade does not own runtime or interpreter integration",
         )?);
         Ok(violations)
     };
@@ -1732,9 +1779,9 @@ mod tests {
             workspace_root: "/repo".into(),
             packages: vec![
                 pkg("entry-planning", INSTALLATION_BINDING, &key),
-                pkg("frame-planning", linear_pipeline::NATIVE_STAGES[8], &key),
+                pkg("frame-planning", linear_pipeline::NATIVE_STAGES[6], &key),
                 pkg("bound-framed-machine", BOUND_FRAMED_MACHINE, &key),
-                pkg("native-encoding", linear_pipeline::NATIVE_STAGES[9], &key),
+                pkg("native-encoding", linear_pipeline::NATIVE_STAGES[7], &key),
             ],
         };
         let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
@@ -1759,13 +1806,13 @@ mod tests {
             (CLI_APPLICATION, FRONTEND_OPERATIONS[0], BUILD_COORDINATOR),
             (
                 BUILD_COORDINATOR,
-                linear_pipeline::NATIVE_STAGES[1],
+                linear_pipeline::NATIVE_STAGES[0],
                 PRODUCT_COORDINATOR,
             ),
             (PRODUCT_COORDINATOR, FRONTEND_OPERATIONS[0], PSI_FACADE),
             (
                 "samples/scientific-driver",
-                linear_pipeline::NATIVE_STAGES[1],
+                linear_pipeline::NATIVE_STAGES[0],
                 BUILD_COORDINATOR,
             ),
         ] {
@@ -1890,12 +1937,12 @@ mod tests {
 
     #[test]
     fn only_the_native_driver_runs_omega_stages() {
-        let library = linear_pipeline::NATIVE_STAGES[11];
+        let library = linear_pipeline::NATIVE_STAGES[9];
         let stages = linear_pipeline::NATIVE_STAGES;
         for (owner, dependency, kind, permitted) in [
-            (native_stages::DRIVER, stages[6], None, true),
-            (stages[12], stages[10], None, false),
-            (stages[13], stages[10], None, false),
+            (native_stages::DRIVER, stages[5], None, true),
+            (stages[10], stages[8], None, false),
+            (stages[11], stages[8], None, false),
             (
                 linear_pipeline::PSI_STAGES[7],
                 SOURCE_PROVIDER_PUBLICATION,
@@ -1909,7 +1956,7 @@ mod tests {
                 true,
             ),
             (PACKAGE_MANAGER, SOURCE_PROVIDER_PUBLICATION, None, false),
-            (stages[1], SOURCE_PROVIDER_PUBLICATION, None, false),
+            (stages[0], SOURCE_PROVIDER_PUBLICATION, None, false),
             (
                 "source-rust/subsystems/compiler/psi/execution-inputs/providers",
                 "source-rust/subsystems/compiler/build/evaluation/receipts",
@@ -1928,17 +1975,17 @@ mod tests {
                 None,
                 false,
             ),
-            (library, stages[2], None, false),
-            (library, stages[2], Some("build"), false),
-            (library, stages[2], Some("dev"), true),
-            (PACKAGE_MANAGER, stages[1], None, false),
+            (library, stages[1], None, false),
+            (library, stages[1], Some("build"), false),
+            (library, stages[1], Some("dev"), true),
+            (PACKAGE_MANAGER, stages[0], None, false),
             (PACKAGE_MANAGER, PRODUCT_COORDINATOR, None, false),
             (PACKAGE_MANAGER, native_stages::DRIVER, None, false),
             (PACKAGE_MANAGER, linear_pipeline::SOURCE_DRIVER, None, false),
             (PACKAGE_MANAGER, linear_pipeline::TEXT_READER, None, true),
-            (library, stages[1], None, false),
-            (library, stages[6], None, false),
-            (native_stages::IMAGE_EMISSION, stages[2], None, false),
+            (library, stages[0], None, false),
+            (library, stages[5], None, false),
+            (native_stages::IMAGE_EMISSION, stages[1], None, false),
             (
                 native_stages::PRODUCT_PUBLICATION,
                 native_stages::NATIVE_ARTIFACT,
@@ -1976,23 +2023,23 @@ mod tests {
     fn shared_receipt_consumers_preserve_stage_boundaries() {
         for (owner, dependency, permitted) in [
             (
+                linear_pipeline::NATIVE_STAGES[1],
+                linear_pipeline::NATIVE_STAGES[0],
+                false,
+            ),
+            (
+                linear_pipeline::NATIVE_STAGES[2],
+                linear_pipeline::NATIVE_STAGES[0],
+                false,
+            ),
+            (
                 linear_pipeline::NATIVE_STAGES[2],
                 linear_pipeline::NATIVE_STAGES[1],
                 false,
             ),
             (
                 linear_pipeline::NATIVE_STAGES[3],
-                linear_pipeline::NATIVE_STAGES[1],
-                false,
-            ),
-            (
-                linear_pipeline::NATIVE_STAGES[3],
-                linear_pipeline::NATIVE_STAGES[2],
-                false,
-            ),
-            (
-                linear_pipeline::NATIVE_STAGES[4],
-                linear_pipeline::NATIVE_STAGES[1],
+                linear_pipeline::NATIVE_STAGES[0],
                 false,
             ),
         ] {
@@ -2437,7 +2484,7 @@ mod tests {
                 workspace_root: "/repo".to_owned(),
                 packages: vec![pkg(
                     "selection",
-                    linear_pipeline::NATIVE_STAGES[4],
+                    linear_pipeline::NATIVE_STAGES[3],
                     &[("dependency", dependency, kind)],
                 )],
             };
@@ -2901,10 +2948,10 @@ mod tests {
     fn verified_optimization_input_stays_a_stage_02_to_04_handoff() {
         let rules = forbidden_rules();
         for (owner, permitted) in [
+            (linear_pipeline::NATIVE_STAGES[1], true),
             (linear_pipeline::NATIVE_STAGES[2], true),
-            (linear_pipeline::NATIVE_STAGES[3], true),
             (native_stages::OBJECT_REPLAY, false),
-            (linear_pipeline::NATIVE_STAGES[1], false),
+            (linear_pipeline::NATIVE_STAGES[0], false),
             (PUBLISHED_RUNTIME_INPUT, false),
             (native_stages::IMAGE_EMISSION, false),
             (native_stages::NATIVE_ARTIFACT, false),
@@ -3007,6 +3054,60 @@ mod tests {
                 .iter()
                 .any(|v| v.contains("bad_interp.omg:1") && v.contains("{compiler_source_to_psi}")),
             "expected interpreter -> source-to-psi violation: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn compiler_cli_and_runtime_boundaries_are_enforced_by_metadata() {
+        let rules = forbidden_rules();
+        for (owner, dependency, kind, permitted) in [
+            (CLI_APPLICATION, INTERPRETER, None, false),
+            (CLI_APPLICATION, INTERPRETER, Some("dev"), true),
+            (CLI_APPLICATION, RUNTIME_ROOT, None, true),
+            (RUNTIME_ROOT, PRODUCT_COORDINATOR, None, false),
+            (RUNTIME_ROOT, PROVIDER_ADMISSION, None, false),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".to_owned(),
+                packages: vec![pkg("owner", owner, &[("dep", dependency, kind)])],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {dependency} ({kind:?}): {violations:?}"
+            );
+        }
+
+        let compiler_with_runtime = Metadata {
+            workspace_root: "/repo".to_owned(),
+            packages: vec![
+                pkg(
+                    "compiler",
+                    PRODUCT_COORDINATOR,
+                    &[
+                        ("terminal-interpreter", INTERPRETER, None),
+                        ("terminal-runtime", RUNTIME_ROOT, None),
+                    ],
+                ),
+                pkg(
+                    "subcrate",
+                    "source-rust/subsystems/compiler/source-to-psi",
+                    &[("terminal-interpreter", INTERPRETER, None)],
+                ),
+            ],
+        };
+        let violations = exact_package_forbidden_dependencies(
+            &compiler_with_runtime,
+            PRODUCT_COORDINATOR,
+            &[INTERPRETER, RUNTIME_ROOT],
+            "compiler facade does not own runtime",
+        )
+        .unwrap();
+        assert_eq!(
+            violations.len(),
+            2,
+            "expected exact facade violations: {violations:?}"
         );
     }
 }

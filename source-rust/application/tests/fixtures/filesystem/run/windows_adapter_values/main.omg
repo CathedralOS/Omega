@@ -122,7 +122,37 @@ machine directory_values() crashes? Trap {
     machine bad() crashes? Trap { crash Trap; }
 }
 
+machine directory_pages() crashes? Trap {
+    mutable page: [u8; 1024];
+    page[0] = 72;
+    page[56] = 16;
+    page[60] = 2;
+    page[132] = 4;
+    let first: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@page, 0);
+    let last: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@page, 72);
+    page[0] = 68;
+    let overlaps: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@page, 0);
+    page[60] = 3;
+    let odd: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@page, 0);
+    let truncated: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@page, 960);
+    transition row(first, 72, 68, 1, 16) && row(last, 0, 140, 2, 0)
+        && invalid(overlaps) && invalid(odd) && invalid(truncated) { true -> done(), false -> bad() }
+    machine row(value: |directory|::WindowsDirectoryRow, expected_next: u64, expected_name: u64, expected_units: u64, expected_attributes: u32) -> bool {
+        transition value {
+            |directory|::WindowsDirectoryRow::Entry { next, name, units, attributes } ->
+                (next == expected_next && name == expected_name && units == expected_units && attributes == expected_attributes),
+            _ -> false
+        }
+    }
+    machine invalid(value: |directory|::WindowsDirectoryRow) -> bool {
+        transition value { |directory|::WindowsDirectoryRow::Invalid -> true, _ -> false }
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+
 machine main() crashes? Trap {
     scalar_values();
+    directory_pages();
     directory_values();
 }

@@ -1332,7 +1332,40 @@ impl<'a> Elaboration<'a> {
                     self.rules.insert(rule);
                     return Ok(ev);
                 }
-                let derived = if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
+                let derived = if let Some(ev) =
+                    self.denotation.correlated_remainder_bound_evidence(
+                        rb,
+                        root,
+                        witness,
+                        &defs,
+                        &proof.conclusion,
+                    )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.direct_remainder_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &defs,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.direct_quotient_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &defs,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.direct_multiply_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &defs,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
                     false,
                     rb,
                     root,
@@ -1366,12 +1399,27 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                 )? {
                     Some(ev)
+                } else if let Some(ev) = self.denotation.direct_binary_bound_evidence(
+                    &BINARY_BOUND_SPECS[1],
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.direct_saturating_binary_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
                 } else {
-                    self.denotation.direct_binary_bound_evidence(
-                        &BINARY_BOUND_SPECS[1],
+                    self.denotation.chain_bound_evidence(
                         rb,
                         root,
                         witness,
+                        &defs,
                         &proof.conclusion,
                     )?
                 };

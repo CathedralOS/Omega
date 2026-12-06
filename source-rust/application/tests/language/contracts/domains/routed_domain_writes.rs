@@ -100,6 +100,48 @@ fn sealing_a_field_protects_its_mutable_loans_and_leaves_siblings_writable() {
 }
 
 #[test]
+fn matching_a_sum_reads_its_tag_and_the_scalar_payloads_it_binds() {
+    let template = r#"
+use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
+data Answer { case Empty; case Number(value: u32); }
+domain Answer::Sealed access Seal;
+Seal satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable p: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(seal)] });
+        |access|::allow_readers(@mutable p, SUBJECT, []);
+        p
+    }
+}
+machine seal() -> Answer in Answer::Sealed { Answer::Number { value: 7u32 } as +Answer::Sealed }
+machine is_empty(answer: @Answer in Answer::Sealed) -> bool {
+    transition answer { ARM }
+}
+"#;
+    let tag = "Answer::Empty -> true, _ -> false";
+    let bind = "Answer::Number { value } -> (value == 0u32), _ -> true";
+    let field = "|reflect|::field(Answer::Number::value)";
+    for (subject, arm, allowed) in [
+        (field, tag, true),
+        (field, bind, false),
+        ("schema", tag, false),
+        ("schema", bind, false),
+    ] {
+        let source = template.replace("SUBJECT", subject).replace("ARM", arm);
+        let (ok, report) = check(
+            &source,
+            "",
+            "let a: Answer in Answer::Sealed = seal(); _ = is_empty(@a);",
+        );
+        assert_eq!(ok, allowed, "{subject} with {arm}: {report}");
+        if !allowed {
+            assert!(report.contains("not allowed to read"), "{report}");
+        }
+    }
+}
+
+#[test]
 fn issuance_alone_allows_an_ordinary_field_write() {
     let policy = DECLARATIONS
         .lines()
@@ -207,6 +249,7 @@ public machine main() crashes? Trap {{
 fn a_selected_byte_write_follows_the_slice_to_its_array() {
     let source = r#"
 use {omega}/language/core/access/access.omg;
+use {omega}/language/core/filesystem_authority.omg as authority;
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/reflect/reflect.omg;
 
@@ -223,7 +266,8 @@ Seal satisfies |layout|::AccessPolicy {
 machine seal() -> Page in Page::Sealed { Page { bytes: [0, 0, 0, 0] } as +Page::Sealed }
 
 data Pages { fixed: Page in Page::Sealed; scratch: [u8; 4]; }
-public boundary trait Clock { machine fill(bytes: @mutable [u8]) reaches none; }
+public boundary trait OtherService {}
+public boundary trait Clock { machine fill(bytes: @mutable [u8]) reaches SERVICE; }
 public ClockProvider satisfies Clock {
     machine fill(bytes: @mutable [u8]) {
         transition bytes.length > 0 { true -> first(bytes), false -> done() }
@@ -231,8 +275,8 @@ public ClockProvider satisfies Clock {
         machine done() {}
     }
 }
-machine fill(pages: @mutable Pages) { Clock::fill(@mutable pages.ARRAY[1..3]); }
-public machine main() crashes? Trap {
+machine fill(pages: @mutable Pages) reaches SERVICE { Clock::fill(@mutable pages.ARRAY[1..3]); }
+public machine main() reaches SERVICE crashes? Trap {
     mutable pages: Pages = Pages { fixed: seal(), scratch: [1, 2, 3, 4] };
     fill(@mutable pages);
     transition pages.scratch[0] == 1u8 && pages.scratch[1] == 7u8 && pages.scratch[2] == 3u8 {
@@ -241,42 +285,60 @@ public machine main() crashes? Trap {
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }"#;
-    for (array, allowed) in [("scratch", true), ("fixed.bytes", false)] {
-        let main = source.replace("ARRAY", array);
-        let command = if allowed { "run" } else { "--check" };
+    let metadata = "|authority|::FilesystemMetadataQuery";
+    for (service, array, refusal) in [
+        ("none", "scratch", None),
+        ("none", "fixed.bytes", Some("not allowed to write")),
+        (metadata, "scratch", None),
+        (metadata, "fixed.bytes", Some("not allowed to write")),
+        (
+            "OtherService",
+            "scratch",
+            Some("memory accesses are unresolved"),
+        ),
+    ] {
+        let main = source.replace("ARRAY", array).replace("SERVICE", service);
+        let command = if refusal.is_some() { "--check" } else { "run" };
         let (ok, report) = project::check(
             "selected-slice",
             &[("main.omg", &main), ("build.omg", SELECT_CLOCK)],
             &[command, "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{report}");
-        if !allowed {
-            assert!(report.contains("not allowed to write"), "{report}");
+        assert_eq!(ok, refusal.is_none(), "{service} on {array}: {report}");
+        if let Some(reason) = refusal {
+            assert!(report.contains(reason), "{service} on {array}: {report}");
         }
     }
 }
 
 #[test]
 fn a_boundary_writer_delegates_its_actual_argument_to_its_provider_and_helpers() {
-    let policy = DECLARATIONS.replace("WRITERS", "[|reflect|::callable(Clock::advance)]");
+    let policy = DECLARATIONS
+        .replace("data Ticket {", "public data Ticket {")
+        .replace("domain Ticket::Stamped", "public domain Ticket::Stamped")
+        .replace("WRITERS", "[|reflect|::callable(Clock::advance)]");
     let platforms = SELECT_CLOCK.replace(
         "    Build::bind(",
         "    Build::select_provider::<|app|::Clock, |app|::OtherClock>(builder, windows_x86_64);\n    Build::bind(",
     );
-    for (entry, allowed) in [
-        ("Clock::advance(@mutable ticket)", true),
-        ("bump(@mutable ticket)", false),
+    for (entry, other_body, allowed) in [
+        ("Clock::advance(@mutable ticket)", "", true),
+        ("Clock::advance(@mutable ticket)", "bump(ticket);", false),
+        ("bump(@mutable ticket)", "", false),
     ] {
         let source = format!(
             r#"{policy}
 public boundary trait Clock {{
     machine advance(ticket: @mutable Ticket in Stamped) reaches none;
+    machine sample(ticket: @mutable Ticket in Stamped) reaches none;
 }}
 public ClockProvider satisfies Clock {{
-    machine advance(ticket: @mutable Ticket in Stamped) {{ bump(@mutable ticket); }}
+    machine advance(ticket: @mutable Ticket in Stamped) {{ bump(ticket); }}
+    machine sample(ticket: @mutable Ticket in Stamped) {{ {other_body} }}
 }}
 public OtherClock satisfies Clock {{
-    machine advance(ticket: @mutable Ticket in Stamped) {{ bump(@mutable ticket); }}
+    machine advance(ticket: @mutable Ticket in Stamped) {{ bump(ticket); }}
+    machine sample(ticket: @mutable Ticket in Stamped) {{ {other_body} }}
 }}
 machine bump(ticket: @mutable Ticket in Stamped) {{ ticket.amount = ticket.amount +% 1u32; }}
 public machine main() crashes? Trap {{

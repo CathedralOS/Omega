@@ -168,8 +168,20 @@ where
                 self.record_escaped_invocation(step, structural_arguments, position)?;
             }
         } else {
-            let declarations = self.types.iter().map(|ty| (ty.id, ty)).collect();
-            let mut closed_storage = BTreeMap::new();
+            struct IndexedTypes<'a>(
+                &'a [StructuralTypeDeclaration],
+                &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
+            );
+            impl crate::StructuralTypes for IndexedTypes<'_> {
+                fn declaration(&self, id: StructuralTypeId) -> Option<&StructuralTypeDeclaration> {
+                    self.1.find(id)
+                }
+                fn declarations(&self) -> impl Iterator<Item = &StructuralTypeDeclaration> + Clone {
+                    self.0.iter()
+                }
+            }
+            let declarations = IndexedTypes(self.types, self.type_index);
+            let mut closed_storage = crate::current_ownership::EstablishedLoanFreedom::default();
             let closed = result.is_none()
                 && invocation.claim_transfers.is_empty()
                 && structural_arguments.iter().all(|actual| {

@@ -33,12 +33,12 @@ source-completion-accounting = { path = "representations/evaluation-receipts" }
 source-provenance = { path = "../foundation/source-provenance" }
 declaration-scope = { path = "../foundation/declaration-scope" }
 source-files = { path = "representations/source-files" }
-checked-program-to-psi = { path = "pipeline/07_checked-program-to-psi" }
-lowered-program-to-checked-program = { path = "pipeline/06_lowered-program-to-checked-program" }
-prepared-typed-trees-to-lowered-program = { path = "pipeline/05_prepared-typed-trees-to-lowered-program" }
-typed-trees-to-prepared-typed-trees = { path = "pipeline/04_typed-trees-to-prepared-typed-trees" }
-symbol-resolved-trees-to-typed-trees = { path = "pipeline/03_symbol-resolved-trees-to-typed-trees" }
-syntax-trees-to-symbol-resolved-trees = { path = "pipeline/02_syntax-trees-to-symbol-resolved-trees" }
+checked-program-to-psi = { path = "pipeline/03_check/07_checked-program-to-psi" }
+lowered-program-to-checked-program = { path = "pipeline/03_check/06_lowered-program-to-checked-program" }
+prepared-typed-trees-to-lowered-program = { path = "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program" }
+typed-trees-to-prepared-typed-trees = { path = "pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees" }
+symbol-resolved-trees-to-typed-trees = { path = "pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees" }
+syntax-trees-to-symbol-resolved-trees = { path = "pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees" }
 lowered-source-publication = { path = "representations/lowered-source-publication" }
 provider-choice-inputs = { path = "representations/provider-choice-inputs" }
 published-source-invocation = { path = "representations/published-source-invocation" }
@@ -46,8 +46,8 @@ source-declarations = { path = "representations/symbol-resolved-trees/declaratio
 source-symbol-table = { path = "representations/symbol-resolved-trees/symbol-table" }
 prepared-source = { path = "representations/prepared-source" }
 typed-trees = { path = "representations/typed-trees" }
-source-parser = { path = "pipeline/01_tokens-to-syntax-trees" }
-source-lexer = { path = "pipeline/00_source-files-to-tokens" }
+source-parser = { path = "pipeline/00_ingest/01_tokens-to-syntax-trees" }
+source-lexer = { path = "pipeline/00_ingest/00_source-files-to-tokens" }
 application-identity = { path = "../psi/identities/applications" }
 layout-planning = { path = "../psi/semantics/default-integer-layouts" }
 numeric-literals = { path = "../foundation/numeric-literals" }
@@ -77,11 +77,11 @@ tokens = { path = "representations/tokens" }
 symbol-resolved-trees = { path = "representations/symbol-resolved-trees" }
 numerics = { path = "../foundation/numerics" }
 proof-admission = { path = "../psi/semantics/proofs/bounded" }
-lowered-program-to-checked-program = { path = "pipeline/06_lowered-program-to-checked-program", features = ["test-support"] }
-prepared-typed-trees-to-lowered-program = { path = "pipeline/05_prepared-typed-trees-to-lowered-program", features = ["test-support"] }
-symbol-resolved-trees-to-typed-trees = { path = "pipeline/03_symbol-resolved-trees-to-typed-trees", features = ["test-support"] }
-typed-trees-to-prepared-typed-trees = { path = "pipeline/04_typed-trees-to-prepared-typed-trees", features = ["test-support"] }
-syntax-trees-to-symbol-resolved-trees = { path = "pipeline/02_syntax-trees-to-symbol-resolved-trees", features = ["test-support"] }
+lowered-program-to-checked-program = { path = "pipeline/03_check/06_lowered-program-to-checked-program", features = ["test-support"] }
+prepared-typed-trees-to-lowered-program = { path = "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program", features = ["test-support"] }
+symbol-resolved-trees-to-typed-trees = { path = "pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees", features = ["test-support"] }
+typed-trees-to-prepared-typed-trees = { path = "pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees", features = ["test-support"] }
+syntax-trees-to-symbol-resolved-trees = { path = "pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees", features = ["test-support"] }
 
 [[bench]]
 name = "lexing_lexer_timing"

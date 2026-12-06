@@ -180,6 +180,14 @@ impl ExpressionTable {
         Self::new_with_generation(1)
     }
 
+    pub(crate) fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
+        let expressions = source_bytes / 28;
+        self.expressions.reserve(expressions);
+        self.source_spans.reserve(expressions);
+        self.expression_handles.reserve(source_bytes / 40);
+        self.identifier_path_members.reserve(source_bytes / 48);
+    }
+
     pub fn insert(&mut self, expression: ExpressionNode) -> ExpressionHandle {
         let handle = self.expressions.insert(expression);
         let source_span = self.source_spans.append(SourceSpan::default());
