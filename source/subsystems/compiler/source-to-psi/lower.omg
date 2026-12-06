@@ -2804,8 +2804,15 @@ machine lower_rank_helper(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
         };
         let args_ok: bool = close > 0 && close == ts.count && saved < 511
             && emit_decl_contracts(src, prog, did, |arena|::CONTRACT_REQUIRES, |fir|::OP_ASSERT_REQ, did, saved + 1, 0, pos, ir);
-        let value: ExprResult = match args_ok && saved < 511 && d.body_len >= 2 && d.body_start <= src.length && d.body_len <= src.length - d.body_start {
-            true -> lower_rank_arithmetic(src, prog, d.body_start + 1, d.body_len - 2, |fir|::TY_NONE, did, saved + 1, pos, ir),
+        let value: ExprResult = match args_ok && saved < 511 && d.body_len >= 2 && d.body_start < src.length {
+            true -> {
+                let inside: u64 = d.body_start + 1;
+                let length: u64 = d.body_len - 2;
+                match inside <= src.length && length < src.length - inside {
+                    true -> lower_rank_arithmetic(src, prog, inside, length, |fir|::TY_NONE, did, saved + 1, pos, ir),
+                    false -> err_expr_d(ir, 120, pos)
+                }
+            },
             false -> err_expr_d(ir, 120, pos)
         };
         ir.call_arg_count = saved;
@@ -3014,7 +3021,7 @@ machine emit_entry_rank_capture(src: @[u8], prog: @|arena|::ProgramArena, decl_i
             true -> lower_rank_endpoint(src, prog, comp.upper_start, comp.upper_len, rty, err_pos, ir), false -> 0
         };
         let bounds_ok: bool = ((comp.floor_len == 0 && !signed_view) || floor > 0) && (comp.upper_len == 0 || upper > 0);
-        let iid: u64 = match r_val > 0 && bounds_ok {
+        let iid: u64 = match r_val > 0 && bounds_ok && floor < |fir|::MAX_VALS && upper < |fir|::MAX_VALS {
             true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RANK_CAPTURE, type_id: rty, dst: 0, arg0: r_val, arg1: k, imm: floor | (upper << 16), src_tok: err_pos }, err_pos),
             _ -> 0
         };
