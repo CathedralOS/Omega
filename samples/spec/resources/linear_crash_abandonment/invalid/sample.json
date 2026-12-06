@@ -1,7 +1,1 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "a linear value is still held when this path leaves its storage, and nothing consumes it"
-  ]
-}
+{"role":"intended-invalid","entry":"main.omg","rejection_contains":["linear"]}

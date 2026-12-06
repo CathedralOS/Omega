@@ -1,3 +1,4 @@
+// Psi must report Trap even when the crash record omits the callee’s live ticket.
 data Ticket [linear] { id: u32; }
 
 machine fail(ticket: Ticket) crashes Trap { crash Trap; }
