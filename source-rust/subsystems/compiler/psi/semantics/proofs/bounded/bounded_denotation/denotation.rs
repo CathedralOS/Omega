@@ -56,7 +56,6 @@ pub(super) struct DenotationTables {
         u32,
     >,
     comparisons: HandleKeyMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>,
-    comparison_symmetry: HandleKeyMap<IeeeFloatFormat, u32>,
     integer_float_exact: HandleKeyMap<IeeeFloatFormat, u32>,
     pub(super) atoms: HandleKeyMap<Proposition, u32>,
     pub(super) carriers: HandleKeyMap<ScalarType, u32>,
@@ -345,6 +344,36 @@ impl Denotation {
         self.tables
             .integer_theory
             .ensure_clamp_laws(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn ensure_ieee_ops(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IeeeOps,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_ieee_ops(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)
+    }
+    pub(super) fn ensure_ieee_order_laws(
+        &mut self,
+    ) -> Result<
+        (
+            mathematical_kernel::arithmetic::IntegerCore,
+            mathematical_kernel::arithmetic::IeeeOrderLaws,
+        ),
+        BoundedDenotationError,
+    > {
+        self.integer()?;
+        self.tables
+            .integer_theory
+            .ensure_ieee_order_laws(&mut self.arena, &mut self.declarations)
             .ok_or(BoundedDenotationError::DepthLimitExceeded)
     }
     pub(super) fn integer_compare_ops(
@@ -1302,11 +1331,15 @@ impl Denotation {
         &mut self,
         format: IeeeFloatFormat,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let pos = self.interned_keyed(
-            |s| &mut s.tables.meaning_carriers,
-            format,
-            |s| Ok(s.type_zero),
-        )?;
+        if let Some(&pos) = self.tables.meaning_carriers.get(&format) {
+            return Ok(self.constant(pos));
+        }
+        let (_, ieee) = self.ensure_ieee_ops()?;
+        let body = self.constant(ieee.ieee_meaning);
+        let pos = self.position()?;
+        self.declarations
+            .push(Declaration::definition(0, self.type_zero, body));
+        self.tables.meaning_carriers.insert(format, pos);
         Ok(self.constant(pos))
     }
 
@@ -1445,38 +1478,261 @@ impl Denotation {
             })
     }
 
+    pub(super) fn is_ieee_compare_bool(&self, declaration: u32) -> bool {
+        self.tables.comparisons.values().any(|&p| p == declaration)
+    }
+
+    fn ieee_comparison_decl(
+        &mut self,
+        format: IeeeFloatFormat,
+        canonical_kind: IeeeFloatComparisonKind,
+    ) -> Result<u32, BoundedDenotationError> {
+        if let Some(&pos) = self.tables.comparisons.get(&(format, canonical_kind)) {
+            return Ok(pos);
+        }
+        let (_, ieee) = self.ensure_ieee_ops()?;
+        let rel_decl = match canonical_kind {
+            IeeeFloatComparisonKind::Equal => ieee.ieee_eq,
+            IeeeFloatComparisonKind::LessThan => ieee.ieee_lt,
+            IeeeFloatComparisonKind::LessOrEqual => ieee.ieee_le,
+            _ => {
+                return Err(BoundedDenotationError::Unsupported(
+                    "non-canonical IEEE comparison kind",
+                ));
+            }
+        };
+        let ty = self.meaning_carrier(format)?;
+        let tail = self.pi(ty, self.two);
+        let comp_ty = self.pi(ty, tail);
+        let body = self.constant(rel_decl);
+        let pos = self.position()?;
+        self.declarations
+            .push(Declaration::definition(0, comp_ty, body));
+        self.tables
+            .comparisons
+            .insert((format, canonical_kind), pos);
+        Ok(pos)
+    }
+
     pub(super) fn ieee_equal_symmetry(
         &mut self,
         format: IeeeFloatFormat,
         left: TermHandle,
         right: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let pos = self.interned_keyed(
-            |s| &mut s.tables.comparison_symmetry,
-            format,
-            |s| {
-                let eq_pos = s.interned_keyed(
-                    |s| &mut s.tables.comparisons,
-                    (format, IeeeFloatComparisonKind::Equal),
-                    |s| {
-                        let ty = s.meaning_carrier(format)?;
-                        let tail = s.pi(ty, s.two);
-                        Ok(s.pi(ty, tail))
-                    },
-                )?;
-                let eq = s.constant(eq_pos);
-                let ty = s.meaning_carrier(format)?;
-                let x = s.var(1);
-                let y = s.var(0);
-                let xy = s.arena.apply_arguments(eq, &[x, y]);
-                let yx = s.arena.apply_arguments(eq, &[y, x]);
-                let body = s.id(s.two, xy, yx);
-                let inner = s.pi(ty, body);
-                Ok(s.pi(ty, inner))
-            },
-        )?;
-        let sym = self.constant(pos);
+        let _ = self.ieee_comparison_decl(format, IeeeFloatComparisonKind::Equal)?;
+        let (_, ieee) = self.ensure_ieee_order_laws()?;
+        let sym = self.constant(ieee.ieee_eq_sym_eq);
         Ok(self.arena.apply_arguments(sym, &[left, right]))
+    }
+
+    /// Derives `ProofRule::IeeeFloatOrderChain` directly from checked
+    /// `IeeeOrderLaws` theorems in the mathematical kernel.
+    pub(super) fn ieee_float_order_chain_evidence(
+        &mut self,
+        conclusion: &Proposition,
+        premises: &[(&Proposition, TermHandle)],
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum EdgeKind {
+            Eq,
+            Le,
+            Lt,
+        }
+        fn parse_edge(
+            prop: &Proposition,
+        ) -> Option<(IeeeFloatFormat, EdgeKind, &ScalarTerm, &ScalarTerm)> {
+            let Proposition::ScalarIeeeFloatComparison {
+                kind,
+                format,
+                left,
+                right,
+            } = prop
+            else {
+                return None;
+            };
+            let ek = match kind {
+                IeeeFloatComparisonKind::Equal => EdgeKind::Eq,
+                IeeeFloatComparisonKind::LessOrEqual => EdgeKind::Le,
+                IeeeFloatComparisonKind::LessThan => EdgeKind::Lt,
+                _ => return None,
+            };
+            Some((*format, ek, left, right))
+        }
+        let (goal_fmt, goal_kind, goal_left, goal_right) =
+            parse_edge(conclusion).ok_or(BoundedDenotationError::Unsupported(
+                "IEEE float order chain requires a positive IEEE comparison conclusion",
+            ))?;
+        let (_, ieee) = self.ensure_ieee_order_laws()?;
+        let eq_sym = self.constant(ieee.ieee_eq_sym);
+        let eq_trans = self.constant(ieee.ieee_eq_trans);
+        let eq_to_le = self.constant(ieee.ieee_eq_to_le);
+        let lt_to_le = self.constant(ieee.ieee_lt_to_le);
+        let le_trans = self.constant(ieee.ieee_le_trans);
+        let lt_trans = self.constant(ieee.ieee_lt_trans);
+        let lt_le_trans = self.constant(ieee.ieee_lt_le_trans);
+        let le_lt_trans = self.constant(ieee.ieee_le_lt_trans);
+
+        let mut parsed = Vec::with_capacity(premises.len());
+        for &(prop, ev) in premises {
+            let (fmt, kind, l, r) = parse_edge(prop).ok_or(BoundedDenotationError::Unsupported(
+                "IEEE float order chain premise is not a positive IEEE comparison",
+            ))?;
+            if fmt != goal_fmt {
+                return Err(BoundedDenotationError::Unsupported(
+                    "IEEE float order chain format mismatch",
+                ));
+            }
+            parsed.push((kind, l, r, ev));
+        }
+
+        let try_walk = |this: &mut Self,
+                        start: &ScalarTerm,
+                        end: &ScalarTerm|
+         -> Result<Option<(EdgeKind, TermHandle)>, BoundedDenotationError> {
+            let mut cur = start;
+            let mut acc: Option<(EdgeKind, TermHandle)> = None;
+            let start_t = this.projected_float(start)?;
+            for &(ek, l, r, ev) in &parsed {
+                let (next, step_ev) = if l == cur {
+                    (r, ev)
+                } else if ek == EdgeKind::Eq && r == cur {
+                    let lt = this.projected_float(l)?;
+                    let rt = this.projected_float(r)?;
+                    (l, this.arena.apply_arguments(eq_sym, &[lt, rt, ev]))
+                } else {
+                    return Ok(None);
+                };
+                acc = Some(match acc {
+                    None => (ek, step_ev),
+                    Some((ak, aev)) => {
+                        let mid_t = this.projected_float(cur)?;
+                        let next_t = this.projected_float(next)?;
+                        match (ak, ek) {
+                            (EdgeKind::Eq, EdgeKind::Eq) => (
+                                EdgeKind::Eq,
+                                this.arena.apply_arguments(
+                                    eq_trans,
+                                    &[start_t, mid_t, next_t, aev, step_ev],
+                                ),
+                            ),
+                            (EdgeKind::Eq, EdgeKind::Le) => {
+                                let a_le =
+                                    this.arena.apply_arguments(eq_to_le, &[start_t, mid_t, aev]);
+                                (
+                                    EdgeKind::Le,
+                                    this.arena.apply_arguments(
+                                        le_trans,
+                                        &[start_t, mid_t, next_t, a_le, step_ev],
+                                    ),
+                                )
+                            }
+                            (EdgeKind::Eq, EdgeKind::Lt) => {
+                                let a_le =
+                                    this.arena.apply_arguments(eq_to_le, &[start_t, mid_t, aev]);
+                                (
+                                    EdgeKind::Lt,
+                                    this.arena.apply_arguments(
+                                        le_lt_trans,
+                                        &[start_t, mid_t, next_t, a_le, step_ev],
+                                    ),
+                                )
+                            }
+                            (EdgeKind::Le, EdgeKind::Eq) => {
+                                let s_le = this
+                                    .arena
+                                    .apply_arguments(eq_to_le, &[mid_t, next_t, step_ev]);
+                                (
+                                    EdgeKind::Le,
+                                    this.arena.apply_arguments(
+                                        le_trans,
+                                        &[start_t, mid_t, next_t, aev, s_le],
+                                    ),
+                                )
+                            }
+                            (EdgeKind::Le, EdgeKind::Le) => (
+                                EdgeKind::Le,
+                                this.arena.apply_arguments(
+                                    le_trans,
+                                    &[start_t, mid_t, next_t, aev, step_ev],
+                                ),
+                            ),
+                            (EdgeKind::Le, EdgeKind::Lt) => (
+                                EdgeKind::Lt,
+                                this.arena.apply_arguments(
+                                    le_lt_trans,
+                                    &[start_t, mid_t, next_t, aev, step_ev],
+                                ),
+                            ),
+                            (EdgeKind::Lt, EdgeKind::Eq) => {
+                                let s_le = this
+                                    .arena
+                                    .apply_arguments(eq_to_le, &[mid_t, next_t, step_ev]);
+                                (
+                                    EdgeKind::Lt,
+                                    this.arena.apply_arguments(
+                                        lt_le_trans,
+                                        &[start_t, mid_t, next_t, aev, s_le],
+                                    ),
+                                )
+                            }
+                            (EdgeKind::Lt, EdgeKind::Le) => (
+                                EdgeKind::Lt,
+                                this.arena.apply_arguments(
+                                    lt_le_trans,
+                                    &[start_t, mid_t, next_t, aev, step_ev],
+                                ),
+                            ),
+                            (EdgeKind::Lt, EdgeKind::Lt) => (
+                                EdgeKind::Lt,
+                                this.arena.apply_arguments(
+                                    lt_trans,
+                                    &[start_t, mid_t, next_t, aev, step_ev],
+                                ),
+                            ),
+                        }
+                    }
+                });
+                cur = next;
+            }
+            Ok((cur == end).then_some(acc).flatten())
+        };
+
+        let left_t = self.projected_float(goal_left)?;
+        let right_t = self.projected_float(goal_right)?;
+        let (final_kind, mut final_ev) = if let Some(res) = try_walk(self, goal_left, goal_right)? {
+            res
+        } else if goal_kind == EdgeKind::Eq
+            && let Some((EdgeKind::Eq, rev_ev)) = try_walk(self, goal_right, goal_left)?
+        {
+            (
+                EdgeKind::Eq,
+                self.arena
+                    .apply_arguments(eq_sym, &[right_t, left_t, rev_ev]),
+            )
+        } else {
+            return Err(BoundedDenotationError::Unsupported(
+                "IEEE float order chain endpoints did not connect",
+            ));
+        };
+
+        final_ev = match (final_kind, goal_kind) {
+            (EdgeKind::Eq, EdgeKind::Eq)
+            | (EdgeKind::Le, EdgeKind::Le)
+            | (EdgeKind::Lt, EdgeKind::Lt) => final_ev,
+            (EdgeKind::Eq, EdgeKind::Le) => self
+                .arena
+                .apply_arguments(eq_to_le, &[left_t, right_t, final_ev]),
+            (EdgeKind::Lt, EdgeKind::Le) => self
+                .arena
+                .apply_arguments(lt_to_le, &[left_t, right_t, final_ev]),
+            _ => {
+                return Err(BoundedDenotationError::Unsupported(
+                    "IEEE float order chain relation does not entail goal",
+                ));
+            }
+        };
+        Ok(final_ev)
     }
 
     pub(super) fn carrier(&mut self, ty: ScalarType) -> Result<TermHandle, BoundedDenotationError> {
@@ -2398,15 +2654,7 @@ impl Denotation {
                     | IeeeFloatComparisonKind::NotLessThan
                     | IeeeFloatComparisonKind::NotLessOrEqual => (kind.negated(), self.two_zero),
                 };
-                let pos = self.interned_keyed(
-                    |s| &mut s.tables.comparisons,
-                    (*format, canonical_kind),
-                    |s| {
-                        let ty = s.meaning_carrier(*format)?;
-                        let tail = s.pi(ty, s.two);
-                        Ok(s.pi(ty, tail))
-                    },
-                )?;
+                let pos = self.ieee_comparison_decl(*format, canonical_kind)?;
                 let compare = self.constant(pos);
                 let left = self.projected_float(left)?;
                 let right = self.projected_float(right)?;

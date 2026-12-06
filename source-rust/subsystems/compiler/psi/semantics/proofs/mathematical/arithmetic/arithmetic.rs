@@ -24,6 +24,7 @@ mod clamp;
 mod compare;
 mod core;
 mod div;
+mod ieee;
 mod mul;
 mod order;
 mod pow2;
@@ -365,6 +366,54 @@ pub struct IntegerBinaryAddLaws {
     pub int_add_oo: u32,
 }
 
+/// Declaration indices of checked IEEE-754 meaning carrier, order-key
+/// projection, and `Two`-valued comparison operators over [`IntegerCompareOps`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IeeeOps {
+    pub ieee_meaning: u32,
+    pub ieee_nan: u32,
+    pub ieee_neg_inf: u32,
+    pub ieee_pos_inf: u32,
+    pub ieee_neg_zero: u32,
+    pub ieee_finite: u32,
+    pub ieee_meaning_rec: u32,
+    pub ord_val: u32,
+    pub ieee_to_ord: u32,
+    pub ord_eq: u32,
+    pub ord_lt: u32,
+    pub ord_le: u32,
+    pub ieee_eq: u32,
+    pub ieee_lt: u32,
+    pub ieee_le: u32,
+}
+
+/// Declaration indices of checked IEEE-754 meaning carrier, `Two`-valued
+/// comparison relations, symmetry, transitivity, weakening, and finite-nonzero
+/// identity theorems over [`IntegerCompareLaws`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IeeeOrderLaws {
+    pub ieee_meaning: u32,
+    pub ieee_nan: u32,
+    pub ieee_neg_inf: u32,
+    pub ieee_pos_inf: u32,
+    pub ieee_neg_zero: u32,
+    pub ieee_finite: u32,
+    pub ieee_meaning_rec: u32,
+    pub ieee_eq: u32,
+    pub ieee_lt: u32,
+    pub ieee_le: u32,
+    pub ieee_eq_sym_eq: u32,
+    pub ieee_eq_sym: u32,
+    pub ieee_eq_trans: u32,
+    pub ieee_eq_to_le: u32,
+    pub ieee_lt_to_le: u32,
+    pub ieee_le_trans: u32,
+    pub ieee_lt_trans: u32,
+    pub ieee_lt_le_trans: u32,
+    pub ieee_le_lt_trans: u32,
+    pub ieee_eq_nonzero_finite_to_id: u32,
+}
+
 /// Lazily-emitted checked integer theory in a caller's `(TermArena, Vec<Declaration>)`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IntegerTheory {
@@ -372,6 +421,7 @@ pub struct IntegerTheory {
     compare_ops: Option<IntegerCompareOps>,
     div_ops: Option<IntegerDivOps>,
     bitwise_ops: Option<IntegerBitwiseOps>,
+    ieee_ops: Option<IeeeOps>,
     order: Option<IntegerOrderLaws>,
     binary_add: Option<IntegerBinaryAddLaws>,
     clamp: Option<IntegerClampLaws>,
@@ -382,6 +432,7 @@ pub struct IntegerTheory {
     floor_div: Option<IntegerFloorDivLaws>,
     pow2: Option<IntegerPow2Laws>,
     bitwise: Option<IntegerBitwiseLaws>,
+    ieee_order: Option<IeeeOrderLaws>,
 }
 
 impl IntegerTheory {
@@ -648,6 +699,43 @@ impl IntegerTheory {
         let laws = bitwise::emit_bitwise_laws(arena, declarations, c, o, m, p, ops, ba)?;
         self.bitwise = Some(laws);
         Some((c, o, m, p, ops, laws))
+    }
+
+    pub fn ieee_ops(&self) -> Option<IeeeOps> {
+        self.ieee_ops
+    }
+
+    pub fn ensure_ieee_ops(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(IntegerCore, IeeeOps)> {
+        let (c, co) = self.ensure_compare_ops(arena, declarations)?;
+        if let Some(ops) = self.ieee_ops {
+            return Some((c, ops));
+        }
+        let ops = ieee::emit_ieee_ops(arena, declarations, c, co)?;
+        self.ieee_ops = Some(ops);
+        Some((c, ops))
+    }
+
+    pub fn ieee_order_laws(&self) -> Option<IeeeOrderLaws> {
+        self.ieee_order
+    }
+
+    pub fn ensure_ieee_order_laws(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<(IntegerCore, IeeeOrderLaws)> {
+        let (_, ops) = self.ensure_ieee_ops(arena, declarations)?;
+        let (c, o, co, cl) = self.ensure_compare_laws(arena, declarations)?;
+        if let Some(laws) = self.ieee_order {
+            return Some((c, laws));
+        }
+        let laws = ieee::emit_ieee_order_laws(arena, declarations, c, o, co, cl, ops)?;
+        self.ieee_order = Some(laws);
+        Some((c, laws))
     }
 }
 

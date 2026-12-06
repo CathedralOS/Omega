@@ -654,11 +654,11 @@ impl Denotation {
                 _ => return false,
             }
         };
-        let Some(d) = self
-            .declarations
-            .get(head as usize)
-            .filter(|d| d.is_assumption() || self.is_integer_compare_bool(head))
-        else {
+        let Some(d) = self.declarations.get(head as usize).filter(|d| {
+            d.is_assumption()
+                || self.is_integer_compare_bool(head)
+                || self.is_ieee_compare_bool(head)
+        }) else {
             return false;
         };
         let mut ty = d.ty;
@@ -763,7 +763,9 @@ impl Denotation {
                         .declarations
                         .get(declaration as usize)
                         .is_some_and(|d| {
-                            d.is_assumption() || self.is_integer_compare_bool(declaration)
+                            d.is_assumption()
+                                || self.is_integer_compare_bool(declaration)
+                                || self.is_ieee_compare_bool(declaration)
                         }) {
                         BooleanHead::Neutral
                     } else {

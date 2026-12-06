@@ -71,9 +71,7 @@ impl AcceptedProofRule {
     pub const fn is_provisional(self) -> bool {
         matches!(
             self,
-            Self::IeeeFloatOrderChain
-                | Self::FloatMeaningNormalization
-                | Self::FloatIntegerConversion
+            Self::FloatMeaningNormalization | Self::FloatIntegerConversion
         )
     }
 
