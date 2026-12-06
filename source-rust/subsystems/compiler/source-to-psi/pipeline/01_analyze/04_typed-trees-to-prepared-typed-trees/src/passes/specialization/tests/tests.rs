@@ -1125,7 +1125,7 @@ fn counted_at(value: i64) -> Source {
     let program = &mut source.program;
     let statements = only_state(program, source.counted).statement_nodes;
     let handle = statements.handles().next().expect("one call");
-    let StatementNode::Call(call) = program.statement_table.statement_mut(handle) else {
+    let Some(call) = program.statement_table.call_mut(handle) else {
         panic!("one call");
     };
     call.machine_arguments = Box::new([literal.clone()]);
@@ -2836,7 +2836,7 @@ fn copied_statement_applications_rewrite_structural_type_operands() {
     let source_statement = only_state(program, source.relay.machine)
         .statement_nodes
         .start();
-    let StatementNode::Call(call) = program.statement_table.statement_mut(source_statement) else {
+    let Some(call) = program.statement_table.call_mut(source_statement) else {
         panic!("call")
     };
     call.machine_arguments[0] = StaticMachineArgument {
@@ -2937,7 +2937,7 @@ fn an_open_consumer_keeps_its_call_arguments_and_application_in_agreement() {
     let statement = only_state(&source.program, source.relay.machine)
         .statement_nodes
         .start();
-    let StatementNode::Call(call) = source.program.statement_table.statement_mut(statement) else {
+    let Some(call) = source.program.statement_table.call_mut(statement) else {
         panic!("call")
     };
     call.machine_arguments[1]

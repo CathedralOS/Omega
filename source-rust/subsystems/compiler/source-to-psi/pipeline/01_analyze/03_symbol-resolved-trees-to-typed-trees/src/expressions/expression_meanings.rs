@@ -246,12 +246,15 @@ pub(crate) fn prepare_in_cohort(
                 // Publish that result on an inferred local before later operands
                 // read it. A real declared receiving type is never replaced.
                 if let Some(reference) = types.get(program, owner, handle) {
-                    let crate::source_state::statement::StatementNode::LocalData(local) =
-                        program.statement_table.statement_mut(statement)
-                    else {
-                        unreachable!("prepared local statement retains its kind")
-                    };
-                    local.type_reference = reference;
+                    {
+                        let mut stmt = program.statement_table.statement_mut(statement);
+                        let crate::source_state::statement::StatementNode::LocalData(local) =
+                            &mut *stmt
+                        else {
+                            unreachable!("prepared local statement retains its kind")
+                        };
+                        local.type_reference = reference;
+                    }
                     owners.propagate_type_under(program, owner, reference);
                 }
             }

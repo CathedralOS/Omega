@@ -629,6 +629,88 @@ pub(crate) fn insert_handle_ordered<T>(rows: &mut Vec<Handle<T>>, handle: Handle
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct SpanEnvelope {
+    generations: HandleKeyMap<u32, u32>,
+    max_end: u32,
+    invalid_bounds: u32,
+}
+
+impl SpanEnvelope {
+    pub(crate) fn record<T>(&mut self, span: HandleSpan<T>) {
+        if span.is_empty() {
+            return;
+        }
+        let start = span.start().arena_index();
+        let Some(end) = start
+            .checked_sub(1)
+            .and_then(|zero_based| zero_based.checked_add(span.count()))
+        else {
+            self.invalid_bounds += 1;
+            return;
+        };
+        self.max_end = self.max_end.max(end);
+        *self
+            .generations
+            .entry(span.start().generation())
+            .or_insert(0) += 1;
+    }
+
+    pub(crate) fn unrecord<T>(&mut self, span: HandleSpan<T>) {
+        if span.is_empty() {
+            return;
+        }
+        let start = span.start().arena_index();
+        if start
+            .checked_sub(1)
+            .and_then(|zero_based| zero_based.checked_add(span.count()))
+            .is_none()
+        {
+            self.invalid_bounds = self.invalid_bounds.saturating_sub(1);
+            return;
+        }
+        let generation = span.start().generation();
+        let remove = if let Some(count) = self.generations.get_mut(&generation) {
+            *count = count.saturating_sub(1);
+            *count == 0
+        } else {
+            false
+        };
+        if remove {
+            self.generations.remove(&generation);
+        }
+    }
+
+    pub(crate) fn all_valid_in<T>(&self, arena: &RootedArena<T>) -> bool {
+        let Some((generation, max_end)) = self.single_generation_prefix() else {
+            return false;
+        };
+        if max_end == 0 {
+            return true;
+        }
+        arena
+            .span(HandleSpan::from_parts(
+                Handle::from_parts(1, generation),
+                max_end,
+            ))
+            .is_some()
+    }
+
+    pub(crate) fn single_generation_prefix(&self) -> Option<(u32, u32)> {
+        if self.invalid_bounds > 0 {
+            return None;
+        }
+        if self.generations.is_empty() {
+            return Some((0, 0));
+        }
+        if self.generations.len() > 1 {
+            return None;
+        }
+        let (&generation, _) = self.generations.iter().next()?;
+        Some((generation, self.max_end))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

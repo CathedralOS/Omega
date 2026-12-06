@@ -162,9 +162,7 @@ pub(super) fn apply_requirement(
                 }
             }
             Site::Statement(handle) => {
-                if let crate::source_state::statement::StatementNode::Call(call) =
-                    program.statement_table.statement_mut(handle)
-                {
+                if let Some(call) = program.statement_table.call_mut(handle) {
                     call.receiver_symbol = parameter;
                 }
             }
@@ -249,9 +247,7 @@ pub(super) fn apply_requirement(
                 }
             }
             Site::Statement(handle) => {
-                if let crate::source_state::statement::StatementNode::Call(call) =
-                    program.statement_table.statement_mut(handle)
-                {
+                if let Some(call) = program.statement_table.call_mut(handle) {
                     call.receiver_symbol = conformance_symbol;
                 }
             }

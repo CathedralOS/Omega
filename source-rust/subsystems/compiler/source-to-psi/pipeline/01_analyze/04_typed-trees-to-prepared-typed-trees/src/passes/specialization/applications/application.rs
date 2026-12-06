@@ -576,8 +576,7 @@ pub(super) fn prepare_native_code_layout(
             {
                 let mut operand = call.machine_arguments[0].clone();
                 close_machine_argument_with_owner(program, holder, &mut operand, generated)?;
-                if let crate::source_state::statement::StatementNode::Call(call) =
-                    program.statement_table.statement_mut(handle)
+                if let Some(call) = program.statement_table.call_mut(handle)
                     && let Some(slot) = call.machine_arguments.first_mut()
                 {
                     *slot = operand;

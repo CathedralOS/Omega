@@ -1229,7 +1229,6 @@ fn rebuild_fresh_typed_trees(typed: TypedTrees, source: &SymbolResolvedTrees) ->
         deferred_refusals,
         evidence_forwardings: _,
         proof_output_calls,
-        declaration_indexes: _,
         callable_identities: _,
         ranking_expression_custody,
         pending_const_range_endpoints: _,

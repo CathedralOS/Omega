@@ -6,7 +6,6 @@ use super::sites::{Applied, Site};
 use crate::source_state::TypedTrees;
 use crate::source_state::expression::{ExpressionNode, PreparedInterruptRegistration};
 use crate::source_state::references::StaticArgumentCall;
-use crate::source_state::statement::StatementNode;
 use crate::source_state::trait_definition::{AppliedTraitScope, TraitApplicationArguments};
 use language_core::sealed_intrinsics::SealedIntrinsic;
 use language_core::static_interrupts::StaticInterruptOperation;
@@ -220,10 +219,10 @@ pub(super) fn prepare_registrar(
             ExpressionNode::Call(call) => call.installed_interrupt_operation.as_mut(),
             _ => None,
         },
-        Site::Statement(id) => match program.statement_table.statement_mut(id) {
-            StatementNode::Call(call) => call.installed_interrupt_operation.as_mut(),
-            _ => None,
-        },
+        Site::Statement(id) => program
+            .statement_table
+            .call_mut(id)
+            .and_then(|call| call.installed_interrupt_operation.as_mut()),
         Site::MachineValue(_) => None,
     }
     .ok_or(unserved("interrupt registration lost its source call"))?;

@@ -670,7 +670,7 @@ pub(super) fn select_requirements(
         }
     }
     for &handle in &body.statements {
-        if let StatementNode::Call(call) = program.statement_table.statement_mut(handle)
+        if let Some(call) = program.statement_table.call_mut(handle)
             && let Some(dispatch) = selected(call.target_symbol)
         {
             call.target_symbol = dispatch.realization_state;
@@ -953,8 +953,7 @@ pub(super) fn substitute_record_receivers(
                 }
             }
             Site::Statement(handle) => {
-                let StatementNode::Call(call) = program.statement_table.statement_mut(handle)
-                else {
+                let Some(call) = program.statement_table.call_mut(handle) else {
                     return Err(Stop::Defect("a copied static record lost its exact call"));
                 };
                 call.receiver_root_symbol = selected;
@@ -1170,8 +1169,7 @@ pub(super) fn substitute_arguments(
                     }
                 }
                 Site::Statement(handle) => {
-                    if let StatementNode::Call(call) = program.statement_table.statement_mut(handle)
-                    {
+                    if let Some(call) = program.statement_table.call_mut(handle) {
                         call.installed_interrupt_operation = Some(request);
                     }
                 }

@@ -1,7 +1,10 @@
 use crate::source_state::name::Identifier;
 use crate::source_state::remapped;
-use arena::{Handle, HandleSpan, RetainedArena as Arena};
+use crate::source_state::spelled_declarations::insert_handle_ordered;
+use arena::{Handle, HandleKeyMap, HandleSpan, RetainedArena as Arena};
 use source_text::SourceSpan;
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 use symbols::SymbolHandle;
 pub(crate) mod assembly;
 pub(crate) mod payloads;
@@ -12,18 +15,127 @@ pub type StatementHandle = Handle<StatementNode>;
 
 pub type TransitionTargetHandle = Handle<TransitionTargetNode>;
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone)]
 pub struct StatementTable {
     assembly_graphs: Arena<AssemblyControlFlow>,
     assembly_blocks: Arena<AssemblyBlock>,
     statements: Arena<StatementNode>,
-    #[record(skip)]
-    binding_identity: std::sync::Arc<()>,
+    locals_by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<StatementHandle>>>,
     expression_handles: Arena<ExpressionHandle>,
     name_path_members: Arena<Identifier>,
     transition_targets: Arena<TransitionTargetNode>,
     transition_patterns: Arena<TransitionPattern>,
     outcome_proof_selectors: Arena<OutcomeProofSelector>,
+}
+
+impl PartialEq for StatementTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.assembly_graphs == other.assembly_graphs
+            && self.assembly_blocks == other.assembly_blocks
+            && self.statements == other.statements
+            && self.expression_handles == other.expression_handles
+            && self.name_path_members == other.name_path_members
+            && self.transition_targets == other.transition_targets
+            && self.transition_patterns == other.transition_patterns
+            && self.outcome_proof_selectors == other.outcome_proof_selectors
+    }
+}
+
+impl Eq for StatementTable {}
+
+impl record_storage::Record for StatementTable {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.assembly_graphs.write(output)?;
+            self.assembly_blocks.write(output)?;
+            self.statements.write(output)?;
+            self.expression_handles.write(output)?;
+            self.name_path_members.write(output)?;
+            self.transition_targets.write(output)?;
+            self.transition_patterns.write(output)?;
+            self.outcome_proof_selectors.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let assembly_graphs = Arena::<AssemblyControlFlow>::read(input)?;
+            let assembly_blocks = Arena::<AssemblyBlock>::read(input)?;
+            let statements = Arena::<StatementNode>::read(input)?;
+            let expression_handles = Arena::<ExpressionHandle>::read(input)?;
+            let name_path_members = Arena::<Identifier>::read(input)?;
+            let transition_targets = Arena::<TransitionTargetNode>::read(input)?;
+            let transition_patterns = Arena::<TransitionPattern>::read(input)?;
+            let outcome_proof_selectors = Arena::<OutcomeProofSelector>::read(input)?;
+            let mut locals_by_symbol: HandleKeyMap<SymbolHandle, Vec<StatementHandle>> =
+                HandleKeyMap::default();
+            for (handle, statement) in statements.iter() {
+                if let Some(local) = statement.as_local_data() {
+                    locals_by_symbol
+                        .entry(local.symbol)
+                        .or_default()
+                        .push(handle);
+                }
+            }
+            Ok(Self {
+                assembly_graphs,
+                assembly_blocks,
+                statements,
+                locals_by_symbol: Arc::new(locals_by_symbol),
+                expression_handles,
+                name_path_members,
+                transition_targets,
+                transition_patterns,
+                outcome_proof_selectors,
+            })
+        })
+    }
+}
+
+/// Mutable handle guard for a row in [`StatementTable`]. Reindexes
+/// `locals_by_symbol` on drop only if the statement entered, exited, or
+/// changed the symbol of a `LocalData` binding.
+pub struct StatementMut<'a> {
+    table: &'a mut StatementTable,
+    handle: StatementHandle,
+    old_local_symbol: Option<SymbolHandle>,
+}
+
+impl Deref for StatementMut<'_> {
+    type Target = StatementNode;
+
+    fn deref(&self) -> &Self::Target {
+        self.table.statements.get(self.handle)
+    }
+}
+
+impl DerefMut for StatementMut<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.table.statements.get_mut(self.handle)
+    }
+}
+
+impl Drop for StatementMut<'_> {
+    fn drop(&mut self) {
+        let new_local_symbol = self
+            .table
+            .statements
+            .get(self.handle)
+            .as_local_data()
+            .map(|local| local.symbol);
+        if self.old_local_symbol != new_local_symbol {
+            self.table.reindex_local_symbol_change(
+                self.handle,
+                self.old_local_symbol,
+                new_local_symbol,
+            );
+        }
+    }
 }
 
 impl StatementTable {
@@ -52,7 +164,7 @@ impl StatementTable {
             assembly_graphs: Arena::new(),
             assembly_blocks: Arena::new(),
             statements: Arena::new(),
-            binding_identity: Default::default(),
+            locals_by_symbol: Arc::new(HandleKeyMap::default()),
             expression_handles: Arena::new(),
             name_path_members: Arena::new(),
             transition_targets: Arena::new(),
@@ -62,14 +174,26 @@ impl StatementTable {
     }
 
     pub fn insert(&mut self, statement: StatementNode) -> StatementHandle {
-        self.binding_statements_mut().append(statement)
+        let local_symbol = statement.as_local_data().map(|local| local.symbol);
+        let handle = self.statements.append(statement);
+        if let Some(symbol) = local_symbol {
+            insert_handle_ordered(
+                Arc::make_mut(&mut self.locals_by_symbol)
+                    .entry(symbol)
+                    .or_default(),
+                handle,
+            );
+        }
+        handle
     }
 
     pub fn insert_statements(
         &mut self,
         statements: impl IntoIterator<Item = StatementNode>,
     ) -> HandleSpan<StatementNode> {
-        self.binding_statements_mut().insert_many(statements)
+        let span = self.statements.insert_many(statements);
+        self.record_local_span(span);
+        span
     }
 
     pub fn push_statement(
@@ -77,8 +201,22 @@ impl StatementTable {
         span: &mut HandleSpan<StatementNode>,
         statement: StatementNode,
     ) -> StatementHandle {
-        self.binding_statements_mut()
-            .append_to_span(span, statement)
+        let old_span = *span;
+        let local_symbol = statement.as_local_data().map(|local| local.symbol);
+        let handle = self.statements.append_to_span(span, statement);
+        if span.start() == old_span.start() {
+            if let Some(symbol) = local_symbol {
+                insert_handle_ordered(
+                    Arc::make_mut(&mut self.locals_by_symbol)
+                        .entry(symbol)
+                        .or_default(),
+                    handle,
+                );
+            }
+        } else {
+            self.record_local_span(*span);
+        }
+        handle
     }
 
     crate::source_state::span_columns! {
@@ -217,8 +355,17 @@ impl StatementTable {
         self.statements.get(handle)
     }
 
-    pub fn statement_mut(&mut self, handle: StatementHandle) -> &mut StatementNode {
-        self.binding_statements_mut().get_mut(handle)
+    pub fn statement_mut(&mut self, handle: StatementHandle) -> StatementMut<'_> {
+        let old_local_symbol = self
+            .statements
+            .get(handle)
+            .as_local_data()
+            .map(|local| local.symbol);
+        StatementMut {
+            table: self,
+            handle,
+            old_local_symbol,
+        }
     }
 
     /// Call payload edits retain binder coordinates and variants, while
@@ -233,16 +380,64 @@ impl StatementTable {
         Some(call)
     }
 
-    fn binding_statements_mut(&mut self) -> &mut Arena<StatementNode> {
-        // Cached keys and snapshots retain the old token. General
-        // writes may replace a binder or variant; unobserved writes
-        // need no allocation until one of those keys observes it.
-        std::sync::Arc::make_mut(&mut self.binding_identity);
-        &mut self.statements
+    pub(crate) fn local_handles_for_symbol(&self, symbol: SymbolHandle) -> &[StatementHandle] {
+        self.locals_by_symbol
+            .get(&symbol)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
-    pub(crate) fn binding_storage_identity(&self) -> std::sync::Arc<()> {
-        self.binding_identity.clone()
+    pub(crate) fn is_single_page_prefix_valid(&self, generation: u32, max_end: u32) -> bool {
+        max_end == 0
+            || self
+                .statements
+                .span(HandleSpan::from_parts(
+                    Handle::from_parts(1, generation),
+                    max_end,
+                ))
+                .is_some()
+    }
+
+    fn record_local_span(&mut self, span: HandleSpan<StatementNode>) {
+        if span.is_empty() {
+            return;
+        }
+        let statements = self.statements.span_or_empty(span);
+        if !statements
+            .iter()
+            .any(|statement| statement.as_local_data().is_some())
+        {
+            return;
+        }
+        let map = Arc::make_mut(&mut self.locals_by_symbol);
+        for (offset, statement) in statements.iter().enumerate() {
+            if let Some(local) = statement.as_local_data() {
+                insert_handle_ordered(
+                    map.entry(local.symbol).or_default(),
+                    span.handle_at(offset as u32),
+                );
+            }
+        }
+    }
+
+    fn reindex_local_symbol_change(
+        &mut self,
+        handle: StatementHandle,
+        old_symbol: Option<SymbolHandle>,
+        new_symbol: Option<SymbolHandle>,
+    ) {
+        let map = Arc::make_mut(&mut self.locals_by_symbol);
+        if let Some(old_symbol) = old_symbol
+            && let Some(rows) = map.get_mut(&old_symbol)
+        {
+            rows.retain(|&existing| existing != handle);
+            if rows.is_empty() {
+                map.remove(&old_symbol);
+            }
+        }
+        if let Some(new_symbol) = new_symbol {
+            insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+        }
     }
 
     #[inline]

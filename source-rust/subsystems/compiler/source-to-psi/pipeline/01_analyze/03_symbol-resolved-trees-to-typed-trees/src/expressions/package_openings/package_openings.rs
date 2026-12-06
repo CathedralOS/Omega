@@ -265,8 +265,8 @@ impl OpeningScope<'_> {
             {
                 // A consuming pattern binds each field as an inferred local.
                 // The local carries its subject's opened type into later uses.
-                let StatementNode::LocalData(local) = program.statement_table.statement_mut(handle)
-                else {
+                let mut stmt = program.statement_table.statement_mut(handle);
+                let StatementNode::LocalData(local) = &mut *stmt else {
                     unreachable!("the initializer comes from this local")
                 };
                 local.type_reference = ty;
