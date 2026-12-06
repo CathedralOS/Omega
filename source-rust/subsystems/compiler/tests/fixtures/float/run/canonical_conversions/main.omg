@@ -17,5 +17,5 @@ machine main() crashes? Trap {
         && widened(-1.25f32) == -1.25f64
     { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
