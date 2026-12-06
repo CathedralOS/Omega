@@ -25,6 +25,9 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
     let (_, _, wrap_laws) = theory
         .ensure_wrap_laws(&mut arena, &mut declarations)
         .expect("emit wrapping integer theory");
+    let (_, _, binary_add) = theory
+        .ensure_binary_add_laws(&mut arena, &mut declarations)
+        .expect("emit binary addition integer theory");
     let (_, _, _, _, bw_ops, bw_laws) = theory
         .ensure_bitwise_laws(&mut arena, &mut declarations)
         .expect("emit bitwise integer theory");
@@ -185,6 +188,13 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         bw_laws.int_or_lt_pow2,
         bw_laws.int_and_split_pow2,
         bw_laws.int_or_split_pow2,
+        binary_add.int_sub_add_cancel_right,
+        binary_add.int_succ_double,
+        binary_add.int_succ_odd,
+        binary_add.int_add_dd,
+        binary_add.int_add_do,
+        binary_add.int_add_od,
+        binary_add.int_add_oo,
     ];
     for decl in key_theorems {
         let term = arena.insert(Term::Constant {
