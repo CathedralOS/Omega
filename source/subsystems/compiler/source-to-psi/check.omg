@@ -1749,6 +1749,7 @@ machine compute_nll_uses(ir: @|fir|::FlatIR, uses: @mutable NllUses) terminates?
             82 -> { bump_place_use(uses, ins.arg0, idx); bump_place_use(uses, ins.arg1, idx); },
             83 -> { bump_place_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
             84 -> { bump_place_use(uses, ins.dst, idx); bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
+            177 -> bump_val_use(uses, ins.arg0, idx), // OP_BYTE_OBS
             85 -> bump_val_use(uses, ins.arg0, idx),
             86 -> { bump_place_use(uses, ins.dst, idx); bump_val_use(uses, ins.arg0, idx); },
             87 -> bump_place_use(uses, ins.arg0, idx),

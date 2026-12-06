@@ -2030,14 +2030,48 @@ machine lower_predicate_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex
         }
         machine from_view(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, arg: u64, close: u64, base: u64, owner: u64, actuals: u64, result: u64, bit: u8, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
         requires arg < 127, close < 127 terminates? {
-            let view: ExprResult = lower_contract_leaf(src, prog, ts, arg, base, |fir|::TY_NONE, owner, actuals, result, ir);
-            let vid: u64 = match view.val_id > 0 && view.next_tok == arg + 1 && |fir|::strip_domains(prog, view.type_id) == |fir|::TY_SLICE {
-                true -> emit_val_inst_local(|fir|::OP_BYTE_OBS, |fir|::TY_BOOL, view.val_id, 0, bit as u64, pos, ir),
+            let operand: ExprResult = lower_contract_leaf(src, prog, ts, arg, base, |fir|::TY_NONE, owner, actuals, result, ir);
+            let ty: u16 = |fir|::strip_domains(prog, operand.type_id);
+            let view: u64 = match {
+                operand.val_id == 0 || operand.next_tok != arg + 1 -> 0,
+                ty == |fir|::TY_SLICE -> operand.val_id,
+                ty == |fir|::TY_ARRAY && close > arg + 1 -> array_view(operand.val_id, pos, ir),
+                _ -> 0
+            };
+            let vid: u64 = match view > 0 {
+                true -> emit_val_inst_local(|fir|::OP_BYTE_OBS, |fir|::TY_BOOL, view, 0, bit as u64, pos, ir),
                 _ -> 0
             };
             transition vid > 0 {
                 true -> ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: close + 1 },
                 _ -> err_expr_d(ir, 115, pos)
+            }
+        }
+        // The contract observes the bound aggregate value. Its source slot still
+        // represents that value only while the intervening instructions preserve it.
+        machine array_view(value: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+            let di: u64 = match value > 0 && value < |fir|::MAX_VALS { true -> ir.vals[value].def_inst, _ -> 0 };
+            transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS && ir.inst_count < |fir|::MAX_INSTS {
+                true -> {
+                    let read: |fir|::Inst = ir.insts[di];
+                    let end: u64 = ir.inst_count + 1;
+                    view_read(read, di, end, pos, ir)
+                },
+                _ -> 0
+            }
+            machine view_read(read: |fir|::Inst, di: u64, end: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
+            requires di < |fir|::MAX_INSTS terminates? {
+                let pid: u64 = read.arg0;
+                transition read.op == |fir|::OP_READ && pid > 0 && pid < |fir|::MAX_PLACES
+                    && ir.places[pid].type_id == |fir|::TY_ARRAY && ir.places[pid].elem_type == |fir|::TY_U8
+                    && |fir|::observed_place_unchanged(ir, di + 1, end) {
+                    true -> {
+                        let length: u64 = ir.places[pid].field_count;
+                        let view: ExprResult = whole_array_view(0, pid, 0, |arena|::COPY_COPY, |fir|::TY_U8, length, pos, ir);
+                        view.val_id
+                    },
+                    _ -> 0
+                }
             }
         }
     }
@@ -3658,6 +3692,18 @@ machine lower_borrow_arg(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::T
 }
 
 // Lower a slice argument `@[mutable] arr[..]`, `@[mutable] arr[lo..hi]`, `"..."`, or pass-through `s`.
+machine whole_array_view(next_i: u64, arr_pid: u64, mflag: u8, sck: u8, elem: u16, length: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    let header: u64 = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: mflag, copy_kind: sck, lifetime_origin: 0, type_id: |fir|::TY_SLICE, elem_type: elem, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 2 }, pos);
+    let vid: u64 = match header > 0 {
+        true -> emit_val_inst_local(|fir|::OP_MAKE_SLICE, |fir|::TY_SLICE, arr_pid, header, length, pos, ir),
+        _ -> 0
+    };
+    transition vid > 0 {
+        true -> ExprResult { val_id: vid, type_id: |fir|::TY_SLICE, next_tok: next_i },
+        _ -> err_expr_d(ir, 127, pos)
+    }
+}
+
 machine lower_slice_arg(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, want_elem: u16, want_mut: bool, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
     let pos: u64 = tok_abs_start(ts, i, base);
     transition {
@@ -3724,7 +3770,7 @@ machine lower_slice_arg(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::To
         let elem_ok: bool = eff_elem != |fir|::TY_NONE && (want_elem == |fir|::TY_NONE || p.elem_type == want_elem);
         transition {
             mut_ok && p.type_id == |fir|::TY_SLICE && elem_ok -> emit_re_slice(next_i, arr_pid, pos, ir),
-            mut_ok && (p.type_id == |fir|::TY_ARRAY || |fir|::is_borrow_type(p.type_id)) && elem_ok -> emit_arr_slice(next_i, arr_pid, mflag, sck, eff_elem, p.field_count, pos, ir),
+            mut_ok && (p.type_id == |fir|::TY_ARRAY || |fir|::is_borrow_type(p.type_id)) && elem_ok -> whole_array_view(next_i, arr_pid, mflag, sck, eff_elem, p.field_count, pos, ir),
             _ -> err_expr_d(ir, 127, pos)
         }
     }
@@ -3732,14 +3778,6 @@ machine lower_slice_arg(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::To
         let vid: u64 = emit_val_inst(|fir|::OP_READ, |fir|::TY_SLICE, arr_pid, 0, 0, pos, ir);
         transition vid > 0 {
             true -> ExprResult { val_id: vid, type_id: |fir|::TY_SLICE, next_tok: next_i },
-            _ -> err_expr_d(ir, 127, pos)
-        }
-    }
-    machine emit_arr_slice(next_i: u64, arr_pid: u64, mflag: u8, sck: u8, eff_elem: u16, arr_len: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
-        let hdr_pid: u64 = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: mflag, copy_kind: sck, lifetime_origin: 0, type_id: |fir|::TY_SLICE, elem_type: eff_elem, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 2 }, pos);
-        let cur_ic: u64 = ir.inst_count;
-        transition hdr_pid > 0 && cur_ic < 1023 {
-            true -> emit_ms(next_i, arr_pid, hdr_pid, arr_len, cur_ic + 1, pos, ir),
             _ -> err_expr_d(ir, 127, pos)
         }
     }

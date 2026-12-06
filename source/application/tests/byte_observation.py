@@ -257,7 +257,7 @@ machine non_ascii(view: @[u8]) requires !|bytes|::ascii_only(view) {}
                 messages = ("cannot prove ensures", "ensures postcondition not proved") if clause.startswith("ensures") else (
                     "cannot prove requires", "callee requires precondition not proved",
                 )
-                if (run.returncode == 0) != accepted or (not accepted and not any(msg in output for msg in messages)):
+                if run.returncode != int(not accepted) or (not accepted and not any(msg in output for msg in messages)):
                     raise AssertionError(f"{label} ({compiler}): exit {run.returncode}\n{output}")
 
 
