@@ -1,10 +1,11 @@
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from byte_observation import SCALAR_ARGUMENT_LIMIT, byte_call_outcome, check_flipped_witness
+from byte_observation import SCALAR_ARGUMENT_LIMIT, byte_call_outcome, check_flipped_witness, run_native
 
 
 class ByteCallRejectionTests(unittest.TestCase):
@@ -79,3 +80,29 @@ class ByteWitnessTrapTests(unittest.TestCase):
                     else:
                         with self.assertRaises(AssertionError):
                             check_flipped_witness("rust", "omega", Path(tmp))
+
+
+class ByteWitnessNativeTests(unittest.TestCase):
+    def test_each_compiler_must_publish_its_own_executable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = root / "rust" / "omega"
+            second = root / "selfhost" / "omega"
+            launched = []
+            filename = "witness.exe" if os.name == "nt" else "witness"
+
+            def execute(args, **kwargs):
+                if len(args) > 1:
+                    if args[0] == str(first):
+                        output = Path(args[args.index("--build-dir") + 1]) / filename
+                        output.touch()
+                        output.chmod(0o755)
+                else:
+                    launched.append(Path(args[0]))
+                return subprocess.CompletedProcess(args, 0, "", "")
+
+            with patch("byte_observation.subprocess.run", execute):
+                run_native(first, root, "linux_x86_64")
+                with self.assertRaisesRegex(AssertionError, "no executable produced"):
+                    run_native(second, root, "linux_x86_64")
+            self.assertEqual([path.name for path in launched], [filename])
