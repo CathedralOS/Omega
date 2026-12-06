@@ -73,7 +73,7 @@ fn each_data_declaration_outside_the_slice_is_refused_by_name() {
     assert_eq!(detail(&borrowing, &members), "type generic data");
     // A declaration-level `requires` is no longer refused here: its
     // clauses are read by the clause reader. A case-level one still is.
-    let cases: [(&str, fn(&mut DataDefinition, &mut Vec<DataMember>)); 4] = [
+    let cases: [(&str, fn(&mut DataDefinition, &mut Vec<DataMember>)); 3] = [
         ("type generic data", |data, _| {
             data.type_parameters = HandleSpan::from_parts(Handle::from_parts(1, 1), 1);
         }),
@@ -87,15 +87,20 @@ fn each_data_declaration_outside_the_slice_is_refused_by_name() {
                 ..DataVariant::default()
             })];
         }),
-        ("type opaque data with declared members", |data, _| {
-            data.supply_mode = language_core::DataSupplyMode::BoundaryOpaque;
-        }),
     ];
     for (expected, change) in cases {
         let (mut data, mut members) = plain();
         change(&mut data, &mut members);
         assert_eq!(detail(&data, &members), expected);
     }
+    let (mut opaque_with_members, members) = plain();
+    opaque_with_members.supply_mode = language_core::DataSupplyMode::BoundaryOpaque;
+    let opaque_refusal = record_shape(machine(), &opaque_with_members, None, &members).unwrap_err();
+    assert_eq!(
+        opaque_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(opaque_refusal.detail, "opaque data with declared members");
     // Retired identities reserve schema numbers without runtime storage.
     let (mut retired_record, members) = plain();
     retired_record.retired_identities = vec![2];
@@ -155,12 +160,12 @@ fn a_data_declaration_states_each_lifetime_binder_once() {
         repeated.detail,
         "this declaration states the lifetime `'a` twice: duplicate lifetime binders reject"
     );
+    let untagged = lifetime_binders(machine(), &[Identifier::default()], nowhere).unwrap_err();
     assert_eq!(
-        lifetime_binders(machine(), &[Identifier::default()], nowhere)
-            .unwrap_err()
-            .detail,
-        "spelling lifetime parameter without a tag"
+        untagged.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
+    assert_eq!(untagged.detail, "lifetime parameter without a tag");
 }
 
 /// `Inner<'a>` is served where the owner of its occurrence declares
@@ -172,44 +177,53 @@ fn a_data_declaration_states_each_lifetime_binder_once() {
 #[test]
 fn a_lifetime_application_matches_its_declaration_and_its_owner() {
     use RetainedLifetime::{Open, Resolved};
-    let detail =
+    let refusal =
         |declared: usize, arguments: &[&str], retained: &[RetainedLifetime<'_>], owner: &[&str]| {
             lifetime_application(machine(), declared, &tags(arguments), retained, |tag| {
                 owner.contains(&tag)
             })
-            .map_err(|refusal| refusal.detail)
+            .map_err(|refusal| (refusal.reason, refusal.detail))
         };
-    assert_eq!(detail(1, &["a"], &[], &["a"]), Ok(()));
-    assert_eq!(detail(1, &["b"], &[], &["a", "b"]), Ok(()));
-    assert_eq!(detail(2, &["a", "a"], &[Open, Open], &["a"]), Ok(()));
-    assert_eq!(detail(0, &[], &[], &[]), Ok(()));
-    let arity = Err("typing lifetime argument count differs from the data declaration's".into());
-    assert_eq!(detail(1, &[], &[], &["a"]), arity);
-    assert_eq!(detail(1, &["a", "a"], &[], &["a"]), arity);
-    assert_eq!(detail(0, &["a"], &[], &["a"]), arity);
-    let undeclared = Err("typing lifetime argument its owner does not declare".into());
+    assert_eq!(refusal(1, &["a"], &[], &["a"]), Ok(()));
+    assert_eq!(refusal(1, &["b"], &[], &["a", "b"]), Ok(()));
+    assert_eq!(refusal(2, &["a", "a"], &[Open, Open], &["a"]), Ok(()));
+    assert_eq!(refusal(0, &[], &[], &[]), Ok(()));
+    let arity = Err((
+        terminal_check_tables::RefusalReason::Violation,
+        "lifetime argument count differs from the data declaration's".into(),
+    ));
+    assert_eq!(refusal(1, &[], &[], &["a"]), arity);
+    assert_eq!(refusal(1, &["a", "a"], &[], &["a"]), arity);
+    assert_eq!(refusal(0, &["a"], &[], &["a"]), arity);
+    let foreign_lifetime = Err((
+        terminal_check_tables::RefusalReason::ForeignIdentity,
+        "lifetime argument its owner does not declare".into(),
+    ));
     // An authored tag the owner does not declare is the program's error.
     assert_eq!(
-        detail(1, &["b"], &[], &["a"]),
-        Err(undeclared_lifetime_rule("b"))
+        refusal(1, &["b"], &[], &["a"]),
+        Err((
+            terminal_check_tables::RefusalReason::Violation,
+            undeclared_lifetime_rule("b"),
+        ))
     );
     assert_eq!(
-        detail(1, &["a"], &[], &[]),
-        Err(undeclared_lifetime_rule("a"))
+        refusal(1, &["a"], &[], &[]),
+        Err((
+            terminal_check_tables::RefusalReason::Violation,
+            undeclared_lifetime_rule("a"),
+        ))
     );
-    assert_eq!(
-        lifetime_application(machine(), 1, &tags(&["b"]), &[], |_| false)
-            .unwrap_err()
-            .reason,
-        terminal_check_tables::RefusalReason::Violation
-    );
-    assert_eq!(detail(1, &[""], &[], &[""]), undeclared);
+    assert_eq!(refusal(1, &[""], &[], &[""]), foreign_lifetime);
     // What the typed trees resolved decides, not the owner's tags.
-    assert_eq!(detail(1, &["a"], &[Resolved(Some("a"))], &[]), Ok(()));
+    assert_eq!(refusal(1, &["a"], &[Resolved(Some("a"))], &[]), Ok(()));
     assert_eq!(
-        detail(1, &["a"], &[Resolved(Some("b"))], &["a"]),
-        undeclared
+        refusal(1, &["a"], &[Resolved(Some("b"))], &["a"]),
+        foreign_lifetime
     );
-    assert_eq!(detail(1, &["a"], &[Resolved(None)], &["a"]), undeclared);
-    assert_eq!(detail(2, &["a", "a"], &[Open], &["a"]), undeclared);
+    assert_eq!(
+        refusal(1, &["a"], &[Resolved(None)], &["a"]),
+        foreign_lifetime
+    );
+    assert_eq!(refusal(2, &["a", "a"], &[Open], &["a"]), foreign_lifetime);
 }

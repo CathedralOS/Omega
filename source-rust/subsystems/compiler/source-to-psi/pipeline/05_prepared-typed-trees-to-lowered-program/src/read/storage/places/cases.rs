@@ -1,3 +1,4 @@
+use super::members::foreign;
 use super::*;
 
 impl Program<'_> {
@@ -73,9 +74,10 @@ impl Program<'_> {
         let subject = self.expression(id, slots, subject, None)?;
         let subject = self.observed(id, subject, None)?;
         let Some(record) = self.opened(id, subject.result, Access::Read)? else {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("case test of a value that is not a sum"),
+                source,
+                "case test of a value that is not a sum",
             ));
         };
         let case = self.case_position(id, record, case)?;
@@ -139,9 +141,9 @@ impl Program<'_> {
                 &crate::read::dispatch::case_condition(subject, case),
             )
         {
-            return Err(refuse_at(
+            return Err(foreign(
                 id,
-                Unserved::Transition("case pattern whose condition is not its case test"),
+                "case pattern whose condition is not its case test",
             ));
         }
         Ok(CaseSelector {
@@ -187,7 +189,7 @@ impl Program<'_> {
             return Err(unserved("pattern with proof selectors"));
         }
         let Some(symbol) = self.named_case(pattern.head) else {
-            return Err(unserved("pattern head that is not a case"));
+            return Err(crate::reject(id, at, "pattern head that is not a case"));
         };
         let case = self.case_position(id, record, symbol)?;
         let payload = self.source(id, record.record())?.cases[case].1.len();
@@ -208,7 +210,7 @@ impl Program<'_> {
             match field.component {
                 language_core::PatternComponent::Fields => {}
                 language_core::PatternComponent::Case => {
-                    return Err(unserved("pattern that binds its case"));
+                    return Err(crate::reject(id, at, "pattern that binds its case"));
                 }
             }
             match &field.action {
@@ -217,10 +219,7 @@ impl Program<'_> {
                 | MatchFieldAction::Equal(_) => {}
             }
             if !field.field_symbol.is_valid() {
-                return Err(refuse_at(
-                    id,
-                    Unserved::Spelling("pattern field without a symbol"),
-                ));
+                return Err(foreign(id, "pattern field without a symbol"));
             }
             if let Some(position) = self.erased_member(id, record.record(), field.field_symbol)?
                 && let Some(slot) = erased.iter().position(|candidate| *candidate == position)
@@ -242,9 +241,10 @@ impl Program<'_> {
             let position = match self.member_of(id, record, field.field_symbol)? {
                 Member::Payload { case: owner, field } if owner == case => field,
                 Member::Payload { .. } | Member::Field(_) => {
-                    return Err(refuse_at(
+                    return Err(crate::reject(
                         id,
-                        Unserved::Typing("pattern names a field of another case"),
+                        at,
+                        "pattern names a field of another case",
                     ));
                 }
             };
@@ -262,10 +262,7 @@ impl Program<'_> {
         }
         if !pattern.has_rest && (seen.contains(&false) || erased_seen.contains(&false)) {
             if listed.is_empty() {
-                return Err(refuse_at(
-                    id,
-                    Unserved::Typing("pattern misses a payload field"),
-                ));
+                return Err(crate::reject(id, at, "pattern misses a payload field"));
             }
             return Err(crate::reject(
                 id,

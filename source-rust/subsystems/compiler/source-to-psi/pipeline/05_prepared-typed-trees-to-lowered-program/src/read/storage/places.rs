@@ -42,10 +42,7 @@ use crate::{SourceOrigin, Unserved};
 /// Their labels must be unique; type equality still uses source applications.
 /// The refusal of a structural type identity that holds no record row.
 fn missing_record(machine: MachineId) -> terminal_check_tables::Refusal {
-    refuse_at(
-        machine,
-        Unserved::Type("structural type identity has no record row"),
-    )
+    members::foreign(machine, "structural type identity has no record row")
 }
 
 pub(in crate::read) fn storage_identity_for_inputs(

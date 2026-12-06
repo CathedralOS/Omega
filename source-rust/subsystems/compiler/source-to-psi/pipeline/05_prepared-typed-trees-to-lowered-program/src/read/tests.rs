@@ -1885,17 +1885,17 @@ fn each_dispatch_form_outside_the_slice_is_refused_by_name_or_rejected() {
             .unwrap_err();
         assert_eq!(
             refusal.reason,
-            terminal_check_tables::RefusalReason::Unsupported
+            terminal_check_tables::RefusalReason::Violation
         );
         refusal.detail
     };
     assert_eq!(
         detail(pattern(truth, ExpressionHandle::invalid())),
-        "transition pattern head that is not a case"
+        "pattern head that is not a case"
     );
     assert_eq!(
         detail(pattern(ExpressionHandle::invalid(), truth)),
-        "transition pattern head that is not a case"
+        "pattern head that is not a case"
     );
 }
 
@@ -2218,21 +2218,35 @@ fn a_record_pattern_is_covered_by_field_symbols_never_by_spellings() {
     let mut refusal = |pattern_subject, pattern_fields, initial_value| {
         read(pattern_subject, pattern_fields, initial_value).unwrap_err()
     };
+    let omitted = refusal(point, partial, subject);
     assert_eq!(
-        refusal(point, partial, subject).detail,
-        "statement record pattern that omits a field"
+        omitted.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(omitted.detail, "record pattern that omits a field");
+    let repeated = refusal(point, duplicate, subject);
+    assert_eq!(
+        repeated.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(repeated.detail, "record pattern repeats a field");
+    let missing_symbol = refusal(point, spelled, subject);
+    assert_eq!(
+        missing_symbol.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
     assert_eq!(
-        refusal(point, duplicate, subject).detail,
-        "typing record pattern repeats a field"
+        missing_symbol.detail,
+        "record pattern field without a symbol"
+    );
+    let foreign_symbol = refusal(point, foreign, subject);
+    assert_eq!(
+        foreign_symbol.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
     assert_eq!(
-        refusal(point, spelled, subject).detail,
-        "spelling record pattern field without a symbol"
-    );
-    assert_eq!(
-        refusal(point, foreign, subject).detail,
-        "spelling record pattern field without a symbol"
+        foreign_symbol.detail,
+        "record pattern field without a symbol"
     );
     let unresolved = refusal(SymbolHandle::invalid(), full, subject);
     assert_eq!(
