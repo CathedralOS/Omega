@@ -14,29 +14,21 @@
 //! pages. `RootedArena` lets different declaration rosters share record
 //! batches, which `RetainedRows` can expose in logical order.
 //!
-//! We keep indexes beside the owners they summarize. An `OwnedIndex` reuses
-//! its data when the supplied revision matches. An arena issues a fresh
-//! revision after mutation or storage replacement. For an index over several
-//! inputs, the caller supplies a key that accounts for every input it reads.
-//! The unit tests in `arena.rs`, `paged.rs` and `owned_index.rs` cover handle
-//! reuse, stale lookups and index refresh.
+//! The unit tests in `arena.rs` and `paged.rs` cover handle reuse, stale
+//! lookups, and revision tracking.
 //!
-//! Build an index from a live row, refresh it after editing the row, then
-//! retire the row before reusing its slot.
+//! Insert a row, edit it, retire it, and verify that reusing the slot gives a
+//! new handle whose generation rejects the retired handle.
 //!
 //! ```
-//! use arena::{Arena, OwnedIndex};
+//! use arena::Arena;
 //!
 //! let mut rows = Arena::new();
 //! let first = rows.insert(7u64);
-//! let index = OwnedIndex::default();
-//! let read_index = |rows: &Arena<u64>| {
-//!     index.with(rows.revision(), || *rows.get(first) * 2, |doubled| *doubled)
-//! };
-//! assert_eq!(read_index(&rows), 14);
+//! assert_eq!(*rows.get(first), 7);
 //!
 //! *rows.get_mut(first) = 11;
-//! assert_eq!(read_index(&rows), 22);
+//! assert_eq!(*rows.get(first), 11);
 //!
 //! assert!(rows.free(first));
 //! let next = rows.insert(9);
@@ -50,7 +42,6 @@
 #[path = "arena/arena.rs"]
 mod arena;
 mod index_map;
-mod owned_index;
 #[path = "paged/paged.rs"]
 mod paged;
 mod retained;
@@ -67,7 +58,6 @@ pub use arena::{
     SpanHandles, unique_handles_in_order,
 };
 pub use index_map::{BuildIndexHasher, HandleKeyMap, IndexHasher};
-pub use owned_index::*;
 pub use paged::{OwnedInterner, OwnedTextInterner, PagedArenaFrontier, PagedArenaSet};
 
 mod id_table;
