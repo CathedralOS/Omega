@@ -3166,9 +3166,9 @@ Rebound satisfies Other { Other::apply = previous; }
         .program,
     );
     assert!(
-        matches!(verdicts.as_slice(), [Ok(RouteVerdict::FallBack(refusal))]
-        if refusal.detail.contains("selection row cannot rebind a declared conformer")),
-        "the existing bound entry must not acquire another route"
+        matches!(verdicts.as_slice(), [Ok(RouteVerdict::Rejected { violations, .. })]
+        if violations.iter().any(|violation| violation.statement.contains("selection row cannot rebind a declared conformer"))),
+        "the existing bound entry must not acquire another route: {verdicts:?}"
     );
     // Reached dependency obligations use the same witness admission even
     // when this compilation does not claim that declaration as a subject.
@@ -3242,14 +3242,14 @@ machine entry() -> u32 reaches none {{ 7 }}
                 "{verdicts:?}"
             );
         } else {
-            let [Ok(RouteVerdict::FallBack(refusal))] = verdicts.as_slice() else {
-                panic!("equal signatures cannot rebind another trait application");
+            let [Ok(RouteVerdict::Rejected { violations, .. })] = verdicts.as_slice() else {
+                panic!("equal signatures cannot rebind another trait application: {verdicts:?}");
             };
             assert!(
-                refusal
-                    .detail
-                    .contains("selection row cannot rebind a declared conformer"),
-                "{refusal:?}"
+                violations.iter().any(|violation| violation
+                    .statement
+                    .contains("selection row cannot rebind a declared conformer")),
+                "{violations:?}"
             );
         }
     }
@@ -3488,10 +3488,10 @@ machine entry() -> u32 reaches none {{
             assert!(
                 verdicts.iter().any(|verdict| matches!(
                     verdict,
-                    Ok(RouteVerdict::FallBack(refusal))
-                        if refusal
-                            .detail
-                            .contains("selection row cannot rebind a declared conformer")
+                    Ok(RouteVerdict::Rejected { violations, .. })
+                        if violations.iter().any(|violation| violation
+                            .statement
+                            .contains("selection row cannot rebind a declared conformer"))
                 )),
                 "expected selection row refusal, got: {verdicts:?}"
             );
@@ -5255,8 +5255,18 @@ machine entry() -> u32 reaches none { forward::<u32, u32>(7) }
     let swapped = positive.replace("Selected::<A, B>", "Selected::<B, A>");
     let verdicts = full_named_map_verdicts(&prepare_named_map(&swapped));
     assert!(
-        verdicts.iter().skip(1).any(|verdict| matches!(verdict,
-        RouteVerdict::FallBack(refusal) if refusal.detail.contains("typing argument types"))),
+        verdicts.iter().skip(1).any(|verdict| matches!(
+            verdict,
+            RouteVerdict::Rejected { violations, .. }
+                if violations.iter().any(|violation| {
+                    violation
+                        .statement
+                        .contains("this value has type `A`")
+                        && violation
+                            .statement
+                            .contains("requires the type parameter `B`")
+                })
+        )),
         "{verdicts:?}"
     );
 }
