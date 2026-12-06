@@ -139,7 +139,7 @@ impl<'p> Converter<'p, '_> {
             .expect("a declared data entry has its record");
         let declared = self.program.record_type(id, record)?;
         if arms.len() != shape.cases() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "law dispatch without exactly one arm per case",
             ));
@@ -149,13 +149,13 @@ impl<'p> Converter<'p, '_> {
             let mut selected = arms.iter().filter(|(selector, _, _)| selector.case == case);
             let (Some((selector, target, origin)), None) = (selected.next(), selected.next())
             else {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "law dispatch without exactly one arm per case",
                 ));
             };
             if selector.condition.is_some() {
-                return Err(unserved(id, "law dispatch on a field value"));
+                return Err(reject_signature(id, "law dispatch on a field value"));
             }
             // A case's terms live under the formals, then its fields.
             let arity = shape.arity(case);
@@ -208,7 +208,7 @@ impl<'p> Converter<'p, '_> {
                 Target::Value(value) | Target::AssemblyReturn(_, value) => {
                     self.cite_within(id, id, value, &scope, &mut script, false)?
                 }
-                Target::Crash(_) => return Err(unserved(id, "law case that crashes")),
+                Target::Crash(_) => return Err(reject_signature(id, "law case that crashes")),
             }
             cases.push(script);
         }
@@ -240,7 +240,10 @@ impl<'p> Converter<'p, '_> {
         mut read: impl FnMut(&mut Self, usize, &Scope<'_>) -> Checked<()>,
     ) -> Checked<(SplitSubject, u32)> {
         let ExpressionKind::Slot(slot) = subject.kind else {
-            return Err(unserved(machine, "law dispatch on a computed subject"));
+            return Err(reject_signature(
+                machine,
+                "law dispatch on a computed subject",
+            ));
         };
         let slot = scope.aliases.get(slot).copied().unwrap_or(slot);
         let bound = scope
@@ -248,27 +251,33 @@ impl<'p> Converter<'p, '_> {
             .get(slot)
             .copied()
             .flatten()
-            .ok_or_else(|| unserved(machine, "law dispatch on an unbound local"))?;
+            .ok_or_else(|| reject_signature(machine, "law dispatch on an unbound local"))?;
         // A generic law's machine parameters are named before its formals.
         let formals = (self.formals(law)?.len()
             + self
                 .template(law)
                 .map_or(0, |template| template.callables.len())) as u32;
         let split = match self.signature.arena.get(bound.term) {
-            Term::Variable(index) => SplitSubject::Name(
-                (formals + scope.depth)
-                    .checked_sub(index + 1)
-                    .ok_or_else(|| unserved(machine, "law dispatch outside the law's names"))?,
-            ),
+            Term::Variable(index) => {
+                SplitSubject::Name((formals + scope.depth).checked_sub(index + 1).ok_or_else(
+                    || reject_signature(machine, "law dispatch outside the law's names"),
+                )?)
+            }
             _ => SplitSubject::Value(bound.term),
         };
         let Some(ValueType::Record(record, ..)) = subject.result else {
-            return Err(unserved(machine, "law dispatch on a value without cases"));
+            return Err(reject_signature(
+                machine,
+                "law dispatch on a value without cases",
+            ));
         };
         let data = self.data(machine, record)?;
         let SignatureEntryKind::Data { shape, .. } = &self.signature.entries[data as usize].kind
         else {
-            return Err(unserved(machine, "law dispatch on a value without cases"));
+            return Err(reject_signature(
+                machine,
+                "law dispatch on a value without cases",
+            ));
         };
         let shape = shape.clone();
         for case in 0..shape.cases() {
@@ -320,10 +329,10 @@ impl<'p> Converter<'p, '_> {
         script: &mut LawCase,
     ) -> Checked<()> {
         if defaulted {
-            return Err(unserved(machine, "law dispatch with a default arm"));
+            return Err(reject_signature(machine, "law dispatch with a default arm"));
         }
         if script.split.is_some() {
-            return Err(unserved(machine, "law case that splits twice"));
+            return Err(reject_signature(machine, "law case that splits twice"));
         }
         let mut cases = Vec::with_capacity(arms.len());
         let (subject, data) =
@@ -331,13 +340,13 @@ impl<'p> Converter<'p, '_> {
                 let mut selected = arms.iter().filter(|(selector, _, _)| selector.case == case);
                 let (Some((selector, target, origin)), None) = (selected.next(), selected.next())
                 else {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         machine,
                         "law dispatch without exactly one arm per case",
                     ));
                 };
                 if selector.condition.is_some() {
-                    return Err(unserved(machine, "law dispatch on a field value"));
+                    return Err(reject_signature(machine, "law dispatch on a field value"));
                 }
                 let mut nested = LawCase {
                     source: match origin {
@@ -352,13 +361,15 @@ impl<'p> Converter<'p, '_> {
                     Target::Value(value) | Target::AssemblyReturn(_, value) => {
                         converter.cite_within(law, machine, value, scope, &mut nested, false)?
                     }
-                    Target::Crash(_) => return Err(unserved(machine, "law case that crashes")),
+                    Target::Crash(_) => {
+                        return Err(reject_signature(machine, "law case that crashes"));
+                    }
                 }
                 cases.push(nested);
                 Ok(())
             })?;
         if arms.len() != cases.len() {
-            return Err(unserved(
+            return Err(reject_signature(
                 machine,
                 "law dispatch without exactly one arm per case",
             ));
@@ -400,7 +411,7 @@ impl<'p> Converter<'p, '_> {
                     ..
                 } => self.cite_within(law, machine, value, scope, script, false)?,
                 _ => {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         machine,
                         "law body statement other than a citation or one dispatch",
                     ));
@@ -466,7 +477,7 @@ impl<'p> Converter<'p, '_> {
                         Ok(())
                     }
                     AppliedHead::Project(_) | AppliedHead::Type(_) | AppliedHead::Parameter(_) => {
-                        Err(unserved(
+                        Err(reject_signature(
                             machine,
                             "law body calls a machine parameter as a statement",
                         ))
@@ -510,7 +521,10 @@ impl<'p> Converter<'p, '_> {
             {
                 Ok(())
             }
-            _ => Err(unserved(machine, "law body statement other than a call")),
+            _ => Err(reject_signature(
+                machine,
+                "law body statement other than a call",
+            )),
         }
     }
 
@@ -534,7 +548,12 @@ impl<'p> Converter<'p, '_> {
                 machines,
                 arguments,
             } => (callee, machines.as_slice(), arguments),
-            _ => return Err(unserved(machine, "law body statement other than a call")),
+            _ => {
+                return Err(reject_signature(
+                    machine,
+                    "law body statement other than a call",
+                ));
+            }
         };
         let cited = self.program.machine_signature(*callee)?;
         if *callee != law
@@ -551,7 +570,7 @@ impl<'p> Converter<'p, '_> {
                 self.cite_equation(machine, *callee, machines, arguments, scope, script);
                 Ok(())
             } else {
-                Err(unserved(
+                Err(reject_signature(
                     machine,
                     "law body calls a machine with a result that states no law",
                 ))
@@ -573,7 +592,9 @@ impl<'p> Converter<'p, '_> {
         {
             let next = operands
                 .get(unfolding.measure)
-                .ok_or_else(|| unserved(machine, "recursive call without its ranked argument"))?
+                .ok_or_else(|| {
+                    reject_signature(machine, "recursive call without its ranked argument")
+                })?
                 .term;
             let Some(bound) = unfolding.bound else {
                 // In a law's induction on fuel `k` that reaches its ranked
@@ -662,13 +683,13 @@ impl<'p> Converter<'p, '_> {
                 .get(subject)
                 .and_then(|operand| operand.field)
                 .ok_or_else(|| {
-                    unserved(
+                    reject_signature(
                         machine,
                         "law of a mutual induction cited at an argument that is not a field of the dispatched case",
                     )
                 })?;
             if recursion.members.get(field as usize).copied().flatten() != Some(member) {
-                return Err(unserved(
+                return Err(reject_signature(
                     machine,
                     "law of a mutual induction cited at a field of another member of the block",
                 ));
@@ -691,7 +712,7 @@ impl<'p> Converter<'p, '_> {
             // The law at a field of the dispatched case is the induction
             // hypothesis. At any other argument it would be its own evidence.
             let Some(Recursion { subject, .. }) = scope.recursion else {
-                return Err(unserved(
+                return Err(reject_signature(
                     machine,
                     "law cites itself without dispatching on a formal",
                 ));
@@ -701,7 +722,7 @@ impl<'p> Converter<'p, '_> {
                 .get(subject)
                 .and_then(|operand| operand.field)
                 .ok_or_else(|| {
-                    unserved(
+                    reject_signature(
                         machine,
                         "law cites itself at an argument that is not a field of the dispatched case",
                     )
@@ -758,7 +779,7 @@ impl<'p> Converter<'p, '_> {
                     .map(|callable| callable.symbol)
                     .collect();
                 if symbols.len() != machines.len() {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         machine,
                         "citation of a generic mathematical machine without one machine per parameter",
                     ));
