@@ -566,7 +566,7 @@ machine main() { let _: u13 = keep::<bool>(5u13); }",
         r"
 machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
 machine keep<T>(x: u<bits::<T>()>) -> u<bits::<T>()> { x }
-machine main() { let _: u12 = keep::<bool>(5u12); }",
+machine main() { let _: u13 = keep::<bool>(5u12); }",
         r"
 machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }
 machine first_byte<T>(bytes: [u8; bits::<T>()]) -> u8 { bytes[0u64] }
