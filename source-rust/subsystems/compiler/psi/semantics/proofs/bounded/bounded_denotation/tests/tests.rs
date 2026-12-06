@@ -270,6 +270,38 @@ fn order_substitution_uses_only_identity_elimination_on_the_selected_endpoint() 
 }
 
 #[test]
+fn address_order_substitution_restates_the_bound_on_its_numeric_embedding() {
+    let address = IntegerType::address(64).unwrap();
+    let context = ctx_int(&[1], address);
+    let zero = u(address, 0);
+    let relation = le(zero.clone(), val(1, address));
+    let equality = eq(zero.clone(), zero);
+    let assumptions = [relation.clone(), equality.clone()];
+    let goal = mle(mlit_u(0), mvar(1, address));
+    let proof = node(
+        goal.clone(),
+        ProofRule::IntegerOrderSubstitution {
+            relation: Box::new(assume(0, relation)),
+            equality: Box::new(assume(1, equality)),
+            endpoint: 0,
+        },
+    );
+    let checked = verify_and_forge(&context, &goal, &assumptions, &[], &proof);
+    assert!(matches!(
+        checked.arena.get(checked.certificate.term),
+        Term::IdElim { .. }
+    ));
+    let wrong_bound = mle(mlit_u(1), mvar(1, address));
+    expect_err(
+        &context,
+        &wrong_bound,
+        &assumptions,
+        &[],
+        &node(wrong_bound.clone(), proof.rule),
+    );
+}
+
+#[test]
 fn product_substitution_changes_only_the_factor_with_evidence() {
     let ty = u64_ty();
     let ctx = ctx_int(&[1, 2, 3], ty);
