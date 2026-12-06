@@ -35,12 +35,28 @@ pub(super) enum IndexedReadStep {
     Index,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum FloatMeaningOpArg {
+    Format(IeeeFloatFormat),
+    Meaning(IeeeFloatFormat),
+    Integer(IntegerType),
+}
+
 #[derive(Default)]
 pub(super) struct DenotationTables {
     meaning_carriers: HandleKeyMap<IeeeFloatFormat, u32>,
     projections: HandleKeyMap<IeeeFloatFormat, u32>,
     projected_terms: HandleKeyMap<ScalarTerm, TermHandle>,
+    float_meaning_ops: HandleKeyMap<
+        (
+            numerics::float_semantics::FloatSemanticContractIdentity,
+            IeeeFloatFormat,
+            Vec<FloatMeaningOpArg>,
+        ),
+        u32,
+    >,
     comparisons: HandleKeyMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>,
+    comparison_symmetry: HandleKeyMap<IeeeFloatFormat, u32>,
     integer_float_exact: HandleKeyMap<IeeeFloatFormat, u32>,
     pub(super) atoms: HandleKeyMap<Proposition, u32>,
     pub(super) carriers: HandleKeyMap<ScalarType, u32>,
@@ -1246,6 +1262,145 @@ impl Denotation {
         Ok(term)
     }
 
+    fn float_meaning_identity(
+        &mut self,
+        clause: &semantic_vocabulary::ClauseIdentity,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        use semantic_vocabulary::{
+            ClauseOperand, FloatMeaningClauseOperand as Operand, FloatMeaningClauseValue as Value,
+        };
+        if !clause.is_float_meaning() || clause.validate_float_meaning().is_err() {
+            return Ok(None);
+        }
+        let mut rows: Vec<(IeeeFloatFormat, TermHandle)> = Vec::with_capacity(clause.values.len());
+        for value in &clause.values {
+            let ClauseOperand::FloatMeaning(row) = &value.operand else {
+                return Ok(None);
+            };
+            let entry = match row {
+                Value::Projection { source, .. } => {
+                    let Some(format) = source.scalar_type().as_ieee_float() else {
+                        return Ok(None);
+                    };
+                    (format, self.projected_float(source)?)
+                }
+                Value::Application {
+                    contract,
+                    format,
+                    operands,
+                } => {
+                    let mut arg_kinds = Vec::with_capacity(operands.len());
+                    let mut arg_terms = Vec::with_capacity(operands.len());
+                    for operand in operands {
+                        match operand {
+                            Operand::Format(arg_format) => {
+                                arg_kinds.push(FloatMeaningOpArg::Format(*arg_format));
+                            }
+                            Operand::Meaning(slot) => {
+                                let Some(&(arg_format, arg_term)) = rows.get(slot.0 as usize)
+                                else {
+                                    return Ok(None);
+                                };
+                                arg_kinds.push(FloatMeaningOpArg::Meaning(arg_format));
+                                arg_terms.push(arg_term);
+                            }
+                            Operand::Integer(term) => {
+                                let Some(int_ty) = term.scalar_type().as_integer() else {
+                                    return Ok(None);
+                                };
+                                arg_kinds.push(FloatMeaningOpArg::Integer(int_ty));
+                                arg_terms.push(self.fixed_scalar_term(term)?);
+                            }
+                        }
+                    }
+                    let op_kinds = arg_kinds.clone();
+                    let result_format = *format;
+                    let pos = self.interned_keyed(
+                        |s| &mut s.tables.float_meaning_ops,
+                        (*contract, result_format, arg_kinds),
+                        |s| {
+                            let mut ty = s.meaning_carrier(result_format)?;
+                            for &kind in op_kinds.iter().rev() {
+                                match kind {
+                                    FloatMeaningOpArg::Format(_) => {}
+                                    FloatMeaningOpArg::Meaning(arg_format) => {
+                                        let dom = s.meaning_carrier(arg_format)?;
+                                        ty = s.pi(dom, ty);
+                                    }
+                                    FloatMeaningOpArg::Integer(_) => {
+                                        let dom = s.integer_constant()?;
+                                        ty = s.pi(dom, ty);
+                                    }
+                                }
+                            }
+                            Ok(ty)
+                        },
+                    )?;
+                    let op = self.constant(pos);
+                    let applied = self.arena.apply_arguments(op, &arg_terms);
+                    (result_format, applied)
+                }
+            };
+            rows.push(entry);
+        }
+        let Some(&(left_format, left)) = rows.get(clause.left as usize) else {
+            return Ok(None);
+        };
+        let Some(&(right_format, right)) = rows.get(clause.right as usize) else {
+            return Ok(None);
+        };
+        if left_format != right_format {
+            return Ok(None);
+        }
+        let ty = self.meaning_carrier(left_format)?;
+        Ok(Some(self.id(ty, left, right)))
+    }
+
+    pub(super) fn ieee_equal_comparison_format(&self, declaration: u32) -> Option<IeeeFloatFormat> {
+        [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64]
+            .into_iter()
+            .find(|&format| {
+                self.tables
+                    .comparisons
+                    .get(&(format, IeeeFloatComparisonKind::Equal))
+                    == Some(&declaration)
+            })
+    }
+
+    pub(super) fn ieee_equal_symmetry(
+        &mut self,
+        format: IeeeFloatFormat,
+        left: TermHandle,
+        right: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let pos = self.interned_keyed(
+            |s| &mut s.tables.comparison_symmetry,
+            format,
+            |s| {
+                let eq_pos = s.interned_keyed(
+                    |s| &mut s.tables.comparisons,
+                    (format, IeeeFloatComparisonKind::Equal),
+                    |s| {
+                        let ty = s.meaning_carrier(format)?;
+                        let tail = s.pi(ty, s.two);
+                        Ok(s.pi(ty, tail))
+                    },
+                )?;
+                let eq = s.constant(eq_pos);
+                let ty = s.meaning_carrier(format)?;
+                let x = s.var(1);
+                let y = s.var(0);
+                let xy = s.arena.apply_arguments(eq, &[x, y]);
+                let yx = s.arena.apply_arguments(eq, &[y, x]);
+                let body = s.id(s.two, xy, yx);
+                let inner = s.pi(ty, body);
+                Ok(s.pi(ty, inner))
+            },
+        )?;
+        let sym = self.constant(pos);
+        Ok(self.arena.apply_arguments(sym, &[left, right]))
+    }
+
     pub(super) fn carrier(&mut self, ty: ScalarType) -> Result<TermHandle, BoundedDenotationError> {
         if ty == ScalarType::Boolean {
             return Ok(self.two);
@@ -2006,15 +2161,11 @@ impl Denotation {
             | Proposition::Disjunction(_)
             | Proposition::Implication { .. } => unreachable!(),
 
-            Proposition::DeclarationIdentity(clause)
-                if let Some((left, right)) = clause.float_projection_pair() =>
-            {
-                let ty = self.meaning_carrier(left.scalar_type().as_ieee_float().ok_or(
-                    BoundedDenotationError::Unsupported("float meaning source type"),
-                )?)?;
-                let left = self.projected_float(left)?;
-                let right = self.projected_float(right)?;
-                self.id(ty, left, right)
+            Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
+                match self.float_meaning_identity(clause)? {
+                    Some(identity) => identity,
+                    None => self.atom(prop)?,
+                }
             }
             // IEEE-754 comparisons are decidable Booleans (`Two`), and each
             // negated comparison kind is the exact logical complement of its

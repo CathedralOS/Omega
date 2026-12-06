@@ -1225,12 +1225,20 @@ impl Denotation {
                 return Ok(None);
             };
             let checked = self.denote(&closed)?;
-            if !self.arena.structurally_equal(ng, checked) {
+            let Some((norm_checked, checked_fwd)) =
+                self.normalize_transport_term(checked, &mut rem)?
+            else {
+                return Ok(None);
+            };
+            if !self.arena.structurally_equal(ng, norm_checked) {
                 return Ok(None);
             }
             // This is the existing closed IEEE decision. The replacements below
             // carry it back to the actual operands by identity elimination.
             ev = self.decision(checked)?;
+            for rep in checked_fwd {
+                ev = self.replace_evidence(rep, ev, false);
+            }
         } else if truth_prem
             && let Some((ty, v, _)) = self
                 .identity_parts(ng)
@@ -1865,6 +1873,21 @@ impl Denotation {
             return Ok(None);
         };
         let right = argument;
+        // Symmetric IEEE-754 equality (`eq(a, b) = eq(b, a)`): orient operands
+        // by arena index so comparisons whose operands swapped under
+        // value-equality canonicalization meet at the same term.
+        if let Some(format) = self.ieee_equal_comparison_format(declaration)
+            && left.arena_index() > right.arena_index()
+        {
+            let swapped = self.arena.apply_arguments(head, &[right, left]);
+            let evidence = self.ieee_equal_symmetry(format, left, right)?;
+            return Ok(Some(Equation {
+                carrier: self.two,
+                from: term,
+                to: swapped,
+                evidence,
+            }));
+        }
         // Binary arithmetic operations (`+`, `-`, `*`): closed numeral folding and zero/one identities.
         if let Some(bin_op) = self
             .tables
