@@ -938,7 +938,7 @@ mod descriptor_storage_tests {
             program
                 .calling_abi_parameter(entry, constrained_nested)
                 .unwrap_err(),
-            "type domain application without its prepared theory",
+            "domain application is missing its prepared theory",
         );
         let descriptor = program.calling_abi_parameter(entry, nested).unwrap();
         assert_eq!(
