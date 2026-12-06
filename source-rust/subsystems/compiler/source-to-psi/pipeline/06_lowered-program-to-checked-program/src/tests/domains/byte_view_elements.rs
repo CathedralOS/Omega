@@ -2215,9 +2215,11 @@ machine entry() -> u32 {
     let verdict = check(&moving);
     assert!(
         match &verdict {
-            Err(crate::CompilationRefusal::Elaboration(Refusal { detail, .. }))
-            | Ok(RouteVerdict::FallBack(Refusal { detail, .. })) =>
-                detail.contains("copying a slice element requires a copyable element type"),
+            Ok(RouteVerdict::Rejected { violations, .. }) => violations.iter().any(|violation| {
+                violation
+                    .statement
+                    .contains("copying a slice element requires a copyable element type")
+            }),
             _ => false,
         },
         "a shared view cannot give away its affine element: {verdict:?}"
