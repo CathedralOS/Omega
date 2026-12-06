@@ -3201,7 +3201,7 @@ impl Denotation {
                 let res = bin_op.eval_big(&lv, &rv);
                 let res_t = self.math_literal(res.clone())?;
                 if let Some(evidence) =
-                    self.numeral_binary_equation_big(bin_op, lv, rv, res, left, right, res_t)?
+                    self.derive_closed_binary_eq(bin_op, &lv, &rv, &res, left, right, res_t)?
                 {
                     return Ok(Some(Equation {
                         carrier: int,
@@ -3700,6 +3700,40 @@ impl Denotation {
         Ok(None)
     }
 
+    /// Derive `Id Int (op a_t b_t) res_t` in the kernel via `rem_eval_*_big`
+    /// whenever all three values fit within literal-bit budget and match their
+    /// canonical `math_literal` definitions, falling back to
+    /// `numeral_binary_equation_big` only for opaque oversized closed values.
+    fn derive_closed_binary_eq(
+        &mut self,
+        op: BinaryOp,
+        l: &BigInt,
+        r: &BigInt,
+        res: &BigInt,
+        lt: TermHandle,
+        rt: TermHandle,
+        rest: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if op.eval_big(l, r) != *res {
+            return Ok(None);
+        }
+        if closed_predicates::PredicateBudget::admits_literal_bits(l.bit_length())
+            && closed_predicates::PredicateBudget::admits_literal_bits(r.bit_length())
+            && closed_predicates::PredicateBudget::admits_literal_bits(res.bit_length())
+            && self.math_literal(l.clone())? == lt
+            && self.math_literal(r.clone())? == rt
+            && self.math_literal(res.clone())? == rest
+        {
+            let ev = match op {
+                BinaryOp::Add => self.rem_eval_add_big(l, r)?,
+                BinaryOp::Sub => self.rem_eval_sub_big(l, r)?,
+                BinaryOp::Mul => self.rem_eval_mul_big(l, r)?,
+            };
+            return Ok(Some(ev));
+        }
+        self.numeral_binary_equation_big(op, l.clone(), r.clone(), res.clone(), lt, rt, rest)
+    }
+
     fn prove_closed_mul_term_eq(
         &mut self,
         a: &BigInt,
@@ -3713,15 +3747,8 @@ impl Denotation {
         }
         let prod_t = self.math_literal(prod.clone())?;
         let mul_t = self.binary_terms(BinaryOp::Mul, a_t, b_t)?;
-        let Some(eq) = self.numeral_binary_equation_big(
-            BinaryOp::Mul,
-            a.clone(),
-            b.clone(),
-            prod.clone(),
-            a_t,
-            b_t,
-            prod_t,
-        )?
+        let Some(eq) =
+            self.derive_closed_binary_eq(BinaryOp::Mul, a, b, &prod, a_t, b_t, prod_t)?
         else {
             return Ok(None);
         };
@@ -3749,15 +3776,8 @@ impl Denotation {
         let step_t = self.math_literal(step_v.clone())?;
         let step_op = if add { BinaryOp::Add } else { BinaryOp::Sub };
         let step_expr = self.binary_terms(step_op, q_t, one_t)?;
-        let Some(eq_step) = self.numeral_binary_equation_big(
-            step_op,
-            q.clone(),
-            one_big,
-            step_v.clone(),
-            q_t,
-            one_t,
-            step_t,
-        )?
+        let Some(eq_step) =
+            self.derive_closed_binary_eq(step_op, q, &one_big, &step_v, q_t, one_t, step_t)?
         else {
             return Ok(None);
         };
@@ -3969,7 +3989,7 @@ impl Denotation {
 
     /// Derive `Id Int (int_rem a_t b_t) r_t` from `int_quot_rem_eq`, `prove_closed_int_quot`,
     /// `int_add_comm`, and `int_sub_add_cancel_right`.
-    fn prove_closed_int_rem(
+    pub(super) fn prove_closed_int_rem(
         &mut self,
         a: &BigInt,
         b: &BigInt,
@@ -3990,15 +4010,8 @@ impl Denotation {
             return Ok(None);
         };
         let r_t = self.math_literal(r.clone())?;
-        let Some(eq_sub_r) = self.numeral_binary_equation_big(
-            BinaryOp::Sub,
-            a.clone(),
-            qb,
-            r.clone(),
-            a_t,
-            qb_t,
-            r_t,
-        )?
+        let Some(eq_sub_r) =
+            self.derive_closed_binary_eq(BinaryOp::Sub, a, &qb, &r, a_t, qb_t, r_t)?
         else {
             return Ok(None);
         };
@@ -5320,6 +5333,302 @@ mod tests {
                 .len(),
             3,
             "mixed conjunction-to-Two transport uses zero extra assumptions"
+        );
+    }
+
+    #[test]
+    fn value_equality_transport_derives_wrapping_shifts_without_decisions() {
+        use crate::{Budget, certificate_assumption_closure, verify_bounded_certificate};
+        use semantic_vocabulary::{
+            IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
+            ScalarType, ValueId,
+        };
+        use std::sync::Arc;
+        use terminal_psi::{PrimitiveJudgment, ProofNode, ProofRule};
+
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+        let lit = |n: u128| ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(n)).unwrap();
+        let ilit = |n: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(n)).unwrap();
+        let var =
+            |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(u32_ty));
+        let (s0, t1, s1, t2, s2, t3, s3, out) = (
+            var(1),
+            var(2),
+            var(3),
+            var(4),
+            var(5),
+            var(6),
+            var(7),
+            var(8),
+        );
+        let ctx = PropositionContext::from_value_types(
+            (1..=8).map(|id| (ValueId::new(id).unwrap(), ScalarType::Integer(u32_ty))),
+        )
+        .unwrap();
+
+        let shl = |v: ScalarTerm, c: u128| ScalarTerm::WrappingIntegerShiftLeft {
+            value_type: u32_ty,
+            count_type: u32_ty,
+            value: Box::new(v),
+            count: Box::new(lit(c)),
+        };
+        let shr = |v: ScalarTerm, c: u128| ScalarTerm::WrappingIntegerShiftRight {
+            value_type: u32_ty,
+            count_type: u32_ty,
+            value: Box::new(v),
+            count: Box::new(lit(c)),
+        };
+        let xor = |l: ScalarTerm, r: ScalarTerm| ScalarTerm::IntegerBitwiseXor {
+            scalar_type: u32_ty,
+            left: Box::new(l),
+            right: Box::new(r),
+        };
+        let and = |l: ScalarTerm, r: ScalarTerm| ScalarTerm::IntegerBitwiseAnd {
+            scalar_type: u32_ty,
+            left: Box::new(l),
+            right: Box::new(r),
+        };
+
+        // 1. Full 3-round xorshift32: wrapping shifts denote directly via kernel
+        //    int_wrap_range / int_mul / int_pow2 / int_floor_div, leaving only
+        //    the 8 variables and BitXor (9 total) in the assumption closure.
+        let eqs = vec![
+            Proposition::Equal(s0.clone(), lit(2463534242)),
+            Proposition::Equal(t1.clone(), shl(s0.clone(), 13)),
+            Proposition::Equal(s1.clone(), xor(s0.clone(), t1.clone())),
+            Proposition::Equal(t2.clone(), shr(s1.clone(), 17)),
+            Proposition::Equal(s2.clone(), xor(s1.clone(), t2.clone())),
+            Proposition::Equal(t3.clone(), shl(s2.clone(), 5)),
+            Proposition::Equal(s3.clone(), xor(s2.clone(), t3.clone())),
+            Proposition::Equal(out.clone(), and(s3.clone(), lit(255))),
+        ];
+        let closed_s1 = xor(lit(2463534242), shl(lit(2463534242), 13));
+        let closed_s2 = xor(closed_s1.clone(), shr(closed_s1, 17));
+        let closed_s3 = xor(closed_s2.clone(), shl(closed_s2, 5));
+        let closed_out = and(closed_s3, lit(255));
+        let premise = Proposition::LessOrEqual(closed_out.clone(), lit(2147483647));
+        let goal = Proposition::LessOrEqual(out.clone(), lit(2147483647));
+        let eq_nodes: Vec<Arc<ProofNode>> = eqs
+            .iter()
+            .enumerate()
+            .map(|(index, eq)| {
+                Arc::new(ProofNode {
+                    conclusion: eq.clone(),
+                    rule: ProofRule::SemanticAxiom { index },
+                })
+            })
+            .collect();
+        let proof = ProofNode {
+            conclusion: goal.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: premise,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }),
+                equalities: eq_nodes.clone(),
+            },
+        };
+        let checked =
+            verify_bounded_certificate(&ctx, &goal, &[], &eqs, &proof, &mut Budget::default())
+                .expect("chained wrapping shifts and xor verify cleanly within default budget");
+        let closure = certificate_assumption_closure(&checked.arena, &checked.certificate);
+        assert_eq!(
+            closure.len(),
+            9,
+            "chained wrapping-shift/xor transport must depend only on its 8 variables and BitXor"
+        );
+
+        // 2. Direct closed wrapping left shift (`2463534242u32 << 13 == 3516153856u32`)
+        //    derives purely in the kernel with zero decision or operator axioms.
+        let shl_eqs = vec![
+            Proposition::Equal(s0.clone(), lit(2463534242)),
+            Proposition::Equal(t1.clone(), shl(s0.clone(), 13)),
+        ];
+        let shl_goal = Proposition::Equal(t1.clone(), lit(3516153856));
+        let shl_prem = Proposition::Equal(shl(lit(2463534242), 13), lit(3516153856));
+        let shl_proof = ProofNode {
+            conclusion: shl_goal.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: shl_prem,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }),
+                equalities: vec![
+                    Arc::new(ProofNode {
+                        conclusion: shl_eqs[0].clone(),
+                        rule: ProofRule::SemanticAxiom { index: 0 },
+                    }),
+                    Arc::new(ProofNode {
+                        conclusion: shl_eqs[1].clone(),
+                        rule: ProofRule::SemanticAxiom { index: 1 },
+                    }),
+                ],
+            },
+        };
+        let shl_ctx = PropositionContext::from_value_types([
+            (ValueId::new(1).unwrap(), ScalarType::Integer(u32_ty)),
+            (ValueId::new(2).unwrap(), ScalarType::Integer(u32_ty)),
+        ])
+        .unwrap();
+        let checked_shl = verify_bounded_certificate(
+            &shl_ctx,
+            &shl_goal,
+            &[],
+            &shl_eqs,
+            &shl_proof,
+            &mut Budget::default(),
+        )
+        .expect("u32 wrapping shift left verifies cleanly without decisions");
+        assert_eq!(
+            certificate_assumption_closure(&checked_shl.arena, &checked_shl.certificate).len(),
+            2,
+            "closed wrapping shift left must depend only on its 2 variables"
+        );
+
+        // 3. Signed wrapping shifts with wrapped counts (`-65i8 << 9 == 126i8`,
+        //    `-3i8 >> 9 == -2i8`) also derive purely in the kernel.
+        let ix = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty));
+        let iy = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty));
+        let ictx = PropositionContext::from_value_types([
+            (ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty)),
+            (ValueId::new(2).unwrap(), ScalarType::Integer(i8_ty)),
+        ])
+        .unwrap();
+        let ishl_eqs = vec![
+            Proposition::Equal(ix.clone(), ilit(-65)),
+            Proposition::Equal(
+                iy.clone(),
+                ScalarTerm::WrappingIntegerShiftLeft {
+                    value_type: i8_ty,
+                    count_type: i8_ty,
+                    value: Box::new(ix.clone()),
+                    count: Box::new(ilit(9)),
+                },
+            ),
+        ];
+        let ishl_goal = Proposition::Equal(iy.clone(), ilit(126));
+        let ishl_prem = Proposition::Equal(
+            ScalarTerm::WrappingIntegerShiftLeft {
+                value_type: i8_ty,
+                count_type: i8_ty,
+                value: Box::new(ilit(-65)),
+                count: Box::new(ilit(9)),
+            },
+            ilit(126),
+        );
+        let ishl_proof = ProofNode {
+            conclusion: ishl_goal.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: ishl_prem,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }),
+                equalities: vec![
+                    Arc::new(ProofNode {
+                        conclusion: ishl_eqs[0].clone(),
+                        rule: ProofRule::SemanticAxiom { index: 0 },
+                    }),
+                    Arc::new(ProofNode {
+                        conclusion: ishl_eqs[1].clone(),
+                        rule: ProofRule::SemanticAxiom { index: 1 },
+                    }),
+                ],
+            },
+        };
+        let checked_ishl = verify_bounded_certificate(
+            &ictx,
+            &ishl_goal,
+            &[],
+            &ishl_eqs,
+            &ishl_proof,
+            &mut Budget::default(),
+        )
+        .expect("signed i8 wrapping shl with wrapped count verifies cleanly");
+        assert_eq!(
+            certificate_assumption_closure(&checked_ishl.arena, &checked_ishl.certificate).len(),
+            2
+        );
+
+        let ishr_eqs = vec![
+            Proposition::Equal(ix.clone(), ilit(-3)),
+            Proposition::Equal(
+                iy.clone(),
+                ScalarTerm::WrappingIntegerShiftRight {
+                    value_type: i8_ty,
+                    count_type: i8_ty,
+                    value: Box::new(ix),
+                    count: Box::new(ilit(9)),
+                },
+            ),
+        ];
+        let ishr_goal = Proposition::Equal(iy, ilit(-2));
+        let ishr_prem = Proposition::Equal(
+            ScalarTerm::WrappingIntegerShiftRight {
+                value_type: i8_ty,
+                count_type: i8_ty,
+                value: Box::new(ilit(-3)),
+                count: Box::new(ilit(9)),
+            },
+            ilit(-2),
+        );
+        let ishr_proof = ProofNode {
+            conclusion: ishr_goal.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: ishr_prem,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }),
+                equalities: vec![
+                    Arc::new(ProofNode {
+                        conclusion: ishr_eqs[0].clone(),
+                        rule: ProofRule::SemanticAxiom { index: 0 },
+                    }),
+                    Arc::new(ProofNode {
+                        conclusion: ishr_eqs[1].clone(),
+                        rule: ProofRule::SemanticAxiom { index: 1 },
+                    }),
+                ],
+            },
+        };
+        let checked_ishr = verify_bounded_certificate(
+            &ictx,
+            &ishr_goal,
+            &[],
+            &ishr_eqs,
+            &ishr_proof,
+            &mut Budget::default(),
+        )
+        .expect("signed i8 wrapping shr with wrapped count verifies cleanly");
+        assert_eq!(
+            certificate_assumption_closure(&checked_ishr.arena, &checked_ishr.certificate).len(),
+            2
+        );
+
+        // 4. Negative twin: after three xorshift32 rounds, the masked value is 99, so
+        //    claiming `out <= 98` is false and must be refused.
+        let bad_prem = Proposition::LessOrEqual(closed_out, lit(98));
+        let bad_goal = Proposition::LessOrEqual(out, lit(98));
+        let bad_proof = ProofNode {
+            conclusion: bad_goal.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: bad_prem,
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }),
+                equalities: eq_nodes,
+            },
+        };
+        assert!(
+            verify_bounded_certificate(
+                &ctx,
+                &bad_goal,
+                &[],
+                &eqs,
+                &bad_proof,
+                &mut Budget::default()
+            )
+            .is_err()
         );
     }
 }

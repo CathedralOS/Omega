@@ -2634,6 +2634,8 @@ impl Denotation {
             LeftBitOr(&'a ScalarTerm),
             LeftExactShl(&'a ScalarTerm),
             LeftExactShr(&'a ScalarTerm),
+            LeftWrapShl(IntegerType, &'a ScalarTerm),
+            LeftWrapShr(IntegerType, &'a ScalarTerm),
             Right(Option<BinaryOp>, Option<IntegerOperation>, TermHandle),
             RightClampSub(TermHandle),
             RightClampRange(BinaryOp, IntegerType, TermHandle),
@@ -2646,6 +2648,8 @@ impl Denotation {
             RightBitOr(TermHandle),
             RightExactShl(TermHandle),
             RightExactShr(TermHandle),
+            RightWrapShl(IntegerType, TermHandle),
+            RightWrapShr(IntegerType, TermHandle),
         }
         let (mut pending, mut cur) = (Vec::new(), term);
         'enter: loop {
@@ -2815,6 +2819,30 @@ impl Denotation {
                         cur = value;
                         continue 'enter;
                     }
+                    ScalarTerm::WrappingIntegerShiftLeft {
+                        value_type,
+                        value,
+                        count,
+                        ..
+                    } if value_type.is_computational()
+                        && value_type.bits().is_some_and(|b| b > 0) =>
+                    {
+                        pending.push(Pending::LeftWrapShl(*value_type, count));
+                        cur = value;
+                        continue 'enter;
+                    }
+                    ScalarTerm::WrappingIntegerShiftRight {
+                        value_type,
+                        value,
+                        count,
+                        ..
+                    } if value_type.is_computational()
+                        && value_type.bits().is_some_and(|b| b > 0) =>
+                    {
+                        pending.push(Pending::LeftWrapShr(*value_type, count));
+                        cur = value;
+                        continue 'enter;
+                    }
                     _ => {
                         if let Some((op, l, r)) = IntegerOperation::from_scalar_term(cur) {
                             match r {
@@ -2907,6 +2935,16 @@ impl Denotation {
                         cur = r;
                         continue 'enter;
                     }
+                    Some(Pending::LeftWrapShl(ty, r)) => {
+                        pending.push(Pending::RightWrapShl(ty, val));
+                        cur = r;
+                        continue 'enter;
+                    }
+                    Some(Pending::LeftWrapShr(ty, r)) => {
+                        pending.push(Pending::RightWrapShr(ty, val));
+                        cur = r;
+                        continue 'enter;
+                    }
                     Some(Pending::Right(Some(b), None, l)) => val = self.binary_terms(b, l, val)?,
                     Some(Pending::Right(None, Some(p), l)) => {
                         val = self.apply_integer_operation(p, l, Some(val))?
@@ -2959,6 +2997,28 @@ impl Denotation {
                     }
                     Some(Pending::RightExactShr(l)) => {
                         let pow = self.pow2_term(val)?;
+                        val = self.floor_div_term(l, pow)?;
+                    }
+                    Some(Pending::RightWrapShl(ty, l)) => {
+                        let bits = ty.bits().expect("fixed-width bits");
+                        let zero_t = self.math_literal(BigInt::from(0u64))?;
+                        let width_t = self.math_literal(BigInt::from(u64::from(bits)))?;
+                        let masked = self.wrap_range_term(zero_t, width_t, val)?;
+                        let pow = self.pow2_term(masked)?;
+                        let raw = self.binary_terms(BinaryOp::Mul, l, pow)?;
+                        let lo = ty.minimum_big().expect("fixed-width minimum");
+                        let hi = ty.maximum_big().expect("fixed-width maximum");
+                        let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                        let lo_t = self.math_literal(lo)?;
+                        let mod_t = self.math_literal(modulus)?;
+                        val = self.wrap_range_term(lo_t, mod_t, raw)?;
+                    }
+                    Some(Pending::RightWrapShr(ty, l)) => {
+                        let bits = ty.bits().expect("fixed-width bits");
+                        let zero_t = self.math_literal(BigInt::from(0u64))?;
+                        let width_t = self.math_literal(BigInt::from(u64::from(bits)))?;
+                        let masked = self.wrap_range_term(zero_t, width_t, val)?;
+                        let pow = self.pow2_term(masked)?;
                         val = self.floor_div_term(l, pow)?;
                     }
                     Some(Pending::Right(..)) => unreachable!(),
