@@ -385,7 +385,7 @@ fn exact_closures_contracts_equality_order_and_primitive_decisions() {
     assert_eq!(d_ord.certificate.signature.len(), 12);
     assert_eq!(
         certificate_assumption_closure(&d_ord.arena, &d_ord.certificate),
-        BTreeSet::from([0, 1, 2, 4, 6, 8, 10])
+        BTreeSet::from([0, 1, 2, 4, 6, 8, 10, 11])
     );
     let mut missing_def = d_ord.certificate.clone();
     missing_def.signature[3].body = None;
