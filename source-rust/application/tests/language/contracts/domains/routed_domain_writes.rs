@@ -128,22 +128,24 @@ machine build(builder: @mutable BuildPlan) {
 fn a_selected_scalar_observation_preserves_a_write_sealed_ticket() {
     let policy = DECLARATIONS.replace("WRITERS", "[]");
 
-    for (loan, extra, allowed) in [
-        ("@", "", true),
-        ("@mutable ", "ticket.amount = 0u32;", false),
+    for (loan, extra, parameter, argument, wait, allowed) in [
+        ("@", "", "", "", "", true),
+        ("@", "", "ordinal: i32", "1i32", "", true),
+        ("@", "", "ordinal: i32", "1i32", "blocks?", true),
+        ("@mutable ", "ticket.amount = 0u32;", "ordinal: i32", "1i32", "blocks?", false),
     ] {
         let main = format!(
             r#"{policy}
-public boundary trait Clock {{ machine tick() -> u32 reaches none; }}
-public ClockProvider satisfies Clock {{ machine tick() -> u32 {{ 0u32 }} }}
-machine observe(ticket: {loan}Ticket in Stamped) -> u32 {{
-    let tick: u32 = Clock::tick();
+public boundary trait Clock {{ machine tick({parameter}) -> u32 reaches none {wait}; }}
+public ClockProvider satisfies Clock {{ machine tick({parameter}) -> u32 {{ 0u32 }} }}
+machine observe(ticket: {loan}Ticket in Stamped) -> u32 {wait} {{
+    let tick: u32 = {wait} Clock::tick({argument});
     {extra}
     ticket.amount +% tick
 }}
-public machine main() {{
+public machine main() {wait} {{
     mutable ticket: Ticket in Stamped = stamp(Ticket {{ amount: 8u32 }});
-    _ = observe({loan}ticket);
+    _ = {wait} observe({loan}ticket);
 }}"#
         );
         let (ok, report) = project::check(
@@ -250,6 +252,136 @@ public machine main() crashes? Trap {
         assert_eq!(ok, allowed, "{report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{report}");
+        }
+    }
+}
+
+#[test]
+fn a_boundary_writer_delegates_its_actual_argument_to_its_provider_and_helpers() {
+    let policy = DECLARATIONS.replace("WRITERS", "[|reflect|::callable(Clock::advance)]");
+    let platforms = SELECT_CLOCK.replace(
+        "    Build::bind(",
+        "    Build::select_provider::<|app|::Clock, |app|::OtherClock>(builder, windows_x86_64);\n    Build::bind(",
+    );
+    for (entry, allowed) in [
+        ("Clock::advance(@mutable ticket)", true),
+        ("bump(@mutable ticket)", false),
+    ] {
+        let source = format!(
+            r#"{policy}
+public boundary trait Clock {{
+    machine advance(ticket: @mutable Ticket in Stamped) reaches none;
+}}
+public ClockProvider satisfies Clock {{
+    machine advance(ticket: @mutable Ticket in Stamped) {{ bump(@mutable ticket); }}
+}}
+public OtherClock satisfies Clock {{
+    machine advance(ticket: @mutable Ticket in Stamped) {{ bump(@mutable ticket); }}
+}}
+machine bump(ticket: @mutable Ticket in Stamped) {{ ticket.amount = ticket.amount +% 1u32; }}
+public machine main() crashes? Trap {{
+    mutable ticket: Ticket in Stamped = stamp(Ticket {{ amount: 7u32 }});
+    {entry};
+    transition ticket.amount == 8u32 {{ true -> done(), false -> wrong() }}
+    machine done() {{}}
+    machine wrong() crashes? Trap {{ crash Trap; }}
+}}"#
+        );
+        let command = if allowed { "run" } else { "--check" };
+        let (ok, report) = project::check(
+            "delegated-boundary-writer",
+            &[("main.omg", &source), ("build.omg", &platforms)],
+            &[command, "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{report}");
+        }
+    }
+}
+
+#[test]
+fn an_inline_record_returning_an_enum_keeps_the_lenders_access_rules() {
+    let declarations = DECLARATIONS
+        .replace("WRITERS", "[]")
+        .replace("amount: u32;", "state: State;")
+        .replace("field(Ticket::amount)", "field(Ticket::state)")
+        .replace("count: u32;", "side: State;");
+    for (field, allowed) in [("side", true), ("ticket.state", false)] {
+        let source = format!(
+            r#"{declarations}
+public data State {{ amount: u32; }}
+public data Outcome [copy] {{ case More; case End; }}
+public boundary trait Clock {{ machine tick(cell: @mutable State) -> Outcome reaches none; }}
+public ClockProvider satisfies Clock {{
+    machine tick(cell: @mutable State) -> Outcome {{
+        cell.amount = cell.amount +% 1u32;
+        Outcome::More
+    }}
+}}
+machine advance(row: @mutable Stub) -> Outcome {{ Clock::tick(@mutable row.{field}) }}
+public machine main() crashes? Trap {{
+    let ticket: Ticket in Stamped = stamp(Ticket {{ state: State {{ amount: 8u32 }} }});
+    mutable row: Stub = Stub {{ ticket: move ticket, side: State {{ amount: 0u32 }} }};
+    let outcome: Outcome = advance(@mutable row);
+    transition outcome {{ Outcome::More -> check(row.side.amount), Outcome::End -> fail() }}
+    machine check(count: u32) crashes? Trap {{ transition count == 1u32 {{ true -> done(), false -> fail() }} }}
+    machine done() {{}}
+    machine fail() crashes? Trap {{ crash Trap; }}
+}}"#
+        );
+        let command = if allowed { "run" } else { "--check" };
+        let (ok, report) = project::check(
+            "inline-provider-input",
+            &[("main.omg", &source), ("build.omg", SELECT_CLOCK)],
+            &[command, "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{report}");
+        }
+    }
+}
+
+#[test]
+fn an_owned_boundary_argument_keeps_its_issued_reader_at_the_forwarding_call() {
+    let policy = DECLARATIONS
+        .replace("data Ticket {", "public data Ticket {")
+        .replace("domain Ticket::Stamped", "public domain Ticket::Stamped")
+        .replace("allow_writers", "allow_readers")
+        .replace("WRITERS", "[|reflect|::callable(Clock::tick)]");
+    for (call, allowed) in [("Clock::tick", true), ("ordinary", false)] {
+        let ordinary = if allowed {
+            ""
+        } else {
+            "machine ordinary(ticket: Ticket in Stamped) -> u32 { ticket.amount }"
+        };
+        let source = format!(
+            r#"{policy}
+public boundary trait Clock {{ machine tick(ticket: Ticket in Stamped) -> u32 reaches none; }}
+public ClockProvider satisfies Clock {{
+    machine tick(ticket: Ticket in Stamped) -> u32 {{ ticket.amount }}
+}}
+{ordinary}
+public machine main() crashes? Trap {{
+    let reference: Ticket in Stamped = stamp(Ticket {{ amount: 8u32 }});
+    let expected: u32 = Clock::tick(move reference);
+    let ticket: Ticket in Stamped = stamp(Ticket {{ amount: 8u32 }});
+    let result: u32 = {call}(move ticket);
+    transition expected == 8u32 && result == expected {{ true -> done(), false -> fail() }}
+    machine done() {{}}
+    machine fail() crashes? Trap {{ crash Trap; }}
+}}"#
+        );
+        let command = if allowed { "run" } else { "--check" };
+        let (ok, report) = project::check(
+            "owned-boundary-reader",
+            &[("main.omg", &source), ("build.omg", SELECT_CLOCK)],
+            &[command, "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{report}");
+        if !allowed {
+            assert!(report.contains("not allowed to read this value in machine `ordinary`"), "{report}");
         }
     }
 }
