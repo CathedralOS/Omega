@@ -12,7 +12,6 @@ Adds zero bytes to `CfgStates` — uses only the 4 scalar bytes on `CheckState`.
 
 use {omega_bignum}/bignum.omg as bn;
 use {omega_bignum}/float_bits.omg as fbits;
-use check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 
 public const PROOF_TIER_FLOOR: u8  = 0;
