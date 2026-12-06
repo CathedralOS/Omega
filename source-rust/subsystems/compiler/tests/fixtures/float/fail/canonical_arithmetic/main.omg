@@ -35,5 +35,5 @@ machine main() crashes? Trap {
         && quiet32(-0.0f32) && quiet64(-0.0f64)
     { true -> done(), _ -> bad() }
     machine done() { }
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
