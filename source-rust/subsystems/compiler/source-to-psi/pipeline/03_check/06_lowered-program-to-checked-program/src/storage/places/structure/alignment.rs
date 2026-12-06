@@ -58,12 +58,19 @@ impl<'a> Storage<'a> {
                     &steps,
                 )
             {
-                let (minimum, _) = terminal_semantics::storage_alignment_bounds(
+                let (bound_minimum, _) = terminal_semantics::storage_alignment_bounds(
                     self.types,
                     self.lowered,
                     backed_place.root,
                     &path,
                 );
+                let layout_minimum = terminal_semantics::guaranteed_module_storage_alignment(
+                    self.module,
+                    root_type,
+                    &path,
+                )
+                .unwrap_or(1);
+                let minimum = bound_minimum.max(layout_minimum);
                 if minimum >= language_core::inline_assembly::X86_FXSAVE_ALIGNMENT {
                     let proven = ScalarTerm::integer(
                         u64_ty,
