@@ -94,7 +94,14 @@ machine budget(rest: u64, count: u64)
 requires rest >= 100 && count <= 9 && embed(rest) + 100 * embed(count) <= 999
 { consume(count + 1); }
 ";
-    assert!(accepted(budget));
-    // At a budget of 1000, rest=100 and count=9 really can make the call.
-    assert!(!accepted(&budget.replace("<= 999", "<= 1000")));
+    let valid = judged(budget, false);
+    assert!(matches!(valid, RouteVerdict::Accepted(_)), "{valid:?}");
+    // With a budget of 1000, rest=100 and count=9 pass 10 to consume.
+    let invalid = judged(&budget.replace("<= 999", "<= 1000"), false);
+    assert!(
+        matches!(invalid, RouteVerdict::Rejected { ref unproved, .. }
+            if unproved.iter().any(|row| matches!(row.kind,
+                terminal_check_tables::obligations::ObligationKind::CallRequirement { .. }))),
+        "{invalid:?}"
+    );
 }

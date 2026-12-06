@@ -432,7 +432,7 @@ impl<'a> Prover<'a> {
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        if self.branch || order_with_closed_endpoint(goal).is_none() {
+        if self.floor_only() || self.branch || order_with_closed_endpoint(goal).is_none() {
             return None;
         }
         let subjects = self.definition_closure(proposition_subjects(goal));
@@ -464,28 +464,7 @@ impl<'a> Prover<'a> {
             }
             ScalarTerm::integer_less_than(*integer, left.clone(), right.clone()).ok()
         })?;
-        let parts = [false, true]
-            .map(|value| Proposition::Equal(comparison.clone(), ScalarTerm::Boolean(value)));
-        let Some(before) = reserve_cases(
-            &mut self.remaining_case_combinations,
-            &mut self.case_combinations_exhausted,
-            parts.len(),
-        ) else {
-            self.subgoal_case_exhausted = true;
-            return None;
-        };
-        let branches = self.prove_alternatives(&parts, goal, before)?;
-        let cases = node(
-            Proposition::Disjunction(parts.into()),
-            ProofRule::StructuralCaseExhaustion,
-        );
-        Some(node(
-            goal.clone(),
-            ProofRule::DisjunctionElimination {
-                disjunction: Box::new(cases),
-                branches,
-            },
-        ))
+        self.split_boolean(comparison, goal)
     }
 
     /// A Boolean equality can describe two cases for the same result. If neither
@@ -520,7 +499,10 @@ impl<'a> Prover<'a> {
             });
             (!fixed).then_some(id)
         })?;
-        let value = ScalarTerm::value(id, ScalarType::Boolean);
+        self.split_boolean(ScalarTerm::value(id, ScalarType::Boolean), goal)
+    }
+
+    fn split_boolean(&mut self, value: ScalarTerm, goal: &Proposition) -> Option<ProofNode> {
         let parts = [false, true]
             .map(|literal| Proposition::Equal(value.clone(), ScalarTerm::Boolean(literal)));
         let Some(before) = reserve_cases(
