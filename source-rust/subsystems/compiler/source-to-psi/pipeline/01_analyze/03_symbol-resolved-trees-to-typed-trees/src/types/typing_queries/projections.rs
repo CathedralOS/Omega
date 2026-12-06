@@ -56,7 +56,7 @@ pub(super) fn generic_value_type(
                     .contains_type_reference(type_reference))
             .then_some(type_reference);
         }
-        scope = program.symbols.get(scope).parent;
+        scope = program.declaration_scope_parent(scope);
     }
     None
 }
