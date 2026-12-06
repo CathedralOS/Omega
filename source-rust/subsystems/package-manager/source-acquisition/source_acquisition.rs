@@ -215,17 +215,9 @@ fn take_framed_bytes<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
 mod tests {
     use super::PrimaryGitChoices;
     use super::{PathBuf, SourceResolver};
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn isolated_base(name: &str) -> PathBuf {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock")
-            .as_nanos();
-        std::env::temp_dir().join(format!(
-            "omega-private-resolver-{name}-{}-{stamp}",
-            std::process::id()
-        ))
+        crate::test_support::temp_root(&format!("private-resolver-{name}"))
     }
 
     #[test]
