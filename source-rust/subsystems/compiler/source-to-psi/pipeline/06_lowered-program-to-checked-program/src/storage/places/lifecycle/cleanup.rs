@@ -101,7 +101,14 @@ impl<'a> Storage<'a> {
                 },
                 &descriptor,
             )
-            .map_err(|detail| self.unsupported(concerns, detail))?;
+            .map_err(|detail| {
+                crate::refusal(
+                    crate::storage::owned_cleanup::storage_family_refusal_reason(detail),
+                    self.machine,
+                    concerns,
+                    detail,
+                )
+            })?;
         let owner = if borrowed_arrival && !place.segments.contains(&Segment::Referent) {
             match self.root_kind(place.root, concerns)? {
                 StructuralPlaceKind::BlockParameter { block, .. } => Some(block),
