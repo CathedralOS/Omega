@@ -1,14 +1,27 @@
 use semantic_vocabulary::MachineId;
 use source_text::SourceSpan;
-use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct TerminalMachineProvenance {
-    machines: BTreeMap<MachineId, (String, Option<SourceSpan>)>,
-    callers: BTreeMap<MachineId, MachineId>,
+    machines: Vec<(MachineId, (String, Option<SourceSpan>))>,
+    callers: Vec<(MachineId, MachineId)>,
 }
 
 impl TerminalMachineProvenance {
+    fn machine_entry(&self, machine: MachineId) -> Option<&(String, Option<SourceSpan>)> {
+        self.machines
+            .binary_search_by_key(&machine, |&(id, _)| id)
+            .ok()
+            .map(|index| &self.machines[index].1)
+    }
+
+    fn caller_entry(&self, machine: MachineId) -> Option<MachineId> {
+        self.callers
+            .binary_search_by_key(&machine, |&(id, _)| id)
+            .ok()
+            .map(|index| self.callers[index].1)
+    }
+
     pub fn for_root(
         &self,
         module: &terminal_psi::TerminalModule,
@@ -17,13 +30,21 @@ impl TerminalMachineProvenance {
     ) -> Self {
         let mut provenance = Self {
             machines: self.machines.clone(),
-            callers: BTreeMap::new(),
+            callers: Vec::new(),
         };
         if let Some((name, span)) = name {
-            provenance.machines.insert(entry, (name.to_owned(), span));
+            match provenance
+                .machines
+                .binary_search_by_key(&entry, |&(id, _)| id)
+            {
+                Ok(index) => provenance.machines[index].1 = (name.to_owned(), span),
+                Err(index) => provenance
+                    .machines
+                    .insert(index, (entry, (name.to_owned(), span))),
+            }
         }
         let mut pending = std::collections::VecDeque::from([entry]);
-        let mut visited = std::collections::BTreeSet::from([entry]);
+        let mut visited = vec![entry];
         while let Some(current) = pending.pop_front() {
             let Some(body) = module
                 .execution
@@ -35,7 +56,8 @@ impl TerminalMachineProvenance {
             };
             for operation in &body.operations {
                 let mut visit = |callee| {
-                    if visited.insert(callee) {
+                    if let Err(index) = visited.binary_search(&callee) {
+                        visited.insert(index, callee);
                         provenance.record_caller(callee, current);
                         pending.push_back(callee);
                     }
@@ -66,11 +88,15 @@ impl TerminalMachineProvenance {
     }
 
     pub fn name(&mut self, machine: MachineId, name: String, span: Option<SourceSpan>) {
-        self.machines.entry(machine).or_insert((name, span));
+        if let Err(index) = self.machines.binary_search_by_key(&machine, |&(id, _)| id) {
+            self.machines.insert(index, (machine, (name, span)));
+        }
     }
 
     pub fn record_caller(&mut self, machine: MachineId, caller: MachineId) {
-        self.callers.entry(machine).or_insert(caller);
+        if let Err(index) = self.callers.binary_search_by_key(&machine, |&(id, _)| id) {
+            self.callers.insert(index, (machine, caller));
+        }
     }
 
     fn named_ancestor(
@@ -79,16 +105,16 @@ impl TerminalMachineProvenance {
     ) -> Option<(MachineId, &(String, Option<SourceSpan>))> {
         let mut current = machine;
         for _ in 0..=self.callers.len() {
-            if let Some(named) = self.machines.get(&current) {
+            if let Some(named) = self.machine_entry(current) {
                 return Some((current, named));
             }
-            current = *self.callers.get(&current)?;
+            current = self.caller_entry(current)?;
         }
         None
     }
 
     pub fn exact_name(&self, machine: MachineId) -> Option<&str> {
-        self.machines.get(&machine).map(|(name, _)| name.as_str())
+        self.machine_entry(machine).map(|(name, _)| name.as_str())
     }
 
     pub fn label(&self, machine: MachineId) -> String {

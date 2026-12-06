@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use crate::{ContentDomainId, PlaceId, PropositionError, StructuralPlaceKind};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -504,9 +502,9 @@ impl ContentConservation {
 
 pub fn content_conservation_report_fingerprint(
     conservation: &ContentConservation,
-    structural_places: &BTreeMap<PlaceId, StructuralPlaceKind>,
+    place_kind: impl Fn(PlaceId) -> Option<StructuralPlaceKind>,
 ) -> Option<u64> {
-    conservation.report_fingerprint(|place| structural_places.get(&place).copied())
+    conservation.report_fingerprint(place_kind)
 }
 
 fn encode_fingerprint_algebra(algebra: &ContentAlgebra, output: &mut Vec<u8>) {

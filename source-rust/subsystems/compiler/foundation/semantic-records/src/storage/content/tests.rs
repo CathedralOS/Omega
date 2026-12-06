@@ -1,10 +1,10 @@
 use super::{
-    BTreeMap, ContentAlgebra, ContentAlgebraKind, ContentConservation, ContentDomainId,
-    ContentPlaceSegment, ContentPlaceVersion, ContentProjectionIdentity, ContentStructuralPlace,
-    ContentTerm, PlaceId, PropositionError, StructuralPlaceKind,
-    content_conservation_report_fingerprint,
+    ContentAlgebra, ContentAlgebraKind, ContentConservation, ContentDomainId, ContentPlaceSegment,
+    ContentPlaceVersion, ContentProjectionIdentity, ContentStructuralPlace, ContentTerm, PlaceId,
+    PropositionError, StructuralPlaceKind, content_conservation_report_fingerprint,
 };
 use crate::{Proposition, PropositionContext};
+use std::collections::BTreeMap;
 
 fn projection(root: PlaceId, version: ContentPlaceVersion, field: &str) -> ContentTerm {
     ContentTerm::Projection {
@@ -114,7 +114,7 @@ fn block_parameters_cannot_supply_entry_or_current_content_authority() {
             ))
         );
         assert_eq!(
-            content_conservation_report_fingerprint(&conservation, &places),
+            content_conservation_report_fingerprint(&conservation, |id| places.get(&id).copied()),
             None
         );
     }
