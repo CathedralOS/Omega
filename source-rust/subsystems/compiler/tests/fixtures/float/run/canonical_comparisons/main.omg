@@ -5,7 +5,7 @@ data Reading { before: u32; value: f64; after: u32; }
 machine expect(value: bool) crashes? Trap {
     transition value { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 
 machine choose32(flag: bool, left: f32, right: f32) -> f32 {
