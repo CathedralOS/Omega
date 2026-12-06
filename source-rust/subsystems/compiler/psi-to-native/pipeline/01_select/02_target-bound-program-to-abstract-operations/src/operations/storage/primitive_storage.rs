@@ -1,7 +1,5 @@
-use std::collections::BTreeMap;
-
 use abstract_operations::{AbstractOperation, AbstractResult};
-use semantic_vocabulary::{PlaceId, ScalarType, StructuralPlaceKind, StructuralTypeId, ValueId};
+use semantic_vocabulary::{PlaceId, ScalarType, StructuralPlaceKind, StructuralTypeId};
 use terminal_psi::{
     Operation, OperationKind, StructuralAccess, StructuralMultiplicity, StructuralOperationResult,
     StructuralTypeDeclaration, StructuralTypeShape, TerminalMachine,
@@ -98,7 +96,7 @@ pub(crate) fn lower(
     machine: &TerminalMachine,
     packages: &terminal_semantics::packages::CheckedPackageSites,
     types: &[StructuralTypeDeclaration],
-    values: &BTreeMap<ValueId, ScalarType>,
+    values: &crate::operations::ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
     match operation.kind {
         OperationKind::EstablishPrimitiveLocal {

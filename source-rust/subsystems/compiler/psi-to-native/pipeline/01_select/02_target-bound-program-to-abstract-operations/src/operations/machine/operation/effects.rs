@@ -1,7 +1,6 @@
-use std::collections::BTreeMap;
+use crate::operations::ValueTypeTable;
 
 use abstract_operations::{AbstractOperation, AbstractResult};
-use semantic_vocabulary::ScalarType;
 use terminal_psi::{Operation, OperationKind, StructuralTypeDeclaration, TerminalMachine};
 
 use crate::operations::LoweringError;
@@ -10,7 +9,7 @@ pub(super) fn lower(
     operation: &Operation,
     machine: &TerminalMachine,
     structural_types: &[StructuralTypeDeclaration],
-    value_types: &BTreeMap<semantic_vocabulary::ValueId, ScalarType>,
+    value_types: &ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
     Ok(match operation.kind.clone() {
         OperationKind::PortWrite {
