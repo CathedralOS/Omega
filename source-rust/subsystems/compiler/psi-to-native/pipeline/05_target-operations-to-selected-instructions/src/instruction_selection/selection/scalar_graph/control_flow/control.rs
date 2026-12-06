@@ -611,6 +611,7 @@ fn project_block_storage(
 pub(crate) fn branch_suffix_start(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     block: &LegalizedScalarBlock,
+    is_required: impl Fn(semantic_vocabulary::ValueId) -> bool,
 ) -> usize {
     let mut start = block.instructions.len();
     let LegalizedScalarTerminator::Conditional {
@@ -625,7 +626,7 @@ pub(crate) fn branch_suffix_start(
     if [when_true, when_false]
         .into_iter()
         .flat_map(|edge| &edge.bindings)
-        .any(|binding| binding.argument == *condition)
+        .any(|binding| is_required(binding.parameter) && binding.argument == *condition)
     {
         return start;
     }
@@ -669,4 +670,122 @@ pub(crate) fn branch_suffix_start(
         required = operand;
     }
     start
+}
+
+#[cfg(test)]
+mod tests {
+    use super::branch_suffix_start;
+    use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometry};
+    use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
+    use legalized_operations::*;
+    use operation_operands::values::ValueBinding;
+    use semantic_vocabulary::{
+        BlockId, ClosedScalarType, EdgeId, IntegerSign, IntegerType, MachineId, OperationId,
+        ScalarType, ValueId,
+    };
+    use target_lowering::test_support::HOST;
+
+    #[test]
+    fn branch_suffix_start_fuses_compare_when_successor_binding_is_unused() {
+        let i64_ty = ClosedScalarType::Integer(
+            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap(),
+        );
+        let bool_ty = ClosedScalarType::Boolean;
+        let v_lhs = ValueId::new(1).unwrap();
+        let v_rhs = ValueId::new(2).unwrap();
+        let v_cond = ValueId::new(3).unwrap();
+        let v_param = ValueId::new(4).unwrap();
+        let effect = operation_evidence::provenance::EffectLink {
+            input: 0,
+            output: 0,
+        };
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(HOST()),
+            &CallSignature {
+                parameters: vec![],
+                result: None,
+            },
+        )
+        .unwrap();
+        let make_block = |unused_binding_target_used: bool| LegalizedScalarBlock {
+            id: BlockId::new(1).unwrap(),
+            parameters: vec![],
+            structural_parameters: Vec::new().into(),
+            instructions: vec![LegalizedScalarInstruction {
+                operation: OperationId::new(1).unwrap(),
+                result: Some(LegalizedValueDefinition {
+                    value: v_cond,
+                    scalar_type: bool_ty,
+                    definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
+                        block: BlockId::new(1).unwrap(),
+                        node: 0,
+                    },
+                }),
+                kind: LegalizedScalarInstructionKind::Compare {
+                    predicate: LegalizedScalarComparison::LessOrEqual,
+                    operand_type: i64_ty,
+                    right_operand_type: i64_ty,
+                    left: v_lhs,
+                    right: v_rhs,
+                },
+                work: vec![],
+                effect,
+                ownership: vec![],
+            }],
+            terminator: LegalizedScalarTerminator::Conditional {
+                condition: v_cond,
+                when_true: LegalizedScalarSuccessor {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: BlockId::new(2).unwrap(),
+                    bindings: vec![ValueBinding {
+                        parameter: v_param,
+                        argument: v_cond,
+                        scalar_type: ScalarType::Boolean,
+                    }],
+                    structural_bindings: vec![],
+                    work: vec![],
+                    cleanup_calls: vec![],
+                },
+                when_false: LegalizedScalarSuccessor {
+                    edge: EdgeId::new(2).unwrap(),
+                    target: BlockId::new(3).unwrap(),
+                    bindings: if unused_binding_target_used {
+                        vec![ValueBinding {
+                            parameter: v_param,
+                            argument: v_lhs,
+                            scalar_type: ScalarType::Integer(
+                                IntegerType::new(IntegerSign::Signed, 64).unwrap(),
+                            ),
+                        }]
+                    } else {
+                        vec![]
+                    },
+                    structural_bindings: vec![],
+                    work: vec![],
+                    cleanup_calls: vec![],
+                },
+                effect,
+                ownership: vec![],
+            },
+        };
+        let block = make_block(false);
+        let function = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan,
+            parameters: vec![],
+            entry_block: BlockId::new(1).unwrap(),
+            structural: None,
+            blocks: vec![block.clone()],
+        };
+        let geometry = NativeGeometry::new(&[], HOST()).unwrap();
+        let source = NativeFunction::new(&function, &geometry);
+
+        // Positive: `v_param` is unused in the join block, so `Compare(LessOrEqual)` fuses into the branch suffix.
+        assert_eq!(branch_suffix_start(&source, &block, |_| false), 0);
+
+        // Negative: when `v_param` is required, `Compare` must materialize the boolean value first.
+        assert_eq!(branch_suffix_start(&source, &block, |v| v == v_param), 1);
+    }
 }
