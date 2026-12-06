@@ -31,7 +31,6 @@ psi-target-layouts = { path = "../../../../psi/execution-inputs/target-layouts" 
 native-scalar-inputs = { path = "scalar-applications" }
 provider-demand = { path = "../../../representations/admitted-native-inputs/provider-demand" }
 host-provider-inputs = { path = "../../../representations/admitted-native-inputs/host-providers" }
-admitted-native-inputs = { path = "../../../representations/admitted-native-inputs" }
 declaration-scope = { path = "../../../../foundation/declaration-scope" }
 application-identity = { path = "../../../../psi/identities/applications" }
 arena = { path = "../../../../../../foundation/arena" }

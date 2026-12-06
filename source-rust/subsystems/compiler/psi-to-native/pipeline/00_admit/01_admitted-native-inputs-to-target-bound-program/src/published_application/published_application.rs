@@ -562,7 +562,7 @@ fn project_root<Publisher>(
     Ok((terminal, permissions))
 }
 
-/// Target application settings used after stage 00 has bound the issued demand.
+/// Target application settings used when binding an issued provider demand.
 #[derive(Clone)]
 pub struct NativeApplicationSettings<'a> {
     pub application: target::NativeApplicationMetadata,
@@ -572,7 +572,8 @@ pub struct NativeApplicationSettings<'a> {
 
 /// Settle one admitted program's entry, permissions and provider plans for its target.
 pub(crate) fn bind_published_application<Publisher>(
-    admitted: admitted_native_inputs::AdmittedProviderDemand<Publisher>,
+    authorization: psi_authorization::AdmittedTerminalArtifact,
+    demand: provider_demand::IssuedProviderDemand<Publisher>,
     settings: NativeApplicationSettings<'_>,
     components: std::collections::BTreeMap<
         semantic_vocabulary::PackageKeyIdentity,
@@ -589,13 +590,19 @@ pub(crate) fn bind_published_application<Publisher>(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
         ])
     };
-    let provider_demand::ProviderDemandInputs::Target { origins, .. } = admitted.inputs() else {
+    crate::provider_selection::admit_provider_demand(&authorization, &demand).map_err(|error| {
+        vec![
+            Diagnostic::error(error.to_string())
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeInputAdmissionFailed),
+        ]
+    })?;
+    let provider_demand::ProviderDemandInputs::Target { origins, .. } = demand.inputs() else {
         return Err(refuse(
             "native application preparation requires a target-scoped provider demand".into(),
         ));
     };
     let package_permissions = origins.inputs().package_permissions.clone();
-    let mut execution = match select_published_providers(admitted, components) {
+    let mut execution = match select_published_providers(authorization, demand, components) {
         Ok(execution) => execution,
         Err(crate::TargetPreparationError::IncompleteSupply(row)) => {
             row.validate_declared_row(&settings)?;
