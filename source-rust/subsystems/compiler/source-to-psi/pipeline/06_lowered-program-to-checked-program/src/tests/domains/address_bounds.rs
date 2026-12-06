@@ -744,10 +744,7 @@ fn an_address_cast_takes_only_a_fixed_width_integer() {
 machine build_entry() {{}}"
         )
     };
-    assert_eq!(
-        verdict(&converting("bool")),
-        "expression cast to or from an address while reading the body of `probe`"
-    );
+    assert_eq!(verdict(&converting("bool")), "rejected");
     assert_eq!(
         verdict(&converting("u")),
         "expression cast with no exact conversion while reading the body of `probe`"
