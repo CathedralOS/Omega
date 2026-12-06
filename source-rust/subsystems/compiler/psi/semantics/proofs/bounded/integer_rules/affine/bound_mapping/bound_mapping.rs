@@ -92,25 +92,26 @@ fn bound_route(form: &CheckedIntegerAffineForm) -> BoundRoute {
         }
         [CheckedIntegerEndpointStep::CorrelatedMultiplyMinimum]
         | [CheckedIntegerEndpointStep::CorrelatedMultiplyMaximum] => BoundRoute::CorrelatedMultiply,
-        [] => {
-            match form.target() {
-                ScalarTerm::ExactIntegerAdd { .. } | ScalarTerm::SaturatingIntegerAdd { .. } => {
-                    BoundRoute::DirectAdd
-                }
-                ScalarTerm::ExactIntegerSubtract { .. }
-                | ScalarTerm::SaturatingIntegerSubtract { .. } => BoundRoute::DirectSubtract,
-                ScalarTerm::WrappingIntegerAdd { .. }
-                | ScalarTerm::WrappingIntegerSubtract { .. } => BoundRoute::DirectWrappingAdditive,
-                ScalarTerm::ExactIntegerMultiply { .. }
-                | ScalarTerm::WrappingIntegerMultiply { .. }
-                | ScalarTerm::SaturatingIntegerMultiply { .. } => BoundRoute::DirectMultiply,
-                ScalarTerm::ExactIntegerDivide { .. }
-                | ScalarTerm::ExactIntegerRemainder { .. } => BoundRoute::DirectDivision,
-                ScalarTerm::ExactIntegerShiftLeft { .. }
-                | ScalarTerm::ExactIntegerShiftRight { .. } => BoundRoute::DirectShift,
-                _ => BoundRoute::Chain,
+        [] => match form.target() {
+            ScalarTerm::ExactIntegerAdd { .. } | ScalarTerm::SaturatingIntegerAdd { .. } => {
+                BoundRoute::DirectAdd
             }
-        }
+            ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. } => BoundRoute::DirectSubtract,
+            ScalarTerm::WrappingIntegerAdd { .. } | ScalarTerm::WrappingIntegerSubtract { .. } => {
+                BoundRoute::DirectWrappingAdditive
+            }
+            ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. } => BoundRoute::DirectMultiply,
+            ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. } => BoundRoute::DirectDivision,
+            ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. } => BoundRoute::DirectShift,
+            _ => BoundRoute::Chain,
+        },
         _ => BoundRoute::Chain,
     }
 }
@@ -909,8 +910,18 @@ fn map_direct_division_bound(
             scalar_type,
             left,
             right,
+        }
+        | ScalarTerm::WrappingIntegerDivide {
+            scalar_type,
+            left,
+            right,
         } => (scalar_type, left, right, false),
         ScalarTerm::ExactIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        }
+        | ScalarTerm::WrappingIntegerRemainder {
             scalar_type,
             left,
             right,

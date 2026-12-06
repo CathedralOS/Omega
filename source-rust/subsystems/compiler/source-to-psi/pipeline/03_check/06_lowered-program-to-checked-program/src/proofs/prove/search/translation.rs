@@ -355,7 +355,9 @@ impl<'a> Prover<'a> {
             ScalarTerm::WrappingIntegerAdd { .. }
             | ScalarTerm::WrappingIntegerSubtract { .. }
             | ScalarTerm::ExactIntegerDivide { .. }
-            | ScalarTerm::ExactIntegerRemainder { .. } => {
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. } => {
                 return self
                     .four_corner_definition(axiom, subject, integer, expression, direction)
                     .or_else(|| {
@@ -451,8 +453,8 @@ impl<'a> Prover<'a> {
 
     /// Bounds an operation whose kernel route takes both lower and upper
     /// bounds of both operands (`Exact`/`Wrapping`/`Saturating` multiply,
-    /// `Wrapping` add/subtract, and exact divide/remainder with a divisor
-    /// of known sign).
+    /// `Wrapping` add/subtract, and exact/wrapping divide/remainder with a
+    /// divisor of known sign).
     fn four_corner_definition(
         &mut self,
         axiom: usize,
@@ -470,7 +472,9 @@ impl<'a> Prover<'a> {
         | ScalarTerm::WrappingIntegerAdd { left, right, .. }
         | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
         | ScalarTerm::ExactIntegerDivide { left, right, .. }
-        | ScalarTerm::ExactIntegerRemainder { left, right, .. }) = expression
+        | ScalarTerm::WrappingIntegerDivide { left, right, .. }
+        | ScalarTerm::ExactIntegerRemainder { left, right, .. }
+        | ScalarTerm::WrappingIntegerRemainder { left, right, .. }) = expression
         else {
             return None;
         };
@@ -487,9 +491,9 @@ impl<'a> Prover<'a> {
     }
 
     /// Bounds a compound policy-arithmetic (`Wrapping`/`Saturating` add,
-    /// subtract, multiply) or constant-sign exact division term directly on
-    /// `expression` itself (without requiring an operation axiom), so call
-    /// postconditions such as `result == a -| b` from `|numeric_policy|`
+    /// subtract, multiply) or constant-sign exact/wrapping division term
+    /// directly on `expression` itself (without requiring an operation axiom),
+    /// so call postconditions such as `result == a -| b` from `|numeric_policy|`
     /// operator calls receive the same interval bounds as inline operations.
     pub(in crate::proofs::prove) fn direct_policy_or_divide_bound(
         &mut self,
@@ -523,7 +527,17 @@ impl<'a> Prover<'a> {
                 left,
                 right,
             }
+            | ScalarTerm::WrappingIntegerDivide {
+                scalar_type,
+                left,
+                right,
+            }
             | ScalarTerm::ExactIntegerRemainder {
+                scalar_type,
+                left,
+                right,
+            }
+            | ScalarTerm::WrappingIntegerRemainder {
                 scalar_type,
                 left,
                 right,
