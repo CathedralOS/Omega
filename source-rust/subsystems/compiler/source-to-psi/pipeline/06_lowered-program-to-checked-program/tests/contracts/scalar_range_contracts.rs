@@ -435,17 +435,11 @@ machine corrupt_flag(flag: @mutable bool) {
     $raw = 2u8;
 }
 "#;
-    let verdict = Program::of(unsafe_bool_as_byte).judged(|_| {});
-    let Verdict::Unserved(refusal) = verdict else {
-        panic!(
-            "expected Unserved refusal for writable @mutable bool as @mutable u8, got {verdict:?}"
-        );
-    };
+    let rejection = Program::of(unsafe_bool_as_byte).judged(|_| {}).rejected();
     assert!(
-        refusal
-            .detail
-            .contains("writable reference view cannot preserve the source's validity"),
-        "expected writable source validity refusal, got {refusal:?}"
+        rejection.violations.iter().any(|statement| statement
+            .contains("writable reference view cannot preserve the source's validity")),
+        "expected writable source validity violation, got {rejection:?}"
     );
 
     // Negative twin 3: writing `false` through `@mutable bool` violates a
