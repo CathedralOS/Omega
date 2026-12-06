@@ -197,7 +197,9 @@ machine render_ledger(ledger: @|ledger|::Ledger) terminates? reaches |process_ex
             _ -> stop()
         }
     }
-    machine read(ledger: @|ledger|::Ledger, index: u64 in |numeric_policy|::Wrapping) terminates? {
+    machine read(ledger: @|ledger|::Ledger, index: u64 in |numeric_policy|::Wrapping)
+    requires index < 32
+    terminates? {
         let variant: |normalization|::Variant = ledger.variants[index as - |numeric_policy|::Wrapping];
         |console|::Console::write("MERGE|"); |report|::number(index); |report|::separator(); |report|::variant_row(@variant); |report|::newline();
         transition { _ -> pairs(ledger, index, variant, 0 as + |numeric_policy|::Wrapping) }
@@ -208,7 +210,9 @@ machine render_ledger(ledger: @|ledger|::Ledger) terminates? reaches |process_ex
             _ -> row(ledger, index + 1)
         }
     }
-    machine compare(ledger: @|ledger|::Ledger, index: u64 in |numeric_policy|::Wrapping, variant: |normalization|::Variant, previous: u64 in |numeric_policy|::Wrapping) terminates? {
+    machine compare(ledger: @|ledger|::Ledger, index: u64 in |numeric_policy|::Wrapping, variant: |normalization|::Variant, previous: u64 in |numeric_policy|::Wrapping)
+    requires previous < 32
+    terminates? {
         let other: |normalization|::Variant = ledger.variants[previous as - |numeric_policy|::Wrapping];
         transition other.contig == variant.contig && other.position <= variant.position + variant.removed
             && variant.position <= other.position + other.removed {
