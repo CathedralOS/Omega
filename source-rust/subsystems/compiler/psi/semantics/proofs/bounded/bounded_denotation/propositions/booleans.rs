@@ -179,6 +179,141 @@ impl Denotation {
         Ok(Some(self.lam(dom, body)))
     }
 
+    pub(super) fn is_two_falsehood(&self, term: TermHandle) -> bool {
+        self.identity_parts(term).is_some_and(|(c, l, r)| {
+            self.arena.structurally_equal(c, self.two)
+                && ((self.arena.structurally_equal(l, self.two_zero)
+                    && self.arena.structurally_equal(r, self.two_one))
+                    || (self.arena.structurally_equal(l, self.two_one)
+                        && self.arena.structurally_equal(r, self.two_zero)))
+        })
+    }
+
+    pub(super) fn boolean_negation_goal_transport(
+        &mut self,
+        domain: TermHandle,
+        codomain: TermHandle,
+        goal: TermHandle,
+        ev: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let Some((c, pl, pr)) = self.identity_parts(domain) else {
+            return Ok(None);
+        };
+        if !self.arena.structurally_equal(c, self.two) {
+            return Ok(None);
+        }
+        let mut rem = MAX_ELABORATION_NODES;
+        Ok(self
+            .boolean_negation_goal_case(pl, pr, codomain, goal, &mut rem)?
+            .map(|f| self.app(f, ev)))
+    }
+
+    fn boolean_negation_goal_case(
+        &mut self,
+        pl: TermHandle,
+        pr: TermHandle,
+        codomain: TermHandle,
+        goal: TermHandle,
+        rem: &mut u64,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let evals = [pl, pr].map(|t| self.boolean_eval(t, rem));
+        if evals.iter().any(|e| matches!(e, BooleanEval::Unsupported)) {
+            return Ok(None);
+        }
+        let atom = evals
+            .iter()
+            .find_map(|e| match e {
+                BooleanEval::Blocked(a) => Some(*a),
+                _ => None,
+            })
+            .or_else(|| self.first_boolean_atom(goal, rem));
+        if let Some(atom) = atom {
+            let (Some(apl), Some(apr), Some(ag)) = (
+                self.rewrite_atom(pl, atom, 0, AtomRewrite::Binder, rem),
+                self.rewrite_atom(pr, atom, 0, AtomRewrite::Binder, rem),
+                self.rewrite_atom(goal, atom, 1, AtomRewrite::Binder, rem),
+            ) else {
+                return Ok(None);
+            };
+            let id_ty = self.id(self.two, apl, apr);
+            let pty = self.pi(id_ty, codomain);
+            let body = self.pi(pty, ag);
+            let motive = self.lam(self.two, body);
+            let Some(zb) = self.instantiated_negation_goal_case(
+                pl,
+                pr,
+                codomain,
+                goal,
+                atom,
+                self.two_zero,
+                rem,
+            )?
+            else {
+                return Ok(None);
+            };
+            let Some(ob) = self.instantiated_negation_goal_case(
+                pl,
+                pr,
+                codomain,
+                goal,
+                atom,
+                self.two_one,
+                rem,
+            )?
+            else {
+                return Ok(None);
+            };
+            return Ok(Some(self.case_two(motive, zb, ob, atom)));
+        }
+        let (BooleanEval::Literal(lv), BooleanEval::Literal(rv)) = (evals[0], evals[1]) else {
+            return Ok(None);
+        };
+        let id_ty = self.id(self.two, pl, pr);
+        let dom = self.pi(id_ty, codomain);
+        let body = if let Some(inh) = self.boolean_leaf_inhabitant(goal, rem)? {
+            shift(&mut self.arena, inh, 0, 1)
+        } else {
+            if lv != rv {
+                return Ok(None);
+            }
+            let witness = self.refl(self.two, pl);
+            let neg = self.var(0);
+            let absurd = self.app(neg, witness);
+            let shifted_goal = shift(&mut self.arena, goal, 0, 1);
+            if matches!(self.arena.get(codomain), Term::Empty) {
+                self.empty_elim(shifted_goal, absurd)
+            } else if let Some((_, cl, cr)) = self.identity_parts(codomain) {
+                let left_is_one = self.arena.structurally_equal(cl, self.two_one);
+                self.two_identity_discriminant(cl, cr, shifted_goal, left_is_one, absurd)
+            } else {
+                return Ok(None);
+            }
+        };
+        Ok(Some(self.lam(dom, body)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn instantiated_negation_goal_case(
+        &mut self,
+        pl: TermHandle,
+        pr: TermHandle,
+        codomain: TermHandle,
+        goal: TermHandle,
+        atom: TermHandle,
+        lit: TermHandle,
+        rem: &mut u64,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let rw = AtomRewrite::Literal(lit);
+        let (Some(pl), Some(pr), Some(goal)) = (
+            self.rewrite_atom(pl, atom, 0, rw, rem),
+            self.rewrite_atom(pr, atom, 0, rw, rem),
+            self.rewrite_atom(goal, atom, 0, rw, rem),
+        ) else {
+            return Ok(None);
+        };
+        self.boolean_negation_goal_case(pl, pr, codomain, goal, rem)
+    }
+
     pub(super) fn boolean_leaf_inhabitant(
         &mut self,
         goal: TermHandle,
@@ -193,6 +328,18 @@ impl Denotation {
                 return Ok(None);
             };
             return Ok((lv == rv).then(|| self.refl(self.two, l)));
+        }
+        if let Term::Pi { domain, codomain } = self.arena.get(goal)
+            && !self.occurs_free(codomain, 0)
+            && let Some((ty, l, r)) = self.identity_parts(domain)
+            && self.arena.structurally_equal(ty, self.two)
+            && let (BooleanEval::Literal(lv), BooleanEval::Literal(rv)) =
+                (self.boolean_eval(l, rem), self.boolean_eval(r, rem))
+            && lv != rv
+        {
+            let proof = self.var(0);
+            let body = self.two_identity_discriminant(l, r, codomain, lv, proof);
+            return Ok(Some(self.lam(domain, body)));
         }
         self.closed_inhabitant(goal)
     }

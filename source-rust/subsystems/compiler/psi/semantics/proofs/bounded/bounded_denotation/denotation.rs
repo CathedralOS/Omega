@@ -32,6 +32,7 @@ pub(super) struct DenotationTables {
     projections: HandleKeyMap<IeeeFloatFormat, u32>,
     projected_terms: HandleKeyMap<ScalarTerm, TermHandle>,
     comparisons: HandleKeyMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>,
+    integer_float_exact: HandleKeyMap<(ScalarType, IeeeFloatFormat), u32>,
     pub(super) atoms: HandleKeyMap<Proposition, u32>,
     pub(super) carriers: HandleKeyMap<ScalarType, u32>,
     pub(super) terms: HandleKeyMap<ScalarTerm, u32>,
@@ -1675,19 +1676,56 @@ impl Denotation {
                 left,
                 right,
             } => {
+                // Model each positive/negated IEEE comparison pair through one
+                // `Two`-valued relation on projected float meanings so negation
+                // (`NotEqual <-> (Equal -> Empty)`, etc.) derives constructively
+                // by `CaseTwo` without per-conclusion rule assumptions.
+                let (canonical, expected) = match kind {
+                    IeeeFloatComparisonKind::Equal => {
+                        (IeeeFloatComparisonKind::Equal, self.two_one)
+                    }
+                    IeeeFloatComparisonKind::NotEqual => {
+                        (IeeeFloatComparisonKind::Equal, self.two_zero)
+                    }
+                    IeeeFloatComparisonKind::LessThan => {
+                        (IeeeFloatComparisonKind::LessThan, self.two_one)
+                    }
+                    IeeeFloatComparisonKind::NotLessThan => {
+                        (IeeeFloatComparisonKind::LessThan, self.two_zero)
+                    }
+                    IeeeFloatComparisonKind::LessOrEqual => {
+                        (IeeeFloatComparisonKind::LessOrEqual, self.two_one)
+                    }
+                    IeeeFloatComparisonKind::NotLessOrEqual => {
+                        (IeeeFloatComparisonKind::LessOrEqual, self.two_zero)
+                    }
+                };
                 let pos = self.interned_keyed(
                     |s| &mut s.tables.comparisons,
-                    (*format, *kind),
+                    (*format, canonical),
                     |s| {
                         let ty = s.meaning_carrier(*format)?;
-                        let tail = s.pi(ty, s.type_zero);
+                        let tail = s.pi(ty, s.two);
                         Ok(s.pi(ty, tail))
                     },
                 )?;
                 let compare = self.constant(pos);
                 let left = self.projected_float(left)?;
                 let right = self.projected_float(right)?;
-                self.arena.apply_arguments(compare, &[left, right])
+                let result = self.arena.apply_arguments(compare, &[left, right]);
+                self.id(self.two, result, expected)
+            }
+            Proposition::IntegerIeeeFloatExact { source, target } => {
+                let source_type = source.scalar_type();
+                let int = self.integer_constant()?;
+                let pos = self.interned_keyed(
+                    |s| &mut s.tables.integer_float_exact,
+                    (source_type, *target),
+                    |s| Ok(s.pi(int, s.type_zero)),
+                )?;
+                let pred = self.constant(pos);
+                let subject = self.fixed_scalar_term(source)?;
+                self.app(pred, subject)
             }
             Proposition::ContentConservation(c) => {
                 let (ty, l, r) = (

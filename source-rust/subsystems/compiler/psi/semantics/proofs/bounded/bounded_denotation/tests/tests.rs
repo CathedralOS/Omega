@@ -3152,3 +3152,181 @@ fn retired_integer_order_multiply_pow2_and_discreteness_rules_have_zero_rule_ins
         3
     );
 }
+
+#[test]
+fn predicate_denotation_and_value_equality_transport_derive_without_rule_axioms() {
+    use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat};
+    use std::sync::Arc;
+
+    // 1. IEEE float comparison negation derives constructively in both
+    // directions via `CaseTwo` over the shared `Two`-valued relation.
+    let fx = ScalarTerm::value(
+        ValueId::new(1).unwrap(),
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+    );
+    let fy = ScalarTerm::value(
+        ValueId::new(2).unwrap(),
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+    );
+    let fctx = PropositionContext::from_value_types([
+        (ValueId::new(1).unwrap(), fx.scalar_type()),
+        (ValueId::new(2).unwrap(), fy.scalar_type()),
+    ])
+    .unwrap();
+    for kind in [
+        IeeeFloatComparisonKind::Equal,
+        IeeeFloatComparisonKind::LessThan,
+        IeeeFloatComparisonKind::LessOrEqual,
+    ] {
+        let positive = Proposition::ScalarIeeeFloatComparison {
+            kind,
+            format: IeeeFloatFormat::Binary64,
+            left: fx.clone(),
+            right: fy.clone(),
+        };
+        let negated = Proposition::ScalarIeeeFloatComparison {
+            kind: kind.negated(),
+            format: IeeeFloatFormat::Binary64,
+            left: fx.clone(),
+            right: fy.clone(),
+        };
+        let implies_false = Proposition::Implication {
+            premise: Box::new(positive.clone()),
+            conclusion: Box::new(Proposition::Falsehood),
+        };
+        // Forward: `NotEq(x, y) |- Eq(x, y) -> Falsehood`
+        verify_and_forge(
+            &fctx,
+            &implies_false,
+            std::slice::from_ref(&negated),
+            &[],
+            &node(
+                implies_false.clone(),
+                ProofRule::PredicateDenotation {
+                    premise: Box::new(assume(0, negated.clone())),
+                },
+            ),
+        );
+        // Reverse: `(Eq(x, y) -> Falsehood) |- NotEq(x, y)`
+        verify_and_forge(
+            &fctx,
+            &negated,
+            std::slice::from_ref(&implies_false),
+            &[],
+            &node(
+                negated.clone(),
+                ProofRule::PredicateDenotation {
+                    premise: Box::new(assume(0, implies_false.clone())),
+                },
+            ),
+        );
+        // Negative twin: same polarity cannot discharge negation.
+        expect_err(
+            &fctx,
+            &implies_false,
+            std::slice::from_ref(&positive),
+            &[],
+            &node(
+                implies_false.clone(),
+                ProofRule::PredicateDenotation {
+                    premise: Box::new(assume(0, positive.clone())),
+                },
+            ),
+        );
+    }
+    // Negative twin: mismatched comparison kind is rejected.
+    let not_eq = Proposition::ScalarIeeeFloatComparison {
+        kind: IeeeFloatComparisonKind::NotEqual,
+        format: IeeeFloatFormat::Binary64,
+        left: fx.clone(),
+        right: fy.clone(),
+    };
+    let not_lt_imp = Proposition::Implication {
+        premise: Box::new(Proposition::ScalarIeeeFloatComparison {
+            kind: IeeeFloatComparisonKind::LessThan,
+            format: IeeeFloatFormat::Binary64,
+            left: fx,
+            right: fy,
+        }),
+        conclusion: Box::new(Proposition::Falsehood),
+    };
+    expect_err(
+        &fctx,
+        &not_lt_imp,
+        std::slice::from_ref(&not_eq),
+        &[],
+        &node(
+            not_lt_imp.clone(),
+            ProofRule::PredicateDenotation {
+                premise: Box::new(assume(0, not_eq.clone())),
+            },
+        ),
+    );
+
+    // 2. `IntegerIeeeFloatExact` transports along checked integer identity via
+    // `IdElim` without any `ValueEqualityTransport` rule axiom.
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let src = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u64_ty));
+    let other = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u64_ty));
+    let lit = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(1u128 << 63)).unwrap();
+    let ictx = PropositionContext::from_value_types([
+        (ValueId::new(1).unwrap(), src.scalar_type()),
+        (ValueId::new(2).unwrap(), other.scalar_type()),
+    ])
+    .unwrap();
+    let exact_lit = Proposition::IntegerIeeeFloatExact {
+        source: lit.clone(),
+        target: IeeeFloatFormat::Binary64,
+    };
+    let exact_src = Proposition::IntegerIeeeFloatExact {
+        source: src.clone(),
+        target: IeeeFloatFormat::Binary64,
+    };
+    let eq_src = Proposition::Equal(src.clone(), lit.clone());
+    verify_and_forge(
+        &ictx,
+        &exact_src,
+        &[exact_lit.clone(), eq_src.clone()],
+        &[],
+        &node(
+            exact_src.clone(),
+            ProofRule::ValueEqualityTransport {
+                premise: Arc::new(assume(0, exact_lit.clone())),
+                equalities: vec![Arc::new(assume(1, eq_src.clone()))],
+            },
+        ),
+    );
+    // Negative twin: cannot transport to a different target float format.
+    let exact_src_f32 = Proposition::IntegerIeeeFloatExact {
+        source: src,
+        target: IeeeFloatFormat::Binary32,
+    };
+    expect_err(
+        &ictx,
+        &exact_src_f32,
+        &[exact_lit.clone(), eq_src.clone()],
+        &[],
+        &node(
+            exact_src_f32.clone(),
+            ProofRule::ValueEqualityTransport {
+                premise: Arc::new(assume(0, exact_lit.clone())),
+                equalities: vec![Arc::new(assume(1, eq_src))],
+            },
+        ),
+    );
+    // Negative twin: equation on an unrelated variable cannot transport.
+    let eq_other = Proposition::Equal(other, lit);
+    expect_err(
+        &ictx,
+        &exact_src,
+        &[exact_lit.clone(), eq_other.clone()],
+        &[],
+        &node(
+            exact_src.clone(),
+            ProofRule::ValueEqualityTransport {
+                premise: Arc::new(assume(0, exact_lit)),
+                equalities: vec![Arc::new(assume(1, eq_other))],
+            },
+        ),
+    );
+}

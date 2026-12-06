@@ -808,6 +808,16 @@ impl Denotation {
                         work = W::Coerce(r(domain, gd, f));
                         continue 'drive;
                     }
+                    (Term::Pi { domain, codomain }, _)
+                        if !self.occurs_free(codomain, 0)
+                            && (matches!(self.arena.get(codomain), Term::Empty)
+                                || self.is_two_falsehood(codomain))
+                            && self.identity_parts(domain).is_some_and(|(c, ..)| {
+                                self.arena.structurally_equal(c, self.two)
+                            }) =>
+                    {
+                        self.boolean_negation_goal_transport(domain, codomain, x.g, x.e)?
+                    }
                     _ => None,
                 },
                 W::Shuffle(x) => {
