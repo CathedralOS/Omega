@@ -596,7 +596,7 @@ machine g5_mono_array_field(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable pm: |psi|::PsiModule;
     mutable buf: |psi|::PsiBuffer;
@@ -619,7 +619,7 @@ machine g5_loader_stdlib_and_build_omg(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     g5_uses_and_omega_rel(ts) && g5_build_parsing(ts) && g5_mono_array_field(ts, prog, mono, ir, cs)
 }

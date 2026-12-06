@@ -523,28 +523,31 @@ public machine eval_const_garg(src: @[u8], prog: @|arena|::ProgramArena, start: 
         _ -> try_enum_case(src, prog, start, len)
     }
     machine try_enum_case(src: @[u8], prog: @|arena|::ProgramArena, start: u64, len: u64) -> ConstEvalRes terminates? {
-        transition start <= src.length && len <= src.length - start && len >= 4 {
-            true -> split_case(src, prog, trim_start(src, start, start + len), trim_end(src, start, start + len)),
+        let ok0: bool = start <= src.length && len <= src.length - start && len >= 4;
+        let ts0: u64 = match ok0 { true -> trim_start(src, start, start + len), _ -> 0 };
+        let te0: u64 = match ok0 { true -> trim_end(src, start, start + len), _ -> 0 };
+        transition ok0 && ts0 <= te0 && te0 <= src.length {
+            true -> split_case(src, prog, ts0, te0),
             _ -> ConstEvalRes { ok: false, val: 0 }
         }
     }
     machine split_case(src: @[u8], prog: @|arena|::ProgramArena, s: u64, e: u64) -> ConstEvalRes
     requires s <= e, e <= src.length terminates? {
         let sep: u64 = find_last_cc_mono(src, s, e, 0, e);
-        transition sep > s && sep + 2 < e {
+        transition e >= 2 && sep > s && sep < e - 2 {
             true -> lookup_sum_tag(src, prog, s, sep - s, sep + 2, e - (sep + 2)),
             _ -> ConstEvalRes { ok: false, val: 0 }
         }
     }
     machine find_last_cc_mono(src: @[u8], i: u64, e: u64, depth: u64, best: u64) -> u64
     requires e <= src.length terminates? {
-        transition i + 1 < e {
+        transition i < e && i + 1 < e {
             true -> step_lcc(src, i, e, depth, best),
             _ -> best
         }
     }
     machine step_lcc(src: @[u8], i: u64, e: u64, depth: u64, best: u64) -> u64
-    requires i + 1 < e, e <= src.length terminates? {
+    requires i < e, e <= src.length, i + 1 < e terminates? {
         let b: u8 = src[i];
         transition {
             b == 58 && src[i + 1] == 58 && depth == 0 -> find_last_cc_mono(src, i + 2, e, 0, i),
@@ -1454,7 +1457,7 @@ machine tws_step_sum_fields(prog: @mutable |arena|::ProgramArena, mono: @mutable
             prog.variants[next] = nv;
             prog.variant_count = next;
             let f: TypeFrame = stk.frames[top];
-            stk.frames[top].u3 = f.u3 + 1;
+            stk.frames[top].u3 = match f.u3 < 1000000 { true -> f.u3 + 1, _ -> f.u3 };
             stk.frames[top].u5 = 0;
             stk.frames[top].u7 = f.u7 | 2; // at least one inhabited variant
             stk.mode = 1;
@@ -1505,7 +1508,8 @@ machine tws_step_sum_fields(prog: @mutable |arena|::ProgramArena, mono: @mutable
         };
         transition aligned <= 1000000 && fsz <= 1000000 && |arena|::push_member(prog, nm, tm.name_start) {
             true -> {
-                stk.frames[top].u5 = stk.frames[top].u5 + 1;
+                let u5_cur: u64 = stk.frames[top].u5;
+                stk.frames[top].u5 = match u5_cur < 1000000 { true -> u5_cur + 1, _ -> u5_cur };
                 stk.frames[top].v_off = aligned + fsz;
                 stk.frames[top].v_al = next_al;
                 stk.frames[top].v_flags = stk.frames[top].v_flags | b_uninh;
@@ -1535,7 +1539,7 @@ machine tws_step_sum_fields(prog: @mutable |arena|::ProgramArena, mono: @mutable
             let next: u64 = prog.variant_count + 1;
             prog.variants[next] = nv;
             prog.variant_count = next;
-            stk.frames[top].u3 = f.u3 + 1;
+            stk.frames[top].u3 = match f.u3 < 1000000 { true -> f.u3 + 1, _ -> f.u3 };
             stk.frames[top].u5 = 0;
             stk.frames[top].v_flags = 0;
             stk.frames[top].v_msz = match psz > f.v_msz { true -> psz, _ -> f.v_msz };
@@ -1604,7 +1608,7 @@ machine tws_step_sum_fields(prog: @mutable |arena|::ProgramArena, mono: @mutable
                 true -> rb_fields(prog, v.first_field, v.field_count, 0, base_off),
                 _ -> {}
             };
-            rebase_all_v(prog, fv, vc, vk + 1, base_off);
+            rebase_all_v(prog, fv, vc, vk + 1, base_off)
         }
         machine rb_fields(prog: @mutable |arena|::ProgramArena, ff: u64, fc: u64, fk: u64, base_off: u64)
         requires ff <= 512, fc <= 512, ff + fc <= 512, base_off <= 64 terminates? {
@@ -1617,7 +1621,7 @@ machine tws_step_sum_fields(prog: @mutable |arena|::ProgramArena, mono: @mutable
         requires ff <= 512, fc <= 512, ff + fc <= 512, fk < fc, ms < 512, base_off <= 64 terminates? {
             let cur: u64 = prog.members[ms].byte_offset;
             prog.members[ms].byte_offset = match cur <= 1000000 { true -> cur + base_off, _ -> cur };
-            rb_fields(prog, ff, fc, fk + 1, base_off);
+            rb_fields(prog, ff, fc, fk + 1, base_off)
         }
     }
 }
@@ -1758,11 +1762,12 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
     requires args_s <= args_e, args_e <= src.length terminates? {
         let s: u64 = trim_start(src, args_s, args_e);
         let e: u64 = trim_end(src, s, args_e);
-        let comma: u64 = match s < e { true -> find_top_byte(src, s, e, 44), _ -> e };
-        let has_lt: bool = s < e && src[s] == 39;
+        let se_ok: bool = s < e && e <= src.length;
+        let comma: u64 = match se_ok { true -> find_top_byte(src, s, e, 44), _ -> e };
+        let has_lt: bool = se_ok && src[s] == 39;
         let cur_s: TypeSubst = stk.cur_sub;
         let pf: TypeFrame = TypeFrame { kind: TFRM_ATOMIC, u0: err_pos, u1: 0, u2: 0, u3: 0, u4: 0, u5: 0, u6: 0, u7: 0, v_off: 0, v_al: 1, v_msz: 0, v_mal: 1, v_flags: 0, sub: empty_subst(), out_sub: empty_subst() };
-        transition s < e && comma == e && !has_lt && tws_push(stk, pf) {
+        transition se_ok && comma == e && !has_lt && tws_push(stk, pf) {
             true -> tws_set_res(stk, s, e - s, cur_s),
             _ -> tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, err_pos)
         }
@@ -1995,11 +2000,12 @@ machine tws_step_deliver(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
         let al: u64 = scalar_or_data_align(prog, bty);
         let ok_w: bool = inner.ok && !is_bad_k && inner.copy_kind == |arena|::COPY_COPY && (sz == 1 || sz == 2 || sz == 4 || sz == 8);
         stk.sp = top;
-        transition ok_w {
+        transition ok_w && sz <= 64 {
             true -> intern_a(prog, mono, stk, res_ty, sz, al, err_pos),
             _ -> tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, err_pos)
         }
-        machine intern_a(prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, res_ty: u16, sz: u64, al: u64, err_pos: u64) terminates? {
+        machine intern_a(prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, res_ty: u16, sz: u64, al: u64, err_pos: u64)
+        requires sz <= 64 terminates? {
             prog.has_atomic_types = true;
             let eff_al: u64 = match al == 0 { true -> sz, _ -> al };
             let tid: u16 = |arena|::intern_type(prog, |arena|::TypeEntry {
@@ -2224,9 +2230,11 @@ machine resolve_one_qual_atom(src: @[u8], prog: @mutable |arena|::ProgramArena, 
         _ -> 0
     }
     machine inst_const_dom(src: @[u8], prog: @mutable |arena|::ProgramArena, raw_bit: u8, s: u64, l: u64, subst: @TypeSubst) -> u8 terminates? {
-        let end: u64 = match s <= src.length && l <= src.length - s { true -> s + l, _ -> s };
-        let lt: u64 = find_last_lt(src, s, end);
-        transition lt >= s && lt + 1 < end && src[end - 1] == 62 {
+        let in_b: bool = s <= src.length && l <= src.length - s;
+        let end: u64 = match in_b { true -> s + l, _ -> s };
+        let ok_e: bool = in_b && s <= end && end <= src.length;
+        let lt: u64 = match ok_e { true -> find_last_lt(src, s, end), _ -> s };
+        transition ok_e && end >= 2 && lt >= s && lt < end - 1 && src[end - 1] == 62 {
             true -> eval_arg(src, prog, raw_bit, lt + 1, end - 1, subst),
             _ -> 0
         }
@@ -2238,13 +2246,13 @@ machine resolve_one_qual_atom(src: @[u8], prog: @mutable |arena|::ProgramArena, 
         }
         machine find_sep(src: @[u8], i: u64, e: u64, d: u64, best: u64) -> u64
         requires i <= e, e <= src.length terminates? {
-            transition i + 1 < e {
+            transition i < e && i + 1 < e {
                 true -> step_sep(src, i, e, d, best),
                 _ -> best
             }
         }
         machine step_sep(src: @[u8], i: u64, e: u64, d: u64, best: u64) -> u64
-        requires i + 1 < e, e <= src.length terminates? {
+        requires i < e, e <= src.length, i + 1 < e terminates? {
             let b: u8 = src[i];
             transition {
                 b == 58 && src[i + 1] == 58 && d == 0 -> find_sep(src, i + 2, e, 0, i + 2),
@@ -3149,7 +3157,7 @@ public machine instantiate_decl(
         let nfm: u64 = match prog.member_count < 511 { true -> prog.member_count + 1, _ -> 0 };
         let nvf: u64 = match prog.variant_count < 127 { true -> prog.variant_count + 1, _ -> 0 };
         transition {
-            is_act_box && nfm > 0 && nfm + 1 < |arena|::MAX_MEMBERS
+            is_act_box && nfm > 0 && nfm < |arena|::MAX_MEMBERS && nfm + 1 < |arena|::MAX_MEMBERS
                 -> init_act_box(prog, mono, new_did, new_mid, nfm, subst),
             is_sum && nvf > 0 && td.first_member <= 128 && td.member_count <= 64 && td.first_member + td.member_count <= 128
                 -> walk_sv(src, prog, mono, new_did, new_mid, td.first_member, td.member_count, nvf, 0, 0, 1, 0, 0, 0, subst, depth),
@@ -3160,8 +3168,8 @@ public machine instantiate_decl(
     }
 
     machine init_act_box(prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, new_did: u64, new_mid: u64, nfm: u64, subst: @TypeSubst) -> u64
-    requires new_did < |arena|::MAX_DECLS, new_mid < 128, nfm + 1 < |arena|::MAX_MEMBERS terminates? {
-        let args_ty: u16 = match subst.arg_tys[0] != 0 { true -> subst.arg_tys[0], _ -> |fir|::TY_UNIT };
+    requires new_did < |arena|::MAX_DECLS, new_mid < 128, nfm < |arena|::MAX_MEMBERS, nfm + 1 < |arena|::MAX_MEMBERS terminates? {
+        let args_ty: u16 = match subst.arg_types[0] != 0 { true -> subst.arg_types[0], _ -> |fir|::TY_UNIT };
         let args_sz: u64 = scalar_or_data_size(prog, args_ty);
         let args_al: u64 = scalar_or_data_align(prog, args_ty);
         let eff_al: u64 = match args_al > 8 { true -> args_al, _ -> 8 };
@@ -3175,7 +3183,8 @@ public machine instantiate_decl(
             name_start: 0, name_len: 0, type_start: 0, type_len: 0, byte_offset: off1
         };
         prog.member_count = nfm + 1;
-        write_d(prog, mono, new_did, new_mid, nfm, 2, off1 + args_sz, eff_al, 0, false, true, 0)
+        let tot_sz: u64 = match off1 <= 1048576 && args_sz <= 1048576 { true -> off1 + args_sz, _ -> 16 };
+        write_d(prog, mono, new_did, new_mid, nfm, 2, tot_sz, eff_al, 0, false, true, 0)
     }
 
     machine walk_sv(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable MonoTable, new_did: u64, new_mid: u64, tfv: u64, vc: u64, nvf: u64, vk: u64, max_sz: u64, max_al: u64, any_inh: u8, anc: u8, aln: u8, subst: @TypeSubst, depth: u64) -> u64
@@ -3301,7 +3310,7 @@ public machine instantiate_decl(
                     true -> rb_mf(prog, v.first_field, v.field_count, 0, base_off),
                     _ -> {}
                 };
-                rb_sum_v(prog, fv, vc, vk + 1, base_off);
+                rb_sum_v(prog, fv, vc, vk + 1, base_off)
             }
             machine rb_mf(prog: @mutable |arena|::ProgramArena, ff: u64, fc: u64, fk: u64, base_off: u64)
             requires ff <= 512, fc <= 512, ff + fc <= 512, base_off <= 64 terminates? {
@@ -3314,7 +3323,7 @@ public machine instantiate_decl(
             requires ff <= 512, fc <= 512, ff + fc <= 512, fk < fc, ms < 512, base_off <= 64 terminates? {
                 let cur: u64 = prog.members[ms].byte_offset;
                 prog.members[ms].byte_offset = match cur <= 1000000 { true -> cur + base_off, _ -> cur };
-                rb_mf(prog, ff, fc, fk + 1, base_off);
+                rb_mf(prog, ff, fc, fk + 1, base_off)
             }
         }
     }

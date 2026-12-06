@@ -42,6 +42,7 @@ Positive and negative twin tests live in `source/mark3/main.omg`.
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/flat_ir.omg as fir;
 
 public machine lifecycle_example() -> bool terminates? {
     mutable ts: |lex|::TokenStream;
@@ -4269,6 +4270,20 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
         sc != 0 -> sc,
         _ -> check_width_or_data(src, prog, start, len, max_did)
     }
+    machine resolve_non_atomic_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start: u64, len: u64, max_did: u64) -> u16 terminates? {
+        let is_self_s: bool = max_did > 0 && max_did < 512 && is_self_sum_ref(src, prog, start, len, max_did);
+        let sc: u16 = match is_self_s { true -> 0, _ -> resolve_scalar_tid(src, start, len) };
+        let wty: u16 = match !is_self_s && sc == 0 && len >= 2 && src.length >= 2 && start < 1000000000 && start <= src.length - 2 && len <= src.length - start && (src[start] == 117 || src[start] == 105) {
+            true -> try_width_only(src, prog, start, len),
+            _ -> 0
+        };
+        transition {
+            is_self_s -> intern_self_sum(prog, max_did),
+            sc != 0 -> sc,
+            wty != 0 -> wty,
+            _ -> check_data_decl_non_atomic(src, prog, start, len, max_did)
+        }
+    }
     machine check_width_or_data(src: @[u8], prog: @mutable |arena|::ProgramArena, start: u64, len: u64, max_did: u64) -> u16 terminates? {
         transition {
             len >= 6 && start < 1000000000 && start < src.length && len <= src.length - start && src[start] == 65 -> try_atomic(src, prog, start, len, max_did),
@@ -4282,8 +4297,9 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
         let is_gen_atomic: bool = len >= 8 && span_eq_lit(src, start, 7, "Atomic<") && src[start + (len - 1)] == 62;
         transition {
             is_bare_atomic -> 0,
-            is_gen_atomic -> resolve_gen_atomic(src, prog, start + 7, len - 8, max_did),
-            len <= 10 -> try_legacy_atomic(src, prog, start, len, max_did),
+            is_gen_atomic && len >= 8 && start + 7 <= src.length && (len - 8) <= src.length - (start + 7)
+                -> resolve_gen_atomic(src, prog, start + 7, len - 8, max_did),
+            len >= 8 && len <= 10 -> try_legacy_atomic(src, prog, start, len, max_did),
             _ -> check_data(src, prog, start, len, max_did)
         }
     }
@@ -4291,13 +4307,14 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
     requires in_s <= src.length, in_l <= src.length - in_s terminates? {
         let s: u64 = trim_span_start(src, in_s, in_s + in_l);
         let e: u64 = trim_span_end(src, s, in_s + in_l);
-        let l: u64 = match e >= s { true -> e - s, _ -> 0 };
-        let comma: u64 = match l > 0 { true -> find_comma_depth0(src, s, e), _ -> e };
-        let has_lt: bool = l > 0 && s < src.length && src[s] == 39;
-        let in_off: u64 = match l >= 6 && comma == e && !has_lt { true -> |fir|::find_in_kw_offset(src, s, l), _ -> 0 };
+        let se_ok: bool = s <= e && e <= src.length;
+        let l: u64 = match se_ok { true -> e - s, _ -> 0 };
+        let comma: u64 = match se_ok && l > 0 { true -> find_comma_depth0(src, s, e), _ -> e };
+        let has_lt: bool = se_ok && l > 0 && s < src.length && src[s] == 39;
+        let in_off: u64 = match se_ok && l >= 6 && comma == e && !has_lt { true -> |fir|::find_in_kw_offset(src, s, l), _ -> 0 };
         transition {
-            l == 0 || comma < e || has_lt -> 0,
-            in_off > s -> with_dom(src, prog, s, in_off, e, max_did),
+            !se_ok || l == 0 || comma < e || has_lt -> 0,
+            in_off > s && e >= 3 && in_off <= e - 3 -> with_dom(src, prog, s, in_off, e, max_did),
             _ -> no_dom(src, prog, s, l, max_did)
         }
         machine find_comma_depth0(src: @[u8], s: u64, e: u64) -> u64
@@ -4319,14 +4336,14 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
             }
         }
         machine no_dom(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: u64, tl: u64, max_did: u64) -> u16 terminates? {
-            let rty: u16 = resolve_field_tid(src, prog, ts, tl, max_did);
+            let rty: u16 = resolve_non_atomic_tid(src, prog, ts, tl, max_did);
             intern_checked_atomic(prog, rty, rty)
         }
         machine with_dom(src: @[u8], prog: @mutable |arena|::ProgramArena, s: u64, in_off: u64, e: u64, max_did: u64) -> u16
-        requires s < in_off, in_off <= e, e <= src.length terminates? {
+        requires s < in_off, e >= 3, in_off <= e - 3, e <= src.length terminates? {
             let be: u64 = trim_span_end(src, s, in_off - 1);
             let ds: u64 = trim_span_start(src, in_off + 3, e);
-            let bty: u16 = match be > s { true -> resolve_field_tid(src, prog, s, be - s, max_did), _ -> 0 };
+            let bty: u16 = match be > s { true -> resolve_non_atomic_tid(src, prog, s, be - s, max_did), _ -> 0 };
             let fir_bty: u16 = to_fir_base_ty(prog, bty);
             let dmask: u64 = match ds < e && fir_bty > 0 { true -> |fir|::resolve_domain_list_mask_mut(src, prog, fir_bty, ds, e), _ -> 0 };
             let cl: u64 = match dmask != 0 { true -> |fir|::resolve_mask_cleanup(prog, fir_bty, dmask), _ -> 0 };
@@ -4344,7 +4361,7 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
             machine read_te_fir(prog: @|arena|::ProgramArena, tid: u64) -> u16
             requires tid < 256 terminates? {
                 let te: |arena|::TypeEntry = prog.types[tid];
-                transition (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && te.decl_id > 0 {
+                transition (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && te.decl_id > 0 && te.decl_id < 512 {
                     true -> (|fir|::TY_DATA_BASE + (te.decl_id as u16)),
                     _ -> 0
                 }
@@ -4388,7 +4405,8 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
             _ -> check_data(src, prog, start, len, max_did)
         }
     }
-    machine intern_atomic_ex(prog: @mutable |arena|::ProgramArena, elem_ty: u16, te: |arena|::TypeEntry) -> u16 terminates? {
+    machine intern_atomic_ex(prog: @mutable |arena|::ProgramArena, elem_ty: u16, te: |arena|::TypeEntry) -> u16
+    requires te.byte_size <= 64 terminates? {
         prog.has_atomic_types = true;
         let al: u64 = match te.align == 0 { true -> te.byte_size, _ -> te.align };
         |arena|::intern_type(prog, |arena|::TypeEntry {
@@ -4399,7 +4417,26 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
     }
     machine intern_atomic(prog: @mutable |arena|::ProgramArena, carrier: u16) -> u16
     requires carrier <= 16 terminates? {
-        intern_atomic_ex(prog, carrier, prog.types[carrier as u64])
+        let te: |arena|::TypeEntry = prog.types[carrier as u64];
+        transition te.byte_size <= 64 {
+            true -> intern_atomic_ex(prog, carrier, te),
+            _ -> 0
+        }
+    }
+    machine try_width_only(src: @[u8], prog: @mutable |arena|::ProgramArena, start: u64, len: u64) -> u16
+    requires src.length >= 2, start < 1000000000, start <= src.length - 2, len >= 2, len <= src.length - start terminates? {
+        let is_sig: bool = src[start] == 105;
+        let last_i: u64 = start + (len - 1);
+        let is_ang: bool = len >= 4 && src[start + 1] == 60 && src[last_i] == 62;
+        let ns: u64 = match is_ang && len >= 4 { true -> start + 2, _ -> start + 1 };
+        let nl: u64 = match is_ang && len >= 4 { true -> len - 3, _ -> len - 1 };
+        let p: |lex|::ParsedInt = |lex|::parse_int_span(src, ns, nl);
+        transition {
+            p.ok && p.val == 0 -> fail_w(prog, |arena|::CHK_INVALID_WIDTH, start),
+            p.ok && p.val > 64 -> fail_w(prog, |arena|::CHK_WIDTH_OVER_LIMIT, start),
+            p.ok -> intern_w(prog, is_sig, p.val),
+            _ -> 0
+        }
     }
     machine try_width(src: @[u8], prog: @mutable |arena|::ProgramArena, start: u64, len: u64, max_did: u64) -> u16
     requires src.length >= 2, start < 1000000000, start <= src.length - 2, len >= 2, len <= src.length - start terminates? {
@@ -4486,6 +4523,19 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
             }
         }
     }
+    machine check_data_decl_non_atomic(src: @[u8], prog: @mutable |arena|::ProgramArena, start: u64, len: u64, max_did: u64) -> u16 terminates? {
+        let k_data: [u8; 5] = "data ";
+        let is_inline_data: bool = len > 5 && start < 1000000000 && start <= src.length && len <= src.length - start
+            && span_eq_lit(src, start, 5, @k_data[..]);
+        let qn: |arena|::QualNameSpan = |arena|::split_file_qual_span(src, start, len);
+        let d_fid: u64 = match max_did > 0 && max_did < 512 { true -> prog.decls[max_did].file_id, _ -> 0 };
+        let afid: u64 = match d_fid > 0 { true -> d_fid, _ -> prog.mods.active_fid };
+        transition {
+            is_inline_data -> intern_inline_data(prog),
+            qn.is_qual -> check_qual_data_non_atomic(src, prog, afid, qn),
+            _ -> check_bare_data(src, prog, afid, start, len, max_did)
+        }
+    }
     machine check_data_decl(src: @[u8], prog: @mutable |arena|::ProgramArena, start: u64, len: u64, max_did: u64) -> u16 terminates? {
         let k_data: [u8; 5] = "data ";
         let is_inline_data: bool = len > 5 && start < 1000000000 && start <= src.length && len <= src.length - start
@@ -4522,6 +4572,43 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
             }
         }
     }
+    machine check_qual_data_non_atomic(src: @[u8], prog: @mutable |arena|::ProgramArena, afid: u64, qn: |arena|::QualNameSpan) -> u16 terminates? {
+        let na: NameArgsSpan = split_name_and_args(src, qn.name_s, qn.name_l);
+        let ns: u64 = match na.name_l > 0 { true -> na.name_s, _ -> qn.name_s };
+        let nl: u64 = match na.name_l > 0 { true -> na.name_l, _ -> qn.name_l };
+        let did0: u64 = |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, ns, nl, |arena|::DECL_DATA);
+        let did: u64 = match did0 == 0 {
+            true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, ns, nl),
+            _ -> did0
+        };
+        let cdid0: u64 = match did == 0 {
+            true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, ns, nl, |arena|::DECL_CALLABLE_ALIAS),
+            _ -> 0
+        };
+        let cdid: u64 = match did == 0 && cdid0 == 0 {
+            true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_CALLABLE_ALIAS, false, ns, nl),
+            _ -> cdid0
+        };
+        let adid0: u64 = match did == 0 && cdid == 0 {
+            true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, ns, nl, |arena|::DECL_ALIAS),
+            _ -> 0
+        };
+        let adid: u64 = match did == 0 && cdid == 0 && adid0 == 0 {
+            true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_ALIAS, false, ns, nl),
+            _ -> adid0
+        };
+        let is_atom_q: bool = did == 0 && cdid == 0 && adid == 0 && span_eq_lit(src, ns, nl, "Atomic");
+        let is_ext_imp: bool = did == 0 && cdid == 0 && adid == 0 && !is_atom_q
+            && nl > 0 && has_import_alias(src, prog, qn.alias_s, qn.alias_l);
+        transition {
+            did > 0 && did < |arena|::MAX_DECLS -> intern_rec(prog, did),
+            cdid > 0 && cdid < |arena|::MAX_DECLS -> intern_call_ty(prog, cdid),
+            adid > 0 && adid < 512 -> intern_rec(prog, adid),
+            is_atom_q -> 0,
+            is_ext_imp -> intern_inline_data(prog),
+            _ -> 0
+        }
+    }
     machine check_qual_data(src: @[u8], prog: @mutable |arena|::ProgramArena, afid: u64, qn: |arena|::QualNameSpan) -> u16 terminates? {
         let na: NameArgsSpan = split_name_and_args(src, qn.name_s, qn.name_l);
         let ns: u64 = match na.name_l > 0 { true -> na.name_s, _ -> qn.name_s };
@@ -4554,7 +4641,7 @@ machine resolve_base_tid(src: @[u8], prog: @mutable |arena|::ProgramArena, start
             did > 0 && did < |arena|::MAX_DECLS -> intern_rec(prog, did),
             cdid > 0 && cdid < |arena|::MAX_DECLS -> intern_call_ty(prog, cdid),
             adid > 0 && adid < 512 -> intern_rec(prog, adid),
-            is_atom_q && na.args_l > 0 && qn.name_l >= 8 -> try_atomic(src, prog, qn.name_s, qn.name_l, 0),
+            is_atom_q && na.args_l > 0 && qn.name_s < 1000000000 && qn.name_s < src.length && qn.name_l <= src.length - qn.name_s && qn.name_l >= 8 -> try_atomic(src, prog, qn.name_s, qn.name_l, 0),
             is_atom_q -> 0,
             is_ext_imp -> intern_inline_data(prog),
             _ -> 0
@@ -8627,8 +8714,10 @@ machine resolve_named_ranks(src: @[u8], prog: @mutable |arena|::ProgramArena, di
             && span_eq_lit(src, prog.files[d.file_id].path_start, prog.files[d.file_id].path_len, @module_path[..]);
         let s: u64 = d.name_start;
         let n: u64 = d.name_len;
-        transition !canonical && n >= 15 && s <= src.length && n <= src.length - s
-            && is_natural_descending_name(src, s, 3, s + (n - 10), 10) {
+        let in_b: bool = !canonical && n >= 15 && s <= src.length && n <= src.length - s;
+        let end_p: u64 = match in_b { true -> s + n, _ -> 0 };
+        transition in_b && end_p >= 10
+            && is_natural_descending_name(src, s, 3, end_p - 10, 10) {
             true -> {
                 mutable name: |lex|::SmallTokenStream;
                 |lex|::lex_slice_small(@src[s .. s + n], @mutable name) && name.count == 3

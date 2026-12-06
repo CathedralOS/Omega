@@ -2464,7 +2464,7 @@ requires pid < |fir|::MAX_PLACES terminates? {
             _ -> |fir|::Inst { op: 0, type_id: 0, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }
         };
         transition {
-            ins.op == |fir|::OP_MOVE || ins.op == |fir|::OP_READ || ins.op == |fir|::OP_SUM_FIELD_READ -> ins.arg0,
+            ins.op == |fir|::OP_MOVE || ins.op == |fir|::OP_READ || ins.op == |fir|::OP_CASE_PAYLOAD -> ins.arg0,
             ins.op == |fir|::OP_DEREF_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> place_slot(ir, ins.arg0),
             ins.op == |fir|::OP_MAKE_CASE && ins.arg1 == 1 && ins.arg0 > 0 && ins.arg0 < 128
                 -> trace_src(ir, ir.call_args[ins.arg0], depth + 1),
@@ -2473,14 +2473,16 @@ requires pid < |fir|::MAX_PLACES terminates? {
     }
     machine upd_claim(new_p: u16, old_p: u16, k: u64, cs: @mutable |cst|::CheckState) terminates? {
         transition k < (cs.act_claim_depth as u64) && k < 16 {
-            true -> {
-                match cs.act_claim_place[k] == old_p {
-                    true -> { cs.act_claim_place[k] = new_p; },
-                    _ -> {}
-                };
-                upd_claim(new_p, old_p, k + 1, cs);
-            },
+            true -> step_upd(new_p, old_p, k, cs),
             _ -> {}
+        }
+        machine step_upd(new_p: u16, old_p: u16, k: u64, cs: @mutable |cst|::CheckState)
+        requires k < 16 terminates? {
+            match cs.act_claim_place[k] == old_p {
+                true -> { cs.act_claim_place[k] = new_p; },
+                _ -> {}
+            };
+            upd_claim(new_p, old_p, k + 1, cs)
         }
     }
 }
@@ -8436,6 +8438,7 @@ machine check_deref_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
         let act: u8 = cs.loan_active[lid];
         let sl: u64 = place_slot(ir, pid);
         let erased: bool = idx < |fir|::MAX_INSTS && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let _pl: bool = prop_borrow_slice_loan(ins.type_id, dst, lid, cs);
         transition {
             cs.loan_kind[lid] == (|fir|::ACCESS_WRITE as u8) -> reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !erased && act != |cst|::LOAN_ACTIVE && act != |cst|::LOAN_FROZEN -> reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
@@ -8443,7 +8446,6 @@ machine check_deref_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, 
             sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 -> copy_slot_clamped(dst, sl, |fir|::strip_domains(prog, ins.type_id), cs),
             true -> set_val_bounds(dst, carrier_min_p(prog, ins.type_id), carrier_max_sm_p(prog, ins.type_id), cs)
         }
-        && prop_borrow_slice_loan(ins.type_id, dst, lid, cs)
     }
     machine prop_borrow_slice_loan(ty: u16, dst: u64, lid: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, lid < 32 terminates? {
@@ -9997,7 +9999,7 @@ machine rank_field_unchanged(ir: @|fir|::FlatIR, pid: u64, field: u64, i: u64, e
             match disjoint || control || |fir|::observed_place_unchanged(ir, i, i + 1) {
                 true -> rank_field_unchanged(ir, pid, field, i + 1, end, allow_control), false -> false
             }
-        }, false -> i == end
+        }, false -> { i == end }
     }
 }
 
@@ -10977,15 +10979,16 @@ machine check_atomic_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins:
     }
     machine check_atomic_dom_arg(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, need_m: u64, cs: @|cst|::CheckState) -> bool terminates? {
         transition {
-            ins.op == |fir|::OP_ATOMIC_STORE || ins.op == |fir|::OP_ATOMIC_SWAP ->
+            ins.op == |fir|::OP_ATOMIC_STORE || ins.op == |fir|::OP_ATOMIC_SWAP -> {
                 ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS
-                && (|fir|::type_domain_mask(prog, ir.vals[ins.arg1].type_id) & need_m) == need_m,
+                && (|fir|::type_domain_mask(prog, ir.vals[ins.arg1].type_id) & need_m) == need_m
+            },
             ins.op == |fir|::OP_ATOMIC_CAS -> check_cas_des(prog, ir, ins.arg1, need_m),
             ins.op == |fir|::OP_ATOMIC_RMW -> check_rmw_dom(prog, ins.type_id, need_m, (ins.imm >> 4) & 15, ins.arg1, cs),
             _ -> true
         }
         machine check_cas_des(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ca: u64, need_m: u64) -> bool terminates? {
-            transition ca > 0 && ca + 1 < |fir|::MAX_INSTS {
+            transition ca > 0 && ca < 511 {
                 true -> {
                     let des_v: u64 = ir.call_args[ca + 1];
                     des_v > 0 && des_v < |fir|::MAX_VALS
@@ -11020,9 +11023,9 @@ machine check_atomic_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins:
             let is_uns: bool = bty == |fir|::TY_U8 || bty == |fir|::TY_U16 || bty == |fir|::TY_U32 || bty == |fir|::TY_U64;
             let rhs_z: bool = rhs_ok && cs.val_known[rhs_v] != 0 && cs.val_lo_neg[rhs_v] == 0 && cs.val_hi_neg[rhs_v] == 0 && cs.val_lo[rhs_v] == 0 && cs.val_hi[rhs_v] == 0;
             let rhs_le_b: bool = rhs_ok && cs.val_known[rhs_v] != 0 && cs.val_lo_neg[rhs_v] == 0 && cs.val_hi_neg[rhs_v] == 0 && cs.val_hi[rhs_v] <= b_val;
-            let b_pow2m1: bool = (b_val & (b_val + 1)) == 0;
+            let b_pow2m1: bool = b_val < 18446744073709551615 && (b_val & (b_val + 1)) == 0;
             transition {
-                !has_c -> prog.domains[bit].pred_len == 0,
+                !has_c -> { prog.domains[bit].pred_len == 0 },
                 rmw_op == 2 && is_uns -> true,
                 rmw_op == 2 && !is_uns -> rhs_le_b,
                 (rmw_op == 3 || rmw_op == 4) && is_uns && b_pow2m1 && rhs_le_b -> true,
@@ -12793,15 +12796,15 @@ machine check_m17_act_claim(ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::Chec
     transition {
         bound == 0 || bound > 1048576 || dst_p == 0 || dst_p >= 128 || dep >= 16 -> reject(cs, |cst|::CHK_ACT_CLAIM_BOUND, idx, ins.src_tok),
         !comm_ok -> reject(cs, |cst|::CHK_ACT_CLAIM_BOUND, idx, ins.src_tok),
-        _ -> push_cl(dst_p, bound, wcsu_lim, dep, idx, ins.src_tok, cs)
+        _ -> push_cl(dst_p, comm_v, bound, wcsu_lim, dep, idx, ins.src_tok, cs)
     }
-    machine push_cl(dst_p: u64, bound: u64, wcsu_lim: u64, dep: u64, idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool
+    machine push_cl(dst_p: u64, comm_v: u64, bound: u64, wcsu_lim: u64, dep: u64, idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst_p < 128, dep < 16, bound <= 1048576 terminates? {
         let cur_sum: u64 = sum_live_bounds(cs, 0, dep, 0);
         let new_sum: u64 = cur_sum + bound;
         transition wcsu_lim > 0 && new_sum > wcsu_lim {
             true -> reject(cs, |cst|::CHK_WCSU_EXCEEDED, idx, pos),
-            _ -> commit_cl(dst_p, bound, new_sum, dep, cs)
+            _ -> commit_cl(dst_p, comm_v, bound, new_sum, dep, cs)
         }
     }
     machine sum_live_bounds(cs: @|cst|::CheckState, i: u64, dep: u64, acc: u64) -> u64
@@ -12827,11 +12830,11 @@ machine check_m17_act_claim(ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::Chec
         let nacc: u64 = acc + b;
         sum_live_bounds(cs, i + 1, dep, nacc)
     }
-    machine commit_cl(dst_p: u64, bound: u64, new_sum: u64, dep: u64, cs: @mutable |cst|::CheckState) -> bool
+    machine commit_cl(dst_p: u64, comm_v: u64, bound: u64, new_sum: u64, dep: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst_p < 128, dep < 16, bound <= 1048576 terminates? {
         cs.m17_dirty = 1;
         cs.act_claim_place[dep] = dst_p as u16;
-        cs.slice_len_val[dst_p] = ins.arg0;
+        cs.slice_len_val[dst_p] = comm_v;
         cs.act_claim_bound[dep] = bound as u32;
         cs.act_claim_depth = (dep + 1) as u8;
         match new_sum > (cs.act_claim_wcsu as u64) && new_sum <= 4294967295 {

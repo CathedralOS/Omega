@@ -812,12 +812,12 @@ machine g11_cas_prior_and_task_plan(
     ir.ret_type = |fir|::TY_U32;
     let p_cell: u64 = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U32, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
     let b1: u64 = |fir|::open_block(ir, 0);
-    let v_init: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST, type_id: |fir|::TY_U32, def_inst: 1, src_tok: 0 }, 0);
+    let v_init: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U32, def_inst: 1, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U32, dst: v_init, arg0: 0, arg1: 0, imm: 41, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U32, dst: p_cell, arg0: v_init, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_exp: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST, type_id: |fir|::TY_U32, def_inst: 3, src_tok: 0 }, 0);
+    let v_exp: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U32, def_inst: 3, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U32, dst: v_exp, arg0: 0, arg1: 0, imm: 10, src_tok: 0 }, 0);
-    let v_des: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST, type_id: |fir|::TY_U32, def_inst: 4, src_tok: 0 }, 0);
+    let v_des: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U32, def_inst: 4, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U32, dst: v_des, arg0: 0, arg1: 0, imm: 99, src_tok: 0 }, 0);
     let ca: u64 = |fir|::push_call_arg(ir, v_exp, 0);
     _ = |fir|::push_call_arg(ir, v_des, 0);
@@ -874,18 +874,18 @@ public machine run_all_diag(
         transition g5_typed_runs(prog, ir, cs) { true -> step6(prog, ir, cs, out), _ -> 5 }
     }
     machine step6(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
-        transition g6_device_access(prog, ir, cs, out) { true -> step7(prog, ir, cs), _ -> 6 }
+        transition g6_device_access(prog, ir, cs, out) { true -> step7(prog, ir, cs, out), _ -> 6 }
     }
-    machine step7(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-        transition g7_content_custody(prog, ir, cs) { true -> step8(prog, ir, cs), _ -> 7 }
+    machine step7(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
+        transition g7_content_custody(prog, ir, cs) { true -> step8(prog, ir, cs, out), _ -> 7 }
     }
-    machine step8(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-        transition g8_bounded_growth(prog, ir, cs) { true -> step9(prog, ir, cs), _ -> 8 }
+    machine step8(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
+        transition g8_bounded_growth(prog, ir, cs) { true -> step9(prog, ir, cs, out), _ -> 8 }
     }
-    machine step9(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-        transition g9_bounded_input(prog, ir, cs) { true -> step10(prog, ir, cs), _ -> 9 }
+    machine step9(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
+        transition g9_bounded_input(prog, ir, cs) { true -> step10(prog, ir, cs, out), _ -> 9 }
     }
-    machine step10(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
+    machine step10(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition g10_entry_stacks(prog, ir, cs) { true -> step11(prog, ir, cs, out), _ -> 10 }
     }
     machine step11(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {

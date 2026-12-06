@@ -812,13 +812,13 @@ public machine dom_decl_has_const_gparam(prog: @|arena|::ProgramArena, bit: u8) 
         }
     }
     machine scan_gp(prog: @|arena|::ProgramArena, fg: u64, cnt: u64, idx: u64) -> bool terminates? {
-        transition idx < cnt && fg + idx < |arena|::MAX_GPARAMS {
+        transition idx < cnt && fg < |arena|::MAX_GPARAMS && idx < |arena|::MAX_GPARAMS && fg + idx < |arena|::MAX_GPARAMS {
             true -> step_gp(prog, fg, cnt, idx),
             _ -> false
         }
     }
     machine step_gp(prog: @|arena|::ProgramArena, fg: u64, cnt: u64, idx: u64) -> bool
-    requires fg + idx < |arena|::MAX_GPARAMS terminates? {
+    requires fg < |arena|::MAX_GPARAMS, idx < |arena|::MAX_GPARAMS, fg + idx < |arena|::MAX_GPARAMS terminates? {
         transition prog.gparams[fg + idx].kind == |arena|::GPARAM_CONST {
             true -> true,
             _ -> scan_gp(prog, fg, cnt, idx + 1)
@@ -839,20 +839,21 @@ public machine parse_dom_const_arg(src: @[u8], prog: @|arena|::ProgramArena, s: 
     machine find_open(src: @[u8], prog: @|arena|::ProgramArena, s: u64, e: u64) -> DomConstArgRes
     requires s < e, e <= src.length terminates? {
         let last_sep: u64 = find_last_sep(src, s, e, 0, s);
-        transition find_lt(src, last_sep, e) {
-            0 -> DomConstArgRes { ok: false, val: 0 },
-            lt -> check_close(src, prog, lt + 1, e)
+        let lt: u64 = match last_sep <= e { true -> find_lt(src, last_sep, e), _ -> 0 };
+        transition lt > 0 && lt < e {
+            true -> check_close(src, prog, lt + 1, e),
+            _ -> DomConstArgRes { ok: false, val: 0 }
         }
     }
     machine find_last_sep(src: @[u8], i: u64, e: u64, depth: u64, best: u64) -> u64
     requires i <= e, e <= src.length terminates? {
-        transition i + 1 < e {
+        transition i < e && i + 1 < e {
             true -> step_ls(src, i, e, depth, best),
             _ -> best
         }
     }
     machine step_ls(src: @[u8], i: u64, e: u64, depth: u64, best: u64) -> u64
-    requires i + 1 < e, e <= src.length terminates? {
+    requires i < e, e <= src.length, i + 1 < e terminates? {
         let b: u8 = src[i];
         transition {
             b == 58 && src[i + 1] == 58 && depth == 0 -> find_last_sep(src, i + 2, e, 0, i + 2),
@@ -870,8 +871,11 @@ public machine parse_dom_const_arg(src: @[u8], prog: @|arena|::ProgramArena, s: 
     }
     machine check_close(src: @[u8], prog: @|arena|::ProgramArena, as_: u64, e: u64) -> DomConstArgRes
     requires e <= src.length terminates? {
-        transition as_ < e && src[e - 1] == 62 {
-            true -> eval_arg(src, prog, trim_l(src, as_, e - 1), trim_r(src, as_, e - 1)),
+        let is_cl: bool = as_ < e && src[e - 1] == 62;
+        let ts: u64 = match is_cl { true -> trim_l(src, as_, e - 1), _ -> 0 };
+        let te: u64 = match is_cl { true -> trim_r(src, as_, e - 1), _ -> 0 };
+        transition is_cl && ts <= te && te <= src.length {
+            true -> eval_arg(src, prog, ts, te),
             _ -> DomConstArgRes { ok: false, val: 0 }
         }
     }
@@ -1896,40 +1900,50 @@ public machine lookup_domain_bit_in_file(src: @[u8], prog: @|arena|::ProgramAren
         }
     }
     machine strip_angle_len(src: @[u8], s: u64, l: u64, i: u64, depth: u64) -> u64 terminates? {
-        transition s <= src.length && l <= src.length - s && i < l {
-            true -> step_sa(src, s, l, i, depth),
+        transition s <= 2000000000 && l <= 2000000000 && s + l <= src.length && i <= l {
+            true -> scan_sa(src, s, s + i, s + l, depth),
             _ -> l
         }
-        machine step_sa(src: @[u8], s: u64, l: u64, i: u64, depth: u64) -> u64
-        requires s <= src.length, l <= src.length - s, i < l terminates? {
-            let b: u8 = src[s + i];
+        machine scan_sa(src: @[u8], s: u64, i: u64, e: u64, depth: u64) -> u64
+        requires s <= i, i <= e, e <= 4000000000, e <= src.length terminates? {
+            let full_len: u64 = e - s;
+            transition i < e {
+                true -> step_sa(src, s, i, e, depth),
+                _ -> full_len
+            }
+        }
+        machine step_sa(src: @[u8], s: u64, i: u64, e: u64, depth: u64) -> u64
+        requires s <= i, i < e, e <= 4000000000, e <= src.length terminates? {
+            let b: u8 = src[i];
+            let full_len: u64 = e - s;
+            let pref_len: u64 = i - s;
             transition {
-                b == 58 && depth == 0 && i + 1 < l && src[s + i + 1] == 58 -> l,
-                b == 60 && depth == 0 -> i,
-                _ -> strip_angle_len(src, s, l, i + 1, depth)
+                b == 58 && depth == 0 && i + 1 < e && src[i + 1] == 58 -> full_len,
+                b == 60 && depth == 0 -> pref_len,
+                _ -> scan_sa(src, s, i + 1, e, depth)
             }
         }
     }
     machine check_pref(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64) -> bool terminates? {
-        transition cl > 0 && ns <= src.length && nl <= src.length - ns && cs <= src.length && cl <= src.length - cs {
-            true -> find_sep(src, cs, cl, ds, dl, ns, nl, 0, 0),
+        transition cl > 0 && ns <= 2000000000 && nl <= 2000000000 && ns + nl <= src.length && cs <= 2000000000 && cl <= 2000000000 && cs + cl <= src.length {
+            true -> find_sep(src, cs, cl, ds, dl, ns, ns, ns + nl, 0),
             _ -> false
         }
     }
-    machine find_sep(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64, i: u64, depth: u64) -> bool
-    requires ns <= src.length, nl <= src.length - ns, cs <= src.length, cl <= src.length - cs terminates? {
-        transition i + 2 < nl {
-            true -> step_sep(src, cs, cl, ds, dl, ns, nl, i, depth),
+    machine find_sep(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, s: u64, i: u64, e: u64, depth: u64) -> bool
+    requires s <= i, i <= e, e <= 4000000000, e <= src.length, cs <= 2000000000, cl <= 2000000000, cs + cl <= src.length terminates? {
+        transition i + 2 < e {
+            true -> step_sep(src, cs, cl, ds, dl, s, i, e, depth),
             _ -> false
         }
-        machine step_sep(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, ns: u64, nl: u64, i: u64, depth: u64) -> bool
-        requires ns <= src.length, nl <= src.length - ns, cs <= src.length, cl <= src.length - cs, i + 2 < nl terminates? {
-            let b: u8 = src[ns + i];
+        machine step_sep(src: @[u8], cs: u64, cl: u64, ds: u64, dl: u64, s: u64, i: u64, e: u64, depth: u64) -> bool
+        requires s <= i, i + 2 < e, e <= 4000000000, e <= src.length, cs <= 2000000000, cl <= 2000000000, cs + cl <= src.length terminates? {
+            let b: u8 = src[i];
             transition {
-                b == 58 && depth == 0 && src[ns + i + 1] == 58 -> do_pref(src, cs, cl, ds, dl, ns, i, ns + i + 2, nl - (i + 2)),
-                b == 60 && depth < 16 -> find_sep(src, cs, cl, ds, dl, ns, nl, i + 1, depth + 1),
-                b == 62 && depth > 0 -> find_sep(src, cs, cl, ds, dl, ns, nl, i + 1, depth - 1),
-                _ -> find_sep(src, cs, cl, ds, dl, ns, nl, i + 1, depth)
+                b == 58 && depth == 0 && src[i + 1] == 58 -> do_pref(src, cs, cl, ds, dl, s, i - s, i + 2, e - (i + 2)),
+                b == 60 && depth < 16 -> find_sep(src, cs, cl, ds, dl, s, i + 1, e, depth + 1),
+                b == 62 && depth > 0 -> find_sep(src, cs, cl, ds, dl, s, i + 1, e, depth - 1),
+                _ -> find_sep(src, cs, cl, ds, dl, s, i + 1, e, depth)
             }
         }
     }

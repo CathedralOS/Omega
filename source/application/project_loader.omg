@@ -4337,10 +4337,12 @@ public machine build_provider_table(pool: @ProjectPool, target: u8, prov: @mutab
         let sl: u64 = pool.select_slot_len[i];
         let ps: u64 = pool.select_prov_start[i];
         let pl: u64 = pool.select_prov_len[i];
-        let slot_tail_s: u64 = strip_mod_qual(@pool.buf, ss, sl);
-        let slot_tail_l: u64 = match ss + sl >= slot_tail_s { true -> (ss + sl) - slot_tail_s, _ -> 0 };
-        let prov_tail_s: u64 = strip_mod_qual(@pool.buf, ps, pl);
-        let prov_tail_l: u64 = match ps + pl >= prov_tail_s { true -> (ps + pl) - prov_tail_s, _ -> 0 };
+        let ss_ok: bool = ss <= POOL_CAP && sl <= POOL_CAP - ss;
+        let ps_ok: bool = ps <= POOL_CAP && pl <= POOL_CAP - ps;
+        let slot_tail_s: u64 = match ss_ok { true -> strip_mod_qual(@pool.buf, ss, sl), _ -> ss };
+        let slot_tail_l: u64 = match ss_ok && (ss + sl) >= slot_tail_s { true -> (ss + sl) - slot_tail_s, _ -> 0 };
+        let prov_tail_s: u64 = match ps_ok { true -> strip_mod_qual(@pool.buf, ps, pl), _ -> ps };
+        let prov_tail_l: u64 = match ps_ok && (ps + pl) >= prov_tail_s { true -> (ps + pl) - prov_tail_s, _ -> 0 };
         let is_task_rt: bool = tgt_ok && buf_span_eq_lit(@pool.buf, slot_tail_s, slot_tail_l, "TaskRuntime");
         let is_fixed: bool = is_task_rt && buf_span_eq_lit(@pool.buf, prov_tail_s, prov_tail_l, "FixedTaskRuntime");
         let is_split: bool = is_task_rt && buf_span_eq_lit(@pool.buf, prov_tail_s, prov_tail_l, "SplitTaskRuntime");
@@ -4374,19 +4376,19 @@ public machine build_provider_table(pool: @ProjectPool, target: u8, prov: @mutab
     }
 
     machine strip_mod_qual(buf: @[u8; 262144], s: u64, l: u64) -> u64 terminates? {
-        transition l >= 5 && s <= POOL_CAP && l <= POOL_CAP - s && buf[s] == 124 {
+        transition l >= 5 && s < POOL_CAP && l <= POOL_CAP - s && buf[s] == 124 {
             true -> find_end(buf, s + 1, s + l, s),
             _ -> s
         }
         machine find_end(buf: @[u8; 262144], i: u64, e: u64, fallback: u64) -> u64
         requires e <= POOL_CAP terminates? {
-            transition i + 2 < e {
+            transition i < POOL_CAP && i + 2 < e {
                 true -> step_fe(buf, i, e, fallback),
                 _ -> fallback
             }
         }
         machine step_fe(buf: @[u8; 262144], i: u64, e: u64, fallback: u64) -> u64
-        requires i + 2 < e, e <= POOL_CAP terminates? {
+        requires i < POOL_CAP, i + 2 < e, e <= POOL_CAP terminates? {
             transition buf[i] == 124 && buf[i + 1] == 58 && buf[i + 2] == 58 {
                 true -> (i + 3),
                 _ -> find_end(buf, i + 1, e, fallback)
