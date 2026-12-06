@@ -170,7 +170,7 @@ crashes? Trap crashes? Abort {
     mutable out: |pool_state|::WorkerPoolHandles;
     zero_handles(@mutable out, 0u64, 64u64);
     out.worker_count = 0u64;
-    let started: u64 = spawn_loop(pool, @mutable out, 0u64, target_count);
+    let started: u64 = spawn_one(pool, @mutable out, 0u64, target_count);
     out.worker_count = started;
     blocks? wait_started(pool, started);
     out
