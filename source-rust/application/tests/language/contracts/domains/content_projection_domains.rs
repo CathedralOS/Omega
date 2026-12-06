@@ -724,11 +724,24 @@ use {omega}/language/core/reflect/reflect.omg as reflect;";
     let (accepted, report) = check_authored_law(&source, "split");
     assert!(accepted, "{report}");
 
-    let gapped = source.replace("length: whole.length - cut } as +Owned", "length: 0 } as +Owned");
+    let gapped = source.replace(
+        "length: whole.length - cut } as +Owned",
+        "length: 0 } as +Owned",
+    );
     assert_ne!(gapped, source);
     let (accepted, report) = check_authored_law(&gapped, "split");
     assert!(
         !accepted && report.contains("interval pieces") && report.contains("no proof found"),
+        "{report}"
+    );
+
+    let forged = source.replace(
+        "machine main() {}",
+        "machine main() { let root: Region in Owned = Region { base: 0, length: 1 } as +Owned; |drop|::drop(root); }",
+    );
+    let (accepted, report) = check_authored_law(&forged, "main");
+    assert!(
+        !accepted && report.contains("fresh content needs an authorized introduction"),
         "{report}"
     );
 }
