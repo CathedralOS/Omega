@@ -572,7 +572,7 @@ impl TypedTrees {
     }
 
     #[inline]
-    pub fn machine_mut(&mut self, position: usize) -> &mut machine::Machine {
+    pub fn machine_mut(&mut self, position: usize) -> crate::source_state::MachineMut<'_> {
         assert!(
             position < self.roots.machines.len(),
             "machine position out of bounds"

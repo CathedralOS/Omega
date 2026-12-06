@@ -1773,15 +1773,18 @@ mod tests {
             )
             .text()
         );
-        let TerminationInterface::Published(TerminationGuarantee::Terminates { premises }) =
-            &mut first.program.machine_mut(0).termination_plan.interface
-        else {
-            unreachable!()
-        };
-        premises[0]
-            .subject
-            .projections
-            .push(SymbolHandle::invalid());
+        {
+            let mut machine = first.program.machine_mut(0);
+            let TerminationInterface::Published(TerminationGuarantee::Terminates { premises }) =
+                &mut machine.termination_plan.interface
+            else {
+                unreachable!()
+            };
+            premises[0]
+                .subject
+                .projections
+                .push(SymbolHandle::invalid());
+        }
         assert!(
             first.text().is_none(),
             "unknown projections cannot disappear"

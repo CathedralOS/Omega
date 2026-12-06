@@ -1,5 +1,4 @@
 use crate::source_state::declared_bindings::{BindingScope, StateDeclarationIndex};
-use crate::source_state::machine_declarations::MachinePositionIndex;
 use crate::source_state::{constant::ConstDeclaration, data, machine};
 use arena::{Handle, HandleSpan, OwnedIndex};
 use std::sync::{Arc, OnceLock};
@@ -1385,7 +1384,6 @@ impl crate::source_state::TypedTrees {
         self.declaration_indexes.state_declarations.unseal();
         self.declaration_indexes.states.clear();
         let any_symbol = self.symbols.root();
-        self.with_machine_position_index(|_| ());
         self.with_state_position_index(|_| ());
         self.prepare_root_state_declarations();
         self.with_data_members(|_| ());
@@ -1399,7 +1397,6 @@ impl crate::source_state::TypedTrees {
         indexes
             .state_declarations
             .seal_with(StateDeclarationIndex::densify);
-        self.tables.machines.seal();
         indexes.states.seal_with(SymbolRows::densify);
         indexes.data_members.seal_with(DataMemberIndex::densify);
         indexes.domains.seal_with(SymbolRows::densify);
@@ -1413,7 +1410,6 @@ impl crate::source_state::TypedTrees {
     pub(crate) fn unseal_declaration_indexes(&mut self) {
         let indexes = &mut self.declaration_indexes;
         indexes.state_declarations.unseal();
-        self.tables.machines.unseal();
         indexes.states.unseal();
         indexes.data_members.unseal();
         indexes.domains.unseal();
@@ -1427,19 +1423,16 @@ impl crate::source_state::TypedTrees {
         if !symbol.is_valid() {
             return None;
         }
-        self.with_machine_position_index(|index| {
-            index.first(symbol).map(|position| *position as usize)
-        })
+        self.tables
+            .machines
+            .first_position_for_symbol(self.roots.machines, symbol)
+            .map(|position| position as usize)
     }
 
     pub fn machine_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<u32> {
-        self.with_machine_position_index(|index| index.get(symbol).to_vec())
-    }
-
-    fn with_machine_position_index<R>(&self, run: impl FnOnce(&MachinePositionIndex) -> R) -> R {
         self.tables
             .machines
-            .with_root_index(self.roots.machines, run)
+            .positions_for_symbol(self.roots.machines, symbol)
     }
 
     pub fn machine_by_symbol(&self, symbol: SymbolHandle) -> Option<&machine::Machine> {
@@ -1527,7 +1520,10 @@ impl crate::source_state::TypedTrees {
         &self,
         symbol: SymbolHandle,
     ) -> Option<&machine::Machine> {
-        let direct = self.with_machine_position_index(|index| index.first(symbol).copied());
+        let direct = self
+            .tables
+            .machines
+            .first_position_for_symbol(self.roots.machines, symbol);
         let containing = self.with_state_position_index(|index| {
             index
                 .first(symbol)
