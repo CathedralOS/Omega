@@ -348,15 +348,33 @@ impl Program<'_> {
                     )));
                 }
                 StorageShape::Record(fields) => {
+                    if fields
+                        .iter()
+                        .any(|field| !field.byte_predicates.holds_for(&[]))
+                    {
+                        return Ok(Some((
+                            "a non-empty byte view",
+                            "zero supplies no non-empty byte view",
+                        )));
+                    }
                     pending.extend(fields.iter().map(|field| (field.value_type, true)));
                 }
                 // Zero-initializing a sum selects its first case with a zeroed payload.
-                StorageShape::Sum(cases) => pending.extend(
-                    cases
-                        .first()
-                        .into_iter()
-                        .flat_map(|case| case.fields.iter().map(|field| (field.value_type, true))),
-                ),
+                StorageShape::Sum(cases) => {
+                    if let Some(first) = cases.first() {
+                        if first
+                            .fields
+                            .iter()
+                            .any(|field| !field.byte_predicates.holds_for(&[]))
+                        {
+                            return Ok(Some((
+                                "a non-empty byte view",
+                                "zero supplies no non-empty byte view",
+                            )));
+                        }
+                        pending.extend(first.fields.iter().map(|field| (field.value_type, true)));
+                    }
+                }
                 StorageShape::FixedArray {
                     element,
                     qualification,
@@ -390,17 +408,29 @@ impl Program<'_> {
                     scalar_type: ScalarType::Callable(_),
                     ..
                 } => return Ok(Some(("a callable", "zero-initialized callable"))),
-                StorageShape::ByteSequence(carrier)
-                    if carrier.is_borrowed() && !carrier.is_shared_readable_view() =>
-                {
-                    return Ok(Some((
-                        "a borrowed byte view",
-                        "zero supplies no byte-view backing",
-                    )));
+                StorageShape::ByteSequence(carrier) => {
+                    if carrier.is_borrowed() && !carrier.is_shared_readable_view() {
+                        return Ok(Some((
+                            "a borrowed byte view",
+                            "zero supplies no byte-view backing",
+                        )));
+                    }
+                    for domain in value_type.qualification().domains.members() {
+                        let theory = self.domain_theory(id, domain)?;
+                        if let Some((_, predicate)) =
+                            crate::source_state::byte_predicates::byte_slice_domain_predicate(
+                                self.typed, theory,
+                            )
+                            && !predicate.holds_for(&[])
+                        {
+                            return Ok(Some((
+                                "a non-empty byte view",
+                                "zero supplies no non-empty byte view",
+                            )));
+                        }
+                    }
                 }
-                StorageShape::AtomicCell(..)
-                | StorageShape::ByteSequence(_)
-                | StorageShape::PrimitiveScalar { .. } => {}
+                StorageShape::AtomicCell(..) | StorageShape::PrimitiveScalar { .. } => {}
             }
         }
         Ok(None)

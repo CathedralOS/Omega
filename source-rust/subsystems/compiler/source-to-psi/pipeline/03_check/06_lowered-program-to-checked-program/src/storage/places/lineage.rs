@@ -284,12 +284,11 @@ pub(crate) fn overlap(
 /// predicate-bearing view owes proofs this route does not state yet, so it
 /// is not one of these.
 ///
-/// A shared view whose field type carries primitive byte predicates is one
-/// too, when the empty view, its zero, satisfies them: a record holding it is
-/// then zero-constructible like any other, and each store into the field is
-/// judged against the predicates (`Storage::byte_predicate_establishments`). One the
-/// empty view does not satisfy would make its owner gated, which this route
-/// does not judge.
+/// A shared view whose field type carries primitive byte predicates is stored
+/// inline as a view descriptor; each store into the field is judged against
+/// those predicates (`Storage::byte_predicate_establishments`), while
+/// zero-construction checks reject predicates that do not hold for the empty
+/// view (`zeroed_structural`).
 pub(in crate::storage::places) fn is_stored_view(field_type: &StructuralFieldType) -> bool {
     let shared = |carrier: &terminal_psi::ByteSequenceCarrier| {
         matches!(
@@ -300,11 +299,8 @@ pub(in crate::storage::places) fn is_stored_view(field_type: &StructuralFieldTyp
         )
     };
     match field_type {
-        StructuralFieldType::ByteSequence(carrier) => shared(carrier),
-        StructuralFieldType::PredicateByteSequence {
-            carrier,
-            predicates,
-        } => shared(carrier) && predicates.holds_for(&[]),
+        StructuralFieldType::ByteSequence(carrier)
+        | StructuralFieldType::PredicateByteSequence { carrier, .. } => shared(carrier),
         _ => false,
     }
 }

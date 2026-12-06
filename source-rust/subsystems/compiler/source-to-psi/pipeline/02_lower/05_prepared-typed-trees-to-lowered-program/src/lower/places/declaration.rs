@@ -130,6 +130,11 @@ pub(super) fn zero_eligibility(
             .map_or_else(|| data.fields(), |case| case.fields.as_slice());
         let mut children = Vec::new();
         for field in fields {
+            if !field.byte_predicates.holds_for(&[]) {
+                return Err(Invalid(
+                    "byte view initialization requires actual readable backing",
+                ));
+            }
             match field.value_type {
                 ValueType::Rigid(_) => return Err(Invalid("a field of a rigid type")),
                 ValueType::Scalar(ScalarType::Callable(_), _) => return Err(Callable),
