@@ -313,7 +313,15 @@ impl Instantiation {
         generic_source: &Elaboration,
         module: &terminal_psi::TerminalModule,
     ) -> Checked<Self> {
-        let refuse = |detail| {
+        let foreign = |detail| {
+            Err(refusal(
+                RefusalReason::ForeignIdentity,
+                machine,
+                Construct::Machine,
+                detail,
+            ))
+        };
+        let unsupported = |detail| {
             Err(refusal(
                 RefusalReason::Unsupported,
                 machine,
@@ -323,7 +331,7 @@ impl Instantiation {
         };
         let authored = specialization.parameters.len();
         if generic.parameters.len() != authored + rigid {
-            return refuse("the specialization's formals are not the generic body's");
+            return foreign("the specialization's formals are not the generic body's");
         }
         let mut found = Self {
             owner: generic.id,
@@ -341,7 +349,7 @@ impl Instantiation {
                 Some(Moved::Value(mine)) => tables.values.get(mine),
                 Some(Moved::Literal(_)) | None => None,
             }) else {
-                return refuse("a value of a type parameter has no value in the specialization");
+                return foreign("a value of a type parameter has no value in the specialization");
             };
             if !found.bind_type(
                 parameter,
@@ -350,7 +358,7 @@ impl Instantiation {
                     storage: None,
                 },
             ) {
-                return refuse("one type parameter is two types in the specialization");
+                return unsupported("one type parameter is two types in the specialization");
             }
         }
         // A width parameter may not appear in contract text. Bind it from
@@ -365,10 +373,10 @@ impl Instantiation {
                 continue;
             };
             if parameter.owner != generic.id {
-                return refuse("a width belongs to another generic machine");
+                return foreign("a width belongs to another generic machine");
             }
             let Some(binder) = generic_tables.values.get(parameter.value) else {
-                return refuse("a width has no binder in its generic machine");
+                return foreign("a width has no binder in its generic machine");
             };
             let u64_type = semantic_vocabulary::IntegerType::new(
                 semantic_vocabulary::IntegerSign::Unsigned,
@@ -381,23 +389,23 @@ impl Instantiation {
                     terminal_check_tables::values::ValueOrigin::MachineParameter { .. }
                 )
             {
-                return refuse("a width binder is not the generic machine's u64 parameter");
+                return foreign("a width binder is not the generic machine's u64 parameter");
             }
             let Some(Moved::Value(mine)) = found.moved(value) else {
-                return refuse("a width-dependent value has no specialized value");
+                return foreign("a width-dependent value has no specialized value");
             };
             let Some(actual) = tables
                 .values
                 .get(mine)
                 .and_then(|row| row.scalar_type.as_integer())
             else {
-                return refuse("width-dependent integer specializes to a different type");
+                return foreign("width-dependent integer specializes to a different type");
             };
             if integer.sign() != actual.sign() || integer.carrier() != actual.carrier() {
-                return refuse("width application changes the integer type or sign");
+                return foreign("width application changes the integer type or sign");
             }
             let Some(bits) = actual.bits() else {
-                return refuse("a width application is not closed before judgment");
+                return foreign("a width application is not closed before judgment");
             };
             let literal = ScalarTerm::integer(
                 u64_type,
@@ -405,13 +413,15 @@ impl Instantiation {
             )
             .expect("a supported width fits u64");
             if !found.bind(parameter.value, literal) {
-                return refuse("a width argument is absent or disagrees across the specialization");
+                return foreign(
+                    "a width argument is absent or disagrees across the specialization",
+                );
             }
         }
         // Borrowed inputs live in `structural_parameters`, not scalar rows,
         // and may be the only place an array-extent parameter appears.
         if generic.structural_parameters.len() != specialization.structural_parameters.len() {
-            return refuse("the specialization changes the structural input telescope");
+            return foreign("the specialization changes the structural input telescope");
         }
         let mut visited = Vec::new();
         for (theirs, mine) in generic
@@ -431,7 +441,7 @@ impl Instantiation {
                     &mut visited,
                 )
             {
-                return refuse("a structural input does not match the instantiated generic input");
+                return foreign("a structural input does not match the instantiated generic input");
             }
         }
         match (&generic.result, &specialization.result) {
@@ -451,14 +461,14 @@ impl Instantiation {
                         &mut visited,
                     )
                 {
-                    return refuse(
+                    return foreign(
                         "a structural result does not match the instantiated generic result",
                     );
                 }
             }
             (terminal_psi::TerminalMachineResult::Structural(_), _)
             | (_, terminal_psi::TerminalMachineResult::Structural(_)) => {
-                return refuse("the specialization changes the structural result telescope");
+                return foreign("the specialization changes the structural result telescope");
             }
             _ => {}
         }
@@ -473,7 +483,7 @@ impl Instantiation {
         {
             // Domain memberships are module-local; without an exact match,
             // fall back to proving this specialization from scratch.
-            return refuse("domain memberships have no exact proof-reuse correspondence");
+            return unsupported("domain memberships have no exact proof-reuse correspondence");
         }
         if rigid == 0 {
             return Ok(found);
@@ -485,21 +495,21 @@ impl Instantiation {
         // kernel rechecks every carried proof under the specialization's own.
         if theirs.ensures.len() > mine.ensures.len() || theirs.requires.len() > mine.requires.len()
         {
-            return refuse("the specialization's contract is not the generic body's");
+            return foreign("the specialization's contract is not the generic body's");
         }
         for (theirs, mine) in theirs.ensures.iter().zip(&mine.ensures) {
             if !found.unify(tables, &theirs.proposition, &mine.proposition) {
-                return refuse("a guarantee of the specialization is not the generic body's");
+                return foreign("a guarantee of the specialization is not the generic body's");
             }
         }
         // Tries all permutations of `requires` clauses (factorial in count);
         // cap at 8 since real contracts have only a few.
         if theirs.requires.len() > 8 {
-            return refuse("too many requires clauses to pair");
+            return unsupported("too many requires clauses to pair");
         }
         let mut taken = vec![false; mine.requires.len()];
         if !found.pair(tables, &theirs.requires, &mine.requires, &mut taken) {
-            return refuse("the requirements of the specialization are not the generic body's");
+            return foreign("the requirements of the specialization are not the generic body's");
         }
         Ok(found)
     }
@@ -883,5 +893,100 @@ pub(super) fn leaf_terms<'p>(proposition: &'p Proposition, out: &mut Vec<&'p Sca
             parts.iter().all(|part| leaf_terms(part, out))
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn elaborate_entry(source: &str) -> Elaboration {
+        let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
+        let root = typed
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == "entry")
+            .unwrap()
+            .symbol;
+        crate::lowering::elaborate_generic(&typed, root).expect("elaborate generic fixture")
+    }
+
+    #[test]
+    fn instantiation_classifies_mismatched_specializations_as_foreign_and_retains_pairing_cap() {
+        let mut generic = elaborate_entry(
+            r#"
+machine entry<const Units: u32>(input: u32) -> u32
+requires input <= Units
+ensures result <= Units
+{ input }
+"#,
+        );
+        let found = crate::discharge(&mut generic, &mut Default::default()).unwrap();
+        let entry_id = MachineId::new(1).unwrap();
+
+        let carry_into = |generic: &mut Elaboration, found: &Discharge, spec_source: &str| {
+            let mut consumer = elaborate_entry(spec_source);
+            let mut activity = crate::ProofSearchActivity::default();
+            let generic_scope = crate::prepare_replay(generic, &mut activity).unwrap();
+            let mut consumer_scope = crate::prepare_replay(&mut consumer, &mut activity).unwrap();
+            reverify_specialization(
+                &generic_scope,
+                found,
+                entry_id,
+                &mut consumer_scope,
+                entry_id,
+                &[],
+                &mut activity,
+            )
+        };
+
+        // Positive twin: matching specialization reuses the proof cleanly.
+        assert!(
+            carry_into(
+                &mut generic,
+                &found,
+                "machine entry(input: u32) -> u32 requires input <= 7u32 ensures result <= 7u32 { input }"
+            )
+            .is_ok()
+        );
+
+        // Mismatched contract guarantee reports ForeignIdentity, not Unsupported.
+        let bad_contract = carry_into(
+            &mut generic,
+            &found,
+            "machine entry(input: u32) -> u32 requires input <= 7u32 ensures result <= 9u32 { input }",
+        )
+        .unwrap_err();
+        assert_eq!(bad_contract.reason, RefusalReason::ForeignIdentity);
+
+        // Mismatched formal count reports ForeignIdentity, not Unsupported.
+        let bad_formals = carry_into(
+            &mut generic,
+            &found,
+            "machine entry(input: u32, extra: u32) -> u32 requires input <= 7u32 ensures result <= 7u32 { input }",
+        )
+        .unwrap_err();
+        assert_eq!(bad_formals.reason, RefusalReason::ForeignIdentity);
+
+        // Bounded-complexity cap (> 8 requires clauses for factorial pairing)
+        // remains Unsupported.
+        let extra = (0..8)
+            .map(|offset| format!("requires input <= {}u32", 100 + offset))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut large_generic = elaborate_entry(&format!(
+            "machine entry<const Units: u32>(input: u32) -> u32\nrequires input <= Units\n{extra}\nensures result <= Units\n{{ input }}"
+        ));
+        let large_found = crate::discharge(&mut large_generic, &mut Default::default()).unwrap();
+        let capped = carry_into(
+            &mut large_generic,
+            &large_found,
+            &format!(
+                "machine entry(input: u32) -> u32\nrequires input <= 7u32\n{extra}\nensures result <= 7u32\n{{ input }}"
+            ),
+        )
+        .unwrap_err();
+        assert_eq!(capped.reason, RefusalReason::Unsupported);
+        assert_eq!(capped.detail, "too many requires clauses to pair");
     }
 }
