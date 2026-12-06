@@ -401,8 +401,12 @@ ensures |proof|::Identity::<N>(sample(pack(f), n), apply(f, n)) {}",
     assert!(
         verdicts.iter().any(|verdict| matches!(
             verdict,
-            RouteVerdict::FallBack(refusal)
-                if refusal.detail.contains("without an unconditional mathematical denotation")
+            RouteVerdict::Rejected { violations, .. }
+                if violations.iter().any(|violation| {
+                    violation
+                        .statement
+                        .contains("without an unconditional mathematical denotation")
+                })
         )),
         "{verdicts:?}"
     );
