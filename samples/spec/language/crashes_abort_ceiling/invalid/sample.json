@@ -1,1 +1,12 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["Abort"]}
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "call from `guard` to `halt` has an uncovered Abort crash route"
+  ],
+  "rejection_at": {
+    "file": "main.omg",
+    "line": 4,
+    "column": 46
+  }
+}
