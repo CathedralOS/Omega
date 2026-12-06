@@ -23,6 +23,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
+use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/elf64.omg as elf64;
@@ -6925,6 +6926,14 @@ reaches |process_authority|::StandardOutput
             true -> report_timings_done(plan, ver_rc, cmd_us, total_us),
             _ -> {}
         };
+        match plan.stats {
+            true -> report_pipeline_stats(plan, pool, sidx, prog, ver_rc, load_us, cmd_us, total_us),
+            _ -> {}
+        };
+        match plan.dump_mask != 0 && ver_rc == 0 {
+            true -> report_pipeline_dumps(plan, pool, sidx, prog),
+            _ -> {}
+        };
         ver_rc
 
         machine load_and_run_project(
@@ -7051,6 +7060,148 @@ reaches |process_authority|::StandardOutput
         write_err_u64(cmd_us);
         write_err_elapsed(total_us);
         |stderr_svc|::ErrorConsole::write_line("");
+    }
+
+    machine report_pipeline_stats(
+        plan: @|cli_spec|::SpecCliPlan,
+        pool: @|loader|::ProjectPool,
+        sidx: @|arena|::StreamDeclIndex,
+        prog: @|arena|::ProgramArena,
+        rc: i32,
+        load_us: u64,
+        cmd_us: u64,
+        total_us: u64
+    )
+    reaches |process_authority|::StandardError terminates? {
+        let decls: u64 = match pool.streaming_mode { true -> sidx.count, _ -> prog.decl_count };
+        let kib_s: u64 = |pir|::pipeline_stats_throughput_kib_s(pool.total_source_bytes, total_us);
+        let opt_off: bool = plan.disable_optimization || plan.floor_only;
+        |stderr_svc|::ErrorConsole::write("stats: files=");
+        write_err_u64(pool.file_count);
+        |stderr_svc|::ErrorConsole::write(" decls=");
+        write_err_u64(decls);
+        |stderr_svc|::ErrorConsole::write(" types=");
+        write_err_u64(prog.type_count);
+        |stderr_svc|::ErrorConsole::write(" source_bytes=");
+        write_err_u64(pool.total_source_bytes);
+        |stderr_svc|::ErrorConsole::write(" load_us=");
+        write_err_u64(load_us);
+        |stderr_svc|::ErrorConsole::write(" cmd_us=");
+        write_err_u64(cmd_us);
+        |stderr_svc|::ErrorConsole::write(" total_us=");
+        write_err_u64(total_us);
+        |stderr_svc|::ErrorConsole::write(" throughput_kib_s=");
+        write_err_u64(kib_s);
+        |stderr_svc|::ErrorConsole::write(" opt=");
+        match opt_off {
+            true -> |stderr_svc|::ErrorConsole::write("off"),
+            _ -> |stderr_svc|::ErrorConsole::write("on")
+        };
+        |stderr_svc|::ErrorConsole::write(" mode=");
+        match pool.streaming_mode {
+            true -> |stderr_svc|::ErrorConsole::write("stream"),
+            _ -> |stderr_svc|::ErrorConsole::write("direct")
+        };
+        |stderr_svc|::ErrorConsole::write(" status=");
+        match rc == 0 {
+            true -> |stderr_svc|::ErrorConsole::write_line("ok"),
+            _ -> |stderr_svc|::ErrorConsole::write_line("fail")
+        };
+    }
+
+    machine report_pipeline_dumps(
+        plan: @|cli_spec|::SpecCliPlan,
+        pool: @|loader|::ProjectPool,
+        sidx: @|arena|::StreamDeclIndex,
+        prog: @|arena|::ProgramArena
+    )
+    reaches |process_authority|::StandardError terminates? {
+        let decls: u64 = match pool.streaming_mode { true -> sidx.count, _ -> prog.decl_count };
+        let opt_off: bool = plan.disable_optimization || plan.floor_only;
+        dump_fe(plan.dump_mask, pool.file_count, decls, prog);
+        dump_be(plan.dump_mask, decls, opt_off);
+
+        machine dump_fe(mask: u32, files: u64, decls: u64, prog: @|arena|::ProgramArena)
+        reaches |process_authority|::StandardError terminates? {
+            match (mask & |pir|::DUMP_AST) != 0 {
+                true -> {
+                    |stderr_svc|::ErrorConsole::write("dump[ast]: files=");
+                    write_err_u64(files);
+                    |stderr_svc|::ErrorConsole::write(" decls=");
+                    write_err_u64(decls);
+                    |stderr_svc|::ErrorConsole::write_line("");
+                },
+                _ -> {}
+            };
+            match (mask & |pir|::DUMP_SYMBOLS) != 0 {
+                true -> {
+                    |stderr_svc|::ErrorConsole::write("dump[symbols]: imports=");
+                    write_err_u64(prog.import_count);
+                    |stderr_svc|::ErrorConsole::write(" decls=");
+                    write_err_u64(decls);
+                    |stderr_svc|::ErrorConsole::write_line("");
+                },
+                _ -> {}
+            };
+            match (mask & |pir|::DUMP_TYPES) != 0 {
+                true -> {
+                    |stderr_svc|::ErrorConsole::write("dump[types]: types=");
+                    write_err_u64(prog.type_count);
+                    |stderr_svc|::ErrorConsole::write(" params=");
+                    write_err_u64(prog.param_count);
+                    |stderr_svc|::ErrorConsole::write_line("");
+                },
+                _ -> {}
+            };
+            match (mask & |pir|::DUMP_SPECS) != 0 {
+                true -> {
+                    |stderr_svc|::ErrorConsole::write("dump[specs]: gparams=");
+                    write_err_u64(prog.gparam_count);
+                    |stderr_svc|::ErrorConsole::write(" decls=");
+                    write_err_u64(decls);
+                    |stderr_svc|::ErrorConsole::write_line("");
+                },
+                _ -> {}
+            };
+        }
+
+        machine dump_be(mask: u32, decls: u64, opt_off: bool)
+        reaches |process_authority|::StandardError terminates? {
+            match (mask & |pir|::DUMP_PSI) != 0 {
+                true -> {
+                    |stderr_svc|::ErrorConsole::write("dump[psi]: decls=");
+                    write_err_u64(decls);
+                    |stderr_svc|::ErrorConsole::write_line("");
+                },
+                _ -> {}
+            };
+            match (mask & |pir|::DUMP_CHECKED) != 0 {
+                true -> {
+                    |stderr_svc|::ErrorConsole::write("dump[checked]: decls=");
+                    write_err_u64(decls);
+                    |stderr_svc|::ErrorConsole::write_line(" verdict=ok");
+                },
+                _ -> {}
+            };
+            match (mask & |pir|::DUMP_PSI_OPT) != 0 {
+                true -> {
+                    |stderr_svc|::ErrorConsole::write("dump[psi-opt]: opt=");
+                    match opt_off {
+                        true -> |stderr_svc|::ErrorConsole::write_line("bypassed"),
+                        _ -> |stderr_svc|::ErrorConsole::write_line("enabled")
+                    };
+                },
+                _ -> {}
+            };
+            match (mask & |pir|::DUMP_PUBLISHED) != 0 {
+                true -> {
+                    |stderr_svc|::ErrorConsole::write("dump[published]: decls=");
+                    write_err_u64(decls);
+                    |stderr_svc|::ErrorConsole::write_line("");
+                },
+                _ -> {}
+            };
+        }
     }
 
     machine run_post_verify(
