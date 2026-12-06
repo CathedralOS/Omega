@@ -382,8 +382,41 @@ impl ReplayScope<'_> {
             .map(|analyses| analyses.with_nominal_calls(nominal_calls))
     }
 
+    pub(crate) fn formed(&self) -> FormedModule<'_> {
+        FormedModule {
+            structures: self.structures.as_ref(),
+            module: &self.elaboration.module,
+            nominal_calls: &self.elaboration.nominal_calls,
+            schemas: &self.elaboration.static_schemas,
+        }
+    }
+
     pub(crate) fn source(&self) -> &terminal_check_tables::program::Elaboration {
         self.elaboration
+    }
+
+    pub(crate) fn publish_undeclared_crash_routes(
+        &mut self,
+        id: MachineId,
+        routes: Vec<terminal_psi::CrashRouteBucket>,
+        incoming: &crate::effects::crashes::IncomingCalls,
+        activity: &mut crate::ProofSearchActivity,
+    ) -> Checked<()> {
+        let mut invalidated = incoming.caller_machines(&self.elaboration.module);
+        invalidated.push(id);
+        invalidated.sort_unstable();
+        invalidated.dedup();
+        crate::effects::crashes::publish_undeclared_routes(
+            self.elaboration,
+            id,
+            routes,
+            incoming,
+            activity,
+        )?;
+        for machine in invalidated {
+            self.discard_contract_facts_for_machine(machine);
+        }
+        Ok(())
     }
 
     pub(crate) fn into_structures(self) -> Option<crate::MachineStructures> {
