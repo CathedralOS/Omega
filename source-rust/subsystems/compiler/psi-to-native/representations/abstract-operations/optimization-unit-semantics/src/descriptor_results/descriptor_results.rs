@@ -339,7 +339,7 @@ fn adapt<'a>(
             })
             .map(|_| Vec::new()),
         places: Vec::new(),
-        place_types: BTreeMap::new(),
+        place_types: Default::default(),
         flow: BTreeMap::new(),
         case_constructors: BTreeMap::new(),
         case_successors: BTreeMap::new(),
@@ -376,7 +376,7 @@ fn adapt<'a>(
         unsigned_index_literals: Vec::new(),
         payload_scalar_definitions: BTreeMap::new(),
         payload_scalar_postconditions: BTreeMap::new(),
-        payload_scalar_parameters: BTreeMap::new(),
+        payload_scalar_parameters: Default::default(),
         payload_edge_predicates: BTreeMap::new(),
         payload_scalar_bindings: BTreeMap::new(),
         private_storage: Default::default(),
