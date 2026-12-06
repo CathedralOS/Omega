@@ -159,9 +159,10 @@ impl ClaimsState {
             .at(argument.place)
             .any(|claim| argument.path.starts_with(&claim.path) && argument.path != claim.path)
         {
-            return Err(Error::unsupported(
-                "a projected move would split an intrinsic logical claim",
-            ));
+            return Err(Error::Violation {
+                detail: "a projected move would split an intrinsic logical claim",
+                site: None,
+            });
         }
         let mut moved = self.take_at(argument.place, |claim| {
             claim.path.starts_with(&argument.path)
@@ -188,9 +189,10 @@ impl ClaimsState {
     }
     pub(super) fn require_empty_return(&self) -> Result<(), Error> {
         if !self.windows.is_empty() {
-            return Err(Error::unsupported(
-                "a normal return leaves a runtime-indexed vacancy open",
-            ));
+            return Err(Error::Violation {
+                detail: "a normal return leaves a runtime-indexed vacancy open",
+                site: None,
+            });
         }
         if self.live_count != 0 {
             return Err(Error::Violation {
@@ -1124,9 +1126,10 @@ impl<'types> Flow<'types> {
         } else if matches!(&backing, FieldCustody::Local { resident, .. } if state.at(resident.place).any(|claim| claim.path.starts_with(&resident.path)))
             || matches!(&backing, FieldCustody::Resident {installed, ..} if installed.as_ref().is_some_and(|bindings| !bindings.is_empty()))
         {
-            return Err(Error::unsupported(
-                "stable access would copy or discard a resident logical claim",
-            ));
+            return Err(Error::Violation {
+                detail: "stable access would copy or discard a resident logical claim",
+                site: None,
+            });
         }
         if let FieldCustody::Resident {
             installed,
@@ -1257,9 +1260,10 @@ impl<'types> Flow<'types> {
                     if state.at(place).any(|claim| {
                         region.starts_with(&claim.path) && claim.path.len() < region.len()
                     }) {
-                        return Err(Error::unsupported(
-                            "a runtime-indexed transfer would split an intrinsic logical claim",
-                        ));
+                        return Err(Error::Violation {
+                            detail: "a runtime-indexed transfer would split an intrinsic logical claim",
+                            site: None,
+                        });
                     }
                     let mut held = state
                         .at(place)
