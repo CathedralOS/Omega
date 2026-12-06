@@ -75,9 +75,17 @@ enum Width {
 }
 
 pub(crate) fn normalize(syntax: &mut SyntaxTrees) -> Result<Vec<FixedInteger>, Vec<Diagnostic>> {
+    normalize_from(syntax, 0)
+}
+
+pub(super) fn normalize_from(
+    syntax: &mut SyntaxTrees,
+    first: usize,
+) -> Result<Vec<FixedInteger>, Vec<Diagnostic>> {
     let applications = syntax
         .type_references
         .iter_type_references()
+        .skip(first)
         .filter_map(|(handle, node)| {
             let TypeReferenceNode::Generic {
                 base_name,
