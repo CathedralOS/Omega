@@ -118,9 +118,9 @@ flowchart TD
 | Phase / Stage | Kind | Ownership In | New Data Added | Dropped Here | Debug Dump | Maps from current `source-rust/` |
 | --- | --- | --- | --- | --- | --- | --- |
 | `00_ingest/00_source-bytes-to-token-stream` | Required (`A -> B`, pull-stream) | `SourceFile` bytes | Streaming token iterator + tiny lookahead scratch | Per-file scratch after parse | — | `00_source-files-to-tokens` |
-| `00_ingest/01_token-stream-to-parsed-program` | Required (`A -> B`, per-file) | Token stream | Flat frozen `Ast` arenas (`exprs`, `stmts`, `decls`, `spans`) + top-level export headers | Token stream | `--dump-ast` | `01_tokens-to-syntax-trees` |
-| `00_ingest/02_parsed-program-to-resolved-program` | Required (`A -> B`, funnel neck) | `ParsedProgram` *(zero-copy move)* | `symbols` (`decls`, sparse `expr_syms`, sparse `type_syms`) | Scope stacks, import maps | `--dump-symbols` | `02_syntax-trees-to-symbol-resolved-trees` |
-| `01_analyze/00_resolved-program-to-typed-program` | Required (`A -> B`) | `ResolvedProgram` *(zero-copy move)* | `type_pool`, dense `expr_types` (monomorphic bodies), sparse `coercions` | Inference scratch, unification tables | `--dump-types` | `03_symbol-resolved-trees-to-typed-trees` |
+| `00_ingest/01_token-stream-to-parsed-program` | Required (`A -> B`, per-file) | Token stream | Fixed-size flat frozen `Ast` arenas (`exprs`, `stmts`, `decls`, flat `extra: Vec<u32>`, interned `StringPool`), cold byte-offset `spans`, + top-level export headers | Token stream | `--dump-ast` | `01_tokens-to-syntax-trees` |
+| `00_ingest/02_parsed-program-to-resolved-program` | Required (`A -> B`, funnel neck) | `ParsedProgram` *(zero-copy move)* | `symbols` (`decls`, dense `u32` sentinel `expr_syms` with `0 = NONE`, flat `type_syms`) | Scope stacks, import maps | `--dump-symbols` | `02_syntax-trees-to-symbol-resolved-trees` |
+| `01_analyze/00_resolved-program-to-typed-program` | Required (`A -> B`) | `ResolvedProgram` *(zero-copy move)* | `type_pool`, dense `expr_types` (monomorphic bodies), flat sparse `coercions` | Inference scratch, unification tables | `--dump-types` | `03_symbol-resolved-trees-to-typed-trees` |
 | `01_analyze/01_typed-program-to-prepared-program` | Required (`A -> B`) | `TypedProgram` *(zero-copy move)* | `consts`, `specs` (`(DeclId, TypeArgs)`), per-specialization dense slices `(SpecId, local_expr_idx)` for specialized types/symbols/coercions/consts, `provider_bindings` | Specialization scratch | `--dump-specs` | `04_typed-trees-to-prepared-typed-trees` |
 | `02_lower/00_prepared-program-to-lowered-psi` | Required (`A -> B`, translation cliff) | `PreparedProgram` *(read-only)* | `LoweredPsi` (canonical Terminal Psi: flat blocks, explicit affine cleanup, crash routes, ranking edges) | **`Ast`, `symbols`, `types`, `consts`, `specs`** | `--dump-psi` | `05_prepared-typed-trees-to-lowered-program` |
 | `03_check/00_lowered-psi-to-checked-psi` | Required (`A -> B`) | `LoweredPsi` | `CheckedPsi` (sole soundness verdict, proof records, summaries) | Checker scratch state | `--dump-checked` | `06_lowered-program-to-checked-program` |
@@ -235,7 +235,52 @@ correctness stages without introducing new IR types or DTO marshalling.
 
 ---
 
-## 5. 1:1 Porting and Measured Backport Policy
+## 5. Data-Layout and Measurement Invariants
+
+Self-hosting `source/` is ~10 MB across ~400 `.omg` files (~25 KB/file average).
+At that scale, a single file's working set fits in L1/L2 cache and the whole
+self-hosting frontend fits inside L3 cache (~20–30 MB) **if** the data layout
+stays compact. Lock these six invariants in from the start rather than
+retrofitting them after porting:
+
+1. **Cold byte-offset spans only:** Store spans as `(start_byte: u32, len: u32)`
+   in a separate cold parallel array (`expr_spans`, `stmt_spans`), never inline
+   inside `Ast` nodes. Compute `(line, col)` only when formatting a diagnostic
+   at the outermost I/O edge. Happy-path analysis and lowering never touch
+   spans; keeping them inline wastes 30–50% of L1/L2 cache lines.
+2. **Fixed-size `Ast` nodes + flat `extra: Vec<u32>` child pool + interned
+   `StringPool`:** Ban heap containers (`Vec`, `String`, `Box`) inside `Ast`
+   nodes. Keep nodes fixed-size (~16–24 bytes), pack variable-length child lists
+   (call arguments, match arms, record fields) contiguously into one flat
+   `extra: Vec<u32>` slice (`start, len`), and intern identifiers into a flat
+   byte buffer returning `StrId = u32`.
+3. **Dense `u32` sentinel arrays over `HashMap`/`BTreeMap`:** For tables more
+   than ~10% populated (`expr_syms`, `expr_types`), use a dense 4-byte
+   `Vec<u32>` with `0 = NONE` rather than a hash or tree map (a 20%-populated
+   `HashMap<u32, u32>` uses more RAM and causes random cache misses). For truly
+   sparse tables (<10% populated, such as `coercions` or `consts`), use a flat
+   sorted `(ExprId, Val)` slice or flat open-addressed table — never `BTreeMap`.
+4. **Thread-local ingest arenas (no shared locks):** During parallel per-file
+   `00_ingest/00..01`, each worker writes into its own thread-local `Ast` chunk
+   and local string table, merging and deduplicating once at the `00_ingest/02`
+   funnel neck. Never contend on a shared `Mutex<StringPool>` or `Mutex<Ast>`.
+5. **Pre-size from `file.len()` + reset-and-reuse scratch arenas:** Pre-size
+   per-file `Ast` arenas from `source_bytes.len()` to eliminate `Vec` realloc
+   copies and soft page faults. In `02_lower`, `03_check`, `01_select`, and
+   `02_allocate`, reset and reuse one scratch arena per machine/function (clear
+   length to 0, keep capacity hot in L1/L2) instead of allocating fresh scratch
+   per function.
+6. **Instrument work-trigger currencies early (`--stats`):** Wire `--stats`
+   alongside `--dump-*` and `--no-opt` in Step 2 (not after porting completes)
+   to report per-stage time, source throughput (MB/s), bytes allocated, peak
+   live bytes, `Ast` node count, `SpecId` count, `TerminalPsi` op count, and
+   minor page faults (`ru_minflt`). Regressions such as $O(N^2)$
+   monomorphization fanout or hidden allocations surface on the exact PR that
+   introduces them.
+
+---
+
+## 6. 1:1 Porting and Measured Backport Policy
 
 Both compilers (`source-rust/` and `source/`) converge onto this single
 architecture rather than evolving as separate designs:
@@ -269,16 +314,18 @@ architecture rather than evolving as separate designs:
 
 ---
 
-## 6. Execution Sequence
+## 7. Execution Sequence
 
 1. **Lock shared handles and stage boundaries:** Define the canonical dense
    handle types (`FileId`, `DeclId`, `ExprId`, `StmtId`, `TypeSyntaxId`,
    `SymbolId`, `TypeId`, `SpecId`) in `source/subsystems/compiler/foundation/`
    and enforce the `NN_x-to-y` / `NN_x-to-x` stage DAG in
    `mbx xtask check-boundary`.
-2. **Pin the differential oracle:** Align `LoweredPsi`, `PublishedPsi`, and
-   `--dump-*` / `--no-opt` hooks so every frontend and backend stage in
-   `source/` can be compared directly against `source-rust/`.
+2. **Pin the differential oracle and `--stats`:** Align `LoweredPsi`,
+   `PublishedPsi`, `--dump-*`, `--no-opt`, and `--stats` (per-stage time, MB/s,
+   allocated/peak bytes, node/spec/op counts, minor page faults) so every
+   frontend and backend stage in `source/` can be verified for both correctness
+   and data-layout health against `source-rust/`.
 3. **Migrate frontend stages (`00`..`03` and their sub-stages) incrementally:**
    Split existing `source/subsystems/compiler/source-to-psi/` files
    (`index.omg`, `mono.omg`, `lower.omg`, `check.omg`, `psi_opt.omg`) into the

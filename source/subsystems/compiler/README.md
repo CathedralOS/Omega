@@ -27,6 +27,13 @@ for the full stage contracts, invariants, and execution plan.
    [wiki/drafts/designs/mark3/](../../../wiki/drafts/designs/mark3/README.md) —
    must fit inside this pipeline and be backported to `source-rust/` when it
    pays back (with large Rust-side structural rewrites gated by owner approval).
+4. **Compact data layout and early `--stats`:** Keep `Ast` nodes fixed-size
+   (~16–24 bytes, no `Vec`/`String`/`Box` inside nodes; variable children in
+   flat `extra: Vec<u32>`, identifiers in `StringPool`), store `(start_byte,
+   len)` spans in a cold parallel array, prefer dense `u32` sentinel arrays
+   (`0 = NONE`) over `HashMap`/`BTreeMap`, use thread-local ingest arenas with
+   pre-sizing and per-machine scratch reuse, and track per-stage work-trigger
+   currencies via `--stats`.
 
 ## Current Layout
 
