@@ -335,12 +335,13 @@ impl Program<'_> {
 
     /// An integer literal's value and type: the type stage 04 landed it in,
     /// or else the type its context expects. Both, when present, must agree.
+    /// A scratch carrier for a symbolic width is not an authored destination.
     pub(in crate::read) fn literal_carrier(
         &self,
         id: MachineId,
         literal: &numeric_literals::IntegerLiteral,
         expected: Option<ScalarType>,
-        source: SourceOrigin,
+        destination: Option<SourceOrigin>,
     ) -> Checked<IntegerType> {
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
         let landed = literal
@@ -349,6 +350,9 @@ impl Program<'_> {
             .transpose()?;
         let scalar_type = match (landed, expected) {
             (Some(landed), Some(expected)) if landed != expected => {
+                let Some(source) = destination else {
+                    return Err(refuse_at(id, Unserved::Typing("literal landed type")));
+                };
                 return Err(crate::reject(
                     id,
                     source,
@@ -362,7 +366,9 @@ impl Program<'_> {
             (Some(scalar_type), _) | (None, Some(scalar_type)) => scalar_type,
             (None, None) => return unserved("anonymous integer literal without an expected type"),
         };
-        if matches!(scalar_type, ScalarType::Boolean | ScalarType::Callable(_)) {
+        if let Some(source) = destination
+            && matches!(scalar_type, ScalarType::Boolean | ScalarType::Callable(_))
+        {
             let destination = crate::read::rejections::scalar_named(scalar_type);
             return Err(crate::reject(
                 id,
@@ -415,7 +421,7 @@ impl Program<'_> {
         expected: Option<ScalarType>,
         source: SourceOrigin,
     ) -> Checked<(crate::body::ExpressionKind, IntegerType)> {
-        let integer = self.literal_carrier(id, literal, expected, source)?;
+        let integer = self.literal_carrier(id, literal, expected, Some(source))?;
         let exact = literal
             .value_bignum()
             .ok_or_else(|| refuse_at(id, Unserved::Expression("invalid integer literal")))?;
@@ -464,12 +470,7 @@ impl Program<'_> {
         expected: Option<ScalarType>,
     ) -> Checked<(IntegerValue, IntegerType)> {
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
-        let integer = self.literal_carrier(
-            id,
-            literal,
-            expected,
-            SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
-        )?;
+        let integer = self.literal_carrier(id, literal, expected, None)?;
         let exact = literal
             .value_bignum()
             .ok_or_else(|| refuse_at(id, Unserved::Expression("invalid integer literal")))?;

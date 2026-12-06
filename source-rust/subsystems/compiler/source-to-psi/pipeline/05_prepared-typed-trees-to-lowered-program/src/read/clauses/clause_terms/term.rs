@@ -1014,7 +1014,7 @@ impl Program<'_> {
                     ExpressionNode::Integer(literal) => {
                         Self::require_exact_integer_literal(id, literal)?;
                         let source = SourceOrigin::of(table.source_span(read));
-                        let integer = self.literal_carrier(id, literal, expected, source)?;
+                        let integer = self.literal_carrier(id, literal, expected, Some(source))?;
                         let value = literal
                             .value_bignum()
                             .ok_or_else(|| unavailable("invalid integer literal"))?;
