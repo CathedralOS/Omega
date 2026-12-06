@@ -368,6 +368,10 @@ pub(crate) fn clause_input(
 
 impl crate::Bindings for Held<'_, '_> {
     type Error = crate::Unbound;
+    fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
+        self.storage.validate_float_meaning_source(source)
+    }
+
     fn value(
         &mut self,
         value: ValueId,
@@ -463,6 +467,10 @@ impl Named<'_> {
 
 impl crate::Bindings for Named<'_> {
     type Error = crate::Unbound;
+    fn validate_float_meaning_source(&mut self, _: &ScalarTerm) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     /// An input the clause names is no storage beneath the value; the
     /// reading that binds the clause decides whether it may name it
     /// (`clause_input`).
@@ -499,9 +507,12 @@ impl crate::Bindings for Named<'_> {
                 root,
                 path: path.to_vec(),
             }),
-            ScalarType::IeeeFloat(_) => Err(crate::Unbound::Unsupported(
-                "a clause term outside the scalar subset",
-            )),
+            ScalarType::IeeeFloat(format) => Ok(ScalarTerm::IeeeFloatField {
+                version,
+                root,
+                path: path.to_vec(),
+                format,
+            }),
             ScalarType::Callable(_) => Err(crate::Unbound::Unsupported(
                 "an opaque callable value is not a mathematical clause term",
             )),
@@ -566,6 +577,10 @@ pub(in crate::storage::places) struct Observed<'s, 'a> {
 
 impl crate::Bindings for Observed<'_, '_> {
     type Error = crate::Unbound;
+    fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
+        self.held.validate_float_meaning_source(source)
+    }
+
     fn value(
         &mut self,
         id: ValueId,

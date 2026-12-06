@@ -1685,3 +1685,222 @@ fn byte_predicates_on_non_shared_inputs_are_judged_at_completion() {
         "unchecked mutable byte view completion predicate must reject as unproved, not unsupported"
     );
 }
+
+fn judge_with_float_ops(source: &str) -> crate::RouteVerdict {
+    use std::sync::Arc;
+    let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../source/library/core");
+    let full = format!("use {{omega}}/language/core/float_operations.omg;\n{source}");
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let user = sources
+        .add_checked_instance(
+            "observation/float_source.omg".into(),
+            full.as_str(),
+            "observation".into(),
+            Some(semantic_vocabulary::PackageKeyIdentity::from_digest([0x74; 32]).unwrap()),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let tokens = crate::frontend_fixture::Lexer::new(&full)
+        .tokenize()
+        .unwrap();
+    let mut syntax = crate::frontend_fixture::parse_syntax_trees_with_id(user, &tokens).unwrap();
+    for rel in [
+        "foundation.omg",
+        "relation.omg",
+        "algebra.omg",
+        "nat.omg",
+        "nat_metric.omg",
+        "int.omg",
+        "rat.omg",
+        "float_format.omg",
+        "float_meaning.omg",
+        "integer/integer.omg",
+        "numeric_policy/numeric_policy.omg",
+        "float_operations.omg",
+    ] {
+        let path = core_root.join(rel);
+        let text = std::fs::read_to_string(&path).expect("read core file");
+        let id = sources
+            .add_checked_instance(
+                path,
+                text.as_str(),
+                core_root.clone(),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(&text)
+            .tokenize()
+            .unwrap();
+        crate::frontend_fixture::parse(&mut syntax, id, &tokens).unwrap();
+    }
+    let bindings = crate::resolution::test_support::fixture_local_and_core_imports(
+        &syntax, &sources, &core_root,
+    );
+    let resolved =
+        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
+            syntax,
+            sources: Some(Arc::new(sources)),
+            top_level_bindings: bindings,
+            retained_base: None,
+        })
+        .expect("resolve float observation fixture");
+    let typed = crate::typing::lower_symbol_resolved_trees(&resolved)
+        .expect("type float observation fixture");
+    let typed = crate::prepare_fixture(typed);
+    let root = typed
+        .trees()
+        .machines()
+        .iter()
+        .find(|machine| machine.name.as_str() == "entry")
+        .unwrap()
+        .symbol;
+    let prepared = crate::lowering::prepare_compilation(
+        &typed,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[root],
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .expect("lower float observation fixture")
+    .program;
+    let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
+    else {
+        panic!("prepare float observation fixture");
+    };
+    crate::judge(prepared.closure).expect("judge float observation fixture")
+}
+
+#[test]
+fn float_field_invariants_are_judged_on_records_and_joins() {
+    let record_valid = "
+        data PositiveReading [copy] requires value > 0.0 {
+            value: f64;
+        }
+
+        machine need_positive(x: f64) -> f64
+            requires x > 0.0
+        {
+            x
+        }
+
+        machine inspect(r: @PositiveReading) -> f64 {
+            need_positive(r.value)
+        }
+
+        machine entry() -> f64 {
+            mutable r: PositiveReading = PositiveReading { value: 2.5 };
+            r.value = 3.5;
+            inspect(@r)
+        }
+    ";
+    let verdict = judge_with_float_ops(record_valid);
+    assert!(
+        matches!(verdict, crate::RouteVerdict::Accepted(_)),
+        "record with f64 standing invariant should be accepted: {verdict:?}"
+    );
+
+    let bad_init = record_valid.replace("value: 2.5", "value: -1.0");
+    assert!(
+        matches!(
+            judge_with_float_ops(&bad_init),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "negative f64 construction must fail the record invariant as unproved"
+    );
+
+    let bad_store = record_valid.replace("r.value = 3.5;", "r.value = -1.0;");
+    assert!(
+        matches!(
+            judge_with_float_ops(&bad_store),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "negative f64 field store must fail the record invariant as unproved"
+    );
+
+    let join_valid = "
+        data Threshold [copy] {
+            limit: f64;
+        }
+
+        machine need_positive(x: f64) -> f64
+            requires x > 0.0
+        {
+            x
+        }
+
+        machine entry(cfg: @Threshold) -> f64
+            terminates?
+            requires cfg.limit > 0.0
+        {
+            transition { _ -> step(cfg, 0) }
+            machine step(cfg: @Threshold, i: u64) -> f64
+                terminates?
+                requires i <= 4 && cfg.limit > 0.0
+            {
+                transition i < 4 {
+                    true -> step(cfg, i + 1),
+                    false -> need_positive(cfg.limit)
+                }
+            }
+        }
+    ";
+    let join_verdict = judge_with_float_ops(join_valid);
+    assert!(
+        matches!(join_verdict, crate::RouteVerdict::Accepted(_)),
+        "join invariant naming an f64 field should be accepted: {join_verdict:?}"
+    );
+
+    let join_unproved = join_valid.replace("requires cfg.limit > 0.0", "");
+    assert!(
+        matches!(
+            judge_with_float_ops(&join_unproved),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "omitting the f64 entry premise must reject the join invariant as unproved"
+    );
+}
+
+#[test]
+fn unread_owned_sum_entry_case_rejects_as_unproved() {
+    let valid = "
+        data State [copy] {
+            case Pending;
+            case Ready(value: u64);
+        }
+        machine entry(s: State) -> u64
+            requires s in State::Ready
+            ensures s in State::Ready
+        {
+            0
+        }
+    ";
+    let verdict = crate::judge(Ok(storage_fixture(valid))).unwrap();
+    assert!(
+        matches!(verdict, crate::RouteVerdict::Accepted(_)),
+        "owned sum entry case matching requires should be accepted: {verdict:?}"
+    );
+
+    let unproved = valid.replace("requires s in State::Ready", "");
+    let rejected = crate::judge(Ok(storage_fixture(&unproved))).unwrap();
+    assert!(
+        matches!(
+            rejected,
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "unread owned sum with unproved ensures case must reject as unproved, not unsupported: {rejected:?}"
+    );
+}
