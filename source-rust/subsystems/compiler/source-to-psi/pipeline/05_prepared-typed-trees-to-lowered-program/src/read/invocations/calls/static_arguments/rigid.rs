@@ -1,3 +1,4 @@
+use super::callback_bindings::identity;
 use super::*;
 
 impl<'t> Program<'t> {
@@ -149,7 +150,7 @@ impl<'t> Program<'t> {
             runtime_receiver: _,
             receiver,
         } = invocation;
-        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        let foreign = |what| identity(id, what);
         let record = if let Some(receiver) = receiver {
             self.record_requirement_signature(id, receiver, target)?
                 .map(|(position, signature)| (receiver, position, signature))
@@ -165,9 +166,9 @@ impl<'t> Program<'t> {
             .map(|supplier| {
                 typed
                     .evidence_bound_requirement(owner, supplier, target)
-                    .map_err(|why| crate::read::unavailable(id, why))?
+                    .map_err(|why| identity(id, why))?
                     .map(|required| (supplier, required))
-                    .ok_or_else(|| unserved("call is outside its evidence bound"))
+                    .ok_or_else(|| foreign("call is outside its evidence bound"))
             })
             .transpose()?;
         let requirement = if let Some((_, _, signature)) = &record {
@@ -189,7 +190,7 @@ impl<'t> Program<'t> {
                             .retained_static_machine_contract(target)
                             .is_some()
                         {
-                            return Err(unserved(
+                            return Err(foreign(
                                 "static machine parameter outside its declaration scope",
                             ));
                         }
@@ -198,21 +199,22 @@ impl<'t> Program<'t> {
                     contract.signature()
                 }
                 Err(_) => {
-                    return Err(unserved(
+                    return Err(foreign(
                         "implementation parameter child with no requirement",
                     ));
                 }
             }
         };
         if unsupported {
-            return Err(unserved("rigid parameter call with another call feature"));
+            return Err(refuse_at(
+                id,
+                Unserved::Call("rigid parameter call with another call feature"),
+            ));
         }
         // Both source forms keep their real authored selection. A call with
         // no binding record cannot acquire one from its target's spelling.
         if selection.is_none() && binding.is_none() {
-            return Err(unserved(
-                "rigid parameter call not bound to its requirement",
-            ));
+            return Err(foreign("rigid parameter call not bound to its requirement"));
         }
         self.direct_selection(id, target, selection, binding)?;
         let own_parameters = self.typed.state_signature_type_parameters(requirement);
@@ -311,7 +313,7 @@ impl<'t> Program<'t> {
                 ..
             } = &mut call.kind
             else {
-                return Err(unserved("abstract callback lost its exact invocation"));
+                return Err(foreign("abstract callback lost its exact invocation"));
             };
             *static_reach_binding = Some(position);
         }
@@ -332,6 +334,7 @@ impl<'t> Program<'t> {
     ) -> Checked<CallableParameterArguments> {
         use crate::source_state::data::TypeParameterKind;
         use crate::source_state::static_applications::StaticMachineBindingValue;
+        let foreign = |what| Err(identity(id, what));
         let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
         let parameters = self.typed.state_signature_type_parameters(requirement);
         let table = &self.typed.expression_table;
@@ -347,7 +350,7 @@ impl<'t> Program<'t> {
             ));
         }
         if !table.static_machine_application_is_valid(application_handle) {
-            return unserved("generic callable call with a stale application");
+            return foreign("generic callable call with a stale application");
         }
         let application = table.static_machine_application(application_handle);
         if !application.selected_machine_arguments.is_empty()
@@ -361,7 +364,7 @@ impl<'t> Program<'t> {
         let arguments = table.static_machine_application_arguments(application_handle);
         let bindings = table.static_machine_application_bindings(application_handle);
         if !authored_arguments.is_empty() && authored_arguments != arguments {
-            return unserved(
+            return foreign(
                 "generic callable call whose static arguments differ from its application",
             );
         }
@@ -380,7 +383,7 @@ impl<'t> Program<'t> {
         if bindings.len() != parameters.len()
             || application.binding_declaration != requirement.symbol
         {
-            return unserved("generic callable call lost its prepared static bindings");
+            return foreign("generic callable call lost its prepared static bindings");
         }
         let mut supplied_types = Vec::new();
         let mut supplied_type_sources = Vec::new();
@@ -390,7 +393,7 @@ impl<'t> Program<'t> {
                 .iter()
                 .filter(|binding| binding.parameter == parameter.symbol);
             let (Some(binding), None) = (matching.next(), matching.next()) else {
-                return unserved("generic callable call lost a declared binder");
+                return foreign("generic callable call lost a declared binder");
             };
             match (&parameter.kind, &binding.value) {
                 (TypeParameterKind::Type, StaticMachineBindingValue::Type(reference)) => {

@@ -26,6 +26,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/mono.omg as mono;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/emit_arm64.omg as a64;
@@ -99,7 +100,7 @@ machine g1_suspension(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Negative 1: `carry(...)` on nominal data rejected with CHK_CARRY_FORBIDDEN
     let bad_carry1: [u8; 34] = "data Bad carry(Send) { x: u64; }  ";
@@ -132,7 +133,7 @@ machine g1_suspension(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PARK, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: ok_flags, src_tok: 0 }, 0);
     let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_cs: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_SUSP_AFFINITY_VIOLATION;
+    let neg_cs: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_SUSP_AFFINITY_VIOLATION;
 
     // Negative 4: OP_PARK with exposed address and no retained home -> CHK_SUSP_LOAN_INVALID
     |fir|::reset_flat_ir(ir);
@@ -142,7 +143,7 @@ machine g1_suspension(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PARK, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: bad_flags, src_tok: 0 }, 0);
     let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_addr: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_SUSP_LOAN_INVALID;
+    let neg_addr: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_SUSP_LOAN_INVALID;
 
     r_c1 && r_c2 && pos_ok && neg_cs && neg_addr
 }
@@ -152,7 +153,7 @@ machine g1_suspension(
 machine g2_task_runtime(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     |arena|::reset_program(prog);
     let ap1: u64 = |arena|::push_act_plan(prog, 1, |arena|::ACT_PLAN_FIXED, |arena|::ACTF_HAS_AUTHORITY, 4096, 0, 4096);
@@ -179,7 +180,7 @@ machine g2_task_runtime(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_TASK_START, type_id: |fir|::TY_U64, dst: p_t2, arg0: 1, arg1: 0, imm: |arena|::ACT_PLAN_FIXED as u64, src_tok: 0 }, 0);
     let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_auth: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_TASK_AUTHORITY;
+    let neg_auth: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_AUTHORITY;
 
     // Negative 2: Split plan passed to worker lowered for Fixed -> CHK_TASK_PLAN_MISMATCH
     |fir|::reset_flat_ir(ir);
@@ -190,7 +191,7 @@ machine g2_task_runtime(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_TASK_START, type_id: |fir|::TY_U64, dst: p_t3, arg0: 1, arg1: p_a3, imm: |arena|::ACT_PLAN_SPLIT as u64, src_tok: 0 }, 0);
     let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_plan: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_TASK_PLAN_MISMATCH;
+    let neg_plan: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_PLAN_MISMATCH;
 
     // Negative 3: unconsumed linear Task<T> leaked at OP_RETURN -> CHK_LINEAR_UNCONSUMED
     |fir|::reset_flat_ir(ir);
@@ -201,9 +202,62 @@ machine g2_task_runtime(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_TASK_START, type_id: |fir|::TY_U64, dst: p_t4, arg0: 2, arg1: p_a4, imm: |arena|::ACT_PLAN_SPLIT as u64, src_tok: 0 }, 0);
     let i_r4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_leak: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_LINEAR_UNCONSUMED;
+    let neg_leak: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_LINEAR_UNCONSUMED;
 
-    pos_ok && neg_auth && neg_plan && neg_leak
+    pos_ok && neg_auth && neg_plan && neg_leak && g2_task_runtime_psi_exec(prog)
+
+    machine g2_task_runtime_psi_exec(prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+        mutable pm: |psi|::PsiModule;
+        mutable buf: |psi|::PsiBuffer;
+        mutable st: |psi|::PsiExecState;
+
+        // Positive: TASK_START -> TASK_CONTROL(finish) wire round-trip + execution (asserts tid == 1 and result == 0)
+        prog.ok = true;
+        |psi|::reset_psi_module(@mutable pm);
+        pm.ok = true;
+        pm.entry_machine_id = 1;
+        pm.machine_count = 1;
+        pm.machine_ids[1] = 1;
+        pm.machine_ret_ty[1] = |fir|::TY_U64;
+        pm.machine_first_blk[1] = 1;
+        pm.machine_blk_count[1] = 1;
+        pm.machine_first_param[1] = 1;
+        pm.machine_param_count[1] = 0;
+        pm.blk_count = 1;
+        pm.blk_ids[1] = 1;
+        pm.blk_first_op[1] = 1;
+        pm.blk_op_count[1] = 5;
+        pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+        pm.blk_term_arg0[1] = 5;
+        pm.op_count = 5;
+        pm.op_tag[1] = |psi|::P_OP_TASK_START; pm.op_res_ty[1] = |fir|::TY_U64; pm.op_dst[1] = 1; pm.op_arg0[1] = 2;
+        pm.op_tag[2] = |psi|::P_OP_TASK_CONTROL; pm.op_res_ty[2] = |fir|::TY_U64; pm.op_dst[2] = 2; pm.op_arg0[2] = 1; pm.op_imm[2] = |fir|::TASK_CTL_FINISH;
+        pm.op_tag[3] = |psi|::P_OP_READ; pm.op_res_ty[3] = |fir|::TY_U64; pm.op_dst[3] = 3; pm.op_arg0[3] = 1;
+        pm.op_tag[4] = 1; pm.op_res_ty[4] = |fir|::TY_U64; pm.op_dst[4] = 4; pm.op_imm[4] = 10;
+        pm.op_tag[5] = |psi|::P_OP_ADD_WRAP; pm.op_res_ty[5] = |fir|::TY_U64; pm.op_dst[5] = 5; pm.op_arg0[5] = 3; pm.op_arg1[5] = 2;
+        let rt_pos: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf)
+            && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+        let res_pos: |psi|::PsiExecResult = match rt_pos {
+            true -> |psi|::run_psi_module(@pm, 1000, @mutable st),
+            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        };
+        let ok_pos: bool = res_pos.outcome == |psi|::PSI_OUTCOME_RETURNED && res_pos.exit_code == 1;
+
+        // Negative: TASK_START -> TASK_CONTROL(cancel) -> TASK_CONTROL(finish) faults!
+        pm.blk_op_count[1] = 3;
+        pm.op_count = 3;
+        pm.op_tag[2] = |psi|::P_OP_TASK_CONTROL; pm.op_res_ty[2] = |fir|::TY_UNIT; pm.op_dst[2] = 0; pm.op_arg0[2] = 1; pm.op_imm[2] = |fir|::TASK_CTL_CANCEL;
+        pm.op_tag[3] = |psi|::P_OP_TASK_CONTROL; pm.op_res_ty[3] = |fir|::TY_UNIT; pm.op_dst[3] = 0; pm.op_arg0[3] = 1; pm.op_imm[3] = |fir|::TASK_CTL_FINISH;
+        let rt_neg: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf)
+            && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+        let res_neg: |psi|::PsiExecResult = match rt_neg {
+            true -> |psi|::run_psi_module(@pm, 1000, @mutable st),
+            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_RETURNED, exit_code: 0, steps_used: 0 }
+        };
+        let ok_neg: bool = res_neg.outcome == |psi|::PSI_OUTCOME_FAULTED;
+
+        ok_pos && ok_neg
+    }
 }
 
 // --- G3: Owned activations (Prepare/StepFixed/Park/Resume), crossing/reply mismatch & tag 1 rejection ---
@@ -211,7 +265,7 @@ machine g2_task_runtime(
 machine g3_owned_activations(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Leaf-allocated Psi containers (zero stack impact on main.omg or other groups!):
     mutable pm: |psi|::PsiModule;
@@ -271,7 +325,7 @@ machine g3_owned_activations(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_OP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: (|fir|::ACT_OP_UNASSIGNED << 8) | 1, src_tok: 0 }, 0);
     let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let tag1_chk_rej: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_TASK_PLAN_MISMATCH;
+    let tag1_chk_rej: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_PLAN_MISMATCH;
 
     wire_ok && act_id == 1 && bad_step.outcome == |psi|::PSI_OUTCOME_FAULTED
         && step_res.outcome == |psi|::PSI_OUTCOME_PARKED && step_res.exit_code == 1
@@ -283,7 +337,7 @@ machine g3_owned_activations(
 machine g4_activation_claims(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     |arena|::reset_program(prog);
@@ -317,7 +371,7 @@ machine g4_activation_claims(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_RELEASE, type_id: |fir|::TY_UNIT, dst: 0, arg0: c1b, arg1: 0, imm: 64, src_tok: 0 }, 0);
     let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_lifo: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ACT_CLAIM_ORDER;
+    let neg_lifo: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ACT_CLAIM_ORDER;
 
     // Negative 2: unreleased/escaping claim at return -> CHK_ACT_CLAIM_ORDER
     |fir|::reset_flat_ir(ir);
@@ -327,7 +381,7 @@ machine g4_activation_claims(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_CLAIM, type_id: |fir|::TY_U64, dst: c3, arg0: 0, arg1: 256, imm: 64, src_tok: 0 }, 0);
     let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_esc: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ACT_CLAIM_ORDER;
+    let neg_esc: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ACT_CLAIM_ORDER;
 
     // Negative 3: committed > bound -> CHK_ACT_CLAIM_BOUND
     |fir|::reset_flat_ir(ir);
@@ -338,7 +392,7 @@ machine g4_activation_claims(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_CLAIM, type_id: |fir|::TY_U64, dst: c4, arg0: v80, arg1: 256, imm: 64, src_tok: 0 }, 0);
     let i_r4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_bnd: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ACT_CLAIM_BOUND;
+    let neg_bnd: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ACT_CLAIM_BOUND;
 
     x64_ok && a64_ok && neg_lifo && neg_esc && neg_bnd
 }
@@ -348,7 +402,7 @@ machine g4_activation_claims(
 machine g5_typed_runs(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     |arena|::reset_program(prog);
     // Positive: init(count=4, stride=8) -> split(cut=1) -> merge(adj=1) -> relocate -> extract(singleton ZST)
@@ -386,7 +440,7 @@ machine g5_typed_runs(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RUN_SPLIT, type_id: |fir|::TY_U64, dst: pL, arg0: p0, arg1: c5, imm: ((pR & 127) << 8) | 8, src_tok: 0 }, 0);
     let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_oob: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RUN_CUSTODY;
+    let neg_oob: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RUN_CUSTODY;
 
     // Negative 2: non-adjacent merge (adj = 0) -> CHK_RUN_CUSTODY
     |fir|::reset_flat_ir(ir);
@@ -400,7 +454,7 @@ machine g5_typed_runs(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RUN_MERGE, type_id: |fir|::TY_U64, dst: qM, arg0: qL, arg1: qR, imm: 8, src_tok: 0 }, 0);
     let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_adj: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RUN_CUSTODY;
+    let neg_adj: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RUN_CUSTODY;
 
     // Negative 3: leaked ZST Run::Live at OP_RETURN -> CHK_RUN_CUSTODY
     |fir|::reset_flat_ir(ir);
@@ -410,7 +464,7 @@ machine g5_typed_runs(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RUN_INIT, type_id: |fir|::TY_U64, dst: z0, arg0: 0, arg1: 1, imm: 0, src_tok: 0 }, 0);
     let i_r4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_leak: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_RUN_CUSTODY;
+    let neg_leak: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_RUN_CUSTODY;
 
     pos_ok && neg_oob && neg_adj && neg_leak
 }
@@ -420,7 +474,7 @@ machine g5_typed_runs(
 machine g6_device_access(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> bool terminates? {
     |arena|::reset_program(prog);
@@ -453,7 +507,7 @@ machine g6_device_access(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_DMA_LOAN, type_id: |fir|::TY_U64, dst: 0, arg0: b_p2, arg1: 0, imm: |fir|::DMA_DIR_READ, src_tok: 0 }, 0);
     let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_conf: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DMA_CONFINEMENT;
+    let neg_conf: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DMA_CONFINEMENT;
 
     // Negative 2: CPU write during DMA bidir loan between Publication and Notification invalidates publication -> CHK_DMA_ORDERING_ROLE
     |fir|::reset_flat_ir(ir);
@@ -467,7 +521,7 @@ machine g6_device_access(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_DMA_BARRIER, type_id: |fir|::TY_UNIT, dst: 0, arg0: b_p3, arg1: 0, imm: |fir|::DMA_ROLE_NOTIFICATION, src_tok: 0 }, 0);
     let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_pub: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DMA_ORDERING_ROLE;
+    let neg_pub: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DMA_ORDERING_ROLE;
 
     // Negative 3: CPU write excluded while DMA read loan active -> CHK_DMA_CONFINEMENT
     |fir|::reset_flat_ir(ir);
@@ -479,7 +533,7 @@ machine g6_device_access(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: b_p4, arg0: v7, arg1: 0, imm: 0, src_tok: 0 }, 0);
     let i_r4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_excl: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_DMA_CONFINEMENT;
+    let neg_excl: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_DMA_CONFINEMENT;
 
     x64_bar && a64_bar && neg_conf && neg_pub && neg_excl
 }
@@ -489,7 +543,7 @@ machine g6_device_access(
 machine g7_content_custody(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     |arena|::reset_program(prog);
     let s_iv: u64 = |index|::register_content_schema_checked(prog, 1, 10, |arena|::ALG_INTERVAL_SET, |arena|::CONTF_OWNER_MATCH | |arena|::CONTF_PURE, 1001, 0, 1);
@@ -540,7 +594,7 @@ machine g7_content_custody(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONTENT_CHECK, type_id: |fir|::TY_UNIT, dst: 0, arg0: s_iv, arg1: fa2, imm: (|fir|::CONT_CHK_VERIFY_ARGS << 8) | (|arena|::ALG_INTERVAL_SET as u64), src_tok: 0 }, 0);
     let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_ov: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_CONTENT_CONSERVATION;
+    let neg_ov: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CONTENT_CONSERVATION;
 
     // Negative 3: nested `separate(...)` rejected -> CHK_CONTENT_CONSERVATION
     |fir|::reset_flat_ir(ir);
@@ -549,7 +603,7 @@ machine g7_content_custody(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONTENT_CHECK, type_id: |fir|::TY_UNIT, dst: 0, arg0: s_iv, arg1: 0, imm: ((|fir|::CONT_CHK_NESTED_SEP | |fir|::CONT_CHK_CONSERVED_OK) << 8) | (|arena|::ALG_INTERVAL_SET as u64), src_tok: 0 }, 0);
     let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_nest: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_CONTENT_CONSERVATION;
+    let neg_nest: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_CONTENT_CONSERVATION;
 
     neg_dup && neg_own && pos_ok && neg_ov && neg_nest
 }
@@ -559,7 +613,7 @@ machine g7_content_custody(
 machine g8_bounded_growth(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     |arena|::reset_program(prog);
     // Positive: FixedVec<u8, 16> init_zero -> push(4) -> loop_append(3 * 4 = 12) -> borrow_slice(16)
@@ -587,7 +641,7 @@ machine g8_bounded_growth(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CARRIER_GROW, type_id: |fir|::TY_UNIT, dst: 0, arg0: fv2, arg1: 0, imm: (|fir|::GROW_UNCONSTRAINED_PROD << 16), src_tok: 0 }, 0);
     let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_prod: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_GROWTH_UNBOUNDED;
+    let neg_prod: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_GROWTH_UNBOUNDED;
 
     // Negative 2: borrowing spare capacity (> live_len) -> CHK_GROWTH_UNBOUNDED
     |fir|::reset_flat_ir(ir);
@@ -601,7 +655,7 @@ machine g8_bounded_growth(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CARRIER_GROW, type_id: |fir|::TY_UNIT, dst: 0, arg0: fv3, arg1: v8b, imm: (|fir|::GROW_BORROW_SLICE << 16), src_tok: 0 }, 0);
     let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_spare: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_GROWTH_UNBOUNDED;
+    let neg_spare: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_GROWTH_UNBOUNDED;
 
     pos_ok && neg_prod && neg_spare
 }
@@ -611,7 +665,7 @@ machine g8_bounded_growth(
 machine g9_bounded_input(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     |arena|::reset_program(prog);
     // Positive: LineComplete(12 <= 32) -> explicit UTF-8 re-validation -> UTF-8 use
@@ -635,7 +689,7 @@ machine g9_bounded_input(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ_LINE, type_id: |fir|::TY_U64, dst: 0, arg0: d2, arg1: 0, imm: |fir|::LINE_RES_INVALID, src_tok: 0 }, 0);
     let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_inv: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_INPUT_INVALID_RESULT;
+    let neg_inv: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_INPUT_INVALID_RESULT;
 
     // Negative 2: count > dest.length (33 > 32) -> CHK_INPUT_INVALID_RESULT
     |fir|::reset_flat_ir(ir);
@@ -646,7 +700,7 @@ machine g9_bounded_input(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ_LINE, type_id: |fir|::TY_U64, dst: 0, arg0: d3, arg1: v33, imm: |fir|::LINE_RES_FULL, src_tok: 0 }, 0);
     let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_len: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_INPUT_INVALID_RESULT;
+    let neg_len: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_INPUT_INVALID_RESULT;
 
     // Negative 3: UTF-8 invalidated by read_line until re-validated -> CHK_INPUT_INVALID_RESULT
     |fir|::reset_flat_ir(ir);
@@ -659,7 +713,7 @@ machine g9_bounded_input(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ_LINE, type_id: |fir|::TY_UNIT, dst: 0, arg0: d4, arg1: 0, imm: |fir|::LINE_RES_USE_UTF8, src_tok: 0 }, 0);
     let i_r4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_utf8: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_INPUT_INVALID_RESULT;
+    let neg_utf8: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_INPUT_INVALID_RESULT;
 
     pos_ok && neg_inv && neg_len && neg_utf8
 }
@@ -669,7 +723,7 @@ machine g9_bounded_input(
 machine g10_entry_stacks(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     |arena|::reset_program(prog);
     // Case 1 (positive): Enter(64) -> Body(128 + 256 body_wcsu = 384) -> Exit(64), Nestable(2) => max = 768 <= 1024
@@ -702,7 +756,7 @@ machine g10_entry_stacks(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ENTRY_STACK, type_id: |fir|::TY_UNIT, dst: 0, arg0: r2, arg1: 1024, imm: 0, src_tok: 0 }, 0);
     let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_n0: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ENTRY_STACK_INVALID;
+    let neg_n0: bool = b2 > 0 && |fir|::close_block(ir, i_r2, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ENTRY_STACK_INVALID;
 
     // Negative 2: missing Body epoch -> CHK_ENTRY_STACK_INVALID
     |fir|::reset_flat_ir(ir);
@@ -711,7 +765,7 @@ machine g10_entry_stacks(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ENTRY_STACK, type_id: |fir|::TY_UNIT, dst: 0, arg0: r3, arg1: 1024, imm: 0, src_tok: 0 }, 0);
     let i_r3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_body: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ENTRY_STACK_INVALID;
+    let neg_body: bool = b3 > 0 && |fir|::close_block(ir, i_r3, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ENTRY_STACK_INVALID;
 
     // Negative 3: composed WCSU (768) exceeds tight ceiling (512) -> CHK_ENTRY_STACK_WCSU
     |fir|::reset_flat_ir(ir);
@@ -720,7 +774,7 @@ machine g10_entry_stacks(
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ENTRY_STACK, type_id: |fir|::TY_UNIT, dst: 0, arg0: r1, arg1: 512, imm: 0, src_tok: 0 }, 0);
     let i_r4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
-    let neg_wcsu: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_ENTRY_STACK_WCSU;
+    let neg_wcsu: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ENTRY_STACK_WCSU;
 
     pos_ok && neg_n0 && neg_body && neg_wcsu
 }
@@ -732,7 +786,7 @@ public machine run_all_diag(
     prog: @mutable |arena|::ProgramArena,
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
+    cs: @mutable |cst|::CheckState,
     out: @mutable |emit|::OutputBuffer
 ) -> u64 terminates? {
     |mono|::reset_mono(mono);
@@ -740,31 +794,31 @@ public machine run_all_diag(
         true -> step2(prog, ir, cs, out),
         _ -> 1
     }
-    machine step2(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
+    machine step2(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition g2_task_runtime(prog, ir, cs) { true -> step3(prog, ir, cs, out), _ -> 2 }
     }
-    machine step3(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
+    machine step3(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition g3_owned_activations(prog, ir, cs) { true -> step4(prog, ir, cs, out), _ -> 3 }
     }
-    machine step4(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
+    machine step4(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition g4_activation_claims(prog, ir, cs, out) { true -> step5(prog, ir, cs, out), _ -> 4 }
     }
-    machine step5(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
+    machine step5(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition g5_typed_runs(prog, ir, cs) { true -> step6(prog, ir, cs, out), _ -> 5 }
     }
-    machine step6(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
+    machine step6(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition g6_device_access(prog, ir, cs, out) { true -> step7(prog, ir, cs), _ -> 6 }
     }
-    machine step7(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
+    machine step7(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
         transition g7_content_custody(prog, ir, cs) { true -> step8(prog, ir, cs), _ -> 7 }
     }
-    machine step8(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
+    machine step8(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
         transition g8_bounded_growth(prog, ir, cs) { true -> step9(prog, ir, cs), _ -> 8 }
     }
-    machine step9(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
+    machine step9(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
         transition g9_bounded_input(prog, ir, cs) { true -> step10(prog, ir, cs), _ -> 9 }
     }
-    machine step10(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
+    machine step10(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
         transition g10_entry_stacks(prog, ir, cs) { true -> 0, _ -> 10 }
     }
 }

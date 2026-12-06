@@ -3,7 +3,7 @@
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::Checked;
 
-use super::{DomainSpelling, DomainUse, Reading, TypeTruth};
+use super::{DomainSpelling, DomainUse, Reading, TypeTruth, foreign_at};
 use crate::Unserved;
 use crate::body::{Qualification, ValueType};
 use crate::read::Program;
@@ -101,18 +101,22 @@ impl<'t> Program<'t> {
         {
             return Ok(definition);
         }
-        let mut refusal = refuse_at(
-            id,
-            Unserved::Type("domain application without its prepared theory"),
-        );
         if let Some(application) = self
             .typed
             .domain_application(domain.declaration, domain.identity)
             && let Some(Err(reason)) = &application.theory
         {
+            let mut refusal = refuse_at(
+                id,
+                Unserved::Type("domain application without its prepared theory"),
+            );
             refusal.detail = format!("domain application preparation: {reason}");
+            return Err(refusal);
         }
-        Err(refusal)
+        Err(foreign_at(
+            id,
+            "domain application is missing its prepared theory",
+        ))
     }
 }
 
@@ -146,7 +150,7 @@ impl Program<'_> {
         for &argument in &application.arguments {
             let held = scope
                 .supplied_type_reference(typed, argument)
-                .map_err(|detail| refuse_at(id, Unserved::Type(detail)))?;
+                .map_err(|detail| foreign_at(id, detail))?;
             let identity = scope.type_identity(typed, argument);
             if !identity.is_valid() || !scope.admits_argument(typed, argument) {
                 return Ok(domain);
@@ -160,12 +164,9 @@ impl Program<'_> {
         if exact_handles && arguments == application.arguments {
             return Ok(domain);
         }
-        let definition = typed.domain_definition(domain.declaration).ok_or_else(|| {
-            refuse_at(
-                id,
-                Unserved::Type("forwarded domain without its declaration"),
-            )
-        })?;
+        let definition = typed
+            .domain_definition(domain.declaration)
+            .ok_or_else(|| foreign_at(id, "forwarded domain application lost its declaration"))?;
         let parameters = typed.domain_type_parameters(definition);
         let lookup_prepared = |label: &str| {
             typed.semantic_domains.lookup(label).filter(|&identity| {
@@ -337,12 +338,14 @@ impl Program<'_> {
         id: MachineId,
         handle: TypeReferenceHandle,
         before: ValueType,
+        source: crate::SourceOrigin,
     ) -> Checked<ValueType> {
         let after = self.qualified_scalar_type(id, handle)?;
         if before.qualified(Qualification::NONE) != after.qualified(Qualification::NONE) {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("domain cast entry that changes the carrier"),
+                source,
+                "domain cast cannot change the scalar carrier type",
             ));
         }
         if after.qualification().domains.members().any(|domain| {
@@ -374,9 +377,9 @@ impl Program<'_> {
                         *constraints,
                         DomainSpelling::CompleteType,
                     )?;
-                    return carrier.qualified(qualification).ok_or_else(|| {
-                        refuse_at(id, Unserved::Type("domain on a type parameter"))
-                    });
+                    return Ok(carrier
+                        .qualified(qualification)
+                        .expect("qualified_scalar_type always returns a scalar carrier"));
                 }
                 TypeReferenceNode::Named { symbol, .. } => {
                     if let Some((_, bound @ ValueType::Scalar(..))) =
@@ -447,12 +450,9 @@ impl Program<'_> {
         let typed = self.typed;
         let definition = self.domain_theory(id, domain)?;
         self.served(id, domain.declaration)?;
-        let declaration = typed.domain_definition(domain.declaration).ok_or_else(|| {
-            refuse_at(
-                id,
-                Unserved::Type("domain application lost its declaring family"),
-            )
-        })?;
+        let declaration = typed
+            .domain_definition(domain.declaration)
+            .ok_or_else(|| foreign_at(id, "domain application lost its declaring family"))?;
         self.domain_type_bounds(id, declaration, carrier, at)?;
         self.check_domain_carrier_eligibility(id, domain, definition, at)?;
         if definition.alias.is_some() {
@@ -660,7 +660,10 @@ impl Program<'_> {
             return unserved("a qualified domain carrier on laid layout storage");
         }
         let Some(declaration) = typed.domain_definition(definition.symbol) else {
-            return unserved("domain application lost its declaring family");
+            return Err(foreign_at(
+                id,
+                "domain application lost its declaring family",
+            ));
         };
         if !declaration.content_projections.is_empty() {
             return unserved("a content projection on laid layout storage");

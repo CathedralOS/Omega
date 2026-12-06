@@ -3129,6 +3129,7 @@ dependencies = [
  "selected-instructions",
  "semantic-vocabulary",
  "target",
+ "target-vocabulary",
  "terminal-psi",
  "worker-budget",
 ]

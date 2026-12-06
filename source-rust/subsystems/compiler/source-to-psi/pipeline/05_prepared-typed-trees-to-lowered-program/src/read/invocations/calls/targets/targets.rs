@@ -1,3 +1,4 @@
+use super::callback_bindings::identity;
 use super::*;
 
 impl<'t> Program<'t> {
@@ -66,12 +67,7 @@ impl<'t> Program<'t> {
     ) -> Checked<semantic_vocabulary::BoundaryMachineId> {
         self.read_boundary_declaration(diagnostic, target)?
             .map(|(id, _)| id)
-            .ok_or_else(|| {
-                refuse_at(
-                    diagnostic,
-                    Unserved::Call("target has no exact boundary declaration"),
-                )
-            })
+            .ok_or_else(|| identity(diagnostic, "target has no exact boundary declaration"))
     }
 
     /// An authored call has no unspent static application. Stage 04 may
@@ -85,11 +81,12 @@ impl<'t> Program<'t> {
         machine_arguments: &[crate::source_state::expression::StaticMachineArgument],
     ) -> Checked<()> {
         let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        let foreign = |what| Err(identity(id, what));
         if !machine_arguments.is_empty() {
             return unserved("static machine arguments");
         }
         if !target.is_valid() {
-            return unserved("callee without a declaration symbol");
+            return foreign("callee without a declaration symbol");
         }
         // Stage 04 spends a requirement's own static arguments by selecting
         // its closed signature. The application remains as exact source
@@ -97,7 +94,7 @@ impl<'t> Program<'t> {
         if self.typed.closed_requirement_application(target).is_some() {
             self.typed
                 .require_closed_requirement_call_application(target, application)
-                .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?;
+                .map_err(|reason| identity(id, reason))?;
             return Ok(());
         }
         if self.boundary_application_is_empty(id, target, application)? {
@@ -128,7 +125,7 @@ impl<'t> Program<'t> {
         let generated = self
             .typed
             .executable_callable_template(target)
-            .map_err(|what| refuse_at(id, Unserved::Call(what)))?;
+            .map_err(|what| identity(id, what))?;
         if let Some(generated) = generated
             && self.instantiates_callable(target, application.registration_operation)
             && self.closes_rigid_parameters_only(application.registration_operation)
@@ -193,7 +190,13 @@ impl<'t> Program<'t> {
                 | SymbolKind::MathematicalDefinition
                 | SymbolKind::BuiltinFunction => target,
                 other => {
-                    return Err(refuse_at(id, Unserved::Call(symbol_kind(other))));
+                    return Err(identity(
+                        id,
+                        format!(
+                            "call target has unexpected symbol kind `{}`",
+                            symbol_kind(other)
+                        ),
+                    ));
                 }
             }
         };
@@ -221,7 +224,7 @@ impl<'t> Program<'t> {
                 let enclosing = self
                     .typed
                     .machine_instantiation(owner)
-                    .map_err(|what| refuse_at(id, Unserved::Call(what)))?;
+                    .map_err(|what| identity(id, what))?;
                 let caller = self.symbols.get(id).copied();
                 let same_application = enclosing.zip(caller).is_some_and(|(selected, caller)| {
                     let authored = self.typed.lifetime_declaration_owner(caller);
@@ -234,10 +237,10 @@ impl<'t> Program<'t> {
                         })
                 });
                 if !self.instantiates_callable(target, registration) {
-                    return unserved("static application registers another declaration");
+                    return foreign("static application registers another declaration");
                 }
                 if !same_application {
-                    return unserved("nested call belongs to another enclosing application");
+                    return foreign("nested call belongs to another enclosing application");
                 }
             }
         }
@@ -253,20 +256,14 @@ impl<'t> Program<'t> {
     ) -> Checked<SymbolHandle> {
         let table = &self.typed.expression_table;
         if !table.static_machine_application_is_valid(application) {
-            return Err(refuse_at(
-                id,
-                Unserved::Call("selected ordinary application is absent"),
-            ));
+            return Err(identity(id, "selected ordinary application is absent"));
         }
         let registered = table
             .static_machine_application(application)
             .registration_operation;
-        let target = self.entered_machine(registered).ok_or_else(|| {
-            refuse_at(
-                id,
-                Unserved::Call("selected ordinary application has no machine body"),
-            )
-        })?;
+        let target = self
+            .entered_machine(registered)
+            .ok_or_else(|| identity(id, "selected ordinary application has no machine body"))?;
         self.applies_nothing(id, registered, application, &[])?;
         Ok(target)
     }
@@ -434,12 +431,7 @@ impl<'t> Program<'t> {
             let supplying_argument = self
                 .typed
                 .static_record_source_receiver_argument(call.application())
-                .map_err(|reason| {
-                    let mut refusal = refuse_at(id, Unserved::Call("static record receiver"));
-                    refusal.detail.push_str(": ");
-                    refusal.detail.push_str(&reason);
-                    refusal
-                })?
+                .map_err(|reason| identity(id, format!("static record receiver: {reason}")))?
                 .and_then(|(_, _, argument)| argument);
             if let Some(argument) = supplying_argument {
                 self.static_conformance_selection(id, argument, owner.symbol)?;
@@ -457,13 +449,13 @@ impl<'t> Program<'t> {
                 member,
             });
         }
-        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        let foreign = |what| identity(id, what);
         if !self
             .typed
             .expression_table
             .static_machine_application_is_valid(call.application())
         {
-            return Err(unserved("named map call lost its supplied application"));
+            return Err(foreign("named map call lost its supplied application"));
         }
         let source = self
             .typed
@@ -477,10 +469,10 @@ impl<'t> Program<'t> {
             .symbols
             .get(id)
             .and_then(|symbol| self.typed.machine_by_own_or_state_symbol(*symbol))
-            .ok_or_else(|| unserved("named map call lost its caller"))?
+            .ok_or_else(|| foreign("named map call lost its caller"))?
             .symbol;
         if source_machine != Some(caller) {
-            return Err(unserved(
+            return Err(foreign(
                 "named application changed its actual calling owner",
             ));
         }
@@ -494,10 +486,10 @@ impl<'t> Program<'t> {
             Some(reference) if self.rigid
                 && !crate::source_state::domain::index_argument_is_closed_with_substitutions(self.typed, reference, &[]) => {
                 let crate::source_state::types::TypeReferenceNode::Generic { base_symbol, arguments, .. } = self.typed.type_reference_table.type_reference(reference) else {
-                    return Err(unserved("symbolic map call lost its constructor"));
+                    return Err(foreign("symbolic map call lost its constructor"));
                 };
                 if *base_symbol != owner.symbol {
-                    return Err(unserved("symbolic map call changed its constructor"));
+                    return Err(foreign("symbolic map call changed its constructor"));
                 }
                 Some(NamedCallBody::SymbolicMap(Some(self.typed.type_reference_table.type_reference_handles(*arguments))))
             }
@@ -510,21 +502,25 @@ impl<'t> Program<'t> {
                 .trait_definition_by_symbol(row.declaring_trait)
                 .is_some_and(|trait_| trait_.is_boundary)
             {
-                return Err(unserved("a boundary requirement needs its provider slot"));
+                return Err(terminal_check_tables::Refusal::at(
+                    terminal_check_tables::RefusalReason::Violation,
+                    id.into(),
+                    "a boundary requirement needs its provider slot",
+                ));
             }
             return Ok(NamedCallTarget { body, member });
         }
-        let missing = || unserved("named map body has no prepared capture");
+        let missing = || foreign("named map body has no prepared capture");
         let handle = self
             .shared
             .captures
             .get(self.typed, caller, call)
-            .map_err(|error| unserved(error.detail()))?
+            .map_err(|error| foreign(error.detail()))?
             .ok_or_else(missing)?;
         let group = self.typed.captured_machine_applications.get(handle);
         let capture = group
             .declaration(template)
-            .map_err(unserved)?
+            .map_err(foreign)?
             .ok_or_else(missing)?;
         if self
             .typed
@@ -532,11 +528,11 @@ impl<'t> Program<'t> {
             .map(|map| map.symbol)
             != Some(owner.symbol)
         {
-            return Err(unserved("named member belongs to another implementation"));
+            return Err(foreign("named member belongs to another implementation"));
         }
         let machine = self.required_machine(id, capture.instance, "captured instance")?;
         let Some([entry]) = self.typed.machine_states(machine).as_array() else {
-            return Err(unserved("named capture without one actual entry"));
+            return Err(foreign("named capture without one actual entry"));
         };
         if !self.typed.instantiated_machine_state_matches(
             capture.instance,
@@ -544,7 +540,7 @@ impl<'t> Program<'t> {
             row.realization_state,
             entry.symbol,
         ) {
-            return Err(unserved(
+            return Err(foreign(
                 "named capture changed its exact entry correspondence",
             ));
         }
@@ -554,7 +550,7 @@ impl<'t> Program<'t> {
             {
                 self.typed
                     .named_conformance_capture_key(written)
-                    .map_err(unserved)?
+                    .map_err(foreign)?
                     .and_then(|(supplier, _)| {
                         self.typed
                             .applied_requirement_scope(supplier, written.requirement_application)
@@ -563,7 +559,7 @@ impl<'t> Program<'t> {
             _ => group.conformance_application.trait_scope.scope(self.typed),
         }
         .and_then(|scope| scope.declaring_scope(self.typed, row.declaring_trait))
-        .ok_or_else(|| unserved("named call lost its complete application"))?;
+        .ok_or_else(|| foreign("named call lost its complete application"))?;
         let actual = self
             .typed
             .machine_conformance_requirement_scope(
@@ -571,10 +567,10 @@ impl<'t> Program<'t> {
                 row.declaring_trait,
                 row.requirement,
             )
-            .map_err(unserved)?
-            .ok_or_else(|| unserved("named capture lost its owning application"))?;
+            .map_err(foreign)?
+            .ok_or_else(|| foreign("named capture lost its owning application"))?;
         if !actual.same_application(self.typed, &expected) {
-            return Err(unserved(
+            return Err(foreign(
                 "named capture supplies another requirement application",
             ));
         }
@@ -590,7 +586,7 @@ impl<'t> Program<'t> {
             group
                 .closed_member(call.application(), capture.instance)
                 .ok_or_else(|| {
-                    unserved(
+                    foreign(
                         "named capture with its own static parameters was not closed at the call",
                     )
                 })?
@@ -613,9 +609,9 @@ impl<'t> Program<'t> {
         binding: Option<crate::declaration_selection::ResolvedAuthoredCallBinding>,
     ) -> Checked<()> {
         use crate::declaration_selection::AuthoredDeclarationSelectionTarget;
-        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        let foreign = |what| Err(identity(id, what));
         if !self.typed.symbols.symbols().nodes().is_valid(target) {
-            return unserved("callee without a declaration symbol");
+            return foreign("callee without a declaration symbol");
         }
         // Admit the selected declaration before interpreting the call's
         // qualifier. A retired data-owned target is invalid source, not an
@@ -634,7 +630,7 @@ impl<'t> Program<'t> {
             && self.typed.symbols.symbols().nodes().is_valid(target)
             && self.typed.symbols.get(target).kind == SymbolKind::MachineParameter
         {
-            return unserved("static call has no authored selection");
+            return foreign("static call has no authored selection");
         }
         let closed_requirement = self
             .typed
@@ -645,7 +641,7 @@ impl<'t> Program<'t> {
             None => self
                 .typed
                 .executable_callable_template(target)
-                .map_err(|what| refuse_at(id, Unserved::Call(what)))?,
+                .map_err(|what| identity(id, what))?,
         };
         let mathematical_application = self
             .mathematical_definition(target)
@@ -737,7 +733,7 @@ impl<'t> Program<'t> {
         if let Some(occurrence) = selection {
             let Some(selected) = self.typed.authored_declaration_selections().get(occurrence)
             else {
-                return unserved("authored selection missing from its ledger");
+                return foreign("authored selection missing from its ledger");
             };
             match selected.target() {
                 AuthoredDeclarationSelectionTarget::Resolved(resolved)
@@ -748,10 +744,10 @@ impl<'t> Program<'t> {
                 AuthoredDeclarationSelectionTarget::Resolved(resolved)
                     if selects_target(resolved.selected_symbol()) => {}
                 AuthoredDeclarationSelectionTarget::Resolved(_) => {
-                    return unserved("selection resolved to another declaration");
+                    return foreign("selection resolved to another declaration");
                 }
                 AuthoredDeclarationSelectionTarget::Intrinsic(_) => {
-                    return unserved("intrinsic selection");
+                    return Err(refuse_at(id, Unserved::Call("intrinsic selection")));
                 }
                 AuthoredDeclarationSelectionTarget::LateBound(_) => {
                     let mut refusal = refuse_at(id, Unserved::Call("late-bound selection"));
@@ -785,7 +781,7 @@ impl<'t> Program<'t> {
             Some(binding) if names_target(binding.selected) && through_binder(binding.original) => {
                 Ok(())
             }
-            Some(_) => unserved("rebound call"),
+            Some(_) => foreign("rebound call"),
         }
     }
 
@@ -798,6 +794,148 @@ impl<'t> Program<'t> {
         if target.is_valid() && self.typed.symbols.symbols().nodes().is_valid(target) {
             return Ok(());
         }
-        Err(refuse_at(id, Unserved::Call("without a bound target")))
+        Err(identity(id, "call without a bound target"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::expression::StaticMachineArgument;
+    use crate::source_symbols::SymbolTableBuilder;
+    use semantic_vocabulary::{BoundaryMachineId, CallableContractId, ScalarType};
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+
+    fn machine_id(raw: u64) -> MachineId {
+        MachineId::new(raw).expect("nonzero machine id")
+    }
+
+    fn unpositioned() -> SourceOrigin {
+        SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent)
+    }
+
+    #[test]
+    fn targets_selection_and_signatures_classify_handoffs_violations_and_features() {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let decls = builder.insert_children(
+            root,
+            [
+                (SymbolKind::Machine, SymbolNameRef::Static("caller")),
+                (SymbolKind::MachineParameter, SymbolNameRef::Static("F")),
+            ],
+        );
+        let caller = decls.handle_at(0);
+        let callback = decls.handle_at(1);
+
+        let typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let mut program = Program::new(&typed, false);
+        let id = machine_id(1);
+
+        // Positive: bound_target accepts a valid symbol.
+        program
+            .bound_target(id, caller)
+            .expect("valid target symbol passes");
+
+        // ForeignIdentity: invalid/stale targets, missing boundary/callable signatures, and unmapped selections.
+        let invalid_target = program
+            .bound_target(id, SymbolHandle::invalid())
+            .expect_err("invalid target must be refused as ForeignIdentity");
+        assert_eq!(invalid_target.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(invalid_target.detail, "call without a bound target");
+
+        let no_boundary = program
+            .boundary_declaration(id, caller)
+            .expect_err("non-boundary target must be refused as ForeignIdentity");
+        assert_eq!(no_boundary.reason, RefusalReason::ForeignIdentity);
+
+        let no_selection = program
+            .direct_selection(id, callback, None, None)
+            .expect_err("machine parameter without authored selection must be ForeignIdentity");
+        assert_eq!(no_selection.reason, RefusalReason::ForeignIdentity);
+
+        let absent_app = program
+            .ordinary_application_target(id, StaticMachineApplicationHandle::from_parts(999, 1))
+            .expect_err("absent ordinary application must be ForeignIdentity");
+        assert_eq!(absent_app.reason, RefusalReason::ForeignIdentity);
+
+        let no_boundary_sig = program
+            .source_call_signature(
+                id,
+                &CallTarget::Boundary {
+                    boundary: BoundaryMachineId::new(1).expect("nonzero"),
+                    installed_interrupt: None,
+                },
+                None,
+            )
+            .expect_err("missing boundary signature must be ForeignIdentity");
+        assert_eq!(no_boundary_sig.reason, RefusalReason::ForeignIdentity);
+
+        let no_contract_sig = program
+            .source_call_signature(
+                id,
+                &CallTarget::Selected {
+                    callable: Box::new(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Boolean(true),
+                        result: Some(ValueType::plain(ScalarType::Boolean)),
+                        source: unpositioned(),
+                    }),
+                    contract: CallableContractId::new(1).expect("nonzero"),
+                },
+                None,
+            )
+            .expect_err("missing callable contract signature must be ForeignIdentity");
+        assert_eq!(no_contract_sig.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: designate on an invalid BuildSelection handle.
+        let mut non_call = Expression {
+            call_context: None,
+            kind: ExpressionKind::Boolean(true),
+            result: Some(ValueType::plain(ScalarType::Boolean)),
+            source: unpositioned(),
+        };
+        let bad_designate = program
+            .designate(id, arena::Handle::invalid(), &mut non_call)
+            .expect_err("missing Build selection operands must be ForeignIdentity");
+        assert_eq!(bad_designate.reason, RefusalReason::ForeignIdentity);
+
+        // ForeignIdentity: visibility lookup on a declaration absent from tables.
+        let no_decl = program
+            .visible_to(id, caller)
+            .expect_err("unregistered callee must be ForeignIdentity");
+        assert_eq!(no_decl.reason, RefusalReason::ForeignIdentity);
+
+        // Violation: wrong argument count in call_with_signature.
+        let mut sig = Signature::unread();
+        sig.parameters.push(ValueType::plain(ScalarType::Boolean));
+        let wrong_arity = program
+            .call_with_signature(
+                id,
+                &[],
+                (CallTarget::Machine(id), None),
+                sig,
+                &[],
+                unpositioned(),
+                None,
+            )
+            .expect_err("argument count mismatch must reject as Violation");
+        assert_eq!(wrong_arity.reason, RefusalReason::Violation);
+
+        // Retained Unsupported: unspent static machine arguments in applies_nothing.
+        let unspent = program
+            .applies_nothing(
+                id,
+                caller,
+                StaticMachineApplicationHandle::invalid(),
+                &[StaticMachineArgument::default()],
+            )
+            .expect_err("unspent static machine arguments remain Unsupported");
+        assert_eq!(unspent.reason, RefusalReason::Unsupported);
     }
 }

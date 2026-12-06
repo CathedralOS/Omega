@@ -400,7 +400,9 @@ impl Calls<'_> {
         {
             reached
                 .operational_from(envelope, self.ceiling)
-                .map_err(|reason| self.unsupported(reason))?;
+                .map_err(|reason| {
+                    refusal(RefusalReason::Conflict, self.caller.id, self.at, reason)
+                })?;
         }
         Ok(())
     }

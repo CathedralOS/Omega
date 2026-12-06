@@ -1529,12 +1529,9 @@ impl Denotation {
             semantic_vocabulary::ordered_comparison_operands!(l, r) => (l, r),
             _ => return Ok(None),
         };
-        let numeric = |term: &ScalarTerm| {
-            term.scalar_type()
-                .as_integer()
-                .is_some_and(|integer| !integer.is_address())
-        };
-        if !numeric(l) || !numeric(r) {
+        // Comparing an address compares its embedded numeric value, including when
+        // the certificate restates one endpoint in mathematical integers.
+        if l.scalar_type().as_integer().is_none() || r.scalar_type() != l.scalar_type() {
             return Ok(None);
         }
         let (lt, rt) = (self.fixed_scalar_term(l)?, self.fixed_scalar_term(r)?);

@@ -1,0 +1,41 @@
+use {system}/windows_arguments.omg as parser;
+use {system}/arguments.omg;
+
+machine require(condition: bool) crashes? Trap {
+    transition condition { true -> {}, false -> { crash Trap; } }
+}
+
+machine main() crashes? Trap {
+    quoted();
+    invalid(55296);
+    invalid(56320);
+    // The backslash before the program name's closing quote stays literal.
+    mutable program: [u16; 8] = [34, 97, 32, 98, 92, 34, 32, 99];
+    mutable buffer: [u8; 8];
+    let name: |arguments|::ArgumentRead = |parser|::read_argument(@mutable program[..], 0, @mutable buffer[..]);
+    transition name {
+        |arguments|::ArgumentRead::Ok { length } -> require(length == 4 && buffer[0] == 97 && buffer[1] == 32 && buffer[2] == 98 && buffer[3] == 92),
+        _ -> require(false)
+    }
+}
+
+machine quoted() crashes? Trap {
+    // x "a""b" decodes the doubled quotes inside a quoted word to one quote.
+    mutable line: [u16; 8] = [120, 32, 34, 97, 34, 34, 98, 34];
+    mutable buffer: [u8; 3];
+    let result: |arguments|::ArgumentRead = |parser|::read_argument(@mutable line[..], 1, @mutable buffer[..]);
+    transition result {
+        |arguments|::ArgumentRead::Ok { length } -> require(length == 3 && buffer[0] == 97 && buffer[1] == 34 && buffer[2] == 98),
+        _ -> require(false)
+    }
+}
+
+machine invalid(unit: u16) crashes? Trap {
+    mutable line: [u16; 3] = [120, 32, unit];
+    mutable buffer: [u8; 1];
+    let result: |arguments|::ArgumentRead = |parser|::read_argument(@mutable line[..], 1, @mutable buffer[..]);
+    transition result {
+        |arguments|::ArgumentRead::InvalidEncoding { index } -> require(index == 1),
+        _ -> require(false)
+    }
+}

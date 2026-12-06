@@ -546,7 +546,7 @@ machine build_entry() {}
         .unwrap()
         .subject = id(8);
     let refusal = crate::formation::module(module, &[], &mut activity).unwrap_err();
-    assert_eq!(refusal.reason, RefusalReason::Unsupported);
+    assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
     assert!(
         refusal
             .detail

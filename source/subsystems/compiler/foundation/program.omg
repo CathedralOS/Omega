@@ -1096,7 +1096,6 @@ public data ProgramArena {
     unsafe_import_id: u64;     // Import index of `{omega}/language/core/unsafe.omg as <alias>` (0 if none).
     access_import_id: u64;     // Import index of `{omega}/language/core/access/access.omg as <alias>` (0 if none).
     atomic_import_id: u64;     // Import index of `{omega}/language/core/atomic.omg as <alias>` (0 if none).
-    byte_obs_saved_alias_hash: u64; // Saved alias hash of `{omega}/language/core/byte_observation/byte_observation.omg` for streaming batches.
     extent_granted_bit: u8;    // Cached domain_bit for `Extent::Granted` (0 if not declared).
     finite_domain_bit: u8;     // Built-in float `Finite` domain bit (DOM_BIT_FINITE = 63, M15).
     decl_proof_flags: [u8; 512]; // Parallel FLAG_IS_THEOREM / FLAG_IS_AXIOM per DeclId.
@@ -2875,26 +2874,31 @@ public machine lookup_file_in_pkg(src: @[u8], prog: @ProgramArena, pkg_id: u16, 
     }
 }
 
-public machine resolve_file_alias(src: @[u8], prog: @ProgramArena, cur_fid: u64, alias_s: u64, alias_l: u64) -> u64 terminates? {
-    transition cur_fid > 0 && cur_fid < 64 {
-        true -> walk(src, prog, cur_fid, prog.mods.file_pkg_id[cur_fid], alias_s, alias_l, 1),
-        _ -> 0
-    }
-    machine walk(src: @[u8], prog: @ProgramArena, cur_fid: u64, cur_pkg: u16, as_s: u64, as_l: u64, i: u64) -> u64 terminates? {
+public machine find_file_import(src: @[u8], prog: @ProgramArena, cur_fid: u64, alias_s: u64, alias_l: u64) -> u64 terminates? {
+    walk(src, prog, cur_fid, alias_s, alias_l, 1)
+    machine walk(src: @[u8], prog: @ProgramArena, cur_fid: u64, as_s: u64, as_l: u64, i: u64) -> u64 terminates? {
         transition i <= prog.import_count && i < 128 {
-            true -> step(src, prog, cur_fid, cur_pkg, as_s, as_l, i),
+            true -> step(src, prog, cur_fid, as_s, as_l, i),
             _ -> 0
         }
     }
-    machine step(src: @[u8], prog: @ProgramArena, cur_fid: u64, cur_pkg: u16, as_s: u64, as_l: u64, i: u64) -> u64
+    machine step(src: @[u8], prog: @ProgramArena, cur_fid: u64, as_s: u64, as_l: u64, i: u64) -> u64
     requires i < 128 terminates? {
         let imp: Import = prog.imports[i];
         let eff_s: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_start[i], _ -> imp.alias_start };
         let eff_l: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_len[i], _ -> imp.alias_len };
         transition imp.file_id == cur_fid && eff_l > 0 && spans_equal_arena(src, eff_s, eff_l, as_s, as_l) {
-            true -> match_target(src, prog, cur_pkg, i),
-            _ -> walk(src, prog, cur_fid, cur_pkg, as_s, as_l, i + 1)
+            true -> i,
+            _ -> walk(src, prog, cur_fid, as_s, as_l, i + 1)
         }
+    }
+}
+
+public machine resolve_file_alias(src: @[u8], prog: @ProgramArena, cur_fid: u64, alias_s: u64, alias_l: u64) -> u64 terminates? {
+    let i: u64 = find_file_import(src, prog, cur_fid, alias_s, alias_l);
+    transition cur_fid > 0 && cur_fid < 64 && i > 0 && i < 128 {
+        true -> match_target(src, prog, prog.mods.file_pkg_id[cur_fid], i),
+        _ -> 0
     }
     machine match_target(src: @[u8], prog: @ProgramArena, cur_pkg: u16, i: u64) -> u64
     requires i < 128 terminates? {
@@ -2925,35 +2929,10 @@ public machine lookup_qualified_decl_in_file(src: @[u8], prog: @ProgramArena, cu
     }
 }
 
-public machine byte_observation_file_hash() -> u32 terminates? {
-    let path: [u8; 51] = "language/core/byte_observation/byte_observation.omg";
-    fnv1a_span32(@path[..], 0, 51)
-}
-
 // Return true only when `alias` in `cur_fid` imports `{omega}/language/core/byte_observation/byte_observation.omg`.
 public machine is_byte_observation_alias(src: @[u8], prog: @ProgramArena, cur_fid: u64, alias_s: u64, alias_l: u64) -> bool terminates? {
-    let hit_imp: bool = walk(src, prog, cur_fid, alias_s, alias_l, 1);
-    transition hit_imp {
-        true -> true,
-        _ -> (prog.byte_obs_saved_alias_hash != 0 && alias_l > 0 && fnv1a_span(src, alias_s, alias_l) == prog.byte_obs_saved_alias_hash)
-    }
-    machine walk(src: @[u8], prog: @ProgramArena, cur_fid: u64, as_s: u64, as_l: u64, i: u64) -> bool terminates? {
-        transition i <= prog.import_count && i < 128 {
-            true -> step(src, prog, cur_fid, as_s, as_l, i),
-            _ -> false
-        }
-    }
-    machine step(src: @[u8], prog: @ProgramArena, cur_fid: u64, as_s: u64, as_l: u64, i: u64) -> bool
-    requires i < 128 terminates? {
-        let imp: Import = prog.imports[i];
-        let eff_s: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_start[i], _ -> imp.alias_start };
-        let eff_l: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_len[i], _ -> imp.alias_len };
-        let fid_ok: bool = imp.file_id == cur_fid;
-        transition fid_ok && eff_l > 0 && spans_equal_arena(src, eff_s, eff_l, as_s, as_l) {
-            true -> check_target(src, prog, i),
-            _ -> walk(src, prog, cur_fid, as_s, as_l, i + 1)
-        }
-    }
+    let i: u64 = find_file_import(src, prog, cur_fid, alias_s, alias_l);
+    transition i > 0 && i < 128 { true -> check_target(src, prog, i), _ -> false }
     machine check_target(src: @[u8], prog: @ProgramArena, i: u64) -> bool
     requires i < 128 terminates? {
         let rs: u64 = prog.mods.imp_root_start[i];
@@ -3189,7 +3168,6 @@ machine reset_program_ex(prog: @mutable ProgramArena, keep_deps: bool) terminate
     prog.unsafe_import_id = 0;
     prog.access_import_id = 0;
     prog.atomic_import_id = 0;
-    prog.byte_obs_saved_alias_hash = 0;
     prog.extent_granted_bit = 0;
     prog.finite_domain_bit = DOM_BIT_FINITE;
     prog.dirty_bucket_count = 0;
@@ -3704,7 +3682,6 @@ public const MAX_STREAM_DECLS: u64 = 8192;
 public const STREAM_DECL_BUCKETS: u64 = 8192;
 public const MAX_STREAM_FIELDS: u64 = 16384;
 public const MAX_STREAM_PARAMS: u64 = 16384;
-public const MAX_STREAM_ALIASES: u64 = 64;
 
 public data StreamDeclSummary [copy] {
     name_hash: u64;       // 64-bit FNV-1a of declaration name.
@@ -3730,21 +3707,12 @@ public data StreamFieldSummary [copy] {
     elem_type_id: u16;    // For TY_ARRAY: scalar FlatIR elem TypeId (or 100 if data elem).
 }
 
-public data StreamAliasEntry [copy] {
-    alias_hash: u64;      // 64-bit FNV-1a of effective import alias.
-    target_file_hash: u32;// Low 32 bits of FNV-1a of target relative path.
-    target_pkg_id: u16;   // Resolved target package ID.
-    reserved: u16;
-}
-
 public data StreamDeclIndex {
     entries: [StreamDeclSummary; 8192]; // Slot 0 = ZII sentinel; live 1..=count.
     buckets: [u16; 8192];               // Hash head indexed by (name_hash & 8191); 0 = empty.
     next_chain: [u16; 8192];            // Chained next 1-based entry index; 0 = end.
     fields: [StreamFieldSummary; 16384]; // Flattened DECL_DATA field summaries.
     param_tys: [u16; 16384];            // Flattened DECL_MACHINE parameter scalar/borrow types.
-    cur_aliases: [StreamAliasEntry; 64];// Current file's `use` aliases persisted across batches.
-    cur_alias_count: u64;               // Always <= 64.
     count: u64;                         // Always <= 8191.
     field_count: u64;                   // Always <= 16384.
     param_ty_count: u64;                // Always <= 16384.
@@ -3765,7 +3733,6 @@ public machine reset_stream_decl_index(sidx: @mutable StreamDeclIndex) terminate
     sidx.field_count = 0;
     sidx.param_ty_count = 0;
     sidx.overflow_count = 0;
-    sidx.cur_alias_count = 0;
     sidx.cur_file_hash = 0;
     sidx.cur_pkg_id = 0;
     match was != 0 {
@@ -3788,59 +3755,6 @@ public machine reset_stream_decl_index(sidx: @mutable StreamDeclIndex) terminate
 public machine stream_decl_begin_file(sidx: @mutable StreamDeclIndex, pkg_id: u16, file_path_hash: u32) terminates? {
     sidx.cur_pkg_id = pkg_id;
     sidx.cur_file_hash = file_path_hash;
-    sidx.cur_alias_count = 0;
-}
-
-public machine stream_alias_lookup(sidx: @StreamDeclIndex, alias_hash: u64) -> u64 terminates? {
-    walk(sidx, alias_hash, 0)
-    machine walk(sidx: @StreamDeclIndex, ah: u64, i: u64) -> u64 terminates? {
-        transition i < sidx.cur_alias_count && i < 64 {
-            true -> step(sidx, ah, i),
-            _ -> 0
-        }
-    }
-    machine step(sidx: @StreamDeclIndex, ah: u64, i: u64) -> u64
-    requires i < 64 terminates? {
-        transition sidx.cur_aliases[i].alias_hash == ah {
-            true -> (i + 1),
-            _ -> walk(sidx, ah, i + 1)
-        }
-    }
-}
-
-public machine stream_decl_record_imports(src: @[u8], prog: @ProgramArena, cur_pkg: u16, sidx: @mutable StreamDeclIndex) terminates? {
-    walk(src, prog, cur_pkg, sidx, 1)
-    machine walk(src: @[u8], prog: @ProgramArena, cur_pkg: u16, sidx: @mutable StreamDeclIndex, i: u64) terminates? {
-        transition i <= prog.import_count && i < 128 {
-            true -> step(src, prog, cur_pkg, sidx, i),
-            _ -> {}
-        }
-    }
-    machine step(src: @[u8], prog: @ProgramArena, cur_pkg: u16, sidx: @mutable StreamDeclIndex, i: u64)
-    requires i < 128 terminates? {
-        let imp: Import = prog.imports[i];
-        let eff_s: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_start[i], _ -> imp.alias_start };
-        let eff_l: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_len[i], _ -> imp.alias_len };
-        let rs: u64 = prog.mods.imp_root_start[i];
-        let rl: u64 = prog.mods.imp_root_len[i];
-        let rel_s: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_start[i], _ -> imp.path_start };
-        let rel_l: u64 = match prog.mods.imp_rel_len[i] > 0 { true -> prog.mods.imp_rel_len[i], _ -> imp.path_len };
-        let tgt_pkg: u16 = match rl > 0 { true -> resolve_pkg_dep(src, prog, cur_pkg, rs, rl), _ -> cur_pkg };
-        let ah: u64 = match eff_l > 0 { true -> fnv1a_span(src, eff_s, eff_l), _ -> 0 };
-        let fh: u32 = match rel_l > 0 { true -> fnv1a_span32(src, rel_s, rel_l), _ -> 0 };
-        let exists: u64 = match ah != 0 { true -> stream_alias_lookup(sidx, ah), _ -> 1 };
-        match ah != 0 && tgt_pkg != PKG_INVALID && exists == 0 && sidx.cur_alias_count < 64 {
-            true -> push_al(sidx, ah, fh, tgt_pkg),
-            _ -> {}
-        };
-        transition { _ -> walk(src, prog, cur_pkg, sidx, i + 1) }
-    }
-    machine push_al(sidx: @mutable StreamDeclIndex, ah: u64, fh: u32, tgt_pkg: u16)
-    requires sidx.cur_alias_count < 64 terminates? {
-        let idx: u64 = sidx.cur_alias_count;
-        sidx.cur_aliases[idx] = StreamAliasEntry { alias_hash: ah, target_file_hash: fh, target_pkg_id: tgt_pkg, reserved: 0 };
-        sidx.cur_alias_count = idx + 1;
-    }
 }
 
 machine resolve_stream_scalar_ty(src: @[u8], s: u64, l: u64) -> u16 terminates? {

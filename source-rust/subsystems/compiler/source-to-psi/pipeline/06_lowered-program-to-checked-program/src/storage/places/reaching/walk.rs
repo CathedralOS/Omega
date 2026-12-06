@@ -166,6 +166,8 @@ impl<'a> Storage<'a> {
                     }
                     match field.field_type {
                         StructuralFieldType::Scalar(scalar) if provider_value_scalar(scalar) => {}
+                        StructuralFieldType::IeeeFloat(format)
+                            if provider_value_scalar(ScalarType::IeeeFloat(format)) => {}
                         StructuralFieldType::Structural(nested)
                             if self.provider_value_type(nested, concerns, true, known)? => {}
                         _ => return Ok(false),
@@ -204,7 +206,9 @@ impl<'a> Storage<'a> {
                         return Ok(false);
                     };
                     match field.field_type {
-                        StructuralFieldType::Scalar(_) => return Ok(position + 1 == tail.len()),
+                        StructuralFieldType::Scalar(_) | StructuralFieldType::IeeeFloat(_) => {
+                            return Ok(position + 1 == tail.len());
+                        }
                         StructuralFieldType::Structural(nested) => nested,
                         _ => return Ok(false),
                     }

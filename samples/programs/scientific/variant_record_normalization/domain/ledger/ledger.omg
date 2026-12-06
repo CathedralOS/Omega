@@ -28,7 +28,9 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
             _ -> capacity(ledger, variant)
         }
     }
-    machine compare(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
+    machine compare(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping
+    requires index < 32
+    terminates? {
         let previous: |normalization|::Variant = ledger.variants[index as - |numeric_policy|::Wrapping];
         let same: bool = |sequence|::equal(@previous.inserted, @variant.inserted);
         transition previous.contig == variant.contig && previous.position == variant.position
@@ -37,7 +39,8 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
             _ -> search(ledger, variant, index + 1)
         }
     }
-    machine merge(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+    machine merge(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping
+    requires index < 32 {
         let previous: |normalization|::Variant = ledger.variants[index as - |numeric_policy|::Wrapping];
         mutable combined: |normalization|::Variant = previous;
         combined.provenance = previous.provenance | variant.provenance;
@@ -57,7 +60,9 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
             _ -> store(ledger, variant)
         }
     }
-    machine overlap(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
+    machine overlap(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping
+    requires index < 32
+    terminates? {
         let previous: |normalization|::Variant = ledger.variants[index as - |numeric_policy|::Wrapping];
         transition previous.contig == variant.contig
             && previous.position <= variant.position + variant.removed
@@ -77,7 +82,8 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
             _ -> 2 as + |numeric_policy|::Wrapping
         }
     }
-    machine write(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+    machine write(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping
+    requires index < 32 {
         ledger.variants[index as - |numeric_policy|::Wrapping] = |normalization|::Variant {
             contig: variant.contig, position: variant.position, removed: variant.removed,
             inserted: variant.inserted, provenance: variant.provenance

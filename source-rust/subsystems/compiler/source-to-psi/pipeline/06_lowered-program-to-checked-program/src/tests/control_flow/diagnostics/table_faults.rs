@@ -648,9 +648,10 @@ fn knowledge_the_elaborator_supplies_is_never_used() {
             }
         },
     );
-    let Ok(RouteVerdict::FallBack(refusal)) = verdict else {
-        panic!("the closure must be handed back: {verdict:?}");
+    let Err(refusal) = verdict else {
+        panic!("pre-populated knowledge rows must refuse as a table defect: {verdict:?}");
     };
+    assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
     assert_eq!(refusal.detail, "knowledge rows already present");
 }
 

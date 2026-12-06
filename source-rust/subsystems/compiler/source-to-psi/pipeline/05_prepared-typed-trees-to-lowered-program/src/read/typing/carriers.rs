@@ -459,12 +459,10 @@ impl Program<'_> {
                 }
             };
             if !self.rigid_carriers[position].1.assume(facet, truth) {
-                return Err(crate::refuse(
+                return Err(crate::reject(
                     id,
-                    terminal_check_tables::Construct::Machine,
-                    crate::Unserved::Contract(
-                        "integer carrier premises that contradict each other",
-                    ),
+                    crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "integer carrier premises that contradict each other",
                 ));
             }
         }

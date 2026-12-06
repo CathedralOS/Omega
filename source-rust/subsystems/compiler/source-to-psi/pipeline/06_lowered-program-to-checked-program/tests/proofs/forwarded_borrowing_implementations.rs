@@ -102,14 +102,15 @@ fn a_borrow_of_another_lifetime_is_refused() {
         "Pair, Failure>>(value: @'value Pair) -> bool {\n    observe",
         "Pair, Failure>>(value: @'other Pair) -> bool {\n    observe",
     );
-    let program::Verdict::Unserved(refusal) = program(&other).judged(|_| ()) else {
-        panic!("the call that mixes lifetimes is read");
-    };
+    let rejection = program(&other).judged(|_| ()).rejected();
     assert!(
-        refusal
-            .detail
-            .contains("call that gives one lifetime two regions"),
-        "{refusal:?}"
+        rejection
+            .violations
+            .iter()
+            .any(|v| v.contains("distinct lifetimes")
+                && v.contains("'value")
+                && v.contains("'other")),
+        "{rejection:?}"
     );
 }
 

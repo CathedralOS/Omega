@@ -1,0 +1,8 @@
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": [
+    "cannot prove ensures contract for exit from forward",
+    "ensures(second, result)"
+  ]
+}

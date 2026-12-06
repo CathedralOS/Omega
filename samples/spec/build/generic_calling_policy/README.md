@@ -78,6 +78,56 @@ Both produced native exit 0 and a Psi unit return. Each step had the original
 1,800-second limit. Both projects had byte-identical `build.omg` and `main.omg`
 files in the two runs. [Earlier full-family run](https://github.com/CathedralOS/Omega/pull/8139) · [Timeout report](https://github.com/CathedralOS/Omega/pull/8234)
 
+## Windows x86-64 qualification
+
+At `78bf871223d605ae635a0ef7a79ad5e7bd99902d` on a Windows x86-64 host, a fresh
+release compiler (`cargo build --release -j 4 -p omega`, `CARGO_INCREMENTAL=0`,
+binary SHA-256 `c7e3d3183383cd17df9bb122aa6eb3202c92c583af74fe7ca450340eb7781c7c`)
+passed all 19 maintained projects under `samples/spec/build/generic_calling_policy`:
+- All nine runnable positives (`generic_calling_policy` root, `local`,
+  `target_body`, `controls/helper_uses_own_policy`,
+  `controls/inherited_helper`, `controls/ordinary_parent_owner`,
+  `controls/ranked_helper`, `controls/shared_parent_roots`, and
+  `controls/unused_descendant`) selected `MicrosoftValuePlan` (eight-byte
+  integer result in RAX at byte offset 0 with 32 bytes of shadow space),
+  compiled to a native PE executable that exited 0 with empty stdout and
+  stderr, and returned unit in Psi (`omega run --target windows_x86_64`) with
+  empty stdout and stderr (native/Psi agreement).
+- All ten intended rejections (`invalid_local`, `invalid_target_body`,
+  `controls/invalid_inherited_helper`, `controls/invalid_ranked_helper`,
+  `controls/invalid_shared_parent_roots`,
+  `controls/invalid_unused_descendant`, `controls/missing_nested_provider`,
+  `controls/missing_policy_provider`, `controls/selected_rejection`, and
+  `controls/unselected_stronger_contract`) exited 1 on both `--check` and full
+  native build, matching every pinned diagnostic fragment in their `sample.json`
+  or `expected.txt`.
+
+The same release compiler also ran all 14 collapsed placement projects recovered
+from `b7f141afa54cb~1` (prior to the nine-place collapse in `#8767`, applying
+only the mechanical `let mutable` to `mutable` update from `#8912` and
+`requires result < 256` on `accept` from `#9249`, with unchanged inputs, policy
+widths, Build provider selections, and `sample.json` oracles), completing all
+33 historical cases on Windows x86-64:
+- All seven collapsed positives (`call_result`, `const_name`, `field`,
+  `match_join`, `other_machine`, `other_state`, and `parameter`) compiled to
+  native PE executables that exited 0 with empty stdout and stderr and returned
+  unit in Psi with empty stdout and stderr (native/Psi agreement).
+- All seven collapsed width-4 twins (`invalid_call_result`,
+  `invalid_const_name`, `invalid_field`, `invalid_match_join`,
+  `invalid_other_machine`, `invalid_other_state`, and `invalid_parameter`)
+  exited 1 on both `--check` and full native build, matching
+  `calling policy accepted an invalid plan: value 0 placement does not cover every source byte`.
+
+Commands run for each positive and negative project:
+
+```powershell
+target\release\omega.exe --target windows_x86_64 --build-dir <out-build> <project>\build.omg
+<out-build>\omega-program.exe
+target\release\omega.exe run --target windows_x86_64 --outputs <out-psi> <project>\build.omg
+target\release\omega.exe --check --target windows_x86_64 --build-dir <out-check> <invalid-project>\build.omg
+target\release\omega.exe --target windows_x86_64 --build-dir <out-full> <invalid-project>\build.omg
+```
+
 ## Governing contracts
 
 - [Named conformances](../../../../../wiki/spec/language/conformances.md#declaration-and-selection): independent explicit implementation telescopes and inline members, with exact package-scoped identities.

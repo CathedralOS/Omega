@@ -85,7 +85,7 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
         }
     }
 
-    machine classify(context: @mutable Partition) terminates? blocks? {
+    machine classify(context: @mutable Partition) requires context.w < 3 terminates? blocks? {
         transition context.items[context.w] {
             Color::Red -> blocks? r_guard(context),
             Color::White -> blocks? w_bump_guard(context),
@@ -93,7 +93,7 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
         }
     }
 
-    machine r_guard(context: @mutable Partition) terminates? blocks? {
+    machine r_guard(context: @mutable Partition) requires context.w < 3 terminates? blocks? {
         transition context.r < 3 {
             true -> blocks? red_swap(context),
             _ -> blocks? confused(97)
@@ -103,7 +103,7 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
     // Red at the cursor: swap it into the red prefix, grow the prefix
     // (`r + 1` proves on the DIRECT edge from r_guard), then join the
     // white path to bump the cursor.
-    machine red_swap(context: @mutable Partition) terminates? blocks? {
+    machine red_swap(context: @mutable Partition) requires context.w < 3, context.r < 3 terminates? blocks? {
         context.t = context.items[context.r];
         context.items[context.r] = context.items[context.w];
         context.items[context.w] = context.t;
@@ -123,14 +123,14 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
         }
     }
 
-    machine w_bump(context: @mutable Partition) terminates? blocks? {
+    machine w_bump(context: @mutable Partition) requires context.w < 3 terminates? blocks? {
         context.w = context.w + 1;
         transition {
             _ -> blocks? head(context)
         }
     }
 
-    machine b_guard(context: @mutable Partition) terminates? blocks? {
+    machine b_guard(context: @mutable Partition) requires context.w < 3 terminates? blocks? {
         transition context.b > 0 {
             true -> blocks? blue_swap(context),
             _ -> blocks? confused(98)
@@ -141,7 +141,7 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
     // The declared b <= 3 and the b > 0 guard establish bp <= 2 before
     // its store. The existing bp < 3 re-guard carries the index proof
     // into blue_put; its else arm never fires.
-    machine blue_swap(context: @mutable Partition) terminates? blocks? {
+    machine blue_swap(context: @mutable Partition) requires context.w < 3, context.b > 0 terminates? blocks? {
         context.bp = context.b - 1;
         transition context.bp < 3 {
             true -> blocks? blue_put(context),
@@ -149,7 +149,7 @@ machine sort(context: @mutable Partition) terminates? blocks? reaches |process_e
         }
     }
 
-    machine blue_put(context: @mutable Partition) terminates? blocks? {
+    machine blue_put(context: @mutable Partition) requires context.w < 3 terminates? blocks? {
         context.t = context.items[context.w];
         context.items[context.w] = context.items[context.bp];
         context.items[context.bp] = context.t;

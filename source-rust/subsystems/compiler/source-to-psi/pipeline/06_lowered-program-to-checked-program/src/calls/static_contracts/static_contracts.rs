@@ -522,7 +522,7 @@ fn check_deferred_callback_crashes(
             });
             let Some(actual) = actual else {
                 return Err(Refusal::at(
-                    RefusalReason::Unsupported,
+                    RefusalReason::ForeignIdentity,
                     site,
                     "an open crash dependency has no supplied callback application",
                 ));
@@ -552,7 +552,7 @@ fn check_deferred_callback_crashes(
                 .any(|route| !covers(route.cause))
             {
                 return Err(Refusal::at(
-                    RefusalReason::Unsupported,
+                    RefusalReason::Conflict,
                     site,
                     "the nested callback's crash routes need coverage at its invocation",
                 ));

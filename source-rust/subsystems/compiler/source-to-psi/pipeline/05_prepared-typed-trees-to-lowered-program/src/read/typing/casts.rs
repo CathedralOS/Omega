@@ -1439,17 +1439,17 @@ mod tests {
         }
     }
 
-    fn refused(cast: TableCastExpression) -> String {
+    fn refused(
+        cast: TableCastExpression,
+        expected_reason: terminal_check_tables::RefusalReason,
+    ) -> String {
         let mut typed = TypedTrees::default();
         let handle = typed.expression_table.insert(ExpressionNode::Cast(cast));
         let mut program = Program::new(&typed, false);
         let refusal = program
             .expression(MachineId::new(1).unwrap(), &[], handle, None)
             .unwrap_err();
-        assert_eq!(
-            refusal.reason,
-            terminal_check_tables::RefusalReason::Unsupported
-        );
+        assert_eq!(refusal.reason, expected_reason);
         refusal.detail
     }
 
@@ -1457,18 +1457,25 @@ mod tests {
     /// reading the operand; a recast needs its exact reference destination.
     #[test]
     fn casts_refuse_missing_types_and_unserved_domain_combinations_before_the_operand() {
+        use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported};
         assert_eq!(
-            refused(TableCastExpression {
-                form: CastForm::Recast(ReferenceAccess::Shared),
-                ..plain()
-            }),
+            refused(
+                TableCastExpression {
+                    form: CastForm::Recast(ReferenceAccess::Shared),
+                    ..plain()
+                },
+                Unsupported,
+            ),
             "expression storage view outside reference formation"
         );
         assert_eq!(
-            refused(TableCastExpression {
-                semantic_domain_symbol: SymbolHandle::from_arena_index(3),
-                ..plain()
-            }),
+            refused(
+                TableCastExpression {
+                    semantic_domain_symbol: SymbolHandle::from_arena_index(3),
+                    ..plain()
+                },
+                Unsupported,
+            ),
             "expression cast naming a domain"
         );
         // Check the target base type before applying any policy.
@@ -1479,8 +1486,8 @@ mod tests {
             ArithmeticDomain::Trapping,
         ] {
             assert_eq!(
-                refused(TableCastExpression { domain, ..plain() }),
-                "type missing type"
+                refused(TableCastExpression { domain, ..plain() }, ForeignIdentity),
+                "missing scalar type reference handle"
             );
         }
     }

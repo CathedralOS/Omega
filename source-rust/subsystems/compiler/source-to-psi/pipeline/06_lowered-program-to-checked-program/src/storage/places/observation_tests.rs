@@ -1904,3 +1904,164 @@ fn unread_owned_sum_entry_case_rejects_as_unproved() {
         "unread owned sum with unproved ensures case must reject as unproved, not unsupported: {rejected:?}"
     );
 }
+
+#[test]
+fn retained_transparent_mutable_reference_keeps_exact_store_and_read_facts() {
+    let valid = "
+        data Choice [copy] {
+            case Empty;
+            case Full(value: u64);
+        }
+        machine clear(destination: @mutable Choice) {
+            $destination = Choice::Empty;
+        }
+        machine capture<'a>(choice: @'a mutable Choice, other: @mutable Choice) -> @'a mutable Choice {
+            clear(other);
+            choice
+        }
+        machine retain<'a>(slot: @'a mutable u64) -> @'a mutable u64 {
+            slot
+        }
+        machine restore(slot: @mutable u64, value: u64)
+            ensures $slot == value
+        {
+            $slot = value;
+        }
+        machine need_42(value: u64) -> u64
+            requires value == 42
+        {
+            value
+        }
+        machine entry(input: Choice) -> u64 {
+            mutable choice: Choice = input;
+            mutable other: Choice = Choice::Full { value: 7 };
+            let saved: bool = capture(@mutable choice, @mutable other) in Choice::Full;
+            clear(@mutable other);
+            let _from_case: u64 = match saved {
+                true -> choice.value,
+                false -> 0
+            };
+            mutable slot: u64 = 0;
+            let kept: @mutable u64 = retain(@mutable slot);
+            restore(kept, 42);
+            let _from_restore: u64 = need_42(slot);
+            let kept2: @mutable u64 = retain(@mutable slot);
+            $kept2 = 42;
+            need_42(slot)
+        }
+    ";
+    let verdict = crate::judge(Ok(storage_fixture(valid))).unwrap();
+    assert!(
+        matches!(verdict, crate::RouteVerdict::Accepted(_)),
+        "transparent retained mutable reference must keep saved case, restore ensures, and direct store facts: {verdict:?}"
+    );
+
+    let overwritten_case = valid.replace("clear(@mutable other);", "clear(@mutable choice);");
+    assert!(
+        !matches!(
+            crate::judge(Ok(storage_fixture(&overwritten_case))).unwrap(),
+            crate::RouteVerdict::Accepted(_)
+        ),
+        "mutating choice after saving its case predicate must still reject payload access"
+    );
+
+    let wrong_restore = valid.replace("restore(kept, 42);", "restore(kept, 99);");
+    assert!(
+        matches!(
+            crate::judge(Ok(storage_fixture(&wrong_restore))).unwrap(),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "restoring the wrong value through a retained reference must fail the downstream requirement"
+    );
+
+    let wrong_direct_store = valid.replace("$kept2 = 42;", "$kept2 = 99;");
+    assert!(
+        matches!(
+            crate::judge(Ok(storage_fixture(&wrong_direct_store))).unwrap(),
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "storing the wrong value directly through a retained reference must fail the downstream requirement"
+    );
+}
+
+#[test]
+fn owned_cleanup_judges_shared_and_mutable_view_payloads() {
+    // A `dropped by` value carrying a shared element view cannot mutate the
+    // caller's backing array, so pre-drop element facts survive cleanup.
+    let shared_view = r#"
+        data SharedHolder<'a> dropped by release_shared {
+            items: @'a [u64];
+            flag: u32;
+        }
+        machine release_shared<'a>(holder: SharedHolder<'a>) {
+            mutable copy: SharedHolder<'a> = holder;
+            copy.flag = 1u32;
+            let { items as _, flag as _ } = move copy;
+        }
+        machine require_ten(value: u64) -> u64 requires value == 10u64 { value }
+        machine entry() -> u64 {
+            let items: [u64; 2] = [10u64, 20u64];
+            let _: u64 = scoped(@items);
+            require_ten(items[0])
+        }
+        machine scoped(buf: @[u64; 2]) -> u64 {
+            let holder: SharedHolder = SharedHolder { items: @buf[..], flag: 0u32 };
+            holder.items[0]
+        }
+    "#;
+    let verdict = crate::judge(Ok(storage_fixture(shared_view))).unwrap();
+    assert!(
+        matches!(verdict, crate::RouteVerdict::Accepted(_)),
+        "shared view payload in dropped-by value must be accepted and preserve backing facts: {verdict:?}"
+    );
+
+    // A `dropped by` value carrying a mutable byte view can overwrite the
+    // caller's backing array on cleanup: a fresh post-drop read compiles,
+    // while relying on the stale pre-drop element value is rejected.
+    let mutable_view_valid = r#"
+        data MutableHolder<'a> dropped by release_mutable {
+            bytes: @'a mutable [u8];
+        }
+        machine release_mutable<'a>(holder: MutableHolder<'a>) {
+            let { bytes } = move holder;
+            transition bytes.length > 0 {
+                true -> write_first(bytes),
+                false -> finish()
+            }
+            machine write_first(target: @mutable [u8]) requires target.length > 0 {
+                target[0] = 99u8;
+            }
+            machine finish() {}
+        }
+        machine require_ten(value: u8) -> u8 requires value == 10u8 { value }
+        machine entry() -> u8 {
+            mutable bytes: [u8; 2] = [10u8, 20u8];
+            let _: u8 = match true {
+                true -> {
+                    let _holder: MutableHolder = MutableHolder { bytes: @mutable bytes[..] };
+                    0u8
+                },
+                false -> 0u8
+            };
+            bytes[0]
+        }
+    "#;
+    let verdict = crate::judge(Ok(storage_fixture(mutable_view_valid))).unwrap();
+    assert!(
+        matches!(verdict, crate::RouteVerdict::Accepted(_)),
+        "mutable view payload in dropped-by value must be judged instead of refused as unsupported: {verdict:?}"
+    );
+
+    // Negative twin: asserting the pre-drop value `bytes[0] == 10u8` after
+    // `MutableHolder` runs `release_mutable` on the edge into `after` must be
+    // rejected because cleanup records an overwrite on `bytes`.
+    let mutable_view_stale = mutable_view_valid.replace("bytes[0]", "require_ten(bytes[0])");
+    let stale_verdict = crate::judge(Ok(storage_fixture(&mutable_view_stale))).unwrap();
+    assert!(
+        matches!(
+            stale_verdict,
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "mutable view cleanup must invalidate pre-drop backing facts on the cleanup edge: {stale_verdict:?}"
+    );
+}

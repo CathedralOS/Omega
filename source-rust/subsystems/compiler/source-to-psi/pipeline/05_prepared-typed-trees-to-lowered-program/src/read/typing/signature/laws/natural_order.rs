@@ -17,7 +17,8 @@ impl<'p> Converter<'p, '_> {
         id: MachineId,
         formals: &[(TermHandle, u32)],
     ) -> Checked<Within> {
-        let not_ranked = || unserved(id, "law that cites itself without a ranking on one formal");
+        let not_ranked =
+            || reject_signature(id, "law that cites itself without a ranking on one formal");
         let ranking = self
             .program
             .signatures
@@ -81,7 +82,7 @@ impl<'p> Converter<'p, '_> {
             (0..shape.cases()).find(|&case| shape.arity(case) == 0),
             (0..shape.cases()).find(|&case| shape.arity(case) == 1),
         ) else {
-            return Err(unserved(id, "fuel without a zero and a successor"));
+            return Err(reject_signature(id, "fuel without a zero and a successor"));
         };
         let all = types.len();
         let count = self.formals(id)?.len();
@@ -380,13 +381,16 @@ impl<'p> Converter<'p, '_> {
     ) -> Checked<([TermHandle; 2], TermHandle, TermHandle)> {
         let SignatureEntryKind::Data { shape, .. } = &self.signature.entries[data as usize].kind
         else {
-            return Err(unserved(id, "natural order over a value without cases"));
+            return Err(reject_signature(
+                id,
+                "natural order over a value without cases",
+            ));
         };
         let (Some(zero), Some(successor)) = (
             (0..shape.cases()).find(|&case| shape.arity(case) == 0),
             (0..shape.cases()).find(|&case| shape.arity(case) == 1),
         ) else {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "natural order over data without zero and successor",
             ));
@@ -443,7 +447,7 @@ impl<'p> Converter<'p, '_> {
                 }
             }
         }
-        Err(unserved(id, lemma.refused))
+        Err(reject_signature(id, lemma.refused))
     }
 
     /// The body of a machine on fuel with a unit of fuel left, guarded: by
@@ -559,7 +563,7 @@ impl<'p> Converter<'p, '_> {
     /// be checked under, and its machine is refused.
     pub(super) fn natural_order(&mut self, id: MachineId, data: u32) -> Checked<u32> {
         let refused = || {
-            unserved(
+            reject_signature(
                 id,
                 "recursive call at a computed value whose data has no natural order: no machine read so far is the truncated subtraction `saturating_sub` that spells it",
             )
@@ -700,7 +704,7 @@ impl<'p> Converter<'p, '_> {
                 let case = (0..shape.cases())
                     .find(|&case| shape.arity(case) == 0)
                     .ok_or_else(|| {
-                        unserved(
+                        reject_signature(
                             id,
                             "mathematical machine recursing on fuel whose result has no case without fields",
                         )
@@ -710,7 +714,7 @@ impl<'p> Converter<'p, '_> {
             }
             SignatureEntryKind::Record {
                 strict_conditions, ..
-            } if *strict_conditions != 0 => Err(unserved(
+            } if *strict_conditions != 0 => Err(reject_signature(
                 id,
                 "fuel recursion needs a checked initial value of its constrained result",
             )),
@@ -718,7 +722,7 @@ impl<'p> Converter<'p, '_> {
                 let mut values = Vec::with_capacity(fields.len());
                 for field in fields.clone() {
                     let Term::Constant { declaration, .. } = self.signature.arena.get(field) else {
-                        return Err(unserved(
+                        return Err(reject_signature(
                             id,
                             "fuel recursion needs a checked initial value of its dependent result",
                         ));
@@ -727,12 +731,12 @@ impl<'p> Converter<'p, '_> {
                 }
                 let (&last, before) = values
                     .split_last()
-                    .ok_or_else(|| unserved(id, "mathematical record with no field"))?;
+                    .ok_or_else(|| reject_signature(id, "mathematical record with no field"))?;
                 Ok(before.iter().rev().fold(last, |second, &first| {
                     self.signature.arena.insert(Term::Pair { first, second })
                 }))
             }
-            _ => Err(unserved(
+            _ => Err(reject_signature(
                 id,
                 "mathematical machine recursing on fuel with a result that is no data",
             )),

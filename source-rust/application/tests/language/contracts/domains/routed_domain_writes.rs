@@ -116,3 +116,42 @@ fn issuance_alone_allows_an_ordinary_field_write() {
     );
     assert!(ok, "{report}");
 }
+
+#[test]
+fn a_selected_scalar_observation_preserves_a_write_sealed_ticket() {
+    let policy = DECLARATIONS.replace("WRITERS", "[]");
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "sealed_observation" };
+    Build::select_provider::<|app|::Clock, |app|::ClockProvider>(builder, linux_x86_64);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#;
+    for (loan, extra, allowed) in [
+        ("@", "", true),
+        ("@mutable ", "ticket.amount = 0u32;", false),
+    ] {
+        let main = format!(
+            r#"{policy}
+public boundary trait Clock {{ machine tick() -> u32 reaches none; }}
+public ClockProvider satisfies Clock {{ machine tick() -> u32 {{ 0u32 }} }}
+machine observe(ticket: {loan}Ticket in Stamped) -> u32 {{
+    let tick: u32 = Clock::tick();
+    {extra}
+    ticket.amount +% tick
+}}
+public machine main() {{
+    mutable ticket: Ticket in Stamped = stamp(Ticket {{ amount: 8u32 }});
+    _ = observe({loan}ticket);
+}}"#
+        );
+        let (ok, report) = project::check(
+            "sealed-observation",
+            &[("main.omg", main.as_str()), ("build.omg", build)],
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{report}");
+        }
+    }
+}

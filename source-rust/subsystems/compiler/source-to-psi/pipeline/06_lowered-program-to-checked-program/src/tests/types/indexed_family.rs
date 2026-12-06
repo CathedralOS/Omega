@@ -76,9 +76,12 @@ fn unproved(verdicts: &[RouteVerdict]) -> &UnprovedLaw {
 fn refused(verdicts: &[RouteVerdict]) -> Vec<&str> {
     verdicts
         .iter()
-        .filter_map(|verdict| match verdict {
-            RouteVerdict::FallBack(refusal) => Some(refusal.detail.as_str()),
-            _ => None,
+        .flat_map(|verdict| match verdict {
+            RouteVerdict::Rejected { violations, .. } => violations
+                .iter()
+                .map(|violation| violation.statement.as_str())
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
         })
         .collect()
 }
@@ -691,8 +694,9 @@ fn a_theorem_ranked_on_its_evidence_is_cited_only_at_a_part_of_it() {
     assert!(!source.contains(CITATION));
     let verdicts = judged(&source);
     assert!(
-        refused(&verdicts).iter().any(|detail| detail
-            .contains("machine step of a theorem that cites it at other than a child")),
+        refused(&verdicts)
+            .iter()
+            .any(|detail| detail.contains("step of a theorem that cites it at other than a child")),
         "{verdicts:?}"
     );
 }

@@ -38,11 +38,10 @@ Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
 Positive and negative twin tests live in `source/mark3/pass4_emit/emit_test.omg`.
 */
 
-use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/constant_bytes.omg;
-use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_foundation}/check_state.omg as chk;
 use regalloc.omg as ra;
 use unwind_debug.omg as ud;
 
@@ -153,8 +152,8 @@ public machine lifecycle_example() -> bool terminates? {
     _ = |fir|::push_inst(@mutable ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U8, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_block(@mutable ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
     ir.ok = true;
-    let chk_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
-    let emit_ok: bool = chk_ok && emit_x64(@prog, @ir, @cs, ABI_WIN64, @mutable out);
+    cs.ok = true;
+    let emit_ok: bool = emit_x64(@prog, @ir, @cs, ABI_WIN64, @mutable out);
     emit_ok && out.ok && out.len > 0 && out.len <= 16 && out.bytes[out.len - 1] == 195 // 0xC3 = ret (frameless leaf!)
 }
 
@@ -2761,6 +2760,8 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
     transition {
         vb > 16777216 || ins.arg0 > |fir|::MAX_VALS || ins.arg1 > |fir|::MAX_VALS || ins.dst > |fir|::MAX_VALS -> false,
         is_con && abi == ABI_SYSV64 -> do_con_io_sysv(out, vb, ins),
+        // The remaining operations call Windows imports or fixed PE runtime stubs.
+        abi != ABI_WIN64 -> false,
         is_con -> do_con_io_win64(out, vb, ins),
         io_kind == |fir|::IO_CMDLINE_READ -> do_cmdline_win64(out, vb, ins),
         (io_kind == |fir|::IO_FS_OPEN || io_kind == |fir|::IO_FS_CREATE || io_kind == |fir|::IO_FS_CREATE_NEW) && call_sret_off > 8 -> do_fs_open_win64(out, vb, ins, call_sret_off),
@@ -4916,56 +4917,60 @@ machine emit_tail_call_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pl
 }
 
 public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, abi: u8, out: @mutable OutputBuffer) -> bool terminates? {
+    mutable plan: |ra|::RegAllocPlan;
+    emit_x64_append_plan(prog, ir, cs, abi, @mutable plan, out)
+}
+
+public machine emit_x64_append_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool terminates? {
     // Safety gate: never emit bytes unless Pass 3 returned CheckState.ok == true.
     transition ir.ok && cs.ok && ir.place_count <= |fir|::MAX_PLACES && ir.val_count <= |fir|::MAX_VALS && ir.block_count > 0 && ir.block_count < |fir|::MAX_BLOCKS && (abi == ABI_WIN64 || abi == ABI_SYSV64) {
-        true -> record_decl(prog, ir, abi, out),
+        true -> record_decl(prog, ir, abi, plan, out),
         _ -> false
     }
 
-    machine record_decl(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, out: @mutable OutputBuffer) -> bool
+    machine record_decl(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool
     requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS terminates? {
         let did: u64 = ir.decl_id;
         let start_fix: u64 = out.fixup_count;
         transition did > 0 && did < |arena|::MAX_DECLS {
-            true -> set_decl_off(prog, ir, did, start_fix, abi, out),
-            _ -> begin_emit(prog, ir, start_fix, abi, out)
+            true -> set_decl_off(prog, ir, did, start_fix, abi, plan, out),
+            _ -> begin_emit(prog, ir, start_fix, abi, plan, out)
         }
     }
 
-    machine set_decl_off(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, start_fix: u64, abi: u8, out: @mutable OutputBuffer) -> bool
+    machine set_decl_off(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, start_fix: u64, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool
     requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS, did < |arena|::MAX_DECLS terminates? {
         // M11 complete erasure: theorem machines & math decls emit 0 bytes and no symbol entry!
         transition (prog.decl_proof_flags[did] & |arena|::FLAG_IS_THEOREM) != 0 || prog.decls[did].kind != |arena|::DECL_MACHINE {
             true -> true,
-            _ -> record_and_emit(prog, ir, did, start_fix, abi, out)
+            _ -> record_and_emit(prog, ir, did, start_fix, abi, plan, out)
         }
     }
 
-    machine record_and_emit(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, start_fix: u64, abi: u8, out: @mutable OutputBuffer) -> bool
+    machine record_and_emit(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, start_fix: u64, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool
     requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS, did < |arena|::MAX_DECLS terminates? {
         out.decl_offsets[did] = out.len;
         out.decl_emitted[did] = 1;
         out.dirty_decl_max = match did > out.dirty_decl_max { true -> did, _ -> out.dirty_decl_max };
-        begin_emit(prog, ir, start_fix, abi, out)
+        begin_emit(prog, ir, start_fix, abi, plan, out)
     }
 
-    machine begin_emit(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, start_fix: u64, abi: u8, out: @mutable OutputBuffer) -> bool
+    machine begin_emit(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, start_fix: u64, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool
     requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS terminates? {
         let vb: u64 = val_base(ir);
         transition vb <= 16777216 {
-            true -> alloc_frame(prog, ir, vb, start_fix, abi, out),
+            true -> alloc_frame(prog, ir, vb, start_fix, abi, plan, out),
             _ -> false
         }
     }
 
-    machine alloc_frame(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, start_fix: u64, abi: u8, out: @mutable OutputBuffer) -> bool
+    machine alloc_frame(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, start_fix: u64, abi: u8, plan: @mutable |ra|::RegAllocPlan, out: @mutable OutputBuffer) -> bool
     requires vb <= 16777216, ir.val_count <= |fir|::MAX_VALS terminates? {
         let fp: FramePlan = scan_frame_plan(prog, ir, abi);
         let ret_sz: u64 = ret_type_byte_size(prog, ir.decl_id, ir.ret_type);
         let self_sret: bool = needs_sret(abi, ir.ret_type, ret_sz);
         let arch: u8 = match abi == ABI_WIN64 { true -> |ra|::ARCH_X64_WIN, _ -> |ra|::ARCH_X64_SYSV };
-        mutable plan: |ra|::RegAllocPlan;
-        |ra|::plan_regalloc(prog, ir, arch, self_sret, @mutable plan);
+        |ra|::plan_regalloc(prog, ir, arch, self_sret, plan);
         let vals_end: u64 = vb + ir.val_count * 8;
         let sret_save_off: u64 = match self_sret { true -> (vals_end + 8), _ -> 0 };
         let after_self_sret: u64 = match self_sret { true -> (vals_end + 8), _ -> vals_end };
@@ -4983,7 +4988,7 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         };
         let raw_bytes: u64 = after_call_sret + cs_bytes + out_area + 16;
         transition raw_bytes <= 33554432 {
-            true -> do_prol(prog, ir, @plan, vb, raw_bytes, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
+            true -> do_prol(prog, ir, plan, vb, raw_bytes, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
             _ -> false
         }
     }
@@ -6587,7 +6592,6 @@ public machine emit_win64_prologue_checked(out: @mutable OutputBuffer, frame_byt
 
 public machine emit_x64_append_debug(
     src: @[u8],
-    ts: @|lex|::TokenStream,
     prog: @|arena|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
@@ -6600,13 +6604,12 @@ public machine emit_x64_append_debug(
     let start_off: u64 = out.len;
     let ok_emit: bool = emit_x64_append(prog, ir, cs, abi, out);
     transition ok_emit && out.len >= start_off {
-        true -> record_meta(src, ts, prog, ir, abi, file_id, start_off, out, ut, lm),
+        true -> record_meta(src, prog, ir, abi, file_id, start_off, out, ut, lm),
         _ -> false
     }
 
     machine record_meta(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         abi: u8,
@@ -6620,13 +6623,12 @@ public machine emit_x64_append_debug(
         let code_len: u64 = out.len - start_off;
         transition code_len == 0 {
             true -> true, // Erased theorem/math decl emits 0 bytes
-            _ -> do_record(src, ts, prog, ir, abi, file_id, start_off, code_len, out, ut, lm)
+            _ -> do_record(src, prog, ir, abi, file_id, start_off, code_len, out, ut, lm)
         }
     }
 
     machine do_record(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         abi: u8,
@@ -6639,14 +6641,13 @@ public machine emit_x64_append_debug(
     ) -> bool terminates? {
         let vb: u64 = val_base(ir);
         transition vb <= 16777216 && ir.val_count <= |fir|::MAX_VALS && start_off <= OUT_BUF_CAP && code_len <= OUT_BUF_CAP {
-            true -> do_record_bounded(src, ts, prog, ir, abi, file_id, start_off, code_len, vb, out, ut, lm),
+            true -> do_record_bounded(src, prog, ir, abi, file_id, start_off, code_len, vb, out, ut, lm),
             _ -> false
         }
     }
 
     machine do_record_bounded(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         abi: u8,
@@ -6697,14 +6698,13 @@ public machine emit_x64_append_debug(
             is_leaf
         );
         transition ok_u {
-            true -> record_blocks(src, ts, prog, ir, file_id, out, lm, 1, |ud|::line_cursor_init()),
+            true -> record_blocks(src, prog, ir, file_id, out, lm, 1, |ud|::line_cursor_init()),
             _ -> false
         }
     }
 
     machine record_blocks(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         file_id: u16,
@@ -6714,14 +6714,13 @@ public machine emit_x64_append_debug(
         cur: |ud|::LineCursor
     ) -> bool terminates? {
         transition bi <= ir.block_count && bi < |fir|::MAX_BLOCKS {
-            true -> step_blk(src, ts, prog, ir, file_id, out, lm, bi, cur),
+            true -> step_blk(src, prog, ir, file_id, out, lm, bi, cur),
             _ -> true
         }
     }
 
     machine step_blk(
         src: @[u8],
-        ts: @|lex|::TokenStream,
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         file_id: u16,
@@ -6732,37 +6731,37 @@ public machine emit_x64_append_debug(
     ) -> bool
     requires bi < |fir|::MAX_BLOCKS terminates? {
         let b: |fir|::Block = ir.blocks[bi];
-        let byte_pos: u64 = find_block_byte_pos(ts, prog, ir, b.first_inst, b.inst_count);
+        let byte_pos: u64 = find_block_byte_pos(prog, ir, b.first_inst, b.inst_count);
         let next_cur: |ud|::LineCursor = |ud|::line_cursor_advance(src, cur, byte_pos);
         let ok_l: bool = |ud|::record_line_entry(lm, (out.block_offsets[bi] & 4294967295) as u32, next_cur.line, next_cur.col, file_id);
         transition ok_l {
-            true -> record_blocks(src, ts, prog, ir, file_id, out, lm, bi + 1, next_cur),
+            true -> record_blocks(src, prog, ir, file_id, out, lm, bi + 1, next_cur),
             _ -> false
         }
     }
 
-    machine find_block_byte_pos(ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, fi: u64, ic: u64) -> u64 terminates? {
+    machine find_block_byte_pos(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, fi: u64, ic: u64) -> u64 terminates? {
         let end_i: u64 = match fi <= |fir|::MAX_INSTS && ic <= |fir|::MAX_INSTS && fi + ic <= |fir|::MAX_INSTS { true -> (fi + ic), _ -> |fir|::MAX_INSTS };
-        let tok_pos: u64 = scan_tok(ts, ir, fi, end_i);
+        let tok_pos: u64 = scan_tok(ir, fi, end_i);
         match tok_pos > 0 {
             true -> tok_pos,
             _ -> decl_fallback_pos(prog, ir.decl_id)
         }
     }
 
-    machine scan_tok(ts: @|lex|::TokenStream, ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64 terminates? {
+    machine scan_tok(ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64 terminates? {
         transition i < end_i && i < |fir|::MAX_INSTS {
-            true -> check_tok(ts, ir, i, end_i),
+            true -> check_tok(ir, i, end_i),
             _ -> 0
         }
     }
 
-    machine check_tok(ts: @|lex|::TokenStream, ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64
+    machine check_tok(ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64
     requires i < |fir|::MAX_INSTS terminates? {
         let st: u64 = ir.insts[i].src_tok as u64;
         transition st > 0 {
             true -> st,
-            _ -> scan_tok(ts, ir, i + 1, end_i)
+            _ -> scan_tok(ir, i + 1, end_i)
         }
     }
 

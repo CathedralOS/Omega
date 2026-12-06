@@ -130,7 +130,7 @@ impl<'a> Permissions<'a> {
         }.ok_or_else(|| failure(caller,
             "memory access call has no supported original invocation"))
     }
-    fn descriptor(&self, identity: MachineId) -> Judged<&DescriptorMachine> {
+    fn descriptor(&self, identity: MachineId) -> Judged<&'a DescriptorMachine> {
         self.by_id
             .binary_search_by_key(&identity, |row| row.id)
             .map(|index| self.by_id[index])
@@ -944,6 +944,75 @@ impl<'a> Permissions<'a> {
         }
         Ok(())
     }
+    /// A public operation whose published contract excludes writes cannot
+    /// violate a writer rule. Read and observation requirements need their
+    /// own evidence, even when no writes can occur.
+    fn accesses_through_read_only_calls(
+        &mut self,
+        machine: MachineId,
+    ) -> Judged<Option<Vec<(DescriptorPosition, usize)>>> {
+        let descriptor = self.descriptor(machine)?;
+        let mut sites = Vec::new();
+        for (position, call) in descriptor.known_invocations() {
+            if call.callee().is_some()
+                || descriptor
+                    .activation_access(*position, call.owner)
+                    .is_some()
+            {
+                continue;
+            }
+            // A shared argument can still carry writable referents or atomic
+            // storage. Only an observation with no arguments has no such route.
+            let operation = self
+                .block(machine, position.0)?
+                .operations
+                .get(position.1 as usize);
+            let observation = operation.is_some_and(|op| {
+                call.owner == terminal_psi::InvocationOwner::Operation(op.id)
+                    && matches!(
+                        &op.kind,
+                        OperationKind::BoundaryCall { arguments, structural_arguments, completion_receipts, .. }
+                        if arguments.is_empty() && structural_arguments.is_empty() && completion_receipts.is_empty()
+                    )
+            });
+            if observation
+                && matches!(
+                    &call.target,
+                    crate::descriptor_results::DescriptorInvocationTarget::Provider {
+                        write_effect: crate::descriptor_results::ProviderWriteEffect::None,
+                        invalidates_contents: false,
+                        effects,
+                        ..
+                    } if effects.is_empty()
+                )
+                && descriptor
+                    .private_storage
+                    .read_only_boundary_calls
+                    .binary_search(position)
+                    .is_ok()
+            {
+                sites.push((*position, call.owner));
+                continue;
+            }
+            let public = self
+                .original_call(machine, *position, call.owner)
+                .ok()
+                .and_then(|call| call.required_contract)
+                .and_then(|id| self.module.declaration_contract(id));
+            // The public write ceiling belongs to the requirement. A selected
+            // implementation's private frame cannot close an unpublished ceiling.
+            if !public.is_some_and(|header| header.published_writes.as_deref() == Some(&[])) {
+                return Ok(None);
+            }
+            sites.push((*position, call.owner));
+        }
+        sites.sort_unstable();
+        sites.dedup();
+        self.analysis
+            .direct_accesses_outside_checked_calls(machine, &sites)
+            .map_err(|detail| failure(machine, detail))
+    }
+
     fn operation(
         &mut self,
         machine: MachineId,
@@ -1455,6 +1524,24 @@ pub(super) fn validate(
         .sort_by_key(|row| (row.0, row.1, row.2, row.3));
     // A dependency used only to recover the worker's eventual result is not
     // an executing helper. Charge the worker's own accesses only when stepped.
+    let only_writer_rules = module
+        .types
+        .structural_domains
+        .iter()
+        .filter_map(|domain| domain.access_policy.as_ref())
+        .chain(
+            module
+                .types
+                .scalar_qualifications
+                .domains
+                .iter()
+                .filter_map(|domain| domain.access_policy.as_ref()),
+        )
+        .all(|policy| {
+            policy.readers.is_empty()
+                && policy.observations.is_empty()
+                && policy.reach.services().len() == 0
+        });
     let mut checked = std::collections::BTreeSet::new();
     while let Some(identity) = roots.pop() {
         if !checked.insert(identity) {
@@ -1468,23 +1555,32 @@ pub(super) fn validate(
         {
             Some(frame) => frame.to_vec(),
             None => {
-                // A helper inherits its callers' access rules. Its local proof
-                // can only account for this standalone generic declaration.
-                if permissions.incoming.iter().any(|row| row.0 == identity) {
-                    return Err(unresolved());
+                let read_only = if only_writer_rules {
+                    permissions.accesses_through_read_only_calls(identity)?
+                } else {
+                    None
+                };
+                if let Some(frame) = read_only {
+                    frame
+                } else {
+                    // A helper inherits its callers' access rules. Its local proof
+                    // can only account for this standalone generic declaration.
+                    if permissions.incoming.iter().any(|row| row.0 == identity) {
+                        return Err(unresolved());
+                    }
+                    let sites = isolated_requirement::sites(
+                        module,
+                        permissions.machine(identity)?,
+                        permissions.descriptor(identity)?,
+                        static_parameters,
+                    )
+                    .ok_or_else(unresolved)?;
+                    permissions
+                        .analysis
+                        .accesses_outside_isolated_calls(identity, &sites)
+                        .map_err(|detail| failure(identity, detail))?
+                        .ok_or_else(unresolved)?
                 }
-                let sites = isolated_requirement::sites(
-                    module,
-                    permissions.machine(identity)?,
-                    permissions.descriptor(identity)?,
-                    static_parameters,
-                )
-                .ok_or_else(unresolved)?;
-                permissions
-                    .analysis
-                    .accesses_outside_isolated_calls(identity, &sites)
-                    .map_err(|detail| failure(identity, detail))?
-                    .ok_or_else(unresolved)?
             }
         };
         for (position, input) in accesses {

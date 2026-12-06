@@ -17,7 +17,7 @@ machine character(reader: @mutable Reader) -> i32 reaches |process_authority|::S
         let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition byte { |console|::ByteRead::Error -> -2, |console|::ByteRead::Eof -> -1, |console|::ByteRead::Byte { value } -> budget(reader, value) }
     }
-    machine budget(reader: @mutable Reader, value: i32) -> i32 terminates? {
+    machine budget(reader: @mutable Reader, value: i32) -> i32 requires reader.consumed >= 0 && reader.consumed <= 4096 terminates? {
         transition reader.consumed < 4096 { true -> counted(reader, value), false -> -2 }
     }
     machine counted(reader: @mutable Reader, value: i32) -> i32 requires reader.consumed >= 0 && reader.consumed < 4096 terminates? {

@@ -1307,7 +1307,14 @@ impl<'a> Storage<'a> {
         concerns: Construct,
     ) -> Checked<Backing> {
         self.optional_backing(references, place, block, before, concerns, false)?
-            .ok_or_else(|| self.unsupported(concerns, "captured storage family is empty"))
+            .ok_or_else(|| {
+                refusal(
+                    RefusalReason::Unestablished,
+                    self.machine,
+                    concerns,
+                    "captured storage family is empty",
+                )
+            })
     }
 
     /// Use a native formation as a symbolic name for its referent when the
@@ -1348,6 +1355,12 @@ impl<'a> Storage<'a> {
         let suffix = &subject.segments[crossing + 1..];
         let mut regions = Vec::with_capacity(origins.len());
         for source in origins {
+            if matches!(
+                source,
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty)
+            ) {
+                continue;
+            }
             let DescriptorSourceOrigin::Backing(origin) = source else {
                 return Ok(None);
             };
@@ -1438,7 +1451,7 @@ impl<'a> Storage<'a> {
             let (storage, exact) = if local
                 && let Some(path) = projection
                     .validate_captured_storage_address(|_| true)
-                    .map_err(|detail| self.unsupported(concerns, detail))?
+                    .map_err(|detail| self.foreign(concerns, detail))?
             {
                 let mut path_to_value = vec![StructuralPathSegment::Referent];
                 path_to_value.extend(path);
@@ -1458,9 +1471,12 @@ impl<'a> Storage<'a> {
                 index_can_change_on_reentry: true,
             });
         }
+        if regions.is_empty() {
+            return Ok(None);
+        }
         Backing::captured(subject, regions, None)
             .map(Some)
-            .map_err(|detail| self.unsupported(concerns, detail))
+            .map_err(|detail| self.foreign(concerns, detail))
     }
 
     /// Like `backing`, returning `Ok(None)` when a conservative call write
@@ -1506,7 +1522,7 @@ impl<'a> Storage<'a> {
                 }
                 return Backing::union(place, parts)
                     .map(Some)
-                    .map_err(|detail| self.unsupported(concerns, detail));
+                    .map_err(|detail| self.foreign(concerns, detail));
             }
             return Err(self.unsupported(
                 concerns,
@@ -1519,7 +1535,7 @@ impl<'a> Storage<'a> {
         }
         .descriptor_location()
         .ok_or_else(|| {
-            self.unsupported(
+            self.foreign(
                 concerns,
                 "reference backing has no complete descriptor coordinate",
             )
@@ -1539,7 +1555,7 @@ impl<'a> Storage<'a> {
                     .native_referent_backing(references, place, at, concerns)?
                     .map(Some)
                     .ok_or_else(|| {
-                        self.unsupported(concerns, "native reference has no current typed referent")
+                        self.foreign(concerns, "native reference has no current typed referent")
                     });
             }
             Ok(Some(addresses)) => addresses,
@@ -1604,6 +1620,47 @@ impl<'a> Storage<'a> {
         };
         self.captured_backing(place, suffix, addresses, owner, concerns)
             .map(Some)
+    }
+
+    /// Expands any `RuntimeIndex` into a fixed array of literal length (`<= 64`)
+    /// into its finite list of concrete descriptor locations, returning `Ok(None)`
+    /// if an unexpandable segment remains or the expansion exceeds 64 slots.
+    pub(super) fn descriptor_locations(
+        &self,
+        place: &Lineage,
+        concerns: Construct,
+    ) -> Checked<Option<Vec<terminal_semantics::descriptor_lifetimes::DescriptorLocation>>> {
+        const MAX_EXPANDED_LOCATIONS: usize = 64;
+        if let Some(location) = place.descriptor_location() {
+            return Ok(Some(vec![location]));
+        }
+        let mut expanded = Vec::new();
+        let mut pending = vec![place.clone()];
+        while let Some(current) = pending.pop() {
+            if let Some(location) = current.descriptor_location() {
+                if expanded.len() >= MAX_EXPANDED_LOCATIONS {
+                    return Ok(None);
+                }
+                expanded.push(location);
+                continue;
+            }
+            let Some(split) = current
+                .segments
+                .iter()
+                .position(|segment| matches!(segment, Segment::RuntimeIndex { .. }))
+            else {
+                return Ok(None);
+            };
+            let Some(elements) = self.selected_reference_elements(&current, split, concerns)?
+            else {
+                return Ok(None);
+            };
+            if expanded.len() + pending.len() + elements.len() > MAX_EXPANDED_LOCATIONS {
+                return Ok(None);
+            }
+            pending.extend(elements);
+        }
+        Ok((!expanded.is_empty()).then_some(expanded))
     }
 
     /// The places a runtime selector at `segments[split]` may name when it
@@ -1831,7 +1888,7 @@ impl<'a> Storage<'a> {
         let mut regions = Vec::with_capacity(addresses.len());
         for origin in addresses {
             let DescriptorCallOrigin::Argument { source, projection } = &origin else {
-                return Err(self.unsupported(
+                return Err(self.foreign(
                     concerns,
                     "reference backing is not an original storage address",
                 ));
@@ -1844,7 +1901,7 @@ impl<'a> Storage<'a> {
                 {
                     None
                 }
-                Err(detail) => return Err(self.unsupported(concerns, detail)),
+                Err(detail) => return Err(self.foreign(concerns, detail)),
             };
             let cell = if retained.is_none() || projection.index_captures().next().is_some() {
                 self.fixed_array_cell(*source, projection, concerns)?
@@ -1865,10 +1922,9 @@ impl<'a> Storage<'a> {
             } else if projection.stripped_reference_origin_path().is_some() {
                 (self.stored_beneath(*source, &[], &[], concerns)?, false)
             } else {
-                return Err(self.unsupported(
-                    concerns,
-                    "internal compiler error: captured borrow scope has no enclosing storage",
-                ));
+                return Err(
+                    self.foreign(concerns, "captured borrow scope has no enclosing storage")
+                );
             };
             let mut index_can_change_on_reentry = false;
             for (selector, (block, _)) in projection.index_captures() {
@@ -1892,8 +1948,7 @@ impl<'a> Storage<'a> {
                 index_can_change_on_reentry,
             });
         }
-        Backing::captured(subject, regions, owner)
-            .map_err(|detail| self.unsupported(concerns, detail))
+        Backing::captured(subject, regions, owner).map_err(|detail| self.foreign(concerns, detail))
     }
 }
 

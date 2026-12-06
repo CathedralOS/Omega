@@ -294,7 +294,7 @@ machine build_entry(session: @mutable Session, other: @Session) { session.name =
 machine same<'a>(view: @'a [u8]) -> @'a [u8] { view }
 "#
         ),
-        "typing call that gives one lifetime two regions while reading the body of `build_entry`"
+        "rejected"
     );
     assert_eq!(
         verdict(
@@ -304,13 +304,12 @@ machine build_entry(session: @mutable Session, name: @[u8]) { session.name = sam
 machine same<'a>(view: @'a [u8]) -> @'a [u8] { view }
 "#
         ),
-        "typing call that gives one lifetime two regions while reading the body of `build_entry`"
+        "rejected"
     );
 }
 
-/// One lifetime stands for one region at a call. There are no "general
-/// authored outlives bounds" to relate two, so views of two regions passed
-/// for one lifetime are refused; a literal is within every region.
+/// The destination field fixes the lifetime of the result. A literal can
+/// supply that lifetime. An independent input view cannot promise it.
 #[test]
 fn one_lifetime_is_not_given_two_regions() {
     let both = "machine both<'a>(left: @'a [u8], right: @'a [u8]) -> @'a [u8] { left }";
@@ -332,7 +331,7 @@ machine build_entry<'s>(session: @mutable Session<'s>, other: @Session<'s>, name
 {both}
 "#
         )),
-        "typing call that gives one lifetime two regions while reading the body of `build_entry`"
+        "rejected"
     );
 }
 

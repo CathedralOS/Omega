@@ -1,7 +1,5 @@
 # Bounded cubic powder diffraction indexing
 
-See [scientific validation](../README.md) for the current status of this sample’s Rust execution driver.
-
 Input is whitespace-separated `wavelength peak_count angular_tolerance` followed
 by 3–6 strictly increasing **2θ angles in degrees**. Wavelength is 0.5–2.5 Å,
 angles lie strictly between 0 and 180°, and tolerance is strictly positive and
@@ -36,20 +34,21 @@ hypothesis; exit 2 means valid but incompatible input (count zero); exit 64 mean
 invalid input with `error invalid input`. Exit 70 is an internal decimal-output
 invariant failure and must never appear on admitted scientific inputs.
 
-Run with the normal product route (activate the documented toolchain first):
+From the repository root, run the face-centred example and its reflection-bound control through the sample gate.
 
 ```sh
-omega packages update --project samples/cli/scientific/powder_diffraction_indexing --target linux_x86_64
-omega run samples/cli/scientific/powder_diffraction_indexing/main.omg < samples/cli/scientific/powder_diffraction_indexing/input.txt
+mbx xtask sample-gate --target linux_x86_64 --filter samples/programs/scientific/powder_diffraction_indexing
 ```
 
-Complete any generated exact package decisions through ordinary review/resume. The
-validator compiles its auxiliary observer from the same producer's retained
-libraries, publishes the actual admitted native product, captures native and
-canonical Terminal numerical output, and compares both with immutable independent
-70-digit expectations within 1e-7. Its per-case wall clock and explicit sponsor
-work bound execution. Source-invalid reflection rank 8 must reject before runtime.
-`validation/oracle.json` and its input hashes were frozen before Omega execution.
+The gate compares the face-centred example with `expected_stdout.txt`. Its negative control indexes slot 8 of an eight-element array and must be rejected at that access. To run the same input through Psi, use the public driver from the sample directory. It writes the program output to stdout and reports `Psi exit 0` on stderr.
+
+```sh
+cd samples/programs/scientific/powder_diffraction_indexing
+omega run --target linux_x86_64 --build-input build.omg --build-input main.omg \
+    --build-input domain --build-input io build.omg < input.txt
+```
+
+The 31 cases in `data/` have independent 70-digit expectations in `validation/oracle.json`. Check its SHA-256 against `validation/oracle.sha256` and each input against the hash in the oracle. Compare the class, reflection indices, integer families and missing lines exactly for every hypothesis. Compare lattice, scale, predicted angles and signed residuals to an absolute tolerance of 1e-7 after converting the output’s 1e-12 units.
 
 Scientific references: the IUCr dictionary gives [Bragg's law](https://dictionary.iucr.org/Bragg%27s_law)
 and the P/I/F [integral reflection conditions](https://dictionary.iucr.org/Reflection_conditions).

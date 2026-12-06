@@ -237,7 +237,7 @@ impl<'a> Storage<'a> {
                     &[]
                 } else {
                     possible.get(&write.at).ok_or_else(|| {
-                        self.unsupported(
+                        self.foreign(
                             concerns,
                             "pending payload effect has no prepared backing account",
                         )
@@ -378,7 +378,7 @@ impl<'a> Storage<'a> {
         let concerns = Construct::Machine;
         let flow = references
             .flow(self.machine)
-            .map_err(|error| self.unsupported(concerns, &error.in_module(self.module)))?;
+            .map_err(|error| self.foreign(concerns, &error.in_module(self.module)))?;
         let mut predecessors = BTreeMap::<_, Vec<_>>::new();
         for (position, step) in &flow {
             for edge in &step.successors {
@@ -433,7 +433,7 @@ impl<'a> Storage<'a> {
                     .type_index
                     .descriptor_path(parameter.structural_type, &slot.path)
                     .ok_or_else(|| {
-                        self.unsupported(
+                        self.foreign(
                             concerns,
                             "incoming reference lost its pending-effect backing",
                         )
@@ -516,7 +516,7 @@ impl<'a> Storage<'a> {
                     .type_index
                     .descriptor_path(root, &input.path)
                     .ok_or_else(|| {
-                        self.unsupported(concerns, "escaping input has no exact storage path")
+                        self.foreign(concerns, "escaping input has no exact storage path")
                     })?;
                 let raw = self.stored_at(input.root, &path, concerns)?;
                 let is_pointer = match self.shape(&raw, concerns)? {
@@ -554,7 +554,9 @@ impl<'a> Storage<'a> {
                 for (carrier, is_pointer) in carriers {
                     let origins = references.symbolic_source_origins(self.machine, *at, &carrier);
                     if is_pointer && origins.as_ref().is_none_or(Vec::is_empty) {
-                        return Err(self.unsupported(
+                        return Err(crate::refusal(
+                            terminal_check_tables::RefusalReason::Unestablished,
+                            self.machine,
                             concerns,
                             "escaping pointer has no complete captured backing origins",
                         ));
@@ -570,12 +572,7 @@ impl<'a> Storage<'a> {
                                 .or_else(|| {
                                     projection.enclosing_storage().map(|region| region.path)
                                 })
-                                .ok_or_else(|| {
-                                    self.unsupported(
-                                        concerns,
-                                        "escaping pointer has no containing backing",
-                                    )
-                                })?;
+                                .unwrap_or_else(|| super::static_storage_prefix(&projection));
                             let raw = self.stored_at(source, &path, concerns)?;
                             backings.push(self.backing(
                                 references,
@@ -614,7 +611,7 @@ impl<'a> Storage<'a> {
                     backings.push(backing.clone());
                 }
                 let step = flow.get(&position).ok_or_else(|| {
-                    self.unsupported(
+                    self.foreign(
                         concerns,
                         "pending payload effect has an incomplete flow position",
                     )
@@ -687,55 +684,59 @@ impl<'a> Storage<'a> {
         if inventory.slots.is_empty() && inventory.unknown_contents.is_empty() {
             return Ok(PayloadInventory::default());
         }
-        let prefix = region.descriptor_location().ok_or_else(|| {
-            self.unsupported(concerns, "payload write has no captured descriptor path")
-        })?;
+        let prefixes = self
+            .descriptor_locations(region, concerns)?
+            .ok_or_else(|| {
+                self.unsupported(concerns, "payload write has no captured descriptor path")
+            })?;
         let root = self.root_type(region.root, concerns)?;
         let mut found = PayloadInventory::default();
-        for mut contents in inventory.unknown_contents {
-            let mut path = prefix.path.clone();
-            path.append(&mut contents.location.path);
-            if !may_upgrade && self.beneath_shared_reference(root, &path) {
-                continue;
+        for prefix in prefixes {
+            for contents in &inventory.unknown_contents {
+                let mut contents = contents.clone();
+                let mut path = prefix.path.clone();
+                path.append(&mut contents.location.path);
+                if !may_upgrade && self.beneath_shared_reference(root, &path) {
+                    continue;
+                }
+                contents.location = DescriptorLocation {
+                    root: region.root,
+                    path,
+                };
+                let mut carrier = contents.location.clone();
+                if carrier.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
+                    carrier.path.pop();
+                }
+                let path = descriptor_path(self.types, root, &carrier.path).ok_or_else(|| {
+                    self.foreign(concerns, "unknown payload lost its exact containing path")
+                })?;
+                found.unknown_contents.push(PendingPayloadWrite {
+                    carrier: self.stored_at(region.root, &path, concerns)?,
+                    contents,
+                });
             }
-            contents.location = DescriptorLocation {
-                root: region.root,
-                path,
-            };
-            let mut carrier = contents.location.clone();
-            if carrier.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
-                carrier.path.pop();
-            }
-            let path = descriptor_path(self.types, root, &carrier.path).ok_or_else(|| {
-                self.unsupported(concerns, "unknown payload lost its exact containing path")
-            })?;
-            found.unknown_contents.push(PendingPayloadWrite {
-                carrier: self.stored_at(region.root, &path, concerns)?,
-                contents,
-            });
-        }
-        for mut slot in inventory.slots {
-            let mut path = prefix.path.clone();
-            path.append(&mut slot.path);
-            if !may_upgrade && self.beneath_shared_reference(root, &path) {
-                continue;
-            }
-            let path = descriptor_path(self.types, root, &path)
-                .ok_or_else(|| self.foreign(concerns, "payload descriptor lost its typed path"))?;
-            let descriptor = self.stored_at(region.root, &path, concerns)?;
-            if matches!(
-                self.byte_shape(region.root, &path, concerns)?,
-                StructuralTypeShape::ByteSequence(
-                    ByteSequenceCarrier::BorrowedView {
-                        access
-                    } | ByteSequenceCarrier::BoundedView {
-                        access,
-                        ..
-                    }
-                ) | StructuralTypeShape::ElementView { access, .. }
-                    if may_upgrade || access.is_none_or(|access| access == StructuralAccess::MutableBorrow)
-            ) {
-                found.descriptors.push(descriptor);
+            for slot in &inventory.slots {
+                let mut path = prefix.path.clone();
+                path.extend_from_slice(&slot.path);
+                if !may_upgrade && self.beneath_shared_reference(root, &path) {
+                    continue;
+                }
+                let path = descriptor_path(self.types, root, &path).ok_or_else(|| {
+                    self.foreign(concerns, "payload descriptor lost its typed path")
+                })?;
+                let descriptor = self.stored_at(region.root, &path, concerns)?;
+                if matches!(
+                    self.byte_shape(region.root, &path, concerns)?,
+                    StructuralTypeShape::ByteSequence(
+                        ByteSequenceCarrier::BorrowedView { access }
+                            | ByteSequenceCarrier::BoundedView { access, .. }
+                    ) | StructuralTypeShape::ElementView { access, .. }
+                        if may_upgrade
+                            || access.is_none_or(|access| access == StructuralAccess::MutableBorrow)
+                ) && !found.descriptors.contains(&descriptor)
+                {
+                    found.descriptors.push(descriptor);
+                }
             }
         }
         Ok(found)

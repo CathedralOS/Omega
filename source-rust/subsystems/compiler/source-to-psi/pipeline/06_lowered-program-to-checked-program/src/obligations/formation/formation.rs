@@ -137,3 +137,116 @@ pub(crate) fn contract(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+    use semantic_vocabulary::{ScalarType, ValueId};
+    use terminal_psi::{StructuralAccess, TerminalMachineResult, TerminalModule};
+
+    #[test]
+    fn formation_scope_distinguishes_malformed_violation_and_unsupported() {
+        let m1 = MachineId::new(1).unwrap();
+        let module = TerminalModule::for_entry(m1);
+        let mut activity = crate::ProofSearchActivity::default();
+        let scope = Scope::for_signature(
+            &module,
+            m1,
+            Vec::new(),
+            &[],
+            &TerminalMachineResult::Unit,
+            &mut activity,
+        );
+        assert_eq!(
+            scope
+                .error(BindingError::Malformed("bad table"), "owner")
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            scope
+                .error(BindingError::Violation("write-only alignment"), "owner")
+                .reason,
+            RefusalReason::Violation
+        );
+        assert_eq!(
+            scope
+                .error(BindingError::Unsupported("depth limit"), "owner")
+                .reason,
+            RefusalReason::Unsupported
+        );
+    }
+
+    #[test]
+    fn write_only_location_alignment_refuses_as_violation_and_missing_value_as_foreign_identity() {
+        let typed = crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(
+            "data Word [copy] { value: u64; } machine entry(w: @Word) -> u64 { w.value }",
+        ));
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("fixture must lower")
+        .program;
+        let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared) = prepared
+        else {
+            panic!("expected prepared compilation");
+        };
+        let elaboration = prepared.closure.expect("fixture closure must elaborate");
+        let module = &elaboration.module;
+        let m1 = module.machines[0].id;
+        let ty_id = module.machines[0].structural_parameters[0].structural_type;
+        let mut activity = crate::ProofSearchActivity::default();
+        let mut scope = Scope::for_signature(
+            module,
+            m1,
+            Vec::new(),
+            &[terminal_psi::StructuralParameterDeclaration {
+                place: PlaceId::new(1).unwrap(),
+                position: 0,
+                structural_type: ty_id,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::WriteOnlyBorrow,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            }],
+            &TerminalMachineResult::Unit,
+            &mut activity,
+        );
+        let u64_ty = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+        let align_err = scope
+            .structural_read(
+                PlaceId::new(1).unwrap(),
+                &[semantic_vocabulary::ScalarReadProjection::Alignment],
+                u64_ty,
+            )
+            .expect_err("write-only root alignment must be refused");
+        assert_eq!(
+            scope.error(align_err, "callable requires").reason,
+            RefusalReason::Violation
+        );
+
+        let missing_val = scope
+            .value(ValueId::new(9).unwrap(), ScalarType::Boolean)
+            .expect_err("undeclared input value must be refused");
+        assert_eq!(
+            scope.error(missing_val, "callable requires").reason,
+            RefusalReason::ForeignIdentity
+        );
+    }
+}

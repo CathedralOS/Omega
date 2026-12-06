@@ -1,9 +1,11 @@
+use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::{SelectedFunction, SelectedInstructionKind};
 use semantic_vocabulary::EdgeId;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn case_payload_address_corresponds(
     function: &SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
     block_index: usize,
     load: &selected_instructions::SelectedInstruction,
     source: selected_instructions::SelectedCaseDispatchSource,
@@ -91,11 +93,11 @@ pub(crate) fn case_payload_address_corresponds(
             return false;
         };
         let producer = &instructions[definition];
-        if !clean_edge_instruction(producer) {
-            return false;
-        }
         match producer.kind {
             SelectedInstructionKind::AddressOffset { byte_offset } => {
+                if !clean_edge_instruction(producer) {
+                    return false;
+                }
                 let [base, result] = producer.operands.as_slice() else {
                     return false;
                 };
@@ -122,10 +124,27 @@ pub(crate) fn case_payload_address_corresponds(
                 let SelectedCaseDispatchSource::Local { slot: root } = source else {
                     return false;
                 };
+                let Some(frame_address) = environment
+                    .selected_keys()
+                    .frame_address
+                    .and_then(|key| environment.constraint(key))
+                else {
+                    return false;
+                };
                 let [result] = producer.operands.as_slice() else {
                     return false;
                 };
-                return slot == FrameStorageSlotId::Local(root)
+                // `FrameAddress` reads the target stack/frame pointer implicitly
+                // (and clobbers condition flags on x86-64), so verify its unit
+                // effects against the environment's `FrameAddress` constraint
+                // rather than requiring empty `implicit_uses`/`clobbers`.
+                return producer.provenance.edges == [edge]
+                    && producer.constraint == frame_address.key
+                    && producer.implicit_uses == frame_address.implicit_uses
+                    && producer.implicit_defs == frame_address.implicit_defs
+                    && producer.clobbers == frame_address.clobbers
+                    && frame_address.implicit_defs.is_empty()
+                    && slot == FrameStorageSlotId::Local(root)
                     && result.operand == 0
                     && result.access == RegisterOperandAccess::Def
                     && result.virtual_register == pointer

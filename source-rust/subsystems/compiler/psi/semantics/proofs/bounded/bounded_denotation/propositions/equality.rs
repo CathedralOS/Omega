@@ -33,43 +33,68 @@ impl Denotation {
         .then(|| self.symmetry(c, l, r, ev))
     }
 
+    fn equality_starting_at(&mut self, equality: Equation, start: TermHandle) -> Option<Equation> {
+        if self.arena.structurally_equal(start, equality.from) {
+            return Some(equality);
+        }
+        self.arena
+            .structurally_equal(start, equality.to)
+            .then(|| Equation {
+                from: equality.to,
+                to: equality.from,
+                evidence: self.symmetry(
+                    equality.carrier,
+                    equality.from,
+                    equality.to,
+                    equality.evidence,
+                ),
+                ..equality
+            })
+    }
+
     pub(super) fn transitivity_evidence(
         &mut self,
-        ft: TermHandle,
-        f: TermHandle,
-        st: TermHandle,
-        s: TermHandle,
-        gt: TermHandle,
+        first_type: TermHandle,
+        first_proof: TermHandle,
+        second_type: TermHandle,
+        second_proof: TermHandle,
+        goal: TermHandle,
     ) -> Option<TermHandle> {
-        let ((c1, a, b), (c2, c, d), (cg, e, g)) = (
-            self.identity_parts(ft)?,
-            self.identity_parts(st)?,
-            self.identity_parts(gt)?,
-        );
-        if !(self.arena.structurally_equal(c1, c2) && self.arena.structurally_equal(c1, cg)) {
-            return None;
-        }
-        let (comp, l, r) = if self.arena.structurally_equal(b, c) {
-            (self.transitivity(c1, a, b, d, f, s), a, d)
-        } else if self.arena.structurally_equal(b, d) {
-            let s = self.symmetry(c2, c, d, s);
-            (self.transitivity(c1, a, b, c, f, s), a, c)
-        } else if self.arena.structurally_equal(a, c) {
-            let f = self.symmetry(c1, a, b, f);
-            (self.transitivity(c1, b, a, d, f, s), b, d)
-        } else if self.arena.structurally_equal(a, d) {
-            let (f, s) = (self.symmetry(c1, a, b, f), self.symmetry(c2, c, d, s));
-            (self.transitivity(c1, b, a, c, f, s), b, c)
-        } else {
-            return None;
+        let equation = |ty, evidence| {
+            self.identity_parts(ty).map(|(carrier, from, to)| Equation {
+                carrier,
+                from,
+                to,
+                evidence,
+            })
         };
-        if self.arena.structurally_equal(e, l) && self.arena.structurally_equal(g, r) {
-            Some(comp)
-        } else if self.arena.structurally_equal(e, r) && self.arena.structurally_equal(g, l) {
-            Some(self.symmetry(cg, l, r, comp))
-        } else {
-            None
+        let first = equation(first_type, first_proof)?;
+        let second = equation(second_type, second_proof)?;
+        let (carrier, start, end) = self.identity_parts(goal)?;
+        if !self.arena.structurally_equal(carrier, first.carrier)
+            || !self.arena.structurally_equal(carrier, second.carrier)
+        {
+            return None;
         }
+
+        // Canonicalized equalities can share both endpoints. Start at the goal
+        // so either value can be the middle of an equality followed by its reverse.
+        for (first, second) in [(first, second), (second, first)] {
+            if let Some(first) = self.equality_starting_at(first, start)
+                && let Some(second) = self.equality_starting_at(second, first.to)
+                && self.arena.structurally_equal(second.to, end)
+            {
+                return Some(self.transitivity(
+                    carrier,
+                    start,
+                    first.to,
+                    end,
+                    first.evidence,
+                    second.evidence,
+                ));
+            }
+        }
+        None
     }
 
     pub(super) fn weakening_evidence(

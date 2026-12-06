@@ -13,7 +13,7 @@ machine moments(chromatogram: @|model|::Chromatogram, sums: @mutable Moments) cr
             _ -> done()
         }
     }
-    machine add(chromatogram: @|model|::Chromatogram, sums: @mutable Moments, index: i32 in |numeric_policy|::Wrapping) crashes? Trap terminates? {
+    machine add(chromatogram: @|model|::Chromatogram, sums: @mutable Moments, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 5 crashes? Trap terminates? {
         let a: f64 = chromatogram.profile_a[index as - |numeric_policy|::Wrapping];
         let b: f64 = chromatogram.profile_b[index as - |numeric_policy|::Wrapping];
         let y: f64 = chromatogram.observed[index as - |numeric_policy|::Wrapping];
@@ -36,7 +36,7 @@ machine squared_error(chromatogram: @|model|::Chromatogram, a: f64, b: f64) -> f
         }
     }
     machine add(chromatogram: @|model|::Chromatogram, a: f64, b: f64,
-              index: i32 in |numeric_policy|::Wrapping, sum: f64) -> f64 terminates? {
+              index: i32 in |numeric_policy|::Wrapping, sum: f64) -> f64 requires index >= 0 && index < 5 terminates? {
         let predicted: f64 = a * chromatogram.profile_a[index as - |numeric_policy|::Wrapping] + b * chromatogram.profile_b[index as - |numeric_policy|::Wrapping];
         let residual: f64 = chromatogram.observed[index as - |numeric_policy|::Wrapping] - predicted;
         transition { _ -> scan(chromatogram, a, b, index + 1, sum + residual * residual) }
@@ -66,7 +66,7 @@ machine finish_fit(chromatogram: @|model|::Chromatogram, fit: @mutable |model|::
             _ -> done()
         }
     }
-    machine write(chromatogram: @|model|::Chromatogram, fit: @mutable |model|::Fit, index: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine write(chromatogram: @|model|::Chromatogram, fit: @mutable |model|::Fit, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 5 terminates? {
         let value: f64 = fit.amount_a * chromatogram.profile_a[index as - |numeric_policy|::Wrapping] + fit.amount_b * chromatogram.profile_b[index as - |numeric_policy|::Wrapping];
         fit.reconstruction[index as - |numeric_policy|::Wrapping] = value;
         fit.residual[index as - |numeric_policy|::Wrapping] = chromatogram.observed[index as - |numeric_policy|::Wrapping] - value;

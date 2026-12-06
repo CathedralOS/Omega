@@ -67,6 +67,26 @@ encoding error identifying the argument index. Conversion must preserve the
 original characters. Native code that needs the exact UTF-16 code units may
 read the raw line under the platform's command-line access contract.
 
+### Linux CLI entry
+
+At native Linux process startup the kernel supplies `argc` and `argv` on the
+initial stack. The compiler-generated adapter for an argument-bearing entry
+lends the entry a read-only list of read-only byte slices (`@[@[u8]]`). The
+installed contract covers the `argc` pointer slots and each string through its
+terminating NUL. The adapter determines each length before lending the bytes
+and excludes the terminator. It preserves the supplied slot zero, ordering,
+empty arguments and non-UTF-8 bytes. The borrows last only as long as their
+backing. The same entry works when a Build launches the executable without
+procfs. [Entry contract](entry_roots.md#entry-shape-and-arrival-bridge)
+
+A program with a parameterless entry may read Linux’s `/proc/self/cmdline`
+when procfs is mounted and accessible. That file reflects the process’s
+current argument storage, which the process can modify. Choosing a parameterless
+entry does not install an Omega service that saves or reconstructs the startup
+arguments. Psi takes its UTF-8 list from its launcher on every host.
+[Linux procfs command line](https://man7.org/linux/man-pages/man5/proc_pid_cmdline.5.html) ·
+[Interpreted program arguments](command_line.md#interpreted-program-arguments)
+
 ## Grant and delegation
 
 `omega build --allow ProgramLaunch` raises the root ceiling, and each

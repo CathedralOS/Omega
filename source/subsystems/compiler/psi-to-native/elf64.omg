@@ -35,13 +35,7 @@ Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
 Tested in `source/mark3/pass4_emit/elf64_test.omg`.
 */
 
-use {omega_source}/lexer.omg as lex;
-use {compiler_foundation}/program.omg as arena;
-use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_source_to_psi}/index.omg as index;
-use {compiler_source_to_psi}/lower.omg as lower;
-use {compiler_source_to_psi}/check.omg as chk;
 use emit.omg as emit;
 use unwind_debug.omg as ud;
 
@@ -213,93 +207,6 @@ public machine emit_elf64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @m
         img.ok = true;
         true
     }
-}
-
-machine is_main_name_elf(src: @[u8], s: u64, l: u64) -> bool terminates? {
-    let want: [u8; 4] = "main";
-    transition l == 4 && s <= 1000000000 && s <= src.length && 4 <= src.length - s {
-        true -> cmp(src, @want[..], s, 0),
-        _ -> false
-    }
-    machine cmp(src: @[u8], want: @[u8], s: u64, i: u64) -> bool
-    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4 terminates? {
-        transition i < 4 {
-            true -> step(src, want, s, i),
-            _ -> true
-        }
-    }
-    machine step(src: @[u8], want: @[u8], s: u64, i: u64) -> bool
-    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4, i < 4 terminates? {
-        transition src[s + i] == want[i] {
-            true -> cmp(src, want, s, i + 1),
-            _ -> false
-        }
-    }
-}
-
-public machine compile_program_to_elf64(
-    src: @[u8],
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState,
-    out: @mutable |emit|::OutputBuffer,
-    img: @mutable Elf64Image
-) -> bool terminates? {
-    |emit|::reset_output(out);
-    img.len = 0;
-    img.ok = false;
-    transition |index|::scan_file(src, ts, prog) {
-        true -> emit_all(src, ts, prog, 1, 0, ir, cs, out, img),
-        _ -> false
-    }
-    machine emit_all(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool terminates? {
-        transition did <= prog.decl_count && did < 512 {
-            true -> step_decl(src, ts, prog, did, main_id, ir, cs, out, img),
-            _ -> finish(main_id, out, img)
-        }
-    }
-    machine step_decl(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool
-    requires did < 512 terminates? {
-        let d: |arena|::Decl = prog.decls[did];
-        transition d.kind == |arena|::DECL_MACHINE {
-            true -> compile_one(src, ts, prog, did, d, main_id, ir, cs, out, img),
-            _ -> emit_all(src, ts, prog, did + 1, main_id, ir, cs, out, img)
-        }
-    }
-    machine compile_one(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, d: |arena|::Decl, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool
-    requires did < 512 terminates? {
-        let next_main: u64 = match is_main_name_elf(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
-        let ok: bool = |lower|::lower_machine(src, prog, did, ts, ir)
-            && |chk|::check_machine(prog, ir, cs)
-            && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out);
-        transition ok {
-            true -> emit_all(src, ts, prog, did + 1, next_main, ir, cs, out, img),
-            _ -> false
-        }
-    }
-    machine finish(main_id: u64, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool terminates? {
-        transition main_id > 0 && |emit|::patch_call_fixups(out) {
-            true -> emit_elf64(out, main_id, img),
-            _ -> false
-        }
-    }
-}
-
-public machine lifecycle_example() -> bool terminates? {
-    mutable ts: |lex|::TokenStream;
-    mutable prog: |arena|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
-    mutable cs: |chk|::CheckState;
-    mutable out: |emit|::OutputBuffer;
-    mutable img: Elf64Image;
-    let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
-    let ok: bool = |index|::scan_file(@src[..], @mutable ts, @mutable prog)
-        && |lower|::lower_machine(@src[..], @mutable prog, 1, @mutable ts, @mutable ir)
-        && |chk|::check_machine(@mutable prog, @ir, @mutable cs)
-        && |emit|::emit_x64(@prog, @ir, @cs, |emit|::ABI_SYSV64, @mutable out)
-        && emit_elf64(@out, 1, @mutable img);
-    ok && img.ok && out.len > 0 && out.len < 32 && img.len == 134 + out.len && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[132] == 15 && img.bytes[133] == 5
 }
 
 // --- M19 ELF64 64 KiB PT_LOAD alignment & PT_INTERP validation (`wiki/spec/build/configuration.md`) ---

@@ -51,12 +51,9 @@ impl TheoremSubjects<'_, '_, '_> {
             root,
             segments: Vec::new(),
         };
-        let established =
-            storage
-                .projection_type(&base, concerns)
-                .ok_or(crate::Unbound::Unsupported(
-                    "logical sum subject has no type",
-                ))?;
+        let established = storage.projection_type(&base, concerns).ok_or_else(|| {
+            crate::Unbound::Refused(storage.foreign(concerns, "logical sum subject has no type"))
+        })?;
         storage.actual_projection(&base, established, path, concerns)
     }
 
@@ -65,9 +62,12 @@ impl TheoremSubjects<'_, '_, '_> {
             .iter()
             .find(|(subject, _)| *subject == root)
             .map(|&(_, actual)| actual)
-            .ok_or(crate::Unbound::Unsupported(
-                "a logical contract's clause observes storage",
-            ))
+            .ok_or_else(|| {
+                crate::Unbound::Refused(self.held.storage.foreign(
+                    self.held.concerns,
+                    "a logical contract's clause observes storage",
+                ))
+            })
     }
 }
 
@@ -83,9 +83,12 @@ impl crate::Bindings for TheoremSubjects<'_, '_, '_> {
             .ok()
             .and_then(|position| self.subjects.get(position))
             .filter(|subject| subject.scalar_type() == scalar_type)
-            .ok_or(crate::Unbound::Unsupported(
-                "logical clause names a subject the application does not supply",
-            ))?;
+            .ok_or_else(|| {
+                crate::Unbound::Refused(self.held.storage.foreign(
+                    self.held.concerns,
+                    "logical clause names a subject the application does not supply",
+                ))
+            })?;
         match subject {
             ScalarTerm::IntegerField {
                 version,
@@ -154,9 +157,12 @@ impl crate::Bindings for TheoremSubjects<'_, '_, '_> {
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
     ) -> Result<CaseAnswer, crate::Unbound> {
-        let actual = self
-            .sum(root)
-            .map_err(|_| crate::Unbound::Unsupported("a logical contract's clause tests a case"))?;
+        let actual = self.sum(root).map_err(|_| {
+            crate::Unbound::Refused(self.held.storage.foreign(
+                self.held.concerns,
+                "a logical contract's clause tests a case",
+            ))
+        })?;
         if self.is_formal(actual) {
             return crate::Bindings::case(&mut self.held, actual, path, case);
         }
@@ -204,9 +210,15 @@ impl<'a> AtCall<'_, 'a> {
             root,
             segments: Vec::new(),
         };
-        let established = self.storage.projection_type(&base, self.concerns).ok_or(
-            crate::Unbound::Unsupported("logical data subject's record has no type"),
-        )?;
+        let established = self
+            .storage
+            .projection_type(&base, self.concerns)
+            .ok_or_else(|| {
+                crate::Unbound::Refused(
+                    self.storage
+                        .foreign(self.concerns, "logical data subject's record has no type"),
+                )
+            })?;
         let place = self
             .storage
             .actual_projection(&base, established, path, self.concerns)?;
@@ -224,9 +236,12 @@ impl<'a> AtCall<'_, 'a> {
             .callee_formals
             .iter()
             .find(|parameter| parameter.place == root)
-            .ok_or(crate::Unbound::Unsupported(
-                "clause names storage that is no record formal of the callee",
-            ))?;
+            .ok_or_else(|| {
+                crate::Unbound::Refused(self.storage.foreign(
+                    self.concerns,
+                    "clause names storage that is no record formal of the callee",
+                ))
+            })?;
         self.storage.actual_projection(
             self.contract_actual(formal)?,
             formal.structural_type,
@@ -243,8 +258,9 @@ impl<'a> AtCall<'_, 'a> {
             formal.access,
             terminal_psi::StructuralAccess::SharedBorrow,
         ) {
-            return Err(crate::Unbound::Unsupported(
-                "a clause reads a write-only input",
+            return Err(crate::Unbound::Refused(
+                self.storage
+                    .foreign(self.concerns, "a clause reads a write-only input"),
             ));
         }
         self.contract_actual(formal)
@@ -257,9 +273,12 @@ impl<'a> AtCall<'_, 'a> {
         usize::try_from(formal.position)
             .ok()
             .and_then(|position| self.places.get(position))
-            .ok_or(crate::Unbound::Unsupported(
-                "clause names storage that is no record formal of the callee",
-            ))
+            .ok_or_else(|| {
+                crate::Unbound::Refused(self.storage.foreign(
+                    self.concerns,
+                    "clause names storage that is no record formal of the callee",
+                ))
+            })
     }
 
     /// Trace the whole value at a root through copies and incoming edges
@@ -426,13 +445,11 @@ impl AtCall<'_, '_> {
         for segment in &origin.segments {
             let step = match *segment {
                 Segment::RuntimeIndex { selector } => {
-                    let value =
-                        self.tables
-                            .values
-                            .get(selector)
-                            .ok_or(crate::Unbound::Unsupported(
-                                "an identity operand has no typed index",
-                            ))?;
+                    let value = self
+                        .tables
+                        .values
+                        .checked(selector, self.storage.machine, self.concerns)
+                        .map_err(crate::Unbound::Refused)?;
                     semantic_vocabulary::ScalarReadProjection::Index(Box::new(ScalarTerm::value(
                         selector,
                         value.scalar_type,
@@ -478,9 +495,12 @@ impl crate::Bindings for AtCall<'_, '_> {
             self.callee_formals,
             subject.root,
         )
-        .ok_or(crate::Unbound::Unsupported(
-            "indexed identity has no formal",
-        ))?;
+        .ok_or_else(|| {
+            crate::Unbound::Refused(
+                self.storage
+                    .foreign(self.concerns, "indexed identity has no formal"),
+            )
+        })?;
         let actual = self.readable_actual(formal)?;
         if self.storage.projection_type(actual, self.concerns) != Some(formal.structural_type) {
             return Err(crate::Unbound::Unproved(
@@ -547,9 +567,12 @@ impl crate::Bindings for AtCall<'_, '_> {
     ) -> Result<ScalarTerm, crate::Unbound> {
         let formal =
             terminal_psi::StructuralParameterDeclaration::find_by_place(self.callee_formals, root)
-                .ok_or(crate::Unbound::Unsupported(
-                    "indexed contract has no structural formal",
-                ))?;
+                .ok_or_else(|| {
+                    crate::Unbound::Refused(
+                        self.storage
+                            .foreign(self.concerns, "indexed contract has no structural formal"),
+                    )
+                })?;
         let actual = self.readable_actual(formal)?.clone();
         if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
             path.split_last()
@@ -584,9 +607,12 @@ impl crate::Bindings for AtCall<'_, '_> {
                     actual_type,
                     path,
                 )
-                .ok_or(crate::Unbound::Unsupported(
-                    "a contract projection has no corresponding field on the actual storage",
-                ))?;
+                .ok_or_else(|| {
+                    crate::Unbound::Refused(self.storage.foreign(
+                        self.concerns,
+                        "a contract projection has no corresponding field on the actual storage",
+                    ))
+                })?;
                 translated.as_slice()
             }
             None => path,

@@ -805,7 +805,13 @@ impl crate::Bindings for EntryOwner<'_, '_> {
         value: ValueId,
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
-        super::super::clause_input(self.tables, value, scalar_type)
+        super::super::clause_input(
+            self.storage.machine,
+            Construct::Machine,
+            self.tables,
+            value,
+            scalar_type,
+        )
     }
 
     fn field(

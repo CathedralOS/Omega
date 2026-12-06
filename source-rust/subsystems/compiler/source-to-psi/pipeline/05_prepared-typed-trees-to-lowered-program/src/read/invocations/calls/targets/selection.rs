@@ -1,3 +1,4 @@
+use super::callback_bindings::identity;
 use super::*;
 
 impl<'t> Program<'t> {
@@ -18,20 +19,20 @@ impl<'t> Program<'t> {
         selection: arena::Handle<crate::source_state::expression::BuildSelectionCall>,
         read: &mut Expression,
     ) -> Checked<()> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        let foreign = |what| Err(identity(id, what));
         let Some(request) = self
             .typed
             .expression_table
             .build_selection_request(selection)
         else {
-            return unserved("Build selection without its designated operands");
+            return foreign("Build selection without its designated operands");
         };
         let ExpressionKind::Call {
             callee: CallTarget::Boundary { boundary, .. },
             ..
         } = &read.kind
         else {
-            return unserved("Build selection on a call that is no boundary operation");
+            return foreign("Build selection on a call that is no boundary operation");
         };
         let protocol = self
             .boundaries
@@ -45,7 +46,7 @@ impl<'t> Program<'t> {
                 )
             });
         if !protocol {
-            return unserved("Build selection outside the toolchain's selection protocol");
+            return foreign("Build selection outside the toolchain's selection protocol");
         }
         // Provider readiness names a boundary trait application. Its host
         // row states that application and the boundaries it covers, so the
@@ -66,7 +67,7 @@ impl<'t> Program<'t> {
                 let lexical_owner = self.machine_symbol(id)?;
                 let scope = typed
                     .build_provider_requirement_scope(requirement, lexical_owner)
-                    .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?;
+                    .map_err(|reason| identity(id, reason))?;
                 if matches!(request, BuildSelectionRequest::ProviderReadiness(_))
                     && (!typed.trait_type_parameters(scope.declaration).is_empty()
                         || !scope.declaration.lifetime_parameters.is_empty())
@@ -88,10 +89,7 @@ impl<'t> Program<'t> {
             None => None,
         };
         let ExpressionKind::Call { designated, .. } = &mut read.kind else {
-            return Err(refuse_at(
-                id,
-                Unserved::Call("Build selection on a call that is no boundary operation"),
-            ));
+            return foreign("Build selection on a call that is no boundary operation");
         };
         *designated = Some(crate::body::DesignatedOperands {
             request: selection,
@@ -119,7 +117,7 @@ impl<'t> Program<'t> {
         dispatch: &crate::source_state::StaticRequirementDispatch,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        let foreign = |what| Err(identity(id, what));
         let (unsupported, target, application_handle, raw_arguments, arguments, binding) =
             match call {
                 StaticArgumentCall::Expression(_, call) => (
@@ -161,10 +159,13 @@ impl<'t> Program<'t> {
                 ),
             };
         if unsupported {
-            return unserved("requirement dispatch with another call feature");
+            return Err(refuse_at(
+                id,
+                Unserved::Call("requirement dispatch with another call feature"),
+            ));
         }
         if !dispatch.requirement.is_valid() {
-            return unserved("requirement dispatch with no requirement");
+            return foreign("requirement dispatch with no requirement");
         }
         // The member's value parameters, bound by this call's static
         // arguments (`Implementation::value::<7>(x)`).
@@ -180,24 +181,23 @@ impl<'t> Program<'t> {
             false,
         )?;
         if !dispatch.evidence_parameter.is_valid() {
-            return unserved("static requirement dispatch");
+            return foreign("static requirement dispatch");
         }
         // An evidence parameter keeps its exact authored child. A named map
         // is authenticated by the same retained application and contract scope.
         if dispatch.evidence_parameter.is_valid() {
             let original = call.registration_operation(self.typed);
             if !self.typed.symbols.symbols().nodes().is_valid(original) {
-                return unserved("requirement dispatch lost its original source operation");
+                return foreign("requirement dispatch lost its original source operation");
             }
             let declared = self
                 .typed
                 .evidence_requirement_declaration(original)
                 .map_err(|reason| {
-                    let mut refusal =
-                        refuse_at(id, Unserved::Call("implementation parameter requirement"));
-                    refusal.detail.push_str(": ");
-                    refusal.detail.push_str(&reason);
-                    refusal
+                    identity(
+                        id,
+                        format!("implementation parameter requirement: {reason}"),
+                    )
                 })?;
             if self.typed.symbols.get(original).parent != dispatch.evidence_parameter
                 || declared.is_none_or(|required| required.symbol != dispatch.requirement)
@@ -205,13 +205,13 @@ impl<'t> Program<'t> {
                     binding.selected != binding.original || binding.original != original
                 })
             {
-                return unserved(
+                return foreign(
                     "requirement dispatch not bound to its exact parameter requirement",
                 );
             }
         }
         if !dispatch.realization_machine.is_valid() {
-            return unserved("requirement dispatch with no realization");
+            return foreign("requirement dispatch with no realization");
         }
         // The call targets the member that realizes the requirement, or,
         // when the call binds value parameters, the machine stage 04
@@ -222,31 +222,26 @@ impl<'t> Program<'t> {
             && self
                 .typed
                 .executable_callable_template(target)
-                .map_err(|what| refuse_at(id, Unserved::Call(what)))?
+                .map_err(|what| identity(id, what))?
                 == Some(dispatch.realization_state)
         {
             target
         } else {
-            return unserved("requirement dispatch that targets another machine");
+            return foreign("requirement dispatch that targets another machine");
         };
         let caller = call.lexical_owner(self.typed);
         if !self.typed.symbols.symbols().nodes().is_valid(caller) {
-            return unserved("selected call lost its actual static argument owner");
+            return foreign("selected call lost its actual static argument owner");
         }
         let (operand, operand_owner) = self
             .typed
             .selected_implementation_operand(caller, dispatch.evidence_parameter)
-            .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?;
+            .map_err(|reason| identity(id, reason))?;
         let operand = operand.clone();
         let required_source = self
             .typed
             .source_call_requirement_signature(caller, call)
-            .map_err(|reason| {
-                let mut refusal = refuse_at(id, Unserved::Call("applied public requirement"));
-                refusal.detail.push_str(": ");
-                refusal.detail.push_str(&reason);
-                refusal
-            })?;
+            .map_err(|reason| identity(id, format!("applied public requirement: {reason}")))?;
         let machine = self.call_target_symbol(id, target)?;
         let callee = self.machine(machine)?;
         self.selected_call(
@@ -284,7 +279,7 @@ impl<'t> Program<'t> {
         (arguments, source, expected): (&[ExpressionHandle], SourceOrigin, Option<ValueType>),
     ) -> Checked<Expression> {
         let (callee, dispatch, operand, operand_owner, value_arguments, static_record) = selection;
-        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        let foreign = |what| Err(identity(id, what));
         let machine = self.machine_symbol(callee)?;
         // The requirement's clauses name rows of the selected body's
         // implementation, such as the `equals` a law is about.
@@ -324,12 +319,16 @@ impl<'t> Program<'t> {
             .signatures
             .get(callee)
             .cloned()
-            .ok_or_else(|| refuse_at(id, Unserved::Call("selected body has no signature")))?;
+            .ok_or_else(|| identity(id, "selected body has no signature"))?;
         if !self.same_signature(id, &required, &supplied, machine)? {
-            return unserved("selected body has another runtime signature");
+            return Err(crate::reject(
+                id,
+                source,
+                "selected body has another runtime signature",
+            ));
         }
         if !self.typed.symbols.symbols().nodes().is_valid(operand_owner) {
-            return unserved("selected call lost its actual operand supplier");
+            return foreign("selected call lost its actual operand supplier");
         }
         let Some(operand_identity) = self
             .typed
@@ -345,13 +344,13 @@ impl<'t> Program<'t> {
                     exact_toolchain_sources: self
                         .shared
                         .exact_toolchain_sources(self.typed)
-                        .map_err(|reason| crate::read::unavailable(id, reason))?,
+                        .map_err(|reason| identity(id, reason))?,
                 },
             )
             .and_then(|identity| self.typed.type_identity_text(identity))
             .filter(|identity| !identity.is_empty())
         else {
-            return unserved("selected call lost its complete implementation operand identity");
+            return foreign("selected call lost its complete implementation operand identity");
         };
         let mut envelope = self.signature_envelope(id, required_source)?;
         if evidence_comparison {
@@ -468,10 +467,7 @@ impl<'t> Program<'t> {
         };
         let machine = self.required_machine(id, body, "named call target")?;
         let Some([entry]) = self.typed.machine_states(machine).as_array() else {
-            return Err(refuse_at(
-                id,
-                Unserved::Call("named call lost its actual entry"),
-            ));
+            return Err(identity(id, "named call lost its actual entry"));
         };
         let dispatch = crate::source_state::StaticRequirementDispatch {
             evidence_parameter: SymbolHandle::invalid(),
@@ -485,18 +481,15 @@ impl<'t> Program<'t> {
             .typed
             .source_call_selected_operand(lexical_owner, call)
             .map_err(|reason| {
-                let mut error = refuse_at(
+                identity(
                     id,
-                    Unserved::Call("named call lost its retained source operand"),
-                );
-                error.detail.push_str(": ");
-                error.detail.push_str(&reason);
-                error
+                    format!("named call lost its retained source operand: {reason}"),
+                )
             })?;
         if operand.symbol != owner.symbol {
-            return Err(refuse_at(
+            return Err(identity(
                 id,
-                Unserved::Call("named call selected another source implementation"),
+                "named call selected another source implementation",
             ));
         }
         let mut operand = operand.into_owned();

@@ -33,9 +33,13 @@ impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
         &self,
         root: PlaceId,
     ) -> Result<&terminal_psi::StructuralParameterDeclaration, crate::Unbound> {
-        terminal_psi::StructuralParameterDeclaration::find_by_place(self.input_formals, root).ok_or(
-            crate::Unbound::Unsupported("a completion clause names storage that is no formal"),
-        )
+        terminal_psi::StructuralParameterDeclaration::find_by_place(self.input_formals, root)
+            .ok_or_else(|| {
+                crate::Unbound::Refused(self.storage.foreign(
+                    self.concerns,
+                    "a completion clause names storage that is no formal",
+                ))
+            })
     }
 
     pub(in crate::storage::places) fn formal_access(
@@ -77,9 +81,10 @@ impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
         full.extend_from_slice(path);
         full.push(CanonicalStructuralPathSegment::Case(case));
         let Some(actual_type) = self.storage.projection_type(actual, self.concerns) else {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                self.concerns,
                 "a contract projection has no corresponding case on the actual storage",
-            ));
+            )));
         };
         let translated = terminal_semantics::call_projection::translate(
             self.storage.types,
@@ -87,15 +92,19 @@ impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
             actual_type,
             &full,
         )
-        .ok_or(crate::Unbound::Unsupported(
-            "a contract projection has no corresponding case on the actual storage",
-        ))?;
+        .ok_or_else(|| {
+            crate::Unbound::Refused(self.storage.foreign(
+                self.concerns,
+                "a contract projection has no corresponding case on the actual storage",
+            ))
+        })?;
         let Some((CanonicalStructuralPathSegment::Case(translated_case), prefix)) =
             translated.split_last()
         else {
-            return Err(crate::Unbound::Unsupported(
+            return Err(crate::Unbound::Refused(self.storage.foreign(
+                self.concerns,
                 "a contract projection has no corresponding case on the actual storage",
-            ));
+            )));
         };
         Ok((extended(actual.clone(), prefix)?, *translated_case))
     }
@@ -152,20 +161,27 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
             let translated = if subject.path().is_empty() {
                 Vec::new()
             } else {
-                let actual_type = self.storage.projection_type(&actual, self.concerns).ok_or(
-                    crate::Unbound::Unsupported(
-                        "a contract projection has no corresponding field on the actual storage",
-                    ),
-                )?;
+                let actual_type = self
+                    .storage
+                    .projection_type(&actual, self.concerns)
+                    .ok_or_else(|| {
+                        crate::Unbound::Refused(self.storage.foreign(
+                            self.concerns,
+                            "a contract projection has no corresponding field on the actual storage",
+                        ))
+                    })?;
                 terminal_semantics::call_projection::translate(
                     self.storage.types,
                     formal_type,
                     actual_type,
                     subject.path(),
                 )
-                .ok_or(crate::Unbound::Unsupported(
-                    "a contract projection has no corresponding field on the actual storage",
-                ))?
+                .ok_or_else(|| {
+                    crate::Unbound::Refused(self.storage.foreign(
+                        self.concerns,
+                        "a contract projection has no corresponding field on the actual storage",
+                    ))
+                })?
             };
             let projected = extended(actual.clone(), &translated)?;
             let (block, up_to) = self
@@ -270,10 +286,17 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         if let Some((formal, actual)) = self.scalar
             && id == formal
         {
-            if self.tables.values.get(actual).map(|row| row.scalar_type) != Some(scalar_type) {
-                return Err(crate::Unbound::Unsupported(
+            let actual_type = self
+                .tables
+                .values
+                .checked(actual, self.storage.machine, self.concerns)
+                .map_err(crate::Unbound::Refused)?
+                .scalar_type;
+            if actual_type != scalar_type {
+                return Err(crate::Unbound::Refused(self.storage.foreign(
+                    self.concerns,
                     "returned scalar type differs from its contract",
-                ));
+                )));
             }
             return Ok(ScalarTerm::value(actual, scalar_type));
         }
@@ -288,9 +311,10 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
     ) -> Result<ScalarTerm, crate::Unbound> {
         if let Some(actual) = self.result_projection(root, path)? {
             if version == semantic_vocabulary::ContentPlaceVersion::Entry {
-                return Err(crate::Unbound::Unsupported(
+                return Err(crate::Unbound::Refused(self.storage.foreign(
+                    self.concerns,
                     "a result has no invocation-entry contents",
-                ));
+                )));
             }
             return self.held_at(&actual)?.observation(&actual, scalar_type);
         }
@@ -309,15 +333,64 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         path: &[semantic_vocabulary::ScalarReadProjection],
         ty: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
-        if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, _)) = path.split_last() {
-            if self
-                .structural
-                .as_ref()
-                .is_some_and(|(declared, _, _)| *declared == root)
+        if let Some((semantic_vocabulary::ScalarReadProjection::Alignment, location)) =
+            path.split_last()
+        {
+            if let Some((declared, formal_type, actual)) = self.structural.clone()
+                && declared == root
             {
-                return Err(crate::Unbound::Unproved(
-                    "the returned storage needs its own alignment correspondence",
-                ));
+                let mut crosses_view = false;
+                let mut crosses_reference = false;
+                let _ = terminal_semantics::structural_read_type_with_crossings(
+                    self.storage.types.iter(),
+                    formal_type,
+                    path,
+                    |_, extent| {
+                        if extent.is_none() {
+                            crosses_view = true;
+                        }
+                    },
+                    |_, _| crosses_reference = true,
+                );
+                if !crosses_view && !crosses_reference {
+                    return Err(crate::Unbound::Unproved(
+                        "the returned storage needs its own alignment correspondence",
+                    ));
+                }
+                let actual_type = self.storage.projection_type(&actual, self.concerns);
+                let translated;
+                let location = match actual_type.filter(|actual_type| *actual_type != formal_type) {
+                    Some(actual_type) => {
+                        translated = terminal_semantics::call_projection::translate_read(
+                            self.storage.types,
+                            formal_type,
+                            actual_type,
+                            location,
+                        )
+                        .ok_or_else(|| {
+                            crate::Unbound::Refused(self.storage.foreign(
+                                self.concerns,
+                                "a contract projection has no corresponding field on the actual storage",
+                            ))
+                        })?;
+                        translated.as_slice()
+                    }
+                    None => location,
+                };
+                let is_call_result = actual.segments.is_empty()
+                    && matches!(
+                        self.storage
+                            .root_kind(actual.root, self.concerns)
+                            .map_err(crate::Unbound::Refused)?,
+                        StructuralPlaceKind::OperationResult { producer, .. }
+                            if self.point == ProgramPoint::AfterOperation(producer)
+                    );
+                if is_call_result {
+                    return self
+                        .storage
+                        .bind_alignment(self.tables, &actual, location, ty);
+                }
+                return self.held_at(&actual)?.alignment_of(&actual, location, ty);
             }
             // A loan keeps its location through completion. The input binding
             // accepts the correspondence only if the selected address is stable.
@@ -363,9 +436,10 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
     ) -> Result<Vec<ScalarTerm>, crate::Unbound> {
         if let Some(actual) = self.result_projection(root, path)? {
             if version == semantic_vocabulary::ContentPlaceVersion::Entry {
-                return Err(crate::Unbound::Unsupported(
+                return Err(crate::Unbound::Refused(self.storage.foreign(
+                    self.concerns,
                     "a result has no invocation-entry contents",
-                ));
+                )));
             }
             return self
                 .held_at(&actual)?
@@ -440,5 +514,105 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         let base = self.inputs.input_place(root, &[])?;
         let (actual, translated_case) = self.translate_case(&base, formal_type, path, case)?;
         self.held_at(&actual)?.case_of(&actual, translated_case)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use terminal_check_tables::obligations::ObligationKind;
+
+    fn judge(source: &str) -> Vec<crate::RouteVerdict> {
+        let typed =
+            crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(source));
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("lower returned alignment fixture")
+        .program;
+        crate::judge_compilation(prepared)
+            .into_iter()
+            .map(|result| result.expect("judge returned alignment fixture"))
+            .collect()
+    }
+
+    #[test]
+    fn returned_reference_and_holder_alignment_guarantees_hold_across_calls() {
+        let direct = r#"
+            machine forward<'s>(cell: @'s u64) -> @'s u64
+            requires align_of(cell) >= 4u64
+            ensures align_of(result) >= 4u64 {
+                cell
+            }
+            public machine caller<'s>(cell: @'s u64) -> u64
+            requires align_of(cell) >= 4u64
+            ensures result >= BOUND {
+                let r: @'s u64 = forward(cell);
+                align_of(r)
+            }
+        "#;
+        let direct_ok = judge(&direct.replace("BOUND", "4u64"));
+        assert!(
+            direct_ok
+                .iter()
+                .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "returned reference alignment ensures should flow to caller: {direct_ok:?}"
+        );
+        let direct_bad = judge(&direct.replace("BOUND", "8u64"));
+        assert!(
+            direct_bad.iter().any(|verdict| matches!(
+                verdict,
+                crate::RouteVerdict::Rejected { unproved, .. }
+                    if unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
+            )),
+            "stronger caller bound must reject at NormalGuarantee: {direct_bad:?}"
+        );
+
+        let wrapped = r#"
+            public data Holder<'s> {
+                cell: @'s u64;
+            }
+            machine wrap<'s>(cell: @'s u64, other: @'s u64) -> Holder<'s>
+            requires align_of(cell) >= 4u64
+            ensures align_of(result.cell) >= 4u64 {
+                Holder { cell: CHOSEN }
+            }
+            public machine caller<'s>(cell: @'s u64, other: @'s u64) -> u64
+            requires align_of(cell) >= 4u64
+            ensures result >= 4u64 {
+                align_of(wrap(cell, other).cell)
+            }
+        "#;
+        let wrapped_ok = judge(&wrapped.replace("CHOSEN", "cell"));
+        assert!(
+            wrapped_ok
+                .iter()
+                .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+            "returned holder reference alignment ensures should flow to caller: {wrapped_ok:?}"
+        );
+        let wrapped_bad = judge(&wrapped.replace("CHOSEN", "other"));
+        assert!(
+            wrapped_bad.iter().any(|verdict| matches!(
+                verdict,
+                crate::RouteVerdict::Rejected { unproved, .. }
+                    if unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
+            )),
+            "returning an unguarded reference field must reject at NormalGuarantee: {wrapped_bad:?}"
+        );
     }
 }

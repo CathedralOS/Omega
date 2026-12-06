@@ -16,7 +16,8 @@ machine character(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, ind
         true -> read(line, index),
         _ -> 0 as + |numeric_policy|::Wrapping
     }
-    machine read(line: @[u8; 64], index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+    machine read(line: @[u8; 64], index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping
+    requires index < 64 {
         line[index as - |numeric_policy|::Wrapping] as u64 + |numeric_policy|::Wrapping
     }
 }

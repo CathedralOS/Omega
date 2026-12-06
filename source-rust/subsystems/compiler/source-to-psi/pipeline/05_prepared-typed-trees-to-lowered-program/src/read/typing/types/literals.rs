@@ -3,16 +3,16 @@
 use semantic_vocabulary::{IntegerType, IntegerValue, MachineId, ScalarType};
 use terminal_check_tables::Checked;
 
-use super::landed_type;
-use crate::Unserved;
+use super::{foreign_at, landed_type};
 use crate::body::Policy;
 use crate::read::Program;
 use crate::read::refuse_at;
 use crate::source_state::closed_numeric;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
+use crate::{SourceOrigin, Unserved};
 
 pub(in crate::read) struct AnonymousValue {
-    pub value: IntegerValue,
+    pub value: bignum::BigInt,
     pub integer: IntegerType,
     pub operators: Vec<ExpressionHandle>,
 }
@@ -30,6 +30,25 @@ pub(in crate::read) struct AnonymousValue {
 pub(in crate::read) enum AnonymousLanding {
     Implicit,
     ExplicitAs,
+}
+
+/// A Boolean or callable receiving type rules out every numeric value.
+fn require_numeric_destination(
+    id: MachineId,
+    expected: Option<ScalarType>,
+    source: SourceOrigin,
+) -> Checked<()> {
+    if let Some(destination @ (ScalarType::Boolean | ScalarType::Callable(_))) = expected {
+        let destination = crate::read::rejections::scalar_named(destination);
+        return Err(crate::reject(
+            id,
+            source,
+            format!(
+                "this numeric value cannot land in `{destination}`: it requires a numeric destination"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 impl Program<'_> {
@@ -126,23 +145,32 @@ impl Program<'_> {
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
         let typed = self.typed;
         let (evaluated, operators) = self.anonymous_calculation(id, expression)?;
-        // Only an integer destination makes these errors in the program;
-        // without one the reader cannot say what the value lands as.
+        let at =
+            |expression| crate::SourceOrigin::of(typed.expression_table.source_span(expression));
+        require_numeric_destination(id, expected, at(expression))?;
         let Some(ScalarType::Integer(integer)) = expected else {
-            return match evaluated.value.to_integer_exact() {
-                None => unserved("fractional anonymous value"),
-                Some(_) if evaluated.fractional_origin.is_valid() => {
-                    unserved("anonymous value with a fractional intermediate")
-                }
-                Some(_) => unserved("anonymous value without an expected integer type"),
-            };
+            return Err(match expected {
+                None => crate::reject(
+                    id,
+                    at(expression),
+                    "this anonymous calculation has no expected numeric type: add a type suffix or \
+                     supply a numeric destination",
+                ),
+                Some(other) => crate::reject(
+                    id,
+                    at(expression),
+                    format!(
+                        "this anonymous integer calculation cannot land in `{}`: it requires an \
+                         integer destination",
+                        crate::read::rejections::scalar_named(other),
+                    ),
+                ),
+            });
         };
         let destination = format!(
             "`{}`",
             crate::read::rejections::scalar_named(ScalarType::Integer(integer))
         );
-        let at =
-            |expression| crate::SourceOrigin::of(typed.expression_table.source_span(expression));
         // numeric_values.md, "Fractional-intermediate diagnostics": "Integer
         // landing of a fractional final value rejects with its exact value and
         // destination type."
@@ -169,15 +197,18 @@ impl Program<'_> {
                 ),
             ));
         }
-        if let Some(landed) = integer.compact_literal(&value) {
+        if integer.admits_big(&value) {
             return Ok(AnonymousValue {
-                value: landed,
+                value,
                 integer,
                 operators,
             });
         }
-        if integer.admits_big(&value) {
-            return unserved("anonymous value beyond compact 128-bit integer");
+        if matches!(
+            integer.width(),
+            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+        ) {
+            return unserved("anonymous calculation needs a proved parametric width");
         }
         // "computational integer landing requires an integral result,
         // destination range where bounded".
@@ -203,64 +234,12 @@ impl Program<'_> {
         IntegerType,
         Vec<ExpressionHandle>,
     )> {
-        let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
-        let typed = self.typed;
-        let (evaluated, operators) = self.anonymous_calculation(id, expression)?;
-        let Some(ScalarType::Integer(integer)) = expected else {
-            return match evaluated.value.to_integer_exact() {
-                None => unserved("fractional anonymous value"),
-                Some(_) if evaluated.fractional_origin.is_valid() => {
-                    unserved("anonymous value with a fractional intermediate")
-                }
-                Some(_) => unserved("anonymous value without an expected integer type"),
-            };
+        let landed = self.anonymous_value(id, expression, expected, landing)?;
+        let kind = match landed.integer.compact_literal(&landed.value) {
+            Some(value) => crate::body::ExpressionKind::Integer(value),
+            None => crate::body::ExpressionKind::WideInteger(Box::new(landed.value)),
         };
-        let destination = format!(
-            "`{}`",
-            crate::read::rejections::scalar_named(ScalarType::Integer(integer))
-        );
-        let at =
-            |expression| crate::SourceOrigin::of(typed.expression_table.source_span(expression));
-        let Some(value) = evaluated.value.to_integer_exact() else {
-            return Err(crate::reject(
-                id,
-                at(expression),
-                format!(
-                    "this anonymous calculation has the exact value {} and lands in {destination}, which holds only integers; typing a computational integer operand asks for integer quotient, typing only the destination does not",
-                    evaluated.value
-                ),
-            ));
-        };
-        if evaluated.fractional_origin.is_valid() && landing == AnonymousLanding::Implicit {
-            return Err(crate::reject(
-                id,
-                at(evaluated.fractional_origin),
-                format!(
-                    "this part of an anonymous calculation is fractional, and the calculation lands its exact value {value} in {destination} without `as`: write `as` around the whole calculation to land its exact value, or type an operand if integer arithmetic was intended"
-                ),
-            ));
-        }
-        if let Some(landed) = integer.compact_literal(&value) {
-            return Ok((
-                crate::body::ExpressionKind::Integer(landed),
-                integer,
-                operators,
-            ));
-        }
-        if integer.admits_big(&value) {
-            return Ok((
-                crate::body::ExpressionKind::WideInteger(Box::new(value)),
-                integer,
-                operators,
-            ));
-        }
-        Err(crate::reject(
-            id,
-            at(expression),
-            format!(
-                "this anonymous calculation has the exact value {value}, which does not fit in {destination}"
-            ),
-        ))
+        Ok((kind, landed.integer, landed.operators))
     }
 
     /// A wholly anonymous calculation has one exact rational value. Its float
@@ -286,10 +265,14 @@ impl Program<'_> {
         id: MachineId,
         literal: &numeric_literals::FloatLiteral,
         expected: Option<ScalarType>,
+        source: SourceOrigin,
     ) -> Checked<semantic_vocabulary::IeeeFloatValue> {
         use numeric_literals::FloatFormat as Landing;
         use numerics::float_semantics::{FloatFormat, FloatSemantics};
         use semantic_vocabulary::{IeeeFloatFormat, IeeeFloatValue};
+        if literal.landing().is_none() {
+            require_numeric_destination(id, expected, source)?;
+        }
         let format = literal
             .landing()
             .or(match expected {
@@ -297,22 +280,28 @@ impl Program<'_> {
                 Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)) => Some(Landing::F64),
                 _ => None,
             })
-            .ok_or_else(|| {
-                refuse_at(
+            .ok_or_else(|| match expected {
+                None => crate::reject(
                     id,
-                    Unserved::Expression("anonymous float literal without an expected float type"),
-                )
+                    source,
+                    "this anonymous float literal has no expected float type: add a type suffix \
+                     or supply a floating-point destination",
+                ),
+                Some(destination) => crate::reject(
+                    id,
+                    source,
+                    format!(
+                        "this float literal cannot land in `{}`: a float literal requires a \
+                         floating-point destination",
+                        crate::read::rejections::scalar_named(destination),
+                    ),
+                ),
             })?;
         if let Some((presented, bits)) = literal.presented_bits() {
             return match presented {
                 Landing::F32 => u32::try_from(bits)
                     .map(IeeeFloatValue::Binary32)
-                    .map_err(|_| {
-                        refuse_at(
-                            id,
-                            Unserved::Expression("binary32 literal has excess representation bits"),
-                        )
-                    }),
+                    .map_err(|_| foreign_at(id, "binary32 literal has excess representation bits")),
                 Landing::F64 => Ok(IeeeFloatValue::Binary64(bits)),
             };
         }
@@ -320,13 +309,8 @@ impl Program<'_> {
             Landing::F32 => FloatFormat::BINARY32,
             Landing::F64 => FloatFormat::BINARY64,
         };
-        let value =
-            FloatSemantics::from_decimal(semantic_format, literal.text()).ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Expression("float literal has no exact numeric meaning"),
-                )
-            })?;
+        let value = FloatSemantics::from_decimal(semantic_format, literal.text())
+            .ok_or_else(|| foreign_at(id, "float literal has an unparseable decimal spelling"))?;
         Ok(match format {
             Landing::F32 => IeeeFloatValue::Binary32(value.to_f32().to_bits()),
             Landing::F64 => IeeeFloatValue::Binary64(value.to_f64().to_bits()),
@@ -420,7 +404,7 @@ impl Program<'_> {
         let integer = self.literal_carrier(id, literal, expected, source)?;
         let exact = literal
             .value_bignum()
-            .ok_or_else(|| refuse_at(id, Unserved::Expression("invalid integer literal")))?;
+            .ok_or_else(|| foreign_at(id, "integer literal has an unparseable value"))?;
         if let Some(value) = integer.compact_literal(&exact) {
             return Ok((crate::body::ExpressionKind::Integer(value), integer));
         }
@@ -451,7 +435,7 @@ impl Program<'_> {
         let integer = self.literal_carrier(id, literal, expected, source)?;
         let exact = literal
             .value_bignum()
-            .ok_or_else(|| refuse_at(id, Unserved::Expression("invalid integer literal")))?;
+            .ok_or_else(|| foreign_at(id, "integer literal has an unparseable value"))?;
         if let Some(value) = integer.compact_literal(&exact) {
             return Ok((value, integer));
         }
