@@ -721,10 +721,7 @@ pub(crate) fn well_founded(
             "well-foundedness names an edge comparison",
         ));
     }
-    if bindings
-        .components_with_preserving_cycle
-        .contains(&identity)
-    {
+    if bindings.contains_preserving_cycle[binding.cycle] {
         return Err(refusal(
             RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
             machine.id,
