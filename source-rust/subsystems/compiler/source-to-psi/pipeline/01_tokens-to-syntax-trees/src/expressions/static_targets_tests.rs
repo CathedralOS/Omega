@@ -2,6 +2,26 @@ use crate::frontend_fixture::Lexer;
 use syntax_trees::{SyntaxTrees, expression::ExpressionNode, statement::StatementNode};
 
 #[test]
+fn explicit_call_lifetimes_precede_the_other_static_arguments() {
+    let source = "machine entry<'view>(value: @'view u8) { consume::<'view, u8>(value); }";
+    let syntax = crate::tests::parse_source(source);
+    let (handle, _) = syntax
+        .expressions
+        .iter_expressions()
+        .find(|(_, node)| matches!(node, ExpressionNode::Call(_)))
+        .expect("the call occurrence");
+    let mut copied = SyntaxTrees::default();
+    let copy = copied.copy_expression_from(&syntax, handle);
+    for (tree, expression) in [(&syntax, handle), (&copied, copy)] {
+        let call = tree.expressions.call(expression);
+        assert_eq!(call.lifetime_arguments.len(), 1);
+        assert_eq!(call.lifetime_arguments[0].as_str(tree), "view");
+        assert_eq!(call.machine_arguments.len(), 1);
+    }
+    crate::tests::parse_error("machine entry<'view>() { consume::<u8, 'view>(); }");
+}
+
+#[test]
 fn field_omission_is_one_final_standalone_marker_and_survives_copy() {
     for (literal, omission, fields) in [
         ("Item { left: 7u32, right: 0u32 }", false, 2),
