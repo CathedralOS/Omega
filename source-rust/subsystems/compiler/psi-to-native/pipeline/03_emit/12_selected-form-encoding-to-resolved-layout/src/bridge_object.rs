@@ -1,7 +1,14 @@
-//! Build adapter and entry objects from stage 12 resolved layouts, issuing
-//! them through `published-object-issuer`.
+//! Resolve and publish adapter and entry objects from stage 11 encoded entries,
+//! issuing them through `published-object-issuer`.
 
-use crate::{PlacedForm, RelocationKind, sealed::PlacedFormSealed};
+use crate::entry_layout::{
+    BridgePlacementError, resolve_native_entry_bridge, resolve_native_foreign_bridge,
+};
+use crate::{EncodedForm, RelocationKind, sealed::EncodedFormSealed};
+use encoded_body::entries::{
+    CallableEntryTransport as EncodedCallableEntryTransport, EncodedForeignAdapter,
+    EncodedPrivateEntry,
+};
 use machine_code::layout::AdapterCallField;
 use physical_recipes::native_foreign_bridge::ForeignAdapterParts;
 use published_object::{
@@ -9,14 +16,11 @@ use published_object::{
     NativeBridgeObject, PrivateEntryObject,
 };
 use published_object_issuer::OBJECT_PUBLISHER;
-use resolved_layout::entries::{
-    ResolvedBridge, ResolvedCallableEntry, ResolvedForeignAdapter, ResolvedPrivateEntry,
-};
 
 pub(crate) fn bridge_from_call_field<Code>(
-    placed: ResolvedBridge<Code>,
+    code: Code,
+    call: AdapterCallField,
 ) -> NativeBridgeObject<Code> {
-    let (code, call) = placed.into_parts();
     let relocation = match call {
         AdapterCallField::X86Relative32 { field_offset } => BridgeCallRelocation {
             offset: field_offset,
@@ -30,43 +34,48 @@ pub(crate) fn bridge_from_call_field<Code>(
     NativeBridgeObject::issue(OBJECT_PUBLISHER, code, relocation)
 }
 
-impl PlacedFormSealed for ResolvedForeignAdapter {
-    type Published = Result<ForeignAdapterObject, String>;
+impl EncodedFormSealed for EncodedForeignAdapter {
+    type Published = ForeignAdapterObject;
+    type Error = String;
 
-    fn publish_placed(self) -> Self::Published {
+    fn publish_encoded(self) -> Result<Self::Published, Self::Error> {
         build_foreign_adapter_object(self)
     }
 }
-impl PlacedForm for ResolvedForeignAdapter {}
+impl EncodedForm for EncodedForeignAdapter {}
 
-impl PlacedFormSealed for ResolvedCallableEntry {
+impl EncodedFormSealed for EncodedCallableEntryTransport {
     type Published = CallableEntryTransport;
+    type Error = BridgePlacementError;
 
-    fn publish_placed(self) -> Self::Published {
+    fn publish_encoded(self) -> Result<Self::Published, Self::Error> {
         build_callable_entry_transport(self)
     }
 }
-impl PlacedForm for ResolvedCallableEntry {}
+impl EncodedForm for EncodedCallableEntryTransport {}
 
-impl PlacedFormSealed for ResolvedPrivateEntry {
+impl EncodedFormSealed for EncodedPrivateEntry {
     type Published = PrivateEntryObject;
+    type Error = BridgePlacementError;
 
-    fn publish_placed(self) -> Self::Published {
+    fn publish_encoded(self) -> Result<Self::Published, Self::Error> {
         build_private_entry_object(self)
     }
 }
-impl PlacedForm for ResolvedPrivateEntry {}
+impl EncodedForm for EncodedPrivateEntry {}
 
 fn build_foreign_adapter_object(
-    placed: ResolvedForeignAdapter,
+    encoded: EncodedForeignAdapter,
 ) -> Result<ForeignAdapterObject, String> {
     let ForeignAdapterParts {
         bridge,
         imports,
         locator,
         application,
-    } = placed.into_parts();
-    let bridge = bridge_from_call_field(bridge);
+    } = encoded.into_parts();
+    let (bridge_code, call) =
+        resolve_native_foreign_bridge(bridge).map_err(|error| error.to_string())?;
+    let bridge = bridge_from_call_field(bridge_code, call);
     let target = bridge.request().target;
     let policy = crate::object_target_policy(target);
     let mut identity =
@@ -131,20 +140,30 @@ fn build_foreign_adapter_object(
     ))
 }
 
-fn build_callable_entry_transport(layout: ResolvedCallableEntry) -> CallableEntryTransport {
-    let (context, bridge) = layout.into_parts();
-    CallableEntryTransport::issue(
+fn build_callable_entry_transport(
+    encoded: EncodedCallableEntryTransport,
+) -> Result<CallableEntryTransport, BridgePlacementError> {
+    let (context, bridge) = encoded.into_parts();
+    let bridge = bridge
+        .map(|code| {
+            let (code, call) = resolve_native_entry_bridge(code)?;
+            Ok(bridge_from_call_field(code, call))
+        })
+        .transpose()?;
+    Ok(CallableEntryTransport::issue(
         OBJECT_PUBLISHER,
         context,
-        bridge.map(bridge_from_call_field),
-    )
+        bridge,
+    ))
 }
 
-fn build_private_entry_object(placed: ResolvedPrivateEntry) -> PrivateEntryObject {
-    let (identity, transport) = placed.into_parts();
-    PrivateEntryObject::issue(
+fn build_private_entry_object(
+    encoded: EncodedPrivateEntry,
+) -> Result<PrivateEntryObject, BridgePlacementError> {
+    let (identity, transport) = encoded.into_parts();
+    Ok(PrivateEntryObject::issue(
         OBJECT_PUBLISHER,
         identity,
-        build_callable_entry_transport(transport),
-    )
+        build_callable_entry_transport(transport)?,
+    ))
 }

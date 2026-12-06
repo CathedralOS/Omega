@@ -355,19 +355,6 @@ impl EncodedBody {
     }
 }
 
-pub(crate) struct LaidOutBody {
-    originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
-    placed: placed_body::FunctionPlacement<
-        machine_code::layout::EncodedBodyPublication<entry_planning::BoundBodyPublication>,
-    >,
-}
-
-impl LaidOutBody {
-    pub(crate) fn text_byte_count(&self) -> u64 {
-        self.placed.text_byte_count()
-    }
-}
-
 pub(crate) fn encode_physical_body(
     prepared: BoundPhysicalBody,
     observation: &NativePipelineObservation,
@@ -424,10 +411,15 @@ pub(crate) fn encode_physical_body(
     Ok(EncodedBody { program, originals })
 }
 
-pub(crate) fn layout_encoded_body(
+pub(crate) struct BodyObject {
+    pub projection: native_artifact::FragmentObjectProjection,
+    pub originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
+}
+
+pub(crate) fn publish_encoded_body(
     encoded: EncodedBody,
     observation: &NativePipelineObservation,
-) -> Result<LaidOutBody, BodyEmissionError> {
+) -> Result<BodyObject, BodyEmissionError> {
     let EncodedBody { program, originals } = encoded;
     observation.enter(NativePipelineStage::ResolvedLayout);
     let originals = originals.map(|earlier| (earlier, program.current().clone()));
@@ -435,15 +427,15 @@ pub(crate) fn layout_encoded_body(
         .timings
         .is_enabled()
         .then(|| program.current().encoding.rows().len() as u64);
-    let placement::PlacedBodyResolution {
-        placed,
+    let placement::PublishedBodyResolution {
+        published,
         baseline_for_audit,
     } = observation
         .timings
         .measure_counted(
-            StageMeta::new("Native 12", "EncodedBody", "PlacedFunctions"),
+            StageMeta::new("Native 12", "EncodedBody", "BodyObjects"),
             || {
-                placement::place_function_text(
+                placement::publish_function_body(
                     program,
                     observation.counter(NativePipelineStage::FragmentEmission),
                 )
@@ -454,7 +446,7 @@ pub(crate) fn layout_encoded_body(
                     Ok(resolution) => BoundaryCounts::new(
                         input,
                         "machine_instructions",
-                        resolution.placed.text_byte_count(),
+                        resolution.published.sections().text_bytes.len() as u64,
                         "emitted_bytes",
                     ),
                     Err(_) => BoundaryCounts::input(input, "machine_instructions"),
@@ -468,6 +460,7 @@ pub(crate) fn layout_encoded_body(
             placement::FunctionTextLayoutError::Realization(error) => {
                 BodyEmissionError::from(error)
             }
+            placement::FunctionTextLayoutError::Object(error) => object_publication_error(error),
             error => BodyEmissionError::Object(vec![
                 diagnostics::Diagnostic::error(error.to_string())
                     .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
@@ -495,7 +488,7 @@ pub(crate) fn layout_encoded_body(
         }
     };
     if let Some(originals) = retained.as_ref()
-        && placed
+        && published
             .relaxed_layout_for_audit()
             .is_none_or(|layout| !originals.belongs_to(layout))
     {
@@ -506,24 +499,11 @@ pub(crate) fn layout_encoded_body(
             .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
         ]));
     }
-    Ok(LaidOutBody {
-        originals: retained,
-        placed,
-    })
-}
-
-pub(crate) struct BodyObject {
-    pub projection: native_artifact::FragmentObjectProjection,
-    pub originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
-}
-
-pub(crate) fn construct_body_object(body: LaidOutBody) -> Result<BodyObject, BodyEmissionError> {
-    let issued = object_file::publish(body.placed).map_err(object_publication_error)?;
     let projection =
-        native_artifact::emit_fragment_object(issued).map_err(BodyEmissionError::Object)?;
+        native_artifact::emit_fragment_object(published).map_err(BodyEmissionError::Object)?;
     Ok(BodyObject {
         projection,
-        originals: body.originals,
+        originals: retained,
     })
 }
 

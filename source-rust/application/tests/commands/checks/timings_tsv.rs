@@ -305,15 +305,10 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
         "Product (linux_x86_64)",
         "Native 11: BoundBody -> EncodedBody",
     );
-    let native_13 = find_row(
+    let native_12 = find_row(
         &rows,
         "Product (linux_x86_64)",
-        "Native 13: ResolvedLayout -> PlacedFunctions",
-    );
-    let native_14 = find_row(
-        &rows,
-        "Product (linux_x86_64)",
-        "Native 14: PlacedFunctions -> BodyObjects",
+        "Native 12: EncodedBody -> BodyObjects",
     );
     let native_15 = find_row(
         &rows,
@@ -326,11 +321,10 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
     assert_nonzero_counts(native_05, "target_ops", "machine_instructions");
     assert_nonzero_counts(native_07, "machine_instructions", "machine_instructions");
     assert_nonzero_counts(native_11, "machine_instructions", "machine_instructions");
-    assert_nonzero_counts(native_13, "machine_instructions", "emitted_bytes");
-    assert_nonzero_counts(native_14, "emitted_bytes", "emitted_bytes");
+    assert_nonzero_counts(native_12, "machine_instructions", "emitted_bytes");
     assert_nonzero_counts(native_15, "objects", "emitted_bytes");
     assert_eq!(native_04.output_units, native_05.input_units);
-    assert_eq!(native_13.output_units, native_14.input_units);
+    assert_eq!(native_11.output_units, native_12.input_units);
 
     let human_stderr = String::from_utf8_lossy(&human_output.stderr);
     assert!(

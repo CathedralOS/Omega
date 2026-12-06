@@ -7,6 +7,9 @@ version.workspace = true
 [lib]
 path = "src/resolve_layout.rs"
 
+[features]
+test-support = []
+
 [dependencies]
 rayon = "1.11"
 worker-budget = { path = "../../../../foundation/worker-budget" }
@@ -16,10 +19,16 @@ target-aarch64 = { path = "../../../targets/target-aarch64" }
 target-x86_64 = { path = "../../../targets/target-x86_64" }
 physical-recipes = { path = "../../../representations/selected-instructions/physical-recipes" }
 encoded-body = { path = "../../../representations/machine-code/encoded" }
-resolved-layout = { path = "../../../representations/machine-code/resolved" }
-resolved-layout-issuer = { path = "../../../representations/machine-code/resolved/issuer" }
 placed-body = { path = "../../../representations/machine-code/placed" }
 placed-body-issuer = { path = "../../../representations/machine-code/placed/issuer" }
+native-object = { path = "../../../representations/object-file" }
+published-object = { path = "../../../representations/object-file/published" }
+published-object-issuer = { path = "../../../representations/object-file/published/issuer" }
+runtime-abi = { path = "../../../targets/runtime-abi" }
+calling-conventions = { path = "../../../targets/calling-conventions" }
+function-identity = { path = "../../../representations/function-identity" }
+wire = { path = "../../../../../../foundation/wire" }
+terminal-psi = { path = "../../../../psi" }
 frame-admission = { path = "../../../representations/machine-code/frame-admission" }
 machine-code = { path = "../../../representations/machine-code" }
 post-allocation-machine = { path = "../../../representations/post-allocation-machine" }
@@ -38,5 +47,3 @@ machine-code = { path = "../../../representations/machine-code", features = ["te
 isa-aarch64 = { path = "../../../targets/isa-aarch64" }
 isa-x86_64 = { path = "../../../targets/isa-x86_64" }
 layout-plans = { path = "../../../../psi/layouts/geometry" }
-calling-conventions = { path = "../../../targets/calling-conventions" }
-terminal-psi = { path = "../../../../psi" }

@@ -1,6 +1,6 @@
 //! Issued body object publications and optional replay containers.
-//! Only stage 14 (`object-file`) holds `published_object_issuer::ObjectPublisher`
-//! and may construct these records.
+//! Only stage 12 (`selected-form-encoding-to-resolved-layout`) holds
+//! `published_object_issuer::ObjectPublisher` and may construct these records.
 
 use crate::sections::{BodyObjectError, FunctionObjectSections};
 use machine_code::code_layout::{NativeCodeLayout, NativeCodeLayoutError};
@@ -56,6 +56,14 @@ impl PublishedFunctionObject {
 
     pub fn shared_sections(&self) -> Arc<FunctionObjectSections> {
         Arc::clone(&self.sections)
+    }
+
+    /// Independent replay verifies the retained physical inputs against this
+    /// settled layout when audit retention is active.
+    pub fn relaxed_layout_for_audit(&self) -> Option<&machine_code::OptimizedMachineLayout> {
+        self.replay
+            .as_deref()
+            .map(|replay| replay.frame_application_for_audit().relaxed_layout())
     }
 
     pub fn into_parts(
