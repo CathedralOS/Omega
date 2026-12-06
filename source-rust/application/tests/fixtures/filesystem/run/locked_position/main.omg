@@ -1,0 +1,72 @@
+use {omega}/language/core/filesystem_authority.omg as authority;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+
+machine main()
+reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+    + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+blocks? crashes? Trap terminates? {
+    let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create_new("locked.tmp" as + |paths|::Path);
+    transition opened { |fs|::OpenResult::Ok { file } -> blocks? acquire(file), _ -> bad() }
+
+    machine acquire(file: |fs|::File) blocks? crashes? Trap terminates? {
+        let initial: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, "ABC");
+        let locked: |fs|::UnitResult = blocks? |fs|::Filesystem::lock(file);
+        transition count(initial, 3) && ok(locked) { true -> blocks? open_peer(file), false -> bad() }
+    }
+    machine open_peer(file: |fs|::File) blocks? crashes? Trap terminates? {
+        let peer: |fs|::OpenResult = blocks? |fs|::Filesystem::open("locked.tmp" as + |paths|::Path);
+        transition peer { |fs|::OpenResult::Ok { file as other } -> blocks? check_lock(file, other), _ -> bad() }
+    }
+    machine check_lock(file: |fs|::File, other: |fs|::File) blocks? crashes? Trap terminates? {
+        let lock: |fs|::TryLockResult = blocks? |fs|::Filesystem::try_lock(other);
+        let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(other);
+        let busy: bool = match lock { |fs|::TryLockResult::WouldBlock -> true, _ -> false };
+        transition busy && ok(closed) { true -> blocks? transfer(file), false -> bad() }
+    }
+    machine transfer(file: |fs|::File) blocks? crashes? Trap terminates? {
+        let written: |fs|::IoResult = blocks? |fs|::Filesystem::write_at(file, "xy", 0);
+        mutable bytes: [u8; 2];
+        let read: |fs|::IoResult = blocks? |fs|::Filesystem::read_at(file, @mutable bytes[..], 2, 0);
+        transition count(written, 2) && count(read, 2) && bytes[0] == 120 && bytes[1] == 121 {
+            true -> blocks? append(file), false -> bad()
+        }
+    }
+    machine append(file: |fs|::File) blocks? crashes? Trap terminates? {
+        // Both transfers ended at offset 2. A sequential write must still start at 3.
+        let written: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, "D");
+        let unlocked: |fs|::UnitResult = blocks? |fs|::Filesystem::unlock(file);
+        let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        transition count(written, 1) && ok(unlocked) && ok(closed) { true -> blocks? open_readonly(), false -> bad() }
+    }
+    machine open_readonly() blocks? crashes? Trap terminates? {
+        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open("locked.tmp" as + |paths|::Path);
+        transition opened { |fs|::OpenResult::Ok { file } -> blocks? check_rights(file), _ -> bad() }
+    }
+    machine check_rights(file: |fs|::File) blocks? crashes? Trap terminates? {
+        let write: |fs|::IoResult = blocks? |fs|::Filesystem::write_at(file, "!", 0);
+        let denied: bool = match write {
+            |fs|::IoResult::Error { kind } -> match kind {
+                |fs|::ErrorKind::PermissionDenied -> true, |fs|::ErrorKind::BadDescriptor -> true, _ -> false
+            },
+            _ -> false
+        };
+        transition denied { true -> blocks? verify_contents(file), false -> bad() }
+    }
+    machine verify_contents(file: |fs|::File) blocks? crashes? Trap terminates? {
+        mutable bytes: [u8; 5];
+        let read: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable bytes[..], 5);
+        let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        let removed: |fs|::UnitResult = blocks? |fs|::Filesystem::remove("locked.tmp" as + |paths|::Path);
+        transition count(read, 4) && bytes[0] == 120 && bytes[1] == 121 && bytes[2] == 67
+            && bytes[3] == 68 && ok(closed) && ok(removed) { true -> {}, false -> bad() }
+    }
+    machine bad() crashes? Trap { crash Trap; }
+}
+
+machine ok(result: |fs|::UnitResult) -> bool {
+    transition result { |fs|::UnitResult::Ok -> true, _ -> false }
+}
+machine count(result: |fs|::IoResult, expected: u64) -> bool {
+    transition result { |fs|::IoResult::Ok { count } -> count == expected, _ -> false }
+}
