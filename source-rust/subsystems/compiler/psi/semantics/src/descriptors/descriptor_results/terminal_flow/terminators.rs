@@ -447,6 +447,32 @@ impl FlowAdapter<'_> {
         Some(())
     }
 
+    fn scalar_process_exit(
+        &self,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+        arguments: &[ValueId],
+    ) -> bool {
+        use semantic_vocabulary::{
+            BoundaryCompletion, ExternalCompletionKind, IntegerSign, ScalarType,
+        };
+
+        let [status] = arguments else { return false };
+        let Some(header) = self.module.boundary_machine(boundary) else {
+            return false;
+        };
+        let [declared @ ScalarType::Integer(integer)] = header.scalar_parameters.as_slice() else {
+            return false;
+        };
+        header.role == terminal_psi::BoundaryDeclarationRole::Callable
+            && header.completion
+                == BoundaryCompletion::External(ExternalCompletionKind::ProcessExit)
+            && header.structural_parameters.is_empty()
+            && integer.sign() == IntegerSign::Signed
+            && integer.bits() == Some(32)
+            && !integer.is_address()
+            && self.scalar_value_types().unique_type(*status) == Some(*declared)
+    }
+
     fn adapt_terminal_invocation(
         &mut self,
         block: &terminal_psi::Block,
@@ -454,6 +480,15 @@ impl FlowAdapter<'_> {
         structural_arguments: &[StructuralArgument],
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
+        step.scalar_process_exit = matches!(
+            &block.terminator,
+            Terminator::ExternalCompletion {
+                kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                boundary,
+                arguments,
+                ..
+            } if structural_arguments.is_empty() && self.scalar_process_exit(*boundary, arguments)
+        );
         let call = if let Some(inputs) = block.terminator.module_invocation()
             && inputs.required_contract.is_none()
             && let Some(callee) = terminal_graph_machine(self.machines, inputs.callee)

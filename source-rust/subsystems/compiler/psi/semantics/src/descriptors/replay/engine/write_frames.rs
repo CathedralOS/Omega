@@ -807,6 +807,11 @@ impl<'a> Replay<'a> {
                 continue;
             };
             let Some(invocations) = invocation else {
+                // The terminal event remains an invocation in the descriptor graph.
+                // Its scalar status has no backing to charge to the caller.
+                if step.scalar_process_exit {
+                    continue;
+                }
                 return Ok(None);
             };
             for invocation in invocations {

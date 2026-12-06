@@ -94,6 +94,8 @@ pub struct DescriptorFlowStep {
     /// A view formation taking a new loan of an existing view's payload.
     pub view_reborrow: Option<terminal_psi::StructuralAccess>,
     pub inputs: Vec<DescriptorFlowInput>,
+    /// A checked process exit consumes its scalar status without accessing caller storage.
+    pub scalar_process_exit: bool,
     pub may_escape: bool,
     /// Actual outer borrows local to this invocation. All descriptor contents
     /// behind those addresses retain the call's ordinary escape account.

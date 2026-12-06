@@ -1565,6 +1565,29 @@ fn storage_access_frames_keep_helper_identity_and_unknown_calls() {
             assert!(analysis.storage_access(caller_id, input).is_none());
         }
     }
+    // A scalar exit still has an invocation row. It cannot hide accesses
+    // already recorded at that cut, or erase the caller's link to this helper.
+    graph[1].calls.insert(entry, None);
+    graph[1].flow.get_mut(&entry).unwrap().scalar_process_exit = true;
+    {
+        let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(&types, &graph);
+        assert_eq!(
+            analysis.storage_access_frame(helper_id).unwrap(),
+            Some([(entry, 1), (entry, 2)].as_slice()),
+        );
+        assert_eq!(
+            analysis.storage_access_frame(caller_id).unwrap(),
+            Some([].as_slice())
+        );
+    }
+    graph[1].flow.get_mut(&entry).unwrap().scalar_process_exit = false;
+    assert!(
+        DescriptorAnalysis::with_borrowed_storage_slots(&types, &graph)
+            .storage_access_frame(helper_id)
+            .unwrap()
+            .is_none()
+    );
+    graph[1].calls.remove(&entry);
     graph[0].calls.insert(entry, None);
     assert!(
         DescriptorAnalysis::with_borrowed_storage_slots(&types, &graph)
