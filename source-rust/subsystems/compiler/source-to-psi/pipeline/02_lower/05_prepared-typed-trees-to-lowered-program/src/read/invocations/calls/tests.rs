@@ -264,6 +264,10 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
         |_, _| None,
     )
     .unwrap_err();
+    assert_eq!(
+        overlapping.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
     assert!(
         overlapping
             .detail
@@ -403,10 +407,49 @@ fn lent_storage_is_judged_by_field_path_and_access() {
     };
     assert!(check(&[inner.clone(), mutable()], false).is_ok());
     let refused = check(&[mutable(), inner.clone()], false).unwrap_err();
+    assert_eq!(
+        refused.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
     assert!(
         refused
             .detail
             .contains("argument that names storage another argument lends")
+    );
+    // A loan selector reading storage lent exclusively by another argument is
+    // also a borrow-conflict violation.
+    let indexed_borrow = borrow(
+        ReferenceAccess::Shared,
+        Expression {
+            call_context: None,
+            kind: ExpressionKind::Index {
+                base: Box::new(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(1),
+                    result: Some(record),
+                    source,
+                }),
+                index: Box::new(inner.clone()),
+                contract: Box::new(crate::body::CollectionContract {
+                    primitive: language_core::sealed_intrinsics::CollectionPrimitive::ReadArray,
+                    requires: Vec::new(),
+                    ensures: Vec::new(),
+                    extent: None,
+                }),
+            },
+            result: Some(record),
+            source,
+        },
+    );
+    let selector_conflict = check(&[mutable(), indexed_borrow], false).unwrap_err();
+    assert_eq!(
+        selector_conflict.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert!(
+        selector_conflict
+            .detail
+            .contains("loan selector that names storage another argument lends")
     );
     // `f(fs, @mutable fs.buffer)`: the whole root contains the loan.
     assert!(check(&[root(), mutable()], true).is_err());
@@ -442,6 +485,10 @@ fn lent_storage_is_judged_by_field_path_and_access() {
     assert!(check(&[nested(ReferenceAccess::Shared), shared()], false).is_ok());
     assert!(check(&[nested(ReferenceAccess::Mutable), shared()], false).is_ok());
     let refused = check(&[shared(), nested(ReferenceAccess::Mutable)], false).unwrap_err();
+    assert_eq!(
+        refused.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
     assert!(
         refused
             .detail

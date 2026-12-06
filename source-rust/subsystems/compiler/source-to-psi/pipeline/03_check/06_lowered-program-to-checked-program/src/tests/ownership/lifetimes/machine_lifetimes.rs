@@ -724,10 +724,17 @@ machine whole_source(source: @Source, description: Description) {{ }}
     // A reference to an inline record still refers to its carrier's
     // storage. Snapshotting shared views must not remove the source guard
     // against transferring that same storage in another argument.
+    let conflict =
+        judge_build(&program("whole_source(@description.source, description);")).unwrap();
+    let RouteVerdict::Rejected { violations, .. } = conflict else {
+        panic!("expected a borrow-conflict violation: {conflict:?}");
+    };
+    let [violation] = violations.as_slice() else {
+        panic!("expected one violation: {violations:?}");
+    };
     assert_eq!(
-        verdict(&program("whole_source(@description.source, description);")),
-        "call argument that names storage another argument lends while reading the body of \
-         `register`"
+        violation.statement,
+        "argument that names storage another argument lends while reading the body of `register`"
     );
 }
 
