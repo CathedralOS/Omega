@@ -343,10 +343,7 @@ impl Program<'_> {
                     let storage = match (declared, value_type) {
                         (_, ValueType::Scalar(scalar, qualification))
                             if qualification.policy.is_none()
-                                && !matches!(
-                                    scalar,
-                                    semantic_vocabulary::ScalarType::Callable(_)
-                                ) =>
+                                && Self::has_builtin_scalar_storage(scalar) =>
                         {
                             self.plain_scalar_storage(id, scalar)?
                         }

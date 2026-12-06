@@ -1,6 +1,6 @@
 //! Core typed-expression translation into Stage 05 lowered expression trees.
 
-use semantic_vocabulary::{IntegerType, MachineId, ScalarType};
+use semantic_vocabulary::{MachineId, ScalarType};
 use terminal_check_tables::Checked;
 
 use super::binary::{arithmetic_operand_hint, binary_expression};
@@ -215,9 +215,9 @@ impl<'t> Program<'t> {
             ExpressionNode::Block(block) => {
                 return self.block_value(id, slots, block, expected, source);
             }
-            // For a parameter-width integer, form the literal at 64 bits of the same
-            // sign and cast it so the checker proves it fits (`<= 2^N - 1`, or
-            // `<= 2^(N-1) - 1` signed; see `numeric_values.md`, "Width-indexed integers").
+            // For a parameter-width integer, form the literal at a concrete width
+            // of the same sign and cast it so the checker proves it fits (`<= 2^N - 1`,
+            // or `<= 2^(N-1) - 1` signed; see `numeric_values.md`, "Width-indexed integers").
             ExpressionNode::Integer(literal)
                 if expected_scalar
                     .and_then(|scalar| scalar.as_integer())
@@ -228,26 +228,19 @@ impl<'t> Program<'t> {
                         )
                     }) =>
             {
-                let Some(ScalarType::Integer(integer)) = expected_scalar else {
-                    unreachable!("matched a parameter-width integer");
-                };
-                let formed =
-                    IntegerType::new(integer.sign(), 64).map_err(|_| foreign(id, "literal"))?;
-                let (value, formed) =
-                    self.literal(id, literal, Some(ScalarType::Integer(formed)), source)?;
-                let operand = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Integer(value),
-                    result: Some(ValueType::Scalar(
-                        ScalarType::Integer(formed),
-                        Qualification::NONE,
-                    )),
+                Self::require_exact_integer_literal(id, literal)?;
+                let integer = self.literal_carrier(id, literal, expected_scalar, source)?;
+                let exact = literal
+                    .value_bignum()
+                    .ok_or_else(|| foreign(id, "integer literal has an unparseable value"))?;
+                let kind = self.parametric_integer_expression(
+                    id,
+                    &exact,
+                    integer,
                     source,
-                };
-                (
-                    ExpressionKind::Cast(Box::new(operand)),
-                    ScalarType::Integer(integer),
-                )
+                    "this integer literal has value",
+                )?;
+                (kind, ScalarType::Integer(integer))
             }
             ExpressionNode::Integer(literal)
                 if literal.landing().is_none()

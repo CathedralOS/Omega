@@ -53,7 +53,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Every other reached site fails 19 samples or fewer, mostly one family each.
 
 - **LOWERED-CHECKER-SECTOR-UNREACHED-REFUSALS.** The reader, the checker and shared semantics hold 2,433 "not supported" refusal sites in non-test code: 2,008 in stage 05 (1,854 in `read/`, mostly `Unserved::<Family>("…")`), 300 in stage 06 (213 in `storage/`) and 120 in `psi/semantics`. No sample reaches 2,316 of them. For each module, either write a valid sample that reaches the construct and make the checker judge it, or delete the site because the construct can no longer arrive there. Start with stage 06 `storage/` (208 unreached) and stage 05 `read/typing/` and `read/invocations/`.
-  - Settle const expressions closed by a machine specialization. Given `machine bits<T>() -> u64 ensures result == 13u64 { 13u64 }`, a parameter of type `u<bits::<bool>()>` checks, but `keep::<bool>` with parameter `u<bits::<T>()>` refuses with “integer width without an owned const binder.” The same call in `[u8; bits::<T>()]` leaves an unresolved extent. A generic record field using that width reaches an internal error about its substituted member roster. Exercise the same cases with a noninteger or zero width and a mismatched concrete carrier.
 
 ## Sample failure sectors
 

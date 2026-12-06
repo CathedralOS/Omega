@@ -506,7 +506,17 @@ impl<'t> Program<'t> {
                     .value_type
                     .scalar()
                     .ok_or_else(|| identity(id, "scalar lender without its carrier"))?;
-                let storage = self.plain_scalar_storage(id, scalar)?;
+                let storage = if Self::has_builtin_scalar_storage(scalar) {
+                    self.plain_scalar_storage(id, scalar)?
+                } else {
+                    let owner =
+                        *terminal_check_tables::row(&self.symbols, id, id, Construct::Machine)?;
+                    let (_, state) = self.declaration(id, owner)?;
+                    let declared = self
+                        .typed
+                        .declared_binding_type_by_symbol(state, lender.symbol);
+                    self.scalar_storage_for_reference(id, scalar, declared)?
+                };
                 Some(self.data_type(id, storage)?.identity.clone())
             }
             _ => None,

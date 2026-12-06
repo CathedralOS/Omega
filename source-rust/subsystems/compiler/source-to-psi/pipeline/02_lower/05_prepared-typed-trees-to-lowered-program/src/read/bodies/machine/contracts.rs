@@ -990,17 +990,13 @@ impl<'t> Program<'t> {
             }
             ValueType::Record(_, _, _) => None,
             ValueType::Scalar(scalar, _) => Some(
-                Some(self.typed.normalized_type_identity_text(match scalar {
-                    semantic_vocabulary::ScalarType::Integer(integer)
-                        if matches!(
-                            integer.width(),
-                            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
-                        ) =>
-                    {
-                        carrier
-                    }
-                    _ => self.plain_scalar_reference(id, scalar)?,
-                }))
+                Some(self.typed.normalized_type_identity_text(
+                    if Self::has_builtin_scalar_storage(scalar) {
+                        self.plain_scalar_reference(id, scalar)?
+                    } else {
+                        self.unqualified_type_reference(id, carrier)?
+                    },
+                ))
                 .filter(|identity| !identity.is_empty())
                 .ok_or_else(|| foreign(id, "referent type without an identity"))?,
             ),
@@ -1025,5 +1021,63 @@ impl<'t> Program<'t> {
                 home,
             }),
         ))
+    }
+
+    /// Whether `scalar` has a registered builtin atom storage identity in the
+    /// typed trees. Callables and width-parameterized integers have no builtin
+    /// atom and instead use their declared or constructed source type reference.
+    pub(in crate::read) fn has_builtin_scalar_storage(
+        scalar: semantic_vocabulary::ScalarType,
+    ) -> bool {
+        !matches!(scalar, semantic_vocabulary::ScalarType::Callable(_))
+            && !matches!(
+                scalar,
+                semantic_vocabulary::ScalarType::Integer(integer)
+                    if matches!(
+                        integer.width(),
+                        Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+                    )
+            )
+    }
+
+    /// Strips outer domain/policy constraints to reach the underlying carrier
+    /// reference without altering the reader's `TypePurpose`.
+    pub(in crate::read) fn unqualified_type_reference(
+        &self,
+        id: MachineId,
+        mut handle: TypeReferenceHandle,
+    ) -> Checked<TypeReferenceHandle> {
+        let mut visiting = Vec::new();
+        loop {
+            if !self
+                .typed
+                .type_reference_table
+                .contains_type_reference(handle)
+                || visiting.contains(&handle)
+            {
+                return Err(foreign(id, "invalid constrained storage carrier"));
+            }
+            visiting.push(handle);
+            match self.typed.type_reference_table.type_reference(handle) {
+                TypeReferenceNode::Constrained { base_type, .. } => handle = *base_type,
+                _ => return Ok(handle),
+            }
+        }
+    }
+
+    /// Resolves a plain scalar home storage type for a lender that has no
+    /// builtin scalar atom (a callable or parameter-width integer), using its
+    /// source type reference when present.
+    pub(in crate::read) fn scalar_storage_for_reference(
+        &mut self,
+        id: MachineId,
+        scalar: semantic_vocabulary::ScalarType,
+        reference: Option<TypeReferenceHandle>,
+    ) -> Checked<semantic_vocabulary::StructuralTypeId> {
+        if let Some(reference) = reference {
+            let plain = self.unqualified_type_reference(id, reference)?;
+            return self.storage_type(id, plain, ValueType::plain(scalar));
+        }
+        self.plain_scalar_storage(id, scalar)
     }
 }

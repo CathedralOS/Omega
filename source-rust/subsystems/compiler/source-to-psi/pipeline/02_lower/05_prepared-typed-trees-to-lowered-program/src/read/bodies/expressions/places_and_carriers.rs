@@ -259,7 +259,22 @@ impl<'t> Program<'t> {
             let scalar_home = value
                 .result
                 .and_then(ValueType::scalar)
-                .map(|scalar| self.plain_scalar_storage(id, scalar))
+                .map(|scalar| {
+                    if Self::has_builtin_scalar_storage(scalar) {
+                        self.plain_scalar_storage(id, scalar)
+                    } else {
+                        let constructed = self
+                            .typed
+                            .expression_table
+                            .constructed_value_type_reference(target);
+                        let reference = self
+                            .typed
+                            .type_reference_table
+                            .contains_type_reference(constructed)
+                            .then_some(constructed);
+                        self.scalar_storage_for_reference(id, scalar, reference)
+                    }
+                })
                 .transpose()?;
             return Ok(Expression {
                 call_context: None,

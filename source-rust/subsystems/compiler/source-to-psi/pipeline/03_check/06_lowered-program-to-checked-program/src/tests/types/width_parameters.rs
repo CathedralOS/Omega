@@ -209,3 +209,141 @@ fn one_inhabits_every_unsigned_width_and_not_every_signed_one() {
     .expect("source has a valid reconstruction");
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
 }
+
+/// Wholly anonymous calculations (`1 + 2`, `(7 / 2) * 2 as u<N>`, `1.0e0`,
+/// `1 - 2`) land in parametric widths through the same checked cast as plain
+/// integer literals: accepted when the width bound proves fit, rejected at
+/// `OperationSafety` when it does not, and rejected when negative for `u<N>`.
+#[test]
+fn anonymous_calculations_land_in_parametric_widths_with_range_proofs() {
+    for valid in [
+        "machine entry<const N: u64>() -> u<N> requires N >= 2u64 { 1 + 2 }",
+        "machine entry<const N: u64>() -> u<N> requires N >= 3u64 { ((7 / 2) * 2) as u<N> }",
+        "machine entry<const N: u64>() -> i<N> requires N > 1u64 { 1.0e0 }",
+        "machine entry<const N: u64>() -> i<N> requires N > 0u64 { 1 - 2 }",
+    ] {
+        let verdict = judge(Ok(generic(valid))).expect("source has a valid reconstruction");
+        assert!(
+            matches!(verdict, RouteVerdict::Accepted(_)),
+            "expected acceptance for `{valid}`, got {verdict:?}"
+        );
+    }
+
+    for unproved in [
+        "machine entry<const N: u64>() -> u<N> requires N > 0u64 { 1 + 2 }",
+        "machine entry<const N: u64>() -> u<N> requires N >= 2u64 { ((7 / 2) * 2) as u<N> }",
+        "machine entry<const N: u64>() -> i<N> requires N > 0u64 { 1.0e0 }",
+    ] {
+        unproved_range(unproved);
+    }
+
+    let typed = try_typed("machine entry<const N: u64>() -> u<N> requires N >= 8u64 { 1 - 2 }")
+        .expect("syntax and typing admit the candidate");
+    let entry = crate::tests::boundary_calls::entry(&typed);
+    let refusal = crate::lowering::elaborate_generic(&typed, entry)
+        .expect_err("negative anonymous calculation must never fit unsigned u<N>");
+    assert_eq!(refusal.reason, RefusalReason::Violation, "{refusal:?}");
+    assert!(refusal.detail.contains("does not fit"), "{refusal:?}");
+}
+
+/// Parametric-width locals can be mutated across blocks and borrowed as
+/// `@u<N>` / `@mutable u<N>`, keeping their width-positivity and write-range
+/// obligations intact.
+#[test]
+fn parametric_width_locals_can_be_mutated_and_borrowed() {
+    let valid_block_mutation =
+        "machine entry<const N: u64>(value: u<N>) -> u<N> requires N > 0u64 ensures result == value {
+            mutable copy: u<N> = value;
+            transition true {
+                true -> { copy = value; copy },
+                false -> { copy }
+            }
+        }";
+    let verdict =
+        judge(Ok(generic(valid_block_mutation))).expect("source has a valid reconstruction");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    missing_positive(
+        "machine entry<const N: u64>(value: u<N>) -> u<N> {
+            mutable copy: u<N> = value;
+            transition true {
+                true -> { copy = value; copy },
+                false -> { copy }
+            }
+        }",
+    );
+
+    let valid_borrow =
+        "machine entry<const N: u64>(value: u<N>) -> u<N> requires N > 0u64 ensures result == value {
+             let local: u<N> = value;
+             let r: @u<N> = @local;
+             $r
+         }";
+    let verdict = judge(Ok(generic(valid_borrow))).expect("source has a valid reconstruction");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let valid_mut_borrow = "machine entry<const N: u64>(value: u<N>) -> u<N> requires N > 0u64 {
+             mutable local: u<N> = value;
+             let r: @mutable u<N> = @mutable local;
+             $r = 1;
+             local
+         }";
+    let verdict = judge(Ok(generic(valid_mut_borrow))).expect("source has a valid reconstruction");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    unproved_range(
+        "machine entry<const N: u64>(value: i<N>) -> i<N> requires N > 0u64 {
+             mutable local: i<N> = value;
+             let r: @mutable i<N> = @mutable local;
+             $r = 1;
+             local
+         }",
+    );
+}
+
+/// Borrowing a runtime callable formal or local uses the callable's source
+/// type reference for its home identity instead of refusing for lacking a
+/// builtin scalar atom.
+#[test]
+fn callable_locals_can_be_borrowed_and_invoked_through_references() {
+    let concrete = |text: &str| {
+        let typed = try_typed(text).expect("source types cleanly");
+        let entry = crate::tests::boundary_calls::entry(&typed);
+        crate::lowering::elaborate_closure(&typed, entry)
+    };
+    let unproved_call = "
+        data IncFn = machine(x: u32) -> u32 reaches none requires x < 100u32 ensures result == x + 1u32;
+        machine inc(x: u32) -> u32 requires x < 100u32 ensures result == x + 1u32 { x + 1u32 }
+        machine apply_ref(f: @IncFn, x: u32) -> u32 {
+            let g: IncFn = $f;
+            g(x)
+        }
+        machine entry() -> u32 {
+            let f: IncFn = inc;
+            apply_ref(@f, 41u32)
+        }
+    ";
+    let verdict = judge(concrete(unproved_call)).expect("source has a valid reconstruction");
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { .. }),
+        "{verdict:?}"
+    );
+
+    let valid = "
+        data IncFn = machine(x: u32) -> u32 reaches none requires x < 100u32 ensures result == x + 1u32;
+        machine inc(x: u32) -> u32 requires x < 100u32 ensures result == x + 1u32 { x + 1u32 }
+        machine apply_ref(f: @IncFn, x: u32) -> u32
+            requires x < 100u32
+            ensures result == x + 1u32
+        {
+            let g: IncFn = $f;
+            g(x)
+        }
+        machine entry() -> u32 ensures result == 42u32 {
+            let f: IncFn = inc;
+            apply_ref(@f, 41u32)
+        }
+    ";
+    let verdict = judge(concrete(valid)).expect("source has a valid reconstruction");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+}
