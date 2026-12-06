@@ -1243,17 +1243,27 @@ impl Program<'_> {
         use crate::read::contracts::{ClauseScope, ResultTerm};
         use crate::source_state::data::TypeParameterKind;
         use semantic_vocabulary::{ScalarTerm, ValueId};
-        if let Some(value_type) = self.template_static_call_expression_type(
-            machine,
-            declaration,
-            parameters,
-            expression,
-            expected,
-        )? {
-            return Ok(value_type);
-        }
         let referenced =
             crate::source_state::references::collect_expression_references(self.typed, expression);
+        // Only bypass `clause_term` when the expression depends on a non-const
+        // generic binder (such as `bits::<T>()`), which `ClauseScope::bound`
+        // cannot represent. Ordinary const-parameterized calls stay on
+        // `clause_term` so their parameter types and preconditions are checked.
+        let references_non_const_binder = parameters.iter().any(|parameter| {
+            !matches!(parameter.kind, TypeParameterKind::Const { .. })
+                && referenced.symbols.contains(&parameter.symbol)
+        });
+        if references_non_const_binder
+            && let Some(value_type) = self.template_static_call_expression_type(
+                machine,
+                declaration,
+                parameters,
+                expression,
+                expected,
+            )?
+        {
+            return Ok(value_type);
+        }
         let mut bound = Vec::new();
         for parameter in parameters {
             if let TypeParameterKind::Const { type_reference } = parameter.kind
@@ -1420,6 +1430,21 @@ impl Program<'_> {
             .entered_machine(call.target_symbol)
             .ok_or_else(|| crate::publication::identity(machine, "static call has no machine"))?;
         let (callee, entry_state) = self.declaration(machine, target)?;
+        let contracts = crate::read::span(
+            |span| typed.signature_contracts.span(span),
+            callee.contracts,
+            machine,
+            "contract span",
+        )?;
+        if contracts.iter().any(|contract| {
+            contract.kind == crate::source_state::signature::SignatureContractKind::Requires
+        }) {
+            return Err(crate::reject(
+                machine,
+                origin,
+                "called machine in a clause has an unproved precondition",
+            ));
+        }
         if call.authored_machine_application.is_valid() {
             for lifetime in
                 table.static_machine_application_lifetimes(call.authored_machine_application)
