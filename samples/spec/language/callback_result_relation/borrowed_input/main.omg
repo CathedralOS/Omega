@@ -1,0 +1,16 @@
+public data Reader = machine(value: @u64) -> u64 reaches none;
+
+public machine forward<const Read: Reader>(first: @u64, second: @u64) -> u64
+ensures Read::ensures(first, result)
+reaches none { Read(first) }
+
+machine read_word(value: @u64) -> u64 ensures result == $value reaches none { $value }
+
+public machine main() crashes? Trap {
+    let first: u64 = 4u64;
+    let second: u64 = 9u64;
+    let observed: u64 = forward::<read_word>(@first, @second);
+    transition observed == 4u64 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
