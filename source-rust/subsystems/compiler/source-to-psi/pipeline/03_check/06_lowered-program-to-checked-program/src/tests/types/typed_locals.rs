@@ -54,10 +54,9 @@ fn typed_locals_keep_actual_generic_results_and_linear_ownership() {
     }
     assert!(
         rejected.iter().any(|verdict| match verdict {
-            Err(crate::CompilationRefusal::Elaboration(refusal))
-            | Ok(RouteVerdict::FallBack(refusal)) => refusal
-                .detail
-                .contains("decomposition source is not a complete live value"),
+            Ok(RouteVerdict::Rejected { violations, .. }) => violations.iter().any(|v| v
+                .statement
+                .contains("decomposition source is not a complete live value")),
             _ => false,
         }),
         "{rejected:?}"
