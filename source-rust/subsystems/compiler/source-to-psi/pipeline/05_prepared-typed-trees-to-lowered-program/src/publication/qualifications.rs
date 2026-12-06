@@ -1260,12 +1260,16 @@ impl Qualifications {
     ) -> Checked<Vec<terminal_psi::ResultQualificationEstablishment>> {
         let mut rows = Vec::new();
         for id in added {
-            let routed = self
+            // A cast can transfer existing content, even in an issuer, but only
+            // the admitted boundary or installed entry can introduce a root.
+            let can_issue = self
                 .structural
                 .iter()
                 .find(|domain| domain.id == *id)
-                .is_some_and(|domain| domain.establishment_routes.is_some());
-            if !routed {
+                .is_some_and(|domain| {
+                    domain.establishment_routes.is_some() && domain.content_projection.is_none()
+                });
+            if !can_issue {
                 continue;
             }
             let Some(route) = self
