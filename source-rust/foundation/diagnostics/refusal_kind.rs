@@ -853,8 +853,6 @@ pub enum CheckingRefusalKind {
     CallableFormationNoEntry,
     /// A bound callable implementation did not match its requirement's calling shape.
     CallableFormationShapeMismatch,
-    /// A bound callable implementation lacked supplied evidence for a requirement contract.
-    CallableFormationUnsuppliedEvidence,
     /// Could not prove domain membership.
     UnprovedDomainMembership,
     /// Could not prove positive integer width.
@@ -925,9 +923,6 @@ impl CheckingRefusalKind {
         match self {
             Self::CallableFormationNoEntry => "checking:callable_formation_no_entry",
             Self::CallableFormationShapeMismatch => "checking:callable_formation_shape_mismatch",
-            Self::CallableFormationUnsuppliedEvidence => {
-                "checking:callable_formation_unsupplied_evidence"
-            }
             Self::UnprovedDomainMembership => "checking:unproved_domain_membership",
             Self::UnprovedIntegerWidthPositive => "checking:unproved_integer_width_positive",
             Self::UnprovedOperationSafety => "checking:unproved_operation_safety",
