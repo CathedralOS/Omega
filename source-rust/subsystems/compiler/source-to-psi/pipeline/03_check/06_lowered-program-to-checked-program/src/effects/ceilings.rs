@@ -127,12 +127,18 @@ impl<'a> Envelope<'a> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Contributor {
+    Call(Callee),
+    Operation(&'static str),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Excess {
     pub axis: Axis,
     pub machine: MachineId,
     pub at: Construct,
-    pub callee: Callee,
+    pub contributor: Contributor,
     pub ceiling: Vec<Permission>,
     pub contributes: Vec<Permission>,
     pub outside: Vec<Permission>,
@@ -1144,8 +1150,13 @@ fn judge_axes(
             "abstract signature ceiling rows do not cover the exact named namespace",
         ));
     }
+    let mut found = Vec::new();
     for machine in &module.machines {
+        let envelope = machine_envelope(elaboration, machine.id)?;
         for operation in machine.operations() {
+            let mut required =
+                terminal_semantics::storage::native_borrows::required_services(module, operation)
+                    .map_err(|detail| fault(machine.id, &detail))?;
             if let Some(terminal_psi::ExternalReach::InstructionService(Some(service))) =
                 operation.kind.external_reach()
                 && machine
@@ -1153,23 +1164,46 @@ fn judge_axes(
                     .binary_search(&service)
                     .is_err()
             {
-                return Err(fault(
-                    machine.id,
-                    "external instruction exceeds its published service ceiling",
-                ));
+                let declaration = module.service(service).ok_or_else(|| {
+                    fault(machine.id, "external instruction names an unknown service")
+                })?;
+                required.push(service);
+                required.extend_from_slice(&declaration.parents);
+                required.sort_unstable();
+                required.dedup();
             }
-            let required =
-                terminal_semantics::storage::native_borrows::required_services(module, operation)
-                    .map_err(|detail| fault(machine.id, &detail))?;
             if required
                 .iter()
-                .any(|id| machine.published_service_ceiling.binary_search(id).is_err())
+                .all(|id| machine.published_service_ceiling.binary_search(id).is_ok())
+            {
+                continue;
+            }
+            // Inference must publish every service used. An authored restriction
+            // instead places an obligation on the operation that uses the service.
+            if machine.declared_service_reach.is_none()
+                || envelope.reach() != Some(machine.published_service_ceiling.as_slice())
             {
                 return Err(fault(
                     machine.id,
-                    "native reference operation exceeds its published service ceiling",
+                    "operation is outside its published service projection",
                 ));
             }
+            let name =
+                terminal_semantics::storage::native_borrows::required_authority(module, operation)
+                    .map_err(|detail| fault(machine.id, detail))?
+                    .map_or("external instruction", |(name, _)| name);
+            contain(
+                envelope,
+                &Contributions {
+                    reach: required,
+                    ..Contributions::default()
+                },
+                machine.id,
+                Contributor::Operation(name),
+                Construct::Operation(operation.id),
+                &mut found,
+                &[Axis::Reach],
+            );
         }
         for block in &machine.blocks {
             if let terminal_psi::Terminator::PrivilegeExit {
@@ -1192,7 +1226,6 @@ fn judge_axes(
                 }
             }
         }
-        let envelope = machine_envelope(elaboration, machine.id)?;
         if let Some(reach) = envelope.reach() {
             well_formed_reach(module, machine.id, reach)?;
         }
@@ -1363,7 +1396,6 @@ fn judge_axes(
         .then(|| terminal_callable_values(module))
         .transpose()
         .map_err(|reason| fault(first, &reason))?;
-    let mut found = Vec::new();
     for caller in &module.machines {
         let rows = tables
             .machines
@@ -1417,7 +1449,7 @@ fn judge_axes(
                     ceiling,
                     &reached,
                     caller.id,
-                    call.inputs.callee,
+                    Contributor::Call(call.inputs.callee),
                     at,
                     &mut found,
                     axes,
@@ -1482,7 +1514,7 @@ fn contain(
     ceiling: Envelope<'_>,
     reached: &Contributions,
     machine: MachineId,
-    callee: Callee,
+    contributor: Contributor,
     at: Construct,
     found: &mut Vec<Excess>,
     axes: &[Axis],
@@ -1502,7 +1534,7 @@ fn contain(
                 axis,
                 machine,
                 at,
-                callee,
+                contributor,
                 ceiling,
                 contributes,
                 outside,
@@ -1671,7 +1703,7 @@ fn contribution(
         ceiling,
         &reached,
         caller.id,
-        callee,
+        Contributor::Call(callee),
         context.at,
         found,
         context.axes,

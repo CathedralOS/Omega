@@ -1,1 +1,1 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["reach"]}
+{"role":"intended-invalid","entry":"main.omg","rejection_contains":["machine `bump` reaches `none`","upgrade_mutability","BorrowMutabilityUpgrade","(service reach)"]}
