@@ -224,6 +224,11 @@ fn check_prepared_machine(
         && !identity_known;
     let mut parallel_obligations: Vec<(usize, ObligationId, ProgramPoint, Proposition)> =
         Vec::new();
+    let mut deferred_target_ranges: Vec<(
+        usize,
+        ObligationId,
+        terminal_semantics::TargetScalarRange,
+    )> = Vec::new();
     for (index, (obligation, row)) in tables.obligations.iter().enumerate() {
         if decided[index].is_some() {
             continue;
@@ -279,10 +284,10 @@ fn check_prepared_machine(
                     "target arithmetic range names a different obligation",
                 ));
             }
-            decided[index] = Some(Ok(Discharged::TargetCondition(Box::new(
-                TargetCondition::Range(range),
-            ))));
-            continue;
+            // Prefer a target-independent proof from relational facts in scope;
+            // fall back to the coarse interval target condition only when the
+            // ordinary prover cannot discharge the operation without layout values.
+            deferred_target_ranges.push((index, obligation, range));
         }
         if let ObligationKind::NormalGuarantee { clause, .. } = row.kind
             && let Ok(index_in_returns) =
@@ -700,6 +705,17 @@ fn check_prepared_machine(
             )
             .map(Discharged::Certificate);
             decided[index] = Some(verdict);
+        }
+    }
+    for (index, obligation, range) in deferred_target_ranges {
+        if matches!(
+            decided[index],
+            Some(Err(ref refused)) if matches!(refused.reason, RefusalReason::Unproved(_))
+        ) {
+            counterexamples.retain(|(entry, _)| *entry != obligation);
+            decided[index] = Some(Ok(Discharged::TargetCondition(Box::new(
+                TargetCondition::Range(range),
+            ))));
         }
     }
     rankings::settle_comparisons(
