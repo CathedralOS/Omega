@@ -39,6 +39,8 @@ NATIVE_REJECTION_FILE = "expected_native_error.txt"
 UNJUDGED_PREFIXES = (
     "not supported yet",
     "no product route yet",
+    "compiler defect:",
+    "internal compiler error:",
 )
 UNJUDGED_SUBSTRINGS = (
     "the checker does not support this construct yet",
@@ -1531,13 +1533,17 @@ def evaluate_native_rejection(
                 REPO, timeout, env,
             )
             rust_res["native_exit"] = rb_code
-            combined = decode_text(rb_out) + decode_text(rb_err)
+            reasons = rejection_reasons(decode_text(rb_out) + "\n" + decode_text(rb_err))
             if rb_to:
                 rust_res.update(status="fail", stage="emit", detail="native build timed out")
             elif rb_code == 0:
                 rust_res.update(status="fail", stage="emit", detail="native build succeeded; expected refusal")
-            elif any(f not in combined for f in fragments):
-                missing = next(f for f in fragments if f not in combined)
+            elif rb_code != 1:
+                rust_res.update(status="fail", stage="emit", detail=f"expected native rejection exit 1, got {rb_code}")
+            elif unjudged := unjudged_refusal(reasons):
+                rust_res.update(status="fail", stage="emit", detail=f"refused without a verdict: {unjudged}")
+            elif any(f not in reasons for f in fragments):
+                missing = next(f for f in fragments if f not in reasons)
                 rust_res.update(status="fail", stage="oracle", detail=f"missing native rejection fragment {missing!r}")
             else:
                 rust_res["status"] = "native-rejected"
@@ -1565,13 +1571,13 @@ def evaluate_native_rejection(
                     st, cd, msg = parse_source_diagnostic(diag_text, ob_code, False, default_stage="cli")
                     omega_res.update(status="usage_or_cli_gap", stage="cli", err_code=cd, detail=msg)
                 elif is_native_trap_exit(ob_code) or ob_code != 1:
-                    st, cd, msg = parse_source_diagnostic(diag_text, ob_code, False, default_stage="emit")
+                    st, cd, msg = parse_source_diagnostic(diag_text, ob_code, False, default_stage="emit", entry=rel_product)
                     omega_res.update(status="crash", stage="emit", err_code=cd, detail=f"exit {ob_code}: {msg}")
                 else:
-                    st, cd, msg = parse_source_diagnostic(diag_text, ob_code, False, default_stage="emit")
-                    low_combined = combined.lower()
-                    unjudged = unjudged_refusal(combined)
-                    if st == "loader" or "arena slab capacity" in low_combined or "pool capacity" in low_combined:
+                    st, cd, msg = parse_source_diagnostic(diag_text, ob_code, False, default_stage="emit", entry=rel_product)
+                    low_reasons = reasons.lower()
+                    unjudged = unjudged_refusal(reasons)
+                    if st == "loader" or "arena slab capacity" in low_reasons or "pool capacity" in low_reasons:
                         omega_res.update(status="capacity_or_loader_fail", stage=st, err_code=cd, detail=msg)
                     elif unjudged:
                         omega_res.update(
@@ -1580,14 +1586,14 @@ def evaluate_native_rejection(
                             err_code=cd,
                             detail=f"refused without a verdict: {unjudged}",
                         )
-                    elif not has_recognized_source_diagnostic(diag_text):
+                    elif not has_recognized_source_diagnostic(diag_text, entry=rel_product):
                         omega_res.update(
                             status="crash",
                             stage="emit",
                             err_code=cd,
                             detail=f"unrecognized exit 1 failure: {msg}",
                         )
-                    elif all(f in combined for f in fragments):
+                    elif all(f in reasons for f in fragments):
                         omega_res.update(status="native_reject_exact", stage=st, err_code=cd, detail=msg)
                     else:
                         omega_res.update(status="native_reject_semantic", stage=st, err_code=cd, detail=msg)

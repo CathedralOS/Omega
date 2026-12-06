@@ -35,6 +35,29 @@ class RejectionReasonTests(unittest.TestCase):
                 self.assertEqual(row["rust"]["first_diagnostic"], rust.decode())
                 self.assertEqual(row["omega"]["first_diagnostic"], omega.decode())
 
+    def test_native_pin_requires_a_compiler_verdict(self):
+        project = spec_parity.load_sample_project(
+            spec_parity.REPO / "samples/spec/build/progress_provider", spec_parity.REPO
+        )
+        pin, = project.native_rejection
+        verdict = f"error: {pin}"
+        for code, diagnostic, expected in [
+            (1, verdict, "native-rejected"),
+            (3, verdict, "fail"),
+            (1, f"{verdict}\nerror: internal compiler error: checker failed", "fail"),
+            (1, f"error: compiler defect: {pin}", "fail"),
+            (1, f"error: unrelated\n    at {pin}.omg:1:1", "fail"),
+            (1, f"error: {pin} for symbol `compiler defect:`", "native-rejected"),
+        ]:
+            outputs = [(0, b"", b"", False), (code, b"", diagnostic.encode(), False)]
+            with self.subTest(code=code, diagnostic=diagnostic), patch.object(
+                spec_parity, "run_cmd", side_effect=outputs
+            ):
+                row = spec_parity.evaluate_sample(
+                    project, Path("rust"), None, "linux_x86_64", "full", False, 60, rust_only=True
+                )
+                self.assertEqual(row["rust"]["status"], expected)
+
     def test_echoed_path_cannot_supply_a_stage_record(self):
         path = "samples/a.omg (err=99, stage=load, pos=1): old/main.omg"
         for suffix, expected in [
