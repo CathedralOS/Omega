@@ -327,25 +327,9 @@ impl<'t> Program<'t> {
         Ok(private)
     }
 
-    /// Prepare the bodies whose checked outcomes are available to this source
-    /// unit. Public visibility does not move an exact local call across the
-    /// unit boundary (state_contracts.md, "Local call summaries"). A
-    /// dependency's public machines, abstract requirements and selected
-    /// implementations still retain their separately checked interface
-    /// contracts; a dependency's private helpers keep the summaries their own
-    /// package's callers see when that package is checked as the subject. A
-    /// private applied body can supply a result summary after its own returns
-    /// have been checked.
-    ///
-    /// Scalar result inference currently adds ordinary contract clauses, so
-    /// its roster remains private-only: stronger local facts must not silently
-    /// become a public promise. That publication limitation does not restrict
-    /// local outcome inference, which does not add a contract clause.
-    pub(crate) fn local_summary_bodies(
-        &self,
-        entry: Option<MachineId>,
-    ) -> Checked<LocalSummaryBodies> {
-        let mut boundary = self.symbols.map(|_, _| (false, false));
+    /// Select exact local calls whose bodies contribute to operational outcome analysis.
+    pub(crate) fn local_outcome_bodies(&self, entry: Option<MachineId>) -> Checked<Vec<MachineId>> {
+        let mut boundary = self.symbols.map(|_, _| false);
         for id in entry.iter().chain(&self.requirements).chain(
             self.selections
                 .iter()
@@ -356,23 +340,18 @@ impl<'t> Program<'t> {
                     *id,
                     Unserved::Machine("local summary boundary without a machine"),
                 )
-            })? = (true, true);
+            })? = true;
         }
         for contract in &self.fixed_contracts {
             let id = *contract.machine();
-            let current = boundary.get_mut(id).ok_or_else(|| {
+            *boundary.get_mut(id).ok_or_else(|| {
                 refuse_at(
                     id,
                     Unserved::Machine("local contract boundary without a machine"),
                 )
-            })?;
-            current.0 = true;
-            current.1 |= matches!(contract, crate::read::FixedContract::Interface(_));
+            })? = true;
         }
-        let mut local = LocalSummaryBodies {
-            outcomes: Vec::with_capacity(self.subject_machines.len()),
-            result_contracts: Vec::with_capacity(self.subject_machines.len()),
-        };
+        let mut outcomes = Vec::with_capacity(self.subject_machines.len());
         let mut complete_subject = self.symbols.map(|_, _| false);
         for &id in &self.subject_machines {
             *complete_subject.get_mut(id).ok_or_else(|| {
@@ -380,13 +359,13 @@ impl<'t> Program<'t> {
             })? = true;
         }
         for (id, &symbol) in self.symbols.iter() {
-            let &(outcome_boundary, result_boundary) = boundary.get(id).ok_or_else(|| {
+            let is_boundary = boundary.get(id).ok_or_else(|| {
                 refuse_at(
                     id,
                     Unserved::Machine("local body without a contract boundary"),
                 )
             })?;
-            if outcome_boundary && result_boundary {
+            if *is_boundary {
                 continue;
             }
             let complete = complete_subject.get(id) == Some(&true);
@@ -403,13 +382,8 @@ impl<'t> Program<'t> {
             let Some(machine) = self.typed.machine_by_symbol(symbol) else {
                 continue;
             };
-            // A dependency's private helper can be called only from its own
-            // package, so each of those calls is an exact checked call inside
-            // the dependency's verification unit. Importing the package must
-            // not change that membership: the app that reaches `codes` sees
-            // the same summary of its private `read` as `omega --check` on
-            // the package root does. The helper's body is read and checked in
-            // this compilation, so its summary is still proved, not trusted.
+            // A checked private dependency body has the same operational
+            // outcomes here as when the dependency is checked on its own.
             let dependency_helper = !local_subject
                 && !machine.is_public
                 && machine.body_is_present
@@ -417,53 +391,25 @@ impl<'t> Program<'t> {
             if !local_subject && !dependency_helper {
                 continue;
             }
-            // Application copies are private symbols even when their source
-            // declaration is public or belongs to an implementation.
-            let template = crate::template_of(self.typed, symbol);
-            let declaration = self.required_machine(
-                id,
-                template.unwrap_or(symbol),
-                "local body's originating declaration",
-            )?;
-            if machine.satisfies.is_empty()
-                && declaration.satisfies.is_empty()
-                && self
+            if crate::template_of(self.typed, symbol).is_some()
+                || !machine.satisfies.is_empty()
+                || self
                     .typed
-                    .owned_conformance_realization(
-                        self.typed.lifetime_declaration_owner(declaration.symbol),
-                    )
-                    .is_none()
+                    .owned_conformance_realization(self.typed.lifetime_declaration_owner(symbol))
+                    .is_some()
             {
-                // A conformance witness reads the implementation's private
-                // helpers as subjects of its own unit: the implementation's
-                // nested `machine ok() -> i32 { 0i32 }` is an exact checked
-                // call there (`wiki/spec/language/state_contracts.md`, "Local
-                // call summaries"). The implementation itself keeps its
-                // requirement's contract, excluded above.
-                let witness_subject = complete
-                    || dependency_helper
-                    || matches!(
-                        self.local_summary_scope,
-                        Some(crate::read::LocalSummaryScope::Witness(_))
-                    );
-                let outcome_subject = witness_subject;
-                if !outcome_boundary && outcome_subject && template.is_none() {
-                    local.outcomes.push(id);
-                }
-                let application = template.is_some()
-                    || self.applied.binary_search_by_key(&id, |row| row.0).is_ok();
-                if !result_boundary
-                    && !machine.is_public
-                    && !declaration.is_public
-                    && (witness_subject
-                        || (application
-                            && machine.body_is_present
-                            && machine.body_status == MachineBodyStatus::Complete))
-                {
-                    local.result_contracts.push(id);
-                }
+                continue;
+            }
+            if complete
+                || dependency_helper
+                || matches!(
+                    self.local_summary_scope,
+                    Some(crate::read::LocalSummaryScope::Witness(_))
+                )
+            {
+                outcomes.push(id);
             }
         }
-        Ok(local)
+        Ok(outcomes)
     }
 }

@@ -115,13 +115,6 @@ pub(crate) struct ConstBinding {
     scalar_type: semantic_vocabulary::ScalarType,
 }
 
-/// Machines eligible for local summary inference; result-contract inference
-/// applies only to private bodies.
-pub(crate) struct LocalSummaryBodies {
-    pub outcomes: Vec<MachineId>,
-    pub result_contracts: Vec<MachineId>,
-}
-
 /// Contracts kept fixed during inference: inputs only for generic bodies,
 /// or full interfaces for stored/selected callables.
 #[derive(Clone, Copy, PartialEq, Eq)]
