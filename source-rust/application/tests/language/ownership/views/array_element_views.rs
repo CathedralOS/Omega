@@ -313,13 +313,13 @@ public machine main() crashes? Trap {
             "zero-length-local-escape",
             "machine escape<'a>() -> @'a [u8] { let empty: [u8; 0] = []; @empty[..] }
 public machine main() { _ = escape(); }",
-            "borrows storage owned by the current invocation",
+            "Storage for `empty` does not outlive the call",
         ),
         (
             "nonempty-local-escape",
             "machine escape<'a>() -> @'a [u8] { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; @bytes[..] }
 public machine main() { _ = escape(); }",
-            "borrows storage owned by the current invocation",
+            "Storage for `bytes` does not outlive the call",
         ),
     ] {
         let scratch = stage(name, main);
@@ -508,13 +508,13 @@ public machine main() { mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; take(byte
             "machine take(items: @mutable [u8]) {}
 machine bad(bytes: @[u8; 4]) { take(@mutable bytes[..]); }
 public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; bad(@bytes); }",
-            "mutable array view without exclusive backing access",
+            "a mutable array view requires exclusive access to writable backing",
         ),
         (
             "mut-view-under-immutable-local",
             "machine take(items: @mutable [u8]) {}
 public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; take(@mutable bytes[..]); }",
-            "mutable array view without exclusive backing access",
+            "a mutable array view requires exclusive access to writable backing",
         ),
     ] {
         let scratch = stage(name, main);
