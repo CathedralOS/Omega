@@ -237,17 +237,59 @@ use {omega}/language/core/math.omg;
 use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/process_exit_native.omg;
 
-// Private helpers with no authored `ensures`: callers derive `Identity<FloatMeaning>`
-// from their bodies.
-machine own_sqrt(x: f64) -> f64 {
+// Helpers prove their `Identity<FloatMeaning>` postconditions from their
+// bodies, and callers compose those contracts across calls.
+machine own_sqrt(x: f64) -> f64
+ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
+    |float_operations|::F64::meaning(result),
+    |float_operations|::FloatSemantics::square_root(
+        |float_format|::FloatFormat::BINARY64,
+        |float_operations|::F64::meaning(x)
+    )
+)
+{
     |math|::sqrt_f64(x)
 }
 
-machine own_abs(x: f64) -> f64 {
+machine own_abs(x: f64) -> f64
+ensures
+    (x == 0.0 && |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        |float_operations|::F64::meaning(result),
+        |float_operations|::F64::meaning(0.0)
+    )) ||
+    (x < 0.0 && |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        |float_operations|::F64::meaning(result),
+        |float_operations|::FloatSemantics::negate(
+            |float_format|::FloatFormat::BINARY64,
+            |float_operations|::F64::meaning(x)
+        )
+    )) ||
+    (x != 0.0 && !(x < 0.0) && |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        |float_operations|::F64::meaning(result),
+        |float_operations|::F64::meaning(x)
+    ))
+{
     |math|::abs_f64(x)
 }
 
-machine my_abs(value: f64) -> f64 {
+machine my_abs(value: f64) -> f64
+ensures
+    (value == 0.0 && |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        |float_operations|::F64::meaning(result),
+        |float_operations|::F64::meaning(0.0)
+    )) ||
+    (value < 0.0 && |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        |float_operations|::F64::meaning(result),
+        |float_operations|::FloatSemantics::negate(
+            |float_format|::FloatFormat::BINARY64,
+            |float_operations|::F64::meaning(value)
+        )
+    )) ||
+    (value != 0.0 && !(value < 0.0) && |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        |float_operations|::F64::meaning(result),
+        |float_operations|::F64::meaning(value)
+    ))
+{
     transition {
         value == 0.0 -> (0.0),
         value < 0.0 -> (|float_operations|::F64::negate(value)),
@@ -255,7 +297,27 @@ machine my_abs(value: f64) -> f64 {
     }
 }
 
-machine hypot(a: f64, b: f64) -> f64 {
+machine hypot(a: f64, b: f64) -> f64
+ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
+    |float_operations|::F64::meaning(result),
+    |float_operations|::FloatSemantics::square_root(
+        |float_format|::FloatFormat::BINARY64,
+        |float_operations|::FloatSemantics::add(
+            |float_format|::FloatFormat::BINARY64,
+            |float_operations|::FloatSemantics::multiply(
+                |float_format|::FloatFormat::BINARY64,
+                |float_operations|::F64::meaning(a),
+                |float_operations|::F64::meaning(a)
+            ),
+            |float_operations|::FloatSemantics::multiply(
+                |float_format|::FloatFormat::BINARY64,
+                |float_operations|::F64::meaning(b),
+                |float_operations|::F64::meaning(b)
+            )
+        )
+    )
+)
+{
     let aa: f64 = a * a;
     let bb: f64 = b * b;
     let sum: f64 = aa + bb;
@@ -557,28 +619,31 @@ machine entry_start() { let _v: f64 = bad(4.0); }
 
 #[test]
 fn scalar_smoother_and_branchless_clamp_agree_between_native_and_psi_with_all_optimizations() {
-    let project = stage(
-        "scalar_smoother_branchless_clamp_gate",
-        &[
-            (
-                "build.omg",
-                r#"use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "scalar_smoother_clamp_gate" };
+    let x86_optimizations = if cfg!(target_arch = "x86_64") {
+        "    Optimizations::enable(@mutable builder.optimizations, Optimization::X86ScaledIndexedLoad);\n    Optimizations::enable(@mutable builder.optimizations, Optimization::X86RelaxConditionalBranchesToRel8);\n"
+    } else {
+        ""
+    };
+    let build_omg = format!(
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "scalar_smoother_clamp_gate" }};
     builder.x86_deployment_features = X86DeploymentFeatures::AvxFma3;
     Optimizations::enable(@mutable builder.optimizations, Optimization::UnsignedPowerOfTwoRemainderMask);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::X86ScaledIndexedLoad);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::X86RelaxConditionalBranchesToRel8);
-    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+{x86_optimizations}    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
-}
-"#,
-            ),
+}}
+"#
+    );
+    let project = stage(
+        "scalar_smoother_branchless_clamp_gate",
+        &[
+            ("build.omg", build_omg.as_str()),
             (
                 "main.omg",
                 r#"use {omega}/language/core/process_exit.omg;
