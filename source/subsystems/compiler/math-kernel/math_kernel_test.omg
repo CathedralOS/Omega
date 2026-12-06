@@ -548,6 +548,8 @@ machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |cert|::MathKerne
     // 141..142 "Q"
     // 143..146 "Two"
     // 147..159 "id_two(true)"
+    mutable aliases: [|cert|::FoundationAlias; 1];
+    mutable parameters: [|cert|::MathParameter; 1];
     mutable d_pos: [|cert|::MathDeclDesc; 7];
     d_pos[0] = |cert|::math_decl_axiom(0, 1, 2, 6);
     d_pos[1] = |cert|::math_decl_theorem(9, 6, 16, 16, 33, 11);
@@ -564,7 +566,7 @@ machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |cert|::MathKerne
     d_pos[5] = |cert|::math_decl_quotient(141, 1, |cert|::QUOT_FLAG_REQUIRED, 2, 6);
     d_pos[6] = |cert|::math_decl_proof_term(143, 3, 147, 12);
 
-    let r_pos: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_pos, @d_pos[0..7], @mutable b);
+    let r_pos: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_pos, @d_pos[0..7], @aliases[0..0], @parameters[0..0], @mutable b);
     let ok_pos: bool = r_pos.err == |lvl|::ERR_OK
         && r_pos.verified_count == 7
         && (r_pos.assumption_mask & 1u64) != 0;
@@ -572,12 +574,12 @@ machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |cert|::MathKerne
     // 3. Negative twin 1: ill-typed theorem proof (`bad : Two = Type 0`) -> ERR_TYPE_MISMATCH
     let src_n1: @[u8] = "bad|Two|Type 0";
     let d_n1: [|cert|::MathDeclDesc; 1] = [|cert|::math_decl_theorem(0, 3, 4, 3, 8, 6)];
-    let r_n1: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n1, @d_n1[0..1], @mutable b);
+    let r_n1: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n1, @d_n1[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
 
     // 4. Negative twin 2: ill-typed equality proof (`Id(Two, false, true) = refl(Two, false)`) -> ERR_TYPE_MISMATCH
     let src_n2: @[u8] = "bad_eq|Id(Two, false, true)|refl(Two, false)";
     let d_n2: [|cert|::MathDeclDesc; 1] = [|cert|::math_decl_theorem(0, 6, 7, 20, 28, 16)];
-    let r_n2: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n2, @d_n2[0..1], @mutable b);
+    let r_n2: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n2, @d_n2[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
 
     // 5. Negative twin 3: non-strictly-positive inductive (`(Bad -> Two) -> Bad`) -> ERR_NON_STRICTLY_POSITIVE
     let src_n3: @[u8] = "Bad|Type 0|(Bad -> Two) -> Bad";
@@ -588,22 +590,22 @@ machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |cert|::MathKerne
     d_bad_ind.ctor_count = 1;
     d_bad_ind.ctor_type_start[0] = 11; d_bad_ind.ctor_type_len[0] = 19;
     let d_n3: [|cert|::MathDeclDesc; 1] = [d_bad_ind];
-    let r_n3: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n3, @d_n3[0..1], @mutable b);
+    let r_n3: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n3, @d_n3[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
 
     // 6. Negative twin 4: quotient missing `QUOT_FLAG_IS_MERE` -> ERR_INVALID_INDUCTIVE
     let d_n4: [|cert|::MathDeclDesc; 1] = [
         |cert|::math_decl_quotient(0, 3, |cert|::QUOT_FLAG_MERE_EQ | |cert|::QUOT_FLAG_OPAQUE, 4, 6)
     ];
-    let r_n4: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n3, @d_n4[0..1], @mutable b);
+    let r_n4: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n3, @d_n4[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
 
     // 7. Negative twin 5: unbound identifier in proof body -> ERR_UNBOUND_VARIABLE
     let src_n5: @[u8] = "bad_ref|Two|ghost_var";
     let d_n5: [|cert|::MathDeclDesc; 1] = [|cert|::math_decl_theorem(0, 7, 8, 3, 12, 9)];
-    let r_n5: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n5, @d_n5[0..1], @mutable b);
+    let r_n5: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n5, @d_n5[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
 
     // 8. Negative twin 6: theorem with empty proof body -> ERR_DUMMY_TERM
     let d_n6: [|cert|::MathDeclDesc; 1] = [|cert|::math_decl_theorem(0, 7, 8, 3, 0, 0)];
-    let r_n6: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n5, @d_n6[0..1], @mutable b);
+    let r_n6: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src_n5, @d_n6[0..1], @aliases[0..0], @parameters[0..0], @mutable b);
 
     ok_quot_wire
         && ok_pos
@@ -613,6 +615,29 @@ machine test_g13_ast_lowering_and_quotient_wiring(ks: @mutable |cert|::MathKerne
         && r_n4.err == |lvl|::ERR_INVALID_INDUCTIVE
         && r_n5.err == |lvl|::ERR_UNBOUND_VARIABLE
         && r_n6.err == |lvl|::ERR_DUMMY_TERM
+        && identity_verdict(ks, 47, 1) == |lvl|::ERR_OK
+        && identity_verdict(ks, 45, 1) == |lvl|::ERR_TYPE_MISMATCH
+        && identity_verdict(ks, 47, 2) == |lvl|::ERR_UNBOUND_VARIABLE
+
+}
+
+// In id(A: |foundation|::Type<0>, x: A): A, only x has the required type.
+// An alias belonging to a different file cannot introduce the universe.
+machine identity_verdict(ks: @mutable |cert|::MathKernelState, body: u32, import_file: u64) -> u8 terminates? {
+    let src: @[u8] = "foundation id A: |foundation|::Type<0>, x: A A x";
+    mutable definition: |cert|::MathDeclDesc = |cert|::math_decl_theorem(11, 2, 45, 1, body, 1);
+    definition.authored = true;
+    definition.file_id = 1;
+    definition.parameter_count = 2;
+    let decls: [|cert|::MathDeclDesc; 1] = [definition];
+    let aliases: [|cert|::FoundationAlias; 1] = [|cert|::FoundationAlias { file_id: import_file, name_start: 0, name_len: 10 }];
+    let params: [|cert|::MathParameter; 2] = [
+        |cert|::MathParameter { name_start: 14, name_len: 1, type_start: 17, type_len: 21 },
+        |cert|::MathParameter { name_start: 40, name_len: 1, type_start: 43, type_len: 1 }
+    ];
+    mutable budget: |lvl|::Budget = |lvl|::budget_new(200000);
+    let result: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src, @decls[..], @aliases[..], @params[..], @mutable budget);
+    result.err
 }
 
 // Leaf-frame dispatcher: allocates MathKernelState (~112 KiB) ONLY here and passes `@mutable ks`.
