@@ -246,6 +246,37 @@ machine main() crashes? Trap {
 """
 
 
+def check_qualified_prefixes(compilers):
+    cases = [
+        ("ascii_only", "storage", "buffer.used", True),
+        ("ascii_only", "storage", "4", True),
+        ("no_nul", "storage", "buffer.used", True),
+        ("ascii_only", "neighbor", "buffer.used", False),
+        ("valid_utf8", "storage", "buffer.used", False),
+        ("non_empty", "storage", "buffer.used", False),
+    ]
+    with scratch_dir() as tmp:
+        root = Path(tmp)
+        for primitive, field, end, permitted in cases:
+            (root / "main.omg").write_text(f"""use {{omega}}/language/core/byte_observation/byte_observation.omg as bytes;
+domain [u8; 32]::Policy requires |bytes|::{primitive}(@self[..]);
+data Buffer requires used <= 32 {{ storage: [u8; 32] in Policy; neighbor: [u8; 32]; used: u64; }}
+machine witness(buffer: @Buffer) -> bool ensures result {{
+    let prefix: @[u8] = @(@buffer.{field}{' as -Policy' if field == 'storage' else ''})[..{end}];
+    |bytes|::{primitive}(prefix)
+}}
+machine main() {{}}
+""")
+            for compiler in compilers:
+                result = subprocess.run([compiler, "--check", "--target", "linux_x86_64", "main.omg"],
+                                        cwd=root, capture_output=True, text=True, timeout=120)
+                output = result.stdout + result.stderr
+                if result.returncode != int(not permitted) or (
+                    not permitted and "cannot prove ensures" not in output and "postcondition not proved" not in output
+                ):
+                    raise AssertionError(f"{primitive} on {field}[..{end}] ({compiler}): {result.returncode}\n{output}")
+
+
 def check_contracts(compilers):
     prelude = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 machine consume(view: @[u8]) requires |bytes|::ascii_only(view) {}
@@ -305,6 +336,7 @@ def main():
     omega = args.omega.resolve(strict=True)
     compilers = [rust, omega]
     native_tgt = host_target()
+    check_qualified_prefixes(compilers)
     check_contracts(compilers)
 
     # 1. Existing UTF-8 witness fixture must exit 0 under both CLIs (Psi + .psi replay).
