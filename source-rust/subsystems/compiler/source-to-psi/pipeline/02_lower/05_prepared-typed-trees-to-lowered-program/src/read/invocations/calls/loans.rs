@@ -166,7 +166,11 @@ impl<'t> Program<'t> {
                 if cast.domain != numerics::arithmetic::ArithmeticDomain::Exact
                     || qualification.policy.is_some()
                 {
-                    return unserved("storage view with an arithmetic policy");
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "storage view with an arithmetic policy",
+                    ));
                 }
                 if cast.semantic_domain_symbol.is_valid() || !cast.semantic_domain.is_empty() {
                     let selected = crate::body::DomainInstance {
@@ -795,15 +799,17 @@ pub(super) fn lent_storage_is_untouched<'a>(
         };
         if let ExpressionKind::Borrow { place, .. } = &argument.kind {
             if touches.selectors(place, &mut captures)? {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Call("loan selector that names storage another argument lends"),
+                    argument.source,
+                    "loan selector that names storage another argument lends",
                 ));
             }
         } else if touches.expression(argument, false, &mut captures)? {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Call("argument that names storage another argument lends"),
+                argument.source,
+                "argument that names storage another argument lends",
             ));
         }
     }
