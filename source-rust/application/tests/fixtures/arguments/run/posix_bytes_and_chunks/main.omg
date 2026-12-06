@@ -1,0 +1,55 @@
+use {system}/arguments.omg;
+use {omega}/language/core/process_authority.omg as process;
+
+machine require(condition: bool) crashes? Trap {
+    transition condition { true -> {}, false -> { crash Trap; } }
+}
+
+machine main() reaches |process|::ProcessArguments crashes? Trap {
+    read_long();
+    read_bytes();
+    read_empty();
+    read_end();
+    mutable tiny: [u8; 1];
+    let result: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(1, @mutable tiny[..]);
+    transition result {
+        |arguments|::ArgumentRead::InsufficientStorage { required } -> require(required == 1026),
+        _ -> require(false)
+    }
+}
+
+machine read_long() reaches |process|::ProcessArguments crashes? Trap {
+    mutable bytes: [u8; 1026];
+    let result: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(1, @mutable bytes[..]);
+    transition result {
+        |arguments|::ArgumentRead::Ok { length } -> require(length == 1026 && bytes[0] == 97 && bytes[1023] == 97 && bytes[1024] == 32 && bytes[1025] == 122),
+        _ -> require(false)
+    }
+}
+
+machine read_bytes() reaches |process|::ProcessArguments crashes? Trap {
+    mutable bytes: [u8; 2];
+    let result: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(2, @mutable bytes[..]);
+    transition result {
+        |arguments|::ArgumentRead::Ok { length } -> require(length == 2 && bytes[0] == 255 && bytes[1] == 254),
+        _ -> require(false)
+    }
+}
+
+machine read_empty() reaches |process|::ProcessArguments crashes? Trap {
+    mutable bytes: [u8; 1];
+    let result: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(3, @mutable bytes[0..0]);
+    transition result {
+        |arguments|::ArgumentRead::Ok { length } -> require(length == 0),
+        _ -> require(false)
+    }
+}
+
+machine read_end() reaches |process|::ProcessArguments crashes? Trap {
+    mutable bytes: [u8; 1];
+    let result: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(4, @mutable bytes[..]);
+    transition result {
+        |arguments|::ArgumentRead::End -> {},
+        _ -> require(false)
+    }
+}

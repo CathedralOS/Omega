@@ -1,4 +1,5 @@
 use arguments.omg;
+use linux_argument_reader.omg as reader;
 use calling.omg as abi;
 use posix_byte_view_calling.omg as byte_views;
 use {omega}/language/core/process_authority.omg as process;
@@ -35,13 +36,7 @@ public LinuxArm64CommandLine satisfies |arguments|::CommandLine {
 machine read_linux_arm64_cmdline(out_line: @mutable [u8]) -> u64
 ensures result <= out_line.length
 reaches |process|::ProcessArguments {
-    // NUL-terminated "/proc/self/cmdline".
-    let path: [u8; 20] = [
-        47, 112, 114, 111, 99, 47, 115, 101, 108, 102,
-        47, 99, 109, 100, 108, 105, 110, 101, 0, 0
-    ];
-    // AT_FDCWD (-100), O_RDONLY (0)
-    let fd: i32 = LinuxArm64CommandLineIo::openat(-100, @path, 0, 0);
+    let fd: i32 = LinuxArm64ArgumentFile::open();
     let cap: u64 = out_line.length;
     transition fd >= 0 && cap > 0 {
         true -> read_and_format(fd, out_line, cap),
@@ -162,5 +157,30 @@ reaches |process|::ProcessArguments {
             false -> {}
         };
         transition { _ -> replace_nuls(buf, pos + 1, limit, cap) }
+    }
+}
+
+LinuxArm64ArgumentFile satisfies |reader|::ArgumentFile {
+    machine open() -> i32 reaches |process|::ProcessArguments {
+        // NUL-terminated "/proc/self/cmdline".
+        let path: [u8; 20] = [
+            47, 112, 114, 111, 99, 47, 115, 101, 108, 102,
+            47, 99, 109, 100, 108, 105, 110, 101, 0, 0
+        ];
+        // AT_FDCWD (-100), O_RDONLY (0)
+        LinuxArm64CommandLineIo::openat(-100, @path, 0, 0)
+    }
+    machine read(fd: i32, bytes: @mutable [u8]) -> i64 reaches |process|::ProcessArguments {
+        LinuxArm64CommandLineIo::read(fd, bytes)
+    }
+    machine close(fd: i32) -> i32 reaches none {
+        LinuxArm64CommandLineIo::close(fd)
+    }
+}
+
+public LinuxArm64ArgumentReader satisfies |arguments|::ProcessArgumentReader {
+    machine read_argument(index: u64, output: @mutable [u8]) -> |arguments|::ArgumentRead
+    reaches |process|::ProcessArguments {
+        |reader|::read_argument::<LinuxArm64ArgumentFile>(index, output)
     }
 }

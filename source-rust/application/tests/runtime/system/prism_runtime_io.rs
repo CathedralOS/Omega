@@ -616,6 +616,29 @@ fn windows_indexed_arguments_preserve_boundaries_and_utf16_errors() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_indexed_arguments_preserve_original_bytes_across_reads() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let scratch = TemporaryDirectory::create("omega_posix_arguments", false).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/arguments/run/posix_bytes_and_chunks");
+    let executable = build_target(&fixture, host_target(), scratch.path());
+    let output = Command::new(executable)
+        .arg(format!("{} z", "a".repeat(1024)))
+        .arg(OsString::from_vec(vec![0xff, 0xfe]))
+        .arg("")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "native POSIX argv: {}",
+        show(&output)
+    );
+}
+
 #[test]
 fn bulk_stdio_pipes_round_trip_large_payloads_native_and_psi() {
     let scratch = TemporaryDirectory::create("omega_prism_bulk_stdio", false).unwrap();
