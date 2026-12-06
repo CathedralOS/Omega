@@ -109,7 +109,9 @@ machine decimal(main: @mutable Main, number: u64 in |numeric_policy|::Wrapping) 
     machine digit(main: @mutable Main) terminates? {
         transition main.divisor != 0 { true -> write(main), _ -> done() }
     }
-    machine write(main: @mutable Main) terminates? {
+    machine write(main: @mutable Main)
+    requires (main.divisor as - |numeric_policy|::Wrapping) != 0
+    terminates? {
         let digit_value: u64 in |numeric_policy|::Wrapping = (main.number / main.divisor) % 10;
         let digit_raw: u64 = (digit_value as - |numeric_policy|::Wrapping) % 10;
         |console|::Console::write_byte((digit_raw as i32) + 48);

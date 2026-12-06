@@ -190,7 +190,9 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             _ -> next_cut(main)
         }
     }
-    machine emit_cut(main: @mutable Main) terminates? {
+    machine emit_cut(main: @mutable Main)
+    requires main.index >= 0 && main.index < 8
+    terminates? {
         |console|::Console::write("cut_mask=");
         |report|::number(main.index);
         |console|::Console::write_line("");
@@ -238,7 +240,9 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         main.marginal = main.marginal + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
         transition { _ -> repair(main, off, on) }
     }
-    machine repair(main: @mutable Main, off: i32, on: i32) terminates? {
+    machine repair(main: @mutable Main, off: i32, on: i32)
+    requires main.index >= 0 && main.index < 8
+    terminates? {
         transition |logic|::fails(@main.terms, main.input[0], off) {
             true -> add_repair(main, on),
             _ -> force(main, on)
@@ -249,7 +253,9 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         main.repaired = main.repaired + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
         transition { _ -> force(main, on) }
     }
-    machine force(main: @mutable Main, on: i32) terminates? {
+    machine force(main: @mutable Main, on: i32)
+    requires main.index >= 0 && main.index < 8
+    terminates? {
         transition |logic|::fails(@main.terms, main.input[0], on) {
             true -> add_force(main),
             _ -> next_audit(main)
