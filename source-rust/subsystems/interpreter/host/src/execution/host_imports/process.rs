@@ -255,11 +255,19 @@ impl CommandLineEncoding {
         }
     }
 
-    fn encode(self, line: String) -> Vec<u8> {
-        match self {
+    fn encode(self, line: String) -> Result<Vec<u8>, TerminalRuntimeError> {
+        // CreateProcessW limits the complete command line, terminator included.
+        // Refuse an unrepresentable modeled launch before a reader could
+        // mistake a truncated argument for the original one.
+        if line.encode_utf16().count() >= 32_767 {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "guest arguments exceed the Windows command-line limit",
+            ));
+        }
+        Ok(match self {
             Self::Narrow => line.into_bytes(),
             Self::Wide => line.encode_utf16().flat_map(u16::to_le_bytes).collect(),
-        }
+        })
     }
 }
 
@@ -416,7 +424,7 @@ impl WindowsCommandLineImport {
             command_line: match operation {
                 WindowsCommandLineOperation::Get(_) => Vec::new(),
                 WindowsCommandLineOperation::Copy(encoding) => {
-                    encoding.encode(format_windows_cmdline(guest_arguments))
+                    encoding.encode(format_windows_cmdline(guest_arguments))?
                 }
             },
         }))
@@ -1202,6 +1210,14 @@ mod tests {
     use terminal_psi::{
         BoundaryCompletion, BoundaryDeclarationRole, NominalDeclarationIdentity, TerminalModule,
     };
+
+    #[test]
+    fn wide_command_line_limit_counts_utf16_units_and_the_terminator() {
+        let fits = "😀".repeat(16_383);
+        let encoded = CommandLineEncoding::Wide.encode(fits.clone()).unwrap();
+        assert_eq!(encoded.len(), 32_766 * 2);
+        assert!(CommandLineEncoding::Wide.encode(fits + "x").is_err());
+    }
 
     fn i32_type() -> IntegerType {
         IntegerType::new(IntegerSign::Signed, 32).unwrap()
