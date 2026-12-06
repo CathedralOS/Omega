@@ -989,7 +989,7 @@ impl MachineScope<'_> {
             return SymbolHandle::invalid();
         }
         let owner_attachments = self.attached_machines.positions_for_owner(owner);
-        let owner_machines: std::collections::HashSet<SymbolHandle> = owner_attachments
+        let owner_machines: crate::tables::HandleSet<symbols::Symbol> = owner_attachments
             .iter()
             .map(|index| self.attached_machines.list[*index].machine)
             .collect();

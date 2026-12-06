@@ -229,7 +229,7 @@ pub(crate) struct Lowerer {
         (`statement::hoist_membership_match_subject`).
     */
     match_subject_temps:
-        std::collections::HashMap<syntax_trees::expression::ExpressionHandle, (String, SourceSpan)>,
+        crate::tables::HandleMap<syntax_trees::expression::ExpressionNode, (String, SourceSpan)>,
     pub(crate) expression_match_captures: Vec<MatchArmCapture>,
     /* Present when this lowerer extends a retained base. */
     pub(crate) seed: Option<BaseSeed>,
@@ -394,7 +394,7 @@ impl Lowerer {
             reference_struct_parameters: Vec::new(),
             machine_body: None,
             current_state_name: None,
-            match_subject_temps: std::collections::HashMap::new(),
+            match_subject_temps: crate::tables::HandleMap::new(),
             expression_match_captures: Vec::new(),
             seed: None,
             declarations_extended: false,

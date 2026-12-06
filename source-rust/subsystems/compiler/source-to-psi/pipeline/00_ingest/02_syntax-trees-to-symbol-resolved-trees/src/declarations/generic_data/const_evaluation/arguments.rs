@@ -37,7 +37,7 @@ use numeric_literals::LandedIntegerType;
 */
 pub(in crate::declarations::generic_data) fn prepare_closed_application(
     syntax: &mut SyntaxTrees,
-    generic_data: &HashMap<syntax_trees::item::ItemHandle, GenericData>,
+    generic_data: &crate::tables::HandleMap<syntax_trees::item::Item, GenericData>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     type_reference: TypeReferenceHandle,
     warnings: &mut Vec<Diagnostic>,

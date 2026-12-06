@@ -176,7 +176,7 @@ pub(crate) fn normalize(
                     for (scope, expression) in &inputs.expressions {
                         let mut hidden = hidden.clone();
                         hidden.extend(inputs.bound_types(*scope));
-                        let mut expressions = std::collections::HashSet::new();
+                        let mut expressions = crate::tables::HandleSet::new();
                         crate::declarations::generic_data::collect_expression_handles(
                             syntax,
                             *expression,

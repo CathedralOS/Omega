@@ -13,7 +13,7 @@ pub(in crate::declarations) trait ExpressionMarks {
     fn mark(&mut self, expression: ExpressionHandle) -> bool;
 }
 
-impl ExpressionMarks for HashSet<ExpressionHandle> {
+impl ExpressionMarks for crate::tables::HandleSet<ExpressionNode> {
     fn mark(&mut self, expression: ExpressionHandle) -> bool {
         self.insert(expression)
     }
@@ -146,7 +146,7 @@ pub(in crate::declarations) fn visit_static_argument_type_inputs(
 
 #[derive(Default)]
 pub(in crate::declarations::generic_data) struct ConcreteExpressions(
-    std::collections::HashSet<ExpressionHandle>,
+    crate::tables::HandleSet<ExpressionNode>,
 );
 
 impl ConcreteExpressions {

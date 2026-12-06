@@ -1,7 +1,6 @@
 /* Private discovered templates and pending rewrites; not a program representation. */
 use crate::declarations::declaration_selection;
 use arena::HandleSpan;
-use std::collections::HashMap;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::DataMember;
@@ -116,7 +115,7 @@ pub(crate) fn selected_data_item_in(
 
 pub(super) fn selected_generic_data<'a>(
     syntax: &SyntaxTrees,
-    templates: &'a HashMap<syntax_trees::item::ItemHandle, GenericData>,
+    templates: &'a crate::tables::HandleMap<syntax_trees::item::Item, GenericData>,
     selection: Option<&declaration_selection::ConstantSelection>,
     name: &Identifier,
 ) -> Option<&'a GenericData> {
