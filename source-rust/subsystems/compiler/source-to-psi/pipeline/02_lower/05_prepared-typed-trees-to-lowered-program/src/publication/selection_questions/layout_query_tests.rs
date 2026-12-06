@@ -49,7 +49,7 @@ fn layout_queries_keep_the_operand_and_refuse_stale_or_missing_nominal_calls() {
         let expression = typed
             .expression_table
             .insert(ExpressionNode::Call(TableCallExpression {
-                layout_query: Some(query),
+                layout_query: Some(Box::new(query)),
                 ..Default::default()
             }));
         let statements = typed

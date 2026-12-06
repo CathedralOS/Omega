@@ -99,7 +99,7 @@ impl TypedTreeTables {
                                 &source_tables.expression_table,
                                 &origin.callback,
                             );
-                            ReflectedFieldCallOrigin { query, callback }
+                            Box::new(ReflectedFieldCallOrigin { query, callback })
                         });
                     let mut installed_interrupt_operation =
                         call.installed_interrupt_operation.clone();
