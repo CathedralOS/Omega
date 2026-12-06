@@ -94,6 +94,32 @@ fn assert_source_silent_return(source: &str) {
 }
 
 #[test]
+fn a_named_exact_shift_checks_its_declared_count_before_removing_the_policy() {
+    const SOURCE: &str = r"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine value() -> u8 {
+    |numeric_policy|::Wrapping::shl_plain_left_wrapping::<u8, u8>(
+        4u8, 1u8 as + |numeric_policy|::Wrapping)
+}
+";
+    let (valid, report) = invoke_source(SOURCE, &["--check"]);
+    assert!(valid.status.success(), "{report}");
+    for (count, actual) in [
+        ("1u8", "carries no domain"),
+        ("1u8 as + |numeric_policy|::Trapping", "carries `Trapping`"),
+    ] {
+        let invalid = SOURCE.replace("1u8 as + |numeric_policy|::Wrapping", count);
+        let (invalid, report) = invoke_source(&invalid, &["--check"]);
+        assert!(!invalid.status.success(), "{report}");
+        assert!(report.contains(actual), "{report}");
+        assert!(
+            report.contains("parameter it is passed for declares `Wrapping`"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn a_record_invariant_uses_the_arithmetic_policy_of_its_fields() {
     const SOURCE: &str = r"
 use {omega}/language/core/numeric_policy/numeric_policy.omg;

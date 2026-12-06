@@ -18,7 +18,6 @@ impl<'t> Program<'t> {
         id: MachineId,
         slots: &[Slot],
         call: &crate::source_state::expression::TableCallExpression,
-        expected: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
         let target = call.target_symbol;
@@ -33,8 +32,30 @@ impl<'t> Program<'t> {
         {
             return Ok(None);
         }
-        let path = self.typed.symbols.display_path(target, "::");
-        if !path.contains("::shl_plain_left_") {
+        let Some(machine) = self.typed.machine_by_own_or_state_symbol(target) else {
+            return Ok(None);
+        };
+        let template = crate::template_of(self.typed, machine.symbol)
+            .and_then(|symbol| self.typed.machine_by_symbol(symbol))
+            .unwrap_or(machine);
+        if template.spelling != Some(language_core::operator_spelling::OperatorSpelling::ShiftLeft)
+        {
+            return Ok(None);
+        }
+        let (_, entry) = self.declaration(id, machine.symbol)?;
+        let Some([value, count]) = self.typed.state_parameters(entry).as_array() else {
+            return Ok(None);
+        };
+        let value_type = self.value_type(id, value.type_reference)?;
+        let count_type = self.value_type(id, count.type_reference)?;
+        // Only a plain fixed integer shifted by a policy-qualified count uses
+        // this Exact operation. All other overloads use their declared bodies.
+        if value_type.qualification() != Qualification::NONE
+            || count_type.policy().is_none()
+            || ![value_type, count_type].into_iter().all(|ty| {
+                matches!(ty.scalar(), Some(ScalarType::Integer(integer)) if integer.width().is_some())
+            })
+        {
             return Ok(None);
         }
         let [left_expr, right_expr] = self
@@ -44,8 +65,20 @@ impl<'t> Program<'t> {
         else {
             return Ok(None);
         };
-        let left = self.expression(id, slots, *left_expr, expected)?;
-        let right = self.expression(id, slots, *right_expr, None)?;
+        let left = self.expression(id, slots, *left_expr, Some(value_type))?;
+        let right = self.expression(id, slots, *right_expr, Some(count_type))?;
+        for (argument, formal) in [(&left, value_type), (&right, count_type)] {
+            if !self.same_type(argument.result, formal) {
+                return Err(self.mistyped(
+                    id,
+                    argument.source,
+                    crate::read::rejections::Destination::Parameter,
+                    Some(formal),
+                    argument.result,
+                    "shift operand differs from its declared parameter",
+                ));
+            }
+        }
         let right_result = right
             .result
             .and_then(|ty| ty.qualified(Qualification::NONE));
@@ -551,7 +584,7 @@ impl<'t> Program<'t> {
             }
             ExpressionNode::Call(call) => {
                 if let Some(exact_shift) =
-                    self.core_policy_plain_left_shift(id, slots, call, expected, source)?
+                    self.core_policy_plain_left_shift(id, slots, call, source)?
                 {
                     return Ok(exact_shift);
                 }
