@@ -17,7 +17,7 @@ pub struct TypedTreeTables {
     pub product_operand_applications: arena::RootedArena<ProductOperandApplication>,
     pub(crate) authored_declaration_selections:
         crate::source_selections::AuthoredDeclarationSelections,
-    pub const_declarations: arena::RootedArena<crate::source_state::constant::ConstDeclaration>,
+    pub const_declarations: ConstDeclarationTable,
     pub data_definitions: DataDefinitionTable,
     pub type_aliases: arena::RootedArena<crate::source_state::type_aliases::TypeAliasDefinition>,
     pub data_application_definitions: arena::RootedArena<DataApplicationView>,

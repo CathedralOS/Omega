@@ -25,7 +25,7 @@ pub(crate) fn retain_entry(
                 .with_source_span(constant.initializer_source_span)
         })?
     {
-        let declared = program.tables.const_declarations.get_mut(declaration);
+        let mut declared = program.tables.const_declarations.get_mut(declaration);
         declared.evaluated_value =
             Some(numeric_literals::EvaluatedConstant::Encoded(value.encoding));
         declared.materialized_initializer = declared.authored_initializer;
@@ -42,7 +42,7 @@ pub(crate) fn retain_entry(
         let machine_path = program.symbols.display_path(bound.selected.symbol, "::");
         let requirement_path = program.symbols.display_path(bound.requirement, "::");
         let encoding = format!("bound_callable({machine_path} satisfies {requirement_path})");
-        let declared = program.tables.const_declarations.get_mut(declaration);
+        let mut declared = program.tables.const_declarations.get_mut(declaration);
         declared.evaluated_value = Some(numeric_literals::EvaluatedConstant::Encoded(encoding));
         declared.materialized_initializer = declared.authored_initializer;
         return Ok(());
@@ -95,7 +95,7 @@ pub(crate) fn retain_entry(
         .tables
         .machines
         .append_to_span(&mut program.roots.machines, machine);
-    let constant = program.tables.const_declarations.get_mut(declaration);
+    let mut constant = program.tables.const_declarations.get_mut(declaration);
     constant.evaluation_entry = entry;
     constant.evaluation_expression = constant.materialized_initializer;
     Ok(())
@@ -180,7 +180,7 @@ fn commit_inferred_type(
     inferred: crate::source_state::types::TypeReferenceHandle,
 ) {
     let entry = {
-        let constant = program.tables.const_declarations.get_mut(handle);
+        let mut constant = program.tables.const_declarations.get_mut(handle);
         constant.declared_type = inferred;
         constant.evaluation_entry
     };

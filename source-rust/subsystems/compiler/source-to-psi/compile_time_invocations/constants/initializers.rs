@@ -412,7 +412,7 @@ impl<'scope> Initializers<'scope> {
             .get(handle)
             .initializer_source_span;
         program.expression_table.set_source_span(expression, span);
-        let declaration = program.tables.const_declarations.get_mut(handle);
+        let mut declaration = program.tables.const_declarations.get_mut(handle);
         declaration.materialized_initializer = expression;
         declaration.evaluated_value = Some(encoding.into());
         Ok(())

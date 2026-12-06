@@ -39,14 +39,15 @@ pub use callable_applications::{
     RequirementLocalArgument,
 };
 pub use calls_and_control_flow::{calls, control_flow, names};
+pub use const_declarations::{ConstDeclarationMut, ConstDeclarationTable};
 pub use data_definitions::{
     DataDefinitionTable, DataMemberMut, DataMemberTable, DataPayloadFieldMut, DataPayloadFieldTable,
 };
 pub use declaration_reflection::reflection;
 pub use declaration_tables_and_index::declaration_index;
 pub(crate) use declaration_tables_and_index::{
-    data_definitions, declaration_tables, machine_declarations, machine_parameter_signatures,
-    spelled_declarations, trait_declarations, type_parameters,
+    const_declarations, data_definitions, declaration_tables, machine_declarations,
+    machine_parameter_signatures, spelled_declarations, trait_declarations, type_parameters,
 };
 pub use evidence_and_inspection::evidence;
 pub use expressions::constant_values::*;

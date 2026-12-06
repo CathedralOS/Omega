@@ -1137,7 +1137,7 @@ impl Lowerer<'_> {
                 continue;
             }
             let authored_initializer = lower_expression_handle(self, original)?;
-            let declaration = self.typed_trees.tables.const_declarations.get_mut(handle);
+            let mut declaration = self.typed_trees.tables.const_declarations.get_mut(handle);
             declaration.authored_initializer = authored_initializer;
             initializers.push(handle);
         }

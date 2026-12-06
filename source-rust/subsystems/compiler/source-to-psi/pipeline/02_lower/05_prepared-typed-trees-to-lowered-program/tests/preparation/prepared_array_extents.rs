@@ -131,7 +131,10 @@ fn prepared_with(
     preparation::prepare_typed_trees(trees, &values, &[]).unwrap()
 }
 
-fn declaration_mut(trees: &mut TypedTrees, symbol: SymbolHandle) -> &mut ConstDeclaration {
+fn declaration_mut(
+    trees: &mut TypedTrees,
+    symbol: SymbolHandle,
+) -> typed_trees::ConstDeclarationMut<'_> {
     let handle = trees
         .roots
         .const_declarations
@@ -146,7 +149,7 @@ fn declaration_mut(trees: &mut TypedTrees, symbol: SymbolHandle) -> &mut ConstDe
 /// from it. Nothing else about either constant changes.
 fn set_evaluated_value(trees: &mut TypedTrees, changed: SymbolHandle, source: SymbolHandle) {
     let substitute = declaration_mut(trees, source).clone();
-    let declaration = declaration_mut(trees, changed);
+    let mut declaration = declaration_mut(trees, changed);
     declaration.evaluated_value = substitute.evaluated_value;
     declaration.materialized_initializer = substitute.materialized_initializer;
 }

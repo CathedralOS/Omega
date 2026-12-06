@@ -270,6 +270,13 @@ impl MachineDeclarationTable {
         self.by_state.get(&state).map(Vec::as_slice).unwrap_or(&[])
     }
 
+    pub(crate) fn handles_for_symbol(&self, symbol: SymbolHandle) -> &[Handle<Machine>] {
+        self.by_symbol
+            .get(&symbol)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
     fn record_handle(&mut self, handle: Handle<Machine>) {
         let (symbol, states) = {
             let machine = self.arena.get(handle);
