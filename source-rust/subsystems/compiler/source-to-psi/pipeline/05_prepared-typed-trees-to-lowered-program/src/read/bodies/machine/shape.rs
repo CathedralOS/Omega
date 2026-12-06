@@ -1,4 +1,5 @@
 use super::*;
+use crate::publication::identity as foreign;
 
 impl<'t> Program<'t> {
     /// Where `declaration` is written, for a rule it breaks as a whole.
@@ -58,7 +59,7 @@ impl<'t> Program<'t> {
     ) -> Checked<(&'t Machine, &'t State)> {
         let typed = self.typed;
         if !symbol.is_valid() {
-            return Err(refuse_at(id, Unserved::Spelling("callee without a symbol")));
+            return Err(foreign(id, "callee without a symbol"));
         }
         let machine = typed
             .machine_by_symbol(symbol)
@@ -111,19 +112,14 @@ impl<'t> Program<'t> {
         if self
             .typed
             .executable_application_template(machine.symbol)
-            .map_err(|what| refuse_at(id, Unserved::Machine(what)))?
+            .map_err(|what| foreign(id, what))?
             .is_some()
         {
             for state in self.typed.machine_states(machine) {
                 self.typed
                     .executable_callable_template(state.symbol)
-                    .map_err(|what| refuse_at(id, Unserved::Machine(what)))?
-                    .ok_or_else(|| {
-                        refuse_at(
-                            id,
-                            Unserved::Machine("generated entry has no retained application"),
-                        )
-                    })?;
+                    .map_err(|what| foreign(id, what))?
+                    .ok_or_else(|| foreign(id, "generated entry has no retained application"))?;
             }
         }
         // The entry of a generic check form keeps its parameters, each
@@ -190,7 +186,7 @@ impl<'t> Program<'t> {
             own_parameters.into_iter().collect()
         };
         if own_parameters.is_empty() != machine.type_parameters.is_empty() {
-            return unserved("type parameter span");
+            return Err(foreign(id, "type parameter span"));
         }
         // Each refusal says which rule the parameters broke and names the
         // declaration: they are different constructs with different work
@@ -325,5 +321,42 @@ impl<'t> Program<'t> {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn invalid_or_non_machine_declarations_refuse_as_foreign_identity() {
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let data = symbols
+            .insert_children(
+                root,
+                [(SymbolKind::Data, SymbolNameRef::Static("NotAMachine"))],
+            )
+            .handle_at(0);
+        let typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("nonzero machine id");
+
+        let invalid = program
+            .declaration(id, SymbolHandle::invalid())
+            .expect_err("invalid symbol must refuse as ForeignIdentity");
+        assert_eq!(invalid.reason, RefusalReason::ForeignIdentity);
+
+        let wrong_kind = program
+            .declaration(id, data)
+            .expect_err("non-machine symbol must refuse");
+        assert_eq!(wrong_kind.reason, RefusalReason::Unsupported);
     }
 }
