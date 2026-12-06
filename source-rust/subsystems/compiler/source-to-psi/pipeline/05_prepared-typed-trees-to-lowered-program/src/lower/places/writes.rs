@@ -597,10 +597,10 @@ impl<'a> Lowering<'a> {
                 },
             },
             ScalarType::Callable(_) => {
-                return Err(refuse(
+                return Err(crate::reject(
                     self.id,
-                    Construct::Machine,
-                    Unserved::Expression("zero-initialized callable"),
+                    source,
+                    "a callable has no zero representation",
                 ));
             }
         };
@@ -624,10 +624,10 @@ impl<'a> Lowering<'a> {
         {
             Ok(()) => Ok(()),
             Err(ZeroEligibilityError::Invalid(detail)) => Err(self.internal(detail)),
-            Err(ZeroEligibilityError::Callable) => Err(refuse(
+            Err(ZeroEligibilityError::Callable) => Err(crate::reject(
                 self.id,
-                Construct::Machine,
-                Unserved::Expression("zero-initialized callable"),
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "a callable has no zero representation",
             )),
         }
     }

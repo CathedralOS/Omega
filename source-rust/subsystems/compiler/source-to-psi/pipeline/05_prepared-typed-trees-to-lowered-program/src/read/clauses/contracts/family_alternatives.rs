@@ -82,16 +82,24 @@ impl Program<'_> {
         let unserved = |what| Err(refuse_at(id, Unserved::Machine(what)));
         let (machine, _) = self.declaration(id, symbol)?;
         let parameters = self.typed.machine_type_parameters(machine);
+        if parameters
+            .iter()
+            .any(|parameter| !parameter.symbol.is_valid())
+        {
+            return Err(foreign_identity(
+                id,
+                "finite family type parameter lost its symbol",
+            ));
+        }
         if parameters.is_empty()
             || parameters.iter().any(|parameter| {
-                !parameter.symbol.is_valid()
-                    || !matches!(
-                        parameter.kind,
-                        crate::source_state::data::TypeParameterKind::Type
-                            | crate::source_state::data::TypeParameterKind::Const { .. }
-                            | crate::source_state::data::TypeParameterKind::Value { .. }
-                            | crate::source_state::data::TypeParameterKind::Machine { .. }
-                    )
+                !matches!(
+                    parameter.kind,
+                    crate::source_state::data::TypeParameterKind::Type
+                        | crate::source_state::data::TypeParameterKind::Const { .. }
+                        | crate::source_state::data::TypeParameterKind::Value { .. }
+                        | crate::source_state::data::TypeParameterKind::Machine { .. }
+                )
             })
         {
             return unserved("finite family needs an exact type-parameter roster");
@@ -134,6 +142,15 @@ impl Program<'_> {
                 _ => return None,
             };
             if self.scalar_type(id, other).is_ok() {
+                return Some(other);
+            }
+            // A constructor can depend on another binder, as in T == u<W>.
+            // Its arguments are formed in the selected alternative's own scope.
+            if let crate::source_state::types::TypeReferenceNode::Generic { base_symbol, .. } =
+                types.type_reference(other)
+                && (self.typed.symbols.integer_family(*base_symbol).is_some()
+                    || self.typed.data_application_definition(other).is_some())
+            {
                 return Some(other);
             }
             let data = self.typed.closed_data_definition(other)?;
@@ -382,7 +399,7 @@ impl Program<'_> {
                     arguments: arguments
                         .into_iter()
                         .map(|argument| match argument {
-                            Some(reference) => crate::read::AlternativeArgument::Closed(reference),
+                            Some(reference) => crate::read::AlternativeArgument::Written(reference),
                             None => crate::read::AlternativeArgument::Rigid,
                         })
                         .collect(),
@@ -410,18 +427,22 @@ impl Program<'_> {
                         active.remove(&owner);
                         continue;
                     }
-                    if parent.is_some_and(|parent| {
-                        parent >= instance || active.get(&instances[parent].0) != Some(&parent)
-                    }) {
-                        return unserved("static partition has an invalid introducing caller");
-                    }
+                    debug_assert!(
+                        parent.is_none_or(|parent| {
+                            parent < instance && active.get(&instances[parent].0) == Some(&parent)
+                        }),
+                        "LIFO DFS stack keeps each introducing caller active below its child"
+                    );
                     let mapping = mapping.clone();
                     active.insert(owner, instance);
                     pending_instances.push((instance, false));
                     let (current, state) = self.declaration(id, owner)?;
                     let current_parameters = self.typed.machine_type_parameters(current);
                     if current_parameters.len() != mapping.len() {
-                        return unserved("static partition lost its forwarded binder roster");
+                        return Err(foreign_identity(
+                            id,
+                            "static partition lost its forwarded binder roster",
+                        ));
                     }
                     let statements = self.typed.statement_table.statements(state.statement_nodes);
                     let mut pending = statements
@@ -513,13 +534,13 @@ impl Program<'_> {
                         }
                         let arguments = prepared.parameters.iter().map(|parameter| {
                             let binding = prepared.bindings.get(&parameter.symbol).ok_or_else(|| {
-                                refuse_at(id, Unserved::Call("static partition lost a declared binder"))
+                                foreign_identity(id, "static partition lost a declared binder")
                             })?;
                             let crate::source_state::static_applications::StaticMachineBindingValue::Type(reference) = binding.value else {
-                                return Err(refuse_at(id, Unserved::Call("static partition type has another argument kind")));
+                                return Err(foreign_identity(id, "static partition type has another argument kind"));
                             };
                             if !types.contains_type_reference(reference) {
-                                return Err(refuse_at(id, Unserved::Call("static partition has a stale type argument")));
+                                return Err(foreign_identity(id, "static partition has a stale type argument"));
                             }
                             Ok(reference)
                         }).collect::<Checked<Vec<_>>>()?;
@@ -624,7 +645,7 @@ impl Program<'_> {
                     .map(|reference| {
                         let mut arguments =
                             vec![crate::read::AlternativeArgument::Rigid; parameters.len()];
-                        arguments[position] = crate::read::AlternativeArgument::Closed(*reference);
+                        arguments[position] = crate::read::AlternativeArgument::Written(*reference);
                         crate::read::TypeAlternative {
                             arguments,
                             remainder: None,
@@ -763,5 +784,74 @@ impl Program<'_> {
                 })
                 .collect(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::data::{TypeParameter, TypeParameterKind};
+    use crate::source_state::machine::Machine;
+    use crate::source_state::state::State;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported};
+
+    fn machine_with_type_params(params: Vec<TypeParameter>) -> (TypedTrees, SymbolHandle) {
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let machine_sym = symbols
+            .insert_children(root, [(SymbolKind::Machine, SymbolNameRef::Static("m"))])
+            .handles()
+            .next()
+            .unwrap();
+        let state_sym = symbols
+            .insert_children(
+                machine_sym,
+                [(SymbolKind::State, SymbolNameRef::Static("m"))],
+            )
+            .handles()
+            .next()
+            .unwrap();
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let param_span = typed.data_type_parameters.insert_many(params);
+        let state_span = typed.machine_states.insert_many([State {
+            symbol: state_sym,
+            ..Default::default()
+        }]);
+        typed.push_machine(Machine {
+            symbol: machine_sym,
+            type_parameters: param_span,
+            states: state_span,
+            ..Default::default()
+        });
+        (typed, machine_sym)
+    }
+
+    #[test]
+    fn family_alternatives_reports_invalid_type_parameter_symbol_as_foreign_identity() {
+        let id = MachineId::new(1).unwrap();
+        let (typed_invalid, sym_invalid) = machine_with_type_params(vec![TypeParameter {
+            symbol: SymbolHandle::invalid(),
+            kind: TypeParameterKind::Type,
+            ..Default::default()
+        }]);
+        let invalid_err = Program::new(&typed_invalid, false)
+            .family_alternatives(id, sym_invalid)
+            .err()
+            .unwrap();
+        assert_eq!(invalid_err.reason, ForeignIdentity);
+
+        let (typed_empty, sym_empty) = machine_with_type_params(Vec::new());
+        let empty_err = Program::new(&typed_empty, false)
+            .family_alternatives(id, sym_empty)
+            .err()
+            .unwrap();
+        assert_eq!(empty_err.reason, Unsupported);
     }
 }

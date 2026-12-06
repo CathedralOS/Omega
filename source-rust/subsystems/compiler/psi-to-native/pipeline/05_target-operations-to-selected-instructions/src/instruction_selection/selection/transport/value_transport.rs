@@ -88,6 +88,9 @@ pub(crate) fn required_values(
                 );
             }
             Terminator::Crash { .. } => {}
+            Terminator::PrivilegeExit { operands, .. } => {
+                pending.extend(operands.iter().copied());
+            }
         }
     }
     let mut required = BTreeSet::new();

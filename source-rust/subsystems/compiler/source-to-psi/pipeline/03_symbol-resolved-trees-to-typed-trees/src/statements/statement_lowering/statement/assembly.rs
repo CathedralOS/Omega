@@ -91,6 +91,7 @@ pub(crate) fn lower(
                 resolved::statement::AssemblyExit::Fallthrough => AssemblyExit::Fallthrough,
                 resolved::statement::AssemblyExit::Adjacent => AssemblyExit::Adjacent,
                 resolved::statement::AssemblyExit::Return => AssemblyExit::Return,
+                resolved::statement::AssemblyExit::PrivilegeExit => AssemblyExit::PrivilegeExit,
                 resolved::statement::AssemblyExit::Jump(_) => AssemblyExit::Jump(Handle::invalid()),
                 resolved::statement::AssemblyExit::ZeroFlag(_, when_set) => {
                     AssemblyExit::ZeroFlag(Handle::invalid(), when_set)

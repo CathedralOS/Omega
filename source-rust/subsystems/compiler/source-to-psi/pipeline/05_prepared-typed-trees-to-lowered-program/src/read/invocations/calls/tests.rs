@@ -450,3 +450,100 @@ fn lent_storage_is_judged_by_field_path_and_access() {
     assert!(check(&[nested(ReferenceAccess::Shared), mutable()], false).is_ok());
     assert!(check(&[mutable(), nested(ReferenceAccess::Shared)], false).is_err());
 }
+
+#[test]
+fn loan_rule_violations_and_interrupt_handoff_faults_are_classified() {
+    use crate::body::{Borrowed, BorrowedReferent, Regions};
+    use crate::source_state::expression::{
+        ExpressionNode, InstalledInterruptOperationRequest, StaticMachineArgument,
+        TableCallExpression,
+    };
+    use crate::source_state::statement::TableCall;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::SymbolNameRef;
+    use terminal_check_tables::RefusalReason;
+
+    let mut builder = SymbolTableBuilder::default();
+    let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let target = builder
+        .insert_children(
+            root,
+            [(SymbolKind::Machine, SymbolNameRef::Static("other"))],
+        )
+        .handle_at(0);
+    let mut typed = crate::source_state::TypedTrees {
+        symbols: builder.finish(),
+        ..Default::default()
+    };
+    let literal = typed
+        .expression_table
+        .insert(ExpressionNode::String(source_text::SourceBytes::default()));
+    let interrupt_request = InstalledInterruptOperationRequest {
+        prepared: None,
+        registrar_selection: None,
+        registrar_trait: SymbolHandle::invalid(),
+        registrar: StaticMachineArgument::default(),
+        timer_slot: StaticMachineArgument::default(),
+    };
+    let call_expr = TableCallExpression {
+        target_symbol: target,
+        installed_interrupt_operation: Some(interrupt_request.clone()),
+        ..Default::default()
+    };
+    let call_expr_handle = typed
+        .expression_table
+        .insert(ExpressionNode::Call(call_expr.clone()));
+    let call_stmt = TableCall {
+        target_symbol: target,
+        installed_interrupt_operation: Some(interrupt_request),
+        ..Default::default()
+    };
+
+    let id = MachineId::new(1).unwrap();
+    let source = SourceOrigin::Unpositioned(Unpositioned::SpanAbsent);
+    let mut program = Program::new(&typed, false);
+
+    let formal = Borrowed {
+        proof_fields: Vec::new(),
+        position: 0,
+        access: ReferenceAccess::Mutable,
+        referent: BorrowedReferent::Value,
+        regions: Regions::NONE,
+        home: None,
+    };
+    let expected = ValueType::plain(ScalarType::Integer(
+        IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+    ));
+    let literal_err = program
+        .lent_from(id, &[], literal, None, &formal, expected, false)
+        .unwrap_err();
+    assert_eq!(literal_err.reason, RefusalReason::Violation);
+    assert!(
+        literal_err
+            .detail
+            .contains("byte literal cannot lend mutable storage"),
+        "{literal_err:?}"
+    );
+
+    let stmt_err = program
+        .read_call_statement(id, &[], &call_stmt, source)
+        .unwrap_err();
+    assert_eq!(stmt_err.reason, RefusalReason::ForeignIdentity);
+    assert!(
+        stmt_err
+            .detail
+            .contains("installed interrupt operation targets another callable"),
+        "{stmt_err:?}"
+    );
+
+    let expr_err = program
+        .read_call_expression(id, &[], &call_expr, call_expr_handle, source)
+        .unwrap_err();
+    assert_eq!(expr_err.reason, RefusalReason::ForeignIdentity);
+    assert!(
+        expr_err
+            .detail
+            .contains("installed interrupt operation targets another callable"),
+        "{expr_err:?}"
+    );
+}

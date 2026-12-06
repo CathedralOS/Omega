@@ -316,21 +316,27 @@ ensures result == (left >= (right as -Saturating))
 
 public machine + Trapping::add<T>(left: T in Trapping, right: T in Trapping) -> T in Trapping crashes? Trap
 requires |integer|::is_fixed_width_integer::<T>()
+ensures embed(result) == embed(left) + embed(right)
 { ((left as -Trapping) +! (right as -Trapping)) as +Trapping }
 public machine + Trapping::add_plain_right<T>(left: T in Trapping, right: T) -> T in Trapping crashes? Trap
 requires |integer|::is_fixed_width_integer::<T>()
+ensures embed(result) == embed(left) + embed(right)
 { ((left as -Trapping) +! right) as +Trapping }
 public machine + Trapping::add_plain_left<T>(left: T, right: T in Trapping) -> T in Trapping crashes? Trap
 requires |integer|::is_fixed_width_integer::<T>()
+ensures embed(result) == embed(left) + embed(right)
 { (left +! (right as -Trapping)) as +Trapping }
 public machine - Trapping::sub<T>(left: T in Trapping, right: T in Trapping) -> T in Trapping crashes? Trap
 requires |integer|::is_fixed_width_integer::<T>()
+ensures embed(result) == embed(left) - embed(right)
 { ((left as -Trapping) -! (right as -Trapping)) as +Trapping }
 public machine - Trapping::sub_plain_right<T>(left: T in Trapping, right: T) -> T in Trapping crashes? Trap
 requires |integer|::is_fixed_width_integer::<T>()
+ensures embed(result) == embed(left) - embed(right)
 { ((left as -Trapping) -! right) as +Trapping }
 public machine - Trapping::sub_plain_left<T>(left: T, right: T in Trapping) -> T in Trapping crashes? Trap
 requires |integer|::is_fixed_width_integer::<T>()
+ensures embed(result) == embed(left) - embed(right)
 { (left -! (right as -Trapping)) as +Trapping }
 public machine * Trapping::mul<T>(left: T in Trapping, right: T in Trapping) -> T in Trapping crashes? Trap
 requires |integer|::is_fixed_width_integer::<T>()

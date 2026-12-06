@@ -350,6 +350,18 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             selected_instructions::RegisterOperation::GlobalDescriptorTable(
                 selected_instructions::GlobalDescriptorTableOperation::Load,
             ) => MachineSemanticKind::GlobalDescriptorTableLoad,
+            selected_instructions::RegisterOperation::FxState(
+                selected_instructions::FxStateOperation::Save,
+            ) => MachineSemanticKind::FxStateSave,
+            selected_instructions::RegisterOperation::FxState(
+                selected_instructions::FxStateOperation::Restore,
+            ) => MachineSemanticKind::FxStateRestore,
+            selected_instructions::RegisterOperation::PrivilegeExit(
+                selected_instructions::PrivilegeExitKind::InterruptReturn,
+            ) => MachineSemanticKind::PrivilegeInterruptReturn,
+            selected_instructions::RegisterOperation::PrivilegeExit(
+                selected_instructions::PrivilegeExitKind::SystemReturn,
+            ) => MachineSemanticKind::PrivilegeSystemReturn,
             selected_instructions::RegisterOperation::SystemRead(
                 selected_instructions::SystemRegister::Control(_),
             ) => MachineSemanticKind::ControlRegisterRead,

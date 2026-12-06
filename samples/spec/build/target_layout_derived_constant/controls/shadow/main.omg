@@ -1,5 +1,5 @@
 // Expected exit: 0.
-machine size_of<T>() -> u64 { 41 }
+machine size_of<T>() -> u64 ensures result == 41u64 { 41 }
 const ANSWER: u64 = size_of::<u8>() + 1u64;
 machine main() crashes? Trap {
  let result: u64 = ANSWER - 42u64;

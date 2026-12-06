@@ -260,7 +260,8 @@ fn access_coordinates(
             borrowed_argument_sources(function, access.place, &[gdt, scratch])?
         }
         I::ObserveStorageLocation { source, path, .. }
-        | I::GlobalDescriptorTable { source, path, .. } => {
+        | I::GlobalDescriptorTable { source, path, .. }
+        | I::FxState { source, path, .. } => {
             function
                 .structural
                 .as_ref()

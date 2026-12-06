@@ -96,9 +96,14 @@ impl<'program> Program<'program> {
         }
         let member_type_parameters = typed.machine_type_parameters(member);
         let member_parameters = typed.machine_callable_parameters(member);
+        let origin = typed.symbols.symbol_source_span(member.symbol).map_or(
+            crate::SourceOrigin::Unpositioned(crate::Unpositioned::ConformanceWitness),
+            crate::SourceOrigin::of,
+        );
         if parameters.len() != member_parameters.len() {
-            return Err(crate::read::unavailable(
+            return Err(crate::reject(
                 context,
+                origin,
                 "the requirement and its implementation declare different numbers of static parameters",
             ));
         }
@@ -141,8 +146,9 @@ impl<'program> Program<'program> {
                     public, private,
                 )
             {
-                return Err(crate::read::unavailable(
+                return Err(crate::reject(
                     context,
+                    origin,
                     "the method implementation gives a public type parameter a different contract",
                 ));
             }
@@ -193,6 +199,7 @@ impl<'program> Program<'program> {
                         };
                         self.match_method_callback(
                             context,
+                            origin,
                             public.symbol,
                             private.symbol,
                             required,
@@ -201,8 +208,9 @@ impl<'program> Program<'program> {
                     }
                     (TypeParameterKind::Machine { .. }, _)
                     | (_, TypeParameterKind::Machine { .. }) => {
-                        return Err(crate::read::unavailable(
+                        return Err(crate::reject(
                             context,
+                            origin,
                             "the method and its requirement disagree on a callable parameter",
                         ));
                     }
@@ -244,16 +252,18 @@ impl<'program> Program<'program> {
                             }
                         }
                         if !arguments_match {
-                            return Err(crate::read::unavailable(
+                            return Err(crate::reject(
                                 context,
+                                origin,
                                 "the method and its requirement disagree on an implementation evidence bound",
                             ));
                         }
                     }
                     (TypeParameterKind::Implementation, _)
                     | (_, TypeParameterKind::Implementation) => {
-                        return Err(crate::read::unavailable(
+                        return Err(crate::reject(
                             context,
+                            origin,
                             "the method and its requirement disagree on an implementation parameter",
                         ));
                     }
@@ -261,8 +271,9 @@ impl<'program> Program<'program> {
                 }
             }
             if required.conformance_bounds.len() != member.conformance_bounds.len() {
-                return Err(crate::read::unavailable(
+                return Err(crate::reject(
                     context,
+                    origin,
                     "the method and its requirement declare different conformance bounds",
                 ));
             }
@@ -282,6 +293,7 @@ impl<'program> Program<'program> {
     fn match_method_callback(
         &mut self,
         context: MachineId,
+        origin: crate::SourceOrigin,
         public_parameter: SymbolHandle,
         private_parameter: SymbolHandle,
         required: &'program crate::source_state::data::MachineParameterContract,
@@ -336,8 +348,9 @@ impl<'program> Program<'program> {
             _ => false,
         };
         if !same_nominal {
-            return Err(crate::read::unavailable(
+            return Err(crate::reject(
                 context,
+                origin,
                 "the method and its requirement need the same nominal callback selection",
             ));
         }
@@ -403,8 +416,9 @@ impl<'program> Program<'program> {
             || required.service_reach_is_installation_bound
                 != implementation.service_reach_is_installation_bound
         {
-            return Err(crate::read::unavailable(
+            return Err(crate::reject(
                 context,
+                origin,
                 "the method requires a different callback contract from its public requirement",
             ));
         }

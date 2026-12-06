@@ -4,6 +4,7 @@ use semantic_vocabulary::{IntegerType, MachineId, ScalarType};
 use terminal_check_tables::Checked;
 
 use super::binary::{arithmetic_operand_hint, binary_expression};
+use super::foreign;
 use crate::body::{Expression, ExpressionKind, Policy, Qualification, Strict, ValueType};
 use crate::read::authority::Access;
 use crate::read::{Program, Slot, refuse_at};
@@ -227,8 +228,8 @@ impl<'t> Program<'t> {
                 let Some(ScalarType::Integer(integer)) = expected_scalar else {
                     unreachable!("matched a parameter-width integer");
                 };
-                let formed = IntegerType::new(integer.sign(), 64)
-                    .map_err(|_| refuse_at(id, Unserved::Typing("literal")))?;
+                let formed =
+                    IntegerType::new(integer.sign(), 64).map_err(|_| foreign(id, "literal"))?;
                 let (value, formed) =
                     self.literal(id, literal, Some(ScalarType::Integer(formed)), source)?;
                 let operand = Expression {
@@ -359,7 +360,7 @@ impl<'t> Program<'t> {
                         if matches!(value_type.scalar(), Some(ScalarType::Integer(integer))
                             if integer.is_address())
                         {
-                            return unserved("arithmetic on an address");
+                            return Err(reject(id, source, "arithmetic on an address"));
                         }
                         if matches!(value_type.scalar(), Some(ScalarType::Integer(integer))
                             if integer.is_unbounded())
@@ -371,7 +372,7 @@ impl<'t> Program<'t> {
                             ));
                         }
                         let result = crate::policy::bitwise_not_type(value_type)
-                            .ok_or_else(|| refuse_at(id, Unserved::Typing("unary operand type")))?;
+                            .ok_or_else(|| reject(id, source, "unary operand type"))?;
                         return Ok(Expression {
                             call_context: None,
                             kind: ExpressionKind::BitwiseNot(Box::new(operand)),
@@ -380,7 +381,7 @@ impl<'t> Program<'t> {
                         });
                     }
                     _ => {
-                        return Err(refuse_at(id, Unserved::Typing("unary operand type")));
+                        return Err(reject(id, source, "unary operand type"));
                     }
                 }
             }
@@ -589,17 +590,17 @@ impl<'t> Program<'t> {
                 self.expected = expected;
                 return self.call_expression(id, slots, call, handle, source);
             }
-            ExpressionNode::TypeExpression(_) => return unserved("type expression"),
+            ExpressionNode::TypeExpression(_) => return Err(reject(id, source, "type expression")),
             ExpressionNode::Match(matched) => {
                 return self.match_expression(id, slots, handle, matched, expected, source);
             }
             // Reference the enclosing `match` subject using the capture ID assigned in
-            // stage 03; other saved subjects are unsupported.
+            // stage 03; other saved subjects are malformed handoffs.
             ExpressionNode::SavedSubject(saved) => {
                 match saved.component {
                     language_core::PatternComponent::Fields => {}
                     language_core::PatternComponent::Case => {
-                        return unserved("saved subject case");
+                        return Err(foreign(id, "saved subject case"));
                     }
                 }
                 let Some((_, captured)) = self
@@ -608,7 +609,7 @@ impl<'t> Program<'t> {
                     .rev()
                     .find(|(capture, _)| *capture == saved.capture)
                 else {
-                    return unserved("saved subject");
+                    return Err(foreign(id, "saved subject"));
                 };
                 let subject = Expression {
                     call_context: None,
@@ -704,9 +705,10 @@ impl<'t> Program<'t> {
                             .type_reference_table
                             .contains_type_reference(reference)
                         {
-                            return unserved(
+                            return Err(foreign(
+                                id,
                                 "reference formation without its retained contextual type",
-                            );
+                            ));
                         }
                         self.value_type(id, reference)?
                     }

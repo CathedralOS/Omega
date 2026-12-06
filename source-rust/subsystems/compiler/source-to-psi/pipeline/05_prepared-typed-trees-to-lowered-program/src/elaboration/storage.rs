@@ -62,6 +62,7 @@ pub(super) fn finish_storage(
         &[],
         parallel,
     )?;
+    let mut check_reference_ends = !displaced_dirty.is_empty();
     let (carried, dirty) = if !displaced_dirty.is_empty() {
         sum_disposal::expand_unmatched_sums(
             module,
@@ -87,81 +88,128 @@ pub(super) fn finish_storage(
     } else {
         (carried, Vec::new())
     };
-    let sources = &*sources;
-    // Each machine's storage plan comes from its own ownership walk over the
-    // module; the walks run on the invocation's workers (`plan_then_apply`).
-    // Applying a plan changes only its machine's blocks, and a walk reads the
-    // blocks of no machine other than those in its descriptor graph
-    // (`Plan::graphed_machines`). A refused walk names no graph, so it counts
-    // as reading every machine.
-    let (carried, dirty) = lower::machine_order::plan_then_apply_speculative_outcomes(
-        module,
-        &elaboration.nominal_calls,
-        parallel,
-        carried,
-        &dirty,
-        |walks, machine| storage_plan(walks, machine, names, sources),
-        |plan| match plan {
-            Ok(Ok(plan)) => Some(plan.graphed_machines.as_slice()),
-            _ => None,
-        },
-        |machine, plan| match plan? {
-            Ok(plan) => install_storage_plan_outcome(machine, &plan),
-            // An unsupported walk is reported beside the first one and
-            // the next machine is planned; any other refusal ends the loop.
-            Err(refused) if refused.reason == RefusalReason::Unsupported => {
-                unsupported.push(refused);
-                Ok(lower::machine_order::ApplyOutcome::Unchanged)
+    let mut carried = carried;
+    let mut dirty = dirty;
+    // Installing edge cleanup actions (`DiscardRoot`, `RetireHome`,
+    // `InvokeOwned`) kills the discarded carriers in `descriptor_results`
+    // (`attach_successor_cleanup_definitions`), which can expose parent
+    // descriptors whose last surviving child was carried by that edge.
+    // Re-install any newly exposed dead stored references and refresh storage
+    // plans until the cleanup rosters and reference-end dispositions converge.
+    const MAX_STORAGE_CONVERGENCE_ROUNDS: usize = 16;
+    for _ in 0..MAX_STORAGE_CONVERGENCE_ROUNDS {
+        let mut rosters_changed = false;
+        let (next_carried, next_dirty) = {
+            let sources = &*sources;
+            lower::machine_order::plan_then_apply_speculative_outcomes(
+                module,
+                &elaboration.nominal_calls,
+                parallel,
+                carried,
+                &dirty,
+                |walks, machine| storage_plan(walks, machine, names, sources),
+                |plan| match plan {
+                    Ok(Ok(plan)) => Some(plan.graphed_machines.as_slice()),
+                    _ => None,
+                },
+                |machine, plan| match plan? {
+                    Ok(plan) => {
+                        let (outcome, changed_rosters) =
+                            install_storage_plan_outcome(machine, &plan)?;
+                        rosters_changed |= changed_rosters;
+                        Ok(outcome)
+                    }
+                    // An unsupported walk is reported beside the first one and
+                    // the next machine is planned; any other refusal ends the loop.
+                    Err(refused) if refused.reason == RefusalReason::Unsupported => {
+                        unsupported.push(refused);
+                        Ok(lower::machine_order::ApplyOutcome::Unchanged)
+                    }
+                    Err(refused) => Err(refused),
+                },
+            )?
+        };
+        carried = next_carried;
+        dirty = next_dirty;
+        if !unsupported.is_empty() {
+            // Before reporting a storage-planning unsupported fallback (such as
+            // component cleanup on an opened qualified root), check whether the
+            // lowered module already violates a structural qualification or access
+            // policy rule so an illegal access is reported as a Violation rather
+            // than masked as `not supported yet`.
+            if let Err(error) =
+                terminal_semantics::structural_qualifications::validate_shape(module)
+                && let Some(violation) = error.violation
+            {
+                use terminal_semantics::structural_qualifications::QualificationViolation;
+                let (machine, concerns, source_span) = match violation {
+                    QualificationViolation::Operation { machine, operation } => (
+                        machine,
+                        Construct::Operation(operation),
+                        sources
+                            .get(machine)
+                            .and_then(|source| source.operations.get(operation))
+                            .and_then(|origin| origin.span()),
+                    ),
+                    QualificationViolation::Block { machine, block } => {
+                        (machine, Construct::Block(block), None)
+                    }
+                    QualificationViolation::Establishment(denied)
+                    | QualificationViolation::FreshContent(denied) => (
+                        denied.machine,
+                        Construct::Edge(denied.edge),
+                        sources
+                            .get(denied.machine)
+                            .and_then(|source| source.edges.get(denied.edge))
+                            .and_then(|origin| origin.span()),
+                    ),
+                    QualificationViolation::Conservation { machine, .. } => {
+                        (machine, Construct::Machine, None)
+                    }
+                };
+                return Err(Refusal {
+                    reason: RefusalReason::Violation,
+                    site: terminal_check_tables::RefusalSite::Machine(machine, concerns),
+                    source_span,
+                    detail: error.detail.to_owned(),
+                    obligation: None,
+                });
             }
-            Err(refused) => Err(refused),
-        },
-    )?;
-    if !unsupported.is_empty() {
-        // Before reporting a storage-planning unsupported fallback (such as
-        // component cleanup on an opened qualified root), check whether the
-        // lowered module already violates a structural qualification or access
-        // policy rule so an illegal access is reported as a Violation rather
-        // than masked as `not supported yet`.
-        if let Err(error) = terminal_semantics::structural_qualifications::validate_shape(module)
-            && let Some(violation) = error.violation
-        {
-            use terminal_semantics::structural_qualifications::QualificationViolation;
-            let (machine, concerns, source_span) = match violation {
-                QualificationViolation::Operation { machine, operation } => (
-                    machine,
-                    Construct::Operation(operation),
-                    sources
-                        .get(machine)
-                        .and_then(|source| source.operations.get(operation))
-                        .and_then(|origin| origin.span()),
-                ),
-                QualificationViolation::Block { machine, block } => {
-                    (machine, Construct::Block(block), None)
-                }
-                QualificationViolation::Establishment(denied)
-                | QualificationViolation::FreshContent(denied) => (
-                    denied.machine,
-                    Construct::Edge(denied.edge),
-                    sources
-                        .get(denied.machine)
-                        .and_then(|source| source.edges.get(denied.edge))
-                        .and_then(|origin| origin.span()),
-                ),
-                QualificationViolation::Conservation { machine, .. } => {
-                    (machine, Construct::Machine, None)
-                }
-            };
-            return Err(Refusal {
-                reason: RefusalReason::Violation,
-                site: terminal_check_tables::RefusalSite::Machine(machine, concerns),
-                source_span,
-                detail: error.detail.to_owned(),
-                obligation: None,
-            });
+            let first = unsupported.remove(0);
+            further.append(&mut unsupported);
+            return Err(first);
         }
-        let first = unsupported.remove(0);
-        further.append(&mut unsupported);
-        return Err(first);
+        if !rosters_changed && !check_reference_ends {
+            break;
+        }
+        check_reference_ends = false;
+        let (next_carried, follow_up_ends_dirty) = references::ends::install(
+            module,
+            &elaboration.nominal_calls,
+            tables,
+            sources,
+            further,
+            carried,
+            &dirty,
+            parallel,
+        )?;
+        carried = next_carried;
+        dirty.clear();
+        if follow_up_ends_dirty.is_empty() {
+            break;
+        }
+        let (next_carried, next_dirty) = sum_disposal::expand_unmatched_sums(
+            module,
+            &elaboration.nominal_calls,
+            tables,
+            sources,
+            carried,
+            follow_up_ends_dirty.clone(),
+            Some(&follow_up_ends_dirty),
+            parallel,
+        )?;
+        carried = next_carried;
+        dirty = next_dirty;
     }
     publication::claims::publish(
         diagnostic,
@@ -303,15 +351,17 @@ pub(crate) fn install_storage_plan(
 fn install_storage_plan_outcome(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
-) -> Checked<lower::machine_order::ApplyOutcome> {
-    let (any_changed, _, invoke_owned_changed) = install_storage_plan_detail(machine, plan)?;
-    Ok(if invoke_owned_changed {
+) -> Checked<(lower::machine_order::ApplyOutcome, bool)> {
+    let (any_changed, rosters_changed, invoke_owned_changed) =
+        install_storage_plan_detail(machine, plan)?;
+    let outcome = if invoke_owned_changed {
         lower::machine_order::ApplyOutcome::AffectsCallers
     } else if any_changed {
         lower::machine_order::ApplyOutcome::LocalOnly
     } else {
         lower::machine_order::ApplyOutcome::Unchanged
-    })
+    };
+    Ok((outcome, rosters_changed))
 }
 
 /// Returns `(any_changed, rosters_changed, invoke_owned_changed)`.

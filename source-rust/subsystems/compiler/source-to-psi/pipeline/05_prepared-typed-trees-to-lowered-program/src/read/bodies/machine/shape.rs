@@ -92,7 +92,15 @@ impl<'t> Program<'t> {
             "state span",
         )?;
         let Some([state]) = states.as_array() else {
-            return Err(refuse_at(id, Unserved::Machine("not exactly one state")));
+            return Err(if states.is_empty() {
+                foreign(id, "machine has no states")
+            } else {
+                crate::reject(
+                    id,
+                    self.declared_at(machine.symbol),
+                    "static machine must have exactly one state",
+                )
+            });
         };
         Ok((machine, state))
     }
@@ -127,7 +135,10 @@ impl<'t> Program<'t> {
         // arguments; every other machine is closed.
         let generic_entry = matches!(reading, Reading::GenericEntry);
         if machine.lexical_region_origin.is_some() {
-            return unserved("lexical region origin");
+            return Err(foreign(
+                id,
+                "machine carries an unexpected lexical region origin",
+            ));
         }
         // A token spelling associates this ordinary declaration with a source
         // operator occurrence. Typing prepares its unique closed selection as
@@ -142,15 +153,26 @@ impl<'t> Program<'t> {
             return unserved("supply mode other than a checked body");
         }
         if machine.purpose == MachinePurpose::ProviderDefaults {
-            return unserved("provider-default purpose");
+            return Err(crate::reject(
+                id,
+                self.declared_at(machine.symbol),
+                "provider_defaults declaration cannot be invoked as a machine",
+            ));
         }
         if !claim
             && (!machine.body_is_present || machine.body_status != MachineBodyStatus::Complete)
         {
-            return unserved("no complete body");
+            return Err(crate::reject(
+                id,
+                self.declared_at(machine.symbol),
+                "machine has no complete body",
+            ));
         }
         if machine.structural_type_equations_pending {
-            return unserved("pending type equations");
+            return Err(foreign(
+                id,
+                "machine retains pending structural type equations",
+            ));
         }
         if (machine.service_reach_is_installation_bound
             || self
@@ -159,9 +181,11 @@ impl<'t> Program<'t> {
                 .is_abstract(machine.service_reach_row))
             && self.conformer_requirement(id, machine)?.is_none()
         {
-            return unserved(
-                "service reach bound by an installation without a boundary requirement",
-            );
+            return Err(crate::reject(
+                id,
+                self.declared_at(machine.symbol),
+                "service reach bound by an installation requires a boundary requirement",
+            ));
         }
         // A lifetime parameter selects no type, layout or monomorphized
         // copy (lifetimes.md: "Lifetime arguments are erased regions,
@@ -285,10 +309,11 @@ impl<'t> Program<'t> {
                 }
             }
         }
-        if !machine.owned_data.is_empty()
-            || (!machine.conformance_bounds.is_empty() && !generic_entry)
-        {
-            return unserved("owned data or conformances");
+        if !machine.owned_data.is_empty() {
+            return Err(foreign(id, "machine retains retired owned data"));
+        }
+        if !machine.conformance_bounds.is_empty() && !generic_entry {
+            return unserved("conformance bounds on a non-generic machine reading");
         }
         // A `satisfies` clause is an obligation of the machine that states
         // it (`satisfied_requirements`); closed machines, generic templates
@@ -358,5 +383,54 @@ mod tests {
             .declaration(id, data)
             .expect_err("non-machine symbol must refuse");
         assert_eq!(wrong_kind.reason, RefusalReason::Unsupported);
+    }
+
+    #[test]
+    fn machine_shape_classifies_handoff_faults_and_violations() {
+        let typed = TypedTrees::default();
+        let program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("nonzero machine id");
+        let base = Machine {
+            supply_mode: source_declarations::MachineSupplyMode::CheckedBody,
+            body_is_present: true,
+            body_status: MachineBodyStatus::Complete,
+            ..Default::default()
+        };
+
+        let pending_eq = Machine {
+            structural_type_equations_pending: true,
+            ..base.clone()
+        };
+        assert_eq!(
+            program
+                .machine_shape(id, &pending_eq, &Reading::Closed)
+                .expect_err("pending type equations must refuse as ForeignIdentity")
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+
+        let provider_defaults = Machine {
+            purpose: MachinePurpose::ProviderDefaults,
+            ..base.clone()
+        };
+        assert_eq!(
+            program
+                .machine_shape(id, &provider_defaults, &Reading::Closed)
+                .expect_err("provider_defaults must reject as Violation")
+                .reason,
+            RefusalReason::Violation
+        );
+
+        let incomplete = Machine {
+            body_is_present: false,
+            ..base
+        };
+        assert_eq!(
+            program
+                .machine_shape(id, &incomplete, &Reading::Closed)
+                .expect_err("incomplete body must reject as Violation")
+                .reason,
+            RefusalReason::Violation
+        );
     }
 }

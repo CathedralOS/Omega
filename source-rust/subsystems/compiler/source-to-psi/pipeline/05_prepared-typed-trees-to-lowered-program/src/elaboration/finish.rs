@@ -6,10 +6,10 @@ use super::program::{lower_program_with_parallel, publish_forwarded_callback_rel
 use super::storage::finish_storage;
 use crate::body::{self, Body};
 use crate::publication::PreparedProgram;
+use crate::publication::identity as foreign;
 use crate::source_state::TypedTrees;
 use crate::{
-    CallingPolicySelections, Unserved, declare, lower, publication, qualifications, read,
-    references, refuse,
+    CallingPolicySelections, declare, lower, publication, qualifications, read, references,
 };
 use arena::IdTable;
 use semantic_vocabulary::MachineId;
@@ -32,7 +32,7 @@ pub(crate) fn capture_source_questions(
     .map_err(|error| Refusal {
         source_span: error.source_span(),
         site: terminal_check_tables::RefusalSite::Machine(entry, Construct::Machine),
-        reason: RefusalReason::Unsupported,
+        reason: RefusalReason::ForeignIdentity,
         detail: error.to_string(),
         obligation: None,
     })
@@ -114,13 +114,8 @@ pub(super) fn finish_reading_into<'source>(
                 predicates_prepared = true;
                 continue;
             }
-            let next = MachineId::new(binder_reach.len() as u64 + 1).ok_or_else(|| {
-                refuse(
-                    diagnostic,
-                    Construct::Machine,
-                    Unserved::Machine("identity overflow"),
-                )
-            })?;
+            let next = MachineId::new(binder_reach.len() as u64 + 1)
+                .ok_or_else(|| foreign(diagnostic, "identity overflow"))?;
             let stubbed = if bodies.get(next).is_none() {
                 let stubbed = match body_scope {
                     BodyScope::All => false,
@@ -233,21 +228,16 @@ pub(super) fn finish_reading_into<'source>(
                 .requirement_ceilings
                 .get_mut(requirement)
                 .ok_or_else(|| {
-                    refuse(
-                        requirement,
-                        Construct::Machine,
-                        Unserved::Contract("abstract requirement has no exact ceiling row"),
-                    )
+                    foreign(requirement, "abstract requirement has no exact ceiling row")
                 })?;
             if ceiling
                 .envelope
                 .replace(declaration.envelope.clone())
                 .is_some()
             {
-                return Err(refuse(
+                return Err(foreign(
                     requirement,
-                    Construct::Machine,
-                    Unserved::Contract("abstract requirement envelope was already retained"),
+                    "abstract requirement envelope was already retained",
                 ));
             }
         }
@@ -276,13 +266,7 @@ pub(super) fn finish_reading_into<'source>(
             &mut elaboration,
             &source.records,
         )
-        .map_err(|reason| {
-            refuse(
-                diagnostic,
-                Construct::Machine,
-                Unserved::Declaration(reason),
-            )
-        })?,
+        .map_err(|reason| foreign(diagnostic, reason))?,
     );
     let install_work = static_interrupt_install_work(&program);
     publication::reach::publish(entry, &services, &install_work, &mut elaboration)?;
@@ -290,13 +274,7 @@ pub(super) fn finish_reading_into<'source>(
     program.publish_record_layouts(diagnostic, &mut elaboration.module)?;
     program.publish_access_view_storage(diagnostic, &mut elaboration.module)?;
     program.publish_access_view_plans(&mut elaboration.module);
-    let declaration_error = |reason| {
-        refuse(
-            diagnostic,
-            Construct::Machine,
-            Unserved::Declaration(reason),
-        )
-    };
+    let declaration_error = |reason| foreign(diagnostic, reason);
     elaboration.static_reach_parameters =
         program.static_reach_contexts(&mut elaboration.module, &source.calls)?;
     elaboration
@@ -361,10 +339,9 @@ pub(super) fn finish_reading_into<'source>(
         if let Some(required) = selected.required_contract {
             selected.required_contract =
                 Some(*program.declaration_aliases.get(required).ok_or_else(|| {
-                    refuse(
+                    foreign(
                         diagnostic,
-                        Construct::Machine,
-                        Unserved::Declaration("selected witness lost its public header coordinate"),
+                        "selected witness lost its public header coordinate",
                     )
                 })?);
         }
@@ -459,7 +436,7 @@ pub(super) fn finish_reading_into<'source>(
         (Some(policies), Some(descriptions)) => Some((policies, descriptions)),
         (None, None) => None,
         _ => {
-            return Err(read::services::unavailable(
+            return Err(foreign(
                 diagnostic,
                 "prepared calling policy lost its canonical storage descriptions",
             ));

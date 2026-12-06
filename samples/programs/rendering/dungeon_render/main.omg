@@ -61,14 +61,14 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine col_loop(main: @mutable Main) terminates? blocks? {
         transition main.c < 6 { true -> blocks? cell(main), _ -> blocks? emit_row(main) }
     }
-    machine cell(main: @mutable Main) terminates? blocks? {
+    machine cell(main: @mutable Main) requires main.c < 6 terminates? blocks? {
         // The DIRECT row-major index (R0 sweep 2026-07-11): one dominating guard on the
         // compound bound, then `grid[r * 6 + c]` as the MATCH SUBJECT -- the free-running
         // `k` counter and its re-guard state are gone (the match-subject position now
         // hoists computed indexes like every other position).
         transition main.r * 6 + main.c < 24 { true -> blocks? match_cell(main), _ -> blocks? emit_row(main) }
     }
-    machine match_cell(main: @mutable Main) terminates? blocks? {
+    machine match_cell(main: @mutable Main) requires main.r * 6 + main.c < 24 && main.c < 6 terminates? blocks? {
         // Direct runtime-indexed enum-match subject -- the tilemap classification.
         transition main.grid[main.r * 6 + main.c] {
             Cell::Wall  -> blocks? put(main, 35),   // '#'
@@ -77,11 +77,11 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
             Cell::Water -> blocks? put(main, 126)  // '~'
         }
     }
-    machine put(main: @mutable Main, ch: u8) terminates? blocks? {
+    machine put(main: @mutable Main, ch: u8) requires main.c < 6 terminates? blocks? {
         main.lab = ch;
         transition { _ -> blocks? write_cell(main) }
     }
-    machine write_cell(main: @mutable Main) terminates? blocks? {
+    machine write_cell(main: @mutable Main) requires main.c < 6 terminates? blocks? {
         main.line[main.c] = main.lab;
         main.c = main.c + 1;
         transition { _ -> blocks? col_loop(main) }
@@ -90,7 +90,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         |console|::Console::write_line(@main.line[..]);
         transition main.r < 4 { true -> blocks? row_advance(main), _ -> blocks? done(main) }
     }
-    machine row_advance(main: @mutable Main) terminates? blocks? {
+    machine row_advance(main: @mutable Main) requires main.r < 4 terminates? blocks? {
         main.r = main.r + 1;
         transition { _ -> blocks? row_loop(main) }
     }

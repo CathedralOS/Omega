@@ -206,6 +206,25 @@ pub(crate) fn project(
             effect: metadata.effect,
             ownership: metadata.ownership.clone(),
         },
+        TargetControlTerminator::PrivilegeExit {
+            psi_edge,
+            machine_control,
+            interrupt_control,
+            kind,
+            operands,
+        } => LegalizedScalarTerminator::PrivilegeExit {
+            psi_edge: *psi_edge,
+            machine_control: *machine_control,
+            interrupt_control: *interrupt_control,
+            kind: *kind,
+            operands: operands
+                .iter()
+                .map(|operand| operand.source_value())
+                .collect(),
+            work: metadata.work.clone(),
+            effect: metadata.effect,
+            ownership: metadata.ownership.clone(),
+        },
         TargetControlTerminator::ExternalCompletion {
             psi_edge,
             boundary,

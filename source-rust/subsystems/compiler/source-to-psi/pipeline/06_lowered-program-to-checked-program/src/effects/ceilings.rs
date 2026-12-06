@@ -1171,6 +1171,27 @@ fn judge_axes(
                 ));
             }
         }
+        for block in &machine.blocks {
+            if let terminal_psi::Terminator::PrivilegeExit {
+                machine_control,
+                interrupt_control,
+                ..
+            } = block.terminator
+            {
+                for service in [machine_control, interrupt_control] {
+                    if machine
+                        .published_service_ceiling
+                        .binary_search(&service)
+                        .is_err()
+                    {
+                        return Err(fault(
+                            machine.id,
+                            "privilege exit exceeds its published service ceiling",
+                        ));
+                    }
+                }
+            }
+        }
         let envelope = machine_envelope(elaboration, machine.id)?;
         if let Some(reach) = envelope.reach() {
             well_formed_reach(module, machine.id, reach)?;
@@ -1817,6 +1838,22 @@ fn fixed_refinement_reach(
                         fixed.extend(declaration.parents.iter().copied());
                     }
                 }
+                for block in &body.blocks {
+                    if let terminal_psi::Terminator::PrivilegeExit {
+                        machine_control,
+                        interrupt_control,
+                        ..
+                    } = block.terminator
+                    {
+                        for service in [machine_control, interrupt_control] {
+                            let declaration = module.service(service).ok_or_else(|| {
+                                fault(from, "refinement lost a privilege-exit service")
+                            })?;
+                            fixed.push(service);
+                            fixed.extend(declaration.parents.iter().copied());
+                        }
+                    }
+                }
             }
         }
     }
@@ -1912,6 +1949,22 @@ fn direct_reach_excluding_parameters(
                     .ok_or_else(|| fault(from, "helper lost an instruction service"))?;
                 services.push(service);
                 services.extend(declaration.parents.iter().copied());
+            }
+        }
+        for block in &body.blocks {
+            if let terminal_psi::Terminator::PrivilegeExit {
+                machine_control,
+                interrupt_control,
+                ..
+            } = block.terminator
+            {
+                for service in [machine_control, interrupt_control] {
+                    let declaration = module
+                        .service(service)
+                        .ok_or_else(|| fault(from, "helper lost a privilege-exit service"))?;
+                    services.push(service);
+                    services.extend(declaration.parents.iter().copied());
+                }
             }
         }
         for (_, row) in rows.invocations.iter() {

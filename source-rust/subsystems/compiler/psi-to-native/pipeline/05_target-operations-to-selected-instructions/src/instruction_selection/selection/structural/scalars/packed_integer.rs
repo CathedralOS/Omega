@@ -627,7 +627,12 @@ pub(crate) fn emit(
                     unreachable!("handled by emit_f32x8")
                 }
             };
-            (result, vec![(left, left_bytes), (right, right_bytes)], kind, key)
+            (
+                result,
+                vec![(left, left_bytes), (right, right_bytes)],
+                kind,
+                key,
+            )
         }
         LegalizedScalarInstructionKind::PackedFloatTernary {
             result,
@@ -898,17 +903,19 @@ fn push_typed_scratch(
         .ok_or_else(invalid)?
         .class;
     let id = VirtualRegisterId(builder.registers.len().try_into().map_err(|_| invalid())?);
-    builder.registers.push(selected_instructions::VirtualRegister {
-        id,
-        scalar_type,
-        class,
-        origin: selected_instructions::VirtualRegisterOrigin::InstructionScratch {
-            instruction,
-            operand: operand_index as u16,
-        },
-        definition_site: None,
-        entry_fixed_view: None,
-    });
+    builder
+        .registers
+        .push(selected_instructions::VirtualRegister {
+            id,
+            scalar_type,
+            class,
+            origin: selected_instructions::VirtualRegisterOrigin::InstructionScratch {
+                instruction,
+                operand: operand_index as u16,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
     Ok(id)
 }
 
@@ -928,8 +935,7 @@ fn vec_u256_scalar_type() -> semantic_vocabulary::ScalarType {
 
 fn gpr_u64_scalar_type() -> semantic_vocabulary::ScalarType {
     semantic_vocabulary::ScalarType::Integer(
-        semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 64)
-            .expect("u64 integer type"),
+        semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"),
     )
 }
 
@@ -1076,7 +1082,12 @@ fn emit_f32x8(
                 provenance(row),
             )?
         };
-        input_ptrs.push((address, argument.place, projected.byte_offset, expected_bytes));
+        input_ptrs.push((
+            address,
+            argument.place,
+            projected.byte_offset,
+            expected_bytes,
+        ));
     }
 
     let slot = builder.transport.push_structural_local_slot(
@@ -1095,7 +1106,14 @@ fn emit_f32x8(
         let mut emit_load256 = |idx: usize| -> Result<VirtualRegisterId, SelectedInstructionError> {
             let (ptr, place, base_off, bytes) = input_ptrs[idx];
             let v = push_typed_scratch(builder, load256, 1, vec256_ty)?;
-            memory(builder, row, place, base_off, bytes, SelectedMemoryAccessRole::ReadPlace)?;
+            memory(
+                builder,
+                row,
+                place,
+                base_off,
+                bytes,
+                SelectedMemoryAccessRole::ReadPlace,
+            )?;
             builder.emit(
                 SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
                 load256,
@@ -1113,7 +1131,14 @@ fn emit_f32x8(
                 let splat_key = keys.packed_splat_f32x8_reg.ok_or_else(invalid)?;
                 let (ptr, place, base_off, bytes) = input_ptrs[0];
                 let v_xmm = push_typed_scratch(builder, load32, 1, vec_ty)?;
-                memory(builder, row, place, base_off, bytes, SelectedMemoryAccessRole::ReadPlace)?;
+                memory(
+                    builder,
+                    row,
+                    place,
+                    base_off,
+                    bytes,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
                 builder.emit(
                     SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset: 0 },
                     load32,
@@ -1127,7 +1152,14 @@ fn emit_f32x8(
                     &[v_xmm, v_ymm],
                     provenance(row),
                 )?;
-                memory(builder, row, result.place, 0, 32, SelectedMemoryAccessRole::WritePlace)?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    0,
+                    32,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
                 builder.emit(
                     SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
                     store256,
@@ -1149,7 +1181,14 @@ fn emit_f32x8(
                     &[v_ymm, v_dst],
                     provenance(row),
                 )?;
-                memory(builder, row, result.place, 0, 4, SelectedMemoryAccessRole::WritePlace)?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    0,
+                    4,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
                 builder.emit(
                     SelectedInstructionKind::PackedStore32 { byte_offset: 0 },
                     store32,
@@ -1177,7 +1216,14 @@ fn emit_f32x8(
                 let vr = emit_load256(1)?;
                 let vout = push_typed_scratch(builder, reg_key, 2, vec256_ty)?;
                 builder.emit(reg_kind, reg_key, &[vl, vr, vout], provenance(row))?;
-                memory(builder, row, result.place, 0, 32, SelectedMemoryAccessRole::WritePlace)?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    0,
+                    32,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
                 builder.emit(
                     SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
                     store256,
@@ -1200,7 +1246,14 @@ fn emit_f32x8(
                     &[vacc, va, vb, vout],
                     provenance(row),
                 )?;
-                memory(builder, row, result.place, 0, 32, SelectedMemoryAccessRole::WritePlace)?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    0,
+                    32,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
                 builder.emit(
                     SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
                     store256,
@@ -1226,7 +1279,14 @@ fn emit_f32x8(
         } => {
             let (ptr, place, base_off, _) = input_ptrs[0];
             let val = push_typed_scratch(builder, load32_gpr, 1, gpr_ty)?;
-            memory(builder, row, place, base_off, 4, SelectedMemoryAccessRole::ReadPlace)?;
+            memory(
+                builder,
+                row,
+                place,
+                base_off,
+                4,
+                SelectedMemoryAccessRole::ReadPlace,
+            )?;
             builder.emit(
                 SelectedInstructionKind::Load32 { byte_offset: 0 },
                 load32_gpr,
@@ -1235,7 +1295,14 @@ fn emit_f32x8(
             )?;
             for lane in 0u32..8 {
                 let off = lane * 4;
-                memory(builder, row, result.place, off, 4, SelectedMemoryAccessRole::WritePlace)?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    off,
+                    4,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
                 builder.emit_store(off, 4, destination, val, provenance(row))?;
             }
         }
@@ -1269,18 +1336,23 @@ fn emit_f32x8(
                 format: semantic_vocabulary::IeeeFloatFormat::Binary32,
             };
             let add_key = keys
-                .for_semantic(selected_instructions::MachineSemanticKind::NearestIeeeFloatArithmetic(form))
+                .for_semantic(
+                    selected_instructions::MachineSemanticKind::NearestIeeeFloatArithmetic(form),
+                )
                 .ok_or_else(invalid)?;
-            let mut emit_fadd = |l: VirtualRegisterId, r: VirtualRegisterId| -> Result<VirtualRegisterId, SelectedInstructionError> {
-                let dst = push_typed_scratch(builder, add_key, 2, gpr_ty)?;
-                builder.emit(
-                    SelectedInstructionKind::NearestIeeeFloatArithmetic { form },
-                    add_key,
-                    &[l, r, dst],
-                    provenance(row),
-                )?;
-                Ok(dst)
-            };
+            let mut emit_fadd =
+                |l: VirtualRegisterId,
+                 r: VirtualRegisterId|
+                 -> Result<VirtualRegisterId, SelectedInstructionError> {
+                    let dst = push_typed_scratch(builder, add_key, 2, gpr_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::NearestIeeeFloatArithmetic { form },
+                        add_key,
+                        &[l, r, dst],
+                        provenance(row),
+                    )?;
+                    Ok(dst)
+                };
             let s0 = emit_fadd(lanes[0], lanes[4])?;
             let s1 = emit_fadd(lanes[1], lanes[5])?;
             let s2 = emit_fadd(lanes[2], lanes[6])?;
@@ -1288,7 +1360,14 @@ fn emit_f32x8(
             let p0 = emit_fadd(s0, s1)?;
             let p1 = emit_fadd(s2, s3)?;
             let total = emit_fadd(p0, p1)?;
-            memory(builder, row, result.place, 0, 4, SelectedMemoryAccessRole::WritePlace)?;
+            memory(
+                builder,
+                row,
+                result.place,
+                0,
+                4,
+                SelectedMemoryAccessRole::WritePlace,
+            )?;
             builder.emit_store(0, 4, destination, total, provenance(row))?;
         }
         LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
@@ -1311,7 +1390,14 @@ fn emit_f32x8(
             let (r_ptr, r_place, r_off, _) = input_ptrs[1];
             for half in [0u32, 16u32] {
                 let vl = push_typed_scratch(builder, load128, 1, vec_ty)?;
-                memory(builder, row, l_place, l_off + half, 16, SelectedMemoryAccessRole::ReadPlace)?;
+                memory(
+                    builder,
+                    row,
+                    l_place,
+                    l_off + half,
+                    16,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
                 builder.emit(
                     SelectedInstructionKind::PackedLoad128 { byte_offset: half },
                     load128,
@@ -1319,7 +1405,14 @@ fn emit_f32x8(
                     provenance(row),
                 )?;
                 let vr = push_typed_scratch(builder, load128, 1, vec_ty)?;
-                memory(builder, row, r_place, r_off + half, 16, SelectedMemoryAccessRole::ReadPlace)?;
+                memory(
+                    builder,
+                    row,
+                    r_place,
+                    r_off + half,
+                    16,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
                 builder.emit(
                     SelectedInstructionKind::PackedLoad128 { byte_offset: half },
                     load128,
@@ -1328,7 +1421,14 @@ fn emit_f32x8(
                 )?;
                 let vout = push_typed_scratch(builder, reg_key, 2, vec_ty)?;
                 builder.emit(reg_kind, reg_key, &[vl, vr, vout], provenance(row))?;
-                memory(builder, row, result.place, half, 16, SelectedMemoryAccessRole::WritePlace)?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    half,
+                    16,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
                 builder.emit(
                     SelectedInstructionKind::PackedStore128 { byte_offset: half },
                     store128,
@@ -1347,7 +1447,14 @@ fn emit_f32x8(
             let (b_ptr, b_place, b_off, _) = input_ptrs[2];
             for half in [0u32, 16u32] {
                 let vacc = push_typed_scratch(builder, load128, 1, vec_ty)?;
-                memory(builder, row, acc_place, acc_off + half, 16, SelectedMemoryAccessRole::ReadPlace)?;
+                memory(
+                    builder,
+                    row,
+                    acc_place,
+                    acc_off + half,
+                    16,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
                 builder.emit(
                     SelectedInstructionKind::PackedLoad128 { byte_offset: half },
                     load128,
@@ -1355,7 +1462,14 @@ fn emit_f32x8(
                     provenance(row),
                 )?;
                 let va = push_typed_scratch(builder, load128, 1, vec_ty)?;
-                memory(builder, row, a_place, a_off + half, 16, SelectedMemoryAccessRole::ReadPlace)?;
+                memory(
+                    builder,
+                    row,
+                    a_place,
+                    a_off + half,
+                    16,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
                 builder.emit(
                     SelectedInstructionKind::PackedLoad128 { byte_offset: half },
                     load128,
@@ -1363,7 +1477,14 @@ fn emit_f32x8(
                     provenance(row),
                 )?;
                 let vb = push_typed_scratch(builder, load128, 1, vec_ty)?;
-                memory(builder, row, b_place, b_off + half, 16, SelectedMemoryAccessRole::ReadPlace)?;
+                memory(
+                    builder,
+                    row,
+                    b_place,
+                    b_off + half,
+                    16,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
                 builder.emit(
                     SelectedInstructionKind::PackedLoad128 { byte_offset: half },
                     load128,
@@ -1377,7 +1498,14 @@ fn emit_f32x8(
                     &[va, vb, vacc, vout],
                     provenance(row),
                 )?;
-                memory(builder, row, result.place, half, 16, SelectedMemoryAccessRole::WritePlace)?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    half,
+                    16,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
                 builder.emit(
                     SelectedInstructionKind::PackedStore128 { byte_offset: half },
                     store128,

@@ -123,8 +123,16 @@ pub(in crate::read) fn atom_type(atom: BuiltinTypeAtom, machine: MachineId) -> C
         BuiltinTypeAtom::UInt | BuiltinTypeAtom::Int => {
             Err(refuse_at(machine, Unserved::Type("anonymous integer")))
         }
-        atom if atom.is_atomic() => Err(refuse_at(machine, Unserved::Type("atomic"))),
-        _ => Err(refuse_at(machine, Unserved::Type("non-scalar builtin"))),
+        BuiltinTypeAtom::AtomicBool
+        | BuiltinTypeAtom::AtomicI8
+        | BuiltinTypeAtom::AtomicI16
+        | BuiltinTypeAtom::AtomicI32
+        | BuiltinTypeAtom::AtomicI64
+        | BuiltinTypeAtom::AtomicU8
+        | BuiltinTypeAtom::AtomicU16
+        | BuiltinTypeAtom::AtomicU32
+        | BuiltinTypeAtom::AtomicU64
+        | BuiltinTypeAtom::Atomic => Err(refuse_at(machine, Unserved::Type("atomic"))),
     }
 }
 
@@ -339,13 +347,14 @@ mod tests {
                 .unwrap_err();
             assert_eq!(refusal.reason, ForeignIdentity);
         }
-        assert_eq!(
-            program
-                .scalar_type(machine, TypeReferenceHandle::invalid())
-                .unwrap_err()
-                .reason,
-            ForeignIdentity
-        );
+        for handle in [
+            TypeReferenceHandle::invalid(),
+            invalid_symbol_ref,
+            invalid_callable_ref,
+        ] {
+            let refusal = program.scalar_type(machine, handle).unwrap_err();
+            assert_eq!(refusal.reason, ForeignIdentity);
+        }
         assert_eq!(
             program
                 .storage_carrier(machine, TypeReferenceHandle::invalid())

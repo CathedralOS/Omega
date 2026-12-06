@@ -33,10 +33,7 @@ enum LeafKey {
         [u8; 32],
         TerminalAuthorityClosureLeafOrigin,
     ),
-    ProgramRoot(
-        semantic_vocabulary::MachineId,
-        semantic_vocabulary::OperationId,
-    ),
+    ProgramRoot(TerminalAuthorityClosureLeafOrigin),
 }
 
 pub(super) struct Reviewer<'a> {
@@ -428,10 +425,9 @@ impl<'a> Reviewer<'a> {
             .identities
             .text(declaration.identity)
             .ok_or_else(|| "direct checked instruction's service identity is absent".to_owned())?;
-        let (machine, operation) = instruction
-            .origin
-            .checked_site()
-            .ok_or_else(|| "direct checked instruction has no exact source operation".to_owned())?;
+        if !instruction.origin.is_checked_root() {
+            return Err("direct checked instruction has no exact source operation".to_owned());
+        }
         let leaf = TerminalAuthorityClosureLeaf::program_root(
             self.identities.intern(identity),
             instruction.mechanism,
@@ -441,7 +437,7 @@ impl<'a> Reviewer<'a> {
         .map_err(|error| {
             format!("direct checked instruction custody is inconsistent: {error:?}")
         })?;
-        let key = LeafKey::ProgramRoot(machine, operation);
+        let key = LeafKey::ProgramRoot(instruction.origin);
         if let Some(previous) = self.leaves.insert(key, leaf.clone())
             && previous != leaf
         {

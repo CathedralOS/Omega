@@ -103,7 +103,46 @@ pub(crate) fn validate_machine(
             &scalar_index,
             &return_sources,
         )?;
+        validate_privilege_exit(module, &scalar_index, block)?;
         validate_partial_affine_discards(module, machine, block)?;
+    }
+    Ok(())
+}
+
+fn validate_privilege_exit(
+    module: &TerminalModule,
+    scalar_index: &terminal_semantics::MachineScalarIndex,
+    block: &terminal_psi::Block,
+) -> Result<(), CodecError> {
+    use terminal_semantics::ValueTypes;
+    let Terminator::PrivilegeExit {
+        machine_control,
+        interrupt_control,
+        kind,
+        operands,
+        ..
+    } = &block.terminator
+    else {
+        return Ok(());
+    };
+    if !super::super::has_service(module, *machine_control)
+        || !super::super::has_service(module, *interrupt_control)
+    {
+        return malformed(
+            "privilege-exit terminator requires declared MachineControl and InterruptControl services",
+        );
+    }
+    if operands.len() != kind.input_count() {
+        return malformed("privilege-exit terminator operand count disagrees with its kind");
+    }
+    let u64_ty = semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .expect("u64 is a valid carrier"),
+    );
+    for operand in operands {
+        if scalar_index.value_type(*operand) != Some(u64_ty) {
+            return malformed("privilege-exit terminator operands must be u64 scalars");
+        }
     }
     Ok(())
 }

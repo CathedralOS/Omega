@@ -19,12 +19,15 @@
 */
 
 use super::{Binding, Solver, collect_expression_binder_mentions};
-use crate::declarations::generic_data::{closed_argument_identity, closed_fixed_array_length};
+use crate::declarations::generic_data::{
+    ClosedArgumentIdentity, closed_argument_identity, closed_fixed_array_length,
+};
 use crate::tables::syntax_items;
 use crate::tables::syntax_type_references;
 use bignum::BigInt;
 use diagnostics::Diagnostic;
 use source_text::SourceSpan;
+use symbols::BuiltinTypeAtom;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::JoinedSyntaxPath;
 use syntax_trees::item::TypeParameterKind;
@@ -33,6 +36,19 @@ use syntax_trees::types::{
 };
 
 mod applications;
+
+// Constructor identity alone can refute a branch before its index arguments
+// are known. Matching the arguments still belongs to the ordinary matcher.
+#[derive(PartialEq, Eq)]
+enum ConstructorHead {
+    Application(applications::Constructor),
+    Unbounded,
+    Qualified,
+    Reference(language_core::ReferenceAccess),
+    Array,
+    Slice,
+    Closed(ClosedArgumentIdentity),
+}
 
 pub(super) fn collect_binder_mentions(
     syntax: &SyntaxTrees,
@@ -257,6 +273,65 @@ impl Solver<'_, '_> {
             .with_source_span(span)
     }
 
+    fn constructor_head(
+        &mut self,
+        reference: TypeReferenceHandle,
+        span: SourceSpan,
+    ) -> Result<Option<ConstructorHead>, Diagnostic> {
+        let head = match self.syntax.type_references.type_reference(reference) {
+            TypeReferenceNode::Generic { .. } => {
+                let application = self.application(reference, false, span)?;
+                if application.is_domain() {
+                    ConstructorHead::Qualified
+                } else {
+                    ConstructorHead::Application(application.constructor)
+                }
+            }
+            TypeReferenceNode::Constrained { .. } => ConstructorHead::Qualified,
+            TypeReferenceNode::Named(name)
+                if self
+                    .selection
+                    .and_then(|selection| selection.integer_family(self.syntax, name))
+                    .is_some() =>
+            {
+                ConstructorHead::Unbounded
+            }
+            TypeReferenceNode::FixedArray { .. } => ConstructorHead::Array,
+            TypeReferenceNode::Slice { .. } => ConstructorHead::Slice,
+            TypeReferenceNode::Reference { access, .. } => ConstructorHead::Reference(*access),
+            _ => match closed_argument_identity(self.syntax, self.selection, reference, false) {
+                Some(ClosedArgumentIdentity::Builtin(BuiltinTypeAtom::Integer(integer))) => {
+                    ConstructorHead::Application(applications::Constructor::Integer(integer.sign()))
+                }
+                Some(
+                    ClosedArgumentIdentity::Instance(declaration, _)
+                    | ClosedArgumentIdentity::Nominal(declaration),
+                ) => ConstructorHead::Application(applications::Constructor::Declared(declaration)),
+                Some(ClosedArgumentIdentity::Array(..)) => ConstructorHead::Array,
+                Some(ClosedArgumentIdentity::Slice(_)) => ConstructorHead::Slice,
+                Some(ClosedArgumentIdentity::Reference(access, _)) => {
+                    ConstructorHead::Reference(access)
+                }
+                Some(ClosedArgumentIdentity::Constrained(..)) => ConstructorHead::Qualified,
+                Some(identity) => ConstructorHead::Closed(identity),
+                None => return Ok(None),
+            },
+        };
+        Ok(Some(head))
+    }
+
+    pub(in crate::declarations::type_equations) fn distinct_constructors(
+        &mut self,
+        actual: TypeReferenceHandle,
+        pattern: TypeReferenceHandle,
+        span: SourceSpan,
+    ) -> Result<bool, Diagnostic> {
+        Ok(
+            matches!((self.constructor_head(actual, span)?, self.constructor_head(pattern, span)?),
+            (Some(actual_head), Some(pattern_head)) if actual_head != pattern_head),
+        )
+    }
+
     pub(super) fn match_type_structure(
         &mut self,
         pattern: TypeReferenceHandle,
@@ -427,7 +502,7 @@ impl Solver<'_, '_> {
     }
 
     pub(super) fn require_equal_type_structure(
-        &self,
+        &mut self,
         expected: TypeReferenceHandle,
         actual: TypeReferenceHandle,
         span: SourceSpan,

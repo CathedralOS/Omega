@@ -1596,7 +1596,16 @@ impl<'a> Storage<'a> {
                     return self
                         .native_referent_backing(references, place, at, concerns)?
                         .map(Some)
-                        .ok_or_else(|| self.unsupported(concerns, detail));
+                        .ok_or_else(|| {
+                            crate::refusal(
+                                crate::storage::owned_cleanup::storage_family_refusal_reason(
+                                    detail,
+                                ),
+                                self.machine,
+                                concerns,
+                                detail,
+                            )
+                        });
                 }
             }
         };

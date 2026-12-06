@@ -89,7 +89,11 @@ impl<'t> Program<'t> {
         }
         let node = self.node(id, argument)?;
         if matches!(node, ExpressionNode::String(_)) && formal.access != ReferenceAccess::Shared {
-            return unserved("byte literal cannot lend mutable storage");
+            return Err(crate::reject(
+                id,
+                source,
+                "byte literal cannot lend mutable storage",
+            ));
         }
         // Evaluate the supplied value once. A reference descriptor carries
         // the permission to cross into its backing, whether it came from a
@@ -151,9 +155,11 @@ impl<'t> Program<'t> {
                     ReferenceAccess::Shared | ReferenceAccess::Mutable | ReferenceAccess::WriteOnly
                 ) || cast.form.recast_access() != Some(access)
                 {
-                    return unserved(
+                    return Err(crate::reject(
+                        id,
+                        source,
                         "exclusive storage view without establishment and handback evidence",
-                    );
+                    ));
                 }
                 let presentation = self.value_type(id, cast.target_type)?;
                 let qualification = presentation.qualification();
@@ -286,7 +292,11 @@ impl<'t> Program<'t> {
             && access == ReferenceAccess::Mutable
             && formal.access == ReferenceAccess::Shared;
         if !access.forms(formal.access) {
-            return unserved("borrow whose access differs from its formal's");
+            return Err(crate::reject(
+                id,
+                source,
+                "borrow whose access differs from its formal's",
+            ));
         }
         // An existing view already carries its backing; an owned array still
         // needs an explicit loan. Test the actual value, not the expected view.
@@ -358,11 +368,15 @@ impl<'t> Program<'t> {
                     || actual.policy != shown.policy
                     || !shown.domains.is_subset_of(&actual.domains)
                 {
-                    return unserved(if access == ReferenceAccess::Shared {
-                        "shared storage view requires an established domain on the same carrier"
-                    } else {
-                        "exclusive storage view without establishment and handback evidence"
-                    });
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        if access == ReferenceAccess::Shared {
+                            "shared storage view requires an established domain on the same carrier"
+                        } else {
+                            "exclusive storage view without establishment and handback evidence"
+                        },
+                    ));
                 }
                 // A weaker loan can forget displayed domains on the same
                 // carrier. Retain every access or custody obligation of the
@@ -406,10 +420,18 @@ impl<'t> Program<'t> {
                     {
                         return Err(rejection);
                     }
-                    return unserved("argument for a borrowed formal that is not a borrow");
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "argument for a borrowed formal that is not a borrow",
+                    ));
                 }
                 if access.is_exclusive() && lender.borrowed.is_none() && !lender.assignable {
-                    return unserved("exclusive loan of an immutable binding");
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "exclusive loan of an immutable binding",
+                    ));
                 }
             } else if crate::read::storage_path::names_storage(&place) {
                 // A match arm borrows its saved subject at the original projection.
@@ -418,7 +440,11 @@ impl<'t> Program<'t> {
                         && formal.referent == crate::body::BorrowedReferent::Value
                         && self.same_type(place.result, expected))
                 {
-                    return unserved("argument for a borrowed formal that is not a borrow");
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "argument for a borrowed formal that is not a borrow",
+                    ));
                 }
             } else {
                 // A reference produced here (including the inner @ in @@x) or a
@@ -439,7 +465,11 @@ impl<'t> Program<'t> {
                     || (!temporary_reference && !temporary_structural)
                     || !self.same_type(place.result, expected)
                 {
-                    return unserved("borrow of a value that is not a place");
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "borrow of a value that is not a place",
+                    ));
                 }
                 place = Expression {
                     call_context: None,

@@ -318,6 +318,10 @@ fn schema_context(
             .borrowed
             .windows(2)
             .any(|pair| pair[0].position >= pair[1].position)
+        || signature
+            .borrowed
+            .iter()
+            .any(|borrowed| borrowed.position >= signature.parameters.len())
     {
         return Err(fault(
             site,
@@ -341,6 +345,15 @@ fn schema_context(
             }
         }
         if signature.is_place(position) {
+            if signature
+                .borrowed(position)
+                .is_some_and(|borrowed| !borrowed.proof_scalars.is_empty())
+            {
+                return Err(fault(
+                    site,
+                    "runtime borrowed formal cannot carry erased proof scalars",
+                ));
+            }
             let place = u64::try_from(places.len())
                 .ok()
                 .and_then(|n| n.checked_add(1))
@@ -351,6 +364,43 @@ fn schema_context(
             let position = u32::try_from(position)
                 .map_err(|_| fault(site, "static formal ordinal exceeds u32"))?;
             places.push((place, StructuralPlaceKind::Parameter { position }));
+        } else if let Some(borrowed) = signature.borrowed(position) {
+            // A shared erased reference denotes proof scalars of its referent
+            // instead of a structural storage place.
+            if borrowed.access != language_core::ReferenceAccess::Shared {
+                return Err(fault(
+                    site,
+                    "erased reference formal must be a shared borrow",
+                ));
+            }
+            if !borrowed.proof_scalars.is_empty() {
+                let first = values[position].ok_or_else(|| {
+                    fault(
+                        site,
+                        "static erased reference formal lost its exact value identity",
+                    )
+                })?;
+                for (offset, &scalar) in borrowed.proof_scalars.iter().enumerate() {
+                    module
+                        .execution
+                        .callables
+                        .validate_scalar_type(scalar)
+                        .map_err(|detail| fault(site, detail))?;
+                    let id = u64::try_from(offset)
+                        .ok()
+                        .and_then(|offset| first.get().checked_add(offset))
+                        .and_then(ValueId::new)
+                        .ok_or_else(|| {
+                            fault(
+                                site,
+                                "static erased reference namespace exceeds its coordinate width",
+                            )
+                        })?;
+                    scalars.push((id, scalar));
+                }
+            }
+        } else if signature.is_erased(position) && matches!(value_type, ValueType::Record(_)) {
+            // An erased by-value record is a proof formal with no place or scalar IDs.
         } else {
             // Predicates name the stored carrier. The complete signature keeps
             // the arithmetic policy which controls operations over that value.
@@ -1519,5 +1569,269 @@ mod provider_order_tests {
         };
         let refused = check_envelope(&module, RefusalSite::Program, &duplicate, None).unwrap_err();
         assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
+    }
+
+    #[test]
+    fn schema_context_admits_erased_shared_reference_proof_scalars_and_refuses_malformed_modes() {
+        use super::schema_context;
+        use language_core::ReferenceAccess;
+        use semantic_vocabulary::{
+            IntegerSign, IntegerType, IntegerValue, PlaceId, Proposition, ScalarTerm, ScalarType,
+            StructuralFieldId, StructuralTypeId, ValueId,
+        };
+        use terminal_check_tables::contracts::{
+            CrashCeiling, StaticBorrowed, StaticSignature, StaticValueType,
+        };
+        use terminal_check_tables::{RefusalReason, RefusalSite};
+        use terminal_psi::{
+            StructuralMultiplicity, StructuralTypeDeclaration, StructuralTypeShape, TerminalModule,
+        };
+
+        let mut module = TerminalModule::declarations();
+        let record_id = StructuralTypeId::new(1).unwrap();
+        let mut identities = module.identities.into_builder();
+        let record_identity = identities.intern("Witness");
+        module.identities = identities.build();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: record_id,
+                identity: record_identity,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+
+        let i32_int = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let u64_int = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let i32_ty = ScalarType::Integer(i32_int);
+        let u64_ty = ScalarType::Integer(u64_int);
+        let base_signature = StaticSignature {
+            parameters: vec![
+                StaticValueType::Scalar(i32_ty),    // 0: runtime scalar -> ValueId(1)
+                StaticValueType::Scalar(i32_ty),    // 1: erased @i32 -> ValueId(3)
+                StaticValueType::Record(record_id), // 2: erased @Witness(i32, u64) -> ValueId(4), ValueId(5)
+                StaticValueType::Record(record_id), // 3: erased by-value Witness -> no ValueId/PlaceId
+                StaticValueType::Record(record_id), // 4: runtime @Witness -> PlaceId(1)
+            ],
+            erased: vec![1, 2, 3],
+            borrowed: vec![
+                StaticBorrowed {
+                    proof_scalars: vec![i32_ty],
+                    position: 1,
+                    access: ReferenceAccess::Shared,
+                },
+                StaticBorrowed {
+                    proof_scalars: vec![i32_ty, u64_ty],
+                    position: 2,
+                    access: ReferenceAccess::Shared,
+                },
+                StaticBorrowed {
+                    proof_scalars: Vec::new(),
+                    position: 4,
+                    access: ReferenceAccess::Shared,
+                },
+            ],
+            result: Some(StaticValueType::Scalar(i32_ty)), // result -> ValueId(2)
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            crashes: CrashCeiling::DeclaredNone,
+        };
+
+        assert!(!base_signature.is_place(0));
+        assert!(!base_signature.is_place(1));
+        assert!(!base_signature.is_place(2));
+        assert!(!base_signature.is_place(3));
+        assert!(base_signature.is_place(4));
+
+        let context = schema_context(&module, RefusalSite::Program, &base_signature, 0)
+            .expect("erased shared references and erased records must form a valid schema context");
+        let eq_const = |id: u64, int: IntegerType, signed: bool| {
+            let constant = if signed {
+                ScalarTerm::integer(int, IntegerValue::Signed(7)).unwrap()
+            } else {
+                ScalarTerm::integer(int, IntegerValue::Unsigned(7)).unwrap()
+            };
+            Proposition::Equal(
+                ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(int)),
+                constant,
+            )
+        };
+        for (id, int, signed) in [
+            (1, i32_int, true),
+            (2, i32_int, true),
+            (3, i32_int, true),
+            (4, i32_int, true),
+            (5, u64_int, false),
+        ] {
+            context
+                .validate(&eq_const(id, int, signed))
+                .expect("in-scope runtime, result, and erased-reference ValueIds must validate");
+        }
+        assert!(
+            context.validate(&eq_const(6, i32_int, true)).is_err(),
+            "ValueId past the erased-reference scalars must fail scope validation"
+        );
+        let place_prop = |place: u64| {
+            Proposition::Equal(
+                ScalarTerm::boolean_field(
+                    PlaceId::new(place).unwrap(),
+                    StructuralFieldId::new(1).unwrap(),
+                ),
+                ScalarTerm::Boolean(true),
+            )
+        };
+        context
+            .validate(&place_prop(1))
+            .expect("runtime borrowed formal occupies PlaceId(1)");
+        assert!(
+            context.validate(&place_prop(2)).is_err(),
+            "erased references must not allocate structural places"
+        );
+
+        // Negative twin: mutable erased reference is rejected as ForeignIdentity.
+        let mut mutable_erased = base_signature.clone();
+        mutable_erased.borrowed[0].access = ReferenceAccess::Mutable;
+        let refused =
+            schema_context(&module, RefusalSite::Program, &mutable_erased, 0).unwrap_err();
+        assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            refused.detail,
+            "erased reference formal must be a shared borrow"
+        );
+
+        // Negative twin: runtime borrowed formal carrying erased proof_scalars is rejected.
+        let mut runtime_proof_scalars = base_signature.clone();
+        runtime_proof_scalars.borrowed[2].proof_scalars = vec![i32_ty];
+        let refused =
+            schema_context(&module, RefusalSite::Program, &runtime_proof_scalars, 0).unwrap_err();
+        assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            refused.detail,
+            "runtime borrowed formal cannot carry erased proof scalars"
+        );
+
+        // Negative twin: borrowed position past parameters.len() is rejected.
+        let mut out_of_bounds_borrowed = base_signature;
+        out_of_bounds_borrowed.borrowed[2].position = 99;
+        let refused =
+            schema_context(&module, RefusalSite::Program, &out_of_bounds_borrowed, 0).unwrap_err();
+        assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            refused.detail,
+            "static signature has an invalid formal mode namespace"
+        );
+    }
+
+    #[test]
+    fn static_contract_requirement_with_erased_shared_references_checks_and_rejects_bad_witness() {
+        let judge_source = |source: &str| {
+            let typed = crate::tests::rankings::typed_with_ranking_catalog(source);
+            let prepared = crate::prepare_fixture(typed);
+            let compilation = crate::lowering::prepare_compilation(
+                &prepared,
+                crate::lowering::Compilation {
+                    calling: None,
+                    providers: None,
+                    declaration_metadata: &[],
+                    entries: &[],
+                    subjects: &[None],
+                    purpose: source_provenance::DependencyScope::Product,
+                    selected: &[],
+                    bindings: &[],
+                    supplies: &[],
+                },
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .expect("fixture must lower")
+            .program;
+            crate::judge_compilation(compilation)
+                .into_iter()
+                .next()
+                .expect("single subject verdict")
+        };
+        let valid = "
+            data Witness { value: i32; }
+            trait Keeper {
+                machine keep(runtime: i32, witness [erased]: @i32, record [erased]: @Witness) -> i32
+                requires $witness == 7
+                requires record.value == 7;
+            }
+            ImplKeeper satisfies Keeper {
+                machine keep(runtime: i32, witness [erased]: @i32, record [erased]: @Witness) -> i32
+                requires $witness == 7
+                requires record.value == 7 { runtime }
+            }
+            machine entry() {
+                let value: i32 = 7;
+                let record: Witness = Witness { value: 7 };
+                let out: i32 = ImplKeeper::keep(41, @value, @record);
+            }
+        ";
+        let prepared =
+            crate::prepare_fixture(crate::tests::rankings::typed_with_ranking_catalog(valid));
+        let compilation = crate::lowering::prepare_compilation(
+            &prepared,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .expect("fixture must lower")
+        .program;
+        let terminal_check_tables::compilation::TerminalCompilation::Prepared(ref form) =
+            compilation
+        else {
+            panic!("expected prepared compilation");
+        };
+        assert!(
+            form.closure
+                .as_ref()
+                .is_ok_and(|closure| !closure.static_schemas.is_empty()),
+            "test must exercise static_schemas / schema_context for erased references"
+        );
+        match crate::judge_compilation(compilation)
+            .into_iter()
+            .next()
+            .expect("single subject verdict")
+        {
+            Ok(crate::RouteVerdict::Accepted(accepted)) => {
+                accepted.publish_invocation().unwrap();
+            }
+            other => panic!("expected static contract with erased references to accept: {other:?}"),
+        }
+
+        let invalid = valid.replace("Witness { value: 7 }", "Witness { value: 8 }");
+        match judge_source(&invalid) {
+            Ok(crate::RouteVerdict::Rejected { unproved, .. }) => {
+                assert!(
+                    unproved
+                        .iter()
+                        .any(|obligation| obligation.statement.contains("record.value == 7")),
+                    "expected refusal on record.value == 7, got {unproved:?}"
+                );
+            }
+            other => panic!("expected invalid witness to be rejected on requires: {other:?}"),
+        }
     }
 }

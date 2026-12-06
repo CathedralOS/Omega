@@ -456,7 +456,7 @@ fn validate_shape_for_bodies_from(
             detail: error.detail,
         }
     })?;
-    validate_shape_from_facts(rows, &facts, &[])
+    validate_shape_from_facts(rows, &facts, &[], &[])
 }
 
 /// `validate_shape_for_bodies` over the bodies whose memberships the scalar
@@ -467,7 +467,7 @@ fn validate_shape_for_bodies_from(
 pub fn validate_shape_with_memberships(
     memberships: &crate::membership_facts::BodyMemberships<'_>,
 ) -> Judged<()> {
-    validate_generic_shape_with_memberships(memberships, &[])
+    validate_generic_shape_with_memberships(memberships, &[], &[])
 }
 
 /// In a generic body, bind an abstract callback to its originating parameter
@@ -475,24 +475,31 @@ pub fn validate_shape_with_memberships(
 pub fn validate_generic_shape_with_memberships(
     memberships: &crate::membership_facts::BodyMemberships<'_>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
 ) -> Judged<()> {
     let module = memberships.module();
     validate_access_policies(module)?;
     let rows = DescriptorRowSource::new(module);
-    validate_shape_from_facts(&rows, memberships.facts(), static_parameters)
+    validate_shape_from_facts(
+        &rows,
+        memberships.facts(),
+        static_parameters,
+        source_witnesses,
+    )
 }
 
 fn validate_shape_from_facts(
     rows: &DescriptorRowSource<'_, '_>,
     facts: &crate::membership_facts::MembershipFacts,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
 ) -> Judged<()> {
     let module = rows.module();
     for machine in &module.machines {
         validate_machine(rows, machine, facts, None)?;
     }
     validate_routed_replacements(rows)?;
-    operation_permissions::validate(rows, static_parameters)?;
+    operation_permissions::validate(rows, static_parameters, source_witnesses)?;
     validate_change_owners(module)
 }
 
@@ -658,7 +665,7 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
         }
     }
     validate_routed_replacements(rows)?;
-    operation_permissions::validate(rows, &[])?;
+    operation_permissions::validate(rows, &[], &[])?;
     validate_change_owners(module)
 }
 

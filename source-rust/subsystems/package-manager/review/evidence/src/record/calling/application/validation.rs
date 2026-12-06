@@ -123,10 +123,16 @@ impl PackagePolicyCallingPlan {
             })
             .collect::<Vec<_>>()
             .join(",");
-        if !self
+        let Some(result_dispatch) = self
             .requirement
-            .matches_named_callable(&self.abi.requirement_identity, &parameters, "")
-        {
+            .extract_named_callable_result_dispatch(&self.abi.requirement_identity, &parameters)
+        else {
+            return Err("calling ABI key changes its source-qualified requirement");
+        };
+        if !result_dispatch_matches_result_type(
+            &result_dispatch,
+            method.result_type_identity.as_deref(),
+        ) {
             return Err("calling ABI key changes its source-qualified requirement");
         }
         Ok(())
@@ -480,4 +486,228 @@ pub(in crate::record::calling::application::validation) fn callback_ranges(
         layout.root_layout.alignment,
     )
     .map_err(|_| "calling callback destination has invalid composed geometry")
+}
+
+/// Validates that the `result-dispatch(...)` atom of a calling ABI requirement
+/// key agrees with the normalized constraints on `method.result_type_identity`.
+/// Unconstrained results must carry an empty `result-dispatch()`; constrained
+/// results must carry sorted, deduplicated `NormalizedDomainTerm` entries whose
+/// arithmetic and compiler constraints match the result type verbatim and whose
+/// declared terms appear iff the result type carries a `declared-domain(...)`
+/// constraint (covering refinements and domain aliases).
+fn result_dispatch_matches_result_type(result_dispatch: &str, result_type: Option<&str>) -> bool {
+    let mut expected_arithmetic = Vec::new();
+    let mut expected_compiler = Vec::new();
+    let mut has_declared = false;
+    if let Some(result_type) = result_type {
+        collect_result_type_constraints(
+            result_type,
+            &mut expected_arithmetic,
+            &mut expected_compiler,
+            &mut has_declared,
+        );
+    }
+    expected_arithmetic.sort();
+    expected_arithmetic.dedup();
+    expected_compiler.sort();
+    expected_compiler.dedup();
+    if expected_arithmetic.is_empty() && expected_compiler.is_empty() && !has_declared {
+        return result_dispatch.is_empty();
+    }
+    if result_dispatch.is_empty() {
+        return false;
+    }
+    let mut parsed: Vec<(u8, &str)> = Vec::new();
+    for term in result_dispatch.split('&') {
+        let entry = if let Some(name) = term.strip_prefix("arithmetic:")
+            && !name.is_empty()
+        {
+            (0u8, name)
+        } else if let Some(identity) = term.strip_prefix("compiler:")
+            && !identity.is_empty()
+        {
+            (1u8, identity)
+        } else if let Some(name) = term.strip_prefix("declared:")
+            && !name.is_empty()
+        {
+            (2u8, name)
+        } else {
+            return false;
+        };
+        parsed.push(entry);
+    }
+    if parsed.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return false;
+    }
+    let actual_arithmetic: Vec<&str> = parsed
+        .iter()
+        .filter(|(kind, _)| *kind == 0)
+        .map(|(_, value)| *value)
+        .collect();
+    let actual_compiler: Vec<&str> = parsed
+        .iter()
+        .filter(|(kind, _)| *kind == 1)
+        .map(|(_, value)| *value)
+        .collect();
+    let has_actual_declared = parsed.iter().any(|(kind, _)| *kind == 2);
+    actual_arithmetic
+        .iter()
+        .copied()
+        .eq(expected_arithmetic.iter().map(String::as_str))
+        && actual_compiler
+            .iter()
+            .copied()
+            .eq(expected_compiler.iter().map(String::as_str))
+        && has_actual_declared == has_declared
+}
+
+fn collect_result_type_constraints(
+    mut current: &str,
+    arithmetic: &mut Vec<String>,
+    compiler: &mut Vec<String>,
+    has_declared: &mut bool,
+) {
+    loop {
+        if let Some(inner) = strip_compound(current, "ref")
+            .or_else(|| strip_compound(current, "mut-ref"))
+            .or_else(|| strip_compound(current, "write-ref"))
+        {
+            let Some(referee) = split_top_level_args(inner).into_iter().next() else {
+                return;
+            };
+            current = referee;
+            continue;
+        }
+        if let Some(inner) = strip_compound(current, "constrained") {
+            let mut args = split_top_level_args(inner).into_iter();
+            let Some(base) = args.next() else {
+                return;
+            };
+            for constraint in args {
+                if let Some(inner) = strip_compound(constraint, "arithmetic-domain")
+                    && let Some(name) = strip_atom(inner, "name")
+                {
+                    arithmetic.push(name);
+                } else if strip_compound(constraint, "compiler-domain").is_some() {
+                    compiler.push(constraint.to_owned());
+                } else if strip_compound(constraint, "declared-domain").is_some() {
+                    *has_declared = true;
+                }
+            }
+            current = base;
+            continue;
+        }
+        return;
+    }
+}
+
+fn strip_compound<'a>(input: &'a str, tag: &str) -> Option<&'a str> {
+    let rest = input.strip_prefix(tag)?.strip_prefix('(')?;
+    rest.strip_suffix(')')
+}
+
+fn strip_atom(input: &str, tag: &str) -> Option<String> {
+    let body = strip_compound(input, tag)?;
+    let mut output = String::with_capacity(body.len());
+    let mut chars = body.chars();
+    while let Some(character) = chars.next() {
+        if character == '\\' {
+            let escaped = chars.next()?;
+            if !matches!(escaped, '\\' | '(' | ')' | ',') {
+                return None;
+            }
+            output.push(escaped);
+        } else if matches!(character, '(' | ')' | ',') {
+            return None;
+        } else {
+            output.push(character);
+        }
+    }
+    Some(output)
+}
+
+fn split_top_level_args(input: &str) -> Vec<&str> {
+    let mut args = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let mut chars = input.char_indices();
+    while let Some((index, character)) = chars.next() {
+        match character {
+            '\\' => {
+                let _ = chars.next();
+            }
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                args.push(&input[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    if start < input.len() {
+        args.push(&input[start..]);
+    }
+    args
+}
+
+#[cfg(test)]
+mod result_dispatch_tests {
+    use super::result_dispatch_matches_result_type;
+
+    #[test]
+    fn result_dispatch_requires_empty_on_unconstrained_and_matches_constrained_results() {
+        assert!(result_dispatch_matches_result_type("", None));
+        assert!(result_dispatch_matches_result_type(
+            "",
+            Some("named(name(InternetAddress))")
+        ));
+        assert!(!result_dispatch_matches_result_type(
+            "declared:InternetAddress::Classified",
+            Some("named(name(InternetAddress))")
+        ));
+
+        let single_declared = "constrained(named(name(InternetAddress)),declared-domain(name(InternetAddress::Classified)))";
+        assert!(result_dispatch_matches_result_type(
+            "declared:InternetAddress::Classified",
+            Some(single_declared)
+        ));
+        assert!(result_dispatch_matches_result_type(
+            "declared:InternetAddress::Classified&declared:InternetAddress::Classified::Ready",
+            Some(
+                "constrained(named(name(InternetAddress)),declared-domain(name(InternetAddress::Classified::Ready)))"
+            )
+        ));
+        assert!(!result_dispatch_matches_result_type(
+            "",
+            Some(single_declared)
+        ));
+        assert!(!result_dispatch_matches_result_type(
+            "declared:InternetAddress::Classified::Ready&declared:InternetAddress::Classified",
+            Some(single_declared)
+        ));
+        assert!(!result_dispatch_matches_result_type(
+            "declared:InternetAddress::Classified&declared:InternetAddress::Classified",
+            Some(single_declared)
+        ));
+        assert!(!result_dispatch_matches_result_type(
+            "arithmetic:Wrapping&declared:InternetAddress::Classified",
+            Some(single_declared)
+        ));
+
+        let ref_arithmetic =
+            "ref(constrained(named(name(u32)),arithmetic-domain(name(Wrapping))),region(0))";
+        assert!(result_dispatch_matches_result_type(
+            "arithmetic:Wrapping",
+            Some(ref_arithmetic)
+        ));
+        assert!(!result_dispatch_matches_result_type(
+            "arithmetic:Saturating",
+            Some(ref_arithmetic)
+        ));
+        assert!(!result_dispatch_matches_result_type(
+            "declared:Wrapping",
+            Some(ref_arithmetic)
+        ));
+    }
 }

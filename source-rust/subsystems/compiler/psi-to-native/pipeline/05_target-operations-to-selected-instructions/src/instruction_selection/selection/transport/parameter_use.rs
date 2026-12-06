@@ -90,6 +90,7 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                     [gdt, scratch].into_iter().any(|argument| argument.place == place),
                 LegalizedScalarInstructionKind::ObserveStorageLocation { source, .. }
                 | LegalizedScalarInstructionKind::GlobalDescriptorTable { source, .. }
+                | LegalizedScalarInstructionKind::FxState { source, .. }
                 | LegalizedScalarInstructionKind::PrimitiveScalarRead { source, .. }
                 | LegalizedScalarInstructionKind::StructuralCaseMembership { source, .. }
                 | LegalizedScalarInstructionKind::StructuralLeafCopy { source, .. } => {

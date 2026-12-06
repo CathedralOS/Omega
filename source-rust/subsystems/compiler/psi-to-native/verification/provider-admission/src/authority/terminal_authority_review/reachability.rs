@@ -297,10 +297,20 @@ impl<'a> AuthorityGraph<'a> {
                             if matches!(
                                 register_operation,
                                 terminal_psi::RegisterOperation::InterruptControl(_)
+                                    | terminal_psi::RegisterOperation::SystemRead(
+                                        terminal_psi::SystemRegister::Control(
+                                            language_core::inline_assembly::AsmControlRegister::Cr3
+                                        )
+                                    )
+                                    | terminal_psi::RegisterOperation::SystemWrite(
+                                        terminal_psi::SystemRegister::Control(
+                                            language_core::inline_assembly::AsmControlRegister::Cr3
+                                        )
+                                    )
                             ) && self.target_profile != target::TargetProfile::UefiX64
                             {
                                 return Err(format!(
-                                    "reachable machine {machine:?} uses interrupt-mask control outside a privileged firmware target (`{}`)",
+                                    "reachable machine {machine:?} uses privileged machine/interrupt control outside a privileged firmware target (`{}`)",
                                     self.target_profile.target_name(),
                                 ));
                             }
@@ -357,6 +367,45 @@ impl<'a> AuthorityGraph<'a> {
                                 ReachableCheckedOperation {
                                     origin,
                                     service,
+                                    mechanism,
+                                },
+                            )?;
+                        }
+                        PhysicalAuthorityUse::CheckedPrivilegeExit {
+                            machine_control,
+                            interrupt_control,
+                            kind,
+                            edge,
+                        } => {
+                            let register_operation =
+                                terminal_psi::RegisterOperation::PrivilegeExit(kind);
+                            if self.target_profile.native_target().architecture
+                                != target::Architecture::X86_64
+                            {
+                                return Err(format!(
+                                    "reachable machine {machine:?} uses x86_64 privilege exit outside its target profile `{}`",
+                                    self.target_profile.target_name(),
+                                ));
+                            }
+                            if self.target_profile != target::TargetProfile::UefiX64 {
+                                return Err(format!(
+                                    "reachable machine {machine:?} uses privilege exit outside a privileged firmware target (`{}`)",
+                                    self.target_profile.target_name(),
+                                ));
+                            }
+                            let _ = interrupt_control;
+                            let intrinsic = native_intrinsics::CompilerIntrinsicExecutionIdentity::checked_register(register_operation)
+                                .ok_or_else(|| format!("privilege exit {edge:?} has no admitted compiler catalog identity"))?;
+                            let origin = TerminalAuthorityClosureLeafOrigin::CheckedTerminator {
+                                machine,
+                                edge,
+                            };
+                            let mechanism = intrinsic.into();
+                            record_checked_operation(
+                                &mut checked_operations,
+                                ReachableCheckedOperation {
+                                    origin,
+                                    service: machine_control,
                                     mechanism,
                                 },
                             )?;

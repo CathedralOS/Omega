@@ -622,6 +622,11 @@ fn verify_target_source_correspondence(
                     AbstractOperation::Crash { psi_edge: source_edge, .. }
                         if source_edge == psi_edge
                 ),
+                TargetControlTerminator::PrivilegeExit { psi_edge, .. } => matches!(
+                    &source_terminal.operation,
+                    AbstractOperation::PrivilegeExit { psi_edge: source_edge, .. }
+                        if source_edge == psi_edge
+                ),
                 TargetControlTerminator::EliminateEmpty { psi_edge, .. } => matches!(
                     &source_terminal.operation,
                     AbstractOperation::EliminateEmpty { psi_edge: source_edge, .. }

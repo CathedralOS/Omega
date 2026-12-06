@@ -431,6 +431,7 @@ fn inlines_acyclic_callee_and_contracts_single_predecessor_fallthrough_blocks() 
         caller_b0,
         caller_b1,
     } = caller_and_callee(&environment);
+    assert_ne!(caller_b0, caller_b1);
     let mut with_binding = [caller.clone(), callee.clone()];
     let SelectedTerminator::Jump { successor, .. } = &mut with_binding[1].blocks[0].terminator
     else {
@@ -482,14 +483,10 @@ fn inlines_acyclic_callee_and_contracts_single_predecessor_fallthrough_blocks() 
     let inlined_caller = &functions[0];
     assert!(inlined_caller.ids_are_positions());
     assert!(inlined_caller.calls.is_empty());
-    assert_eq!(inlined_caller.blocks.len(), 2);
+    assert_eq!(inlined_caller.blocks.len(), 1);
     assert_eq!(
         inlined_caller.blocks[0].origin,
         SelectedBlockOrigin::Source(caller_b0)
-    );
-    assert_eq!(
-        inlined_caller.blocks[1].origin,
-        SelectedBlockOrigin::Source(caller_b1)
     );
     assert_eq!(
         inlined_caller.local_storage_slots[0].id,
@@ -1885,16 +1882,18 @@ fn inlines_non_leaf_callee_with_recursive_call_and_remaps_owner_and_outgoing_arg
     )
     .unwrap();
     wrapper.blocks[0].instructions.insert(0, fa_inst);
-    wrapper.memory_accesses.push(selected_instructions::SelectedMemoryAccess {
-        instruction: fa_inst_id,
-        origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(wrapper_op),
-        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
-        role: selected_instructions::SelectedMemoryAccessRole::AddressOutgoing {
-            slot: wrapper_out_slot,
-        },
-        byte_offset: 0,
-        byte_count: 8,
-    });
+    wrapper
+        .memory_accesses
+        .push(selected_instructions::SelectedMemoryAccess {
+            instruction: fa_inst_id,
+            origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(wrapper_op),
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            role: selected_instructions::SelectedMemoryAccessRole::AddressOutgoing {
+                slot: wrapper_out_slot,
+            },
+            byte_offset: 0,
+            byte_count: 8,
+        });
     selected_instructions::compaction::renumber_function(&mut wrapper);
 
     // Caller calls `wrapper`.
@@ -2123,4 +2122,350 @@ fn inlines_non_leaf_callee_with_structural_argument_call_and_marks_cloned_contra
         CallSiteOwner::Operation(caller_op)
     );
     assert!(functions[0].calls[0].inlined_from_callee);
+}
+
+#[test]
+fn merges_cross_source_single_pred_blocks_with_work_and_bypasses_edge_transfer_self_loop() {
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use selected_instructions::{
+        LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlockOrigin,
+        SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+        SelectedInstructionProvenance, SelectedInstructionProvenanceData, SelectedMemoryAccess,
+        SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, SelectedSuccessor,
+        SelectedSuccessorRole, SelectedTerminator, VirtualRegisterOrigin,
+    };
+
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let gp_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let jump_key = keys.jump;
+    let ret_key = keys.return_unit;
+    let br_key = keys.conditional_branch;
+    let br_row = environment.constraint(br_key).unwrap();
+    let mat_key = keys.materialize_i64;
+    let mat_row = environment.constraint(mat_key).unwrap();
+
+    let mut function = caller_and_callee(&environment).caller;
+    function.calls.clear();
+    let reg0 = VirtualRegisterId(0);
+    Arc::make_mut(&mut function.contracts).virtual_registers = vec![VirtualRegister {
+        id: reg0,
+        class: gp_class,
+        scalar_type: i64_type(),
+        origin: VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(0),
+            source_value: ValueId::new(1).unwrap(),
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    }];
+
+    let e1 = EdgeId::new(10).unwrap();
+    let e2 = EdgeId::new(11).unwrap();
+    let op1 = semantic_vocabulary::OperationId::new(10).unwrap();
+    let b1_src = BlockId::new(1).unwrap();
+    let b2_src = BlockId::new(2).unwrap();
+    let b3_src = BlockId::new(3).unwrap();
+
+    // Cross-source chain b0 (Source(1)) -> b1 (Source(2)) with work on both Jump provenance and edge,
+    // followed by b2 (Source(3)) protected by StructuralBlockParameter `AddressLocal`.
+    function.entry_block = SelectedBlockId(0);
+    function.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(b1_src),
+            instructions: vec![SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::MaterializeI64 {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(7),
+                },
+                constraint: mat_key,
+                operands: vec![selected_instructions::SelectedOperand {
+                    operand: mat_row.operands[0].operand,
+                    virtual_register: reg0,
+                    access: mat_row.operands[0].access,
+                    class: mat_row.operands[0].class,
+                    fixed_view: mat_row.operands[0].fixed_view,
+                    tied_to: mat_row.operands[0].tied_to,
+                    early_clobber: mat_row.operands[0].early_clobber,
+                }],
+                implicit_uses: mat_row.implicit_uses.clone(),
+                implicit_defs: mat_row.implicit_defs.clone(),
+                clobbers: mat_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            }],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: jump_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::from_data(
+                        SelectedInstructionProvenanceData {
+                            operations: vec![op1],
+                            edges: vec![e1],
+                            work: vec![WorkSettlement {
+                                site: PsiProvenance::Edge(e1),
+                                units: 1,
+                            }],
+                            ..Default::default()
+                        },
+                    ),
+                },
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(1),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: b2_src,
+                    psi_edge: Some(e1),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Edge(e1),
+                        units: 1,
+                    }],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(b2_src),
+            instructions: vec![],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: jump_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(2),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: b3_src,
+                    psi_edge: Some(e2),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(b3_src),
+            instructions: vec![],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(12).unwrap(),
+            },
+        },
+    ]
+    .into();
+    function.memory_accesses = vec![SelectedMemoryAccess {
+        instruction: SelectedInstructionId(3),
+        origin: SelectedMemoryAccessOrigin::Block(b3_src),
+        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+        role: SelectedMemoryAccessRole::AddressLocal {
+            slot: LocalStorageSlotId::StructuralBlockParameter {
+                block: b3_src,
+                place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            },
+        },
+        byte_offset: 0,
+        byte_count: 16,
+    }];
+
+    super::merge_single_predecessor_blocks(&mut function);
+
+    // `b1` merged into `b0`, coalescing the `e1` work (1 + 1 = 2) on `b0`'s terminator while keeping `b2` separate.
+    assert_eq!(function.blocks.len(), 2);
+    assert_eq!(function.blocks[0].id, SelectedBlockId(0));
+    assert_eq!(function.blocks[1].id, SelectedBlockId(2));
+    let SelectedTerminator::Jump { instruction, .. } = &function.blocks[0].terminator else {
+        panic!("expected Jump terminator");
+    };
+    assert!(instruction.provenance.work_settles_only_claimed_sites());
+    assert_eq!(
+        instruction.provenance.work,
+        vec![WorkSettlement {
+            site: PsiProvenance::Edge(e1),
+            units: 2,
+        }]
+    );
+
+    // Empty EdgeTransfer loop latch `A (b0) -> E (b1) -> A (b0)` carrying edge work collapses to `A -> A`.
+    let copy_i64_row = environment.constraint(keys.copy_i64).unwrap();
+    let edge_copy_rows = super::EdgeCopyRows {
+        copy_i64_row,
+        copy_i64_class: gp_class,
+        copy_128: None,
+        copy_256: None,
+    };
+    let mut loop_fn = caller_and_callee(&environment).caller;
+    loop_fn.calls.clear();
+    loop_fn.entry_block = SelectedBlockId(0);
+    loop_fn.blocks = vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(b1_src),
+            instructions: vec![],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                    constraint: br_key,
+                    operands: vec![],
+                    implicit_uses: br_row.implicit_uses.clone(),
+                    implicit_defs: vec![],
+                    clobbers: br_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                when_nonzero: SelectedSuccessor {
+                    block: SelectedBlockId(1),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: b2_src,
+                    psi_edge: Some(e1),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+                when_zero: SelectedSuccessor {
+                    block: SelectedBlockId(3),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: b3_src,
+                    psi_edge: Some(e2),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(b2_src),
+            instructions: vec![],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: jump_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(2),
+                    role: SelectedSuccessorRole::EdgeTransferContinuation,
+                    source_target: b1_src,
+                    psi_edge: Some(e1),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Edge(e1),
+                        units: 1,
+                    }],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::EdgeTransfer {
+                edge: e1,
+                target: b2_src,
+            },
+            instructions: vec![],
+            terminator: SelectedTerminator::Jump {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::Jump,
+                    constraint: jump_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::from_data(
+                        SelectedInstructionProvenanceData {
+                            edges: vec![e1],
+                            work: vec![WorkSettlement {
+                                site: PsiProvenance::Edge(e1),
+                                units: 1,
+                            }],
+                            ..Default::default()
+                        },
+                    ),
+                },
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(1),
+                    role: SelectedSuccessorRole::Semantic,
+                    source_target: b2_src,
+                    psi_edge: Some(e1),
+                    structural_case: None,
+                    bindings: vec![],
+                    structural_bindings: vec![],
+                    work: vec![],
+                },
+            },
+        },
+        SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(b3_src),
+            instructions: vec![],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(12).unwrap(),
+            },
+        },
+    ]
+    .into();
+    super::fold_edge_transfer_chains(&mut loop_fn, &edge_copy_rows).unwrap();
+    assert_eq!(loop_fn.blocks.len(), 3);
+    assert!(loop_fn.blocks.iter().all(|b| b.id != SelectedBlockId(2)));
+    let SelectedTerminator::Jump {
+        instruction: latch_inst,
+        successor: latch_succ,
+    } = &loop_fn.blocks[1].terminator
+    else {
+        panic!("expected bypassed latch Jump");
+    };
+    assert_eq!(latch_succ.block, SelectedBlockId(1));
+    assert!(latch_inst.provenance.work_settles_only_claimed_sites());
+    assert_eq!(
+        latch_inst.provenance.work,
+        vec![WorkSettlement {
+            site: PsiProvenance::Edge(e1),
+            units: 2,
+        }]
+    );
 }

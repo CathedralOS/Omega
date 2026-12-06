@@ -12,6 +12,21 @@ use terminal_psi::StructuralAccess;
 use crate::read::{Program, places::RecordSource};
 use crate::{SourceOrigin, Unserved};
 
+/// Refuses a broken Stage 03/04 typed-tree handoff or internal stage-05 table
+/// invariant rather than reporting it as an unimplemented language feature.
+fn foreign(machine: MachineId, detail: impl Into<String>) -> Refusal {
+    Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(
+            machine,
+            terminal_check_tables::Construct::Machine,
+        ),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
+
 impl Program<'_> {
     /// A placed access view (`LayoutStorage<T, L> in AccessDomain`) has its own
     /// `AccessView` referent carrier distinct from bare `LayoutStorage`. Include
@@ -42,9 +57,9 @@ impl Program<'_> {
     ) -> Checked<Option<ValueType>> {
         let table = &self.typed.type_reference_table;
         if !table.contains_type_reference(reference) {
-            return Err(refuse_at(
+            return Err(foreign(
                 machine,
-                Unserved::Type("reference without its retained type occurrence"),
+                "reference without its retained type occurrence",
             ));
         }
         let TypeReferenceNode::Reference {
@@ -55,17 +70,14 @@ impl Program<'_> {
         };
         let (referee, access) = (*referee, *access);
         if !table.contains_type_reference(referee) {
-            return Err(refuse_at(
-                machine,
-                Unserved::Type("reference without its retained referent"),
-            ));
+            return Err(foreign(machine, "reference without its retained referent"));
         }
         // Slice descriptors keep their own length and backing operations.
         // They do not become an address to a pretend slice-sized object.
         if self
             .source_scope
             .slice_application(self.typed, reference)
-            .map_err(|reason| refuse_at(machine, Unserved::Type(reason)))?
+            .map_err(|reason| foreign(machine, reason))?
             .is_some()
         {
             return Ok(None);
@@ -88,9 +100,9 @@ impl Program<'_> {
             .and_then(|identity| self.typed.type_identity_text(identity))
             .filter(|identity| !identity.is_empty())
             .ok_or_else(|| {
-                refuse_at(
+                foreign(
                     machine,
-                    Unserved::Type("reference without its complete source type identity"),
+                    "reference without its complete source type identity",
                 )
             })?;
         let outer = self.borrowed_view_region(machine, reference, owner, &occurrence)?;
@@ -105,12 +117,7 @@ impl Program<'_> {
             reference,
         )
         .filter(|identity| !identity.is_empty())
-        .ok_or_else(|| {
-            refuse_at(
-                machine,
-                Unserved::Type("reference without its declared storage identity"),
-            )
-        })?;
+        .ok_or_else(|| foreign(machine, "reference without its declared storage identity"))?;
         let mut tuple = vec![outer];
         tuple.extend_from_slice(self.region_tuple(referent.regions()));
         let regions = self.intern_regions(tuple);
@@ -145,9 +152,9 @@ impl Program<'_> {
             })
         {
             if row.shape != shape {
-                return Err(refuse_at(
+                return Err(foreign(
                     machine,
-                    Unserved::Type("one reference identity has different referent storage"),
+                    "one reference identity has different referent storage",
                 ));
             }
             return Ok(Some(ValueType::Record(id, qualification, regions)));
@@ -215,7 +222,7 @@ impl Program<'_> {
                 && self
                     .source_scope
                     .slice_application(self.typed, supplied)
-                    .map_err(|reason| refuse_at(machine, Unserved::Type(reason)))?
+                    .map_err(|reason| foreign(machine, reason))?
                     .is_some()
             {
                 break;
@@ -245,12 +252,10 @@ impl Program<'_> {
         else {
             return Ok(None);
         };
-        let (_, nested) = self.region_tuple(regions).split_first().ok_or_else(|| {
-            refuse_at(
-                machine,
-                Unserved::Type("reference without its outer lifetime"),
-            )
-        })?;
+        let (_, nested) = self
+            .region_tuple(regions)
+            .split_first()
+            .ok_or_else(|| foreign(machine, "reference without its outer lifetime"))?;
         let regions = self.intern_regions(nested.to_vec());
         let referent = match self.data_type(machine, referent)?.shape {
             StorageShape::PrimitiveScalar {
@@ -332,9 +337,9 @@ impl Program<'_> {
             StructuralAccess::MutableBorrow => language_core::ReferenceAccess::Mutable,
             StructuralAccess::WriteOnlyBorrow => language_core::ReferenceAccess::WriteOnly,
             StructuralAccess::Owned => {
-                return Err(refuse_at(
+                return Err(foreign(
                     machine,
-                    Unserved::Type("reference descriptor with owned referent access"),
+                    "reference descriptor with owned referent access",
                 ));
             }
         };
@@ -380,18 +385,18 @@ impl Program<'_> {
         source: crate::SourceOrigin,
     ) -> Checked<crate::Expression> {
         let Some((referent, _)) = self.reference_referent(machine, expected)? else {
-            return Err(refuse_at(
+            return Err(foreign(
                 machine,
-                Unserved::Typing("reference formation without its destination descriptor"),
+                "reference formation without its destination descriptor",
             ));
         };
         let ValueType::Record(row, _, _) = expected else {
             unreachable!()
         };
         let crate::ExpressionKind::Borrow { place, .. } = &value.kind else {
-            return Err(refuse_at(
+            return Err(foreign(
                 machine,
-                Unserved::Typing("reference formation without its captured source"),
+                "reference formation without its captured source",
             ));
         };
         let outer = self.formed_loan_regions(machine, slots, place)?;
@@ -415,12 +420,10 @@ impl Program<'_> {
         if let Some(value) = place.result
             && (self.is_borrowed_view(value) || self.direct_element_view_formal(slots, place))
         {
-            let outer = *self.region_tuple(value.regions()).first().ok_or_else(|| {
-                refuse_at(
-                    machine,
-                    Unserved::Type("borrowed view without its backing lifetime"),
-                )
-            })?;
+            let outer = *self
+                .region_tuple(value.regions())
+                .first()
+                .ok_or_else(|| foreign(machine, "borrowed view without its backing lifetime"))?;
             return Ok(self.intern_regions(vec![outer]));
         }
         self.formed_loan_regions(machine, slots, place)
@@ -437,12 +440,10 @@ impl Program<'_> {
         place: &crate::Expression,
     ) -> Checked<crate::body::Regions> {
         let storage = self.storage_loan_regions(machine, slots, place)?;
-        let within = *self.region_tuple(storage).first().ok_or_else(|| {
-            refuse_at(
-                machine,
-                Unserved::Type("loan of storage without its lifetime"),
-            )
-        })?;
+        let within = *self
+            .region_tuple(storage)
+            .first()
+            .ok_or_else(|| foreign(machine, "loan of storage without its lifetime"))?;
         let loan = self.loan_region(within);
         Ok(self.intern_regions(vec![loan]))
     }
@@ -465,17 +466,17 @@ impl Program<'_> {
             _ => return Ok(None),
         };
         let Some(ValueType::Record(row, _, regions)) = descriptor.result else {
-            return Err(refuse_at(
+            return Err(foreign(
                 machine,
-                Unserved::Type("loan projection without its declared descriptor"),
+                "loan projection without its declared descriptor",
             ));
         };
         let shape = &self.data_type(machine, row)?.shape;
         match (is_referent, shape) {
             (true, StorageShape::Reference { access, .. }) => Ok(Some((*access, regions))),
-            (true, _) => Err(refuse_at(
+            (true, _) => Err(foreign(
                 machine,
-                Unserved::Type("reference crossing through a different structural type"),
+                "reference crossing through a different structural type",
             )),
             (
                 false,
@@ -487,12 +488,7 @@ impl Program<'_> {
                 }
                 // An unqualified descriptor formal carries the caller's loan
                 // separately from the underlying element type's region tuple.
-                let invalid = || {
-                    refuse_at(
-                        machine,
-                        Unserved::Type("indexed view has no retained source access"),
-                    )
-                };
+                let invalid = || foreign(machine, "indexed view has no retained source access");
                 let ExpressionKind::Slot(slot) = descriptor.kind else {
                     return Err(invalid());
                 };
@@ -537,10 +533,7 @@ impl Program<'_> {
         )?;
         if let Some(regions) = crossing {
             let outer = *self.region_tuple(regions).first().ok_or_else(|| {
-                refuse_at(
-                    machine,
-                    Unserved::Type("reference crossing without its source lifetime"),
-                )
+                foreign(machine, "reference crossing without its source lifetime")
             })?;
             return Ok(self.intern_regions(vec![outer]));
         }
@@ -561,10 +554,7 @@ impl Program<'_> {
             // captures the last one visited names the original producing occurrence.
             _ => {
                 let capture = saved_capture.ok_or_else(|| {
-                    refuse_at(
-                        machine,
-                        Unserved::Expression("reference formation without an exact storage root"),
-                    )
+                    foreign(machine, "reference formation without an exact storage root")
                 })?;
                 OwnedStorageRoot::Temporary(
                     self.typed.expression_table.value_capture(capture).subject,
@@ -1070,6 +1060,127 @@ mod tests {
         assert_eq!(
             refusal.detail,
             "typing call that gives one lifetime two regions"
+        );
+    }
+
+    #[test]
+    fn reference_handoff_and_descriptor_invariants_reject_as_foreign_identity() {
+        use terminal_check_tables::RefusalReason::ForeignIdentity;
+
+        let mut typed = TypedTrees::default();
+        let bad_referee = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: TypeReferenceHandle::invalid(),
+                access: language_core::ReferenceAccess::Shared,
+                lifetime: None,
+            });
+        let machine = MachineId::new(1).unwrap();
+        let origin = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let mut program = Program::new(&typed, false);
+
+        // Missing or broken Stage 03/04 type references report ForeignIdentity.
+        for handle in [TypeReferenceHandle::invalid(), bad_referee] {
+            let refusal = program.reference_type(machine, handle).unwrap_err();
+            assert_eq!(refusal.reason, ForeignIdentity);
+        }
+
+        // A Reference record row with no outer region rejects as ForeignIdentity.
+        let scalar_row = program.push_record_row(
+            RecordType {
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "u32".into(),
+                shape: StorageShape::PrimitiveScalar {
+                    scalar_type: semantic_vocabulary::ScalarType::Boolean,
+                    qualification: Qualification::NONE,
+                },
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            RecordSource {
+                constant_input_owner: None,
+                declaration: symbols::SymbolHandle::invalid(),
+                cleanup: None,
+                application: None,
+                region_owner: symbols::SymbolHandle::invalid(),
+                fields: Vec::new(),
+                cases: Vec::new(),
+                erased: Vec::new(),
+            },
+        );
+        let ref_row = program.push_record_row(
+            RecordType {
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "@bool".into(),
+                shape: StorageShape::Reference {
+                    referent: scalar_row,
+                    access: StructuralAccess::SharedBorrow,
+                },
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            RecordSource {
+                constant_input_owner: None,
+                declaration: symbols::SymbolHandle::invalid(),
+                cleanup: None,
+                application: None,
+                region_owner: symbols::SymbolHandle::invalid(),
+                fields: Vec::new(),
+                cases: Vec::new(),
+                erased: Vec::new(),
+            },
+        );
+        let no_region_ref =
+            ValueType::Record(ref_row, Qualification::NONE, crate::body::Regions::NONE);
+        assert_eq!(
+            program
+                .reference_referent(machine, no_region_ref)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        let region = program.fresh_region();
+        let valid_regions = program.intern_regions(vec![region]);
+        let valid_ref = ValueType::Record(ref_row, Qualification::NONE, valid_regions);
+        let non_borrow = crate::Expression {
+            call_context: None,
+            kind: crate::ExpressionKind::Boolean(true),
+            result: Some(ValueType::plain(semantic_vocabulary::ScalarType::Boolean)),
+            source: origin,
+        };
+        assert_eq!(
+            program
+                .finish_reference_value(
+                    machine,
+                    &[],
+                    non_borrow.clone(),
+                    ValueType::plain(semantic_vocabulary::ScalarType::Boolean),
+                    origin,
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .finish_reference_value(machine, &[], non_borrow.clone(), valid_ref, origin)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .formed_loan_regions(machine, &[], &non_borrow)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
         );
     }
 }

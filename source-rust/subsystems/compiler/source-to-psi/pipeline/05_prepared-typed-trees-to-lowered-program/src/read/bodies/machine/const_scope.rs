@@ -1,4 +1,5 @@
 use super::*;
+use crate::publication::identity as foreign;
 
 impl<'t> Program<'t> {
     pub(super) fn prepare_const_scope(
@@ -59,10 +60,7 @@ impl<'t> Program<'t> {
         if symbols.iter().any(|symbol| !symbol.is_valid())
             || symbols.windows(2).any(|pair| pair[0] == pair[1])
         {
-            return Err(refuse_at(
-                id,
-                Unserved::Parameter("invalid or duplicate const binder"),
-            ));
+            return Err(foreign(id, "invalid or duplicate const binder"));
         }
         let (prepared, inputs) = self.const_inputs(
             id,
@@ -208,12 +206,8 @@ impl<'t> Program<'t> {
                 continue;
             }
             let scalar_type = self.scalar_type(id, *type_reference)?;
-            let value = values[formals.len() + position].ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Parameter("const parameter without an input identity"),
-                )
-            })?;
+            let value = values[formals.len() + position]
+                .expect("declared non-erased const binder allocates an input identity");
             inputs.push(crate::read::ConstBinding {
                 symbol: *symbol,
                 owner: id,
@@ -300,9 +294,10 @@ impl<'t> Program<'t> {
         ) && !is_callable_info
             && !is_header_type_parameter
         {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Parameter("value parameter without a supported static carrier"),
+                self.declared_at(symbol),
+                "value parameter does not have a supported static carrier",
             ));
         }
         Ok(ValueBinder {
@@ -335,10 +330,7 @@ impl<'t> Program<'t> {
                 continue;
             };
             if !parameter.symbol.is_valid() {
-                return Err(refuse_at(
-                    id,
-                    Unserved::Spelling("value parameter without a symbol"),
-                ));
+                return Err(foreign(id, "value parameter without a symbol"));
             }
             if self.record_parameter(parameter.symbol).is_some() {
                 // Handled by the source-only schema record table.
@@ -362,7 +354,6 @@ impl<'t> Program<'t> {
         machine: &Machine,
     ) -> Checked<()> {
         let typed = self.typed;
-        let unavailable = |detail| refuse_at(id, Unserved::Type(detail));
         let mut definitions = Vec::with_capacity(machine.declared_type_equations.len());
         for equation in typed
             .declared_type_equations
@@ -375,17 +366,19 @@ impl<'t> Program<'t> {
                         .type_reference(equation.parameter)
                 })
             else {
-                return Err(unavailable(
+                return Err(foreign(
+                    id,
                     "structural definition has no declared type binder",
                 ));
             };
             let Some((_, bound)) = self.scope.iter().find(|(binder, _)| binder == symbol) else {
-                return Err(unavailable(
+                return Err(foreign(
+                    id,
                     "structural definition names another machine's binder",
                 ));
             };
             if !typed.contains_type_reference(equation.definition) {
-                return Err(unavailable("structural definition lost its retained type"));
+                return Err(foreign(id, "structural definition lost its retained type"));
             }
             // Only bind still-rigid parameters; do not overwrite a chosen value.
             if matches!(bound, ValueType::Rigid(_)) {
@@ -400,7 +393,9 @@ impl<'t> Program<'t> {
             .collect::<Vec<_>>();
         targets.sort_unstable_by_key(|row| row.0);
         if targets.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(unavailable(
+            return Err(crate::reject(
+                id,
+                self.declared_at(machine.symbol),
                 "a structural binder has more than one definition",
             ));
         }
@@ -417,7 +412,13 @@ impl<'t> Program<'t> {
                 }
                 match states[index] {
                     2 => continue,
-                    1 => return Err(unavailable("structural type definitions are cyclic")),
+                    1 => {
+                        return Err(crate::reject(
+                            id,
+                            self.declared_at(machine.symbol),
+                            "structural type definitions are cyclic",
+                        ));
+                    }
                     _ => {}
                 }
                 states[index] = 1;
@@ -438,5 +439,100 @@ impl<'t> Program<'t> {
             self.source_scope = self.extended_source_scope(vec![definitions[index]]);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::types::TypeReferenceNode;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+    use terminal_check_tables::values::RigidType;
+
+    #[test]
+    fn type_equations_classify_missing_binders_as_foreign_and_duplicates_or_cycles_as_violations() {
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("A")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("B")),
+            ],
+        );
+        let a = children.handle_at(0);
+        let b = children.handle_at(1);
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let ref_a = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: a,
+            name: Default::default(),
+        });
+        let ref_b = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: b,
+            name: Default::default(),
+        });
+        let unit = typed.type_reference_table.insert(TypeReferenceNode::Unit);
+        let foreign_eq = typed.declared_type_equations.insert_many([
+            crate::source_state::machine::DeclaredTypeEquation {
+                parameter: ref_a,
+                definition: unit,
+            },
+        ]);
+        let duplicate_eq = typed.declared_type_equations.insert_many([
+            crate::source_state::machine::DeclaredTypeEquation {
+                parameter: ref_a,
+                definition: unit,
+            },
+            crate::source_state::machine::DeclaredTypeEquation {
+                parameter: ref_a,
+                definition: unit,
+            },
+        ]);
+        let cyclic_eq = typed.declared_type_equations.insert_many([
+            crate::source_state::machine::DeclaredTypeEquation {
+                parameter: ref_a,
+                definition: ref_b,
+            },
+            crate::source_state::machine::DeclaredTypeEquation {
+                parameter: ref_b,
+                definition: ref_a,
+            },
+        ]);
+
+        let id = MachineId::new(1).expect("1 is nonzero");
+        let mut machine = Machine::default();
+
+        // Missing binder in scope -> ForeignIdentity.
+        let mut program = Program::new(&typed, false);
+        machine.declared_type_equations = foreign_eq;
+        let err = program
+            .assume_type_equations(id, &machine)
+            .expect_err("foreign binder must refuse");
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+
+        // Duplicate definition -> Violation.
+        program.scope = vec![
+            (a, ValueType::Rigid(RigidType(0))),
+            (b, ValueType::Rigid(RigidType(1))),
+        ];
+        machine.declared_type_equations = duplicate_eq;
+        let err = program
+            .assume_type_equations(id, &machine)
+            .expect_err("duplicate binder definition must reject");
+        assert_eq!(err.reason, RefusalReason::Violation);
+
+        // Cyclic definitions -> Violation.
+        machine.declared_type_equations = cyclic_eq;
+        let err = program
+            .assume_type_equations(id, &machine)
+            .expect_err("cyclic definitions must reject");
+        assert_eq!(err.reason, RefusalReason::Violation);
     }
 }

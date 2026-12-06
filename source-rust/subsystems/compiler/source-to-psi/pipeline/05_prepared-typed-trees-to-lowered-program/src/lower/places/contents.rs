@@ -635,7 +635,14 @@ impl Lowering<'_> {
                 StructuralTypeShape::ByteSequence(
                     terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
                 )
-                | StructuralTypeShape::ElementView { .. } => true,
+                | StructuralTypeShape::ElementView { .. } => {
+                    // Dynamic views have no per-index descriptor slots in
+                    // `terminal-semantics`, so a fixed-index path over a view
+                    // cannot resolve through `Storage::backing` when it also
+                    // crosses a `Referent`. Leave such observations out of
+                    // `StorageContent` so Stage 06 binds them via `entry_read`.
+                    !full.contains(&CanonicalStructuralPathSegment::Referent)
+                }
                 _ => false,
             };
             if !within {
@@ -1556,9 +1563,7 @@ pub(crate) fn append_resolved_storage_contents(
     extra_clauses: &[(PlaceId, Vec<Segment>, StructuralTypeId, Proposition)],
 ) -> Checked<()> {
     let id: MachineId = machine.id;
-    let internal = |detail: &'static str| {
-        crate::refuse(id, Construct::Machine, crate::Unserved::Machine(detail))
-    };
+    let internal = |detail: &'static str| super::declaration::foreign_identity(id, detail);
     let types = &module.types.structural_types;
     let subject = terminal_check_tables::program::self_place()
         .ok_or_else(|| internal("default clause subject identity"))?;

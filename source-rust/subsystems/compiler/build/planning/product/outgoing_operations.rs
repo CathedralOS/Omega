@@ -713,6 +713,21 @@ pub(super) fn query_checked_entry(
                     }
                 }
             }
+            if let terminal_psi::Terminator::PrivilegeExit {
+                machine_control,
+                interrupt_control,
+                kind,
+                ..
+            } = block.terminator
+            {
+                for service in [machine_control, interrupt_control] {
+                    collect_service_with_parents(module, service, &mut all_services);
+                    register_accesses.insert((
+                        service_direct_name(module, service),
+                        format!("PrivilegeExit({kind:?})"),
+                    ));
+                }
+            }
         }
     }
 

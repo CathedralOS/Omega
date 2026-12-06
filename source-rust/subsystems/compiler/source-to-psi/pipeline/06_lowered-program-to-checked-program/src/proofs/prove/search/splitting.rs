@@ -774,6 +774,7 @@ impl<'a> Prover<'a> {
         branch.case_combinations_exhausted = self.case_combinations_exhausted;
         branch.remaining_steps = self.remaining_steps;
         branch.steps_exhausted = self.steps_exhausted;
+        branch.interior_sum_search = self.interior_sum_search;
         branch.landing_depth = self.landing_depth;
         // The parent resumes after this branch. Nested cuts are popped by
         // split on both a successful proof and a failed alternative.

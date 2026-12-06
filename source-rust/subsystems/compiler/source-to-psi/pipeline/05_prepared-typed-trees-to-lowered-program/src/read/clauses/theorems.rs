@@ -87,7 +87,15 @@ impl Program<'_> {
             return Err(foreign_at(id, "proof citation has another authored role"));
         }
         let target = self.entered_machine(argument.symbol).ok_or_else(|| {
-            unavailable("logical argument is not a named theorem or proof formal")
+            let origin = typed.symbols.symbol_source_span(argument.symbol).map_or(
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                crate::SourceOrigin::of,
+            );
+            crate::reject(
+                id,
+                origin,
+                "logical argument is not a named theorem or proof formal",
+            )
         })?;
         let machine = self.required_machine(id, target, "named theorem")?;
         let handle = argument.authored_machine_application;
@@ -259,7 +267,15 @@ impl Program<'_> {
         }
         self.static_argument_selections(id, argument)?;
         let target = self.entered_machine(argument.symbol).ok_or_else(|| {
-            unavailable("logical argument is not a named theorem or proof formal")
+            let origin = typed.symbols.symbol_source_span(argument.symbol).map_or(
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                crate::SourceOrigin::of,
+            );
+            crate::reject(
+                id,
+                origin,
+                "logical argument is not a named theorem or proof formal",
+            )
         })?;
         let machine = self.required_machine(id, target, "named theorem")?;
         // A theorem with proof parameters of its own may be cited without
@@ -352,7 +368,10 @@ impl Program<'_> {
             }
         };
         if literal.case_name.is_some() {
-            return Err(unavailable(
+            let origin = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+            return Err(crate::reject(
+                id,
+                origin,
                 "stored theorem citation reads a field of a constant that is not a record",
             ));
         }
@@ -372,7 +391,10 @@ impl Program<'_> {
                 .then(|| typed.expression_table.expression(field.value))
                 .ok_or_else(|| foreign_at(id, "stored theorem citation lost its stored value"))?
         else {
-            return Err(unavailable(
+            let origin = crate::SourceOrigin::of(typed.expression_table.source_span(field.value));
+            return Err(crate::reject(
+                id,
+                origin,
                 "stored theorem citation names a field that holds no machine selection",
             ));
         };
@@ -399,9 +421,14 @@ impl Program<'_> {
                 "stored theorem citation selects a conformance member or static application",
             ));
         }
-        let target = self
-            .entered_machine(value.selected.symbol)
-            .ok_or_else(|| unavailable("stored theorem citation selects no named theorem"))?;
+        let target = self.entered_machine(value.selected.symbol).ok_or_else(|| {
+            let origin = crate::SourceOrigin::of(typed.expression_table.source_span(field.value));
+            crate::reject(
+                id,
+                origin,
+                "stored theorem citation selects no named theorem",
+            )
+        })?;
         let machine = self.required_machine(id, target, "named theorem")?;
         if !typed.machine_type_parameters(machine).is_empty()
             || !machine.conformance_bounds.is_empty()
@@ -890,17 +917,22 @@ impl Program<'_> {
         let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let typed = self.typed;
         let source_span = typed.expression_table.source_span(initializer);
+        let initializer_origin = crate::SourceOrigin::of(source_span);
         let source_span = (source_span.span.start < source_span.span.end).then_some(source_span);
         let cited_symbol = match typed.expression_table.expression(initializer) {
             ExpressionNode::Name(path) if path.symbol.is_valid() => {
                 self.entered_machine(path.symbol).ok_or_else(|| {
-                    unavailable(
+                    crate::reject(
+                        id,
+                        initializer_origin,
                         "mathematical evidence field initializer must cite a checked machine",
                     )
                 })?
             }
             _ => {
-                return Err(unavailable(
+                return Err(crate::reject(
+                    id,
+                    initializer_origin,
                     "mathematical evidence field initializer must cite a checked machine",
                 ));
             }

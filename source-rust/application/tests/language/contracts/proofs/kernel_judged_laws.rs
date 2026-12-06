@@ -623,7 +623,7 @@ machine build(builder: @mutable BuildPlan) {
             BOUND,
             "",
             "at",
-            Some("removing strict rank edges leaves a control cycle"),
+            Some("a complete cycle preserves the measure on every edge"),
         ),
         (
             "",

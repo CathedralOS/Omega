@@ -28,6 +28,7 @@ use crate::tables::syntax_type_references;
 use application_identity::const_value::{CanonicalConstValue, DecodedCanonicalConstValue};
 use bignum::BigInt;
 use diagnostics::Diagnostic;
+use numerics::integer_carrier::IntegerSign;
 use source_text::SourceSpan;
 use symbols::BuiltinTypeAtom;
 use syntax_trees::expression::ExpressionNode;
@@ -37,9 +38,15 @@ use syntax_trees::types::{
     DomainConstraint, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Constructor {
+    Declared(ItemHandle),
+    Integer(IntegerSign),
+}
+
 pub(super) struct Application {
     name: Identifier,
-    declaration: ItemHandle,
+    pub(super) constructor: Constructor,
     arguments: Vec<TypeReferenceHandle>,
     parameters: Vec<TypeParameter>,
     /*
@@ -47,6 +54,12 @@ pub(super) struct Application {
         constrained runtime spelling rather than a nominal generic node.
     */
     domain: Option<DomainApplication>,
+}
+
+impl Application {
+    pub(super) fn is_domain(&self) -> bool {
+        self.domain.is_some()
+    }
 }
 
 struct DomainApplication {
@@ -64,7 +77,7 @@ struct DomainApplication {
 
 impl Solver<'_, '_> {
     pub(super) fn application(
-        &self,
+        &mut self,
         reference: TypeReferenceHandle,
         pattern: bool,
         span: SourceSpan,
@@ -74,7 +87,12 @@ impl Solver<'_, '_> {
             .type_references
             .generic_application_origin(reference);
         let reference = if origin.is_valid() { origin } else { reference };
-        let application = match self.syntax.type_references.type_reference(reference) {
+        let application = match self
+            .syntax
+            .type_references
+            .type_reference(reference)
+            .clone()
+        {
             TypeReferenceNode::Generic {
                 base_name,
                 lifetime_arguments,
@@ -93,72 +111,109 @@ impl Solver<'_, '_> {
                 let arguments = self
                     .syntax
                     .type_references
-                    .type_reference_handles(*arguments)
+                    .type_reference_handles(arguments)
                     .to_vec();
-                let (name, declaration, parameters, domain) =
-                    match closed_name_identity(self.syntax, self.selection, base_name) {
-                        Some(ClosedArgumentIdentity::Nominal(declaration)) => {
-                            let Some(definition) = self.syntax.root_item(declaration).as_data()
-                            else {
-                                return Err(
-                                    self.type_structure_error("requires a data constructor", span)
-                                );
-                            };
-                            if !lifetime_arguments.is_empty()
-                                || !definition.lifetime_parameters.is_empty()
-                                || definition.generic_instance.is_some()
-                            {
-                                return Err(self.type_structure_error(
-                                    "requires original lifetime-free application structure",
-                                    span,
-                                ));
-                            }
-                            (
-                                base_name.clone(),
-                                declaration,
-                                syntax_items(self.syntax)
-                                    .type_parameters(definition.type_parameters)
-                                    .to_vec(),
-                                None,
-                            )
+                let (name, constructor, parameters, domain) = match (
+                    closed_name_identity(self.syntax, self.selection, &base_name),
+                    self.selection
+                        .and_then(|selection| selection.integer_family(self.syntax, &base_name)),
+                ) {
+                    (Some(ClosedArgumentIdentity::Nominal(declaration)), _) => {
+                        let Some(definition) = self.syntax.root_item(declaration).as_data() else {
+                            return Err(
+                                self.type_structure_error("requires a data constructor", span)
+                            );
+                        };
+                        if !lifetime_arguments.is_empty()
+                            || !definition.lifetime_parameters.is_empty()
+                            || definition.generic_instance.is_some()
+                        {
+                            return Err(self.type_structure_error(
+                                "requires original lifetime-free application structure",
+                                span,
+                            ));
                         }
-                        _ => {
-                            let Some(domain) = self.domain_head(base_name) else {
-                                return Err(self.type_structure_error(
-                                    "requires a selected application declaration",
-                                    span,
-                                ));
-                            };
-                            if !lifetime_arguments.is_empty() {
-                                return Err(self.type_structure_error(
-                                    "requires original lifetime-free application structure",
-                                    span,
-                                ));
-                            }
-                            (
-                                base_name.clone(),
-                                domain.declaration,
-                                domain.index_parameters,
-                                Some(DomainApplication {
-                                    declared_name: domain.declared_name,
-                                    carrier: domain.carrier,
-                                }),
-                            )
+                        (
+                            base_name.clone(),
+                            Constructor::Declared(declaration),
+                            syntax_items(self.syntax)
+                                .type_parameters(definition.type_parameters)
+                                .to_vec(),
+                            None,
+                        )
+                    }
+                    (_, Some(sign)) => {
+                        if !lifetime_arguments.is_empty() {
+                            return Err(self.type_structure_error(
+                                "integer families take no lifetime arguments",
+                                span,
+                            ));
                         }
-                    };
-                self.complete_application(name, declaration, parameters, arguments, domain, span)
+                        (
+                            base_name,
+                            Constructor::Integer(sign),
+                            self.width_parameters(),
+                            None,
+                        )
+                    }
+                    _ => {
+                        let Some(domain) = self.domain_head(&base_name) else {
+                            return Err(self.type_structure_error(
+                                "requires a selected application declaration",
+                                span,
+                            ));
+                        };
+                        if !lifetime_arguments.is_empty() {
+                            return Err(self.type_structure_error(
+                                "requires original lifetime-free application structure",
+                                span,
+                            ));
+                        }
+                        (
+                            base_name.clone(),
+                            Constructor::Declared(domain.declaration),
+                            domain.index_parameters,
+                            Some(DomainApplication {
+                                declared_name: domain.declared_name,
+                                carrier: domain.carrier,
+                            }),
+                        )
+                    }
+                };
+                self.complete_application(name, constructor, parameters, arguments, domain, span)
             }
             TypeReferenceNode::Constrained {
                 base_type,
                 constraints,
             } => {
-                let constraints = self.syntax.type_references.constraints(*constraints);
+                let constraints = self.syntax.type_references.constraints(constraints);
                 let [TypeConstraintNode::Domain(constraint)] = constraints else {
                     return Err(
                         self.type_structure_error("requires an exact declared application", span)
                     );
                 };
-                self.domain_constraint_application(*base_type, constraint, span)
+                self.domain_constraint_application(base_type, &constraint.clone(), span)
+            }
+            TypeReferenceNode::Named(name) => {
+                let Some(ClosedArgumentIdentity::Builtin(BuiltinTypeAtom::Integer(carrier))) =
+                    closed_name_identity(self.syntax, self.selection, &name)
+                else {
+                    return Err(
+                        self.type_structure_error("requires an exact declared application", span)
+                    );
+                };
+                let width = self.syntax.type_references.insert(TypeReferenceNode::Named(
+                    Identifier::generated(carrier.width().to_string()),
+                ));
+                let parameters = self.width_parameters();
+                self.complete_application(
+                    name,
+                    Constructor::Integer(carrier.sign()),
+                    parameters,
+                    vec![width],
+                    None,
+                    span,
+                )
             }
             _ => Err(self.type_structure_error("requires an exact declared application", span)),
         }?;
@@ -166,6 +221,15 @@ impl Solver<'_, '_> {
             self.require_constructor_const_binder_carriers(&application, span)?;
         }
         Ok(application)
+    }
+
+    fn width_parameters(&mut self) -> Vec<TypeParameter> {
+        vec![TypeParameter {
+            kind: TypeParameterKind::Const {
+                type_reference: crate::declarations::integer_widths::width_type(self.syntax),
+            },
+            ..Default::default()
+        }]
     }
 
     fn require_constructor_const_binder_carriers(
@@ -214,7 +278,7 @@ impl Solver<'_, '_> {
     fn complete_application(
         &self,
         name: Identifier,
-        declaration: ItemHandle,
+        constructor: Constructor,
         parameters: Vec<TypeParameter>,
         arguments: Vec<TypeReferenceHandle>,
         domain: Option<DomainApplication>,
@@ -238,7 +302,7 @@ impl Solver<'_, '_> {
         }
         Ok(Application {
             name,
-            declaration,
+            constructor,
             arguments,
             parameters,
             domain,
@@ -264,7 +328,7 @@ impl Solver<'_, '_> {
         leaf decline rather than match on spelling.
     */
     fn domain_constraint_application(
-        &self,
+        &mut self,
         base_type: TypeReferenceHandle,
         constraint: &DomainConstraint,
         span: SourceSpan,
@@ -283,6 +347,7 @@ impl Solver<'_, '_> {
             .root_item(declaration)
             .as_domain()
             .ok_or_else(decline)?;
+        let declared_name = definition.name.clone();
         let (index_parameters, generic_carrier) = domain_index_telescope(self.syntax, definition);
         if !generic_carrier {
             self.require_equal_type_structure(definition.target_type, base_type, span)?;
@@ -294,11 +359,11 @@ impl Solver<'_, '_> {
             .to_vec();
         self.complete_application(
             constraint.name.clone(),
-            declaration,
+            Constructor::Declared(declaration),
             index_parameters,
             arguments,
             Some(DomainApplication {
-                declared_name: definition.name.clone(),
+                declared_name,
                 carrier: DomainCarrier::Type(base_type),
             }),
             span,
@@ -313,7 +378,7 @@ impl Solver<'_, '_> {
     ) -> Result<(), Diagnostic> {
         let pattern = self.application(pattern, true, span)?;
         let actual = self.application(actual, false, span)?;
-        if pattern.declaration != actual.declaration {
+        if pattern.constructor != actual.constructor {
             return Err(self.type_structure_error("has conflicting nominal constructors", span));
         }
         if let (Some(pattern_domain), Some(actual_domain)) = (&pattern.domain, &actual.domain) {
@@ -438,6 +503,19 @@ impl Solver<'_, '_> {
                 }
             };
             arguments.push(reference);
+        }
+        if let Constructor::Integer(sign) = application.constructor {
+            let [width] = arguments.as_slice() else {
+                unreachable!("integer constructor arity was checked")
+            };
+            let carrier =
+                crate::declarations::integer_widths::normalized_carrier(self.syntax, sign, *width)
+                    .ok_or_else(|| {
+                        self.type_structure_error("requires a positive u64 width", span)
+                    })?;
+            return Ok(Some(self.syntax.type_references.insert(
+                TypeReferenceNode::Named(Identifier::new(carrier.to_string(), span)),
+            )));
         }
         let arguments = self
             .syntax
@@ -741,7 +819,7 @@ impl Solver<'_, '_> {
         let a whole recovered element conceal one from repeated-equality checks.
     */
     pub(in crate::declarations::type_equations) fn require_lifetime_free_argument(
-        &self,
+        &mut self,
         reference: TypeReferenceHandle,
         span: SourceSpan,
     ) -> Result<(), Diagnostic> {
@@ -828,13 +906,13 @@ impl Solver<'_, '_> {
         This is equality, not matching: binders never bind here.
     */
     pub(super) fn require_equal_application_structure(
-        &self,
+        &mut self,
         expected: TypeReferenceHandle,
         actual: TypeReferenceHandle,
         span: SourceSpan,
     ) -> Result<(), Diagnostic> {
-        let undecidable = || {
-            self.type_structure_error(
+        let undecidable = |solver: &Self| {
+            solver.type_structure_error(
                 "cannot decide an open or unsupported element type; supply explicit arguments",
                 span,
             )
@@ -843,20 +921,20 @@ impl Solver<'_, '_> {
             self.application(expected, false, span),
             self.application(actual, false, span),
         ) else {
-            return Err(undecidable());
+            return Err(undecidable(self));
         };
-        if expected.declaration != actual.declaration {
+        if expected.constructor != actual.constructor {
             return Err(self.type_structure_error("has conflicting element types", span));
         }
         if let (Some(expected_domain), Some(actual_domain)) = (&expected.domain, &actual.domain) {
             let expected_carrier = expected_domain
                 .carrier
                 .identity(self.syntax, self.selection)
-                .ok_or_else(undecidable)?;
+                .ok_or_else(|| undecidable(self))?;
             let actual_carrier = actual_domain
                 .carrier
                 .identity(self.syntax, self.selection)
-                .ok_or_else(undecidable)?;
+                .ok_or_else(|| undecidable(self))?;
             if expected_carrier != actual_carrier {
                 return Err(self.type_structure_error("has conflicting domain carriers", span));
             }
@@ -878,7 +956,7 @@ impl Solver<'_, '_> {
                         let actual =
                             self.application_boolean(actual, type_reference, false, span)?;
                         if expected != actual || expected.is_none() {
-                            return Err(undecidable());
+                            return Err(undecidable(self));
                         }
                         continue;
                     }
@@ -891,7 +969,7 @@ impl Solver<'_, '_> {
                             != actual.as_ref().map(|(_, value)| value.identity())
                             || expected.is_none()
                         {
-                            return Err(undecidable());
+                            return Err(undecidable(self));
                         }
                         continue;
                     }
@@ -899,10 +977,10 @@ impl Solver<'_, '_> {
                         self.application_integer(expected, type_reference, false, span)?;
                     let actual = self.application_integer(actual, type_reference, false, span)?;
                     if expected != actual || expected.is_none() {
-                        return Err(undecidable());
+                        return Err(undecidable(self));
                     }
                 }
-                _ => return Err(undecidable()),
+                _ => return Err(undecidable(self)),
             }
         }
         Ok(())

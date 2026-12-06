@@ -74,8 +74,14 @@ fn a_cited_admission_claim_is_an_assumed_law() {
         }
     }
     // The citing law is proved; the claim itself is assumed, never judged.
-    assert!(laws.iter().any(|law| law.machine == "uses_claim"), "{laws:?}");
-    assert!(!laws.iter().any(|law| law.machine == "mul_zero_claim"), "{laws:?}");
+    assert!(
+        laws.iter().any(|law| law.machine == "uses_claim"),
+        "{laws:?}"
+    );
+    assert!(
+        !laws.iter().any(|law| law.machine == "mul_zero_claim"),
+        "{laws:?}"
+    );
 }
 
 #[test]

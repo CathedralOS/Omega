@@ -38,6 +38,26 @@ pub enum Statement {
         service: semantic_vocabulary::ServiceId,
         source: SourceOrigin,
     },
+    /// Save (`fxsave64`) or restore (`fxrstor64`) the 512-byte 16-byte-aligned
+    /// x86-64 FPU/SSE/MXCSR state through a checked `[u8; 512]` borrow (`reaches none`).
+    FxState {
+        operation: language_core::inline_assembly::AsmFxStateOperation,
+        operand: Expression,
+        access: language_core::ReferenceAccess,
+        source: SourceOrigin,
+    },
+    /// Non-local x86-64 privilege-transition exit (`iretq` or `sysret`/`sysretq`)
+    /// under `MachineControl + InterruptControl`.
+    PrivilegeExit {
+        kind: language_core::inline_assembly::AsmPrivilegeExitKind,
+        operands: Vec<Expression>,
+        frame: Option<(Expression, language_core::ReferenceAccess)>,
+        source_machine_control: semantic_vocabulary::ServiceReachId,
+        machine_control: semantic_vocabulary::ServiceId,
+        source_interrupt_control: semantic_vocabulary::ServiceReachId,
+        interrupt_control: semantic_vocabulary::ServiceId,
+        source: SourceOrigin,
+    },
     /// Transfer to the next assembly block. Its predicates refer to the
     /// incoming slots in order; lowering binds them to the actual edge.
     AssemblyAdjacent {
@@ -198,6 +218,7 @@ pub enum AssemblyGraphExit {
         when_set: bool,
     },
     Return,
+    PrivilegeExit,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -1490,7 +1490,7 @@ machine pair_left(left: u32) {{ }}"
     // The place does not admit an exclusive loan.
     assert_eq!(
         verdict(&program("let pair", "see(@mutable pair)")),
-        "call exclusive loan of an immutable binding while reading the body of `build_entry`"
+        "exclusive loan of an immutable binding while reading the body of `build_entry`"
     );
     // The exclusive loan overlaps another loan of its storage.
     for call in ["both(@mutable pair, @pair)", "both(@pair, @mutable pair)"] {

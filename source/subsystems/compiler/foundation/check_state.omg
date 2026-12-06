@@ -249,6 +249,8 @@ public data WorkScratch {
     has_nofinite: u8;
     max_ret_work: u64;
     max_callee_wcsu: u64;
+    leaf_cnt_cache: [u16; 512];   // Per-batch cached data_rec_leaf_count(decl_id) (0 = uncached)
+    dfr_seen_mask: [u64; 128];    // Per-machine monotone bitset of (f_idx & 63) ever field-read on pid
 }
 
 // Copies share an identity until a write supplies a new value. A zero
@@ -262,6 +264,8 @@ public data CaseValue [copy] {
 // (slot 0 = branch scratch, slots 1..=15 = active pending blocks across up to 255 CFG blocks)
 // keeps CfgStates ~340 KiB so Windows worker threads stay well under stack limits.
 public data CfgStates {
+    ascii_inputs: [u64; 16];
+    nonul_inputs: [u64; 16];
     // Later lock checks use the same branch facts as the ordinary checker.
     // Bit 0 rules out the true edge and bit 1 rules out the false edge.
     dead_branch_edges: [u8; 512];
@@ -317,6 +321,9 @@ public data CfgStates {
 }
 
 public data CheckState {
+    // Universal byte predicates established for exclusive fixed-array parameters on this path.
+    ascii_inputs: u64;
+    nonul_inputs: u64;
     // Engine A: per-Place storage state (indexed by slot 1..=127):
     place_live: [u8; 128];   // 1 = initialized, 0 = uninitialized.
     place_val: [u64; 128];   // Current ValId stored in this slot (0 = entry param).

@@ -45,7 +45,8 @@ pub(crate) fn prepare(
     let invalid = || hosted_receiver::invalid(artifact.target);
     use physical_recipes::hosted_program::HostedStackBacking;
     let (mut object, placed) = match (code.mode, &binding.context().backing) {
-        (HostedEntryMode::LoaderStack, HostedStackBacking::Loader) => {
+        (HostedEntryMode::LoaderStack, HostedStackBacking::Loader)
+        | (HostedEntryMode::LinuxArguments, HostedStackBacking::LinuxArguments(_)) => {
             (artifact.object.clone(), None)
         }
         (HostedEntryMode::OwnedStack, HostedStackBacking::Owned(layout))
@@ -148,6 +149,9 @@ pub(crate) fn prepare(
     let form = hosted_unit_entry::unit_entry_form(artifact.target).ok_or_else(invalid)?;
     use hosted_unit_entry::EntrySurface;
     let (name, surface) = match (code.mode, artifact.target) {
+        (HostedEntryMode::LinuxArguments, _) => {
+            ("omega_linux_cli_entry", EntrySurface::LinuxArguments)
+        }
         (HostedEntryMode::Receiver, target) if target == target::NativeTarget::windows_x64() => (
             "omega_windows_x86_64_installed_entry_ram",
             EntrySurface::WindowsReceiver,

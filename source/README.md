@@ -2,6 +2,12 @@
 
 The Omega implementation has a hosted application, shared foundations and
 compiler subsystems corresponding to the [Rust implementation](../source-rust).
+The compiler subsystems follow
+[compiler_pipeline_architecture.md](../wiki/drafts/designs/compiler_pipeline_architecture.md)
+(also summarized in [subsystems/compiler/README.md](subsystems/compiler/README.md)):
+numbered `NN_x-to-y` / `NN_x-to-x` stages, additive zero-copy side-tables over
+frozen `Ast` and `TerminalPsi`, 1:1 differential parity with `source-rust/`,
+and measured backporting of proven improvements to `source-rust/`.
 This tree also ships the language libraries that Omega programs import.
 
 The self-hosted compiler closure (`foundation/`, `subsystems/source/`,

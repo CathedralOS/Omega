@@ -54,11 +54,9 @@ impl Program<'_> {
             .domain_definition(machine.attached_domain_symbol)
             .filter(|domain| domain.content_projections.contains(&machine.symbol))
             .ok_or_else(|| {
-                refuse_at(
+                crate::publication::identity(
                     id,
-                    Unserved::Declaration(
-                        "core Content projection lost its declaring domain's publication",
-                    ),
+                    "core Content projection lost its declaring domain's publication",
                 )
             })?;
         self.projection_header(id, domain, machine.symbol)
@@ -91,7 +89,9 @@ impl Program<'_> {
             selected.result,
             symbol,
         )
-        .map_err(|_| missing("content term lost its complete algebra application"))?;
+        .map_err(|_| {
+            crate::publication::identity(id, "content term lost its complete algebra application")
+        })?;
         if actual != expected {
             return Err(missing(
                 "content equation mixes distinct algebra applications",
@@ -140,13 +140,21 @@ impl Program<'_> {
         let read = (|| {
             let (machine, state) = self.declaration(id, symbol)?;
             self.served(id, symbol)?;
-            if machine.attached_domain_symbol != domain.symbol
-                || !typed
-                    .symbols
-                    .same_symbol_source_package(symbol, domain.symbol)
-                || !domain.type_parameters.is_empty()
-                || !domain.index_arguments.is_empty()
+            if machine.attached_domain_symbol != domain.symbol {
+                return Err(crate::publication::identity(
+                    id,
+                    "content projection lost its declaring qualification",
+                ));
+            }
+            if !typed
+                .symbols
+                .same_symbol_source_package(symbol, domain.symbol)
             {
+                return Err(invalid(
+                    "only the qualification's owning package may publish a core Content projection",
+                ));
+            }
+            if !domain.type_parameters.is_empty() || !domain.index_arguments.is_empty() {
                 return Err(missing(
                     "content projection without its closed declaring qualification",
                 ));
@@ -161,7 +169,8 @@ impl Program<'_> {
                 requirement,
             }) = crate::source_state::machine::resolve_satisfied_declaration(typed, machine, edge)
             else {
-                return Err(missing(
+                return Err(crate::publication::identity(
+                    id,
                     "content projection lost its selected trait requirement",
                 ));
             };
@@ -181,9 +190,15 @@ impl Program<'_> {
                 crate::source_state::trait_definition::AppliedTraitScope::from_machine_conformance(
                     typed, machine, edge,
                 )
-                .ok_or_else(|| missing("content projection lost its complete trait application"))?;
+                .ok_or_else(|| {
+                    crate::publication::identity(
+                        id,
+                        "content projection lost its complete trait application",
+                    )
+                })?;
             let [(_, owner), (_, algebra)] = applied.substitutions.as_slice() else {
-                return Err(missing(
+                return Err(crate::publication::identity(
+                    id,
                     "content projection needs its owner and algebra applications",
                 ));
             };
@@ -193,10 +208,15 @@ impl Program<'_> {
                     reference,
                     declaration,
                 )
-                .map_err(|_| missing("content projection without an exact closed type identity"))
+                .map_err(|_| {
+                    crate::publication::identity(
+                        id,
+                        "content projection without an exact closed type identity",
+                    )
+                })
             };
             let Some([subject]) = typed.state_parameters(state).as_array() else {
-                return Err(missing("content projection without exactly one subject"));
+                return Err(invalid("content projection without exactly one subject"));
             };
             let TypeReferenceNode::Reference {
                 referee,
@@ -284,12 +304,13 @@ impl Program<'_> {
                 .type_reference_table
                 .type_reference_handles(*arguments)
             else {
-                return Err(missing(
+                return Err(crate::publication::identity(
+                    id,
                     "content algebra without exactly one coordinate space or unit",
                 ));
             };
             if !lifetime_arguments.is_empty() {
-                return Err(missing("content algebra with region arguments"));
+                return Err(invalid("content algebra with region arguments"));
             }
             let kind = self.content_algebra_kind(*base_symbol).ok_or_else(|| {
                 invalid("core Content requires IntervalSet<Space> or CountedQuantity<Unit>")
@@ -312,12 +333,18 @@ impl Program<'_> {
         domain: &DomainDefinition,
         carrier: crate::body::ValueType,
     ) -> Checked<Option<Definition>> {
-        let missing = |what| refuse_at(id, Unserved::Declaration(what));
         let symbol = match domain.content_projections.as_slice() {
             [] => return Ok(None),
             [symbol] => *symbol,
             _ => {
-                return Err(missing(
+                return Err(crate::reject(
+                    id,
+                    crate::SourceOrigin::of(
+                        self.typed
+                            .symbols
+                            .symbol_provenance_source_span(domain.symbol)
+                            .unwrap_or_default(),
+                    ),
                     "several core Content publications for one exact qualification",
                 ));
             }

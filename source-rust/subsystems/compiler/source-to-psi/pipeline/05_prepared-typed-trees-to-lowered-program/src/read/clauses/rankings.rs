@@ -203,7 +203,6 @@ impl Program<'_> {
         let Some(witness) = &machine.termination_plan.implementation_witness else {
             return Ok(None);
         };
-        let unsupported = |detail| refuse_at(id, Unserved::Contract(detail));
         if self.mathematical {
             // contracts.md, "Citation and induction": "Proof/compile-time
             // recursion may rank on mathematical structure." The subject is
@@ -305,15 +304,25 @@ impl Program<'_> {
         };
 
         if measures.is_empty() {
-            return Err(unsupported("ranking has no normalized integer measure"));
+            return Err(foreign_at(id, "ranking has no normalized integer measure"));
         }
         for rank in &measures {
-            if !matches!(
-                rank.result,
+            match rank.result {
                 Some(ValueType::Scalar(ScalarType::Integer(integer), _))
-                    if is_supported_rank_integer(integer)
-            ) {
-                return Err(unsupported("ranking needs a finite integer carrier"));
+                    if is_supported_rank_integer(integer) => {}
+                Some(ValueType::Scalar(ScalarType::Integer(_), _)) => {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Contract("ranking needs a finite integer carrier"),
+                    ));
+                }
+                _ => {
+                    return Err(crate::reject(
+                        id,
+                        rank.source,
+                        "ranking needs a finite integer carrier",
+                    ));
+                }
             }
         }
         let range = if witness.rank_range.is_some() {
@@ -373,7 +382,6 @@ impl Program<'_> {
         view_arguments: &[ExpressionHandle],
         fixed_bounds: &mut Vec<Expression>,
     ) -> Checked<Expression> {
-        let unsupported = |detail| refuse_at(id, Unserved::Contract(detail));
         match (view, subjects) {
             (RankingViewId::NAT_BOUNDED_DISTANCE, [lower, upper]) => {
                 let (cursor, limit) = self.distance_operands(id, slots, *lower, *upper, default)?;
@@ -416,7 +424,8 @@ impl Program<'_> {
                 id,
                 "selected ranking view requires exactly one subject",
             )),
-            _ => Err(unsupported(
+            _ => Err(foreign_at(
+                id,
                 "ranking view has no normalized integer relation",
             )),
         }
@@ -1019,6 +1028,169 @@ mod tests {
                 .unwrap()
                 .reason,
             ForeignIdentity
+        );
+    }
+
+    #[test]
+    fn ranking_views_and_carriers_classify_foreign_identity_violation_and_unsupported() {
+        use crate::source_state::expression::TableRangeExpression;
+        use crate::source_state::ranking::RankingExpressionCustody;
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::{SymbolKind, SymbolNameRef};
+        use terminal_check_tables::RefusalReason::Unsupported;
+
+        let id = MachineId::new(1).unwrap();
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let mut children = symbols
+            .insert_children(
+                root,
+                [
+                    (SymbolKind::Machine, SymbolNameRef::Static("loop_fn")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("flag")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("big")),
+                ],
+            )
+            .handles();
+        let machine_sym = children.next().unwrap();
+        let flag_sym = children.next().unwrap();
+        let big_sym = children.next().unwrap();
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let mut flag_members = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member(&mut flag_members, Identifier::generated("flag"));
+        let mut big_members = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member(&mut big_members, Identifier::generated("big"));
+        let flag_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath {
+                symbol: flag_sym,
+                members: flag_members,
+                ..TableNamePath::default()
+            }));
+        let big_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath {
+                symbol: big_sym,
+                members: big_members,
+                ..TableNamePath::default()
+            }));
+        let range_expr =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Range(TableRangeExpression {
+                    start: flag_expr,
+                    end: flag_expr,
+                    end_inclusive: true,
+                }));
+
+        // Unknown catalog RankingViewId reports ForeignIdentity.
+        let mut program = Program::new(&typed, false);
+        assert_eq!(
+            program
+                .apply_builtin_view(id, &[], RankingViewId(99), false, &[], &[], &mut Vec::new())
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // `substitute_measure_slot` substitutes Slot(0) and returns None on unsupported kinds.
+        let subject = Expression {
+            call_context: None,
+            source: crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            kind: ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(0)),
+            result: Some(ValueType::plain(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+            ))),
+        };
+        let slot0 = Expression {
+            kind: ExpressionKind::Slot(0),
+            ..subject.clone()
+        };
+        let bool_body = Expression {
+            kind: ExpressionKind::Boolean(true),
+            result: Some(ValueType::plain(ScalarType::Boolean)),
+            ..subject.clone()
+        };
+        assert_eq!(substitute_measure_slot(&slot0, &subject), Some(subject));
+        assert_eq!(substitute_measure_slot(&bool_body, &slot0), None);
+
+        // BoundedRange ranking classifies non-integer carrier (`bool`) as Violation
+        // and unbounded mathematical integer (`Int`) as Unsupported.
+        let mut machine = Machine {
+            symbol: machine_sym,
+            ..Machine::default()
+        };
+        machine.termination_plan.implementation_witness =
+            Some(source_declarations::RankingWitness {
+                subjects: vec!["x".to_owned()],
+                rank_range: Some(source_declarations::RankRange {
+                    floor: "0".to_owned(),
+                    ceiling: "1".to_owned(),
+                    ceiling_inclusive: true,
+                }),
+                ..Default::default()
+            });
+        let slots = [
+            Slot {
+                symbol: flag_sym,
+                value_type: ValueType::plain(ScalarType::Boolean),
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+            Slot {
+                symbol: big_sym,
+                value_type: ValueType::plain(ScalarType::Integer(IntegerType::unbounded(
+                    IntegerSign::Signed,
+                ))),
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+        ];
+
+        let mut typed_bool = typed.clone();
+        typed_bool
+            .ranking_expression_custody
+            .push(RankingExpressionCustody {
+                machine: machine_sym,
+                subjects: vec![flag_expr],
+                view: RankingViewSelection::Unresolved,
+                view_arguments: Vec::new(),
+                rank_range: Some(range_expr),
+            });
+        let mut program = Program::new(&typed_bool, false);
+        assert_eq!(
+            program.ranking(id, &machine, &slots).unwrap_err().reason,
+            Violation
+        );
+
+        let mut typed_int = typed;
+        typed_int
+            .ranking_expression_custody
+            .push(RankingExpressionCustody {
+                machine: machine_sym,
+                subjects: vec![big_expr],
+                view: RankingViewSelection::Unresolved,
+                view_arguments: Vec::new(),
+                rank_range: Some(range_expr),
+            });
+        let mut program = Program::new(&typed_int, false);
+        assert_eq!(
+            program.ranking(id, &machine, &slots).unwrap_err().reason,
+            Unsupported
         );
     }
 }

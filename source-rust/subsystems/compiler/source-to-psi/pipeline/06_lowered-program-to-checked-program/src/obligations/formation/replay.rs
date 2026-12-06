@@ -126,6 +126,14 @@ pub fn prepare_replay<'source>(
                 .machine(candidate)
                 .and_then(|m| m.declaration.as_ref())
                 .map_or(terminal_psi::TerminalIdentityIndex::ABSENT, |d| d.callable);
+            // A selected boundary access route matches both the provider's
+            // identity and its declaration. The installed selection already
+            // interns its identity; an unselected candidate may have no index.
+            let provider_identity = elaboration
+                .module
+                .identities
+                .index_of(&source.provider_identity)
+                .unwrap_or(terminal_psi::TerminalIdentityIndex::ABSENT);
             elaboration.module.interfaces.provider_candidates.push(
                 terminal_psi::ProviderCandidateConformance {
                     boundary: source.boundary,
@@ -134,7 +142,7 @@ pub fn prepare_replay<'source>(
                     declaration_application: terminal_psi::TerminalIdentityIndex::ABSENT,
                     receiving_application: terminal_psi::TerminalIdentityIndex::ABSENT,
                     receiving_region_arguments: Vec::new(),
-                    provider_identity: source.declaration.identity(),
+                    provider_identity,
                     provider_declaration: source.declaration.clone(),
                     candidate_identity: callable,
                     source_candidate_identity: callable,
@@ -147,6 +155,16 @@ pub fn prepare_replay<'source>(
         }
     } else {
         elaboration.module.interfaces.provider_candidates = saved_provider_candidates.clone();
+    }
+    // Final publication excludes ambiguous native/Omega bindings from closed
+    // provider proofs. Preserve the same refusal while the native candidate
+    // has only a checked-source intent and its published table is still empty.
+    for native in &elaboration.external_provider_candidates {
+        for candidate in &mut elaboration.module.interfaces.provider_candidates {
+            if candidate.boundary == native.requirement {
+                candidate.provider_identity = terminal_psi::TerminalIdentityIndex::ABSENT;
+            }
+        }
     }
     // The structural judgment below reads the membership facts this scalar
     // judgment proves for the same unedited module and bodies.
@@ -258,8 +276,11 @@ pub fn prepare_replay<'source>(
     // A record formal, result or field in a domain is a contract of the
     // lowered form, judged here before anything is inferred from it.
     use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships;
-    let generic_shape_result =
-        validate_generic_shape_with_memberships(&memberships, &elaboration.static_reach_parameters);
+    let generic_shape_result = validate_generic_shape_with_memberships(
+        &memberships,
+        &elaboration.static_reach_parameters,
+        &elaboration.witness_boundary_conformances,
+    );
     drop(memberships);
     let formation_result = match generic_shape_result {
         Ok(()) => Ok(module(

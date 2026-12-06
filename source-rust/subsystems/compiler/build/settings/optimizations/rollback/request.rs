@@ -27,6 +27,14 @@ impl OptimizationRollback {
         Self::new(requested_disabled)
     }
 
+    /// Request rollback of every optimization in the closed catalog (`--no-opt`).
+    pub fn disable_all() -> Self {
+        Self {
+            requested_disabled: OptimizationSelections::new(Optimization::ALL)
+                .expect("closed optimization catalog has no duplicates"),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.requested_disabled.is_empty()
     }

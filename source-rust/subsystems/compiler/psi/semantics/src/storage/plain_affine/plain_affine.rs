@@ -401,7 +401,7 @@ struct Root {
     /// Tracked in availability walks (even for copyable reference-bearing types).
     affine: bool,
     multiplicity: terminal_psi::StructuralMultiplicity,
-    /// True when the root is nonlinear, unqualified, and claim-free (grants no loan access).
+    /// True when a whole replacement can restore this owned root without a separate custody or access obligation.
     whole_restoration: bool,
     /// Tracks whether decomposition can end a wrapper or must keep qualifications/claims.
     decomposition: Decomposition,

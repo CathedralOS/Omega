@@ -343,10 +343,21 @@ pub(crate) fn boundary_call_write_effect_for_row(
         return ProviderWriteEffect::None;
     }
 
+    // Waiting on a copied integer hands the provider no caller storage.
+    // The published service and synchronous-entry ceilings are checked below.
+    let numeric = |scalar| matches!(scalar, semantic_vocabulary::ScalarType::Integer(integer)
+        if !integer.is_address());
+    let waits_without_storage = structural_arguments.is_empty()
+        && declaration.scalar_parameters.iter().copied().all(numeric)
+        && match &declaration.result {
+            terminal_psi::BoundaryMachineResult::Unit => true,
+            terminal_psi::BoundaryMachineResult::Scalar(result) => numeric(result.scalar_type),
+            _ => false,
+        };
     let is_plain_provider = declaration.declaration.as_ref().is_some_and(|decl| {
         decl.execution == terminal_psi::CheckedBoundaryExecution::Provider
             && !decl.source.published_may_suspend
-            && !decl.source.published_may_block
+            && (!decl.source.published_may_block || waits_without_storage)
     });
     let non_escaping_header = declaration.published_service_ceiling.is_empty()
         && declaration.fixed_service_reach.is_empty()
@@ -401,10 +412,59 @@ pub(crate) fn boundary_call_write_effect_for_row(
 /// across all targets in `module` to a single checked Omega provider machine in
 /// `module.machines` (with no competing external provider and exact signature
 /// agreement), return that machine's ID for write-frame inference.
-fn selected_checked_provider_body(
+pub(crate) fn selected_checked_provider_body(
     module: &TerminalModule,
     declaration: &BoundaryMachineDeclaration,
 ) -> Option<semantic_vocabulary::MachineId> {
+    let mut chosen = None;
+    selected_provider_choices(module, declaration, |_, identity, provider| {
+        let key = (identity, provider);
+        match chosen {
+            Some(previous) if previous != key => None,
+            _ => {
+                chosen = Some(key);
+                Some(())
+            }
+        }
+    })?;
+    let (identity, provider) = chosen?;
+    checked_candidate_body(module, declaration, identity, provider)
+}
+
+/// An access check can judge each installed implementation independently.
+/// Memory summaries that require a single callee still go through
+/// `selected_checked_provider_body`.
+pub(crate) fn selected_checked_provider_bodies(
+    module: &TerminalModule,
+    declaration: &BoundaryMachineDeclaration,
+) -> Option<Vec<semantic_vocabulary::MachineId>> {
+    let mut installations = std::collections::BTreeMap::new();
+    selected_provider_choices(module, declaration, |target, identity, provider| {
+        let key = (identity, provider);
+        match installations.insert(target, key) {
+            Some(previous) if previous != key => None,
+            _ => Some(()),
+        }
+    })?;
+    let providers: std::collections::BTreeSet<_> = installations.into_values().collect();
+    let mut bodies = Vec::with_capacity(providers.len());
+    for (identity, provider) in providers {
+        bodies.push(checked_candidate_body(module, declaration, identity, provider)?);
+    }
+    bodies.sort_unstable();
+    bodies.dedup();
+    Some(bodies)
+}
+
+fn selected_provider_choices<'a>(
+    module: &'a TerminalModule,
+    declaration: &BoundaryMachineDeclaration,
+    mut visit: impl FnMut(
+        &'a str,
+        terminal_psi::TerminalIdentityIndex,
+        terminal_psi::TerminalIdentityIndex,
+    ) -> Option<()>,
+) -> Option<()> {
     if !declaration
         .declaration
         .as_ref()
@@ -428,7 +488,7 @@ fn selected_checked_provider_body(
         .find(|service| service.id == service_id)?
         .identity;
     let service_text = module.identities.text(service_identity)?;
-    let mut chosen_provider = None;
+    let mut matched = false;
     for choice in &module.interfaces.provider_selections {
         let Ok(schema) =
             module.service_schema(choice.schema_declaration, choice.schema_application)
@@ -444,14 +504,18 @@ fn selected_checked_provider_body(
         if !covers_service {
             continue;
         }
-        let key = (choice.provider_identity, choice.provider_declaration);
-        match chosen_provider {
-            None => chosen_provider = Some(key),
-            Some(previous) if previous == key => {}
-            Some(_) => return None,
-        }
+        visit(&choice.target, choice.provider_identity, choice.provider_declaration)?;
+        matched = true;
     }
-    let (provider_identity, provider_declaration) = chosen_provider?;
+    matched.then_some(())
+}
+
+fn checked_candidate_body(
+    module: &TerminalModule,
+    declaration: &BoundaryMachineDeclaration,
+    provider_identity: terminal_psi::TerminalIdentityIndex,
+    provider_declaration: terminal_psi::TerminalIdentityIndex,
+) -> Option<semantic_vocabulary::MachineId> {
     let mut candidates = module
         .interfaces
         .provider_candidates

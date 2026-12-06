@@ -113,7 +113,7 @@ machine inventory_system_append_item(inventory: @mutable |items|::Inventory,
 
     machine append_item_at(inventory: @mutable |items|::Inventory,
         kind: |items|::ItemKind,
-        index: u64 in |numeric_policy|::Wrapping) {
+        index: u64 in |numeric_policy|::Wrapping) requires index < 32 {
         inventory.items[index as - |numeric_policy|::Wrapping] = |items|::InventoryItem { kind: kind, count: 1u32 as + |numeric_policy|::Wrapping };
         inventory.item_count = inventory.item_count + 1;
     }

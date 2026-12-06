@@ -79,6 +79,15 @@ fn graph_unavailable(module: &TerminalModule, error: DescriptorGraphError) -> Re
             obligation: None,
         };
     }
+    if matches!(error, DescriptorGraphError::MissingOrAmbiguousMachine(_)) {
+        return crate::publication::identity(
+            error.machine(),
+            format!(
+                "executable borrowed-storage closure cannot be reconstructed: {}",
+                error.in_module(module)
+            ),
+        );
+    }
     let mut refusal = refuse(
         error.machine(),
         error

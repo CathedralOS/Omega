@@ -191,7 +191,11 @@ impl<'t> Program<'t> {
                 .iter()
                 .zip(&alternative.arguments)
                 .filter_map(|(parameter, argument)| match argument {
-                    crate::read::AlternativeArgument::Closed(reference) => {
+                    crate::read::AlternativeArgument::Written(reference)
+                        if crate::source_state::domain::index_argument_is_closed(
+                            self.typed, *reference,
+                        ) =>
+                    {
                         Some((parameter.symbol, *reference))
                     }
                     _ => None,

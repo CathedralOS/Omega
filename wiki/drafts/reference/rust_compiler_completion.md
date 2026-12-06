@@ -110,13 +110,23 @@ pass the same options to the producer. The sample gate records them in the
 nested control in the source snapshot and invalidate the reviewed identity.
 [Local Build inputs](../../spec/build/command_line.md#local-build-inputs)
 
-After the producer exits, run `omega run --target <target> <program.psi>`
-from the receiving directory. For a program that needs installed package providers, such as system
-console output, set `OMEGA_HOST_PACKAGE_LOCK` to the absolute path of the
-receiving host's reviewed package lock and `OMEGA_HOST_PACKAGE_LOCK_BLAKE3` to
-the 64-digit hexadecimal BLAKE3 digest the host approved for that file. Compare
-the guest's stdout, stderr, and exit status with the native run. Record the
-target and lock digest with the result. [Loading and preparation](../../spec/build/embedding.md#loading-and-preparation)
+Record the manifest ID printed by the producer. After it exits, run
+`omega run --target <target> --trusted-artifact <manifest-id> --outputs <observations> <program.psi>`
+from the receiving directory. For a program that needs installed providers,
+such as system console output, set `OMEGA_HOST_PACKAGE_LOCK` to the absolute
+path of the receiving host's reviewed lock and `OMEGA_HOST_PACKAGE_LOCK_BLAKE3`
+to the 64-digit hexadecimal BLAKE3 digest the host approved for that file.
+
+Publish a native executable from the same saved program with
+`omega --target <target> --trusted-artifact <manifest-id> --build-dir <native-out> <program.psi>`.
+Run it with the same input. Compare its stdout, stderr and termination with
+`stdout`, `stderr` and `termination.tsv` in the Psi observation directory.
+Record the manifest ID, target and
+host lock digest (if used) with the result. If
+preparation reports `has no provider on target`, compare the package owner and
+operation in the diagnostic with the reviewed binding for that target. Two
+revisions can publish the same console operation under different package owners.
+[Loading and preparation](../../spec/build/embedding.md#loading-and-preparation)
 
 Publication fixes must test a standalone consumer without live producer source
 objects, keeping exact applications, borrows, writes, and proof dependencies.
@@ -137,7 +147,7 @@ running tests.
 | Runner | Product identity | Required native observation |
 | --- | --- | --- |
 | Linux x86-64 | `linux_x86_64` | Execute emitted ELF x86-64 programs. |
-| Linux AArch64 | `linux_arm64` | Execute emitted ELF AArch64 programs (if emulated, record emulator and version). |
+| Linux AArch64 | `linux_arm64` | Execute emitted ELF AArch64 programs. For QEMU on Linux, run `qemu-aarch64 <native-out>/omega-program`. For emulated runs, record the host architecture, emulator and version (e.g. `qemu-aarch64 --version`). |
 | macOS AArch64 | `macos_arm64` | Execute emitted Mach-O AArch64 programs. |
 | macOS x86-64 | `macos_x86_64` | Execute emitted Mach-O x86-64 programs. |
 | Windows x86-64 | `windows_x86_64` | Execute emitted PE x86-64 programs. |

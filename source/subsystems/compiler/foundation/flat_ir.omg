@@ -97,6 +97,7 @@ public const ARITH_TRAP: u64 = 3;  // Trapping (runtime `ud2` + CRASH_TRAP site)
 
 public const CLEANUP_CONFLICT: u64 = 18446744073709551615;
 
+public const INST_FIELD_ASSUMPTION: u8 = 128; // OP_ASSUME arg1 names the projected loan whose field supplies this predicate.
 public const INST_ERASED: u8 = 1; // Proof-only instruction (checked in Pass 3, skipped in Pass 4).
 public const INST_ACK_SUSPEND: u8 = 2;      // Call site written with `suspends` / `suspends?`.
 public const INST_ACK_BLOCK: u8 = 4;        // Call site written with `blocks` / `blocks?`.
@@ -613,8 +614,14 @@ public machine find_in_kw_offset(src: @[u8], start: u64, len: u64) -> u64 termin
 
 // Parse comma-separated domain names in `src[s..e]` for `base_ty` and return combined ancestor_mask (0 on error).
 public machine resolve_domain_list_mask(src: @[u8], prog: @|arena|::ProgramArena, base_ty: u16, s: u64, e: u64) -> u64 terminates? {
+    resolve_domain_list_mask_in_file(src, prog, base_ty, s, e, 0)
+}
+
+// A declaration-owned spelling resolves each name against that file and its imports.
+// A zero owner preserves the unscoped lookup for the raw carrier readers.
+public machine resolve_domain_list_mask_in_file(src: @[u8], prog: @|arena|::ProgramArena, base_ty: u16, s: u64, e: u64, file: u64) -> u64 terminates? {
     transition s <= e && e <= src.length {
-        true -> walk(src, prog, base_ty, s, e, 0),
+        true -> walk(src, prog, base_ty, s, e, 0, file),
         _ -> 0
     }
     machine skip_ws_dl(src: @[u8], i: u64, e: u64) -> u64
@@ -661,22 +668,47 @@ public machine resolve_domain_list_mask(src: @[u8], prog: @|arena|::ProgramArena
             }
         }
     }
-    machine walk(src: @[u8], prog: @|arena|::ProgramArena, base_ty: u16, cur: u64, e: u64, acc: u64) -> u64
+    machine declared_bit(src: @[u8], prog: @|arena|::ProgramArena, carrier: u16, start: u64, len: u64, file: u64) -> u8 terminates? {
+        let name: |arena|::QualNameSpan = |arena|::split_file_qual_span(src, start, len);
+        let target: u64 = match name.is_qual {
+            true -> |arena|::resolve_file_alias(src, prog, file, name.alias_s, name.alias_l),
+            _ -> file
+        };
+        let bit: u8 = lookup_domain_bit_in_file(src, prog, carrier, name.name_s, name.name_l, target);
+        transition bit >= 4 && bit < 64 && file > 0 && file < 64 && target > 0 && target < 64 {
+            true -> visible(prog, carrier, file, target, bit),
+            _ -> 0
+        }
+    }
+    machine visible(prog: @|arena|::ProgramArena, carrier: u16, file: u64, target: u64, bit: u8) -> u8
+    requires file < 64, target < 64, bit < 64 terminates? {
+        let dom: |arena|::DomainEntry = prog.domains[bit as u64];
+        let did: u64 = dom.decl_id;
+        transition dom.carrier_ty == carrier && did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].file_id == target
+            && (prog.mods.file_pkg_id[file] == prog.mods.file_pkg_id[target] || (prog.decls[did].flags & |arena|::FLAG_PUBLIC) != 0) {
+            true -> bit, _ -> 0
+        }
+    }
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, base_ty: u16, cur: u64, e: u64, acc: u64, file: u64) -> u64
     requires cur <= e, e <= src.length terminates? {
         let raw_s0: u64 = skip_ws_dl(src, cur, e);
         let s0: u64 = match raw_s0 <= e { true -> raw_s0, _ -> e };
         transition s0 < e {
-            true -> one(src, prog, base_ty, s0, e, acc),
+            true -> one(src, prog, base_ty, s0, e, acc, file),
             _ -> acc
         }
     }
-    machine one(src: @[u8], prog: @|arena|::ProgramArena, base_ty: u16, s0: u64, e: u64, acc: u64) -> u64
+    machine one(src: @[u8], prog: @|arena|::ProgramArena, base_ty: u16, s0: u64, e: u64, acc: u64, file: u64) -> u64
     requires s0 < e, e <= src.length terminates? {
         let raw_c: u64 = scan_comma_dl(src, s0, e);
         let c_pos: u64 = match raw_c >= s0 && raw_c <= e { true -> raw_c, _ -> e };
         let raw_te: u64 = trim_end_dl(src, s0, c_pos);
         let te: u64 = match raw_te >= s0 && raw_te <= c_pos { true -> raw_te, _ -> s0 };
-        let bit: u8 = match te > s0 { true -> lookup_domain_bit(src, prog, base_ty, s0, te - s0), _ -> 0 };
+        let bit: u8 = match {
+            te <= s0 -> 0,
+            file == 0 -> lookup_domain_bit(src, prog, base_ty, s0, te - s0),
+            _ -> declared_bit(src, prog, base_ty, s0, te - s0, file)
+        };
         let add_m: u64 = match bit == |arena|::DOM_BIT_FINITE {
             true -> match is_float_type(base_ty) { true -> |arena|::DOM_MASK_FINITE, _ -> 0 },
             _ -> match bit > 0 && (bit as u64) < 64 {
@@ -689,7 +721,7 @@ public machine resolve_domain_list_mask(src: @[u8], prog: @|arena|::ProgramArena
         };
         let next_cur: u64 = match c_pos < e { true -> c_pos + 1, _ -> e };
         transition add_m != 0 && next_cur <= e {
-            true -> walk(src, prog, base_ty, next_cur, e, acc | add_m),
+            true -> walk(src, prog, base_ty, next_cur, e, acc | add_m, file),
             _ -> 0
         }
     }
@@ -1328,6 +1360,13 @@ public data SuspensionCrossing [copy] {
     reply_tag: u32;
 }
 
+public data FieldBorrow [copy] {
+    carrier: u16;
+    view_place: u16; // Erased address of the actual field for post-call observations.
+    domains: u64;
+    restored_at: u16; // Last proof at a direct writable call handback.
+}
+
 public data FlatIR {
     // Lowered IR for one machine (reset between machines):
     borrowed_array_params: [bool; 128]; // For these places, elem_type and field_count describe the referent array.
@@ -1344,7 +1383,7 @@ public data FlatIR {
     val_count: u64;       // Always <= 1023.
     insts: [Inst; 1024];   // :IrSentinelZero — live entries 1..=inst_count.
     inst_flags: [u8; 1024]; // Parallel INST_* flags (INST_ERASED = 1, INST_ACK_SUSPEND = 2, INST_ACK_BLOCK = 4).
-    field_borrow_carriers: [u16; 1024]; // Referent TypeId for a projected borrow created by source lowering.
+    field_borrows: [FieldBorrow; 1024]; // Projected referent and any declared storage debt.
     inst_contract: [u64; 1024]; // Parallel boundary contract DeclId for OP_CALL (0 = use callee DeclId).
     inst_invoke_bit: [u8; 1024]; // Parallel 1-based callback invoke bit (1..63, 0 = none).
     inst_count: u64;      // Always <= 1023.
@@ -1898,15 +1937,19 @@ public machine push_prop(ir: @mutable FlatIR, kind: u8, aux: u16, a: u32, b: u32
 }
 
 public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 terminates? {
+    push_place_for_carrier(ir, p, p.type_id, err_pos)
+}
+
+public machine push_place_for_carrier(ir: @mutable FlatIR, p: Place, carrier: u16, err_pos: u64) -> u64 terminates? {
     let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
     let es: u64 = scalar_byte_size(p.elem_type);
     transition {
-        p.type_id == TY_ARRAY && es <= 1 && fc <= 16777216 -> push_place_sized(ir, p, fc, scalar_align(p.elem_type), err_pos),
-        p.type_id == TY_ARRAY && fc <= 2097152 && es <= 8  -> push_place_sized(ir, p, es * fc, scalar_align(p.elem_type), err_pos),
-        is_simd_type(p.type_id)                         -> push_place_sized(ir, p, 16, 16, err_pos),
-        p.type_id == TY_SLICE && p.kind == PLACE_PARAM  -> push_place_sized(ir, p, 24, 8, err_pos),
-        p.type_id == TY_SLICE                           -> push_place_sized(ir, p, 16, 8, err_pos),
-        _                                               -> push_place_sized(ir, p, scalar_byte_size(p.type_id), scalar_align(p.type_id), err_pos)
+        carrier == TY_ARRAY && es <= 1 && fc <= 16777216 -> push_place_sized(ir, p, fc, scalar_align(p.elem_type), err_pos),
+        carrier == TY_ARRAY && fc <= 2097152 && es <= 8  -> push_place_sized(ir, p, es * fc, scalar_align(p.elem_type), err_pos),
+        is_simd_type(carrier)                         -> push_place_sized(ir, p, 16, 16, err_pos),
+        carrier == TY_SLICE && p.kind == PLACE_PARAM  -> push_place_sized(ir, p, 24, 8, err_pos),
+        carrier == TY_SLICE                           -> push_place_sized(ir, p, 16, 8, err_pos),
+        _                                               -> push_place_sized(ir, p, scalar_byte_size(carrier), scalar_align(carrier), err_pos)
     }
 }
 
@@ -1939,7 +1982,7 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 te
         ir.insts[next] = ins;
         ir.inst_flags[next] = ir.erased_mode;
         ir.inst_contract[next] = 0;
-        ir.field_borrow_carriers[next] = TY_NONE;
+        ir.field_borrows[next] = FieldBorrow { .. };
         ir.inst_invoke_bit[next] = 0;
         ir.inst_count = next;
         match ins.op {
@@ -2188,6 +2231,7 @@ public machine observed_place_unchanged(ir: @FlatIR, first: u64, end: u64) -> bo
         let reads: bool = erased_snap || op == OP_READ || op == OP_FIELD_READ || op == OP_DEREF_READ || op == OP_DEREF_FIELD_READ
             || op == OP_INDEX_READ || op == OP_SLICE_READ || op == OP_SLICE_LEN || op == OP_MAKE_SLICE || op == OP_MAKE_SUBSLICE || op == OP_BYTE_OBS
             || op == OP_BORROW || op == OP_BORROW_FIELD || op == OP_REBORROW
+            || op == OP_DOMAIN_ASSERT || op == OP_PROOF_ASSUME || op == OP_PROOF_ASSERT
             || op == OP_ADMIT_DOMAIN || op == OP_STRIP_DOMAIN || op == OP_ASSUME || op == OP_ASSERT_REQ || op == OP_ASSERT_ENS;
         let scalar: bool = op == OP_CONST_INT || op == OP_CMP_LT || op == OP_CMP_LE || op == OP_CMP_EQ || op == OP_CMP_NEQ
             || op == OP_LOG_AND || op == OP_LOG_OR || op == OP_LOG_NOT || op == OP_CAST
@@ -2198,4 +2242,69 @@ public machine observed_place_unchanged(ir: @FlatIR, first: u64, end: u64) -> bo
             true -> observed_place_unchanged(ir, i + 1, end), false -> false
         }
     }
+}
+
+public machine block_start(body: @FlatIR, at: u64, b: u64) -> u64 terminates? {
+    transition b > 0 && b <= body.block_count && b < 512 {
+        true -> inspect(body, at, b),
+        _ -> 0
+    }
+    machine inspect(body: @FlatIR, at: u64, b: u64) -> u64 requires b < 512 terminates? {
+        let blk: Block = body.blocks[b];
+        transition blk.first_inst > 0 && blk.first_inst <= at && at <= blk.term_inst {
+            true -> blk.first_inst,
+            _ -> block_start(body, at, b + 1)
+        }
+    }
+}
+
+public machine defining_inst(body: @FlatIR, value: u64, before: u64) -> u64 terminates? {
+    let def: u64 = match value > 0 && value <= body.val_count && value < MAX_VALS {
+        true -> body.vals[value].def_inst, _ -> 0
+    };
+    transition def > 0 && def < before && def < MAX_INSTS && body.insts[def].dst == value {
+        true -> def, _ -> 0
+    }
+}
+
+// Follow the definitions of a local view descriptor within this block. Its
+// construction remains identifiable after a copy through a local binding.
+public machine local_view_binding(body: @FlatIR, place: u64, first: u64, before: u64) -> u64 terminates? {
+    transition place > 0 && place <= body.place_count && place < MAX_PLACES && body.places[place].kind == PLACE_LOCAL
+        && body.places[place].type_id == TY_SLICE && first > 0 && before > first && before <= MAX_INSTS {
+        true -> inspect(body, place, first, before - 1), _ -> 0
+    }
+    machine inspect(body: @FlatIR, place: u64, first: u64, i: u64) -> u64
+    requires i < MAX_INSTS terminates? {
+        let op: Inst = body.insts[i];
+        transition {
+            op.op == OP_STORE && op.dst == place -> op.arg0,
+            observed_place_unchanged(body, i, i + 1) || op.op == OP_NOP -> local_view_binding(body, place, first, i),
+            _ -> 0
+        }
+    }
+}
+
+public machine view_producer(body: @FlatIR, value: u64, first: u64, before: u64) -> u64 terminates? {
+    let def: u64 = defining_inst(body, value, before);
+    transition first > 0 && def >= first && def < MAX_INSTS {
+        true -> inspect(body, first, def, body.insts[def]), _ -> 0
+    }
+    machine inspect(body: @FlatIR, first: u64, i: u64, op: Inst) -> u64 terminates? {
+        transition {
+            op.op == OP_MAKE_SLICE || op.op == OP_MAKE_SUBSLICE -> i,
+            op.op == OP_READ -> view_producer(body, local_view_binding(body, op.arg0, first, i), first, i),
+            op.op == OP_ADMIT_DOMAIN || op.op == OP_STRIP_DOMAIN -> view_producer(body, op.arg0, first, i),
+            _ -> 0
+        }
+    }
+}
+
+// Saving a descriptor in an independent local cannot alter the viewed bytes.
+public machine byte_contents_unchanged(body: @FlatIR, backing: u64, i: u64) -> bool
+requires i < MAX_INSTS terminates? {
+    let op: Inst = body.insts[i];
+    let descriptor: bool = op.op == OP_STORE && op.dst > 0 && op.dst < MAX_PLACES && op.dst != backing
+        && body.places[op.dst].kind == PLACE_LOCAL && body.places[op.dst].type_id == TY_SLICE;
+    descriptor || op.op == OP_NOP || observed_place_unchanged(body, i, i + 1)
 }

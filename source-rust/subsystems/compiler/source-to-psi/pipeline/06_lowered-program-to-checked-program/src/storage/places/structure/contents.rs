@@ -845,7 +845,7 @@ impl crate::Bindings for EntryOwner<'_, '_> {
                 .bind_alignment(self.tables, &actual, location, ty);
         }
         let entry = ProgramPoint::BlockEntry(self.storage.lowered.entry);
-        for step in path {
+        for (offset, step) in path.iter().enumerate() {
             let segment = match step {
                 semantic_vocabulary::ScalarReadProjection::Static(segment) => {
                     actual = extended(actual, std::slice::from_ref(segment))?;
@@ -860,12 +860,15 @@ impl crate::Bindings for EntryOwner<'_, '_> {
                     )));
                 }
                 semantic_vocabulary::ScalarReadProjection::Index(term) => {
+                    let crosses_referent = path[offset + 1..]
+                        .contains(&semantic_vocabulary::ScalarReadProjection::Referent);
                     super::super::reads::read_selectors::index_segment(
                         self.storage,
                         self.tables,
                         &actual,
                         term,
                         entry,
+                        crosses_referent,
                     )?
                 }
             };

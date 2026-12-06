@@ -525,7 +525,7 @@ machine route(source: Source) {{
 machine replace_scalar(value: @mutable u32) {{ }}
 "#
         )),
-        "call exclusive loan of an immutable binding while reading the body of `route`"
+        "exclusive loan of an immutable binding while reading the body of `route`"
     );
 }
 

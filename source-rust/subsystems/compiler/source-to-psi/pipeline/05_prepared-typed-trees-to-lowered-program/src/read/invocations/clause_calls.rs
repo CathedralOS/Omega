@@ -264,7 +264,7 @@ impl Program<'_> {
         let table = &typed.expression_table;
         let owner_state = typed
             .state_by_symbol(scope.owner)
-            .ok_or_else(unselected)?
+            .ok_or_else(|| identity(id, "clause owner state has no declaration row"))?
             .clone();
         let formals = typed
             .state_parameters(&owner_state)
@@ -338,7 +338,11 @@ impl Program<'_> {
                 continue;
             }
             if selected.replace(candidate).is_some() {
-                return Err(unselected());
+                return Err(crate::reject(
+                    id,
+                    crate::SourceOrigin::of(source),
+                    "ambiguous overloaded call in a clause",
+                ));
             }
         }
         let selected = selected.ok_or_else(unselected)?;
@@ -406,10 +410,18 @@ impl Program<'_> {
                 ),
             ));
         }
-        if !declaration.body_is_present || static_count != declaration.type_parameters.len() {
-            return unserved(
-                "called machine in a clause has an unbound input or operational effect",
-            );
+        if !declaration.body_is_present {
+            return Err(crate::reject(
+                id,
+                crate::SourceOrigin::of(source),
+                "called machine in a clause has no body to unfold",
+            ));
+        }
+        if static_count != declaration.type_parameters.len() {
+            return Err(identity(
+                id,
+                "called machine in a clause has an incomplete static argument binding",
+            ));
         }
         let body = state.returned_expression(typed);
         let parameters = typed.state_parameters(state);
@@ -476,7 +488,18 @@ impl Program<'_> {
                 actual_places.push(actual_place);
                 continue;
             }
-            if erased || borrowed.is_some() || parameter.is_mutable {
+            if parameter.is_mutable
+                || borrowed
+                    .as_ref()
+                    .is_some_and(|borrow| borrow.access != language_core::ReferenceAccess::Shared)
+            {
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(machine),
+                    "called machine in a clause cannot take a mutable or write-only parameter",
+                ));
+            }
+            if erased || borrowed.is_some() {
                 return unserved("called machine in a clause takes a non-value parameter");
             }
             match value_type {
@@ -602,9 +625,13 @@ impl Program<'_> {
                 }
                 continue;
             }
-            if contract.kind != crate::source_state::signature::SignatureContractKind::Requires
-                || contract.binding.is_some()
-            {
+            if contract.binding.is_some() {
+                return Err(identity(
+                    id,
+                    "contract in a clause helper has an unexpected result binding",
+                ));
+            }
+            if contract.kind != crate::source_state::signature::SignatureContractKind::Requires {
                 return unserved("called machine in a clause is not a closed, contract-free body");
             }
             for fact in typed.proof_facts.span_or_empty(contract.facts) {
@@ -1024,11 +1051,11 @@ impl Program<'_> {
         let (_, state) = self.declaration(id, machine)?;
         let body = state
             .returned_expression(typed)
-            .ok_or_else(|| unserved("synthesized comparison is not one value expression"))?;
+            .ok_or_else(|| identity(id, "synthesized comparison is not one value expression"))?;
         let parameters = typed.state_parameters(state);
         let arguments = typed.expression_table.expression_handles(call.arguments);
         if parameters.len() != 2 || arguments.len() != 2 {
-            return Err(unserved("synthesized comparison takes two operands"));
+            return Err(identity(id, "synthesized comparison takes two operands"));
         }
         let mut callee_slots = Vec::with_capacity(parameters.len());
         let mut actual_places = Vec::with_capacity(parameters.len());
@@ -1071,7 +1098,9 @@ impl Program<'_> {
                 || slot.borrowed != lent.then_some(language_core::ReferenceAccess::Shared)
                 || !same_type
             {
-                return Err(unserved(
+                return Err(crate::reject(
+                    id,
+                    crate::SourceOrigin::of(typed.expression_table.source_span(argument)),
                     "operand of a synthesized comparison differs from its parameter type",
                 ));
             }
@@ -1343,6 +1372,19 @@ impl Program<'_> {
         if let Some(provider_machine) = self.selected_boundary_provider_call(id, source, call)? {
             return Ok(provider_machine);
         }
+        let origin = source.map_or(
+            crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+            crate::SourceOrigin::of,
+        );
+        if call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(crate::reject(
+                id,
+                origin,
+                "call in a clause cannot acknowledge suspend or block",
+            ));
+        }
         let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
         if call.receiver.is_valid()
             || call.runtime_call.is_some()
@@ -1356,15 +1398,9 @@ impl Program<'_> {
             || call.installed_interrupt_operation.is_some()
             || call.layout_query.is_some()
             || call.native_code_layout.is_some()
-            || call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
         {
             return unserved("call in a clause with a receiver, evidence or another selection");
         }
-        let origin = source.map_or(
-            crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
-            crate::SourceOrigin::of,
-        );
         let target = call.target_symbol;
         if !target.is_valid() || !self.typed.symbols.symbols().nodes().is_valid(target) {
             return Err(crate::reject(
@@ -1472,7 +1508,14 @@ impl Program<'_> {
                 ),
             ));
         }
-        if !declaration.body_is_present || !declaration.type_parameters.is_empty() {
+        if !declaration.body_is_present {
+            return Err(crate::reject(
+                id,
+                self.declared_at(machine),
+                "called machine in a clause has no body to unfold",
+            ));
+        }
+        if !declaration.type_parameters.is_empty() {
             return unserved("called machine in a clause is not a closed, contract-free body");
         }
         let result = result(self, declaration, state)?;
@@ -1483,7 +1526,18 @@ impl Program<'_> {
         let mut bound = Vec::with_capacity(parameters.len());
         for (position, parameter) in parameters.iter().enumerate() {
             let (value_type, erased, borrowed) = self.formal(id, parameter)?;
-            if erased || borrowed.is_some() || parameter.is_mutable {
+            if parameter.is_mutable
+                || borrowed
+                    .as_ref()
+                    .is_some_and(|borrow| borrow.access != language_core::ReferenceAccess::Shared)
+            {
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(machine),
+                    "called machine in a clause cannot take a mutable or write-only parameter",
+                ));
+            }
+            if erased || borrowed.is_some() {
                 return unserved("called machine in a clause takes a non-value parameter");
             }
             let ValueType::Scalar(scalar_type, qualification) = value_type else {
@@ -1492,8 +1546,8 @@ impl Program<'_> {
             if qualification != Qualification::NONE {
                 return unserved("called machine in a clause takes a qualified parameter");
             }
-            let formal = ValueId::new(position as u64 + 1)
-                .ok_or_else(|| identity(id, "too many clause parameters"))?;
+            let formal =
+                ValueId::new(position as u64 + 1).expect("clause parameter ordinal + 1 is nonzero");
             bound.push((parameter.symbol, ScalarTerm::value(formal, scalar_type)));
         }
         Ok(Unfolded {
@@ -1602,8 +1656,10 @@ impl Program<'_> {
             .published()
             .is_some_and(|g| !g.promises_termination())
         {
-            return Err(unsupported(
-                "predicate dispatch has no termination guarantee",
+            return Err(crate::reject(
+                id,
+                self.declared_at(machine),
+                "predicate dispatch in a clause has no termination guarantee",
             ));
         }
         let statements = typed.statement_table.statements(state.statement_nodes);
@@ -1692,10 +1748,14 @@ impl Program<'_> {
             let StatementNode::LocalData(local) = statement else {
                 return Err(unsupported("effect in predicate dispatch"));
             };
-            if local.is_mutable
-                || !local.role.has_ordinary_initializer()
-                || !local.initial_value.is_valid()
-            {
+            if local.is_mutable {
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(machine),
+                    "mutable local in a clause predicate dispatch",
+                ));
+            }
+            if !local.role.has_ordinary_initializer() || !local.initial_value.is_valid() {
                 return Err(unsupported("non-value binding in predicate dispatch"));
             }
             if local.role == language_core::LocalBindingRole::DispatchSubject
@@ -1717,8 +1777,19 @@ impl Program<'_> {
                     ClauseUse::Scalar(expected.scalar()),
                 )?
                 .scalar(id)?;
-            if ty != expected || ty.qualification() != Qualification::NONE {
-                return Err(unsupported("predicate local differs from its scalar type"));
+            if ty != expected {
+                return Err(crate::reject(
+                    id,
+                    crate::SourceOrigin::of(
+                        typed.expression_table.source_span(local.initial_value),
+                    ),
+                    "predicate local differs from its declared scalar type",
+                ));
+            }
+            if ty.qualification() != Qualification::NONE {
+                return Err(unsupported(
+                    "predicate local carries a domain or arithmetic policy",
+                ));
             }
             self.retain_term_formation(id, [value.clone()])?;
             bindings.push((local.symbol, value));
@@ -1988,5 +2059,126 @@ impl Program<'_> {
             arms.push((*expr, premise));
         }
         Ok(Some(arms))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::machine::Machine;
+    use crate::source_state::state::State;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn synthesized_comparison_and_nonterminating_dispatch_classify_handoff_and_violation() {
+        let mut symbols = SymbolTableBuilder::new();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Machine, SymbolNameRef::Static("synth_eq")),
+                (SymbolKind::State, SymbolNameRef::Static("entry")),
+                (SymbolKind::Machine, SymbolNameRef::Static("nonterm")),
+                (SymbolKind::State, SymbolNameRef::Static("entry")),
+            ],
+        );
+        let synth_sym = children.handle_at(0);
+        let synth_state_sym = children.handle_at(1);
+        let nonterm_sym = children.handle_at(2);
+        let nonterm_state_sym = children.handle_at(3);
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let synth_states = typed.machine_states.insert_many([State {
+            symbol: synth_state_sym,
+            ..Default::default()
+        }]);
+        let nonterm_states = typed.machine_states.insert_many([State {
+            symbol: nonterm_state_sym,
+            ..Default::default()
+        }]);
+        let mut nonterm_machine = Machine {
+            symbol: nonterm_sym,
+            states: nonterm_states,
+            ..Default::default()
+        };
+        nonterm_machine.termination_plan.interface =
+            source_declarations::TerminationInterface::Published(
+                source_declarations::TerminationGuarantee::NoGuarantee,
+            );
+        typed.push_machine(Machine {
+            symbol: synth_sym,
+            states: synth_states,
+            body_is_present: false,
+            ..Default::default()
+        });
+        typed.push_machine(nonterm_machine);
+
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("1 is nonzero");
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: SymbolHandle::invalid(),
+            result: ResultTerm::Absent("no result"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+        let call = TableCallExpression::default();
+
+        // Bodyless synthesized comparison -> ForeignIdentity.
+        let synth_err = program
+            .unfold_synthesized_comparison(id, &scope, &call, synth_sym)
+            .expect_err("bodyless synthesized comparison must refuse as ForeignIdentity");
+        assert_eq!(synth_err.reason, RefusalReason::ForeignIdentity);
+
+        // Non-terminating predicate dispatch -> Violation.
+        let nonterm_err = program
+            .dispatch_proposition(id, &scope, nonterm_sym)
+            .expect_err("non-terminating predicate dispatch must reject as Violation");
+        assert_eq!(nonterm_err.reason, RefusalReason::Violation);
+
+        // Missing clause owner state in scoped_overload -> ForeignIdentity.
+        let owner_err = program
+            .scoped_overload(id, &scope, source_text::SourceSpan::default(), &[], &call)
+            .expect_err("missing owner state must refuse as ForeignIdentity");
+        assert_eq!(owner_err.reason, RefusalReason::ForeignIdentity);
+
+        // Operational acknowledgement on a clause call -> Violation.
+        let mut ack_call = TableCallExpression::default();
+        ack_call.operational_acknowledgement.acknowledges_suspend = true;
+        let ack_err = program
+            .selected_clause_machine(id, None, &ack_call)
+            .expect_err("clause call acknowledging suspend must reject as Violation");
+        assert_eq!(ack_err.reason, RefusalReason::Violation);
+
+        // Bodyless machine in unfold_machine and unfold_definition -> Violation.
+        let unfold_err = program
+            .unfold_machine(
+                id,
+                &scope,
+                source_text::SourceSpan::default(),
+                &[],
+                &call,
+                synth_sym,
+            )
+            .err()
+            .expect("bodyless machine in unfold_machine must reject as Violation");
+        assert_eq!(unfold_err.reason, RefusalReason::Violation);
+        assert!(unfold_err.detail.contains("no body to unfold"));
+
+        let def_err = program
+            .unfold_definition(id, synth_sym, synth_sym, |_, _, _| Ok(()))
+            .err()
+            .expect("bodyless machine in unfold_definition must reject as Violation");
+        assert_eq!(def_err.reason, RefusalReason::Violation);
+        assert!(def_err.detail.contains("no body to unfold"));
     }
 }

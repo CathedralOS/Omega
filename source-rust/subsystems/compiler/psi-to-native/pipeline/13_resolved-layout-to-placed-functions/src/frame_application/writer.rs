@@ -70,6 +70,7 @@ impl<'a> FrameWriter<'a> {
             | Control::OperationTrap { .. }
             | Control::EliminateEmpty { .. }
             | Control::Crash { .. }
+            | Control::PrivilegeExit { .. }
             | Control::InternalCall {
                 owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
                 ..

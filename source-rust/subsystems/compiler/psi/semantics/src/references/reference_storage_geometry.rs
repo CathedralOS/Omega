@@ -115,13 +115,16 @@ fn scalar_placement(
             carrier_geometry(carriers.pointer_byte_size, carriers.pointer_byte_alignment)
         }
         ScalarType::Integer(integer) => {
-            let integer = semantic_vocabulary::ClosedIntegerType::try_from(integer)
-                .map_err(|_| StorageGeometryError::UnsupportedScalar(scalar))?;
-            let layout = integer_geometry(integer.bits())
+            let layout = semantic_vocabulary::ClosedIntegerType::try_from(integer)
+                .ok()
+                .and_then(|closed| integer_geometry(closed.bits()))
                 .ok_or(StorageGeometryError::UnsupportedScalar(scalar))?;
             Ok((layout.byte_size, layout.byte_alignment))
         }
-        _ => scalar_geometry(scalar).ok_or(StorageGeometryError::UnsupportedScalar(scalar)),
+        ScalarType::Boolean => Ok((1, 1)),
+        ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => Ok((4, 4)),
+        ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => Ok((8, 8)),
+        ScalarType::Callable(_) => Ok((8, 8)),
     }
 }
 
@@ -158,11 +161,26 @@ fn field_geometry<'types>(
         }
         return byte_sequence_geometry(carrier, carriers).map(Some);
     }
-    let child = field
-        .field_type
-        .as_structural()
-        .ok_or(StorageGeometryError::UnsupportedField)?;
-    geometry(types, child, active, carriers, records, extents)
+    match field.field_type {
+        StructuralFieldType::Structural(child) => {
+            geometry(types, child, active, carriers, records, extents)
+        }
+        // Callers skip erased-relevance fields before requesting physical
+        // layout; a live field carrying `Erased` storage is malformed.
+        StructuralFieldType::Erased { .. } => {
+            Err(StorageGeometryError::InvalidRecordStorage(owner))
+        }
+        StructuralFieldType::Scalar(_)
+        | StructuralFieldType::Atomic(_)
+        | StructuralFieldType::AtomicBoundedInteger(_)
+        | StructuralFieldType::BoundedInteger(_)
+        | StructuralFieldType::RefinedScalar(_)
+        | StructuralFieldType::IeeeFloat(_)
+        | StructuralFieldType::ByteSequence(_)
+        | StructuralFieldType::PredicateByteSequence { .. } => {
+            unreachable!("scalar and byte sequence fields are handled above")
+        }
+    }
 }
 
 pub use terminal_psi::layouts::record_storage::{RecordStorageResolver, StorageGeometryError};
@@ -1047,7 +1065,9 @@ where
                 Some(self.records.realization(root, *application)?)
             }
             StructuralRecordStorage::Packed | StructuralRecordStorage::Authored(_) => None,
-            _ => return Err(StorageGeometryError::UnsupportedType(root)),
+            StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_) => {
+                return Err(StorageGeometryError::UnsupportedType(root));
+            }
         };
         let mut output = Vec::with_capacity(fields.len());
         let mut packed_offset = 0;
@@ -1276,7 +1296,13 @@ fn geometry<'types>(
         | StructuralTypeShape::TargetSum { fields, cases, .. } => sum_geometry(
             types, root, fields, cases, active, carriers, records, extents,
         ),
-        _ => Err(StorageGeometryError::UnsupportedType(root)),
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::TypeParameter
+        | StructuralTypeShape::Record {
+            storage: StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_),
+            ..
+        } => Err(StorageGeometryError::UnsupportedType(root)),
     })();
     active.pop();
     result
@@ -1930,3 +1956,161 @@ pub fn layout_is_symbolic(types: &[StructuralTypeDeclaration], root: StructuralT
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+    use semantic_vocabulary::{
+        AtomicCellType, AuthoredRecordStorage, CallableContractId, IeeeFloatFormat, IntegerSign,
+        IntegerType, MachineId, StructuralFieldId, ValueId, WidthParameter,
+    };
+    use terminal_psi::{BindingRelevance, TerminalIdentityIndex};
+
+    fn id(raw: u64) -> StructuralTypeId {
+        StructuralTypeId::new(raw).unwrap()
+    }
+
+    fn decl(raw: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: id(raw),
+            identity: TerminalIdentityIndex(raw as u32),
+            shape,
+            requires: Vec::new(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+        }
+    }
+
+    #[test]
+    fn scalar_placement_covers_all_concrete_scalar_variants_and_refuses_unbounded_or_symbolic() {
+        let carriers = Some(TargetCarrierLayout {
+            pointer_byte_size: 8,
+            pointer_byte_alignment: 8,
+            descriptor_byte_size: 16,
+            descriptor_byte_alignment: 8,
+            case_tag_byte_size: 4,
+            case_tag_byte_alignment: 4,
+        });
+        assert_eq!(
+            scalar_field_storage_geometry(ScalarType::Boolean, carriers),
+            Ok((1, 1))
+        );
+        assert_eq!(
+            scalar_field_storage_geometry(
+                ScalarType::IeeeFloat(IeeeFloatFormat::Binary32),
+                carriers
+            ),
+            Ok((4, 4))
+        );
+        assert_eq!(
+            scalar_field_storage_geometry(
+                ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+                carriers
+            ),
+            Ok((8, 8))
+        );
+        assert_eq!(
+            scalar_field_storage_geometry(
+                ScalarType::Callable(CallableContractId::new(1).unwrap()),
+                carriers
+            ),
+            Ok((8, 8))
+        );
+        let unbounded = ScalarType::Integer(IntegerType::unbounded(IntegerSign::Signed));
+        assert_eq!(
+            scalar_field_storage_geometry(unbounded, carriers),
+            Err(StorageGeometryError::UnsupportedScalar(unbounded))
+        );
+        let symbolic = ScalarType::Integer(IntegerType::parameterized(
+            IntegerSign::Unsigned,
+            WidthParameter {
+                owner: MachineId::new(1).unwrap(),
+                value: ValueId::new(1).unwrap(),
+            },
+        ));
+        assert_eq!(
+            scalar_field_storage_geometry(symbolic, carriers),
+            Err(StorageGeometryError::UnsupportedScalar(symbolic))
+        );
+    }
+
+    #[test]
+    fn live_erased_field_reports_invalid_record_storage_and_unplaced_shapes_stay_refused() {
+        let malformed_record = decl(
+            1,
+            StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::Packed,
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: StructuralFieldId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(1),
+                    relevance: BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Erased {
+                        type_identity: TerminalIdentityIndex(2),
+                        scalar: None,
+                    },
+                    storage: None,
+                }],
+            },
+        );
+        let access_view = decl(
+            2,
+            StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::AccessView(AuthoredRecordStorage {
+                    byte_size: 4,
+                    byte_alignment: 4,
+                }),
+                fields: Vec::new(),
+            },
+        );
+        let opaque = decl(3, StructuralTypeShape::Opaque);
+        let unsupported_atomic = decl(
+            4,
+            StructuralTypeShape::AtomicCell(AtomicCellType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 13).unwrap(),
+            )),
+        );
+        let types = [malformed_record, access_view, opaque, unsupported_atomic];
+        let mut geometry = ReferenceStorageGeometry::new(types.iter(), |application| {
+            Err(StorageGeometryError::UnresolvedExtent(application))
+        });
+        assert_eq!(
+            geometry.layout(id(1)),
+            Err(StorageGeometryError::InvalidRecordStorage(id(1)))
+        );
+        assert_eq!(
+            geometry.layout(id(2)),
+            Err(StorageGeometryError::UnsupportedType(id(2)))
+        );
+        assert_eq!(
+            geometry.record_fields(id(2)).err(),
+            Some(StorageGeometryError::UnsupportedType(id(2)))
+        );
+        assert_eq!(
+            geometry.record_fields(id(3)).err(),
+            Some(StorageGeometryError::UnsupportedType(id(3)))
+        );
+        assert_eq!(
+            geometry.sum_layout(id(3)),
+            Err(StorageGeometryError::UnsupportedType(id(3)))
+        );
+        assert_eq!(
+            geometry.layout(id(3)),
+            Err(StorageGeometryError::UnsupportedType(id(3)))
+        );
+        assert_eq!(
+            geometry.layout(id(4)),
+            Err(StorageGeometryError::UnsupportedScalar(
+                ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 13).unwrap())
+            ))
+        );
+    }
+}

@@ -100,7 +100,7 @@ machine find_exit_at(
         exit_count: u64 in |numeric_policy|::Wrapping,
         command: @[u8] in |calling|::Utf8,
         index: u64 in |numeric_policy|::Wrapping
-    ) -> |map|::Navigation terminates? {
+    ) -> |map|::Navigation requires index < exits.length terminates? {
         let found: bool = direction_matches(exits[index as - |numeric_policy|::Wrapping].direction, command);
         let next_index: u64 in |numeric_policy|::Wrapping = index + 1;
         let has_next: bool = next_index < exit_count && next_index < exits.length;

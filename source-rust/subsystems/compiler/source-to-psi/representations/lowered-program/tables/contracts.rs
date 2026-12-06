@@ -171,7 +171,7 @@ impl StaticValueType {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticBorrowed {
-    pub proof_width: usize,
+    pub proof_scalars: Vec<ScalarType>,
     pub position: usize,
     pub access: language_core::ReferenceAccess,
 }
@@ -200,11 +200,12 @@ impl StaticSignature {
     }
 
     pub fn is_place(&self, position: usize) -> bool {
-        self.borrowed(position).is_some()
-            || matches!(
-                self.parameters.get(position),
-                Some(StaticValueType::Record(_))
-            )
+        !self.is_erased(position)
+            && (self.borrowed(position).is_some()
+                || matches!(
+                    self.parameters.get(position),
+                    Some(StaticValueType::Record(_))
+                ))
     }
 
     /// Declarative predicates use their formal lanes for scalar values and storage
@@ -264,7 +265,7 @@ impl StaticSignature {
                 FormalScalars::new(
                     value.is_value(),
                     self.is_erased(position),
-                    borrowed.map(|formal| formal.proof_width),
+                    borrowed.map(|formal| formal.proof_scalars.len()),
                 )
             }),
             self.result.is_some_and(StaticValueType::is_value),

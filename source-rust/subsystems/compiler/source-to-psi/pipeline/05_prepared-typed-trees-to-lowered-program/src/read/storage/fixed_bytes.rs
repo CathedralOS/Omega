@@ -239,7 +239,8 @@ impl Program<'_> {
     ) -> Checked<Proposition> {
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let Some(array) = self.opened(id, Some(value_type), Access::Read)? else {
-            return Err(unserved(
+            return Err(crate::publication::identity(
+                id,
                 "byte predicate of something that is not a byte array",
             ));
         };
@@ -254,7 +255,8 @@ impl Program<'_> {
             self.storage_value_type(id, element, qualification)?,
             ValueType::Scalar(ScalarType::Integer(element), _) if element == byte()
         ) {
-            return Err(unserved(
+            return Err(crate::publication::identity(
+                id,
                 "byte predicate of an array whose elements are not u8",
             ));
         }

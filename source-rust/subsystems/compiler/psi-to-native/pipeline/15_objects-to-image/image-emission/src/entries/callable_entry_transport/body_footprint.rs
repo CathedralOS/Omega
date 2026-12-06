@@ -264,6 +264,32 @@ pub(super) fn collect_from(
                     footprint.state(MachineState::SegmentState);
                     footprint.clobber(MachineState::SegmentState);
                 }
+                MachineAlternativeFamily::FxStateSave => {
+                    footprint.state(MachineState::VectorRegisters);
+                    footprint.state(MachineState::ExtendedState);
+                    footprint.state(MachineState::ControlState);
+                }
+                MachineAlternativeFamily::FxStateRestore => {
+                    footprint.state(MachineState::VectorRegisters);
+                    footprint.clobber(MachineState::VectorRegisters);
+                    footprint.state(MachineState::ExtendedState);
+                    footprint.clobber(MachineState::ExtendedState);
+                    footprint.state(MachineState::ControlState);
+                    footprint.clobber(MachineState::ControlState);
+                }
+                MachineAlternativeFamily::PrivilegeInterruptReturn
+                | MachineAlternativeFamily::PrivilegeSystemReturn => {
+                    for state in [
+                        MachineState::ControlState,
+                        MachineState::SegmentState,
+                        MachineState::Flags,
+                        MachineState::InstructionPointer,
+                        MachineState::StackPointer,
+                    ] {
+                        footprint.state(state);
+                        footprint.clobber(state);
+                    }
+                }
                 MachineAlternativeFamily::SegmentSelectorRead => {
                     footprint.state(MachineState::SegmentState);
                 }

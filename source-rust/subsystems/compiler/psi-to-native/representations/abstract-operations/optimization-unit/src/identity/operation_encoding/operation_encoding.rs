@@ -434,6 +434,18 @@ field!(
         terminal_psi::GlobalDescriptorTableOperation::Load => 1,
     })
 );
+field!(terminal_psi::FxStateOperation, |bytes, value| bytes.u8(
+    match value {
+        terminal_psi::FxStateOperation::Save => 0,
+        terminal_psi::FxStateOperation::Restore => 1,
+    }
+));
+field!(terminal_psi::PrivilegeExitKind, |bytes, value| bytes.u8(
+    match value {
+        terminal_psi::PrivilegeExitKind::InterruptReturn => 0,
+        terminal_psi::PrivilegeExitKind::SystemReturn => 1,
+    }
+));
 field!(
     semantic_vocabulary::IeeeFloatComparisonOperation,
     |bytes, value| bytes.u8(match value {

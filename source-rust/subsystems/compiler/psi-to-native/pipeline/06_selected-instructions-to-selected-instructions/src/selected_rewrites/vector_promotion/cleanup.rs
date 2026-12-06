@@ -813,6 +813,7 @@ pub(super) fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstr
         | SelectedTerminator::OperationInvokeNoNormal { instruction, .. }
         | SelectedTerminator::OperationTrap { instruction, .. }
         | SelectedTerminator::Crash { instruction, .. }
+        | SelectedTerminator::PrivilegeExit { instruction, .. }
         | SelectedTerminator::HostedExitProcess { instruction, .. }
         | SelectedTerminator::Jump { instruction, .. }
         | SelectedTerminator::ConditionalBranch { instruction, .. }
@@ -901,9 +902,75 @@ pub(super) fn fold_boolean_branches(
         }
     }
 
-    // Pass 2: Fuse `[Compare, MaterializeBoolean, CompareZero] + ConditionalBranch`
-    // directly into `[Compare] + ConditionalBranch*`.
+    // Pass 2: Fuse `[Compare, MaterializeBoolean, (CompareZero, MaterializeBooleanEqual)*,
+    // CompareZero|CompareImmediate(1)] + ConditionalBranch` directly into
+    // `[Compare] + ConditionalBranch*`.
     let use_counts = collect_vreg_use_counts(function);
+    let mut fallthrough_pred_counts: HashMap<SelectedBlockId, usize> = HashMap::new();
+    let mut fallthrough_next: HashMap<SelectedBlockId, SelectedBlockId> = HashMap::new();
+    for block in &function.blocks {
+        let fallthrough = match &block.terminator {
+            SelectedTerminator::ConditionalBranch { when_zero, .. }
+            | SelectedTerminator::ConditionalBranchU64LessThan {
+                when_not_less: when_zero,
+                ..
+            }
+            | SelectedTerminator::ConditionalBranchI64LessThan {
+                when_not_less: when_zero,
+                ..
+            } => Some(when_zero.block),
+            _ => None,
+        };
+        if let Some(target) = fallthrough {
+            *fallthrough_pred_counts.entry(target).or_insert(0) += 1;
+            fallthrough_next.insert(block.id, target);
+        }
+    }
+    let entry_block = function.entry_block;
+
+    #[derive(Clone, Copy)]
+    enum BooleanBranchFoldPlan {
+        KeepEqual {
+            invert_branch: bool,
+        },
+        LessThan {
+            signed: bool,
+            swap_cmp_operands: bool,
+            bump_imm: Option<u64>,
+            invert_branch: bool,
+        },
+    }
+
+    let can_invert_fallthrough = |block_id: SelectedBlockId,
+                                  old_nonzero: SelectedBlockId,
+                                  old_zero: SelectedBlockId,
+                                  fallthrough_pred_counts: &HashMap<SelectedBlockId, usize>,
+                                  fallthrough_next: &HashMap<SelectedBlockId, SelectedBlockId>|
+     -> bool {
+        if old_nonzero == entry_block
+            || old_nonzero == block_id
+            || old_nonzero == old_zero
+            || fallthrough_pred_counts
+                .get(&old_nonzero)
+                .copied()
+                .unwrap_or(0)
+                != 0
+        {
+            return false;
+        }
+        let mut cursor = Some(old_nonzero);
+        for _ in 0..=fallthrough_next.len() {
+            let Some(next) = cursor else {
+                return true;
+            };
+            if next == block_id {
+                return false;
+            }
+            cursor = fallthrough_next.get(&next).copied();
+        }
+        false
+    };
+
     for block in &mut function.blocks {
         while matches!(
             block.terminator,
@@ -911,67 +978,264 @@ pub(super) fn fold_boolean_branches(
         ) && block.instructions.len() >= 3
         {
             let n = block.instructions.len();
-            let cmp_ok = is_scalar_compare(&block.instructions[n - 3].kind);
-            let cset_kind = block.instructions[n - 2].kind;
-            let cmpz_ok = matches!(
-                block.instructions[n - 1].kind,
-                SelectedInstructionKind::CompareI64Zero
-            );
-            if !cmp_ok
-                || !cmpz_ok
-                || !is_materialize_boolean(&cset_kind)
-                || block.instructions[n - 2].operands.len() != 1
-                || block.instructions[n - 1].operands.len() != 1
-            {
-                break;
-            }
-            let c = block.instructions[n - 2].operands[0].virtual_register;
-            if block.instructions[n - 1].operands[0].virtual_register != c
-                || use_counts.get(&c).copied().unwrap_or(0) != 1
-                || multi_def_vregs.contains(&c)
-                || !block.instructions[n - 2].provenance.edges.is_empty()
-                || !block.instructions[n - 2].provenance.obligations.is_empty()
-                || !block.instructions[n - 1].provenance.edges.is_empty()
-                || !block.instructions[n - 1].provenance.obligations.is_empty()
-            {
-                break;
-            }
-
-            // Equality and less-or-equal need reversed successors. Replay requires
-            // each edge to retain its position, so keep their materialized flag.
-            let signed = match cset_kind {
-                SelectedInstructionKind::MaterializeBooleanU64LessThan => false,
-                SelectedInstructionKind::MaterializeBooleanI64LessThan => true,
+            let cmp_final = &block.instructions[n - 1];
+            let mut true_is_when_zero = match cmp_final.kind {
+                SelectedInstructionKind::CompareI64Zero if cmp_final.operands.len() == 1 => false,
+                SelectedInstructionKind::CompareI64Immediate { immediate }
+                    if cmp_final.operands.len() == 1
+                        && matches!(
+                            immediate,
+                            IntegerValue::Unsigned(1) | IntegerValue::Signed(1)
+                        ) =>
+                {
+                    true
+                }
                 _ => break,
             };
+            if !cmp_final.provenance.edges.is_empty()
+                || !cmp_final.provenance.obligations.is_empty()
+            {
+                break;
+            }
+            let mut cur_vreg = cmp_final.operands[0].virtual_register;
+            let mut cursor = n - 1;
 
-            let cmpz_inst = block.instructions.pop().unwrap();
-            let cset_inst = block.instructions.pop().unwrap();
+            // Absorb any trailing `BooleanNot` pairs `[CompareI64Zero(prev), MaterializeBooleanEqual(cur)]`
+            // only when another `[Compare, MaterializeBoolean]` feeds `prev`.
+            while cursor >= 4 {
+                let cset_not = &block.instructions[cursor - 1];
+                let cmp_not = &block.instructions[cursor - 2];
+                if cset_not.kind != SelectedInstructionKind::MaterializeBooleanEqual
+                    || cset_not.operands.len() != 1
+                    || cmp_not.kind != SelectedInstructionKind::CompareI64Zero
+                    || cmp_not.operands.len() != 1
+                {
+                    break;
+                }
+                let v_out = cset_not.operands[0].virtual_register;
+                let v_in = cmp_not.operands[0].virtual_register;
+                if v_out != cur_vreg
+                    || use_counts.get(&v_out).copied().unwrap_or(0) != 1
+                    || multi_def_vregs.contains(&v_out)
+                    || !cset_not.provenance.edges.is_empty()
+                    || !cset_not.provenance.obligations.is_empty()
+                    || !cmp_not.provenance.edges.is_empty()
+                    || !cmp_not.provenance.obligations.is_empty()
+                {
+                    break;
+                }
+                let prev_cset = &block.instructions[cursor - 3];
+                let prev_cmp = &block.instructions[cursor - 4];
+                if !is_scalar_compare(&prev_cmp.kind)
+                    || !is_materialize_boolean(&prev_cset.kind)
+                    || prev_cset.operands.len() != 1
+                    || prev_cset.operands[0].virtual_register != v_in
+                    || use_counts.get(&v_in).copied().unwrap_or(0) != 1
+                    || multi_def_vregs.contains(&v_in)
+                    || !prev_cset.provenance.edges.is_empty()
+                    || !prev_cset.provenance.obligations.is_empty()
+                {
+                    break;
+                }
+                true_is_when_zero = !true_is_when_zero;
+                cur_vreg = v_in;
+                cursor -= 2;
+            }
+
+            if cursor < 2 {
+                break;
+            }
+            let cmp_base = &block.instructions[cursor - 2];
+            let cset_base = &block.instructions[cursor - 1];
+            if !is_scalar_compare(&cmp_base.kind)
+                || !is_materialize_boolean(&cset_base.kind)
+                || cset_base.operands.len() != 1
+                || cset_base.operands[0].virtual_register != cur_vreg
+                || use_counts.get(&cur_vreg).copied().unwrap_or(0) != 1
+                || multi_def_vregs.contains(&cur_vreg)
+                || !cset_base.provenance.edges.is_empty()
+                || !cset_base.provenance.obligations.is_empty()
+            {
+                break;
+            }
+
+            let SelectedTerminator::ConditionalBranch {
+                when_nonzero,
+                when_zero,
+                ..
+            } = &block.terminator
+            else {
+                unreachable!()
+            };
+            let can_invert = can_invert_fallthrough(
+                block.id,
+                when_nonzero.block,
+                when_zero.block,
+                &fallthrough_pred_counts,
+                &fallthrough_next,
+            );
+
+            let plan = match cset_base.kind {
+                SelectedInstructionKind::MaterializeBooleanEqual => {
+                    if true_is_when_zero {
+                        Some(BooleanBranchFoldPlan::KeepEqual {
+                            invert_branch: false,
+                        })
+                    } else if can_invert {
+                        Some(BooleanBranchFoldPlan::KeepEqual {
+                            invert_branch: true,
+                        })
+                    } else {
+                        None
+                    }
+                }
+                SelectedInstructionKind::MaterializeBooleanU64LessThan
+                | SelectedInstructionKind::MaterializeBooleanI64LessThan => {
+                    let signed =
+                        cset_base.kind == SelectedInstructionKind::MaterializeBooleanI64LessThan;
+                    if !true_is_when_zero {
+                        Some(BooleanBranchFoldPlan::LessThan {
+                            signed,
+                            swap_cmp_operands: false,
+                            bump_imm: None,
+                            invert_branch: false,
+                        })
+                    } else if can_invert {
+                        Some(BooleanBranchFoldPlan::LessThan {
+                            signed,
+                            swap_cmp_operands: false,
+                            bump_imm: None,
+                            invert_branch: true,
+                        })
+                    } else {
+                        None
+                    }
+                }
+                SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+                | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual => {
+                    let signed =
+                        cset_base.kind == SelectedInstructionKind::MaterializeBooleanI64LessOrEqual;
+                    if cmp_base.kind == SelectedInstructionKind::CompareI64
+                        && cmp_base.operands.len() == 2
+                        && cmp_base.operands[0].fixed_view.is_none()
+                        && cmp_base.operands[1].fixed_view.is_none()
+                        && cmp_base.operands[0].tied_to.is_none()
+                        && cmp_base.operands[1].tied_to.is_none()
+                    {
+                        if true_is_when_zero {
+                            Some(BooleanBranchFoldPlan::LessThan {
+                                signed,
+                                swap_cmp_operands: true,
+                                bump_imm: None,
+                                invert_branch: false,
+                            })
+                        } else if can_invert {
+                            Some(BooleanBranchFoldPlan::LessThan {
+                                signed,
+                                swap_cmp_operands: true,
+                                bump_imm: None,
+                                invert_branch: true,
+                            })
+                        } else {
+                            None
+                        }
+                    } else if let SelectedInstructionKind::CompareI64Immediate { immediate } =
+                        cmp_base.kind
+                        && let Some(imm) = integer_value_to_u64(immediate)
+                        && imm < 4095
+                    {
+                        if !true_is_when_zero {
+                            Some(BooleanBranchFoldPlan::LessThan {
+                                signed,
+                                swap_cmp_operands: false,
+                                bump_imm: Some(imm + 1),
+                                invert_branch: false,
+                            })
+                        } else if can_invert {
+                            Some(BooleanBranchFoldPlan::LessThan {
+                                signed,
+                                swap_cmp_operands: false,
+                                bump_imm: Some(imm + 1),
+                                invert_branch: true,
+                            })
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            let Some(plan) = plan else {
+                break;
+            };
+
+            let removed_tail: Vec<_> = block.instructions.drain((cursor - 1)..).collect();
             let cmp_inst = block.instructions.last_mut().unwrap();
-            merge_provenance_into(&mut cmp_inst.provenance, cset_inst.provenance);
-            merge_provenance_into(&mut cmp_inst.provenance, cmpz_inst.provenance);
+            for inst in removed_tail {
+                merge_provenance_into(&mut cmp_inst.provenance, inst.provenance);
+            }
 
             let SelectedTerminator::ConditionalBranch {
                 mut instruction,
-                when_nonzero,
-                when_zero,
+                mut when_nonzero,
+                mut when_zero,
             } = block.terminator.clone()
             else {
                 unreachable!()
             };
-            block.terminator = if signed {
-                instruction.kind = SelectedInstructionKind::ConditionalBranchI64LessThan;
-                SelectedTerminator::ConditionalBranchI64LessThan {
-                    instruction,
-                    when_less: when_nonzero,
-                    when_not_less: when_zero,
+            let invert_branch = match plan {
+                BooleanBranchFoldPlan::KeepEqual { invert_branch } => invert_branch,
+                BooleanBranchFoldPlan::LessThan {
+                    swap_cmp_operands,
+                    bump_imm,
+                    invert_branch,
+                    ..
+                } => {
+                    if swap_cmp_operands {
+                        let lhs = cmp_inst.operands[0].virtual_register;
+                        cmp_inst.operands[0].virtual_register =
+                            cmp_inst.operands[1].virtual_register;
+                        cmp_inst.operands[1].virtual_register = lhs;
+                    }
+                    if let Some(new_imm) = bump_imm {
+                        cmp_inst.kind = SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(u128::from(new_imm)),
+                        };
+                    }
+                    invert_branch
                 }
-            } else {
-                instruction.kind = SelectedInstructionKind::ConditionalBranchU64LessThan;
-                SelectedTerminator::ConditionalBranchU64LessThan {
+            };
+            if invert_branch {
+                if let Some(count) = fallthrough_pred_counts.get_mut(&when_zero.block) {
+                    *count = count.saturating_sub(1);
+                }
+                std::mem::swap(&mut when_nonzero, &mut when_zero);
+                *fallthrough_pred_counts.entry(when_zero.block).or_insert(0) += 1;
+                fallthrough_next.insert(block.id, when_zero.block);
+            }
+            block.terminator = match plan {
+                BooleanBranchFoldPlan::KeepEqual { .. } => SelectedTerminator::ConditionalBranch {
                     instruction,
-                    when_less: when_nonzero,
-                    when_not_less: when_zero,
+                    when_nonzero,
+                    when_zero,
+                },
+                BooleanBranchFoldPlan::LessThan { signed: true, .. } => {
+                    instruction.kind = SelectedInstructionKind::ConditionalBranchI64LessThan;
+                    SelectedTerminator::ConditionalBranchI64LessThan {
+                        instruction,
+                        when_less: when_nonzero,
+                        when_not_less: when_zero,
+                    }
+                }
+                BooleanBranchFoldPlan::LessThan { signed: false, .. } => {
+                    instruction.kind = SelectedInstructionKind::ConditionalBranchU64LessThan;
+                    SelectedTerminator::ConditionalBranchU64LessThan {
+                        instruction,
+                        when_less: when_nonzero,
+                        when_not_less: when_zero,
+                    }
                 }
             };
             changed = true;

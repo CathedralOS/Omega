@@ -168,6 +168,17 @@ pub(crate) fn stated_goal<'a>(
             Ok(goal.clone())
         }
         ObligationKind::OperationSafety { site } => storage.safety_goal(site, obligation, types),
+        ObligationKind::AssemblyInstructionContract { site, check } => {
+            super::assembly_obligations::goal(
+                lowered,
+                (storage, references),
+                id,
+                obligation,
+                site,
+                check,
+                tables,
+            )
+        }
         ObligationKind::CollectionRequirement { contract, clause } => {
             let row =
                 terminal_check_tables::row(&tables.collection_contracts, contract, id, concerns)?;

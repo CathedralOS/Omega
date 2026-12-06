@@ -101,6 +101,7 @@ pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
                 | terminal_psi::RegisterOperation::InterruptControl(
                     language_core::inline_assembly::AsmInterruptControlKind::Disable
                 )
+                | terminal_psi::RegisterOperation::PrivilegeExit(_)
                 | terminal_psi::RegisterOperation::MemoryFence(_)
                 | terminal_psi::RegisterOperation::PortWrite
         ),

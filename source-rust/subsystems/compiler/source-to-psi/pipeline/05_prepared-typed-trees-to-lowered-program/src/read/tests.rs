@@ -21,7 +21,11 @@ fn machine() -> MachineId {
     MachineId::new(1).unwrap()
 }
 
-fn refused(typed: &TypedTrees, caller: Option<SymbolHandle>, node: ExpressionNode) -> String {
+fn refused_expression(
+    typed: &TypedTrees,
+    caller: Option<SymbolHandle>,
+    node: ExpressionNode,
+) -> (terminal_check_tables::RefusalReason, String) {
     let mut typed = typed.clone();
     let handle = typed.expression_table.insert(node);
     let mut program = Program::new(&typed, false);
@@ -30,11 +34,7 @@ fn refused(typed: &TypedTrees, caller: Option<SymbolHandle>, node: ExpressionNod
         None => program.next_identity().unwrap(),
     };
     let refusal = program.expression(id, &[], handle, None).unwrap_err();
-    assert_eq!(
-        refusal.reason,
-        terminal_check_tables::RefusalReason::Unsupported
-    );
-    refusal.detail
+    (refusal.reason, refusal.detail)
 }
 
 #[test]
@@ -75,6 +75,7 @@ fn nested_signature_failure_preserves_later_ids_and_reuses_only_the_tail() {
 
 #[test]
 fn each_expression_kind_outside_the_subset_is_refused_by_name() {
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
     let (typed, [caller, _]) = unit_machines();
     let invalid = ExpressionHandle::invalid();
     let cases = [
@@ -83,7 +84,8 @@ fn each_expression_kind_outside_the_subset_is_refused_by_name() {
                 target: invalid,
                 access: ReferenceAccess::Shared,
             }),
-            "expression reference formation without its retained contextual type",
+            ForeignIdentity,
+            "reference formation without its retained contextual type",
         ),
         (
             ExpressionNode::Range(TableRangeExpression {
@@ -91,29 +93,41 @@ fn each_expression_kind_outside_the_subset_is_refused_by_name() {
                 end: invalid,
                 end_inclusive: false,
             }),
+            Unsupported,
             "expression range",
         ),
         (
             ExpressionNode::ZeroValue(TypeReferenceHandle::invalid()),
+            Unsupported,
             "expression zero value",
         ),
         (
             ExpressionNode::TypeExpression(TypeReferenceHandle::invalid()),
-            "expression type expression",
+            Violation,
+            "type expression",
         ),
         (
             ExpressionNode::UndeterminedNaN(FloatFormat::F32),
+            Unsupported,
             "expression undetermined NaN",
         ),
         (
             ExpressionNode::Name(TableNamePath::default()),
-            "spelling name without a symbol",
+            ForeignIdentity,
+            "name without a symbol",
         ),
     ];
     let wrong: Vec<_> = cases
         .into_iter()
-        .map(|(node, expected)| (refused(&typed, Some(caller), node), expected))
-        .filter(|(found, expected)| found != expected)
+        .map(|(node, expected_reason, expected_detail)| {
+            (
+                refused_expression(&typed, Some(caller), node),
+                (expected_reason, expected_detail),
+            )
+        })
+        .filter(|((reason, detail), (expected_reason, expected_detail))| {
+            reason != expected_reason || detail != expected_detail
+        })
         .collect();
     assert!(wrong.is_empty(), "{wrong:?}");
 }
@@ -535,8 +549,8 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
     // The twin passes target validation and reaches authored-source
     // validation. This low-level reader has not admitted a caller.
     assert_eq!(
-        refused(&typed, None, call(served)),
-        "declaration authored occurrence without its source machine"
+        refused_foreign(call(served)),
+        "authored occurrence without its source machine"
     );
     for target_symbol in [SymbolHandle::invalid(), SymbolHandle::from_parts(9_999, 1)] {
         let mut statements = typed.clone();
@@ -562,16 +576,12 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
     // require their actual authored owner, rather than acquiring one here.
     let runtime_call = Some(crate::source_state::callable_values::RuntimeCallBinding::default());
     assert_eq!(
-        refused(
-            &typed,
-            None,
-            ExpressionNode::Call(TableCallExpression {
-                authored_operator: None,
-                runtime_call,
-                ..Default::default()
-            }),
-        ),
-        "declaration authored occurrence without its source machine"
+        refused_foreign(ExpressionNode::Call(TableCallExpression {
+            authored_operator: None,
+            runtime_call,
+            ..Default::default()
+        })),
+        "authored occurrence without its source machine"
     );
     let mut statements = typed.clone();
     let handle =
@@ -587,8 +597,12 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
         .call_statement_at(machine(), &[], handle)
         .unwrap_err();
     assert_eq!(
+        refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(
         refusal.detail,
-        "declaration authored occurrence without its source machine"
+        "authored occurrence without its source machine"
     );
 }
 
@@ -758,10 +772,9 @@ fn case_membership_is_refused_after_its_operands_read() {
         operator: BinaryOperator::CaseMembership,
         right,
     });
-    assert_eq!(
-        refused(&typed, Some(caller), node),
-        "expression case membership"
-    );
+    let (reason, detail) = refused_expression(&typed, Some(caller), node);
+    assert_eq!(reason, terminal_check_tables::RefusalReason::Violation);
+    assert_eq!(detail, "case membership");
 }
 
 /// Wholly anonymous arithmetic is exact (numeric_values.md: anonymous
@@ -963,13 +976,23 @@ fn result_is_taken_by_its_owner_identity_never_by_its_spelling() {
     };
     assert_eq!(detail(&exit, theirs), "contract result of another callable");
     assert_eq!(detail(&entry, mine), "contract result in an entry clause");
-    assert_eq!(detail(&exit, spelled), "spelling name without a symbol");
+    let spelled_err = program
+        .clause_term(machine(), &exit, spelled, ClauseUse::Scalar(None))
+        .and_then(|term| term.scalar(machine()))
+        .unwrap_err();
     assert_eq!(
-        program
-            .expression(machine(), &[], mine, None)
-            .unwrap_err()
-            .detail,
-        "expression reserved result outside a contract term"
+        spelled_err.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(spelled_err.detail, "name without a symbol");
+    let body_result = program.expression(machine(), &[], mine, None).unwrap_err();
+    assert_eq!(
+        body_result.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        body_result.detail,
+        "reserved result outside a contract term"
     );
 }
 
@@ -1081,10 +1104,12 @@ fn a_mutable_scalar_formal_keeps_its_input_identity_in_every_clause() {
         values: &[],
         ..scope(&mutable, false)
     };
+    let missing_refusal = read(&missing).unwrap_err();
     assert_eq!(
-        read(&missing).unwrap_err().detail,
-        "contract formal identity"
+        missing_refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
     );
+    assert_eq!(missing_refusal.detail, "formal identity");
     // A borrowed formal named bare is the reference itself; only `$x`
     // reads the scalar it refers to, which is storage at the formal's
     // place rather than an immutable input value.
@@ -1136,9 +1161,14 @@ fn a_mutable_scalar_formal_keeps_its_input_identity_in_every_clause() {
         read(&scope(&borrowed, false)).unwrap_err().detail,
         "contract borrowed formal outside an admitted storage clause"
     );
+    let non_borrowed_refusal = read(&scope(&mutable, true)).unwrap_err();
     assert_eq!(
-        read(&scope(&mutable, true)).unwrap_err().detail,
-        "contract dereference of other than a borrowed formal in a clause"
+        non_borrowed_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        non_borrowed_refusal.detail,
+        "dereference of other than a borrowed formal in a clause"
     );
 }
 
@@ -1407,20 +1437,21 @@ fn old_retains_the_existing_scalar_or_storage_input_and_its_policy() {
             ));
             assert_eq!(refusal.detail, crate::policy::QUALIFIED_OPERAND);
         };
-    let no_input = "contract old of a subject without an admitted invocation input";
+    let no_input = "old of a subject without an admitted invocation input";
+    let literal_refusal = program
+        .clause_term(
+            machine(),
+            &scope,
+            old_literal,
+            ClauseUse::Scalar(Some(scalar_type)),
+        )
+        .and_then(|term| term.scalar(machine()))
+        .unwrap_err();
     assert_eq!(
-        program
-            .clause_term(
-                machine(),
-                &scope,
-                old_literal,
-                ClauseUse::Scalar(Some(scalar_type))
-            )
-            .and_then(|term| term.scalar(machine()))
-            .unwrap_err()
-            .detail,
-        no_input
+        literal_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
     );
+    assert_eq!(literal_refusal.detail, no_input);
     assert_eq!(detail(&mut program, &scope, old_computed), no_input);
     assert_eq!(
         detail(&mut program, &scope, old_result),
@@ -1435,10 +1466,15 @@ fn old_retains_the_existing_scalar_or_storage_input_and_its_policy() {
         "call target is not a machine declaration"
     );
     for expression in [missing_argument, extra_argument] {
+        let refusal = program
+            .clause_term(machine(), &scope, expression, ClauseUse::Scalar(None))
+            .and_then(|term| term.scalar(machine()))
+            .unwrap_err();
         assert_eq!(
-            detail(&mut program, &scope, expression),
-            "contract old of other than one subject"
+            refusal.reason,
+            terminal_check_tables::RefusalReason::Violation
         );
+        assert_eq!(refusal.detail, "old of other than one subject");
     }
     let no_foreign = detail(&mut program, &scope, old_foreign);
     let forged = [(
@@ -1523,7 +1559,7 @@ fn old_retains_the_existing_scalar_or_storage_input_and_its_policy() {
             },
             old
         ),
-        "contract formal identity"
+        "formal identity"
     );
     // `old($x)` is the entry revision of the place `x` refers to. `old(x)`
     // names the reference itself, which is no scalar value.
@@ -1799,6 +1835,10 @@ fn each_place_expression_outside_the_slice_is_refused_by_name() {
             ExpressionNode::StructLiteral(TableStructLiteral::default()),
             "record literal without a type symbol",
         ),
+        (
+            ExpressionNode::SavedSubject(Default::default()),
+            "saved subject",
+        ),
     ];
     for (node, expected) in foreign_cases {
         let mut typed = typed.clone();
@@ -1812,16 +1852,6 @@ fn each_place_expression_outside_the_slice_is_refused_by_name() {
         );
         assert_eq!(refusal.detail, expected);
     }
-    let cases = [(
-        ExpressionNode::SavedSubject(Default::default()),
-        "expression saved subject",
-    )];
-    let wrong: Vec<_> = cases
-        .into_iter()
-        .map(|(node, expected)| (refused(&typed, Some(caller), node), expected))
-        .filter(|(found, expected)| found != expected)
-        .collect();
-    assert!(wrong.is_empty(), "{wrong:?}");
 
     // A match with no subject is a ladder of conditions; with no arms
     // at all, nothing covers the case where no condition holds.
@@ -2562,7 +2592,15 @@ fn scalar_types_come_from_builtin_slots_not_spellings() {
     );
     let detail = |handle| program.scalar_type(machine(), handle).unwrap_err().detail;
     assert_eq!(detail(nominal), "type nominal type");
-    assert_eq!(detail(unresolved), "spelling type without a symbol");
+    let unresolved_refusal = program.scalar_type(machine(), unresolved).unwrap_err();
+    assert_eq!(
+        unresolved_refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(
+        unresolved_refusal.detail,
+        "scalar type reference without a symbol"
+    );
     assert_eq!(detail(atomic), "type atomic");
     assert_eq!(detail(reference), "type reference");
     assert_eq!(
@@ -2791,20 +2829,24 @@ fn a_comparison_of_embedded_integers_is_a_mathematical_proposition() {
             )),
         })
     );
-    let mut detail = |scope: &ClauseScope<'_>, handle| {
-        let refusal = program.clause(machine(), scope, handle).unwrap_err();
-        assert_eq!(
-            refusal.reason,
-            terminal_check_tables::RefusalReason::Unsupported
-        );
-        refusal.detail
-    };
+    let mixed_refusal = program.clause(machine(), &served, mixed).unwrap_err();
     assert_eq!(
-        detail(&served, mixed),
-        "contract runtime value in a mathematical term without embed"
+        mixed_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
     );
     assert_eq!(
-        detail(&served, spelled_embed),
+        mixed_refusal.detail,
+        "runtime value in a mathematical term without embed"
+    );
+    let spelled_refusal = program
+        .clause(machine(), &served, spelled_embed)
+        .unwrap_err();
+    assert_eq!(
+        spelled_refusal.reason,
+        terminal_check_tables::RefusalReason::Unsupported
+    );
+    assert_eq!(
+        spelled_refusal.detail,
         "call target is not a machine declaration"
     );
 }

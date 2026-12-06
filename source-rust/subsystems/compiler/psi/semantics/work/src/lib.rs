@@ -126,6 +126,7 @@ impl WorkSchedule {
             | OperationKind::BorrowAt { .. }
             | OperationKind::UpgradeMutability { .. }
             | OperationKind::GlobalDescriptorTable { .. }
+            | OperationKind::FxState { .. }
             | OperationKind::ActivateTaskRegister { .. }
             | OperationKind::ReadTaskRegister { .. }
             | OperationKind::ReloadSegmentDescriptors { .. }
@@ -142,6 +143,7 @@ impl WorkSchedule {
             | terminal_psi::terminator_return_pair_pattern!(..)
             | Terminator::ReturnStructural { .. }
             | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. }
             | Terminator::InvokeNoNormal { .. }
             | Terminator::ExternalCompletion { .. } => 1,
         }
@@ -288,6 +290,7 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
             | terminal_psi::terminator_return_pair_pattern!(edge, ..)
             | Terminator::ReturnStructural { edge, .. }
             | Terminator::Crash { edge, .. }
+            | Terminator::PrivilegeExit { edge, .. }
             | Terminator::EliminateEmpty { edge, .. }
             | Terminator::InvokeNoNormal { edge, .. }
             | Terminator::ExternalCompletion { edge, .. } => *edge,

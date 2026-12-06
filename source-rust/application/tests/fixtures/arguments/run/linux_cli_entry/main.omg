@@ -1,0 +1,50 @@
+// The launcher supplies a custom argv[0], one argument containing a space,
+// one non-UTF-8 argument, and a trailing empty argument.
+machine start(arguments: @[@[u8]]) crashes? Trap {
+    transition arguments.length {
+        4 -> {
+            check(arguments[0], "custom zero");
+            check(arguments[1], "two words");
+            require(arguments[3].length == 0);
+            let raw: @[u8] = arguments[2];
+            transition raw.length {
+                1 -> require(raw[0] == 255),
+                _ -> { crash Trap; }
+            }
+        },
+        7 -> {
+            require(arguments[0].length > 0);
+            check(arguments[1], "notes draft");
+            check(arguments[2], "");
+            check(arguments[3], "a\"b");
+            check(arguments[4], "trail \\");
+            check(arguments[5], "é😀");
+            check(arguments[6], "")
+        },
+        _ -> { crash Trap; }
+    }
+}
+
+machine check(bytes: @[u8], expected: @[u8]) crashes? Trap {
+    require(bytes.length == expected.length);
+    check_prefix(bytes, expected, expected.length);
+}
+
+machine check_prefix(bytes: @[u8], expected: @[u8], remaining: u64)
+crashes? Trap
+terminates by remaining
+{
+    transition {
+        remaining == 0 -> {},
+        remaining <= bytes.length && remaining <= expected.length -> {
+            let at: u64 = remaining - 1;
+            require(bytes[at] == expected[at]);
+            check_prefix(bytes, expected, at)
+        },
+        _ -> { crash Trap; }
+    }
+}
+
+machine require(value: bool) crashes? Trap {
+    transition value { true -> {}, false -> { crash Trap; } }
+}

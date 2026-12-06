@@ -4260,6 +4260,91 @@ fn mutual_open_sum_cycle_terminates_cleanly_at_landing_limit() {
 }
 
 #[test]
+fn nested_interior_sum_edges_do_not_recurse_reentrantly() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_type = ScalarType::Integer(ty);
+    let mut values = IdTable::default();
+    let mut next_param = |position: u32| {
+        let id = values.push(ValueRow {
+            scalar_type,
+            origin: ValueOrigin::MachineParameter { position },
+            rigid: None,
+        });
+        ScalarTerm::value(id, scalar_type)
+    };
+    let mut pos = 0u32;
+    let mut vars = || {
+        let v = next_param(pos);
+        pos += 1;
+        v
+    };
+    // Build a 6-stage chain of symbolic offset rooms `end_i - start_i` paired with
+    // exact sums `sum_i = start_i + offset_i`, where `end_i` is a symbolic value so
+    // `interior_sum_edges` is eligible at every stage.
+    let mut starts = Vec::new();
+    let mut ends = Vec::new();
+    let mut counts = Vec::new();
+    let mut offsets = Vec::new();
+    let mut sums = Vec::new();
+    for _ in 0..6 {
+        starts.push(vars());
+        ends.push(vars());
+        counts.push(vars());
+        offsets.push(vars());
+        sums.push(vars());
+    }
+    let unrelated = vars();
+
+    let mut assumptions = Vec::new();
+    for i in 0..6 {
+        let gap =
+            ScalarTerm::exact_integer_subtract(ty, ends[i].clone(), starts[i].clone()).unwrap();
+        let sum = ScalarTerm::exact_integer_add(ty, starts[i].clone(), offsets[i].clone()).unwrap();
+        assumptions.push(Proposition::LessOrEqual(starts[i].clone(), ends[i].clone()));
+        assumptions.push(Proposition::LessOrEqual(counts[i].clone(), gap));
+        assumptions.push(Proposition::LessOrEqual(
+            offsets[i].clone(),
+            counts[i].clone(),
+        ));
+        assumptions.push(Proposition::Equal(sums[i].clone(), sum));
+        if i + 1 < 6 {
+            assumptions.push(Proposition::LessOrEqual(
+                ends[i].clone(),
+                sums[i + 1].clone(),
+            ));
+        }
+    }
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+
+    // Unprovable goal over the chained offset-room sums must fail quickly without
+    // exhausting the step budget or recursing exponentially through `interior_sum_edges`.
+    let unprovable = Proposition::LessThan(sums[0].clone(), unrelated);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    assert!(prover.prove(&unprovable).is_err());
+    assert!(
+        !prover.steps_exhausted(),
+        "nested interior_sum_edges must not exhaust the step budget"
+    );
+    let spent = PROOF_STEP_BUDGET - prover.remaining_steps;
+    assert!(
+        spent < 4_000,
+        "expected bounded search under interior_sum_search guard, spent {spent} steps"
+    );
+
+    // Positive check: a single-step strict interior sum `offset_0 < count_0 <= end_0 - start_0`
+    // still proves `sum_0 < end_0` and chains to `sum_0 < sums[1]`.
+    assumptions.push(Proposition::LessThan(offsets[0].clone(), counts[0].clone()));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let provable = Proposition::LessThan(sums[0].clone(), sums[1].clone());
+    let proof = prover.prove(&provable).unwrap();
+    proof_admission::accept_certificate(&context, &provable, &assumptions, &[], &proof).unwrap();
+}
+
+#[test]
 fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(ty);

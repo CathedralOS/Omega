@@ -25,12 +25,8 @@ impl Program<'_> {
         if let Some((_, definition)) = self.mathematical_definition(owner)
             && let Some(application) = &definition.application
         {
-            let missing = || {
-                refuse_at(
-                    id,
-                    Unserved::Contract("Identity lost its mathematical definition application"),
-                )
-            };
+            let missing =
+                || foreign_identity(id, "Identity lost its mathematical definition application");
             let (_, template) = self
                 .mathematical_definition(application.template)
                 .ok_or_else(missing)?;
@@ -67,12 +63,7 @@ impl Program<'_> {
             .filter(|instance| instance.declaration == owner)
             && let Some(application) = typed.domain_application(owner, instance.identity)
         {
-            let missing = || {
-                refuse_at(
-                    id,
-                    Unserved::Contract("Identity lost its domain predicate application"),
-                )
-            };
+            let missing = || foreign_identity(id, "Identity lost its domain predicate application");
             let declaration = typed.domain_definition(owner).ok_or_else(missing)?;
             let parameters = typed.domain_type_parameters(declaration);
             if parameters.len() != application.arguments.len() {
@@ -248,9 +239,9 @@ impl Program<'_> {
                         ..TypeIdentityRequest::ordinary(authored)
                     });
                 if !expected.is_valid() || typed.normalized_type_identity(copied) != expected {
-                    return Err(refuse_at(
+                    return Err(foreign_identity(
                         id,
-                        Unserved::Contract("Identity differs from its specialized written carrier"),
+                        "Identity differs from its specialized written carrier",
                     ));
                 }
                 return Ok(Some((authored, bindings)));
@@ -278,7 +269,10 @@ impl Program<'_> {
         let mut pending = vec![reference];
         while let Some(next) = pending.pop() {
             if !typed.contains_type_reference(next) {
-                return Err(unavailable("Identity has an unavailable nested type"));
+                return Err(foreign_identity(
+                    id,
+                    "Identity has an unavailable nested type",
+                ));
             }
             let symbol = match typed.type_reference_table.type_reference(next) {
                 TypeReferenceNode::Named { symbol, .. } => *symbol,
@@ -288,6 +282,12 @@ impl Program<'_> {
                     arguments,
                     ..
                 } => {
+                    if !typed.symbols.symbols().nodes().is_valid(*base_symbol) {
+                        return Err(foreign_identity(
+                            id,
+                            "Identity has an unavailable nested declaration",
+                        ));
+                    }
                     let definition = typed
                         .unique_data_definition_by_symbol(*base_symbol)
                         .ok_or_else(|| unavailable("Identity needs a nominal data application"))?;
@@ -298,9 +298,15 @@ impl Program<'_> {
                     if lifetime_arguments.len() != definition.lifetime_parameters.len()
                         || (lifetime_arguments.is_empty() && arguments.is_empty())
                         || parameters.len() != arguments.len()
-                        || parameters
-                            .iter()
-                            .any(|parameter| parameter.kind != TypeParameterKind::Type)
+                    {
+                        return Err(foreign_identity(
+                            id,
+                            "Identity needs the complete declared type argument tuple",
+                        ));
+                    }
+                    if parameters
+                        .iter()
+                        .any(|parameter| parameter.kind != TypeParameterKind::Type)
                     {
                         return Err(unavailable(
                             "Identity needs the complete declared type argument tuple",
@@ -316,7 +322,8 @@ impl Program<'_> {
                 }
             };
             if !typed.symbols.symbols().nodes().is_valid(symbol) {
-                return Err(unavailable(
+                return Err(foreign_identity(
+                    id,
                     "Identity has an unavailable nested declaration",
                 ));
             }
@@ -330,14 +337,18 @@ impl Program<'_> {
                             && matches!(binding.value, StaticMachineBindingValue::Type(_))
                     })
                 {
-                    return Err(unavailable(
+                    return Err(foreign_identity(
+                        id,
                         "Identity has a type parameter outside its written scope",
                     ));
                 }
                 continue;
             }
             let Some((source, selected)) = selections.next() else {
-                return Err(unavailable("Identity is missing a nested type selection"));
+                return Err(foreign_identity(
+                    id,
+                    "Identity is missing a nested type selection",
+                ));
             };
             if source.source_id != call.source_id
                 || source.span.start < previous_end
@@ -345,13 +356,169 @@ impl Program<'_> {
                 || source.span.end > call.span.end
                 || selected != symbol
             {
-                return Err(unavailable("Identity changed a nested type selection"));
+                return Err(foreign_identity(
+                    id,
+                    "Identity changed a nested type selection",
+                ));
             }
             previous_end = source.span.end;
         }
         if selections.next().is_some() {
-            return Err(unavailable("Identity has an extra nested type selection"));
+            return Err(foreign_identity(
+                id,
+                "Identity has an extra nested type selection",
+            ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_symbols::SymbolTableBuilder;
+    use source_text::Span;
+    use symbols::SymbolNameRef;
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported};
+
+    fn span(start: usize, end: usize) -> SourceSpan {
+        SourceSpan {
+            source_id: Default::default(),
+            span: Span { start, end },
+        }
+    }
+
+    #[test]
+    fn check_identity_type_application_classifies_handoff_defects_and_unsupported_nested_types() {
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let mut top = symbols
+            .insert_children(
+                root,
+                [
+                    (SymbolKind::Data, SymbolNameRef::Static("Box")),
+                    (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+                    (SymbolKind::Data, SymbolNameRef::Static("Item")),
+                ],
+            )
+            .handles();
+        let box_sym = top.next().unwrap();
+        let tp_sym = top.next().unwrap();
+        let item_sym = top.next().unwrap();
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let data_params =
+            typed
+                .data_type_parameters
+                .insert_many([crate::source_state::data::TypeParameter {
+                    symbol: tp_sym,
+                    kind: TypeParameterKind::Type,
+                    ..Default::default()
+                }]);
+        typed.push_data_definition(crate::source_state::data::DataDefinition {
+            symbol: box_sym,
+            type_parameters: data_params,
+            ..Default::default()
+        });
+
+        let item_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: item_sym,
+            name: Default::default(),
+        });
+        let tp_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: tp_sym,
+            name: Default::default(),
+        });
+        let slice_ref = typed.type_reference_table.insert(TypeReferenceNode::Slice {
+            element_type: item_ref,
+        });
+        let generic_of = |typed: &mut TypedTrees, arg: TypeReferenceHandle| {
+            let args = typed
+                .type_reference_table
+                .insert_type_reference_handles([arg]);
+            typed
+                .type_reference_table
+                .insert(TypeReferenceNode::Generic {
+                    base_symbol: box_sym,
+                    base_name: Default::default(),
+                    lifetime_arguments: Default::default(),
+                    arguments: args,
+                })
+        };
+        let box_item = generic_of(&mut typed, item_ref);
+        let box_tp = generic_of(&mut typed, tp_ref);
+        let box_slice = generic_of(&mut typed, slice_ref);
+        let box_stale = generic_of(&mut typed, TypeReferenceHandle::invalid());
+
+        let id = MachineId::new(1).unwrap();
+        let program = Program::new(&typed, false);
+        let call_span = span(0, 30);
+        let head_span = span(10, 14);
+
+        // Positive: Box<Item> with matching nested selection succeeds.
+        program
+            .check_identity_type_application(
+                id,
+                box_item,
+                &[],
+                call_span,
+                head_span,
+                vec![(span(15, 19), item_sym)],
+            )
+            .expect("matching nested type selection succeeds");
+
+        // Missing or extra nested selection -> ForeignIdentity.
+        assert_eq!(
+            program
+                .check_identity_type_application(id, box_item, &[], call_span, head_span, vec![])
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .check_identity_type_application(
+                    id,
+                    box_item,
+                    &[],
+                    call_span,
+                    head_span,
+                    vec![(span(15, 19), item_sym), (span(20, 24), item_sym)],
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Type parameter outside scope -> ForeignIdentity.
+        assert_eq!(
+            program
+                .check_identity_type_application(id, box_tp, &[], call_span, head_span, vec![])
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Stale nested TypeReferenceHandle -> ForeignIdentity.
+        assert_eq!(
+            program
+                .check_identity_type_application(id, box_stale, &[], call_span, head_span, vec![])
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Non-nominal nested type argument (Slice) -> retained Unsupported.
+        assert_eq!(
+            program
+                .check_identity_type_application(id, box_slice, &[], call_span, head_span, vec![])
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
     }
 }

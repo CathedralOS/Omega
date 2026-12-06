@@ -580,6 +580,55 @@ machine build(plan: @mutable BuildPlan) {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_cli_entry_receives_kernel_argument_bytes() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::process::CommandExt;
+
+    let scratch = TemporaryDirectory::create("omega_linux_cli_entry", false).unwrap();
+    let project =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/arguments/run/linux_cli_entry");
+    let executable = build_target(&project, host_target(), scratch.path());
+    let output = Command::new(&executable)
+        .arg0("custom zero")
+        .arg("two words")
+        .arg(OsStr::from_bytes(&[0xff]))
+        .arg("")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "Linux CLI entry: {}",
+        show(&output)
+    );
+    let build_launcher = project
+        .with_file_name("launcher_round_trip")
+        .join("build_launcher");
+    let output = Command::new(omega_bin())
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .current_dir(build_launcher)
+        .args([
+            "build",
+            "--allow",
+            "ProgramLaunch",
+            "--program",
+            "/tools/reader",
+        ])
+        .arg(&executable)
+        .arg("--build-dir")
+        .arg(scratch.path().join("launch"))
+        .arg("build.omg")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "Build launch without procfs: {}",
+        show(&output)
+    );
+}
+
 #[test]
 fn windows_indexed_arguments_preserve_boundaries_and_utf16_errors() {
     let scratch = TemporaryDirectory::create("omega_indexed_arguments", false).unwrap();
@@ -1194,5 +1243,38 @@ machine build(plan: @mutable BuildPlan) {
             expected_psi_stderr.extend_from_slice(b"Psi exit 0\n");
             assert_eq!(psi.stderr, expected_psi_stderr);
         }
+    }
+}
+
+#[test]
+fn interpreted_linux_cli_entry_borrows_forwarded_utf8_arguments() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/arguments/run/psi_linux_cli_entry");
+    for target in ["linux_x86_64", "linux_arm64"] {
+        let run = |arguments: &[&str]| {
+            Command::new(omega_bin())
+                .current_dir(&fixture)
+                .env("OMEGA_LIBRARY_ROOT", library_root())
+                .env_remove("OMEGA_HOST_PACKAGE_LOCK")
+                .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
+                .args(["run", "--target", target, "build.omg", "--"])
+                .args(arguments)
+                .output()
+                .unwrap()
+        };
+        for arguments in [&[][..], &["a b", "", "é", ""][..]] {
+            let result = run(arguments);
+            assert!(result.status.success(), "{target}: {}", show(&result));
+        }
+        let rejected = run(&["short"]);
+        assert!(
+            !rejected.status.success(),
+            "{target} ignored the guest's argument-count check"
+        );
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("Trap"),
+            "{}",
+            show(&rejected)
+        );
     }
 }

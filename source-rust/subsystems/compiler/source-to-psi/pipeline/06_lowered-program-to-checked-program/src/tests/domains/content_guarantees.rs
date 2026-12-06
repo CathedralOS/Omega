@@ -599,9 +599,10 @@ fn a_returned_record_retires_after_its_qualified_fields_move() {
     )
     .split_once("machine exercise(")
     .unwrap();
-    let check = |body| {
+    let without_cleanup = partition.replace(" dropped by drop_region", "");
+    let check = |decls: &str, body: &str| {
         let typed = with_content(&format!(
-            "{partition}
+            "{decls}
 data Envelope {{ tag: u64; payload: Parts; }}
 machine consume(a: Region in First & Second, b: Region in First & Second) {{
     drop_region(a as -First -Second);
@@ -621,33 +622,49 @@ requires whole.base == 10 && whole.length == 48 {{
             terminal_codec::TerminalPublication::Invocation,
         ))
     };
-    for valid in [
-        "consume(parts.left, parts.right);",
-        "let { left, right } = parts; consume(left, right);",
-        "let envelope: Envelope = Envelope { tag: 7, payload: parts };
-         let { left, right } = envelope.payload;
-         consume(left, right);",
-    ] {
-        let RouteVerdict::Accepted(checked) = check(valid).unwrap() else {
-            panic!("both qualified components should move to the callee: {valid}");
-        };
-        checked.publish_invocation().unwrap();
+    for decls in [partition, without_cleanup.as_str()] {
+        for valid in [
+            "consume(parts.left, parts.right);",
+            "let { left, right } = parts; consume(left, right);",
+            "let envelope: Envelope = Envelope { tag: 7, payload: parts };
+             let { left, right } = envelope.payload;
+             consume(left, right);",
+        ] {
+            let RouteVerdict::Accepted(checked) = check(decls, valid).unwrap() else {
+                panic!("both qualified components should move to the callee: {valid}");
+            };
+            checked.publish_invocation().unwrap();
+        }
+        for invalid in [
+            "consume(parts.left, parts.left);",
+            "let { left, right } = parts; consume(left, left);",
+            "let envelope: Envelope = Envelope { tag: 7, payload: parts };
+             let { left, right } = envelope.payload;
+             let { base as _, length as _ } = left;
+             drop_region(right as -First -Second);",
+        ] {
+            let verdict = check(decls, invalid);
+            assert!(
+                !matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+                "{invalid}: {verdict:?}"
+            );
+        }
     }
-    for invalid in [
-        "consume(parts.left, parts.left);",
+    // Without `dropped by`, leaving or discarding a surviving qualified linear field must refuse.
+    for uncleaned in [
         "drop_region(parts.left as -First -Second);",
-        "let { left, right } = parts; consume(left, left);",
         "let { left, right as _ } = parts; drop_region(left as -First -Second);",
-        "let envelope: Envelope = Envelope { tag: 7, payload: parts };
-         let { left, right } = envelope.payload;
-         let { base as _, length as _ } = left;
-         drop_region(right as -First -Second);",
     ] {
-        let verdict = check(invalid);
+        let verdict = check(&without_cleanup, uncleaned);
         assert!(
             !matches!(verdict, Ok(RouteVerdict::Accepted(_))),
-            "{verdict:?}"
+            "without dropped by: {uncleaned}: {verdict:?}"
         );
+        // With `dropped by drop_region`, automatic cleanup transfers the surviving field by value.
+        let RouteVerdict::Accepted(checked) = check(partition, uncleaned).unwrap() else {
+            panic!("with dropped by, surviving qualified field should clean up: {uncleaned}");
+        };
+        checked.publish_invocation().unwrap();
     }
 }
 

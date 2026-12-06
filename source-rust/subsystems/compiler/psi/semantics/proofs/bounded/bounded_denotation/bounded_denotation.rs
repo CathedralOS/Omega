@@ -243,6 +243,8 @@ mod equality;
 mod forbidden_root_chains;
 #[path = "propositions/logical.rs"]
 mod logical;
+#[path = "arithmetic/multiple_remainder.rs"]
+mod multiple_remainder;
 #[path = "arithmetic/numerals.rs"]
 mod numerals;
 mod source_theories;
@@ -256,10 +258,10 @@ pub use source_theories::{
     SourceContentTheory, SourceIntegerPositions, SourceIntegerTheory, SourceIntegerVocabulary,
 };
 #[cfg(test)]
-use vocabulary::{ArithKind, ArithPolicy};
+use vocabulary::DIV_BOUND_FORMULAS;
 use vocabulary::{
-    BinaryOp, CORE_LAW_FORMULAS, CoreLaw, DIV_BOUND_FORMULAS, IntegerOperation, IntegerRelation,
-    MathTermKey, NumeralCtor, QUOT_BOUND_FORMULAS, RelOp, UnaryOp,
+    ArithKind, ArithPolicy, BinaryOp, CORE_LAW_FORMULAS, CoreLaw, IntegerOperation,
+    IntegerRelation, MathTermKey, NumeralCtor, QUOT_BOUND_FORMULAS, RelOp, ShiftOp, UnaryOp,
     affine_carrier_endpoint_equality, affine_root_premise, affine_witness_root_expression,
     eval_closed_math, integer_parts, integer_value_of, magnitude_bits, math_less_or_equal_sides,
     math_literal_value, propositions_match, round_trip_endpoints, signed_literal,

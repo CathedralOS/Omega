@@ -1459,7 +1459,9 @@ fn match_thin_release_wrapper(
                         break;
                     }
                 }
-                Terminator::Crash { .. } | Terminator::EliminateEmpty { .. } => {}
+                Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. }
+                | Terminator::EliminateEmpty { .. } => {}
                 Terminator::InvokeNoNormal { arguments, .. }
                 | Terminator::ExternalCompletion { arguments, .. } => {
                     if arguments.iter().any(|a| {
@@ -1995,7 +1997,9 @@ fn verify_machine_bounded_releases(
                     }
                 }
             }
-            Terminator::Crash { .. } | Terminator::EliminateEmpty { .. } => {}
+            Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. }
+            | Terminator::EliminateEmpty { .. } => {}
             _ => {
                 propagate_successors(
                     machine,

@@ -183,7 +183,19 @@ impl Program<'_> {
                         .then(|| record(handle))
                         .flatten()
                     }),
-                Bound::Written(Written::Reference(reference)) => record(reference),
+                Bound::Written(Written::Reference(reference)) => {
+                    if matches!(scope, Scope::Own)
+                        && let TypeReferenceNode::Generic { base_symbol, .. } =
+                            self.typed.type_reference_table.type_reference(reference)
+                        && self.typed.symbols.integer_family(*base_symbol).is_some()
+                    {
+                        return self
+                            .scalar_type(MachineId::new(1)?, reference)
+                            .ok()
+                            .map(Closed::Scalar);
+                    }
+                    record(reference)
+                }
                 Bound::Value(_) | Bound::Written(_) | Bound::Facts(_) => None,
             }
         };
@@ -191,11 +203,30 @@ impl Program<'_> {
         let scalar = |atom: BuiltinTypeAtom| {
             MachineId::new(1).and_then(|machine| atom_type(atom, machine).ok())
         };
+        let equal_scalars = |left: ScalarType, right: ScalarType| {
+            if left == right {
+                return Some(true);
+            }
+            if let (ScalarType::Integer(left), ScalarType::Integer(right)) = (left, right)
+                && left.sign() == right.sign()
+                && left.carrier() == right.carrier()
+                && [left, right].iter().any(|integer| {
+                    matches!(
+                        integer.width(),
+                        Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+                    )
+                })
+            {
+                // Distinct width parameters may acquire the same concrete index.
+                return None;
+            }
+            Some(false)
+        };
         Some(match (closed(left, scope)?, closed(right, scope)?) {
             (Closed::Atom(left), Closed::Atom(right)) => left == right,
-            (Closed::Scalar(left), Closed::Scalar(right)) => left == right,
+            (Closed::Scalar(left), Closed::Scalar(right)) => equal_scalars(left, right)?,
             (Closed::Scalar(fixed), Closed::Atom(atom))
-            | (Closed::Atom(atom), Closed::Scalar(fixed)) => scalar(atom)? == fixed,
+            | (Closed::Atom(atom), Closed::Scalar(fixed)) => equal_scalars(scalar(atom)?, fixed)?,
             (Closed::Record(left, left_application), Closed::Record(right, right_application)) => {
                 left == right
                     && match (left_application, right_application) {

@@ -91,7 +91,7 @@ machine render(main: @mutable Main) terminates? blocks? reaches |process_authori
     machine fill(main: @mutable Main) terminates? blocks? {
         transition main.i >= 0 && main.i < 8000 { true -> blocks? sample(main), _ -> blocks? write_file(main) }
     }
-    machine sample(main: @mutable Main) terminates? blocks? {
+    machine sample(main: @mutable Main) requires main.i >= 0 && main.i < 8000 terminates? blocks? {
         main.phase = main.phase + 115343;
         main.top = main.phase / 65536;
         main.index = main.top % 32;

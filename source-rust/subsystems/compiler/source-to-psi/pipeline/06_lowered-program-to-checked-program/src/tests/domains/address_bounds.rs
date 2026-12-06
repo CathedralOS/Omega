@@ -24,6 +24,15 @@ fn verdict(build: &str) -> String {
     }
 }
 
+fn violation(build: &str) -> String {
+    match judge_build(build) {
+        Ok(RouteVerdict::Rejected { violations, .. }) if !violations.is_empty() => {
+            violations[0].statement.clone()
+        }
+        other => panic!("expected rejected violation, got {other:?}"),
+    }
+}
+
 /// A machine may require the address width it was written for, and a caller
 /// owes it like any clause: true at the width the route gives `address`, false
 /// at any other.
@@ -44,12 +53,11 @@ machine build_entry() {{ sized(); }}"
 #[test]
 fn a_runtime_value_in_a_mathematical_term_still_needs_embed() {
     assert_eq!(
-        verdict(
+        violation(
             "machine sized(limit: u64) requires embed(limit) + limit == 3 { }
 machine build_entry() { sized(1); }"
         ),
-        "contract runtime value in a mathematical term without embed while reading the signature of \
-         `sized`"
+        "runtime value in a mathematical term without embed while reading the signature of `sized`"
     );
 }
 
@@ -73,8 +81,8 @@ machine build_entry(base: address, limit: address) {{ let seen: bool = probe(bas
     );
     assert_eq!(verdict(&using("base == 64")), "accepted");
     assert_eq!(
-        verdict(&using("(base + limit) == limit")),
-        "expression arithmetic on an address while reading the body of `probe`"
+        violation(&using("(base + limit) == limit")),
+        "arithmetic on an address while reading the body of `probe`"
     );
 }
 
@@ -216,7 +224,7 @@ machine build_entry() {}",
             "machine build_entry() { let base: address = 4096; let next: address = base +% 17u64; }",
         ),
     ]
-    .map(|(name, source)| (name, verdict(source)));
+    .map(|(name, source)| (name, violation(source)));
     let qualified_count = crate::tests::boundary_calls::try_typed(
         "use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine probe(base: address, count: u64 in |numeric_policy|::Trapping) -> address { base + count }
@@ -255,7 +263,7 @@ machine build_entry() {}",
 
 #[test]
 fn exact_address_subtraction_refuses_wrong_count_carriers_and_underflow() {
-    let wrong_count = verdict(
+    let wrong_count = violation(
         "machine probe(base: address, count: u32) -> address { base - count }
 machine build_entry() {}",
     );
@@ -272,7 +280,7 @@ machine build_entry() {}",
         ),
         "rejected"
     );
-    let wrapping = verdict(
+    let wrapping = violation(
         "machine build_entry() {
     let base: address = 4096;
     let back: address = base -% 16;

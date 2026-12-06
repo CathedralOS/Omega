@@ -31,6 +31,9 @@ fn obligation_refusal_kind(kind: ObligationKind) -> CheckingRefusalKind {
             CheckingRefusalKind::UnprovedIntegerWidthPositive
         }
         ObligationKind::OperationSafety { .. } => CheckingRefusalKind::UnprovedOperationSafety,
+        ObligationKind::AssemblyInstructionContract { .. } => {
+            CheckingRefusalKind::UnprovedAssemblyInstructionContract
+        }
         ObligationKind::TheoremRequirement { .. } => {
             CheckingRefusalKind::UnprovedTheoremRequirement
         }
@@ -554,6 +557,35 @@ pub(super) fn describe_kind(kind: ObligationKind) -> String {
             String::from("same-family record index compatibility")
         }
         ObligationKind::OperationSafety { .. } => String::from("operation safety"),
+        ObligationKind::AssemblyInstructionContract { check, .. } => match check {
+            terminal_check_tables::obligations::AssemblyInstructionCheck::Cr3RootAddress => {
+                String::from("CR3 page-table root address")
+            }
+            terminal_check_tables::obligations::AssemblyInstructionCheck::IretCanonicalRip => {
+                String::from("iretq canonical RIP")
+            }
+            terminal_check_tables::obligations::AssemblyInstructionCheck::IretCanonicalRsp => {
+                String::from("iretq canonical RSP")
+            }
+            terminal_check_tables::obligations::AssemblyInstructionCheck::IretSelectors => {
+                String::from("iretq privilege segment selectors")
+            }
+            terminal_check_tables::obligations::AssemblyInstructionCheck::TrapSafeRflags => {
+                String::from("trap-exit safe RFLAGS")
+            }
+            terminal_check_tables::obligations::AssemblyInstructionCheck::SysretCanonicalUserRip => {
+                String::from("sysret canonical user RIP")
+            }
+            terminal_check_tables::obligations::AssemblyInstructionCheck::SysretStarConfiguration => {
+                String::from("sysret IA32_STAR configuration")
+            }
+            terminal_check_tables::obligations::AssemblyInstructionCheck::SysretLstarConfiguration => {
+                String::from("sysret IA32_LSTAR configuration")
+            }
+            terminal_check_tables::obligations::AssemblyInstructionCheck::FxStateBufferAlignment => {
+                String::from("fxsave64/fxrstor64 16-byte buffer alignment")
+            }
+        },
         ObligationKind::TheoremRequirement { clause, .. } => {
             format!("premise {} of the supplied theorem", u64::from(clause) + 1)
         }

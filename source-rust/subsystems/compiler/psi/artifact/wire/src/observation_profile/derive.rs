@@ -294,6 +294,11 @@ pub fn derive_observation_profile_for_validated_module(
                         arguments,
                     });
                 }
+                Terminator::PrivilegeExit { .. } => {
+                    return Err(ObservationProfileError::MalformedModule(
+                        "privilege-exit terminator has no portable observation profile".into(),
+                    ));
+                }
                 Terminator::Return { .. }
                 | Terminator::ReturnUnit { .. }
                 | Terminator::ReturnStructural { .. }

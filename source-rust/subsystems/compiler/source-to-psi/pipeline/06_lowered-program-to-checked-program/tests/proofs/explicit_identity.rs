@@ -528,15 +528,16 @@ machine check<T, const L: Law<T>>(value: T) {
 ",
     );
     match verdict {
-        Ok(Verdict::Unserved(refusal)) => assert!(
-            refusal
-                .detail
-                .contains("clause application needs an unconditional pure and total operation"),
-            "{refusal:?}"
+        Ok(Verdict::Rejected(rejection)) => assert!(
+            rejection.violations.iter().any(|violation| {
+                violation
+                    .contains("clause application needs an unconditional pure and total operation")
+            }),
+            "{rejection:?}"
         ),
-        other => panic!(
-            "expected an unserved refusal for non-evidence abstract comparison, got {other:?}"
-        ),
+        other => {
+            panic!("expected a rule violation for non-evidence abstract comparison, got {other:?}")
+        }
     }
 }
 
@@ -1440,4 +1441,91 @@ fn a_received_identity_names_the_selected_operation() {
             .contains("clause operation has no matching closed conformance member"),
         "{refused:?}"
     );
+}
+
+#[test]
+fn an_identity_definition_keeps_its_result_sort_through_named_calls() {
+    let definitions = "use {omega}/language/core/foundation.omg as proof;
+machine main() {}
+let equal(a: bool, b: bool): |proof|::Type<0> = |proof|::Identity::<bool>(a, b);
+let through(a: bool, b: bool): |proof|::Type<0> = equal(a, b);
+";
+    accepted(&format!(
+        "{definitions}machine demand(a: bool, b: bool) requires equal(a, b) {{}}
+machine forward(a: bool, b: bool) requires through(a, b) {{ demand(a, b); }}"
+    ));
+    let arrow = "(p: P) -> (q: P) -> |proof|::Identity::<P>(p, q)";
+    accepted(&format!(
+        "{definitions}let mere(P: |proof|::Type<0>): |proof|::Type<0> = {arrow};"
+    ));
+    refused_before_checking(
+        &format!("{definitions}let wrong(P: |proof|::Type<0>): |proof|::Strict<0> = {arrow};"),
+        "mathematical expression has sort",
+    );
+    for body in [
+        "|proof|::Identity::<bool>(a, b)",
+        "equal(a, b)",
+        "through(a, b)",
+    ] {
+        refused_before_checking(
+            &format!("{definitions}let wrong(a: bool, b: bool): |proof|::Strict<0> = {body};"),
+            "mathematical expression has sort",
+        );
+    }
+}
+
+#[test]
+fn boxing_and_squashing_change_the_declared_sort() {
+    let definitions = "use {omega}/language/core/foundation.omg as proof;
+machine main() {}
+let equal(a: bool, b: bool): |proof|::Type<0> = |proof|::Identity::<bool>(a, b);
+let squashed(a: bool, b: bool): |proof|::Strict<0> = |proof|::Squash::<equal(a, b)>;
+";
+    accepted(&format!(
+        "{definitions}let boxed(a: bool, b: bool): |proof|::Type<0> = |proof|::Box::<squashed(a, b)>;"
+    ));
+    for (sort, body) in [
+        ("Strict", "|proof|::Box::<squashed(a, b)>"),
+        ("Type", "|proof|::Squash::<equal(a, b)>"),
+        ("Type", "squashed(a, b)"),
+        ("Type", "|proof|::Box::<equal(a, b)>"),
+        ("Strict", "|proof|::Squash::<squashed(a, b)>"),
+        ("Type", "|proof|::Box::<|proof|::Box::<squashed(a, b)>>"),
+    ] {
+        refused_before_checking(
+            &format!("{definitions}let wrong(a: bool, b: bool): |proof|::{sort}<0> = {body};"),
+            "mathematical expression has sort",
+        );
+    }
+}
+
+#[test]
+fn an_open_result_level_is_checked_under_its_binders() {
+    use source_compiler::test_support::checking::RouteVerdict;
+
+    let preamble = "use {omega}/language/core/foundation.omg as proof;
+machine main() {}
+";
+    accepted(&format!(
+        "{preamble}let same<u: |proof|::Level, A: |proof|::Type<u>>(a: A, b: A): |proof|::Type<u> = |proof|::Identity::<A>(a, b);"
+    ));
+    for definition in [
+        "let wrong<u: |proof|::Level>(a: bool, b: bool): |proof|::Type<u> = |proof|::Identity::<bool>(a, b);",
+        "let wrong<u: |proof|::Level>(P: |proof|::Type<u>): |proof|::Strict<u> = (p: P) -> (q: P) -> |proof|::Identity::<P>(p, q);",
+    ] {
+        let main = format!("{preamble}{definition}");
+        let program = Program::try_of(&[
+            ("core/foundation.omg", FOUNDATION),
+            ("product/main.omg", &main),
+        ])
+        .expect("the declaration lowers to a kernel judgment");
+        let verdicts = program.judged_all_with_policy(Default::default(), |_| {});
+        assert!(
+            verdicts.iter().any(|verdict| matches!(
+                verdict, Ok(RouteVerdict::UnprovedLaws(laws)) if laws.iter().any(|law|
+                    law.statement.contains("wrong") && law.detail.contains("TypeMismatch"))
+            )),
+            "{verdicts:?}",
+        );
+    }
 }

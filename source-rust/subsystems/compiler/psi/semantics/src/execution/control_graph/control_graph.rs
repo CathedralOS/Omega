@@ -215,6 +215,7 @@ fn completion_disposition(terminator: &Terminator) -> NormalCompletionDispositio
         | Terminator::ReturnStructural { .. } => NormalCompletionDisposition::Return,
         Terminator::InvokeNoNormal { callee, .. } => NormalCompletionDisposition::Invoke(*callee),
         Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. }
         | Terminator::EliminateEmpty { .. }
         | Terminator::ExternalCompletion { .. } => NormalCompletionDisposition::Stop,
         Terminator::Jump { .. }

@@ -87,19 +87,18 @@ pub(super) enum RelOp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum IntegerOperation {
     TypedValue(IntegerType),
+    #[cfg(test)]
     TypedEqual(IntegerType),
     MathematicalValue(IntegerType),
     Unary(UnaryOp, IntegerType),
     Bitwise(BitwiseOp, IntegerType),
     Shift(ShiftOp, IntegerType, IntegerType),
     Arith(ArithPolicy, ArithKind, IntegerType),
-    Rel(RelOp, IntegerType),
+    #[cfg(test)]
+    MathQuot,
 }
 
 impl IntegerOperation {
-    pub(super) const fn exact_divide(ty: IntegerType) -> Self {
-        Self::Arith(ArithPolicy::Exact, ArithKind::Div, ty)
-    }
     pub(super) const fn arity(self) -> usize {
         if matches!(
             self,
@@ -242,6 +241,7 @@ impl IntegerOperation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum CoreLaw {
     IntegerValueRoundTrip(IntegerType),
+    #[cfg(test)]
     IntegerComparison {
         ty: IntegerType,
         comparison_first: bool,
@@ -277,6 +277,7 @@ pub(super) enum CoreLaw {
     MulDistributeAdd,
     MulMonotonePos,
     MulAntitoneNeg,
+    #[cfg(test)]
     DivBound {
         ty: IntegerType,
         lower: bool,
@@ -292,6 +293,7 @@ pub(super) enum CoreLaw {
     LeAntisym,
     DivisorCaseSplit,
     CastId(IntegerOperation),
+    ExactOperationId(IntegerOperation),
 }
 
 /// Declarative first-order schema table for `CoreLaw`.
@@ -338,6 +340,7 @@ pub(super) const CORE_LAW_FORMULAS: [(CoreLaw, u8, &str); 33] = [
     (CoreLaw::LeAntisym, 2, "0<=1 -> 1<=0 -> 0=1"),
 ];
 
+#[cfg(test)]
 pub(super) const DIV_BOUND_FORMULAS: [[&str; 2]; 2] = [
     [
         "#0<=0 -> 1<=#-1 -> ((0/1)*1)<=0",

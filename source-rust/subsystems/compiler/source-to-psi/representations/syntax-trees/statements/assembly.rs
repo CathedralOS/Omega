@@ -170,6 +170,7 @@ pub enum AssemblyExit {
     Fallthrough,
     Adjacent,
     Return,
+    PrivilegeExit,
     Jump(Identifier),
     ZeroFlag(Identifier, bool),
     EnclosingTransition,

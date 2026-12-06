@@ -1,0 +1,1790 @@
+use super::*;
+use std::collections::BTreeMap;
+
+type VarKey = (IntegerType, ValueId);
+type Monomial = Vec<VarKey>;
+type Poly = Vec<(Monomial, BigInt)>;
+
+struct MultipleContext<'a> {
+    defs: &'a [(Proposition, TermHandle)],
+    divisor_big: BigInt,
+    divisor_lit: TermHandle,
+    divisor_sign_ev: TermHandle,
+    divisor_positive: bool,
+    int: TermHandle,
+    zero: TermHandle,
+    one: TermHandle,
+}
+
+impl Denotation {
+    fn mr_app1(&mut self, decl: u32, a: TermHandle) -> TermHandle {
+        let h = self.constant(decl);
+        self.app(h, a)
+    }
+
+    fn mr_app2(&mut self, decl: u32, a: TermHandle, b: TermHandle) -> TermHandle {
+        let h = self.constant(decl);
+        self.arena.apply_binary(h, a, b)
+    }
+
+    fn mr_apps(&mut self, decl: u32, args: &[TermHandle]) -> TermHandle {
+        let h = self.constant(decl);
+        self.arena.apply_arguments(h, args)
+    }
+
+    fn mr_id_elim(
+        &mut self,
+        motive: TermHandle,
+        base: TermHandle,
+        endpoint: TermHandle,
+        proof: TermHandle,
+    ) -> TermHandle {
+        self.arena.insert(Term::IdElim {
+            motive,
+            base,
+            endpoint,
+            proof,
+        })
+    }
+
+    fn orient_eq_type(
+        &mut self,
+        eq_ty: TermHandle,
+        want_lhs: TermHandle,
+        want_rhs: TermHandle,
+        ev: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        match self.arena.get(eq_ty) {
+            Term::Id { left, right, .. } if left == want_lhs && right == want_rhs => Ok(ev),
+            Term::Id { ty, left, right } if left == want_rhs && right == want_lhs => {
+                Ok(self.symmetry(ty, left, right, ev))
+            }
+            _ => Err(BoundedDenotationError::Unsupported(
+                "unexpected equality orientation",
+            )),
+        }
+    }
+
+    /// Derive `result <= 0` or `0 <= result` for `AcceptedProofRule::IntegerMultipleRemainder`
+    /// by normalizing the dividend polynomial in the checked integer ring and applying
+    /// `int_rem_mul_zero_pos` / `int_rem_mul_zero_neg`.
+    pub(super) fn multiple_remainder_evidence(
+        &mut self,
+        root_bound: &Proposition,
+        root_ev: TermHandle,
+        witness: &IntegerAffineWitness,
+        defs: &[(Proposition, TermHandle)],
+        goal: &Proposition,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let (scalar_type, dividend, divisor, result_def_eq, upper_slot) = match &witness.target {
+            ScalarTerm::ExactIntegerRemainder {
+                scalar_type,
+                left,
+                right,
+            } => (
+                *scalar_type,
+                left.as_ref(),
+                right.as_ref(),
+                None,
+                defs.len(),
+            ),
+            ScalarTerm::Value { .. } => {
+                let Some((
+                    def_prop @ Proposition::Equal(
+                        result,
+                        ScalarTerm::ExactIntegerRemainder {
+                            scalar_type,
+                            left,
+                            right,
+                        },
+                    ),
+                    def_eq,
+                )) = defs.last()
+                else {
+                    return Ok(None);
+                };
+                if result != &witness.target {
+                    return Ok(None);
+                }
+                (
+                    *scalar_type,
+                    left.as_ref(),
+                    right.as_ref(),
+                    Some((def_prop, *def_eq)),
+                    defs.len() - 1,
+                )
+            }
+            _ => return Ok(None),
+        };
+
+        let (divisor_val, divisor_eq, divisor_lit) = match divisor {
+            ScalarTerm::Integer {
+                scalar_type: actual,
+                value,
+            } if *actual == scalar_type => (*value, None, self.fixed_scalar_term(divisor)?),
+            ScalarTerm::Value { .. } => {
+                let Some((
+                    def_prop @ Proposition::Equal(
+                        _,
+                        lit_term @ ScalarTerm::Integer {
+                            scalar_type: actual,
+                            value,
+                        },
+                    ),
+                    eq,
+                )) = defs[..upper_slot]
+                    .iter()
+                    .find(|(p, _)| matches!(p, Proposition::Equal(lhs, _) if lhs == divisor))
+                else {
+                    return Ok(None);
+                };
+                if *actual != scalar_type {
+                    return Ok(None);
+                }
+                let lit_h = self.fixed_scalar_term(lit_term)?;
+                let div_h = self.fixed_scalar_term(divisor)?;
+                let eq_ty = self.denote(def_prop)?;
+                let oriented = self.orient_eq_type(eq_ty, div_h, lit_h, *eq)?;
+                (*value, Some(oriented), lit_h)
+            }
+            _ => return Ok(None),
+        };
+
+        let divisor_big = unbounded_integer(divisor_val);
+        if divisor_big.is_zero() {
+            return Ok(None);
+        }
+        let divisor_positive = !divisor_big.is_negative();
+        let Some(divisor_sign_ev) = (if divisor_positive {
+            self.integer_le_numeral(IntegerValue::Unsigned(1), divisor_val)?
+        } else {
+            self.integer_le_numeral(divisor_val, IntegerValue::Signed(-1))?
+        }) else {
+            return Ok(None);
+        };
+
+        // Ensure checked order, multiplication, and division laws are emitted up front.
+        let _ = self.integer_div_laws()?;
+        let int = self.integer_constant()?;
+        let zero = self.math_literal(BigInt::zero())?;
+        let one = self.math_literal(BigInt::from_u64(1))?;
+
+        let ctx = MultipleContext {
+            defs,
+            divisor_big,
+            divisor_lit,
+            divisor_sign_ev,
+            divisor_positive,
+            int,
+            zero,
+            one,
+        };
+
+        let Some((poly, eq_poly)) = self.expand_scalar_poly(dividend, upper_slot, &ctx)? else {
+            return Ok(None);
+        };
+
+        let mut known_divisible: BTreeMap<VarKey, (TermHandle, TermHandle)> = BTreeMap::new();
+        let mut disjs: Vec<(Vec<VarKey>, Vec<TermHandle>, TermHandle)> = Vec::new();
+        self.collect_multiple_premises(
+            root_bound,
+            root_ev,
+            scalar_type,
+            divisor_val,
+            &mut known_divisible,
+            &mut disjs,
+        )?;
+
+        let dividend_term = self.fixed_scalar_term(dividend)?;
+        let divisor_term = self.fixed_scalar_term(divisor)?;
+        let target_term = self.fixed_scalar_term(&witness.target)?;
+        let result_def_eq = match result_def_eq {
+            Some((def_prop, def_eq)) => {
+                let (_, _, _, div_ops, _) = self.integer_div_laws()?;
+                let rem_head = self.constant(div_ops.int_rem);
+                let rem_actual = self
+                    .arena
+                    .apply_binary(rem_head, dividend_term, divisor_term);
+                let eq_ty = self.denote(def_prop)?;
+                Some(self.orient_eq_type(eq_ty, target_term, rem_actual, def_eq)?)
+            }
+            None => None,
+        };
+        let goal_ty = self.denote(goal)?;
+        let goal_is_upper = match goal {
+            Proposition::LessOrEqual(l, _) if l == &witness.target => true,
+            Proposition::LessOrEqual(_, r) if r == &witness.target => false,
+            _ => return Ok(None),
+        };
+
+        self.discharge_multiple_disjs(
+            &ctx,
+            &poly,
+            dividend_term,
+            divisor_term,
+            target_term,
+            goal_ty,
+            goal_is_upper,
+            eq_poly,
+            divisor_eq,
+            result_def_eq,
+            &known_divisible,
+            &disjs,
+        )
+    }
+
+    fn collect_multiple_premises(
+        &mut self,
+        root_bound: &Proposition,
+        root_ev: TermHandle,
+        scalar_type: IntegerType,
+        divisor_val: IntegerValue,
+        known: &mut BTreeMap<VarKey, (TermHandle, TermHandle)>,
+        disjs: &mut Vec<(Vec<VarKey>, Vec<TermHandle>, TermHandle)>,
+    ) -> Result<(), BoundedDenotationError> {
+        let mut entries: Vec<(&Proposition, TermHandle)> = Vec::new();
+        match root_bound {
+            Proposition::Truth => {}
+            Proposition::Conjunction(parts) if parts.len() >= 2 => {
+                let mut cur = root_ev;
+                for (idx, part) in parts.iter().enumerate() {
+                    if idx + 1 < parts.len() {
+                        entries.push((part, self.fst(cur)));
+                        cur = self.snd(cur);
+                    } else {
+                        entries.push((part, cur));
+                    }
+                }
+            }
+            single => entries.push((single, root_ev)),
+        }
+        for (prop, ev) in entries {
+            if let Some(key) = match_factor_divisible_prop(prop, scalar_type, divisor_val) {
+                let ty = self.denote(prop)?;
+                known.entry(key).or_insert((ty, ev));
+            } else if let Proposition::Disjunction(alts) = prop
+                && alts.len() >= 2
+            {
+                let mut keys = Vec::with_capacity(alts.len());
+                let mut tys = Vec::with_capacity(alts.len());
+                let mut all_match = true;
+                for alt in alts {
+                    if let Some(key) = match_factor_divisible_prop(alt, scalar_type, divisor_val) {
+                        keys.push(key);
+                        tys.push(self.denote(alt)?);
+                    } else {
+                        all_match = false;
+                        break;
+                    }
+                }
+                if all_match {
+                    disjs.push((keys, tys, ev));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn discharge_multiple_disjs(
+        &mut self,
+        ctx: &MultipleContext<'_>,
+        poly: &Poly,
+        dividend_term: TermHandle,
+        divisor_term: TermHandle,
+        target_term: TermHandle,
+        goal_ty: TermHandle,
+        goal_is_upper: bool,
+        eq_poly: TermHandle,
+        divisor_eq: Option<TermHandle>,
+        result_def_eq: Option<TermHandle>,
+        known: &BTreeMap<VarKey, (TermHandle, TermHandle)>,
+        disjs: &[(Vec<VarKey>, Vec<TermHandle>, TermHandle)],
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if let Some(((keys, tys, scrutinee), rest_disjs)) = disjs.split_first() {
+            return self.eliminate_factor_disjunction(
+                ctx,
+                poly,
+                dividend_term,
+                divisor_term,
+                target_term,
+                goal_ty,
+                goal_is_upper,
+                eq_poly,
+                divisor_eq,
+                result_def_eq,
+                known,
+                keys,
+                tys,
+                *scrutinee,
+                rest_disjs,
+            );
+        }
+
+        let Some((factor_k, poly_eq_kd)) = self.factor_poly_multiple(poly, known, ctx)? else {
+            return Ok(None);
+        };
+        let eval_poly_t = self.eval_poly(poly, ctx)?;
+        let kd = self.binary_terms(BinaryOp::Mul, factor_k, ctx.divisor_lit)?;
+        let divd_eq_kd =
+            self.transitivity(ctx.int, dividend_term, eval_poly_t, kd, eq_poly, poly_eq_kd);
+
+        let (_, order, _, div_ops, div_laws) = self.integer_div_laws()?;
+        let rem_head = self.constant(div_ops.int_rem);
+        let rem_divd_lit = self
+            .arena
+            .apply_binary(rem_head, dividend_term, ctx.divisor_lit);
+        let rem_kd_lit = self.arena.apply_binary(rem_head, kd, ctx.divisor_lit);
+        let rem_cong = self.cong_rem_left(
+            ctx.int,
+            rem_head,
+            ctx.divisor_lit,
+            dividend_term,
+            kd,
+            divd_eq_kd,
+        );
+        let rem_zero_decl = if ctx.divisor_positive {
+            div_laws.int_rem_mul_zero_pos
+        } else {
+            div_laws.int_rem_mul_zero_neg
+        };
+        let rem_kd_zero = self.mr_apps(
+            rem_zero_decl,
+            &[factor_k, ctx.divisor_lit, ctx.divisor_sign_ev],
+        );
+        let mut rem_eq_zero = self.transitivity(
+            ctx.int,
+            rem_divd_lit,
+            rem_kd_lit,
+            ctx.zero,
+            rem_cong,
+            rem_kd_zero,
+        );
+
+        let rem_actual = self
+            .arena
+            .apply_binary(rem_head, dividend_term, divisor_term);
+        if let Some(d_eq) = divisor_eq {
+            let cong_d = self.cong_rem_right(
+                ctx.int,
+                rem_head,
+                dividend_term,
+                divisor_term,
+                ctx.divisor_lit,
+                d_eq,
+            );
+            rem_eq_zero = self.transitivity(
+                ctx.int,
+                rem_actual,
+                rem_divd_lit,
+                ctx.zero,
+                cong_d,
+                rem_eq_zero,
+            );
+        }
+
+        let target_eq_zero = if let Some(def_eq) = result_def_eq {
+            self.transitivity(
+                ctx.int,
+                target_term,
+                rem_actual,
+                ctx.zero,
+                def_eq,
+                rem_eq_zero,
+            )
+        } else {
+            rem_eq_zero
+        };
+
+        let result_ev = if goal_is_upper {
+            self.mr_apps(order.int_eq_to_le, &[target_term, ctx.zero, target_eq_zero])
+        } else {
+            let sym_eq = self.symmetry(ctx.int, target_term, ctx.zero, target_eq_zero);
+            self.mr_apps(order.int_eq_to_le, &[ctx.zero, target_term, sym_eq])
+        };
+        Ok(Some(result_ev))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn eliminate_factor_disjunction(
+        &mut self,
+        ctx: &MultipleContext<'_>,
+        poly: &Poly,
+        dividend_term: TermHandle,
+        divisor_term: TermHandle,
+        target_term: TermHandle,
+        goal_ty: TermHandle,
+        goal_is_upper: bool,
+        eq_poly: TermHandle,
+        divisor_eq: Option<TermHandle>,
+        result_def_eq: Option<TermHandle>,
+        known: &BTreeMap<VarKey, (TermHandle, TermHandle)>,
+        keys: &[VarKey],
+        tys: &[TermHandle],
+        scrutinee: TermHandle,
+        rest_disjs: &[(Vec<VarKey>, Vec<TermHandle>, TermHandle)],
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let shift1 =
+            |den: &mut Self, h: TermHandle| mathematical_kernel::shift(&mut den.arena, h, 0, 1);
+
+        let first_ty = tys[0];
+        let rest_ty = if tys.len() == 2 {
+            tys[1]
+        } else {
+            self.disjunction_terms(tys[1..].to_vec())
+        };
+
+        let mut known_0 = BTreeMap::new();
+        for (&k, &(ty, v)) in known {
+            known_0.insert(k, (ty, shift1(self, v)));
+        }
+        known_0.insert(keys[0], (tys[0], self.var(0)));
+        let rest_disjs_0: Vec<_> = rest_disjs
+            .iter()
+            .map(|(ks, ts, s)| (ks.clone(), ts.clone(), shift1(self, *s)))
+            .collect();
+        let eq_poly_0 = shift1(self, eq_poly);
+        let divisor_eq_0 = divisor_eq.map(|e| shift1(self, e));
+        let result_def_eq_0 = result_def_eq.map(|e| shift1(self, e));
+        let Some(body_0) = self.discharge_multiple_disjs(
+            ctx,
+            poly,
+            dividend_term,
+            divisor_term,
+            target_term,
+            goal_ty,
+            goal_is_upper,
+            eq_poly_0,
+            divisor_eq_0,
+            result_def_eq_0,
+            &known_0,
+            &rest_disjs_0,
+        )?
+        else {
+            return Ok(None);
+        };
+        let zero_branch = self.lam(first_ty, body_0);
+
+        let mut known_1 = BTreeMap::new();
+        for (&k, &(ty, v)) in known {
+            known_1.insert(k, (ty, shift1(self, v)));
+        }
+        let rest_disjs_1: Vec<_> = rest_disjs
+            .iter()
+            .map(|(ks, ts, s)| (ks.clone(), ts.clone(), shift1(self, *s)))
+            .collect();
+        let eq_poly_1 = shift1(self, eq_poly);
+        let divisor_eq_1 = divisor_eq.map(|e| shift1(self, e));
+        let result_def_eq_1 = result_def_eq.map(|e| shift1(self, e));
+        let body_1 = if keys.len() == 2 {
+            known_1.insert(keys[1], (tys[1], self.var(0)));
+            let Some(b) = self.discharge_multiple_disjs(
+                ctx,
+                poly,
+                dividend_term,
+                divisor_term,
+                target_term,
+                goal_ty,
+                goal_is_upper,
+                eq_poly_1,
+                divisor_eq_1,
+                result_def_eq_1,
+                &known_1,
+                &rest_disjs_1,
+            )?
+            else {
+                return Ok(None);
+            };
+            b
+        } else {
+            let tail_scrutinee = self.var(0);
+            let Some(b) = self.eliminate_factor_disjunction(
+                ctx,
+                poly,
+                dividend_term,
+                divisor_term,
+                target_term,
+                goal_ty,
+                goal_is_upper,
+                eq_poly_1,
+                divisor_eq_1,
+                result_def_eq_1,
+                &known_1,
+                &keys[1..],
+                &tys[1..],
+                tail_scrutinee,
+                &rest_disjs_1,
+            )?
+            else {
+                return Ok(None);
+            };
+            b
+        };
+        let one_branch = self.lam(rest_ty, body_1);
+        Ok(Some(self.tagged_sum_elim(
+            first_ty,
+            rest_ty,
+            scrutinee,
+            zero_branch,
+            one_branch,
+            goal_ty,
+        )))
+    }
+
+    // ========================================================================
+    // Checked polynomial ring normalizer over Int
+    // ========================================================================
+
+    fn var_term(&mut self, key: VarKey) -> Result<TermHandle, BoundedDenotationError> {
+        self.math_term(&IntegerMathTerm::MathValue {
+            source_type: key.0,
+            value: key.1,
+        })
+    }
+
+    fn eval_monomial(&mut self, m: &[VarKey]) -> Result<TermHandle, BoundedDenotationError> {
+        let mut iter = m.iter().rev();
+        let &last = iter.next().expect("non-empty monomial");
+        let mut acc = self.var_term(last)?;
+        for &v in iter {
+            let vt = self.var_term(v)?;
+            acc = self.binary_terms(BinaryOp::Mul, vt, acc)?;
+        }
+        Ok(acc)
+    }
+
+    fn eval_term(
+        &mut self,
+        m: &[VarKey],
+        c: &BigInt,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let ct = self.math_literal(c.clone())?;
+        if m.is_empty() {
+            Ok(ct)
+        } else {
+            let mt = self.eval_monomial(m)?;
+            self.binary_terms(BinaryOp::Mul, ct, mt)
+        }
+    }
+
+    fn eval_poly(
+        &mut self,
+        poly: &[(Monomial, BigInt)],
+        ctx: &MultipleContext<'_>,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        if poly.is_empty() {
+            return Ok(ctx.zero);
+        }
+        let mut iter = poly.iter().rev();
+        let (last_m, last_c) = iter.next().expect("non-empty poly");
+        let mut acc = self.eval_term(last_m, last_c)?;
+        for (m, c) in iter {
+            let tt = self.eval_term(m, c)?;
+            acc = self.binary_terms(BinaryOp::Add, tt, acc)?;
+        }
+        Ok(acc)
+    }
+
+    fn int_add_cong(
+        &mut self,
+        int: TermHandle,
+        a1: TermHandle,
+        a2: TermHandle,
+        b1: TermHandle,
+        b2: TermHandle,
+        ea: TermHandle,
+        eb: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let add_pos = self.binary_op_position(BinaryOp::Add)?;
+        let add_h = self.constant(add_pos);
+        let start = self.arena.apply_binary(add_h, a1, b1);
+        let (_, eq) = self.source_binary_congruence(int, add_h, start, a1, b1, a2, ea, b2, eb)?;
+        Ok(eq)
+    }
+
+    fn int_mul_cong(
+        &mut self,
+        int: TermHandle,
+        a1: TermHandle,
+        a2: TermHandle,
+        b1: TermHandle,
+        b2: TermHandle,
+        ea: TermHandle,
+        eb: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let mul_pos = self.binary_op_position(BinaryOp::Mul)?;
+        let mul_h = self.constant(mul_pos);
+        let start = self.arena.apply_binary(mul_h, a1, b1);
+        let (_, eq) = self.source_binary_congruence(int, mul_h, start, a1, b1, a2, ea, b2, eb)?;
+        Ok(eq)
+    }
+
+    fn int_neg_cong(
+        &mut self,
+        int: TermHandle,
+        a1: TermHandle,
+        a2: TermHandle,
+        ea: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let core = self.ensure_integer_order_laws()?.0;
+        let neg_h = self.constant(core.int_neg);
+        let f_a1 = self.app(neg_h, a1);
+        let v0 = self.var(0);
+        let v1 = self.var(1);
+        let f_v1 = self.app(neg_h, v1);
+        let inner = self.id(int, f_a1, f_v1);
+        let dom = self.id(int, a1, v0);
+        let inner_lam = self.lam(dom, inner);
+        let motive = self.lam(int, inner_lam);
+        let base = self.refl(int, f_a1);
+        Ok(self.mr_id_elim(motive, base, a2, ea))
+    }
+
+    fn cong_rem_left(
+        &mut self,
+        int: TermHandle,
+        rem_h: TermHandle,
+        d: TermHandle,
+        a1: TermHandle,
+        a2: TermHandle,
+        ea: TermHandle,
+    ) -> TermHandle {
+        let f_a1 = self.arena.apply_binary(rem_h, a1, d);
+        let v0 = self.var(0);
+        let v1 = self.var(1);
+        let f_v1 = self.arena.apply_binary(rem_h, v1, d);
+        let inner = self.id(int, f_a1, f_v1);
+        let dom = self.id(int, a1, v0);
+        let inner_lam = self.lam(dom, inner);
+        let motive = self.lam(int, inner_lam);
+        let base = self.refl(int, f_a1);
+        self.mr_id_elim(motive, base, a2, ea)
+    }
+
+    fn cong_rem_right(
+        &mut self,
+        int: TermHandle,
+        rem_h: TermHandle,
+        a: TermHandle,
+        d1: TermHandle,
+        d2: TermHandle,
+        ed: TermHandle,
+    ) -> TermHandle {
+        let f_d1 = self.arena.apply_binary(rem_h, a, d1);
+        let v0 = self.var(0);
+        let v1 = self.var(1);
+        let f_v1 = self.arena.apply_binary(rem_h, a, v1);
+        let inner = self.id(int, f_d1, f_v1);
+        let dom = self.id(int, d1, v0);
+        let inner_lam = self.lam(dom, inner);
+        let motive = self.lam(int, inner_lam);
+        let base = self.refl(int, f_d1);
+        self.mr_id_elim(motive, base, d2, ed)
+    }
+
+    fn numeral_neg_eq(
+        &mut self,
+        c: &BigInt,
+        ctx: &MultipleContext<'_>,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (core, order) = self.ensure_integer_order_laws()?;
+        let ct = self.math_literal(c.clone())?;
+        let neg_ct = self.mr_app1(core.int_neg, ct);
+        if c.is_zero() {
+            return Ok(self.constant(order.int_negate_zero));
+        }
+        let neg_c = c.negate();
+        let res_t = self.math_literal(neg_c.clone())?;
+        if closed_predicates::PredicateBudget::admits_literal_bits(c.bit_length()) {
+            if !c.is_negative() {
+                return Ok(self.refl(ctx.int, res_t));
+            }
+            return Ok(self.mr_app1(order.int_neg_neg, res_t));
+        }
+        let sub_0_c = self.binary_terms(BinaryOp::Sub, ctx.zero, ct)?;
+        let e1 = self.mr_app1(order.int_add_zero_left, neg_ct);
+        let e1_sym = self.symmetry(ctx.int, sub_0_c, neg_ct, e1);
+        let Some(e2) = self.numeral_binary_equation_big(
+            BinaryOp::Sub,
+            BigInt::zero(),
+            c.clone(),
+            neg_c,
+            ctx.zero,
+            ct,
+            res_t,
+        )?
+        else {
+            return Err(BoundedDenotationError::Unsupported("numeral negation"));
+        };
+        Ok(self.transitivity(ctx.int, neg_ct, sub_0_c, res_t, e1_sym, e2))
+    }
+
+    fn numeral_add_eq(
+        &mut self,
+        a: &BigInt,
+        b: &BigInt,
+        ctx: &MultipleContext<'_>,
+    ) -> Result<(BigInt, TermHandle), BoundedDenotationError> {
+        let (core, order) = self.ensure_integer_order_laws()?;
+        let sum = a.add(b);
+        let (at, bt, st) = (
+            self.math_literal(a.clone())?,
+            self.math_literal(b.clone())?,
+            self.math_literal(sum.clone())?,
+        );
+        if a.is_zero() {
+            return Ok((sum, self.mr_app1(order.int_add_zero_left, bt)));
+        }
+        if b.is_zero() {
+            return Ok((sum, self.mr_app1(order.int_add_zero_right, at)));
+        }
+        if sum.is_zero() {
+            let neg_a_eq_b = self.numeral_neg_eq(a, ctx)?;
+            let neg_at = self.mr_app1(core.int_neg, at);
+            let b_eq_neg_a = self.symmetry(ctx.int, neg_at, bt, neg_a_eq_b);
+            let refl_a = self.refl(ctx.int, at);
+            let e1 = self.int_add_cong(ctx.int, at, at, bt, neg_at, refl_a, b_eq_neg_a)?;
+            let e2 = self.mr_app1(order.int_add_neg_right, at);
+            let lhs = self.binary_terms(BinaryOp::Add, at, bt)?;
+            let mid = self.binary_terms(BinaryOp::Add, at, neg_at)?;
+            return Ok((sum, self.transitivity(ctx.int, lhs, mid, ctx.zero, e1, e2)));
+        }
+        let Some(eq) = self.numeral_binary_equation_big(
+            BinaryOp::Add,
+            a.clone(),
+            b.clone(),
+            sum.clone(),
+            at,
+            bt,
+            st,
+        )?
+        else {
+            return Err(BoundedDenotationError::Unsupported("numeral addition"));
+        };
+        Ok((sum, eq))
+    }
+
+    fn numeral_mul_eq(
+        &mut self,
+        a: &BigInt,
+        b: &BigInt,
+    ) -> Result<(BigInt, TermHandle), BoundedDenotationError> {
+        let (_, _, mul) = self.ensure_integer_mul_laws()?;
+        let prod = a.mul(b);
+        let (at, bt, pt) = (
+            self.math_literal(a.clone())?,
+            self.math_literal(b.clone())?,
+            self.math_literal(prod.clone())?,
+        );
+        if a.is_zero() {
+            return Ok((prod, self.mr_app1(mul.int_mul_zero_left, bt)));
+        }
+        if b.is_zero() {
+            return Ok((prod, self.mr_app1(mul.int_mul_zero_right, at)));
+        }
+        if *a == BigInt::from_u64(1) {
+            return Ok((prod, self.mr_app1(mul.int_mul_one_left, bt)));
+        }
+        if *b == BigInt::from_u64(1) {
+            return Ok((prod, self.mr_app1(mul.int_mul_one_right, at)));
+        }
+        let Some(eq) = self.numeral_binary_equation_big(
+            BinaryOp::Mul,
+            a.clone(),
+            b.clone(),
+            prod.clone(),
+            at,
+            bt,
+            pt,
+        )?
+        else {
+            return Err(BoundedDenotationError::Unsupported(
+                "numeral multiplication",
+            ));
+        };
+        Ok((prod, eq))
+    }
+
+    fn expand_scalar_poly(
+        &mut self,
+        term: &ScalarTerm,
+        upper_slot: usize,
+        ctx: &MultipleContext<'_>,
+    ) -> Result<Option<(Poly, TermHandle)>, BoundedDenotationError> {
+        let (core, _, mul) = self.ensure_integer_mul_laws()?;
+        match term {
+            ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Integer(ty),
+            } => {
+                if let Some((slot, (def_prop @ Proposition::Equal(_, rhs), def_eq))) = ctx.defs
+                    [..upper_slot]
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (p, _))| matches!(p, Proposition::Equal(lhs, _) if lhs == term))
+                {
+                    let Some((poly, rhs_eq)) = self.expand_scalar_poly(rhs, slot, ctx)? else {
+                        return Ok(None);
+                    };
+                    let vt = self.fixed_scalar_term(term)?;
+                    let rt = self.fixed_scalar_term(rhs)?;
+                    let eq_ty = self.denote(def_prop)?;
+                    let oriented_def = self.orient_eq_type(eq_ty, vt, rt, *def_eq)?;
+                    let pt = self.eval_poly(&poly, ctx)?;
+                    return Ok(Some((
+                        poly,
+                        self.transitivity(ctx.int, vt, rt, pt, oriented_def, rhs_eq),
+                    )));
+                }
+                let key = (*ty, *id);
+                let vt = self.var_term(key)?;
+                let poly = vec![(vec![key], BigInt::from_u64(1))];
+                let one_v = self.binary_terms(BinaryOp::Mul, ctx.one, vt)?;
+                let one_eq = self.mr_app1(mul.int_mul_one_left, vt);
+                let eq = self.symmetry(ctx.int, one_v, vt, one_eq);
+                Ok(Some((poly, eq)))
+            }
+            ScalarTerm::Integer { value, .. } => {
+                let c = unbounded_integer(*value);
+                if c.is_zero() {
+                    Ok(Some((Vec::new(), self.refl(ctx.int, ctx.zero))))
+                } else {
+                    let ct = self.math_literal(c.clone())?;
+                    Ok(Some((vec![(Vec::new(), c)], self.refl(ctx.int, ct))))
+                }
+            }
+            ScalarTerm::IntegerWiden { operand, .. }
+            | ScalarTerm::IntegerExactCast { operand, .. } => {
+                let Some((op, _, None)) = IntegerOperation::from_scalar_term(term) else {
+                    return Ok(None);
+                };
+                let Some((poly, op_eq)) = self.expand_scalar_poly(operand, upper_slot, ctx)? else {
+                    return Ok(None);
+                };
+                let cast_t = self.fixed_scalar_term(term)?;
+                let inner_t = self.fixed_scalar_term(operand)?;
+                let cast_id = self.law(CoreLaw::CastId(op), &[inner_t])?;
+                let pt = self.eval_poly(&poly, ctx)?;
+                Ok(Some((
+                    poly,
+                    self.transitivity(ctx.int, cast_t, inner_t, pt, cast_id, op_eq),
+                )))
+            }
+            ScalarTerm::ExactIntegerAdd { left, right, .. } => {
+                let (Some((lp, le)), Some((rp, re))) = (
+                    self.expand_scalar_poly(left, upper_slot, ctx)?,
+                    self.expand_scalar_poly(right, upper_slot, ctx)?,
+                ) else {
+                    return Ok(None);
+                };
+                let (lt, rt) = (
+                    self.fixed_scalar_term(left)?,
+                    self.fixed_scalar_term(right)?,
+                );
+                let (lpt, rpt) = (self.eval_poly(&lp, ctx)?, self.eval_poly(&rp, ctx)?);
+                let cong = self.int_add_cong(ctx.int, lt, lpt, rt, rpt, le, re)?;
+                let (sum, sum_eq) = self.poly_add(&lp, &rp, ctx)?;
+                let st = self.eval_poly(&sum, ctx)?;
+                let lhs = self.binary_terms(BinaryOp::Add, lt, rt)?;
+                let mid = self.binary_terms(BinaryOp::Add, lpt, rpt)?;
+                Ok(Some((
+                    sum,
+                    self.transitivity(ctx.int, lhs, mid, st, cong, sum_eq),
+                )))
+            }
+            ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
+                let (Some((lp, le)), Some((rp, re))) = (
+                    self.expand_scalar_poly(left, upper_slot, ctx)?,
+                    self.expand_scalar_poly(right, upper_slot, ctx)?,
+                ) else {
+                    return Ok(None);
+                };
+                let (lt, rt) = (
+                    self.fixed_scalar_term(left)?,
+                    self.fixed_scalar_term(right)?,
+                );
+                let (lpt, rpt) = (self.eval_poly(&lp, ctx)?, self.eval_poly(&rp, ctx)?);
+                let neg_rt = self.mr_app1(core.int_neg, rt);
+                let neg_rpt = self.mr_app1(core.int_neg, rpt);
+                let neg_re = self.int_neg_cong(ctx.int, rt, rpt, re)?;
+                let (neg_rp, neg_rp_eq) = self.poly_neg(&rp, ctx)?;
+                let neg_rp_t = self.eval_poly(&neg_rp, ctx)?;
+                let neg_r_full =
+                    self.transitivity(ctx.int, neg_rt, neg_rpt, neg_rp_t, neg_re, neg_rp_eq);
+                let cong = self.int_add_cong(ctx.int, lt, lpt, neg_rt, neg_rp_t, le, neg_r_full)?;
+                let (diff, diff_eq) = self.poly_add(&lp, &neg_rp, ctx)?;
+                let dt = self.eval_poly(&diff, ctx)?;
+                let lhs = self.binary_terms(BinaryOp::Sub, lt, rt)?;
+                let mid = self.binary_terms(BinaryOp::Add, lpt, neg_rp_t)?;
+                Ok(Some((
+                    diff,
+                    self.transitivity(ctx.int, lhs, mid, dt, cong, diff_eq),
+                )))
+            }
+            ScalarTerm::ExactIntegerMultiply { left, right, .. } => {
+                let (Some((lp, le)), Some((rp, re))) = (
+                    self.expand_scalar_poly(left, upper_slot, ctx)?,
+                    self.expand_scalar_poly(right, upper_slot, ctx)?,
+                ) else {
+                    return Ok(None);
+                };
+                let (lt, rt) = (
+                    self.fixed_scalar_term(left)?,
+                    self.fixed_scalar_term(right)?,
+                );
+                let (lpt, rpt) = (self.eval_poly(&lp, ctx)?, self.eval_poly(&rp, ctx)?);
+                let cong = self.int_mul_cong(ctx.int, lt, lpt, rt, rpt, le, re)?;
+                let (prod, prod_eq) = self.poly_mul(&lp, &rp, ctx)?;
+                let pt = self.eval_poly(&prod, ctx)?;
+                let lhs = self.binary_terms(BinaryOp::Mul, lt, rt)?;
+                let mid = self.binary_terms(BinaryOp::Mul, lpt, rpt)?;
+                Ok(Some((
+                    prod,
+                    self.transitivity(ctx.int, lhs, mid, pt, cong, prod_eq),
+                )))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn term_neg_eq(
+        &mut self,
+        m: &[VarKey],
+        c: &BigInt,
+        ctx: &MultipleContext<'_>,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let (core, _, mul) = self.ensure_integer_mul_laws()?;
+        let neg_c = c.negate();
+        let neg_c_eq = self.numeral_neg_eq(c, ctx)?;
+        if m.is_empty() {
+            return Ok(neg_c_eq);
+        }
+        let ct = self.math_literal(c.clone())?;
+        let nct = self.math_literal(neg_c)?;
+        let mt = self.eval_monomial(m)?;
+        let neg_ct = self.mr_app1(core.int_neg, ct);
+        let ct_mt = self.binary_terms(BinaryOp::Mul, ct, mt)?;
+        let lhs = self.mr_app1(core.int_neg, ct_mt);
+        let mid = self.binary_terms(BinaryOp::Mul, neg_ct, mt)?;
+        let rhs = self.binary_terms(BinaryOp::Mul, nct, mt)?;
+        let neg_left = self.mr_app2(mul.int_mul_neg_left, ct, mt);
+        let e1 = self.symmetry(ctx.int, mid, lhs, neg_left);
+        let refl_m = self.refl(ctx.int, mt);
+        let e2 = self.int_mul_cong(ctx.int, neg_ct, nct, mt, mt, neg_c_eq, refl_m)?;
+        Ok(self.transitivity(ctx.int, lhs, mid, rhs, e1, e2))
+    }
+
+    fn poly_neg(
+        &mut self,
+        poly: &[(Monomial, BigInt)],
+        ctx: &MultipleContext<'_>,
+    ) -> Result<(Poly, TermHandle), BoundedDenotationError> {
+        let (core, order) = self.ensure_integer_order_laws()?;
+        if poly.is_empty() {
+            return Ok((Vec::new(), self.constant(order.int_negate_zero)));
+        }
+        let (m0, c0) = &poly[0];
+        let e0 = self.term_neg_eq(m0, c0, ctx)?;
+        if poly.len() == 1 {
+            return Ok((vec![(m0.clone(), c0.negate())], e0));
+        }
+        let (mut tail_neg, e_tail) = self.poly_neg(&poly[1..], ctx)?;
+        let t0 = self.eval_term(m0, c0)?;
+        let t0_neg = self.eval_term(m0, &c0.negate())?;
+        let rest_t = self.eval_poly(&poly[1..], ctx)?;
+        let rest_neg_t = self.eval_poly(&tail_neg, ctx)?;
+        let sum_t = self.binary_terms(BinaryOp::Add, t0, rest_t)?;
+        let lhs = self.mr_app1(core.int_neg, sum_t);
+        let neg_t0 = self.mr_app1(core.int_neg, t0);
+        let neg_rest = self.mr_app1(core.int_neg, rest_t);
+        let mid = self.binary_terms(BinaryOp::Add, neg_t0, neg_rest)?;
+        let rhs = self.binary_terms(BinaryOp::Add, t0_neg, rest_neg_t)?;
+        let e1 = self.mr_app2(order.int_neg_add, t0, rest_t);
+        let e2 = self.int_add_cong(ctx.int, neg_t0, t0_neg, neg_rest, rest_neg_t, e0, e_tail)?;
+        let eq = self.transitivity(ctx.int, lhs, mid, rhs, e1, e2);
+        let mut res = Vec::with_capacity(1 + tail_neg.len());
+        res.push((m0.clone(), c0.negate()));
+        res.append(&mut tail_neg);
+        Ok((res, eq))
+    }
+
+    fn poly_add(
+        &mut self,
+        p: &[(Monomial, BigInt)],
+        q: &[(Monomial, BigInt)],
+        ctx: &MultipleContext<'_>,
+    ) -> Result<(Poly, TermHandle), BoundedDenotationError> {
+        let (_, order, mul) = self.ensure_integer_mul_laws()?;
+        if p.is_empty() {
+            let qt = self.eval_poly(q, ctx)?;
+            return Ok((q.to_vec(), self.mr_app1(order.int_add_zero_left, qt)));
+        }
+        if q.is_empty() {
+            let pt = self.eval_poly(p, ctx)?;
+            return Ok((p.to_vec(), self.mr_app1(order.int_add_zero_right, pt)));
+        }
+        let (pm, pc) = &p[0];
+        let (qm, qc) = &q[0];
+        let p0_t = self.eval_term(pm, pc)?;
+        let q0_t = self.eval_term(qm, qc)?;
+        let pt = self.eval_poly(p, ctx)?;
+        let qt = self.eval_poly(q, ctx)?;
+        let lhs = self.binary_terms(BinaryOp::Add, pt, qt)?;
+
+        match pm.cmp(qm) {
+            std::cmp::Ordering::Less => {
+                if p.len() == 1 {
+                    let mut res = Vec::with_capacity(1 + q.len());
+                    res.push((pm.clone(), pc.clone()));
+                    res.extend_from_slice(q);
+                    return Ok((res, self.refl(ctx.int, lhs)));
+                }
+                let p_tail_t = self.eval_poly(&p[1..], ctx)?;
+                let assoc = self.mr_apps(order.int_add_assoc, &[p0_t, p_tail_t, qt]);
+                let (tail_sum, tail_eq) = self.poly_add(&p[1..], q, ctx)?;
+                let tail_sum_t = self.eval_poly(&tail_sum, ctx)?;
+                let p_tail_q = self.binary_terms(BinaryOp::Add, p_tail_t, qt)?;
+                let mid = self.binary_terms(BinaryOp::Add, p0_t, p_tail_q)?;
+                let refl_p0 = self.refl(ctx.int, p0_t);
+                let cong =
+                    self.int_add_cong(ctx.int, p0_t, p0_t, p_tail_q, tail_sum_t, refl_p0, tail_eq)?;
+                let after = self.binary_terms(BinaryOp::Add, p0_t, tail_sum_t)?;
+                let mut eq = self.transitivity(ctx.int, lhs, mid, after, assoc, cong);
+                let mut res = Vec::with_capacity(1 + tail_sum.len());
+                res.push((pm.clone(), pc.clone()));
+                if tail_sum.is_empty() {
+                    let drop_z = self.mr_app1(order.int_add_zero_right, p0_t);
+                    eq = self.transitivity(ctx.int, lhs, after, p0_t, eq, drop_z);
+                } else {
+                    res.extend(tail_sum);
+                }
+                Ok((res, eq))
+            }
+            std::cmp::Ordering::Greater => {
+                let comm = self.mr_app2(order.int_add_comm, pt, qt);
+                let (sum, eq_qp) = self.poly_add(q, p, ctx)?;
+                let st = self.eval_poly(&sum, ctx)?;
+                let swapped = self.binary_terms(BinaryOp::Add, qt, pt)?;
+                Ok((
+                    sum,
+                    self.transitivity(ctx.int, lhs, swapped, st, comm, eq_qp),
+                ))
+            }
+            std::cmp::Ordering::Equal => {
+                let (p0_q0_sum_c, c_eq) = self.numeral_add_eq(pc, qc, ctx)?;
+                let term_eq = if pm.is_empty() {
+                    c_eq
+                } else {
+                    let mt = self.eval_monomial(pm)?;
+                    let pct = self.math_literal(pc.clone())?;
+                    let qct = self.math_literal(qc.clone())?;
+                    let sct = self.math_literal(p0_q0_sum_c.clone())?;
+                    let p0_plus_q0 = self.binary_terms(BinaryOp::Add, p0_t, q0_t)?;
+                    let pc_plus_qc = self.binary_terms(BinaryOp::Add, pct, qct)?;
+                    let factor_sum = self.binary_terms(BinaryOp::Mul, pc_plus_qc, mt)?;
+                    let dist_r = self.mr_apps(mul.int_mul_distrib_add_right, &[pct, qct, mt]);
+                    let e1 = self.symmetry(ctx.int, factor_sum, p0_plus_q0, dist_r);
+                    let refl_m = self.refl(ctx.int, mt);
+                    let e2 = self.int_mul_cong(ctx.int, pc_plus_qc, sct, mt, mt, c_eq, refl_m)?;
+                    let combined = self.binary_terms(BinaryOp::Mul, sct, mt)?;
+                    let eq = self.transitivity(ctx.int, p0_plus_q0, factor_sum, combined, e1, e2);
+                    if p0_q0_sum_c.is_zero() {
+                        let z_eq = self.mr_app1(mul.int_mul_zero_left, mt);
+                        self.transitivity(ctx.int, p0_plus_q0, combined, ctx.zero, eq, z_eq)
+                    } else {
+                        eq
+                    }
+                };
+
+                if p.len() == 1 && q.len() == 1 {
+                    if p0_q0_sum_c.is_zero() {
+                        return Ok((Vec::new(), term_eq));
+                    }
+                    return Ok((vec![(pm.clone(), p0_q0_sum_c)], term_eq));
+                }
+
+                let p0_plus_q0 = self.binary_terms(BinaryOp::Add, p0_t, q0_t)?;
+                let (tail_poly, tail_t, regroup_eq) = if p.len() == 1 {
+                    let q_tail_t = self.eval_poly(&q[1..], ctx)?;
+                    let grouped = self.binary_terms(BinaryOp::Add, p0_plus_q0, q_tail_t)?;
+                    let assoc = self.mr_apps(order.int_add_assoc, &[p0_t, q0_t, q_tail_t]);
+                    let eq = self.symmetry(ctx.int, grouped, lhs, assoc);
+                    (q[1..].to_vec(), q_tail_t, eq)
+                } else if q.len() == 1 {
+                    let p_tail_t = self.eval_poly(&p[1..], ctx)?;
+                    let pt_q0 = self.binary_terms(BinaryOp::Add, p_tail_t, q0_t)?;
+                    let q0_pt = self.binary_terms(BinaryOp::Add, q0_t, p_tail_t)?;
+                    let s1 = self.binary_terms(BinaryOp::Add, p0_t, pt_q0)?;
+                    let s2 = self.binary_terms(BinaryOp::Add, p0_t, q0_pt)?;
+                    let grouped = self.binary_terms(BinaryOp::Add, p0_plus_q0, p_tail_t)?;
+                    let e1 = self.mr_apps(order.int_add_assoc, &[p0_t, p_tail_t, q0_t]);
+                    let refl_p0 = self.refl(ctx.int, p0_t);
+                    let comm = self.mr_app2(order.int_add_comm, p_tail_t, q0_t);
+                    let e2 = self.int_add_cong(ctx.int, p0_t, p0_t, pt_q0, q0_pt, refl_p0, comm)?;
+                    let assoc3 = self.mr_apps(order.int_add_assoc, &[p0_t, q0_t, p_tail_t]);
+                    let e3 = self.symmetry(ctx.int, grouped, s2, assoc3);
+                    let e12 = self.transitivity(ctx.int, lhs, s1, s2, e1, e2);
+                    let eq = self.transitivity(ctx.int, lhs, s2, grouped, e12, e3);
+                    (p[1..].to_vec(), p_tail_t, eq)
+                } else {
+                    let p_tail_t = self.eval_poly(&p[1..], ctx)?;
+                    let q_tail_t = self.eval_poly(&q[1..], ctx)?;
+                    let pt_qt = self.binary_terms(BinaryOp::Add, p_tail_t, q_tail_t)?;
+                    let s1_r = self.binary_terms(BinaryOp::Add, p_tail_t, qt)?;
+                    let s1 = self.binary_terms(BinaryOp::Add, p0_t, s1_r)?;
+                    let pt_q0 = self.binary_terms(BinaryOp::Add, p_tail_t, q0_t)?;
+                    let q0_pt = self.binary_terms(BinaryOp::Add, q0_t, p_tail_t)?;
+                    let s2_r = self.binary_terms(BinaryOp::Add, pt_q0, q_tail_t)?;
+                    let s2 = self.binary_terms(BinaryOp::Add, p0_t, s2_r)?;
+                    let s3_r = self.binary_terms(BinaryOp::Add, q0_pt, q_tail_t)?;
+                    let s3 = self.binary_terms(BinaryOp::Add, p0_t, s3_r)?;
+                    let s4_r = self.binary_terms(BinaryOp::Add, q0_t, pt_qt)?;
+                    let s4 = self.binary_terms(BinaryOp::Add, p0_t, s4_r)?;
+                    let s5 = self.binary_terms(BinaryOp::Add, p0_plus_q0, pt_qt)?;
+
+                    let e1 = self.mr_apps(order.int_add_assoc, &[p0_t, p_tail_t, qt]);
+                    let a2 = self.mr_apps(order.int_add_assoc, &[p_tail_t, q0_t, q_tail_t]);
+                    let e2_r = self.symmetry(ctx.int, s2_r, s1_r, a2);
+                    let refl_p0 = self.refl(ctx.int, p0_t);
+                    let e2 = self.int_add_cong(ctx.int, p0_t, p0_t, s1_r, s2_r, refl_p0, e2_r)?;
+                    let comm3 = self.mr_app2(order.int_add_comm, p_tail_t, q0_t);
+                    let refl_qt = self.refl(ctx.int, q_tail_t);
+                    let e3_r = self
+                        .int_add_cong(ctx.int, pt_q0, q0_pt, q_tail_t, q_tail_t, comm3, refl_qt)?;
+                    let e3 = self.int_add_cong(ctx.int, p0_t, p0_t, s2_r, s3_r, refl_p0, e3_r)?;
+                    let e4_r = self.mr_apps(order.int_add_assoc, &[q0_t, p_tail_t, q_tail_t]);
+                    let e4 = self.int_add_cong(ctx.int, p0_t, p0_t, s3_r, s4_r, refl_p0, e4_r)?;
+                    let a5 = self.mr_apps(order.int_add_assoc, &[p0_t, q0_t, pt_qt]);
+                    let e5 = self.symmetry(ctx.int, s5, s4, a5);
+                    let e12 = self.transitivity(ctx.int, lhs, s1, s2, e1, e2);
+                    let e123 = self.transitivity(ctx.int, lhs, s2, s3, e12, e3);
+                    let e1234 = self.transitivity(ctx.int, lhs, s3, s4, e123, e4);
+                    let e12345 = self.transitivity(ctx.int, lhs, s4, s5, e1234, e5);
+
+                    let (tail_sum, tail_eq) = self.poly_add(&p[1..], &q[1..], ctx)?;
+                    let tail_sum_t = self.eval_poly(&tail_sum, ctx)?;
+                    let s6 = self.binary_terms(BinaryOp::Add, p0_plus_q0, tail_sum_t)?;
+                    let refl_pq = self.refl(ctx.int, p0_plus_q0);
+                    let e6 = self.int_add_cong(
+                        ctx.int, p0_plus_q0, p0_plus_q0, pt_qt, tail_sum_t, refl_pq, tail_eq,
+                    )?;
+                    let eq = self.transitivity(ctx.int, lhs, s5, s6, e12345, e6);
+                    (tail_sum, tail_sum_t, eq)
+                };
+
+                let grouped_t = self.binary_terms(BinaryOp::Add, p0_plus_q0, tail_t)?;
+                let refl_tail = self.refl(ctx.int, tail_t);
+                if p0_q0_sum_c.is_zero() {
+                    let z_plus_tail = self.binary_terms(BinaryOp::Add, ctx.zero, tail_t)?;
+                    let e_sub = self.int_add_cong(
+                        ctx.int, p0_plus_q0, ctx.zero, tail_t, tail_t, term_eq, refl_tail,
+                    )?;
+                    let e_drop = self.mr_app1(order.int_add_zero_left, tail_t);
+                    let e_mid =
+                        self.transitivity(ctx.int, lhs, grouped_t, z_plus_tail, regroup_eq, e_sub);
+                    let eq = self.transitivity(ctx.int, lhs, z_plus_tail, tail_t, e_mid, e_drop);
+                    return Ok((tail_poly, eq));
+                }
+
+                let head_t = self.eval_term(pm, &p0_q0_sum_c)?;
+                let head_plus_tail = self.binary_terms(BinaryOp::Add, head_t, tail_t)?;
+                let e_sub = self.int_add_cong(
+                    ctx.int, p0_plus_q0, head_t, tail_t, tail_t, term_eq, refl_tail,
+                )?;
+                let mut eq =
+                    self.transitivity(ctx.int, lhs, grouped_t, head_plus_tail, regroup_eq, e_sub);
+                let mut res = Vec::with_capacity(1 + tail_poly.len());
+                res.push((pm.clone(), p0_q0_sum_c));
+                if tail_poly.is_empty() {
+                    let drop_z = self.mr_app1(order.int_add_zero_right, head_t);
+                    eq = self.transitivity(ctx.int, lhs, head_plus_tail, head_t, eq, drop_z);
+                } else {
+                    res.extend(tail_poly);
+                }
+                Ok((res, eq))
+            }
+        }
+    }
+
+    fn monomial_mul(
+        &mut self,
+        m1: &[VarKey],
+        m2: &[VarKey],
+        ctx: &MultipleContext<'_>,
+    ) -> Result<(Monomial, TermHandle), BoundedDenotationError> {
+        let (_, _, mul) = self.ensure_integer_mul_laws()?;
+        let t1 = self.eval_monomial(m1)?;
+        let t2 = self.eval_monomial(m2)?;
+        let lhs = self.binary_terms(BinaryOp::Mul, t1, t2)?;
+        let v1 = m1[0];
+        let v2 = m2[0];
+        if v1 <= v2 {
+            if m1.len() == 1 {
+                let mut res = Vec::with_capacity(1 + m2.len());
+                res.push(v1);
+                res.extend_from_slice(m2);
+                return Ok((res, self.refl(ctx.int, lhs)));
+            }
+            let v1_t = self.var_term(v1)?;
+            let r1_t = self.eval_monomial(&m1[1..])?;
+            let assoc = self.mr_apps(mul.int_mul_assoc, &[v1_t, r1_t, t2]);
+            let (tail, tail_eq) = self.monomial_mul(&m1[1..], m2, ctx)?;
+            let tail_t = self.eval_monomial(&tail)?;
+            let r1_t2 = self.binary_terms(BinaryOp::Mul, r1_t, t2)?;
+            let mid = self.binary_terms(BinaryOp::Mul, v1_t, r1_t2)?;
+            let rhs = self.binary_terms(BinaryOp::Mul, v1_t, tail_t)?;
+            let refl_v1 = self.refl(ctx.int, v1_t);
+            let cong = self.int_mul_cong(ctx.int, v1_t, v1_t, r1_t2, tail_t, refl_v1, tail_eq)?;
+            let mut res = Vec::with_capacity(1 + tail.len());
+            res.push(v1);
+            res.extend(tail);
+            Ok((res, self.transitivity(ctx.int, lhs, mid, rhs, assoc, cong)))
+        } else {
+            let comm = self.mr_app2(mul.int_mul_comm, t1, t2);
+            let (merged, eq_swapped) = self.monomial_mul(m2, m1, ctx)?;
+            let swapped = self.binary_terms(BinaryOp::Mul, t2, t1)?;
+            let rhs = self.eval_monomial(&merged)?;
+            Ok((
+                merged,
+                self.transitivity(ctx.int, lhs, swapped, rhs, comm, eq_swapped),
+            ))
+        }
+    }
+
+    fn term_mul(
+        &mut self,
+        m1: &[VarKey],
+        c1: &BigInt,
+        m2: &[VarKey],
+        c2: &BigInt,
+        ctx: &MultipleContext<'_>,
+    ) -> Result<(Monomial, BigInt, TermHandle), BoundedDenotationError> {
+        let (_, _, mul) = self.ensure_integer_mul_laws()?;
+        let t1 = self.eval_term(m1, c1)?;
+        let t2 = self.eval_term(m2, c2)?;
+        let lhs = self.binary_terms(BinaryOp::Mul, t1, t2)?;
+        let (c_prod, c_eq) = self.numeral_mul_eq(c1, c2)?;
+        let (c1t, c2t, cpt) = (
+            self.math_literal(c1.clone())?,
+            self.math_literal(c2.clone())?,
+            self.math_literal(c_prod.clone())?,
+        );
+        match (m1.is_empty(), m2.is_empty()) {
+            (true, true) => Ok((Vec::new(), c_prod, c_eq)),
+            (true, false) => {
+                let m2t = self.eval_monomial(m2)?;
+                let c1c2 = self.binary_terms(BinaryOp::Mul, c1t, c2t)?;
+                let s1 = self.binary_terms(BinaryOp::Mul, c1c2, m2t)?;
+                let rhs = self.binary_terms(BinaryOp::Mul, cpt, m2t)?;
+                let assoc = self.mr_apps(mul.int_mul_assoc, &[c1t, c2t, m2t]);
+                let e1 = self.symmetry(ctx.int, s1, lhs, assoc);
+                let refl_m2 = self.refl(ctx.int, m2t);
+                let e2 = self.int_mul_cong(ctx.int, c1c2, cpt, m2t, m2t, c_eq, refl_m2)?;
+                Ok((
+                    m2.to_vec(),
+                    c_prod,
+                    self.transitivity(ctx.int, lhs, s1, rhs, e1, e2),
+                ))
+            }
+            (false, true) => {
+                let m1t = self.eval_monomial(m1)?;
+                let s1 = self.binary_terms(BinaryOp::Mul, c2t, t1)?;
+                let c2c1 = self.binary_terms(BinaryOp::Mul, c2t, c1t)?;
+                let c1c2 = self.binary_terms(BinaryOp::Mul, c1t, c2t)?;
+                let s2 = self.binary_terms(BinaryOp::Mul, c2c1, m1t)?;
+                let s3 = self.binary_terms(BinaryOp::Mul, c1c2, m1t)?;
+                let rhs = self.binary_terms(BinaryOp::Mul, cpt, m1t)?;
+                let e1 = self.mr_app2(mul.int_mul_comm, t1, c2t);
+                let a2 = self.mr_apps(mul.int_mul_assoc, &[c2t, c1t, m1t]);
+                let e2 = self.symmetry(ctx.int, s2, s1, a2);
+                let comm3 = self.mr_app2(mul.int_mul_comm, c2t, c1t);
+                let refl_m1 = self.refl(ctx.int, m1t);
+                let e3 = self.int_mul_cong(ctx.int, c2c1, c1c2, m1t, m1t, comm3, refl_m1)?;
+                let e4 = self.int_mul_cong(ctx.int, c1c2, cpt, m1t, m1t, c_eq, refl_m1)?;
+                let e12 = self.transitivity(ctx.int, lhs, s1, s2, e1, e2);
+                let e123 = self.transitivity(ctx.int, lhs, s2, s3, e12, e3);
+                Ok((
+                    m1.to_vec(),
+                    c_prod,
+                    self.transitivity(ctx.int, lhs, s3, rhs, e123, e4),
+                ))
+            }
+            (false, false) => {
+                let m1t = self.eval_monomial(m1)?;
+                let m2t = self.eval_monomial(m2)?;
+                let m1_m2 = self.binary_terms(BinaryOp::Mul, m1t, m2t)?;
+                let m1_c2 = self.binary_terms(BinaryOp::Mul, m1t, c2t)?;
+                let c2_m1 = self.binary_terms(BinaryOp::Mul, c2t, m1t)?;
+                let s1_r = self.binary_terms(BinaryOp::Mul, m1t, t2)?;
+                let s1 = self.binary_terms(BinaryOp::Mul, c1t, s1_r)?;
+                let s2_r = self.binary_terms(BinaryOp::Mul, m1_c2, m2t)?;
+                let s2 = self.binary_terms(BinaryOp::Mul, c1t, s2_r)?;
+                let s3_r = self.binary_terms(BinaryOp::Mul, c2_m1, m2t)?;
+                let s3 = self.binary_terms(BinaryOp::Mul, c1t, s3_r)?;
+                let s4_r = self.binary_terms(BinaryOp::Mul, c2t, m1_m2)?;
+                let s4 = self.binary_terms(BinaryOp::Mul, c1t, s4_r)?;
+                let c1c2 = self.binary_terms(BinaryOp::Mul, c1t, c2t)?;
+                let s5 = self.binary_terms(BinaryOp::Mul, c1c2, m1_m2)?;
+
+                let refl_c1 = self.refl(ctx.int, c1t);
+                let refl_m2 = self.refl(ctx.int, m2t);
+                let e1 = self.mr_apps(mul.int_mul_assoc, &[c1t, m1t, t2]);
+                let a2 = self.mr_apps(mul.int_mul_assoc, &[m1t, c2t, m2t]);
+                let e2_r = self.symmetry(ctx.int, s2_r, s1_r, a2);
+                let e2 = self.int_mul_cong(ctx.int, c1t, c1t, s1_r, s2_r, refl_c1, e2_r)?;
+                let comm3 = self.mr_app2(mul.int_mul_comm, m1t, c2t);
+                let e3_r = self.int_mul_cong(ctx.int, m1_c2, c2_m1, m2t, m2t, comm3, refl_m2)?;
+                let e3 = self.int_mul_cong(ctx.int, c1t, c1t, s2_r, s3_r, refl_c1, e3_r)?;
+                let e4_r = self.mr_apps(mul.int_mul_assoc, &[c2t, m1t, m2t]);
+                let e4 = self.int_mul_cong(ctx.int, c1t, c1t, s3_r, s4_r, refl_c1, e4_r)?;
+                let a5 = self.mr_apps(mul.int_mul_assoc, &[c1t, c2t, m1_m2]);
+                let e5 = self.symmetry(ctx.int, s5, s4, a5);
+
+                let (merged, m_eq) = self.monomial_mul(m1, m2, ctx)?;
+                let merged_t = self.eval_monomial(&merged)?;
+                let rhs = self.binary_terms(BinaryOp::Mul, cpt, merged_t)?;
+                let e6 = self.int_mul_cong(ctx.int, c1c2, cpt, m1_m2, merged_t, c_eq, m_eq)?;
+
+                let e12 = self.transitivity(ctx.int, lhs, s1, s2, e1, e2);
+                let e123 = self.transitivity(ctx.int, lhs, s2, s3, e12, e3);
+                let e1234 = self.transitivity(ctx.int, lhs, s3, s4, e123, e4);
+                let e12345 = self.transitivity(ctx.int, lhs, s4, s5, e1234, e5);
+                Ok((
+                    merged,
+                    c_prod,
+                    self.transitivity(ctx.int, lhs, s5, rhs, e12345, e6),
+                ))
+            }
+        }
+    }
+
+    fn poly_mul_term(
+        &mut self,
+        m: &[VarKey],
+        c: &BigInt,
+        q: &[(Monomial, BigInt)],
+        ctx: &MultipleContext<'_>,
+    ) -> Result<(Poly, TermHandle), BoundedDenotationError> {
+        let (_, _, mul) = self.ensure_integer_mul_laws()?;
+        let t = self.eval_term(m, c)?;
+        if q.is_empty() {
+            return Ok((Vec::new(), self.mr_app1(mul.int_mul_zero_right, t)));
+        }
+        let (qm0, qc0) = &q[0];
+        let (pm, pc, e0) = self.term_mul(m, c, qm0, qc0, ctx)?;
+        let head_poly = vec![(pm, pc)];
+        if q.len() == 1 {
+            return Ok((head_poly, e0));
+        }
+        let q0_t = self.eval_term(qm0, qc0)?;
+        let q_tail_t = self.eval_poly(&q[1..], ctx)?;
+        let qt = self.eval_poly(q, ctx)?;
+        let lhs = self.binary_terms(BinaryOp::Mul, t, qt)?;
+        let dist = self.mr_apps(mul.int_mul_distrib_add, &[t, q0_t, q_tail_t]);
+        let (tail_prod, e_tail) = self.poly_mul_term(m, c, &q[1..], ctx)?;
+        let head_t = self.eval_poly(&head_poly, ctx)?;
+        let tail_t = self.eval_poly(&tail_prod, ctx)?;
+        let t_q0 = self.binary_terms(BinaryOp::Mul, t, q0_t)?;
+        let t_qt = self.binary_terms(BinaryOp::Mul, t, q_tail_t)?;
+        let mid = self.binary_terms(BinaryOp::Add, t_q0, t_qt)?;
+        let mid2 = self.binary_terms(BinaryOp::Add, head_t, tail_t)?;
+        let cong = self.int_add_cong(ctx.int, t_q0, head_t, t_qt, tail_t, e0, e_tail)?;
+        let (sum, sum_eq) = self.poly_add(&head_poly, &tail_prod, ctx)?;
+        let st = self.eval_poly(&sum, ctx)?;
+        let e12 = self.transitivity(ctx.int, lhs, mid, mid2, dist, cong);
+        let eq = self.transitivity(ctx.int, lhs, mid2, st, e12, sum_eq);
+        Ok((sum, eq))
+    }
+
+    fn poly_mul(
+        &mut self,
+        p: &[(Monomial, BigInt)],
+        q: &[(Monomial, BigInt)],
+        ctx: &MultipleContext<'_>,
+    ) -> Result<(Poly, TermHandle), BoundedDenotationError> {
+        let (_, _, mul) = self.ensure_integer_mul_laws()?;
+        if p.is_empty() {
+            let qt = self.eval_poly(q, ctx)?;
+            return Ok((Vec::new(), self.mr_app1(mul.int_mul_zero_left, qt)));
+        }
+        let (pm0, pc0) = &p[0];
+        let (head_prod, e0) = self.poly_mul_term(pm0, pc0, q, ctx)?;
+        if p.len() == 1 {
+            return Ok((head_prod, e0));
+        }
+        let p0_t = self.eval_term(pm0, pc0)?;
+        let p_tail_t = self.eval_poly(&p[1..], ctx)?;
+        let pt = self.eval_poly(p, ctx)?;
+        let qt = self.eval_poly(q, ctx)?;
+        let lhs = self.binary_terms(BinaryOp::Mul, pt, qt)?;
+        let dist = self.mr_apps(mul.int_mul_distrib_add_right, &[p0_t, p_tail_t, qt]);
+        let (tail_prod, e_tail) = self.poly_mul(&p[1..], q, ctx)?;
+        let head_t = self.eval_poly(&head_prod, ctx)?;
+        let tail_t = self.eval_poly(&tail_prod, ctx)?;
+        let p0_q = self.binary_terms(BinaryOp::Mul, p0_t, qt)?;
+        let pt_q = self.binary_terms(BinaryOp::Mul, p_tail_t, qt)?;
+        let mid = self.binary_terms(BinaryOp::Add, p0_q, pt_q)?;
+        let mid2 = self.binary_terms(BinaryOp::Add, head_t, tail_t)?;
+        let cong = self.int_add_cong(ctx.int, p0_q, head_t, pt_q, tail_t, e0, e_tail)?;
+        let (sum, sum_eq) = self.poly_add(&head_prod, &tail_prod, ctx)?;
+        let st = self.eval_poly(&sum, ctx)?;
+        let e12 = self.transitivity(ctx.int, lhs, mid, mid2, dist, cong);
+        let eq = self.transitivity(ctx.int, lhs, mid2, st, e12, sum_eq);
+        Ok((sum, eq))
+    }
+
+    // ========================================================================
+    // Factoring each divisible term of `poly` as `k_i * d`, then summing
+    // ========================================================================
+
+    fn pull_var_right(
+        &mut self,
+        m: &[VarKey],
+        idx: usize,
+        ctx: &MultipleContext<'_>,
+    ) -> Result<(Option<TermHandle>, TermHandle), BoundedDenotationError> {
+        let (_, _, mul) = self.ensure_integer_mul_laws()?;
+        let vt = self.var_term(m[idx])?;
+        if m.len() == 1 {
+            return Ok((None, self.refl(ctx.int, vt)));
+        }
+        let mt = self.eval_monomial(m)?;
+        if idx == 0 {
+            let tail_t = self.eval_monomial(&m[1..])?;
+            let comm = self.mr_app2(mul.int_mul_comm, vt, tail_t);
+            return Ok((Some(tail_t), comm));
+        }
+        let head_t = self.var_term(m[0])?;
+        let tail_t = self.eval_monomial(&m[1..])?;
+        let (sub_rest, sub_eq) = self.pull_var_right(&m[1..], idx - 1, ctx)?;
+        match sub_rest {
+            None => Ok((Some(head_t), self.refl(ctx.int, mt))),
+            Some(rt) => {
+                let rt_vt = self.binary_terms(BinaryOp::Mul, rt, vt)?;
+                let mid = self.binary_terms(BinaryOp::Mul, head_t, rt_vt)?;
+                let new_rest = self.binary_terms(BinaryOp::Mul, head_t, rt)?;
+                let rhs = self.binary_terms(BinaryOp::Mul, new_rest, vt)?;
+                let refl_h = self.refl(ctx.int, head_t);
+                let e1 =
+                    self.int_mul_cong(ctx.int, head_t, head_t, tail_t, rt_vt, refl_h, sub_eq)?;
+                let assoc = self.mr_apps(mul.int_mul_assoc, &[head_t, rt, vt]);
+                let e2 = self.symmetry(ctx.int, rhs, mid, assoc);
+                Ok((
+                    Some(new_rest),
+                    self.transitivity(ctx.int, mt, mid, rhs, e1, e2),
+                ))
+            }
+        }
+    }
+
+    fn factor_term_multiple(
+        &mut self,
+        m: &[VarKey],
+        c: &BigInt,
+        known: &BTreeMap<VarKey, (TermHandle, TermHandle)>,
+        ctx: &MultipleContext<'_>,
+    ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
+        let (_, order, mul, div_ops, div_laws) = self.integer_div_laws()?;
+        let d = ctx.divisor_lit;
+        let term_t = self.eval_term(m, c)?;
+
+        if let Some((q, rem)) = c.div_rem(&ctx.divisor_big)
+            && rem.is_zero()
+        {
+            let (_, qd_eq_c) = self.numeral_mul_eq(&q, &ctx.divisor_big)?;
+            let qt = self.math_literal(q)?;
+            let ct = self.math_literal(c.clone())?;
+            let qd = self.binary_terms(BinaryOp::Mul, qt, d)?;
+            let c_eq_qd = self.symmetry(ctx.int, qd, ct, qd_eq_c);
+            if m.is_empty() {
+                return Ok(Some((qt, c_eq_qd)));
+            }
+            let mt = self.eval_monomial(m)?;
+            let qm = self.binary_terms(BinaryOp::Mul, qt, mt)?;
+            let s1 = self.binary_terms(BinaryOp::Mul, qd, mt)?;
+            let dm = self.binary_terms(BinaryOp::Mul, d, mt)?;
+            let md = self.binary_terms(BinaryOp::Mul, mt, d)?;
+            let s2 = self.binary_terms(BinaryOp::Mul, qt, dm)?;
+            let s3 = self.binary_terms(BinaryOp::Mul, qt, md)?;
+            let rhs = self.binary_terms(BinaryOp::Mul, qm, d)?;
+            let refl_m = self.refl(ctx.int, mt);
+            let refl_q = self.refl(ctx.int, qt);
+            let e1 = self.int_mul_cong(ctx.int, ct, qd, mt, mt, c_eq_qd, refl_m)?;
+            let e2 = self.mr_apps(mul.int_mul_assoc, &[qt, d, mt]);
+            let comm3 = self.mr_app2(mul.int_mul_comm, d, mt);
+            let e3 = self.int_mul_cong(ctx.int, qt, qt, dm, md, refl_q, comm3)?;
+            let a4 = self.mr_apps(mul.int_mul_assoc, &[qt, mt, d]);
+            let e4 = self.symmetry(ctx.int, rhs, s3, a4);
+            let e12 = self.transitivity(ctx.int, term_t, s1, s2, e1, e2);
+            let e123 = self.transitivity(ctx.int, term_t, s2, s3, e12, e3);
+            return Ok(Some((
+                qm,
+                self.transitivity(ctx.int, term_t, s3, rhs, e123, e4),
+            )));
+        }
+
+        let Some((idx, (&v_key, &(rem_ty, rem_ev)))) = m
+            .iter()
+            .enumerate()
+            .find_map(|(i, k)| known.get_key_value(k).map(|kv| (i, kv)))
+        else {
+            return Ok(None);
+        };
+        let vt = self.var_term(v_key)?;
+        let qv = self.mr_app2(div_ops.int_quot, vt, d);
+        let rv = self.mr_app2(div_ops.int_rem, vt, d);
+        let qv_d = self.binary_terms(BinaryOp::Mul, qv, d)?;
+        let qvd_plus_0 = self.binary_terms(BinaryOp::Add, qv_d, ctx.zero)?;
+        let qvd_plus_rv = self.binary_terms(BinaryOp::Add, qv_d, rv)?;
+        let eq_v_qvd = {
+            let add_z = self.mr_app1(order.int_add_zero_right, qv_d);
+            let e1 = self.symmetry(ctx.int, qvd_plus_0, qv_d, add_z);
+            let refl_qvd = self.refl(ctx.int, qv_d);
+            let zero_eq_rv = self.orient_eq_type(rem_ty, ctx.zero, rv, rem_ev)?;
+            let e2 = self.int_add_cong(ctx.int, qv_d, qv_d, ctx.zero, rv, refl_qvd, zero_eq_rv)?;
+            let e3 = self.mr_app2(div_laws.int_quot_rem_eq, vt, d);
+            let e12 = self.transitivity(ctx.int, qv_d, qvd_plus_0, qvd_plus_rv, e1, e2);
+            let qvd_eq_v = self.transitivity(ctx.int, qv_d, qvd_plus_rv, vt, e12, e3);
+            self.symmetry(ctx.int, qv_d, vt, qvd_eq_v)
+        };
+
+        let ct = self.math_literal(c.clone())?;
+        let mt = self.eval_monomial(m)?;
+        let (rest_opt, pull_eq) = self.pull_var_right(m, idx, ctx)?;
+        let (m_prefix, mt_eq) = match rest_opt {
+            None => (qv, eq_v_qvd),
+            Some(rt) => {
+                let s1 = self.binary_terms(BinaryOp::Mul, rt, vt)?;
+                let s2 = self.binary_terms(BinaryOp::Mul, rt, qv_d)?;
+                let pref = self.binary_terms(BinaryOp::Mul, rt, qv)?;
+                let rhs = self.binary_terms(BinaryOp::Mul, pref, d)?;
+                let refl_rt = self.refl(ctx.int, rt);
+                let e2 = self.int_mul_cong(ctx.int, rt, rt, vt, qv_d, refl_rt, eq_v_qvd)?;
+                let a3 = self.mr_apps(mul.int_mul_assoc, &[rt, qv, d]);
+                let e3 = self.symmetry(ctx.int, rhs, s2, a3);
+                let e12 = self.transitivity(ctx.int, mt, s1, s2, pull_eq, e2);
+                let eq = self.transitivity(ctx.int, mt, s2, rhs, e12, e3);
+                (pref, eq)
+            }
+        };
+        let pref_d = self.binary_terms(BinaryOp::Mul, m_prefix, d)?;
+        let s1 = self.binary_terms(BinaryOp::Mul, ct, pref_d)?;
+        let k = self.binary_terms(BinaryOp::Mul, ct, m_prefix)?;
+        let rhs = self.binary_terms(BinaryOp::Mul, k, d)?;
+        let refl_ct = self.refl(ctx.int, ct);
+        let e1 = self.int_mul_cong(ctx.int, ct, ct, mt, pref_d, refl_ct, mt_eq)?;
+        let a2 = self.mr_apps(mul.int_mul_assoc, &[ct, m_prefix, d]);
+        let e2 = self.symmetry(ctx.int, rhs, s1, a2);
+        Ok(Some((
+            k,
+            self.transitivity(ctx.int, term_t, s1, rhs, e1, e2),
+        )))
+    }
+
+    fn factor_poly_multiple(
+        &mut self,
+        poly: &[(Monomial, BigInt)],
+        known: &BTreeMap<VarKey, (TermHandle, TermHandle)>,
+        ctx: &MultipleContext<'_>,
+    ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
+        let (_, _, mul) = self.ensure_integer_mul_laws()?;
+        let d = ctx.divisor_lit;
+        if poly.is_empty() {
+            let zd = self.binary_terms(BinaryOp::Mul, ctx.zero, d)?;
+            let mz = self.mr_app1(mul.int_mul_zero_left, d);
+            let eq = self.symmetry(ctx.int, zd, ctx.zero, mz);
+            return Ok(Some((ctx.zero, eq)));
+        }
+        let (m0, c0) = &poly[0];
+        let Some((k0, e0)) = self.factor_term_multiple(m0, c0, known, ctx)? else {
+            return Ok(None);
+        };
+        if poly.len() == 1 {
+            return Ok(Some((k0, e0)));
+        }
+        let Some((k_tail, e_tail)) = self.factor_poly_multiple(&poly[1..], known, ctx)? else {
+            return Ok(None);
+        };
+        let t0 = self.eval_term(m0, c0)?;
+        let rest_t = self.eval_poly(&poly[1..], ctx)?;
+        let k0_d = self.binary_terms(BinaryOp::Mul, k0, d)?;
+        let kt_d = self.binary_terms(BinaryOp::Mul, k_tail, d)?;
+        let k_sum = self.binary_terms(BinaryOp::Add, k0, k_tail)?;
+        let lhs = self.binary_terms(BinaryOp::Add, t0, rest_t)?;
+        let mid = self.binary_terms(BinaryOp::Add, k0_d, kt_d)?;
+        let rhs = self.binary_terms(BinaryOp::Mul, k_sum, d)?;
+        let e1 = self.int_add_cong(ctx.int, t0, k0_d, rest_t, kt_d, e0, e_tail)?;
+        let dist = self.mr_apps(mul.int_mul_distrib_add_right, &[k0, k_tail, d]);
+        let e2 = self.symmetry(ctx.int, rhs, mid, dist);
+        Ok(Some((
+            k_sum,
+            self.transitivity(ctx.int, lhs, mid, rhs, e1, e2),
+        )))
+    }
+}
+
+fn match_factor_divisible_prop(
+    prop: &Proposition,
+    scalar_type: IntegerType,
+    divisor_val: IntegerValue,
+) -> Option<VarKey> {
+    let Proposition::Equal(lhs, rhs) = prop else {
+        return None;
+    };
+    let (
+        ScalarTerm::ExactIntegerRemainder {
+            scalar_type: rem_ty,
+            left,
+            right,
+        },
+        ScalarTerm::Integer {
+            scalar_type: zero_ty,
+            value: zero_val,
+        },
+    ) = (lhs, rhs)
+    else {
+        return None;
+    };
+    if *rem_ty != scalar_type || *zero_ty != scalar_type || !unbounded_integer(*zero_val).is_zero()
+    {
+        return None;
+    }
+    let ScalarTerm::Integer {
+        scalar_type: div_ty,
+        value: div_val,
+    } = right.as_ref()
+    else {
+        return None;
+    };
+    if *div_ty != scalar_type || *div_val != divisor_val {
+        return None;
+    }
+    let ScalarTerm::Value {
+        id,
+        scalar_type: ScalarType::Integer(v_ty),
+    } = left.as_ref()
+    else {
+        return None;
+    };
+    if *v_ty != scalar_type {
+        return None;
+    }
+    Some((*v_ty, *id))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::AcceptedProofRule;
+    use crate::bounded_denotation::verify_bounded_certificate;
+    use mathematical_kernel::{Budget, certificate_assumption_closure};
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
+        ScalarType, ValueId,
+    };
+    use terminal_psi::{IntegerAffineWitness, ProofNode, ProofRule};
+
+    #[test]
+    fn multiple_remainder_derives_polynomial_and_disjunctive_factors_without_rule_axioms() {
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let x_id = ValueId::new(1).unwrap();
+        let y_id = ValueId::new(2).unwrap();
+        let p_id = ValueId::new(3).unwrap();
+        let x = ScalarTerm::value(x_id, ScalarType::Integer(u32_ty));
+        let y = ScalarTerm::value(y_id, ScalarType::Integer(u32_ty));
+        let p = ScalarTerm::value(p_id, ScalarType::Integer(u32_ty));
+        let lit = |v: u128| ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(v)).unwrap();
+        let ctx = PropositionContext::from_value_types([
+            (x_id, ScalarType::Integer(u32_ty)),
+            (y_id, ScalarType::Integer(u32_ty)),
+            (p_id, ScalarType::Integer(u32_ty)),
+        ])
+        .unwrap();
+
+        // 1. Disjunctive factor divisibility: p = x * y, (x % 8 == 0 \/ y % 8 == 0) |- p % 8 <= 0.
+        let prod_def = Proposition::Equal(
+            p.clone(),
+            ScalarTerm::exact_integer_multiply(u32_ty, x.clone(), y.clone()).unwrap(),
+        );
+        let rem_x = ScalarTerm::exact_integer_remainder(u32_ty, x.clone(), lit(8)).unwrap();
+        let rem_y = ScalarTerm::exact_integer_remainder(u32_ty, y.clone(), lit(8)).unwrap();
+        let rem_p = ScalarTerm::exact_integer_remainder(u32_ty, p.clone(), lit(8)).unwrap();
+        let disj = Proposition::Disjunction(vec![
+            Proposition::Equal(rem_x, lit(0)),
+            Proposition::Equal(rem_y, lit(0)),
+        ]);
+        let goal = Proposition::LessOrEqual(rem_p.clone(), lit(0));
+        let proof = ProofNode {
+            conclusion: goal.clone(),
+            rule: ProofRule::IntegerAffineBound {
+                root_bound: Box::new(ProofNode {
+                    conclusion: disj.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                witness: IntegerAffineWitness {
+                    root: rem_p.clone(),
+                    target: rem_p.clone(),
+                    definition_axioms: vec![0],
+                    literal_axioms: vec![None],
+                },
+            },
+        };
+        let d = verify_bounded_certificate(
+            &ctx,
+            &goal,
+            std::slice::from_ref(&disj),
+            std::slice::from_ref(&prod_def),
+            &proof,
+            &mut Budget::default(),
+        )
+        .expect("disjunctive multiple remainder derives and verifies cleanly");
+        assert!(
+            d.rules
+                .contains(&AcceptedProofRule::IntegerMultipleRemainder)
+        );
+        assert!(!AcceptedProofRule::IntegerMultipleRemainder.is_provisional());
+        assert_eq!(
+            certificate_assumption_closure(&d.arena, &d.certificate).len(),
+            3,
+            "only x, y, and p appear as signature assumptions"
+        );
+
+        // 2. Negative twin: non-multiple `p = x * 2 + 1` modulo 2 must reject.
+        let odd_def = Proposition::Equal(
+            p.clone(),
+            ScalarTerm::exact_integer_add(
+                u32_ty,
+                ScalarTerm::exact_integer_multiply(u32_ty, x, lit(2)).unwrap(),
+                lit(1),
+            )
+            .unwrap(),
+        );
+        let rem_p_2 = ScalarTerm::exact_integer_remainder(u32_ty, p, lit(2)).unwrap();
+        let bad_goal = Proposition::LessOrEqual(rem_p_2.clone(), lit(0));
+        let bad_proof = ProofNode {
+            conclusion: bad_goal.clone(),
+            rule: ProofRule::IntegerAffineBound {
+                root_bound: Box::new(ProofNode {
+                    conclusion: Proposition::Truth,
+                    rule: ProofRule::Primitive(crate::PrimitiveJudgment::Truth),
+                }),
+                witness: IntegerAffineWitness {
+                    root: rem_p_2.clone(),
+                    target: rem_p_2,
+                    definition_axioms: vec![0],
+                    literal_axioms: vec![None],
+                },
+            },
+        };
+        assert!(
+            verify_bounded_certificate(
+                &ctx,
+                &bad_goal,
+                &[],
+                std::slice::from_ref(&odd_def),
+                &bad_proof,
+                &mut Budget::default(),
+            )
+            .is_err()
+        );
+    }
+}

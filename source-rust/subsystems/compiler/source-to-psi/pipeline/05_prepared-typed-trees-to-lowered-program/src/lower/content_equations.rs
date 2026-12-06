@@ -16,7 +16,7 @@ impl Lowering<'_> {
                 .iter()
                 .any(|clause| matches!(clause.proposition, Proposition::ContentConservation(_)))
         {
-            return Err(invalid(
+            return Err(foreign(
                 self.id,
                 "content equations require one authored source per guarantee",
             ));
@@ -48,10 +48,10 @@ impl Lowering<'_> {
             let obligation = if self.published.is_empty() {
                 last.checked_add(1)
                     .and_then(ObligationId::new)
-                    .ok_or_else(|| invalid(self.id, "content guarantee obligation overflow"))?
+                    .ok_or_else(|| foreign(self.id, "content guarantee obligation overflow"))?
             } else {
                 *self.published.get(contract.ensures.len()).ok_or_else(|| {
-                    invalid(
+                    foreign(
                         self.id,
                         "content equation lost its published normal-return obligation",
                     )
@@ -92,7 +92,7 @@ impl Lowering<'_> {
             .and_then(|id| self.qualifications.structural.iter().find(|row| row.id == id && row.carrier == *carrier))
             .and_then(|row| row.content_projection.as_ref())
             .filter(|projection| projection.algebra == *algebra && projection.expression == *expression)
-            .ok_or_else(|| invalid(self.id, "content guarantee lost the declared owner's normalized projection or its algebra"))?;
+            .ok_or_else(|| foreign(self.id, "content guarantee lost the declared owner's normalized projection or its algebra"))?;
         Ok(ContentTerm::Projection {
             projection: owner.identity,
             subject: subject.clone(),
@@ -102,4 +102,14 @@ impl Lowering<'_> {
 
 fn invalid(id: MachineId, detail: &'static str) -> terminal_check_tables::Refusal {
     refuse(id, Construct::Machine, Unserved::Contract(detail))
+}
+
+fn foreign(id: MachineId, detail: &'static str) -> terminal_check_tables::Refusal {
+    terminal_check_tables::Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(id, Construct::Machine),
+        source_span: None,
+        detail: detail.to_owned(),
+        obligation: None,
+    }
 }

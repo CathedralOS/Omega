@@ -516,7 +516,8 @@ pub(super) fn operation_node_provenance(operation: &AbstractOperation) -> Vec<Ps
         | O::InvokeNoNormal { psi_edge, .. }
         | O::ExternalCompletion { psi_edge, .. }
         | O::EliminateEmpty { psi_edge, .. }
-        | O::Crash { psi_edge, .. } => PsiProvenance::Edge(*psi_edge),
+        | O::Crash { psi_edge, .. }
+        | O::PrivilegeExit { psi_edge, .. } => PsiProvenance::Edge(*psi_edge),
         O::ReturnStructural {
             psi_edge,
             trivial_affine_locals,
@@ -630,6 +631,7 @@ pub fn operation_definition(operation: &AbstractOperation) -> Option<(ValueId, S
         | O::MergeActivationClaim { .. }
         | O::EstablishNativeCodeLayout { .. }
         | O::GlobalDescriptorTable { .. }
+        | O::FxState { .. }
         | O::EstablishScalarArray { .. }
         | O::EstablishStructuralArray { .. }
         | O::EstablishPrimitiveLocal { .. }
@@ -680,6 +682,7 @@ pub fn operation_definition(operation: &AbstractOperation) -> Option<(ValueId, S
         | O::ExternalCompletion { .. }
         | O::EliminateEmpty { .. }
         | O::Crash { .. }
+        | O::PrivilegeExit { .. }
         | O::CallStructural {
             result:
                 AbstractStructuralCallResult::Unit | AbstractStructuralCallResult::Structural { .. },
@@ -782,6 +785,7 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
         | O::BoundaryCall { arguments, .. }
         | O::InvokeNoNormal { arguments, .. }
         | O::ExternalCompletion { arguments, .. } => arguments.clone(),
+        O::PrivilegeExit { operands, .. } => operands.clone(),
         abstract_operations::primitive_local_triple_pattern!(value, ..)
         | O::StructuralScalarFieldStore { value, .. } => {
             vec![value.value]
@@ -836,6 +840,7 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
         }
         O::EstablishNativeCodeLayout { .. }
         | O::GlobalDescriptorTable { .. }
+        | O::FxState { .. }
         | O::ObserveStorageLocation { .. }
         | O::PrimitiveScalarRead { .. }
         | O::StructuralCaseMembership { .. }
@@ -1160,6 +1165,7 @@ pub fn operation_ownership(operation: &AbstractOperation) -> Vec<OwnershipEvent>
         } => {
             vec![OwnershipEvent::CrashFrontier(frontier_lower_bound.clone())]
         }
+        O::PrivilegeExit { .. } => Vec::new(),
         O::EstablishActivationClaim { .. }
         | O::ReleaseActivationClaim { .. }
         | O::SplitActivationClaim { .. }
@@ -1170,6 +1176,7 @@ pub fn operation_ownership(operation: &AbstractOperation) -> Vec<OwnershipEvent>
         | O::ReadSegmentSelector { .. }
         | O::ReadTaskRegister { .. }
         | O::GlobalDescriptorTable { .. }
+        | O::FxState { .. }
         | O::ObserveStorageLocation { .. }
         | O::EstablishScalarArray { .. }
         | O::EstablishStructuralArray { .. }

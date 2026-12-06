@@ -484,6 +484,26 @@ pub(crate) fn lower_terminator(
                 frontier_lower_bound: frontier_lower_bound.clone(),
             })
         }
+        AbstractOperation::PrivilegeExit {
+            psi_edge,
+            machine_control,
+            interrupt_control,
+            kind,
+            operands,
+        } => {
+            let operands = operands
+                .iter()
+                .map(|value| super::scalar_sources::source(*value, function, live))
+                .collect::<Result<Vec<_>, _>>()?;
+            provenance.edges.push(*psi_edge);
+            Ok(TargetControlTerminator::PrivilegeExit {
+                psi_edge: *psi_edge,
+                machine_control: *machine_control,
+                interrupt_control: *interrupt_control,
+                kind: *kind,
+                operands,
+            })
+        }
         AbstractOperation::ReturnStructural {
             psi_edge,
             source,

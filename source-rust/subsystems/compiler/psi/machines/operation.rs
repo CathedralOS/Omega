@@ -171,6 +171,12 @@ pub enum OperationKind {
         operation: language_core::inline_assembly::AsmGlobalDescriptorTableOperation,
         source: StructuralArgument,
     },
+    /// Unprivileged x86-64 512-byte 16-byte-aligned FPU/SSE/MXCSR state save or restore
+    /// (`fxsave64` / `fxrstor64`). Adds no hardware service reach.
+    FxState {
+        operation: language_core::inline_assembly::AsmFxStateOperation,
+        source: StructuralArgument,
+    },
     EstablishAccessReference {
         source: StructuralArgument,
         resident: Option<crate::ResidentReferenceSource>,

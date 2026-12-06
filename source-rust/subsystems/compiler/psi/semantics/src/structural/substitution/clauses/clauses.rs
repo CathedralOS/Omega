@@ -195,10 +195,14 @@ pub trait ClauseBindings {
     /// gives that sum's case at a storage boundary.
     fn case(
         &mut self,
-        root: PlaceId,
-        path: &[CanonicalStructuralPathSegment],
-        case: StructuralCaseId,
-    ) -> Result<CaseAnswer, Self::Error>;
+        _root: PlaceId,
+        _path: &[CanonicalStructuralPathSegment],
+        _case: StructuralCaseId,
+    ) -> Result<CaseAnswer, Self::Error> {
+        Err(Self::Error::from(
+            "clause sum case has no structural observation",
+        ))
+    }
 
     /// Resolve a case predicate, or retain its exact subject when only scalar
     /// names are being changed within the same machine.
@@ -414,14 +418,6 @@ pub fn substitute_callback_ensures(
                 root: actual.root(),
                 path: actual.path().to_vec(),
             })
-        }
-        fn case(
-            &mut self,
-            _root: PlaceId,
-            _path: &[CanonicalStructuralPathSegment],
-            _case: StructuralCaseId,
-        ) -> Result<CaseAnswer, Self::Error> {
-            Err("callback result relation sum case projection is not supported yet")
         }
         fn case_predicate(
             &mut self,

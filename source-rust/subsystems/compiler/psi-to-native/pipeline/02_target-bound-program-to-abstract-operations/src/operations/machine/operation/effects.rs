@@ -98,6 +98,14 @@ pub(super) fn lower(
             operation: direction,
             source,
         },
+        OperationKind::FxState {
+            operation: direction,
+            source,
+        } => AbstractOperation::FxState {
+            psi_operation: operation.id,
+            operation: direction,
+            source,
+        },
         OperationKind::RegisterAccess { service, event } => AbstractOperation::RegisterAccess {
             psi_operation: operation.id,
             service,
