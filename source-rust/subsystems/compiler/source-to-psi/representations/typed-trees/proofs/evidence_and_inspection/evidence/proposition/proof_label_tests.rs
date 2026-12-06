@@ -45,13 +45,13 @@ fn callable_labels_keep_selection_identity_and_refuse_unresolved_children() {
     let mut unresolved = value;
     unresolved.selected.symbol = SymbolHandle::invalid();
     let unresolved = fixture.expression(ExpressionNode::MachineValue(unresolved));
-    let call = fixture.expression(ExpressionNode::Call(TableCallExpression {
+    let call = fixture.expression(ExpressionNode::Call(Box::new(TableCallExpression {
         runtime_call: Some(RuntimeCallBinding {
             callee: unresolved,
             contract,
         }),
         ..Default::default()
-    }));
+    })));
     let error = RuntimeCallableIdentityError::UnresolvedSymbol;
     assert_eq!(
         fixture

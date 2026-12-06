@@ -774,7 +774,7 @@ impl ExpressionTable {
                     call.authored_machine_application,
                     copies,
                 );
-                self.insert(ExpressionNode::Call(TableCallExpression {
+                self.insert(ExpressionNode::Call(Box::new(TableCallExpression {
                     authored_operator: call.authored_operator,
                     runtime_call,
                     authored_call_selection: call.authored_call_selection,
@@ -798,7 +798,7 @@ impl ExpressionTable {
                     arguments,
                     evidence_arguments: call.evidence_arguments,
                     operational_acknowledgement: call.operational_acknowledgement,
-                }))
+                })))
             }
             ExpressionNode::Float(value) => self.insert(ExpressionNode::Float(value)),
             ExpressionNode::UndeterminedNaN(format) => {

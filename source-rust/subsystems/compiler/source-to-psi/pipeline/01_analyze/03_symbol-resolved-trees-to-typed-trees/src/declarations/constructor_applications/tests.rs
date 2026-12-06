@@ -560,12 +560,12 @@ fn prepared_statement_calls_keep_retained_body_storage_shared() {
     };
     let statements = program
         .statement_table
-        .insert_statements([StatementNode::Call(
+        .insert_statements([StatementNode::Call(Box::new(
             crate::source_state::statement::TableCall {
                 target_symbol: target,
                 ..Default::default()
             },
-        )]);
+        ))]);
     let states = program
         .tables
         .machine_states

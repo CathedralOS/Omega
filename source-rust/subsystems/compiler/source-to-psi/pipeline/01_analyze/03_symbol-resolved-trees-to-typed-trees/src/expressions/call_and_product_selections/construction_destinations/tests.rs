@@ -49,11 +49,11 @@ fn ordinary_named_call_arguments_need_no_constructor_signature() {
         let operands = program.expression_table.insert_expression_handles([value]);
         program
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 target_symbol: intrinsic,
                 arguments: operands,
                 ..Default::default()
-            }));
+            })));
     }
     prepare(
         &crate::source_resolved::SymbolResolvedTrees::default(),
@@ -86,11 +86,11 @@ fn ordinary_named_call_arguments_need_no_constructor_signature() {
         .insert_expression_handles([literal]);
     program
         .expression_table
-        .insert(ExpressionNode::Call(TableCallExpression {
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
             target_symbol: contextual,
             arguments: operands,
             ..Default::default()
-        }));
+        })));
     let error = prepare(
         &crate::source_resolved::SymbolResolvedTrees::default(),
         &mut program,
@@ -217,11 +217,11 @@ fn a_named_machine_argument_keeps_its_exact_callable_destination() {
         .insert_expression_handles([argument]);
     program
         .expression_table
-        .insert(ExpressionNode::Call(TableCallExpression {
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
             target_symbol: accept,
             arguments: operands,
             ..Default::default()
-        }));
+        })));
     prepare(
         &crate::source_resolved::SymbolResolvedTrees::default(),
         &mut program,
@@ -813,7 +813,7 @@ fn a_call_typing_cannot_build_an_argument_for_refuses_its_own_machine() {
             .insert_expression_handles([argument]);
         let call = program
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 authored_operator: None,
                 runtime_call: None,
                 authored_call_selection: None,
@@ -837,7 +837,7 @@ fn a_call_typing_cannot_build_an_argument_for_refuses_its_own_machine() {
                 arguments,
                 evidence_arguments: Box::default(),
                 operational_acknowledgement: Default::default(),
-            }));
+            })));
         let statement_nodes = program
             .statement_table
             .insert_statements([StatementNode::Expression(call)]);

@@ -1655,7 +1655,10 @@ impl Program<'_> {
                         ));
                     }
                     ExpressionNode::Call(call) if call.layout_query.is_some() => {
-                        let query = call.layout_query.as_deref().expect("matched a layout query");
+                        let query = call
+                            .layout_query
+                            .as_deref()
+                            .expect("matched a layout query");
                         if matches!(query, crate::source_state::expression::DataLayoutQueryRequest::LocationAlignment) {
                             let [operand] = table.expression_handles(call.arguments) else {
                                 return Err(violation("location alignment needs one operand"));
@@ -3597,11 +3600,11 @@ mod classification_tests {
         let corrupted_embed =
             typed
                 .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                     target_symbol: embed_symbol,
                     static_machine_parameter: owner,
                     ..Default::default()
-                }));
+                })));
 
         let bad_cast = typed
             .expression_table
@@ -3625,10 +3628,10 @@ mod classification_tests {
         let bad_arity_embed =
             typed
                 .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                     target_symbol: embed_symbol,
                     ..Default::default()
-                }));
+                })));
 
         let typed_literal = typed.expression_table.insert(ExpressionNode::Integer(
             IntegerLiteral::from_value(7).with_landing(IntegerLanding {
@@ -3652,12 +3655,13 @@ mod classification_tests {
                     right: zero,
                 }));
 
-        let old_call = typed
-            .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
-                target_symbol: old_symbol,
-                ..Default::default()
-            }));
+        let old_call =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    target_symbol: old_symbol,
+                    ..Default::default()
+                })));
 
         // Retained Unsupported: mathematical literal exceeding 128 bits.
         let huge_literal = typed.expression_table.insert(ExpressionNode::Integer(

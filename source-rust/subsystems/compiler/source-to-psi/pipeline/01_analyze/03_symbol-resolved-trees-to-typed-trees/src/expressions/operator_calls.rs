@@ -896,36 +896,37 @@ pub(crate) fn prepare_site(
     } else {
         Default::default()
     };
-    *program.expression_table.expression_mut(handle) = ExpressionNode::Call(TableCallExpression {
-        authored_operator: Some(form.spelling),
-        runtime_call: None,
-        authored_call_selection: Some(*occurrence),
-        authored_call_binding: selected.receiver.map(|_| {
-            crate::declaration_selection::ResolvedAuthoredCallBinding {
-                selected: target,
-                original: target,
-            }
-        }),
-        authored_machine_application: application,
-        build_selection: Default::default(),
-        exact_coercion_target: Default::default(),
-        requirement_application: Default::default(),
-        receiver,
-        target_symbol: target,
-        static_machine_parameter: Default::default(),
-        callback_result_relation: Default::default(),
-        target: label,
-        static_requirement_dispatch: None,
-        machine_arguments: machine_arguments.into(),
-        quotient_operation: None,
-        private_layout_operation: None,
-        installed_interrupt_operation: None,
-        layout_query: None,
-        native_code_layout: None,
-        arguments,
-        evidence_arguments: Box::default(),
-        operational_acknowledgement: Default::default(),
-    });
+    *program.expression_table.expression_mut(handle) =
+        ExpressionNode::Call(Box::new(TableCallExpression {
+            authored_operator: Some(form.spelling),
+            runtime_call: None,
+            authored_call_selection: Some(*occurrence),
+            authored_call_binding: selected.receiver.map(|_| {
+                crate::declaration_selection::ResolvedAuthoredCallBinding {
+                    selected: target,
+                    original: target,
+                }
+            }),
+            authored_machine_application: application,
+            build_selection: Default::default(),
+            exact_coercion_target: Default::default(),
+            requirement_application: Default::default(),
+            receiver,
+            target_symbol: target,
+            static_machine_parameter: Default::default(),
+            callback_result_relation: Default::default(),
+            target: label,
+            static_requirement_dispatch: None,
+            machine_arguments: machine_arguments.into(),
+            quotient_operation: None,
+            private_layout_operation: None,
+            installed_interrupt_operation: None,
+            layout_query: None,
+            native_code_layout: None,
+            arguments,
+            evidence_arguments: Box::default(),
+            operational_acknowledgement: Default::default(),
+        }));
     if let Some(result_type) = result_type {
         program
             .expression_table

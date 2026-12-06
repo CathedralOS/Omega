@@ -1107,7 +1107,7 @@ impl Preparation<'_> {
             .expression_table
             .insert_expression_handles(arguments);
         let receiver = self.named_operand(selected.conformance, selected.name);
-        self.insert(ExpressionNode::Call(TableCallExpression {
+        self.insert(ExpressionNode::Call(Box::new(TableCallExpression {
             authored_operator: None,
             receiver,
             target_symbol: selected.requirement,
@@ -1134,7 +1134,7 @@ impl Preparation<'_> {
             native_code_layout: None,
             build_selection: Default::default(),
             evidence_arguments: Box::default(),
-        }))
+        })))
     }
 
     fn insert(&mut self, expression: ExpressionNode) -> ExpressionHandle {

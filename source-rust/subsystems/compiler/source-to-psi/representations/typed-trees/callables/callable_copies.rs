@@ -890,10 +890,10 @@ mod build_request_copy_tests {
             });
         let prepared = source
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 build_selection: preparation,
                 ..Default::default()
-            }));
+            })));
         source
             .expression_table
             .retain_build_selection_inputs(
@@ -911,11 +911,11 @@ mod build_request_copy_tests {
             .insert_expression_handles([prepared]);
         let commit = source
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 build_selection: request,
                 arguments,
                 ..Default::default()
-            }));
+            })));
         source
             .expression_table
             .retain_build_selection_inputs(

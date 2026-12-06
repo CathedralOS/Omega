@@ -504,7 +504,8 @@ pub(crate) fn prepare_named_value(
             .with_source_span(program.expression_table.source_span(value)));
         }
         bound.type_reference = destination;
-        *program.expression_table.expression_mut(value) = ExpressionNode::MachineValue(bound);
+        *program.expression_table.expression_mut(value) =
+            ExpressionNode::MachineValue(Box::new(bound));
         program
             .expression_table
             .set_construction_required_type_reference(value, destination);
@@ -837,14 +838,14 @@ pub(crate) fn prepare_named_value(
             })?;
     }
     *program.expression_table.expression_mut(value) =
-        ExpressionNode::MachineValue(typed::callable_values::MachineValue {
+        ExpressionNode::MachineValue(Box::new(typed::callable_values::MachineValue {
             type_reference: destination,
             selected,
             application,
             conformance,
             requirement,
             requirement_binding,
-        });
+        }));
     program
         .expression_table
         .set_construction_required_type_reference(value, destination);

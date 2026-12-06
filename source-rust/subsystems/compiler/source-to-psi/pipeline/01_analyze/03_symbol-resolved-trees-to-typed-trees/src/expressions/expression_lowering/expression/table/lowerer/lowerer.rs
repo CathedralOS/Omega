@@ -470,7 +470,7 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
         row.binding_declaration = owner_symbol;
         let lowered = self
             .target()
-            .insert(typed::expression::ExpressionNode::MachineValue(
+            .insert(typed::expression::ExpressionNode::MachineValue(Box::new(
                 typed::callable_values::MachineValue {
                     type_reference,
                     selected,
@@ -479,7 +479,7 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
                     requirement: binding.requirement_symbol,
                     requirement_binding: Some(explicit_binding),
                 },
-            ));
+            )));
         self.target()
             .set_construction_required_type_reference(lowered, type_reference);
         Ok(lowered)
@@ -981,7 +981,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                     )?;
                     return Ok(self
                         .target()
-                        .insert(typed::expression::ExpressionNode::Call(
+                        .insert(typed::expression::ExpressionNode::Call(Box::new(
                             typed::expression::TableCallExpression {
                                 runtime_call: Some(typed::callable_values::RuntimeCallBinding {
                                     callee,
@@ -999,7 +999,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                                 operational_acknowledgement: call.operational_acknowledgement,
                                 ..Default::default()
                             },
-                        )));
+                        ))));
                 }
                 if !call.receiver.is_valid()
                     && call.target.as_str() == symbols::BuiltinFunction::IntegerEmbed.name()
@@ -1283,7 +1283,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 };
                 Ok(self
                     .target()
-                    .insert(typed::expression::ExpressionNode::Call(
+                    .insert(typed::expression::ExpressionNode::Call(Box::new(
                         typed::expression::TableCallExpression {
                             authored_operator: None,
                             runtime_call: None,
@@ -1315,7 +1315,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                                 .into_boxed_slice(),
                             operational_acknowledgement: call.operational_acknowledgement,
                         },
-                    )))
+                    ))))
             }
             resolved::expression::ExpressionNode::UndeterminedNaN(format) => Ok(self
                 .target()

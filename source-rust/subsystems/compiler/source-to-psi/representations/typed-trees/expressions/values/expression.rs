@@ -208,7 +208,7 @@ impl ExpressionTableCapacity {}
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum ExpressionNode {
-    MachineValue(crate::source_state::callable_values::MachineValue),
+    MachineValue(Box<crate::source_state::callable_values::MachineValue>),
     TypeExpression(crate::source_state::types::TypeReferenceHandle),
     Match(TableMatchExpression),
     Block(TableBlockExpression),
@@ -218,7 +218,7 @@ pub enum ExpressionNode {
     Binary(TableBinaryExpression),
     Boolean(bool),
     Cast(TableCastExpression),
-    Call(TableCallExpression),
+    Call(Box<TableCallExpression>),
     Float(FloatLiteral),
     UndeterminedNaN(numeric_literals::FloatFormat),
     Indexed(TableIndexedExpression),
@@ -883,12 +883,12 @@ mod layout_size_tests {
     #[test]
     fn typed_expression_and_statement_nodes_stay_compact() {
         assert!(
-            size_of::<ExpressionNode>() <= 280,
+            size_of::<ExpressionNode>() <= 104,
             "ExpressionNode grew to {} bytes",
             size_of::<ExpressionNode>()
         );
         assert!(
-            size_of::<crate::source_state::statement::StatementNode>() <= 248,
+            size_of::<crate::source_state::statement::StatementNode>() <= 96,
             "StatementNode grew to {} bytes",
             size_of::<crate::source_state::statement::StatementNode>()
         );
