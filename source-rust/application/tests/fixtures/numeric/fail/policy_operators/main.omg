@@ -70,7 +70,18 @@ public machine signed_count(value: u32 in |numeric_policy|::Wrapping, count: i64
 public machine mixed(value: u32 in |numeric_policy|::Wrapping, step: u32) -> u32 in |numeric_policy|::Wrapping
 ensures result == value + step
 { value + step }
+public machine advance(value: i16 in |numeric_policy|::Trapping, step: i16) -> i16 in |numeric_policy|::Trapping crashes? Trap
+ensures embed(result) == embed(value) + embed(step)
+{ value + step }
+
+public machine retreat(value: i16 in |numeric_policy|::Trapping, step: i16) -> i16 in |numeric_policy|::Trapping crashes? Trap
+ensures embed(result) == embed(value) - embed(step)
+{ value - step }
+
 machine main() crashes? Trap {
+    let initial: i16 in |numeric_policy|::Trapping = 100i16 as + |numeric_policy|::Trapping;
+    let next: i16 in |numeric_policy|::Trapping = advance(initial, 1i16);
+    let previous: i16 in |numeric_policy|::Trapping = retreat(initial, 1i16);
     let v_plain_plain: u32 = shift_plain_plain(3u32, 2u64);
     let v_plain_wrapping: u32 = shift_plain_wrapping(3u32, (2u64 as + |numeric_policy|::Wrapping));
     let v_plain_saturating: u32 = shift_plain_saturating(3u32, (2u64 as + |numeric_policy|::Saturating));
@@ -98,7 +109,8 @@ machine main() crashes? Trap {
     let signed_count_result: u32 in |numeric_policy|::Wrapping = signed_count(1u32 as + |numeric_policy|::Wrapping, (0i64 - 1i64) as + |numeric_policy|::Saturating);
     let exact_count: u64 in |numeric_policy|::Wrapping = 32u64 as + |numeric_policy|::Wrapping;
     let exact: u32 = 1u32 << exact_count;
-    transition v_plain_plain == 12u32 &&
+    transition next == 101i16 && previous == 99i16 &&
+        v_plain_plain == 12u32 &&
         v_plain_wrapping == 12u32 &&
         v_plain_saturating == 12u32 &&
         v_plain_trapping == 12u32 &&
