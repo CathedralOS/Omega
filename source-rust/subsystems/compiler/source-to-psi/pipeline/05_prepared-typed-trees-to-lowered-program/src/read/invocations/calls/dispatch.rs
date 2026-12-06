@@ -439,7 +439,10 @@ impl<'t> Program<'t> {
                 ));
             };
             let actual = self.loan_regions(id, slots, place)?;
-            let site = Some(argument_source(&lent));
+            let site = Some(crate::read::regions::CallRegionSite {
+                origin: argument_source(&lent),
+                fixed: &[],
+            });
             self.unify_regions(id, site, &free, borrowed.regions, actual, &mut bound)?;
             if let Some(actual) = lent.result {
                 self.unify(id, site, &free, declared, actual, &mut bound)?;

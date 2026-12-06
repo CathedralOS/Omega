@@ -1376,22 +1376,18 @@ binder for, in a data application or on a reference such as `@'a [u8]`, is
 the program's error and is rejected, not refused as an unserved type
 (`read/storage/places.rs`, `reference_lifetime_declared`).
 
-A machine that declares lifetime parameters is one machine, read once
-("Lifetime arguments are erased regions, separate from runtime generic arity,
-layout and monomorphization"). A byte view written with one of them,
-`@'a [u8]`, has a type that names that region, so the body may return or
-store it only where the same region is written. A call stands a region of
-the caller in for each lifetime the callee's signature names or leaves out:
-the region of the view passed (`read/invocations/calls/calls.rs`). Views of two
-regions passed for one lifetime are refused, a result view is a view of the
-region its lifetime was given, and a result written without a lifetime is a
-view of the one region all views passed without a lifetime are of. A place
-that holds a view, a binding or a field, is passed to a view formal as it
-stands. Still refused: a reference to anything but bytes written with a
-lifetime (`reference parameter with a named lifetime`), and storing a view of
-a machine's lifetime into data applied at it, since data applied at lifetimes
-is still the declaration's one record whose stored views name the data's own
-binders.
+A call instantiates the callee's lifetime parameters once for that invocation.
+A named result type or static argument can fix the required lifetime before
+the runtime arguments are read. The lifetime of a view stored inside a
+writable referent is also fixed because the callee can replace that view.
+When another argument supplies an unrelated declared lifetime, the reader
+reports the mismatch at that argument. For example, a helper cannot install
+a source view at `'input` into a caller's writable holder at `'slot` unless
+the caller can establish that relationship. [Lifetime rules](../../../../../../wiki/spec/language/lifetimes.md#returned-views)
+
+The reader can still refuse a shared-only call with independent view
+lifetimes while their common instantiation is unsettled.
+[Owner question](../../../../../../OWNER_QUESTIONS.md#may-a-call-infer-a-common-shorter-lifetime-for-independent-shared-views)
 
 ### Parameter storage and writable locals
 
