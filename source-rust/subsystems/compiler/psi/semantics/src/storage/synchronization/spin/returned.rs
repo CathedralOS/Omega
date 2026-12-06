@@ -170,6 +170,27 @@ pub(super) fn may_any_machine_spin(
             }
         }
     }
+    // Forward check: an atomic-observing machine that passes the loaded scalar
+    // into a non-Terminates callee with a backedge (e.g. `spin_if_zero(cell.load())`)
+    // can also form an atomic-dependent spin.
+    let mut forward_seen = vec![false; count];
+    let mut forward_queue: Vec<usize> = (0..count)
+        .filter(|&slot| can_observe_or_callback[slot])
+        .collect();
+    while let Some(slot) = forward_queue.pop() {
+        for &callee_slot in &callees[slot] {
+            if has_backedge[callee_slot]
+                && machines[callee_slot].contract.termination
+                    != semantic_vocabulary::Termination::Terminates
+            {
+                return true;
+            }
+            if !forward_seen[callee_slot] {
+                forward_seen[callee_slot] = true;
+                forward_queue.push(callee_slot);
+            }
+        }
+    }
     // Any call-graph cycle among machines that can observe an atomic (or invoke
     // a runtime callback) can form a recursive spin wait without a CFG backedge.
     let mut color = vec![0u8; count]; // 0 = unvisited, 1 = on stack, 2 = done
@@ -233,11 +254,12 @@ pub(super) fn may_observe(module: &TerminalModule, entry: TargetMachineCallable)
                 {
                     return true;
                 }
-                if let Some(call) = op.declared_invocation()
-                    && !call.structural_arguments.is_empty()
-                {
+                if let Some(call) = op.declared_invocation() {
                     pending.push(call.callee);
                 }
+            }
+            if let Some((_, call)) = block.terminator.declared_invocation() {
+                pending.push(call.callee);
             }
             for (_, roster) in block.terminator.cleanup_rosters() {
                 for action in roster {
@@ -359,6 +381,9 @@ pub(super) fn observation(
                 } if cleanup_actions.is_empty() => {
                     let mut returned = trace.scalar(*value)?;
                     if let Some((read, tested)) = saved_read {
+                        if trace.read.is_some() || trace.tested.is_some() {
+                            return None;
+                        }
                         return Some((read, tested, returned));
                     }
                     let mut tested = trace.tested;

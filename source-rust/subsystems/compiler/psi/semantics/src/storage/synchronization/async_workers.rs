@@ -70,10 +70,6 @@ pub(super) fn async_mutating_callback_fields(
             Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) => *referent,
             _ => ty,
         };
-        let mut distinct_mutated_params: Vec<usize> =
-            mutated_fields.iter().map(|(p, _, _)| *p).collect();
-        distinct_mutated_params.sort_unstable();
-        distinct_mutated_params.dedup();
         let mut mutations = Vec::new();
         for &(param_idx, ref path, unblocked) in &mutated_fields {
             let Some(formal) = cb_machine.structural_parameters.get(param_idx) else {
@@ -91,23 +87,19 @@ pub(super) fn async_mutating_callback_fields(
                     (unwrap_reference(actual_ty) == formal_ty).then_some(arg_idx)
                 })
                 .collect();
-            let mutated_params_of_ty = distinct_mutated_params
-                .iter()
-                .filter(|&&p| {
-                    cb_machine
-                        .structural_parameters
-                        .get(p)
-                        .is_some_and(|f| unwrap_reference(f.structural_type) == formal_ty)
-                })
-                .count();
-            // Fail closed when multiple borrowed actuals share `formal_ty` and
-            // fewer callback parameters of that type are mutated.
-            if matching_actuals.is_empty() || matching_actuals.len() > mutated_params_of_ty {
+            // Fail closed when zero or multiple borrowed actuals share `formal_ty`,
+            // avoiding cross-producting mutated fields across distinct arguments.
+            if matching_actuals.len() != 1 {
                 continue;
             }
             let blocked_on = if unblocked {
                 None
             } else {
+                // Fail closed if the callback blocks on a different parameter
+                // whose writes we cannot match against `arg_index`.
+                if blocked_wait_fields.iter().any(|(p, _)| *p != param_idx) {
+                    continue;
+                }
                 let mut wait_paths: Vec<Vec<terminal_psi::StructuralPathSegment>> =
                     blocked_wait_fields
                         .iter()
@@ -258,35 +250,34 @@ type ParamPath = (usize, Vec<terminal_psi::StructuralPathSegment>);
 
 fn normalize_path(
     segments: &[terminal_psi::StructuralPathSegment],
-) -> Vec<terminal_psi::StructuralPathSegment> {
-    segments
-        .iter()
-        .filter_map(|seg| match seg {
+) -> Option<Vec<terminal_psi::StructuralPathSegment>> {
+    let mut out = Vec::with_capacity(segments.len());
+    for seg in segments {
+        match seg {
             terminal_psi::StructuralPathSegment::Field(id) => {
-                Some(terminal_psi::StructuralPathSegment::Field(*id))
+                out.push(terminal_psi::StructuralPathSegment::Field(*id));
             }
             terminal_psi::StructuralPathSegment::FixedIndex(idx) => {
-                Some(terminal_psi::StructuralPathSegment::FixedIndex(*idx))
+                out.push(terminal_psi::StructuralPathSegment::FixedIndex(*idx));
             }
+            terminal_psi::StructuralPathSegment::Referent => {}
             terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
             | terminal_psi::StructuralPathSegment::FixedRange { .. }
-            | terminal_psi::StructuralPathSegment::AllElements => {
-                Some(terminal_psi::StructuralPathSegment::AllElements)
-            }
-            terminal_psi::StructuralPathSegment::Referent
+            | terminal_psi::StructuralPathSegment::AllElements
             | terminal_psi::StructuralPathSegment::RepresentationView { .. }
-            | terminal_psi::StructuralPathSegment::Case(_) => None,
-        })
-        .collect()
+            | terminal_psi::StructuralPathSegment::Case(_) => return None,
+        }
+    }
+    Some(out)
 }
 
 fn append_path(
     prefix: &[terminal_psi::StructuralPathSegment],
     suffix: &[terminal_psi::StructuralPathSegment],
-) -> Vec<terminal_psi::StructuralPathSegment> {
+) -> Option<Vec<terminal_psi::StructuralPathSegment>> {
     let mut out = prefix.to_vec();
-    out.extend(normalize_path(suffix));
-    out
+    out.extend(normalize_path(suffix)?);
+    Some(out)
 }
 
 fn op_may_block(
@@ -443,7 +434,9 @@ fn mutated_atomic_fields(
                                 if let Some(origins) = place_origin.get(&source.place).cloned() {
                                     let projected: Vec<ParamPath> = origins
                                         .into_iter()
-                                        .map(|(p, pref)| (p, append_path(&pref, &source.path)))
+                                        .filter_map(|(p, pref)| {
+                                            Some((p, append_path(&pref, &source.path)?))
+                                        })
                                         .collect();
                                     record_origins(
                                         &mut place_origin,
@@ -453,35 +446,24 @@ fn mutated_atomic_fields(
                                     );
                                 }
                             }
-                            _ => {
-                                let mut uses = Vec::new();
-                                op.kind.clone().map_structural_uses(&mut |p| {
-                                    if let Some(origins) = place_origin.get(&p) {
-                                        uses.extend(origins.iter().cloned());
-                                    }
-                                    p
-                                });
-                                if !uses.is_empty() {
+                            OperationKind::StructuralLeafCopy { source, path } => {
+                                if let Some(origins) = place_origin.get(source).cloned() {
+                                    let projected: Vec<ParamPath> = origins
+                                        .into_iter()
+                                        .filter_map(|(p, pref)| {
+                                            Some((p, append_path(&pref, path)?))
+                                        })
+                                        .collect();
                                     record_origins(
                                         &mut place_origin,
                                         res.place,
-                                        &uses,
+                                        &projected,
                                         &mut changed,
                                     );
                                 }
                             }
+                            _ => {}
                         }
-                    }
-                    if let OperationKind::StoreStructuralField {
-                        destination, value, ..
-                    } = &op.kind
-                        && let Some(origins) = place_origin.get(&value.place).cloned()
-                    {
-                        let projected: Vec<ParamPath> = origins
-                            .into_iter()
-                            .map(|(p, pref)| (p, append_path(&pref, &value.path)))
-                            .collect();
-                        record_origins(&mut place_origin, *destination, &projected, &mut changed);
                     }
                 }
                 match &block.terminator {
@@ -545,9 +527,11 @@ fn mutated_atomic_fields(
                     {
                         let projected: Vec<ParamPath> = origins
                             .iter()
-                            .map(|(p, pref)| (*p, append_path(pref, &actual.path)))
+                            .filter_map(|(p, pref)| Some((*p, append_path(pref, &actual.path)?)))
                             .collect();
-                        callee_params.push((idx, projected));
+                        if !projected.is_empty() {
+                            callee_params.push((idx, projected));
+                        }
                     }
                 }
                 if !callee_params.is_empty() {
@@ -563,15 +547,47 @@ fn mutated_atomic_fields(
                 continue;
             }
             let mut op_unblocked = caller_unblocked && unblocked_blocks.get(&block.id).is_some();
+            let mut block_scalars: Facts<semantic_vocabulary::ValueId, super::Scalar> =
+                Facts::default();
             for op in &block.operations {
+                if let Some(value) = super::spin::constant(op) {
+                    if let Some(res) = op.result.scalar() {
+                        block_scalars.insert(res.id, value);
+                    }
+                    continue;
+                }
                 if let OperationKind::AtomicAccess {
                     place, path, event, ..
                 } = &op.kind
                     && let Some(origins) = place_origin.get(place)
                 {
-                    if !matches!(event, AtomicAccessEvent::Load { .. }) {
+                    let is_enabling_write = match event {
+                        AtomicAccessEvent::Store { .. } | AtomicAccessEvent::Swap { .. } => true,
+                        AtomicAccessEvent::ReadModifyWrite {
+                            operation:
+                                terminal_psi::AtomicReadModifyWrite::FetchAdd
+                                | terminal_psi::AtomicReadModifyWrite::FetchSub
+                                | terminal_psi::AtomicReadModifyWrite::FetchOr
+                                | terminal_psi::AtomicReadModifyWrite::FetchXor,
+                            operand,
+                            ..
+                        } => block_scalars.get(operand).is_some_and(|s| {
+                            !matches!(
+                                s,
+                                super::Scalar::Integer {
+                                    value: semantic_vocabulary::IntegerValue::Unsigned(0)
+                                        | semantic_vocabulary::IntegerValue::Signed(0),
+                                    ..
+                                } | super::Scalar::Boolean(false)
+                            )
+                        }),
+                        _ => false,
+                    };
+                    if is_enabling_write {
                         for (p, pref) in origins {
-                            let full_path = append_path(pref, path);
+                            let Some(full_path) = append_path(pref, path) else {
+                                continue;
+                            };
                             if let Some(existing) = mutated
                                 .iter_mut()
                                 .find(|(ep, epath, _)| ep == p && *epath == full_path)
@@ -582,9 +598,19 @@ fn mutated_atomic_fields(
                             }
                         }
                     }
-                    if !op_unblocked && !matches!(event, AtomicAccessEvent::Store { .. }) {
+                    if !op_unblocked
+                        && matches!(
+                            event,
+                            AtomicAccessEvent::Load { .. }
+                                | AtomicAccessEvent::CompareExchange { .. }
+                                | AtomicAccessEvent::CompareExchangeOnce { .. }
+                        )
+                    {
                         for (p, pref) in origins {
-                            let entry_path = (*p, append_path(pref, path));
+                            let Some(full_path) = append_path(pref, path) else {
+                                continue;
+                            };
+                            let entry_path = (*p, full_path);
                             if !blocked_wait_fields.contains(&entry_path) {
                                 blocked_wait_fields.push(entry_path);
                             }
@@ -637,7 +663,7 @@ fn propagate_edge_origins(
         {
             let projected: Vec<ParamPath> = origins
                 .into_iter()
-                .map(|(p, pref)| (p, append_path(&pref, &arg.path)))
+                .filter_map(|(p, pref)| Some((p, append_path(&pref, &arg.path)?)))
                 .collect();
             record_origins(place_origin, formal.place, &projected, changed);
         }

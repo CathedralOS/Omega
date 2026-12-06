@@ -140,6 +140,7 @@ pub(super) struct BodyAnalysis {
     pub(super) all_protocol_events: Vec<ProtocolEvent<LockResource>>,
     pub(super) exit_held: Vec<(LockResource, SpinCondition)>,
     pub(super) prepared_workers: Vec<PreparedWorker>,
+    pub(super) spawns_async_callbacks: bool,
 }
 
 /// Value of a local place during polynomial-time lock-order dataflow.
@@ -310,6 +311,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     all_protocol_events,
                     exit_held,
                     prepared_workers: Vec::new(),
+                    spawns_async_callbacks: false,
                 });
             }
             if let Some((subject, while_value)) = signal_wait(&wait)
@@ -338,6 +340,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     }],
                     exit_held: Vec::new(),
                     prepared_workers: Vec::new(),
+                    spawns_async_callbacks: false,
                 });
             }
         }
@@ -428,7 +431,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut block_guaranteed_writes: Vec<Option<Vec<LockResource>>> = vec![None; block_count];
         let mut block_guaranteed_enabling_writes: Vec<Option<Vec<LockResource>>> =
             vec![None; block_count];
+        let mut block_may_have_crashed = vec![false; block_count];
         let mut block_must_unmasked: Vec<Option<bool>> = vec![None; block_count];
+        let mut block_saw_must_unmasked: Vec<Option<bool>> = vec![None; block_count];
         let mut block_definitely_unmasked_in_block = vec![false; block_count];
 
         reachable[entry_idx] = true;
@@ -439,6 +444,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         block_guaranteed_writes[entry_idx] = Some(Vec::new());
         block_guaranteed_enabling_writes[entry_idx] = Some(Vec::new());
         block_must_unmasked[entry_idx] = Some(entry_mask == MaskState::MayUnmasked);
+        block_saw_must_unmasked[entry_idx] = Some(entry_mask == MaskState::MayUnmasked);
 
         let mut worklist = vec![entry_idx];
         let mut in_queue = vec![false; block_count];
@@ -448,12 +454,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut all_constraints: Vec<LockOrderEdge<LockResource>> = Vec::new();
         let mut all_unmasked: Vec<(LockResource, MachineId, OperationId)> = Vec::new();
         let mut enables_interrupts = false;
+        let mut spawns_async_callbacks = false;
         let mut exit_held: Vec<(LockResource, SpinCondition)> = Vec::new();
         let mut exit_stores: Option<Vec<(LockResource, Scalar)>> = None;
         let mut exit_mask: Option<MaskState> = None;
         let mut exit_async_backed: Option<Vec<AsyncBackedField<LockResource>>> = None;
         let mut exit_guaranteed_writes: Option<Vec<LockResource>> = None;
         let mut exit_guaranteed_enabling_writes: Option<Vec<LockResource>> = None;
+        let mut exit_saw_must_unmasked: Option<bool> = None;
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
         let self_enabling_spin = self
             .spins
@@ -527,9 +535,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             let mut must_unmasked =
                 block_must_unmasked[b_idx].unwrap_or(entry_mask == MaskState::MayUnmasked);
             let mut saw_must_unmasked = must_unmasked;
+            let mut saw_must_unmasked_path =
+                block_saw_must_unmasked[b_idx].unwrap_or(entry_mask == MaskState::MayUnmasked);
             let mut scalars: Facts<ValueId, Scalar> = Facts::default();
             let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
-            let mut may_have_crashed = false;
+            let mut may_have_crashed = block_may_have_crashed[b_idx];
             let alloc_base = next_alloc_base[b_idx];
 
             for (op_idx, op) in block.operations.iter().enumerate() {
@@ -552,6 +562,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         });
                     let held_before_call = !held.is_empty();
                     let mut call_enables = false;
+                    let mut call_definitely_enables = false;
                     let (call_may_diverge, call_may_crash) = self.step_declared_call(
                         machine,
                         op,
@@ -576,12 +587,17 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut async_backed,
                         &mut guaranteed_writes,
                         &mut guaranteed_enabling_writes,
+                        &mut call_definitely_enables,
+                        &mut spawns_async_callbacks,
                         may_have_crashed,
                         preceded_by_crash_or_wait,
                     );
                     if call_enables {
                         enables_interrupts = true;
+                    }
+                    if call_definitely_enables {
                         saw_must_unmasked = true;
+                        saw_must_unmasked_path = true;
                         must_unmasked = mask == MaskState::MayUnmasked;
                     } else if mask == MaskState::Masked {
                         must_unmasked = false;
@@ -675,8 +691,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 {
                                     unknown_while_holding.get_or_insert((machine.id, op.id));
                                 }
-                                if callee.summary.enables_interrupts && targets.len() == 1 {
+                                if callee.summary.definitely_enables_interrupts
+                                    && targets.len() == 1
+                                {
                                     saw_must_unmasked = true;
+                                    saw_must_unmasked_path = true;
                                     must_unmasked = !callee.summary.masks_on_return;
                                 } else if callee.summary.masks_on_return {
                                     must_unmasked = false;
@@ -684,6 +703,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 callee_may_diverge |= callee.summary.may_diverge;
                                 machine_may_crash |= callee.summary.may_crash;
                                 callee_prepares_workers |= callee.summary.prepares_workers;
+                                spawns_async_callbacks |= callee.spawns_async_callbacks
+                                    || !callee.summary.spawns_async_workers_on.is_empty();
                                 if targets.len() == 1 {
                                     if !may_have_crashed {
                                         record_guaranteed_writes_from_summary(
@@ -817,6 +838,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             enables_interrupts = true;
                             must_unmasked = true;
                             saw_must_unmasked = true;
+                            saw_must_unmasked_path = true;
                             for (resource, _) in &held {
                                 insert_unmasked(
                                     &mut all_unmasked,
@@ -835,10 +857,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             },
                         ..
                     } => {
+                        // Writing RFLAGS may enable interrupts (May-unmasked for lock
+                        // preemption) or clear IF (so it cannot prove Must-unmasked).
                         mask = MaskState::MayUnmasked;
                         enables_interrupts = true;
-                        must_unmasked = true;
-                        saw_must_unmasked = true;
+                        must_unmasked = false;
                         for (resource, _) in &held {
                             insert_unmasked(&mut all_unmasked, resource.clone(), machine.id, op.id);
                         }
@@ -1148,6 +1171,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut exit_guaranteed_enabling_writes,
                         &guaranteed_enabling_writes,
                     );
+                    exit_saw_must_unmasked = Some(
+                        exit_saw_must_unmasked.map_or(saw_must_unmasked_path, |prev| {
+                            prev && saw_must_unmasked_path
+                        }),
+                    );
                     exit_mask = Some(exit_mask.map_or(mask, |prev| prev.join(mask)));
                 }
                 Terminator::Jump { .. }
@@ -1247,6 +1275,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             &mut block_guaranteed_enabling_writes[successor],
                             &guaranteed_enabling_writes,
                         );
+                        let crash_changed = may_have_crashed && !block_may_have_crashed[successor];
+                        if crash_changed {
+                            block_may_have_crashed[successor] = true;
+                        }
                         let must_unmasked_changed = match block_must_unmasked[successor] {
                             None => {
                                 block_must_unmasked[successor] = Some(must_unmasked);
@@ -1258,10 +1290,23 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 next != prev
                             }
                         };
+                        let saw_unmasked_changed = match block_saw_must_unmasked[successor] {
+                            None => {
+                                block_saw_must_unmasked[successor] = Some(saw_must_unmasked_path);
+                                true
+                            }
+                            Some(prev) => {
+                                let next = prev && saw_must_unmasked_path;
+                                block_saw_must_unmasked[successor] = Some(next);
+                                next != prev
+                            }
+                        };
                         if (async_changed
                             || written_changed
                             || enabling_changed
-                            || must_unmasked_changed)
+                            || crash_changed
+                            || must_unmasked_changed
+                            || saw_unmasked_changed)
                             && !in_queue[successor]
                         {
                             in_queue[successor] = true;
@@ -1474,6 +1519,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 Terminator::Crash { .. } => {
                     block_may_crash[b_idx] = true;
                     machine_may_crash = true;
+                    intersect_resources(&mut exit_guaranteed_writes, &[]);
+                    intersect_resources(&mut exit_guaranteed_enabling_writes, &[]);
+                    exit_saw_must_unmasked = Some(false);
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, cleanup_op));
                     }
@@ -1803,6 +1851,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 constraints: formal_constraints,
                 held_while_unmasked: formal_unmasked,
                 enables_interrupts,
+                definitely_enables_interrupts: exit_saw_must_unmasked.unwrap_or(false),
                 masks_on_return: exit_mask == Some(MaskState::Masked),
                 returned_guard,
                 returned_references: self.returned_references(machine),
@@ -1826,6 +1875,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             all_protocol_events,
             exit_held,
             prepared_workers,
+            spawns_async_callbacks,
         })
     }
 
@@ -1855,6 +1905,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         async_backed: &mut Vec<AsyncBackedField<LockResource>>,
         guaranteed_writes: &mut Vec<LockResource>,
         guaranteed_enabling_writes: &mut Vec<LockResource>,
+        call_definitely_enables: &mut bool,
+        spawns_async_callbacks: &mut bool,
         may_have_crashed: bool,
         preceded_by_crash_or_wait: bool,
     ) -> (bool, bool) {
@@ -1867,25 +1919,31 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 call.structural_arguments,
                 self.boundary,
             ) {
+                *spawns_async_callbacks = true;
                 let Some(cb_body) = self.summarize_machine(cb_id, MaskState::MayUnmasked) else {
                     unresolved_binding.get_or_insert(PrivateWaitFailure {
                         machine: machine.id,
                         operation: op.id,
                         cause: ProgressFailure::Unproved,
                     });
+                    spin_state.mark_non_interrupt_unresolved();
                     continue;
                 };
                 if let Some(failure) = cb_body.summary.unresolved_binding {
                     unresolved_binding.get_or_insert(failure);
+                    spin_state.mark_non_interrupt_unresolved();
                 }
-                if let Some(self_loop) =
-                    cb_body.all_constraints.iter().find(|e| e.before == e.after)
+                if let Some(self_loop) = cb_body
+                    .all_constraints
+                    .iter()
+                    .find(|e| e.before.conflicts_with(&e.after))
                 {
                     unresolved_binding.get_or_insert(PrivateWaitFailure {
                         machine: self_loop.machine,
                         operation: self_loop.operation,
                         cause: ProgressFailure::Deadlock,
                     });
+                    spin_state.mark_non_interrupt_unresolved();
                 }
                 if !cb_body.summary.holds_on_return.is_empty()
                     || cb_body.summary.unknown_while_holding.is_some()
@@ -1897,6 +1955,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         operation: op.id,
                         cause: ProgressFailure::Unproved,
                     });
+                    spin_state.mark_non_interrupt_unresolved();
                 }
                 if !cb_body.summary.constraints.is_empty() {
                     let cb_param_count = self
@@ -1918,6 +1977,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         |subject| substitute_in_bindings(subject, &cb_bindings),
                     ) {
                         unresolved_binding.get_or_insert(failure);
+                        spin_state.mark_non_interrupt_unresolved();
                     }
                 }
                 record_async_worker_mutations(
@@ -2037,6 +2097,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             guaranteed_enabling_writes,
                         );
                     }
+                    *call_definitely_enables |= callee.summary.definitely_enables_interrupts;
+                    *spawns_async_callbacks |= callee.spawns_async_callbacks
+                        || !callee.summary.spawns_async_workers_on.is_empty();
                     record_async_worker_subjects(
                         &callee.summary.spawns_async_workers_on,
                         call.structural_arguments,
@@ -2136,8 +2199,17 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         && held.is_empty()
                         && let Some(callee_machine) = self.module.machine(callee_id)
                     {
+                        let may_acquire_lock =
+                            callee_machine.operations().any(|op| {
+                                matches!(
+                                    op.kind,
+                                    OperationKind::AtomicAccess { event, .. }
+                                        if !matches!(event, AtomicAccessEvent::Store { .. })
+                                )
+                            }) || super::super::spin::may_spin(self.module, callee_machine);
                         if callee_machine.contract.termination
                             == semantic_vocabulary::Termination::Terminates
+                            && !may_acquire_lock
                         {
                             def_stores.clear();
                             *mask = MaskState::MayUnmasked;
@@ -2145,11 +2217,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             return (false, !callee_machine.contract.crash_routes.is_empty());
                         }
                         if !call.structural_arguments.is_empty()
-                            && super::super::spin::atomic_dependent_cycle_status(
-                                self.module,
-                                callee_machine,
-                                self.boundary,
-                            ) != super::super::spin::AtomicCycleStatus::PrivateOrUnresolved
+                            && matches!(
+                                super::super::spin::atomic_dependent_cycle_status(
+                                    self.module,
+                                    callee_machine,
+                                    self.boundary,
+                                ),
+                                super::super::spin::AtomicCycleStatus::SharedParameters(_)
+                            )
                         {
                             let mut shared_formals = Vec::new();
                             let all_shared_formals = call.structural_arguments.iter().all(|arg| {
@@ -2243,6 +2318,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         events,
                     ) {
                         unresolved_binding.get_or_insert(failure);
+                        spin_state.mark_non_interrupt_unresolved();
                     }
                 } else if let Some((subject, while_value)) = signal_wait(&wait) {
                     let summary = LockOrderSummary {
@@ -2271,6 +2347,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         events,
                     ) {
                         unresolved_binding.get_or_insert(failure);
+                        spin_state.mark_non_interrupt_unresolved();
                     }
                 } else {
                     unresolved_binding.get_or_insert(PrivateWaitFailure {
@@ -2278,6 +2355,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         operation: op.id,
                         cause: ProgressFailure::Unproved,
                     });
+                    spin_state.mark_non_interrupt_unresolved();
                     unknown_call.get_or_insert((machine.id, op.id));
                     if !held.is_empty() {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
@@ -2293,6 +2371,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             | Some(SelectedCall::ImportedEffects(_, Some(summary))) => {
                 let held_before_call = !held.is_empty();
                 *callee_prepares_workers |= summary.prepares_workers;
+                *call_definitely_enables |= summary.definitely_enables_interrupts;
+                *spawns_async_callbacks |= !summary.spawns_async_workers_on.is_empty();
                 spin_state.merge_callee_observations(&summary, call.structural_arguments, places);
                 if let Err(failure) = apply_callee_summary(
                     &summary,
