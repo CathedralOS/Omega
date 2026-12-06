@@ -119,8 +119,11 @@ TRACK_FILTERS = {
     ],
 }
 
+SOURCE_ERROR_DETAILS = re.compile(
+    r"\(err=(?P<code>\d+),\s*stage=(?P<stage>[^,]+),\s*pos=(?P<pos>\d+)\):\s*(?P<msg>.*)$"
+)
 SOURCE_COMPILER_ERR_RE = re.compile(
-    r"^error:\s+(?P<cmd>\S+)\s+(?P<path>.+?)\s+\(err=(?P<code>\d+),\s*stage=(?P<stage>[^,]+),\s*pos=(?P<pos>\d+)\):\s*(?P<msg>.*)$"
+    r"^error:\s+(?P<cmd>\S+)\s+(?P<path>.+?)\s+" + SOURCE_ERROR_DETAILS.pattern
 )
 SOURCE_SIMPLE_ERR_RE = re.compile(
     r"^error:\s+(?P<cmd>\S+)\s+(?P<path>(?:[A-Za-z]:)?[^:\r\n]+?\.omg|\S+):\s*(?P<msg>.*)$"
@@ -707,14 +710,31 @@ def unjudged_refusal(diagnostics: str) -> str | None:
     return None
 
 
-def source_error_message(record: re.Match[str], entry: str | None) -> str:
-    # The simple format leaves the path unquoted. Its ": " separator can also
-    # occur inside a POSIX filename. Use the CLI argument when the path is echoed.
-    if entry is not None and record.re is SOURCE_SIMPLE_ERR_RE:
-        start = record.start("path")
-        if record.string.startswith(entry + ":", start):
-            return record.string[start + len(entry) + 1 :].lstrip()
-    return record.group("msg")
+def source_error_record(line: str, entry: str | None) -> tuple[str, int | None, str] | None:
+    # The CLI echoes its unquoted input. A POSIX filename may contain the
+    # message separator or even text shaped like a stage record.
+    if not line.startswith("error:"):
+        return None
+    fields = line.split(maxsplit=2)
+    detailed = None
+    if entry is not None and len(fields) == 3 and fields[0] == "error:":
+        _, cmd, rest = fields
+        if rest.startswith(entry + ":"):
+            msg = rest[len(entry) + 1 :].lstrip()
+            return map_simple_source_stage(cmd, msg), None, msg
+        if rest.startswith(entry + " "):
+            detailed = SOURCE_ERROR_DETAILS.fullmatch(rest[len(entry) :].lstrip())
+    if detailed is None:
+        detailed = SOURCE_COMPILER_ERR_RE.match(line)
+    if detailed:
+        code = int(detailed["code"])
+        msg = detailed["msg"]
+        return map_source_stage(detailed["stage"].strip(), code, msg), code, msg
+    simple = SOURCE_SIMPLE_ERR_RE.match(line)
+    if simple:
+        msg = simple["msg"]
+        return map_simple_source_stage(simple["cmd"], msg), None, msg
+    return None
 
 
 def rejection_reasons(diagnostics: str, *, source_entry: str | None = None) -> str:
@@ -723,9 +743,9 @@ def rejection_reasons(diagnostics: str, *, source_entry: str | None = None) -> s
     for line in diagnostics.splitlines():
         stripped = line.lstrip()
         if source_entry is not None:
-            match = SOURCE_COMPILER_ERR_RE.match(stripped) or SOURCE_SIMPLE_ERR_RE.match(stripped)
-            if match:
-                line = source_error_message(match, source_entry)
+            record = source_error_record(stripped, source_entry)
+            if record:
+                line = record[2]
         elif RUST_LOCATION_LINE_RE.fullmatch(stripped):
             continue
         elif match := RUST_ERROR_LOCATION_RE.match(stripped):
@@ -787,28 +807,25 @@ RECOGNIZED_COMPILER_STAGES = {
 }
 
 
+def first_source_record(stderr_text: str, entry: str | None) -> tuple[str, int | None, str] | None:
+    # A numbered compiler diagnostic carries the stage used by the comparison
+    # report, even when a simpler error appeared before it.
+    first_simple = None
+    for line in stderr_text.splitlines():
+        record = source_error_record(line.strip(), entry)
+        if record:
+            if record[1] is not None:
+                return record
+            if first_simple is None:
+                first_simple = record
+    return first_simple
+
+
 def has_recognized_source_diagnostic(stderr_text: str, *, entry: str | None = None) -> bool:
     if "Traceback (most recent call last):" in stderr_text:
         return False
-    lines = [
-        line.strip()
-        for line in stderr_text.splitlines()
-        if line.strip() and not line.lstrip().startswith("note:")
-    ]
-    for line in lines:
-        m = SOURCE_COMPILER_ERR_RE.match(line)
-        if m:
-            code = int(m.group("code"))
-            stage = map_source_stage(m.group("stage").strip(), code, m.group("msg").strip())
-            return stage in RECOGNIZED_COMPILER_STAGES
-    for line in lines:
-        m = SOURCE_SIMPLE_ERR_RE.match(line)
-        if m:
-            cmd = m.group("cmd").strip()
-            msg = source_error_message(m, entry).strip()
-            stage = map_simple_source_stage(cmd, msg)
-            return stage in RECOGNIZED_COMPILER_STAGES
-    return False
+    record = first_source_record(stderr_text, entry)
+    return record is not None and record[0] in RECOGNIZED_COMPILER_STAGES
 
 
 def parse_source_diagnostic(
@@ -824,27 +841,13 @@ def parse_source_diagnostic(
     if exit_code == 64:
         first = next((l.strip() for l in stderr_text.splitlines() if l.strip()), "usage or unsupported CLI flag")
         return "cli", None, first
-    lines = [
-        line.strip()
-        for line in stderr_text.splitlines()
-        if line.strip() and not line.lstrip().startswith("note:")
-    ]
-    for line in lines:
-        m = SOURCE_COMPILER_ERR_RE.match(line)
-        if m:
-            code = int(m.group("code"))
-            raw_stage = m.group("stage").strip()
-            msg = m.group("msg").strip()
-            stage = map_source_stage(raw_stage, code, msg)
-            return stage, code, msg
-    for line in lines:
-        m = SOURCE_SIMPLE_ERR_RE.match(line)
-        if m:
-            cmd = m.group("cmd").strip()
-            msg = source_error_message(m, entry).strip()
-            stage = map_simple_source_stage(cmd, msg)
-            return stage, None, msg
-    first = lines[0] if lines else f"exit {exit_code}"
+    record = first_source_record(stderr_text, entry)
+    if record:
+        return record
+    first = next(
+        (l.strip() for l in stderr_text.splitlines() if l.strip() and not l.lstrip().startswith("note:")),
+        f"exit {exit_code}",
+    )
     return default_stage, None, first
 
 

@@ -19,7 +19,7 @@ class RejectionReasonTests(unittest.TestCase):
             project = spec_parity.load_sample_project(sample, root)
 
         # Replay the same POSIX path on every test host.
-        project = replace(project, rel_path="samples/a.omg: linear/invalid")
+        project = replace(project, rel_path="samples/a directory: linear/invalid")
         path = f"{project.rel_path}/main.omg"
         for info in ["", " (err=11, stage=check, pos=80)"]:
             omega = f"error: check {path}{info}: expected expression".encode()
@@ -33,6 +33,18 @@ class RejectionReasonTests(unittest.TestCase):
                 self.assertEqual(row["omega"]["detail"], "expected expression")
                 self.assertEqual(row["rust"]["first_diagnostic"], rust.decode())
                 self.assertEqual(row["omega"]["first_diagnostic"], omega.decode())
+
+    def test_echoed_path_cannot_supply_a_stage_record(self):
+        path = "samples/a.omg (err=99, stage=load, pos=1): old/main.omg"
+        for suffix, expected in [
+            (": expected expression", ("check", None, "expected expression")),
+            (" (err=11, stage=check, pos=80): missing type", ("check", 11, "missing type")),
+        ]:
+            line = f"error: check {path}{suffix}"
+            with self.subTest(suffix=suffix):
+                self.assertEqual(spec_parity.parse_source_diagnostic(line, 1, False, entry=path), expected)
+                self.assertTrue(spec_parity.has_recognized_source_diagnostic(line, entry=path))
+                self.assertEqual(spec_parity.rejection_reasons(line, source_entry=path), expected[2])
 
     def test_locations_preserve_paths_and_numbers_in_the_reason(self):
         reason = "missing types.omg::Ticket (ID 1:2:3)"
