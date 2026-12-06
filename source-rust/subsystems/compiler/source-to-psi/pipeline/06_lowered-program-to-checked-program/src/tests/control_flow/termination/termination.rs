@@ -271,16 +271,20 @@ fn assert_unchanged_measure_refuses(text: &str) {
     else {
         panic!("the unchanged measure must fail its progress check");
     };
-    if let [row] = unproved.as_slice()
-        && matches!(row.kind, ObligationKind::WellFoundedness { .. })
-    {
-        assert_eq!(row.cause, UnprovedCause::NoDerivation);
-        assert_eq!(
-            row.detail,
-            "a complete cycle preserves the measure on every edge"
-        );
-    } else {
-        assert_no_descent(&unproved);
+    assert!(
+        !unproved.is_empty(),
+        "the recursive component must owe progress"
+    );
+    for row in &unproved {
+        if matches!(row.kind, ObligationKind::WellFoundedness { .. }) {
+            assert_eq!(row.cause, UnprovedCause::NoDerivation);
+            assert_eq!(
+                row.detail,
+                "a complete cycle preserves the measure on every edge"
+            );
+        } else {
+            assert_no_descent(std::slice::from_ref(row));
+        }
     }
 }
 
