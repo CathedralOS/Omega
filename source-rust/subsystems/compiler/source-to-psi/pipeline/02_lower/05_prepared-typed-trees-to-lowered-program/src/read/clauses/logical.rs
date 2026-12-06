@@ -91,6 +91,7 @@ struct Theory {
     subject: SymbolPath,
     symbol: SymbolHandle,
     facts: HandleSpan<ProofFact>,
+    generic_instance: Option<(SymbolHandle, TypeReferenceHandle)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -737,7 +738,35 @@ impl<'a> LogicalScope<'a> {
                 machine,
                 "logical premise theory span",
             )?;
+            let mut bound_values = Vec::new();
+            if let Some((data_symbol, reference)) = theory.generic_instance
+                && let Some(template) = program.typed.data_definition_by_symbol(data_symbol)
+                && let TypeReferenceNode::Generic { arguments, .. } =
+                    program.typed.type_reference_table.type_reference(reference)
+            {
+                let arg_handles = program
+                    .typed
+                    .type_reference_table
+                    .type_reference_handles(*arguments);
+                for (parameter, argument) in program
+                    .typed
+                    .data_type_parameters(template)
+                    .iter()
+                    .zip(arg_handles)
+                {
+                    if let crate::source_state::data::TypeParameterKind::Const { type_reference }
+                    | crate::source_state::data::TypeParameterKind::Value { type_reference } =
+                        parameter.kind
+                    {
+                        let scalar =
+                            scalar_type(program.typed, machine, type_reference, logical.address)?;
+                        let term = program.bound_scalar_value(machine, scalar, *argument, false)?;
+                        bound_values.push((parameter.symbol, term));
+                    }
+                }
+            }
             let scope = ClauseScope {
+                bound: &bound_values,
                 logical: Some(LogicalScope {
                     subject: Some((theory.symbol, &theory.subject)),
                     ..logical
@@ -745,11 +774,9 @@ impl<'a> LogicalScope<'a> {
                 ..scope
             };
             for fact in facts {
-                let expression = program.fact(machine, fact)?;
-                requires.push((
-                    program.clause(machine, &scope, expression)?,
-                    program.clause_text(&[], expression),
-                ));
+                if let Some(clause) = program.contract_clause(machine, &scope, fact, true)? {
+                    requires.push(clause);
+                }
             }
         }
         let exit = ClauseScope {
@@ -1052,140 +1079,17 @@ impl Inputs {
                             ));
                         }
                     };
-                    if domain.subject
-                        != crate::source_state::types::DomainConstraintSubject::Declared
-                    {
-                        return Err(refuse_at(
-                            machine,
-                            Unserved::Contract(
-                                "non-declaration input qualification needs its own logical theory",
-                            ),
-                        ));
-                    }
-                    let definition = match typed
-                        .domain_definition_for_instance(domain.symbol, domain.semantic_id)
-                    {
-                        Some(definition) => definition,
-                        None => {
-                            if let Some(application) =
-                                typed.domain_application(domain.symbol, domain.semantic_id)
-                                && let Some(Err(reason)) = &application.theory
-                            {
-                                return Err(identity(
-                                    machine,
-                                    &format!("domain application preparation: {reason}"),
-                                ));
-                            }
-                            return Err(identity(
-                                machine,
-                                "logical domain is missing its prepared declaration",
-                            ));
-                        }
-                    };
-                    if definition.alias.is_some()
-                        || !definition.type_parameters.is_empty()
-                        || !definition.index_arguments.is_empty()
-                    {
-                        return Err(refuse_at(
-                            machine,
-                            Unserved::Contract("applied or aliased logical domain theory"),
-                        ));
-                    }
-                    if definition.semantic_id == semantic_vocabulary::SemanticDomainId::NULL
-                        || definition.semantic_id != domain.semantic_id
-                    {
-                        return Err(identity(
-                            machine,
-                            "logical domain application differs from its exact declaration",
-                        ));
-                    }
-                    let nominal = match definition.issuance() {
-                        crate::source_state::domain::DomainIssuance::Unrestricted => false,
-                        crate::source_state::domain::DomainIssuance::Only(_) => true,
-                        crate::source_state::domain::DomainIssuance::Planned(policy) => {
-                            let refusal = refuse_at(
-                                machine,
-                                Unserved::Contract(
-                                    "logical premise needs its complete domain access plan",
-                                ),
-                            );
-                            return Err(explain_policy_refusal(policy, refusal));
-                        }
-                    };
-                    // Reject unrestricted domains with extra classification,
-                    // role, cleanup, or operator rules that predicates alone cannot capture.
-                    if !nominal
-                        && (definition.classification.is_some()
-                            || !definition.semantic_roles.is_empty()
-                            || definition.cleanup_selection.is_some()
-                            || !definition.operators.is_empty())
-                    {
-                        return Err(refuse_at(
-                            machine,
-                            Unserved::Contract(
-                                "logical domain membership has unavailable non-predicate theory",
-                            ),
-                        ));
-                    }
-                    self.memberships.push(Membership {
-                        nominal,
-                        key: NominalKey {
-                            formal: origin,
-                            fields: symbol_members(member_arena, subject).to_vec(),
-                            domain: definition.symbol,
-                            application: domain.semantic_id,
-                        },
-                        domain: domain.clone(),
+                    self.add_domain_constraint(
+                        typed,
+                        machine,
+                        domain,
                         subject,
-                        reference: observed_through,
-                    });
-                    if !typed
-                        .type_reference_table
-                        .contains_type_reference(definition.target_type)
-                    {
-                        return Err(identity(
-                            machine,
-                            "logical domain carrier has an invalid type reference handle",
-                        ));
-                    }
-                    let TypeReferenceNode::Named { symbol, .. } = typed
-                        .type_reference_table
-                        .type_reference(definition.target_type)
-                    else {
-                        return Err(refuse_at(
-                            machine,
-                            Unserved::Contract(
-                                "logical domain carrier has unavailable inherited constraints",
-                            ),
-                        ));
-                    };
-                    if !typed.symbols.symbols().nodes().is_valid(*symbol) {
-                        return Err(identity(
-                            machine,
-                            "logical domain carrier names an unresolved declaration",
-                        ));
-                    }
-                    if typed.symbols.builtin_type_atom(*symbol).is_none()
-                        && typed.data_definition_by_symbol(*symbol).is_none()
-                    {
-                        return Err(
-                            if typed.symbols.get(*symbol).kind == symbols::SymbolKind::TypeAlias {
-                                refuse_at(
-                                    machine,
-                                    Unserved::Contract(
-                                        "logical domain carrier needs its alias constraints",
-                                    ),
-                                )
-                            } else {
-                                identity(machine, "logical domain carrier lost its declaration")
-                            },
-                        );
-                    }
-                    self.theory.push(Theory {
-                        subject,
-                        symbol: definition.subject_symbol,
-                        facts: definition.facts,
-                    });
+                        origin,
+                        observed_through,
+                        member_arena,
+                        expanding,
+                        &mut Vec::new(),
+                    )?;
                 }
                 observed_through
             }
@@ -1242,7 +1146,46 @@ impl Inputs {
                 observed_through
             }
             TypeReferenceNode::Named { symbol, .. } => {
-                let Some(declaration) = typed.data_definition_by_symbol(*symbol) else {
+                if let Some(declaration) = typed.data_definition_by_symbol(*symbol) {
+                    self.expand_data_fields(
+                        typed,
+                        machine,
+                        declaration,
+                        None,
+                        subject,
+                        origin,
+                        observed_through,
+                        model,
+                        member_arena,
+                        expanding,
+                    )?;
+                    observed_through
+                } else if let Some(alias) = typed
+                    .type_aliases()
+                    .iter()
+                    .find(|alias| alias.symbol == *symbol && alias.type_parameters.is_empty())
+                {
+                    if expanding.contains(symbol) {
+                        return Err(refuse_at(
+                            machine,
+                            Unserved::Type("recursive, open or quotient logical input"),
+                        ));
+                    }
+                    expanding.push(*symbol);
+                    let result = self.input_type(
+                        typed,
+                        machine,
+                        alias.expansion,
+                        subject,
+                        origin,
+                        observed_through,
+                        model,
+                        member_arena,
+                        expanding,
+                    );
+                    expanding.pop();
+                    result?
+                } else {
                     return Err(
                         if matches!(
                             typed.symbols.get(*symbol).kind,
@@ -1258,65 +1201,7 @@ impl Inputs {
                             identity(machine, "logical input lost its data declaration")
                         },
                     );
-                };
-                if expanding.contains(symbol)
-                    || declaration.quotient.is_some()
-                    || !declaration.type_parameters.is_empty()
-                    || !declaration.lifetime_parameters.is_empty()
-                    || !declaration.conformance_bounds.is_empty()
-                    || declaration.supply_mode != language_core::DataSupplyMode::CheckedShape
-                {
-                    return Err(refuse_at(
-                        machine,
-                        Unserved::Type("recursive, open or quotient logical input"),
-                    ));
                 }
-                let members = typed.data_members(declaration);
-                if members.len() != declaration.members.len() {
-                    return Err(identity(
-                        machine,
-                        "logical data member span is out of bounds",
-                    ));
-                }
-                expanding.push(*symbol);
-                for member in members {
-                    let DataMember::Field(field) = member else {
-                        return Err(refuse_at(machine, Unserved::Type("logical case input")));
-                    };
-                    if field.relevance != language_core::BindingRelevance::Relevant {
-                        return Err(refuse_at(machine, Unserved::Type("erased logical field")));
-                    }
-                    if !typed.symbols.symbols().nodes().is_valid(field.symbol) {
-                        return Err(identity(
-                            machine,
-                            "logical field without an exact declaration",
-                        ));
-                    }
-                    let mut fields = symbol_members(member_arena, subject).to_vec();
-                    fields.push(field.symbol);
-                    let path = SymbolPath {
-                        root: subject.root,
-                        members: member_arena.insert_many(fields),
-                    };
-                    let _ = self.input_type(
-                        typed,
-                        machine,
-                        field.type_reference,
-                        path,
-                        origin,
-                        observed_through,
-                        model,
-                        member_arena,
-                        expanding,
-                    )?;
-                }
-                expanding.pop();
-                self.theory.push(Theory {
-                    subject,
-                    symbol: declaration.predicate_subject_symbol,
-                    facts: declaration.requires_facts,
-                });
-                observed_through
             }
             TypeReferenceNode::Generic { .. }
                 if typed.layout_storage_arguments(reference).is_some() =>
@@ -1336,11 +1221,582 @@ impl Inputs {
                     expanding,
                 )?
             }
+            TypeReferenceNode::Generic { .. }
+                if typed.data_application_is_closed(reference)
+                    && typed.data_application_definition(reference).is_some() =>
+            {
+                let declaration = typed
+                    .data_application_definition(reference)
+                    .expect("closed generic data application checked above");
+                if let Some(template) = typed.data_definition_by_symbol(declaration.symbol)
+                    && typed
+                        .data_type_parameters(template)
+                        .iter()
+                        .any(|parameter| {
+                            !matches!(
+                                parameter.kind,
+                                crate::source_state::data::TypeParameterKind::Type
+                                    | crate::source_state::data::TypeParameterKind::Const { .. }
+                                    | crate::source_state::data::TypeParameterKind::Value { .. }
+                            )
+                        })
+                {
+                    return Err(refuse_at(
+                        machine,
+                        Unserved::Type("recursive, open or quotient logical input"),
+                    ));
+                }
+                self.expand_data_fields(
+                    typed,
+                    machine,
+                    declaration,
+                    Some((declaration.symbol, reference)),
+                    subject,
+                    origin,
+                    observed_through,
+                    model,
+                    member_arena,
+                    expanding,
+                )?;
+                observed_through
+            }
             _ => {
                 return Err(refuse_at(machine, Unserved::Type("logical input shape")));
             }
         };
         Ok(observed_through)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn expand_data_fields(
+        &mut self,
+        typed: &TypedTrees,
+        machine: MachineId,
+        declaration: &crate::source_state::data::DataDefinition,
+        generic_instance: Option<(SymbolHandle, TypeReferenceHandle)>,
+        subject: SymbolPath,
+        origin: usize,
+        observed_through: Option<TypeReferenceHandle>,
+        model: Option<&CallableAddressModel>,
+        member_arena: &mut Arena<SymbolHandle>,
+        expanding: &mut Vec<SymbolHandle>,
+    ) -> Checked<()> {
+        if expanding.contains(&declaration.symbol)
+            || declaration.quotient.is_some()
+            || !declaration.type_parameters.is_empty()
+            || !declaration.lifetime_parameters.is_empty()
+            || !declaration.conformance_bounds.is_empty()
+            || declaration.supply_mode != language_core::DataSupplyMode::CheckedShape
+        {
+            return Err(refuse_at(
+                machine,
+                Unserved::Type("recursive, open or quotient logical input"),
+            ));
+        }
+        let members = typed.data_members(declaration);
+        if members.len() != declaration.members.len() {
+            return Err(identity(
+                machine,
+                "logical data member span is out of bounds",
+            ));
+        }
+        expanding.push(declaration.symbol);
+        for member in members {
+            let DataMember::Field(field) = member else {
+                expanding.pop();
+                return Err(refuse_at(machine, Unserved::Type("logical case input")));
+            };
+            if field.relevance != language_core::BindingRelevance::Relevant {
+                expanding.pop();
+                return Err(refuse_at(machine, Unserved::Type("erased logical field")));
+            }
+            if !typed.symbols.symbols().nodes().is_valid(field.symbol) {
+                expanding.pop();
+                return Err(identity(
+                    machine,
+                    "logical field without an exact declaration",
+                ));
+            }
+            let mut fields = symbol_members(member_arena, subject).to_vec();
+            fields.push(field.symbol);
+            let path = SymbolPath {
+                root: subject.root,
+                members: member_arena.insert_many(fields),
+            };
+            if let Err(err) = self.input_type(
+                typed,
+                machine,
+                field.type_reference,
+                path,
+                origin,
+                observed_through,
+                model,
+                member_arena,
+                expanding,
+            ) {
+                expanding.pop();
+                return Err(err);
+            }
+        }
+        expanding.pop();
+        self.theory.push(Theory {
+            subject,
+            symbol: declaration.predicate_subject_symbol,
+            facts: declaration.requires_facts,
+            generic_instance,
+        });
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_domain_constraint(
+        &mut self,
+        typed: &TypedTrees,
+        machine: MachineId,
+        domain: &DomainConstraint,
+        subject: SymbolPath,
+        origin: usize,
+        observed_through: Option<TypeReferenceHandle>,
+        member_arena: &mut Arena<SymbolHandle>,
+        expanding: &mut Vec<SymbolHandle>,
+        expanding_domains: &mut Vec<(SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
+    ) -> Checked<()> {
+        if domain.subject != crate::source_state::types::DomainConstraintSubject::Declared {
+            return Err(refuse_at(
+                machine,
+                Unserved::Contract(
+                    "non-declaration input qualification needs its own logical theory",
+                ),
+            ));
+        }
+        if let Some(application) = typed.domain_application(domain.symbol, domain.semantic_id)
+            && !application.is_closed
+        {
+            return Err(refuse_at(
+                machine,
+                Unserved::Contract("open applied logical domain theory"),
+            ));
+        }
+        let definition =
+            match typed.domain_definition_for_instance(domain.symbol, domain.semantic_id) {
+                Some(definition) => definition,
+                None => {
+                    if let Some(application) =
+                        typed.domain_application(domain.symbol, domain.semantic_id)
+                        && let Some(Err(reason)) = &application.theory
+                    {
+                        return Err(identity(
+                            machine,
+                            &format!("domain application preparation: {reason}"),
+                        ));
+                    }
+                    return Err(identity(
+                        machine,
+                        "logical domain is missing its prepared declaration",
+                    ));
+                }
+            };
+        let key = (domain.symbol, domain.semantic_id);
+        if expanding_domains.contains(&key) {
+            return Err(crate::reject(
+                machine,
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                format!("domain cycle through `{}`", definition.name),
+            ));
+        }
+        if let Some(alias) = &definition.alias {
+            if alias.constituents.is_empty() {
+                return Err(crate::reject(
+                    machine,
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    format!(
+                        "domain alias `{}` must name at least one constituent",
+                        definition.name
+                    ),
+                ));
+            }
+            if !definition.type_parameters.is_empty()
+                || !definition.index_arguments.is_empty()
+                || !definition.facts.is_empty()
+                || definition.access_policy.is_some()
+                || definition.classification.is_some()
+                || !definition.semantic_roles.is_empty()
+                || definition.cleanup_selection.is_some()
+                || !definition.operators.is_empty()
+            {
+                return Err(refuse_at(
+                    machine,
+                    Unserved::Contract("applied or aliased logical domain theory"),
+                ));
+            }
+            expanding_domains.push(key);
+            for constituent in &alias.constituents {
+                let Some(member_def) = typed.domain_definition(constituent.domain_symbol) else {
+                    expanding_domains.pop();
+                    return Err(identity(
+                        machine,
+                        "logical domain alias constituent lost its declaration",
+                    ));
+                };
+                let semantic_id = if constituent.semantic_domain.is_valid() {
+                    constituent.semantic_domain
+                } else {
+                    member_def.semantic_id
+                };
+                let member_domain = DomainConstraint {
+                    subject: crate::source_state::types::DomainConstraintSubject::Declared,
+                    symbol: constituent.domain_symbol,
+                    name: member_def.name.clone(),
+                    semantic_id,
+                    ..Default::default()
+                };
+                if let Err(err) = self.add_domain_constraint(
+                    typed,
+                    machine,
+                    &member_domain,
+                    subject,
+                    origin,
+                    observed_through,
+                    member_arena,
+                    expanding,
+                    expanding_domains,
+                ) {
+                    expanding_domains.pop();
+                    return Err(err);
+                }
+            }
+            expanding_domains.pop();
+            return Ok(());
+        }
+        if !definition.type_parameters.is_empty() || !definition.index_arguments.is_empty() {
+            return Err(refuse_at(
+                machine,
+                Unserved::Contract("applied or aliased logical domain theory"),
+            ));
+        }
+        if definition.semantic_id == semantic_vocabulary::SemanticDomainId::NULL
+            || definition.semantic_id != domain.semantic_id
+        {
+            return Err(identity(
+                machine,
+                "logical domain application differs from its exact declaration",
+            ));
+        }
+        let nominal = match definition.issuance() {
+            crate::source_state::domain::DomainIssuance::Unrestricted => false,
+            crate::source_state::domain::DomainIssuance::Only(_) => true,
+            crate::source_state::domain::DomainIssuance::Planned(policy) => {
+                let refusal = refuse_at(
+                    machine,
+                    Unserved::Contract("logical premise needs its complete domain access plan"),
+                );
+                return Err(explain_policy_refusal(policy, refusal));
+            }
+        };
+        // Reject unrestricted domains with extra classification,
+        // role, cleanup, or operator rules that predicates alone cannot capture.
+        if !nominal
+            && (definition.classification.is_some()
+                || !definition.semantic_roles.is_empty()
+                || definition.cleanup_selection.is_some()
+                || !definition.operators.is_empty())
+        {
+            return Err(refuse_at(
+                machine,
+                Unserved::Contract(
+                    "logical domain membership has unavailable non-predicate theory",
+                ),
+            ));
+        }
+        if self.memberships.iter().any(|existing| {
+            path_order(member_arena, existing.subject, subject).is_eq()
+                && existing.domain.symbol == domain.symbol
+                && existing.domain.semantic_id == domain.semantic_id
+        }) {
+            return Ok(());
+        }
+        expanding_domains.push(key);
+        let inherited_result = (|| -> Checked<()> {
+            self.add_domain_carrier(
+                typed,
+                machine,
+                definition.target_type,
+                subject,
+                origin,
+                observed_through,
+                member_arena,
+                expanding,
+                expanding_domains,
+            )?;
+            let facts = span(
+                |span| typed.proof_facts.span(span),
+                definition.facts,
+                machine,
+                "logical domain requires span",
+            )?;
+            for fact in facts {
+                let crate::source_state::domain::ProofFact::Membership(member) = fact else {
+                    continue;
+                };
+                let mut suffix = Vec::new();
+                if source_fields(typed, member.value, &mut suffix)
+                    != Some(definition.subject_symbol)
+                {
+                    continue;
+                }
+                let member_subject = if suffix.is_empty() {
+                    subject
+                } else {
+                    let mut fields = symbol_members(member_arena, subject).to_vec();
+                    fields.extend(suffix);
+                    SymbolPath {
+                        root: subject.root,
+                        members: member_arena.insert_many(fields),
+                    }
+                };
+                let member_def =
+                    typed
+                        .domain_definition(member.domain_symbol)
+                        .ok_or_else(|| {
+                            identity(
+                                machine,
+                                "logical domain parent membership lost its declaration",
+                            )
+                        })?;
+                let semantic_id = if member.semantic_domain.is_valid() {
+                    member.semantic_domain
+                } else if typed.domain_type_parameters(member_def).is_empty() {
+                    member_def.semantic_id
+                } else {
+                    return Err(identity(
+                        machine,
+                        "logical domain parent membership lost its applied domain identity",
+                    ));
+                };
+                let parent_domain = DomainConstraint {
+                    subject: crate::source_state::types::DomainConstraintSubject::Declared,
+                    symbol: member.domain_symbol,
+                    name: member_def.name.clone(),
+                    semantic_id,
+                    ..Default::default()
+                };
+                self.add_domain_constraint(
+                    typed,
+                    machine,
+                    &parent_domain,
+                    member_subject,
+                    origin,
+                    observed_through,
+                    member_arena,
+                    expanding,
+                    expanding_domains,
+                )?;
+            }
+            Ok(())
+        })();
+        expanding_domains.pop();
+        inherited_result?;
+        self.memberships.push(Membership {
+            nominal,
+            key: NominalKey {
+                formal: origin,
+                fields: symbol_members(member_arena, subject).to_vec(),
+                domain: definition.symbol,
+                application: domain.semantic_id,
+            },
+            domain: domain.clone(),
+            subject,
+            reference: observed_through,
+        });
+        self.theory.push(Theory {
+            subject,
+            symbol: definition.subject_symbol,
+            facts: definition.facts,
+            generic_instance: None,
+        });
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_domain_carrier(
+        &mut self,
+        typed: &TypedTrees,
+        machine: MachineId,
+        carrier: TypeReferenceHandle,
+        subject: SymbolPath,
+        origin: usize,
+        observed_through: Option<TypeReferenceHandle>,
+        member_arena: &mut Arena<SymbolHandle>,
+        expanding: &mut Vec<SymbolHandle>,
+        expanding_domains: &mut Vec<(SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
+    ) -> Checked<()> {
+        if !typed.type_reference_table.contains_type_reference(carrier) {
+            return Err(identity(
+                machine,
+                "logical domain carrier has an invalid type reference handle",
+            ));
+        }
+        match typed.type_reference_table.type_reference(carrier) {
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                self.add_domain_carrier(
+                    typed,
+                    machine,
+                    *base_type,
+                    subject,
+                    origin,
+                    observed_through,
+                    member_arena,
+                    expanding,
+                    expanding_domains,
+                )?;
+                let declared = typed.type_reference_table.constraints(*constraints);
+                if declared.len() != constraints.len() {
+                    return Err(identity(
+                        machine,
+                        "logical constraint span is out of bounds",
+                    ));
+                }
+                for constraint in declared {
+                    match constraint {
+                        TypeConstraintNode::Domain(ancestor) => {
+                            self.add_domain_constraint(
+                                typed,
+                                machine,
+                                ancestor,
+                                subject,
+                                origin,
+                                observed_through,
+                                member_arena,
+                                expanding,
+                                expanding_domains,
+                            )?;
+                        }
+                        TypeConstraintNode::Named(_) => {
+                            return Err(crate::reject(
+                                machine,
+                                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                                "this type constraint names no visible domain declaration",
+                            ));
+                        }
+                        TypeConstraintNode::ArithmeticDomain(_) => {
+                            return Err(refuse_at(
+                                machine,
+                                Unserved::Type("logical constraint theory"),
+                            ));
+                        }
+                    }
+                }
+                Ok(())
+            }
+            TypeReferenceNode::Named { symbol, .. } => {
+                if !typed.symbols.symbols().nodes().is_valid(*symbol) {
+                    return Err(identity(
+                        machine,
+                        "logical domain carrier names an unresolved declaration",
+                    ));
+                }
+                if typed.symbols.builtin_type_atom(*symbol).is_some()
+                    || typed.data_definition_by_symbol(*symbol).is_some()
+                {
+                    return Ok(());
+                }
+                if let Some(alias) = typed
+                    .type_aliases()
+                    .iter()
+                    .find(|alias| alias.symbol == *symbol && alias.type_parameters.is_empty())
+                {
+                    if expanding.contains(symbol) {
+                        return Err(refuse_at(
+                            machine,
+                            Unserved::Contract(
+                                "logical domain carrier needs its alias constraints",
+                            ),
+                        ));
+                    }
+                    expanding.push(*symbol);
+                    let result = self.add_domain_carrier(
+                        typed,
+                        machine,
+                        alias.expansion,
+                        subject,
+                        origin,
+                        observed_through,
+                        member_arena,
+                        expanding,
+                        expanding_domains,
+                    );
+                    expanding.pop();
+                    return result;
+                }
+                Err(
+                    if typed.symbols.get(*symbol).kind == symbols::SymbolKind::TypeAlias {
+                        refuse_at(
+                            machine,
+                            Unserved::Contract(
+                                "logical domain carrier needs its alias constraints",
+                            ),
+                        )
+                    } else {
+                        identity(machine, "logical domain carrier lost its declaration")
+                    },
+                )
+            }
+            TypeReferenceNode::Generic { .. }
+                if typed.data_application_is_closed(carrier)
+                    && typed.data_application_definition(carrier).is_some() =>
+            {
+                Ok(())
+            }
+            TypeReferenceNode::Generic { .. }
+                if typed.layout_storage_arguments(carrier).is_some() =>
+            {
+                let storage = typed
+                    .layout_storage_arguments(carrier)
+                    .expect("layout storage arguments checked above");
+                self.add_domain_carrier(
+                    typed,
+                    machine,
+                    storage.semantic_type,
+                    subject,
+                    origin,
+                    observed_through,
+                    member_arena,
+                    expanding,
+                    expanding_domains,
+                )
+            }
+            TypeReferenceNode::Reference {
+                access: language_core::ReferenceAccess::Shared,
+                referee,
+                ..
+            } => {
+                if matches!(
+                    typed.type_reference_table.type_reference(*referee),
+                    TypeReferenceNode::Slice { .. }
+                ) {
+                    Ok(())
+                } else {
+                    self.add_domain_carrier(
+                        typed,
+                        machine,
+                        *referee,
+                        subject,
+                        origin,
+                        observed_through,
+                        member_arena,
+                        expanding,
+                        expanding_domains,
+                    )
+                }
+            }
+            _ => Err(refuse_at(
+                machine,
+                Unserved::Contract("logical domain carrier has unavailable inherited constraints"),
+            )),
+        }
     }
 
     /// Resolves a parameter-qualification membership fact back to the matching
@@ -1390,6 +1846,44 @@ impl Inputs {
                     )
                 })?
         };
+        if let Some(definition) = program
+            .typed
+            .domain_definition_for_instance(fact.domain_symbol, fact_identity)
+            && let Some(alias) = &definition.alias
+        {
+            if alias.constituents.is_empty() {
+                return Err(crate::reject(
+                    machine,
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    format!(
+                        "domain alias `{}` must name at least one constituent",
+                        definition.name
+                    ),
+                ));
+            }
+            let mut clauses = Vec::new();
+            for constituent in &alias.constituents {
+                let mut member_fact = *fact;
+                member_fact.domain_symbol = constituent.domain_symbol;
+                member_fact.semantic_domain = constituent.semantic_domain;
+                let (clause, _) =
+                    self.membership_clause(program, machine, logical, scope, &member_fact, atoms)?;
+                clauses.push(clause);
+            }
+            let proposition = match clauses.len() {
+                0 => Proposition::Truth,
+                1 => clauses.pop().expect("one clause"),
+                _ => Proposition::Conjunction(clauses),
+            };
+            return Ok((
+                proposition,
+                crate::ClauseText::from(vec![crate::Piece::Text(format!(
+                    "{} in {}",
+                    program.typed.symbols.name(root.root),
+                    definition.name.as_str()
+                ))]),
+            ));
+        }
         let position = self
             .membership_lookup
             .binary_search_by(|index| {
@@ -1458,8 +1952,9 @@ impl Inputs {
             machine,
             "logical membership theory span",
         )? {
-            let expression = program.fact(machine, fact)?;
-            clauses.push(program.clause(machine, &scope, expression)?);
+            if let Some((clause, _)) = program.contract_clause(machine, &scope, fact, true)? {
+                clauses.push(clause);
+            }
         }
         let proposition = match clauses.len() {
             0 => Proposition::Truth,
