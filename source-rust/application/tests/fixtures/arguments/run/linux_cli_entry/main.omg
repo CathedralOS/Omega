@@ -12,6 +12,15 @@ machine start(arguments: @[@[u8]]) crashes? Trap {
                 _ -> { crash Trap; }
             }
         },
+        7 -> {
+            require(arguments[0].length > 0);
+            check(arguments[1], "notes draft");
+            check(arguments[2], "");
+            check(arguments[3], "a\"b");
+            check(arguments[4], "trail \\");
+            check(arguments[5], "é😀");
+            check(arguments[6], "")
+        },
         _ -> { crash Trap; }
     }
 }

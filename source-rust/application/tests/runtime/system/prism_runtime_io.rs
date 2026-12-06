@@ -591,7 +591,7 @@ fn linux_cli_entry_receives_kernel_argument_bytes() {
     let project =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/arguments/run/linux_cli_entry");
     let executable = build_target(&project, host_target(), scratch.path());
-    let output = Command::new(executable)
+    let output = Command::new(&executable)
         .arg0("custom zero")
         .arg("two words")
         .arg(OsStr::from_bytes(&[0xff]))
@@ -601,6 +601,30 @@ fn linux_cli_entry_receives_kernel_argument_bytes() {
     assert!(
         output.status.success(),
         "Linux CLI entry: {}",
+        show(&output)
+    );
+    let build_launcher = project
+        .with_file_name("launcher_round_trip")
+        .join("build_launcher");
+    let output = Command::new(omega_bin())
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .current_dir(build_launcher)
+        .args([
+            "build",
+            "--allow",
+            "ProgramLaunch",
+            "--program",
+            "/tools/reader",
+        ])
+        .arg(&executable)
+        .arg("--build-dir")
+        .arg(scratch.path().join("launch"))
+        .arg("build.omg")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "Build launch without procfs: {}",
         show(&output)
     );
 }
