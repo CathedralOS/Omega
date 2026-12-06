@@ -1,5 +1,5 @@
 //! Issued placed text sections and retained frame applications produced by
-//! stage 12 and consumed by stage 14.
+//! stage 12 for object publication and independent replay verification.
 #![forbid(unsafe_code)]
 
 mod branches;
@@ -16,54 +16,6 @@ use optimization_core::OptimizationSelectionIdentity;
 use placed_body_issuer::PlacementIssuer;
 use semantic_vocabulary::MachineId;
 use std::sync::Arc;
-
-/// Placement releases its working layout when it issues ordinary text. An audit
-/// request retains the frame application separately for independent replay.
-/// Only stage 12 holds the issuer capability needed to construct it.
-///
-/// ```compile_fail,E0308
-/// fn bypass<C>(text: placed_body::PlacedFunctionText<C>) {
-///     let _ = placed_body::FunctionPlacement::from_placement((), text, None);
-/// }
-/// ```
-pub struct FunctionPlacement<Contracts> {
-    text: PlacedFunctionText<Contracts>,
-    frame_application: Option<RetainedFrameApplication>,
-}
-
-impl<Contracts> FunctionPlacement<Contracts> {
-    pub fn from_placement(
-        _issuer: PlacementIssuer,
-        text: PlacedFunctionText<Contracts>,
-        frame_application: Option<RetainedFrameApplication>,
-    ) -> Self {
-        Self {
-            text,
-            frame_application,
-        }
-    }
-
-    pub fn text_byte_count(&self) -> u64 {
-        self.text.text_section().byte_count
-    }
-
-    /// Independent replay verifies the retained physical inputs against this
-    /// settled layout when audit retention is active.
-    pub fn relaxed_layout_for_audit(&self) -> Option<&OptimizedMachineLayout> {
-        self.frame_application
-            .as_ref()
-            .map(RetainedFrameApplication::relaxed_layout)
-    }
-
-    pub fn into_parts(
-        self,
-    ) -> (
-        PlacedFunctionText<Contracts>,
-        Option<RetainedFrameApplication>,
-    ) {
-        (self.text, self.frame_application)
-    }
-}
 
 /// Placed text carries its code and selections. Only an audit can retain the working layout.
 /// ```compile_fail,E0599

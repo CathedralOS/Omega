@@ -11,7 +11,7 @@ fn recycled(root: &str, path: &str) -> bool {
         .is_ok_and(|relative| relative.iter().any(|component| component == "_recycling"))
 }
 
-pub(super) const NATIVE_STAGES: [&str; 11] = [
+pub(super) const NATIVE_STAGES: [&str; 10] = [
     "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_target-bound-program-to-abstract-operations",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations",
@@ -21,7 +21,6 @@ pub(super) const NATIVE_STAGES: [&str; 11] = [
     "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/09_post-allocation-machine-to-framed-machine",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/11_bound-framed-machine-to-selected-form-encoding",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/12_selected-form-encoding-to-resolved-layout",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/14_placed-functions-to-objects",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/15_objects-to-image",
 ];
 pub(super) const SOURCE_DRIVER: &str = "source-rust/subsystems/compiler/source-to-psi";
@@ -831,7 +830,7 @@ mod tests {
         packages.push(pkg(
             "image-emission",
             native_stages::IMAGE_EMISSION,
-            &[(name(NATIVE_STAGES[9]), NATIVE_STAGES[9], None)],
+            &[(name(NATIVE_STAGES[8]), NATIVE_STAGES[8], None)],
         ));
         packages.push(pkg(
             "native-artifact",
@@ -870,12 +869,12 @@ mod tests {
         .collect();
         let stage_06 = name(NATIVE_STAGES[4]);
         let stage_07_name = name(NATIVE_STAGES[5]);
-        let stage_14 = name(NATIVE_STAGES[9]);
+        let stage_12 = name(NATIVE_STAGES[8]);
         for chain in [
             format!(": {stage_07_name} -> {stage_06} "),
             format!(": {stage_07_name} -> shared -> {stage_06} "),
-            format!(": image-emission -> {stage_14} "),
-            format!(": native-artifact -> image-emission -> {stage_14} "),
+            format!(": image-emission -> {stage_12} "),
+            format!(": native-artifact -> image-emission -> {stage_12} "),
         ] {
             assert!(
                 errors.iter().any(|error| error.contains(&chain)),

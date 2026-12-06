@@ -41,8 +41,6 @@ const MACHINE_BODY_ISSUER: &str =
     native!("/representations/post-allocation-machine/published/issuer");
 const ENCODED_BODY: &str = native!("/representations/machine-code/encoded");
 const ENCODED_BODY_ISSUER: &str = native!("/representations/machine-code/encoded/issuer");
-const RESOLVED_LAYOUT: &str = native!("/representations/machine-code/resolved");
-const RESOLVED_LAYOUT_ISSUER: &str = native!("/representations/machine-code/resolved/issuer");
 const PLACED_BODY: &str = native!("/representations/machine-code/placed");
 const PLACED_BODY_ISSUER: &str = native!("/representations/machine-code/placed/issuer");
 const PUBLISHED_OBJECT: &str = native!("/representations/object-file/published");
@@ -82,7 +80,6 @@ pub(super) fn scoped_readers() -> Vec<Allowance> {
         stages[5],
         stages[6],
         stages[8],
-        stages[9],
         IMAGE_EMISSION,
     ] {
         readers.push((OBJECT_REPLAY, dependency));
@@ -194,20 +191,8 @@ pub(super) fn rules() -> Vec<Rule> {
     rules.push(Rule {
         owners: vec![""],
         forbidden: vec![],
-        forbidden_packages: vec![RESOLVED_LAYOUT_ISSUER],
-        reason: "only layout resolution may issue resolved entry records",
-        except_package: Some(RESOLVED_LAYOUT),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: stages[8],
-            dependency: RESOLVED_LAYOUT_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
         forbidden_packages: vec![PLACED_BODY_ISSUER],
-        reason: "only layout resolution and function placement may issue placed bodies and frame applications",
+        reason: "only layout resolution, placement, and object publication may issue placed bodies and frame applications",
         except_package: Some(PLACED_BODY),
         except_owners: vec![],
         allowed: vec![Allowance {
@@ -219,11 +204,11 @@ pub(super) fn rules() -> Vec<Rule> {
         owners: vec![""],
         forbidden: vec![],
         forbidden_packages: vec![PUBLISHED_OBJECT_ISSUER],
-        reason: "only object construction may issue published body and entry objects",
+        reason: "only layout resolution, placement, and object publication may issue published body and entry objects",
         except_package: Some(PUBLISHED_OBJECT),
         except_owners: vec![],
         allowed: vec![Allowance {
-            owner: stages[9],
+            owner: stages[8],
             dependency: PUBLISHED_OBJECT_ISSUER,
         }],
     });
@@ -507,35 +492,8 @@ mod tests {
     }
 
     #[test]
-    fn object_construction_reads_resolved_layout_without_stage_12_or_issuer() {
+    fn placed_body_issuer_stays_confined_to_stage_12_and_placed_body() {
         for (owner, dependency, permitted) in [
-            (NATIVE_STAGES[9], RESOLVED_LAYOUT, true),
-            (NATIVE_STAGES[9], ENCODED_BODY, true),
-            (NATIVE_STAGES[9], NATIVE_STAGES[8], false),
-            (NATIVE_STAGES[9], RESOLVED_LAYOUT_ISSUER, false),
-            (DRIVER, RESOLVED_LAYOUT_ISSUER, false),
-            (NATIVE_STAGES[8], RESOLVED_LAYOUT_ISSUER, true),
-            (RESOLVED_LAYOUT, RESOLVED_LAYOUT_ISSUER, true),
-        ] {
-            let metadata = Metadata {
-                workspace_root: "/repo".into(),
-                packages: vec![pkg("reader", owner, &[("dependency", dependency, None)])],
-            };
-            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
-            assert_eq!(
-                violations.is_empty(),
-                permitted,
-                "{owner} -> {dependency}: {violations:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn object_construction_reads_placed_body_without_stage_12_or_issuer() {
-        for (owner, dependency, permitted) in [
-            (NATIVE_STAGES[9], PLACED_BODY, true),
-            (NATIVE_STAGES[9], NATIVE_STAGES[8], false),
-            (NATIVE_STAGES[9], PLACED_BODY_ISSUER, false),
             (DRIVER, PLACED_BODY_ISSUER, false),
             (OBJECT_REPLAY, NATIVE_STAGES[8], true),
             (OBJECT_REPLAY, PLACED_BODY_ISSUER, false),
@@ -556,7 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn image_stage_reads_object_representations_without_stage_14_or_issuer() {
+    fn image_stage_reads_object_representations_without_stage_12_or_issuer() {
         let native_object = native!("/representations/object-file");
         for package in [
             IMAGE,
@@ -569,7 +527,7 @@ mod tests {
             for (dependency, permitted) in [
                 (native_object, true),
                 (PUBLISHED_OBJECT, true),
-                (NATIVE_STAGES[9], false),
+                (NATIVE_STAGES[8], false),
                 (PUBLISHED_OBJECT_ISSUER, false),
             ] {
                 let metadata = Metadata {
@@ -586,9 +544,9 @@ mod tests {
         }
         for (owner, dependency, permitted) in [
             (DRIVER, PUBLISHED_OBJECT_ISSUER, false),
-            (OBJECT_REPLAY, NATIVE_STAGES[9], true),
+            (OBJECT_REPLAY, NATIVE_STAGES[8], true),
             (OBJECT_REPLAY, PUBLISHED_OBJECT_ISSUER, false),
-            (NATIVE_STAGES[9], PUBLISHED_OBJECT_ISSUER, true),
+            (NATIVE_STAGES[8], PUBLISHED_OBJECT_ISSUER, true),
             (PUBLISHED_OBJECT, PUBLISHED_OBJECT_ISSUER, true),
         ] {
             let metadata = Metadata {

@@ -1,5 +1,0 @@
-[package]
-name = "resolved-layout-issuer"
-edition.workspace = true
-license.workspace = true
-version.workspace = true

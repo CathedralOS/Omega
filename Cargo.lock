@@ -1540,11 +1540,9 @@ dependencies = [
  "native-encoding",
  "native-object",
  "native-scalar-inputs",
- "object-file",
  "optimization-core",
  "optimization-unit",
  "physical-program",
- "placed-body",
  "platform-custody",
  "post-allocation-machine",
  "post-allocation-machine-to-framed-machine",
@@ -1562,7 +1560,6 @@ dependencies = [
  "published-runtime-input",
  "rayon",
  "register-environment",
- "resolved-layout",
  "runtime-abi",
  "selected-form-encoding-to-resolved-layout",
  "selected-instructions",
@@ -1809,29 +1806,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "object-file"
-version = "0.1.0"
-dependencies = [
- "calling-conventions",
- "function-identity",
- "machine-code",
- "native-object",
- "optimization-core",
- "physical-recipes",
- "placed-body",
- "published-object",
- "published-object-issuer",
- "resolved-layout",
- "runtime-abi",
- "selected-instructions",
- "semantic-vocabulary",
- "target",
- "target-vocabulary",
- "terminal-psi",
- "wire",
 ]
 
 [[package]]
@@ -2641,7 +2615,6 @@ dependencies = [
  "image-emission",
  "installation-admission",
  "machine-code",
- "object-file",
  "optimization-core",
  "optimization-unit-semantics",
  "post-allocation-machine",
@@ -2787,21 +2760,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "resolved-layout"
-version = "0.1.0"
-dependencies = [
- "encoded-body",
- "function-identity",
- "machine-code",
- "physical-recipes",
- "resolved-layout-issuer",
-]
-
-[[package]]
-name = "resolved-layout-issuer"
-version = "0.1.0"
-
-[[package]]
 name = "resource-bounds"
 version = "0.1.0"
 dependencies = [
@@ -2944,21 +2902,24 @@ dependencies = [
  "encoded-body",
  "encoding-admission",
  "frame-admission",
+ "function-identity",
  "isa-aarch64",
  "isa-x86_64",
  "layout-plans",
  "machine-code",
+ "native-object",
  "optimization-core",
  "physical-recipes",
  "placed-body",
  "placed-body-issuer",
  "post-allocation-machine",
+ "published-object",
+ "published-object-issuer",
  "rayon",
  "register-environment",
  "register-homes",
  "register-model",
- "resolved-layout",
- "resolved-layout-issuer",
+ "runtime-abi",
  "selected-instructions",
  "semantic-vocabulary",
  "target",
@@ -2966,6 +2927,7 @@ dependencies = [
  "target-vocabulary",
  "target-x86_64",
  "terminal-psi",
+ "wire",
  "worker-budget",
 ]
 

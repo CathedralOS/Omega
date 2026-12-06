@@ -222,7 +222,7 @@ pub fn verify_body_fixed_frame(
         diagnostics::Diagnostic::error(error.to_string())
             .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
     })?;
-    object_file::validate_optimized_relocation_free_object_container(replay.fragment_source())
+    placement::validate_optimized_relocation_free_object_container(replay.fragment_source())
         .map_err(|error| {
             diagnostics::Diagnostic::error(error.to_string())
                 .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)

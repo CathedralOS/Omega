@@ -9,10 +9,10 @@ from the placed text and compares the two.
 */
 
 use crate::{
-    PlacedForm, RelocationFreeObjectFromTextError, construct_relocation_free_object_from_text,
-    sealed::PlacedFormSealed, validate_relocation_free_object_from_text,
+    RelocationFreeObjectFromTextError, construct_relocation_free_object_from_text,
+    validate_relocation_free_object_from_text,
 };
-use placed_body::FunctionPlacement;
+use placed_body::{PlacedFunctionText, RetainedFrameApplication};
 use published_object::{
     BodyPublication, ObjectPublication, PublishedFunctionObject,
     RelocationFreeObjectContainerError, StagedOptimizedRelocationFreeObjectContainer,
@@ -20,19 +20,10 @@ use published_object::{
 use published_object_issuer::OBJECT_PUBLISHER;
 use std::sync::Arc;
 
-impl PlacedFormSealed for FunctionPlacement<BodyPublication> {
-    type Published = Result<PublishedFunctionObject, RelocationFreeObjectContainerError>;
-
-    fn publish_placed(self) -> Self::Published {
-        publish_function_object(self)
-    }
-}
-impl PlacedForm for FunctionPlacement<BodyPublication> {}
-
-fn publish_function_object(
-    placement: FunctionPlacement<BodyPublication>,
+pub(crate) fn publish_function_object(
+    source: PlacedFunctionText<BodyPublication>,
+    frame_application: Option<RetainedFrameApplication>,
 ) -> Result<PublishedFunctionObject, RelocationFreeObjectContainerError> {
-    let (source, frame_application) = placement.into_parts();
     let bindings = &source.placed_body().bindings;
     if bindings.imports.target != source.text_section().target
         || bindings.windows_internet.is_some()
