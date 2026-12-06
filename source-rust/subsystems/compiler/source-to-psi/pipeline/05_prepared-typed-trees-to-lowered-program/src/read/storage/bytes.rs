@@ -16,6 +16,21 @@ use crate::{
     Expression, ExpressionKind, RecordType, SourceOrigin, StorageShape, Unserved, ValueType,
 };
 
+/// Refuses a broken Stage 03/04 typed-tree handoff or internal stage-05 table
+/// invariant rather than reporting it as an unimplemented language feature.
+fn foreign(machine: MachineId, detail: impl Into<String>) -> terminal_check_tables::Refusal {
+    terminal_check_tables::Refusal {
+        reason: terminal_check_tables::RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Machine(
+            machine,
+            terminal_check_tables::Construct::Machine,
+        ),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
+
 // Share the same reference/region owner between reading and source export; a
 // shape tag alone cannot establish byte origin.
 //
@@ -29,6 +44,7 @@ pub(in crate::read) fn source_byte_view(
     machine: MachineId,
 ) -> Checked<Option<SourceByteView>> {
     let fail = |reason| refuse_at(machine, Unserved::Type(reason));
+    let no_span = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
     let Some(access) = view.access else {
         return Ok(None);
     };
@@ -37,7 +53,7 @@ pub(in crate::read) fn source_byte_view(
         .element
         .scope
         .supplied_type_reference(typed, view.element.reference)
-        .map_err(fail)?;
+        .map_err(|reason| foreign(machine, reason))?;
     let TypeReferenceNode::Named { symbol, .. } =
         typed.type_reference_table.type_reference(element.reference)
     else {
@@ -61,7 +77,11 @@ pub(in crate::read) fn source_byte_view(
     // Reject domain-qualified mutable views (structural_access.md): writes would
     // need to preserve predicates on every lending place.
     if access != StructuralAccess::SharedBorrow && !domains.is_empty() {
-        return Err(fail("mutable byte view that carries a domain"));
+        return Err(crate::reject(
+            machine,
+            no_span,
+            "a mutable byte view cannot carry a domain qualification",
+        ));
     }
     let owner = match typed
         .type_reference_table
@@ -84,7 +104,7 @@ pub(in crate::read) fn source_byte_view(
         .carrier_identity_in_region_scope(typed, view.reference.reference, owner)
         .and_then(|identity| typed.type_identity_text(identity))
         .filter(|identity| !identity.is_empty())
-        .ok_or_else(|| fail("byte view has no complete owned region identity"))?;
+        .ok_or_else(|| foreign(machine, "byte view has no complete owned region identity"))?;
     Ok(Some(SourceByteView {
         carrier: ByteSequenceCarrier::BorrowedView {
             access: Some(access),
@@ -168,12 +188,7 @@ pub(in crate::read) fn mutable_byte_formal_identity(
     machine: MachineId,
     view: &crate::source_state::SourceSliceApplication,
 ) -> Checked<String> {
-    let malformed = || {
-        refuse_at(
-            machine,
-            Unserved::Type("byte view formal without its declared slice"),
-        )
-    };
+    let malformed = || foreign(machine, "byte view formal without its declared slice");
     if view.access != Some(ReferenceAccess::Mutable) {
         return Err(malformed());
     }
@@ -201,6 +216,7 @@ pub(in crate::read) fn byte_view_domains(
     };
     use crate::source_state::types::{DomainConstraintSubject, TypeConstraintNode};
     let fail = |reason| refuse_at(machine, Unserved::Type(reason));
+    let no_span = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
     let table = &typed.type_reference_table;
     let mut referee = referee.clone();
     let mut domains = Vec::new();
@@ -211,26 +227,38 @@ pub(in crate::read) fn byte_view_domains(
     } = table.type_reference(referee.reference)
     {
         if remaining == 0 {
-            return Err(fail("byte view has a cyclic qualification tree"));
+            return Err(foreign(
+                machine,
+                "byte view has a cyclic qualification tree",
+            ));
         }
         remaining -= 1;
         for constraint in table.constraints(*constraints) {
             let TypeConstraintNode::Domain(domain) = constraint else {
-                return Err(fail(
-                    "byte view constrained by other than a declared domain",
+                return Err(crate::reject(
+                    machine,
+                    no_span,
+                    "a byte view can be constrained only by a declared domain",
                 ));
             };
-            if domain.subject != DomainConstraintSubject::Declared
-                || !domain.arguments.is_empty()
-                || !domain.symbol.is_valid()
-            {
+            if !domain.symbol.is_valid() {
+                let origin = domain
+                    .source_selection
+                    .map_or(no_span, |s| SourceOrigin::of(s.source_span));
+                return Err(crate::reject(
+                    machine,
+                    origin,
+                    "this byte view constraint names no visible domain declaration",
+                ));
+            }
+            if domain.subject != DomainConstraintSubject::Declared || !domain.arguments.is_empty() {
                 return Err(fail(
                     "byte view constrained by other than a declared domain",
                 ));
             }
             let definition = typed
                 .domain_definition_for_instance(domain.symbol, domain.semantic_id)
-                .ok_or_else(|| fail("byte view lost its exact domain application"))?;
+                .ok_or_else(|| foreign(machine, "byte view lost its exact domain application"))?;
             match byte_slice_domain_predicate(typed, definition).map(|(_, predicate)| predicate) {
                 Some(ByteSequencePredicate::NonEmpty) => {
                     return Err(fail("byte view in a domain the empty view is not in"));
@@ -243,14 +271,21 @@ pub(in crate::read) fn byte_view_domains(
                 identity: domain.semantic_id,
             };
             if domains.contains(&instance) {
-                return Err(fail("byte view constrained by one domain twice"));
+                let origin = domain
+                    .source_selection
+                    .map_or(no_span, |s| SourceOrigin::of(s.source_span));
+                return Err(crate::reject(
+                    machine,
+                    origin,
+                    "this byte view names the same domain more than once",
+                ));
             }
             domains.push(instance);
         }
         let supplied = referee
             .scope
             .supplied_type_reference(typed, *base_type)
-            .map_err(fail)?;
+            .map_err(|reason| foreign(machine, reason))?;
         if !std::sync::Arc::ptr_eq(&referee.scope, &supplied.scope) {
             remaining = table.type_reference_count();
         }
@@ -357,7 +392,7 @@ impl Program<'_> {
         let target_symbol = self.sealed_collection_declaration(machine, primitive)?;
         let collection_type = base
             .result
-            .ok_or_else(|| refuse_at(machine, Unserved::Typing("byte view base has no type")))?;
+            .ok_or_else(|| foreign(machine, "byte view base has no type"))?;
         let byte_value = ValueType::plain(scalar(8));
         let contract = self.read_collection_contract(
             machine,
@@ -462,15 +497,15 @@ impl Program<'_> {
         handle: crate::source_state::expression::ExpressionHandle,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        let unavailable = |detail| refuse_at(machine, Unserved::Expression(detail));
         let Some(ValueType::Record(row, _, _)) = base.result else {
-            return Err(unavailable("range without its byte descriptor"));
+            return Err(foreign(machine, "range without its byte descriptor"));
         };
         if !matches!(self.data_type(machine, row)?.shape,
             StorageShape::ByteSequence(carrier) if carrier.is_shared_readable_view())
         {
-            return Err(unavailable(
-                "range of mutable backing without its persistent shared loan",
+            return Err(refuse_at(
+                machine,
+                Unserved::Expression("range of mutable backing without its persistent shared loan"),
             ));
         }
         let selected = self
@@ -487,12 +522,14 @@ impl Program<'_> {
             let Some(ValueType::Record(view, Qualification::NONE, _)) =
                 self.view_type(machine, selected)?
             else {
-                return Err(unavailable(
+                return Err(foreign(
+                    machine,
                     "byte range with a different selected result type",
                 ));
             };
             if !self.is_readable_byte_view(machine, view)? {
-                return Err(unavailable(
+                return Err(foreign(
+                    machine,
                     "byte range with a different selected result type",
                 ));
             }
@@ -501,7 +538,8 @@ impl Program<'_> {
                 .result
                 .is_some_and(|value| !value.qualification().domains.is_empty())
             {
-                return Err(unavailable(
+                return Err(foreign(
+                    machine,
                     "range of qualified bytes without its selected operand type",
                 ));
             }
@@ -520,9 +558,8 @@ impl Program<'_> {
         range: &crate::source_state::expression::TableRangeExpression,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        let unavailable = |detail| refuse_at(machine, Unserved::Expression(detail));
         let Some(ValueType::Record(row, _, regions)) = base.result else {
-            return Err(unavailable("range without its collection descriptor"));
+            return Err(foreign(machine, "range without its collection descriptor"));
         };
         let count = semantic_vocabulary::ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
@@ -541,9 +578,9 @@ impl Program<'_> {
         let start = endpoint(range.start)?;
         let mut end = endpoint(range.end)?;
         if range.end_inclusive {
-            let last = end
-                .take()
-                .ok_or_else(|| unavailable("inclusive range without an end"))?;
+            let last = end.take().ok_or_else(|| {
+                crate::reject(machine, source, "an inclusive range requires an end bound")
+            })?;
             end = Some(Box::new(Expression {
                 call_context: None,
                 kind: ExpressionKind::Strict {
@@ -624,24 +661,31 @@ impl Program<'_> {
             .opened(machine, base.result, crate::read::authority::Access::Read)?
             .map(crate::read::authority::Opened::record)
         else {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 machine,
-                Unserved::Typing("collection measurement of non-collection storage"),
+                source,
+                "collection measurement requires readable collection storage",
             ));
         };
         let integer =
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                 .expect("u64 is valid");
-        if measure != CollectionMeasure::Length
-            || self
-                .data_type(machine, record)?
-                .shape
-                .length_operation()
-                .is_none()
-        {
+        if measure != CollectionMeasure::Length {
             return Err(refuse_at(
                 machine,
                 Unserved::Expression("collection measurement without a readable length"),
+            ));
+        }
+        if self
+            .data_type(machine, record)?
+            .shape
+            .length_operation()
+            .is_none()
+        {
+            return Err(crate::reject(
+                machine,
+                source,
+                "this value has no readable length",
             ));
         }
         Ok(Expression {
@@ -751,25 +795,27 @@ impl Program<'_> {
         machine: MachineId,
         row: StructuralTypeId,
     ) -> Checked<TypeReferenceHandle> {
-        let unavailable = |detail| refuse_at(machine, Unserved::Type(detail));
         let source = self
             .record_sources
             .get(row)
-            .ok_or_else(|| unavailable("byte view without its source owner"))?;
+            .ok_or_else(|| foreign(machine, "byte view without its source owner"))?;
         let physical = source
             .application
             .as_ref()
-            .ok_or_else(|| unavailable("byte view without its source element"))?;
+            .ok_or_else(|| foreign(machine, "byte view without its source element"))?;
         let view = crate::read::source_views::source_view(
             self.typed,
             physical.clone(),
             source.region_owner,
             machine,
         )?
-        .ok_or_else(|| unavailable("byte view without its retained source type"))?;
+        .ok_or_else(|| foreign(machine, "byte view without its retained source type"))?;
         match view.kind {
             crate::read::source_views::SourceViewKind::Bytes(bytes) => Ok(bytes.element_type),
-            _ => Err(unavailable("byte view changes its retained source carrier")),
+            _ => Err(foreign(
+                machine,
+                "byte view changes its retained source carrier",
+            )),
         }
     }
 
@@ -877,9 +923,9 @@ impl Program<'_> {
                 .find(|known| known.source == source && known.carrier == carrier)
             {
                 if *known != row {
-                    return Err(refuse_at(
+                    return Err(foreign(
                         machine,
-                        Unserved::Type("one byte domain has conflicting primitive meanings"),
+                        "one byte domain has conflicting primitive meanings",
                     ));
                 }
             } else {
@@ -911,8 +957,6 @@ impl Program<'_> {
                 (row, regions)
             }
             // Quoted literals have shared byte-view type `@[u8]` (data_and_literals.md).
-            // Reject scalar destinations immediately; incompatible record destinations
-            // return an unserved refusal.
             Some(ValueType::Scalar(scalar, _)) => {
                 return Err(crate::reject(
                     machine,
@@ -926,9 +970,11 @@ impl Program<'_> {
                 ));
             }
             Some(_) => {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     machine,
-                    Unserved::Type("literal requires an immutable byte view"),
+                    source,
+                    "this quoted literal is a shared view of bytes, `@[u8]`, and cannot \
+                     initialize an incompatible destination type",
                 ));
             }
             None => (
@@ -1031,11 +1077,11 @@ impl Program<'_> {
         reference: TypeReferenceHandle,
         presented: Option<ValueType>,
     ) -> Checked<Option<ValueType>> {
-        let fail = |reason| refuse_at(machine, Unserved::Type(reason));
+        let no_span = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         let Some(slice) = self
             .source_scope
             .slice_application(self.typed, reference)
-            .map_err(fail)?
+            .map_err(|reason| foreign(machine, reason))?
         else {
             return Ok(None);
         };
@@ -1046,7 +1092,7 @@ impl Program<'_> {
             .element
             .scope
             .supplied_type_reference(self.typed, slice.element.reference)
-            .map_err(fail)?;
+            .map_err(|reason| foreign(machine, reason))?;
         let TypeReferenceNode::Named { symbol, .. } = self
             .typed
             .type_reference_table
@@ -1064,14 +1110,18 @@ impl Program<'_> {
         }
         if let Some(value_type) = presented {
             let ValueType::Record(row, _, _) = value_type else {
-                return Err(fail(
+                return Err(crate::reject(
+                    machine,
+                    no_span,
                     "a byte-slice domain requires a shared byte descriptor",
                 ));
             };
             if !matches!(self.data_type(machine, row)?.shape,
                 StorageShape::ByteSequence(bytes) if bytes.is_shared_readable_view())
             {
-                return Err(fail(
+                return Err(crate::reject(
+                    machine,
+                    no_span,
                     "a byte-slice domain requires a shared byte descriptor",
                 ));
             }
@@ -1112,10 +1162,7 @@ impl Program<'_> {
         qualification: Qualification,
     ) -> Checked<ByteSequencePredicateSet> {
         if qualification.policy.is_some() {
-            return Err(refuse_at(
-                machine,
-                Unserved::Type("arithmetic policy on byte storage"),
-            ));
+            return Err(foreign(machine, "arithmetic policy on byte storage"));
         }
         let mut predicates = ByteSequencePredicateSet::EMPTY;
         for domain in qualification.domains.members() {
@@ -1456,6 +1503,133 @@ mod tests {
         assert!(
             program.source_record_correspondence(machine).is_err(),
             "the same shared source-owner validator rejects the forged record source"
+        );
+    }
+
+    #[test]
+    fn byte_view_and_literal_refusals_classify_violations_and_foreign_identity() {
+        use crate::source_state::expression::{
+            CollectionMeasure, ExpressionHandle, TableRangeExpression,
+        };
+        use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
+
+        let typed = TypedTrees::default();
+        let mut program = Program::new(&typed, false);
+        let machine = MachineId::new(1).unwrap();
+        let origin = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+
+        let opaque_row = program.push_record_row(
+            RecordType {
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "Opaque".into(),
+                shape: StorageShape::Opaque,
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            RecordSource {
+                constant_input_owner: None,
+                declaration: SymbolHandle::invalid(),
+                cleanup: None,
+                application: None,
+                region_owner: SymbolHandle::invalid(),
+                fields: Vec::new(),
+                cases: Vec::new(),
+                erased: Vec::new(),
+            },
+        );
+
+        // Quoted literal supplied to an incompatible record rejects as Violation.
+        assert_eq!(
+            program
+                .byte_literal(machine, b"hi", Some(ValueType::record(opaque_row)), origin)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Positive byte literal and collection window / measurement refusals.
+        let bytes_expr = program.byte_literal(machine, b"hi", None, origin).unwrap();
+        let scalar_expr = Expression {
+            call_context: None,
+            kind: ExpressionKind::Boolean(true),
+            result: Some(ValueType::plain(semantic_vocabulary::ScalarType::Boolean)),
+            source: origin,
+        };
+        let inclusive_no_end = TableRangeExpression {
+            start: ExpressionHandle::invalid(),
+            end: ExpressionHandle::invalid(),
+            end_inclusive: true,
+        };
+        assert_eq!(
+            program
+                .collection_window(machine, &[], scalar_expr.clone(), &inclusive_no_end, origin)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .collection_window(machine, &[], bytes_expr.clone(), &inclusive_no_end, origin)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .measured_collection(machine, scalar_expr, CollectionMeasure::Length, origin)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .measured_collection(
+                    machine,
+                    bytes_expr.clone(),
+                    CollectionMeasure::Capacity,
+                    origin
+                )
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+        let opaque_expr = Expression {
+            call_context: None,
+            kind: ExpressionKind::Boolean(false),
+            result: Some(ValueType::record(opaque_row)),
+            source: origin,
+        };
+        assert_eq!(
+            program
+                .measured_collection(machine, opaque_expr, CollectionMeasure::Length, origin)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Missing source metadata and policy-qualified byte predicates report ForeignIdentity.
+        assert_eq!(
+            program
+                .byte_view_element_type(machine, opaque_row)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+        assert_eq!(
+            program
+                .byte_qualification_predicates(
+                    machine,
+                    Qualification {
+                        policy: Some(crate::body::Policy::Wrapping),
+                        domains: crate::body::DomainSet::EMPTY,
+                    },
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
         );
     }
 }
