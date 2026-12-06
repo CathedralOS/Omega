@@ -16,7 +16,7 @@ impl<'p> Converter<'p, '_> {
         let (aliases, statements) = spine(body);
         slots.resize(slots.len().max(body.slots.len()), None);
         let Some((last, before)) = statements.split_last() else {
-            return Err(unserved(
+            return Err(reject_signature(
                 machine,
                 "mathematical function body with no value",
             ));
@@ -30,7 +30,7 @@ impl<'p> Converter<'p, '_> {
                 Statement::Evaluate { expression, .. } => (None, expression),
                 Statement::Bind { slot, value } => (Some(*slot), value),
                 _ => {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         machine,
                         "mathematical function body with a statement before its value",
                     ));
@@ -62,7 +62,7 @@ impl<'p> Converter<'p, '_> {
                 value: Some(&here),
             };
             if !cites && slot.is_none() {
-                return Err(unserved(
+                return Err(reject_signature(
                     machine,
                     "mathematical function body with a statement before its value",
                 ));
@@ -82,7 +82,7 @@ impl<'p> Converter<'p, '_> {
                     // The value stands whether or not its law could be read.
                     let bound = self.expression(machine, expression, &scope)?;
                     *slots.get_mut(slot).ok_or_else(|| {
-                        unserved(machine, "mathematical local outside its body's slots")
+                        foreign_signature(machine, "mathematical local outside its body's slots")
                     })? = Some(bound);
                 }
                 _ => evidence.transpose().map(|_| ())?,
@@ -113,7 +113,7 @@ impl<'p> Converter<'p, '_> {
                 default: None,
                 ..
             } => self.dispatch_value(machine, subject, arms, &scope, &here),
-            _ => Err(unserved(
+            _ => Err(reject_signature(
                 machine,
                 "mathematical function body other than one value or one dispatch",
             )),
@@ -134,20 +134,17 @@ impl<'p> Converter<'p, '_> {
         valuing: &Valuing<'_>,
     ) -> Checked<TermHandle> {
         let ExpressionKind::Slot(slot) = subject.kind else {
-            return Err(unserved(
+            return Err(reject_signature(
                 machine,
                 "mathematical dispatch on a computed subject",
             ));
         };
         let slot = scope.aliases.get(slot).copied().unwrap_or(slot);
-        let bound = scope
-            .slots
-            .get(slot)
-            .copied()
-            .flatten()
-            .ok_or_else(|| unserved(machine, "mathematical dispatch on an unbound local"))?;
+        let bound = scope.slots.get(slot).copied().flatten().ok_or_else(|| {
+            reject_signature(machine, "mathematical dispatch on an unbound local")
+        })?;
         let Some(ValueType::Record(record, ..)) = subject.result else {
-            return Err(unserved(
+            return Err(reject_signature(
                 machine,
                 "mathematical dispatch on a value without cases",
             ));
@@ -155,14 +152,14 @@ impl<'p> Converter<'p, '_> {
         let data = self.data(machine, record)?;
         let SignatureEntryKind::Data { shape, .. } = &self.signature.entries[data as usize].kind
         else {
-            return Err(unserved(
+            return Err(reject_signature(
                 machine,
                 "mathematical dispatch on a value without cases",
             ));
         };
         let shape = shape.clone();
         if arms.len() != shape.cases() {
-            return Err(unserved(
+            return Err(reject_signature(
                 machine,
                 "mathematical dispatch without exactly one value arm per case",
             ));
@@ -186,13 +183,16 @@ impl<'p> Converter<'p, '_> {
             let (Some((selector, Target::Value(value), _)), None) =
                 (selected.next(), selected.next())
             else {
-                return Err(unserved(
+                return Err(reject_signature(
                     machine,
                     "mathematical dispatch without exactly one value arm per case",
                 ));
             };
             if selector.condition.is_some() {
-                return Err(unserved(machine, "mathematical dispatch on a field value"));
+                return Err(reject_signature(
+                    machine,
+                    "mathematical dispatch on a field value",
+                ));
             }
             // The branch binds the case's fields, then every variable of the
             // scope again in the same order, so the scope's terms are terms
@@ -314,7 +314,7 @@ impl<'p> Converter<'p, '_> {
         let program = self.program;
         let called = program.machine_signature(callee)?;
         if !called.membership_requires.is_empty() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical call needs a checked argument witness for a routed input membership",
             ));
@@ -330,7 +330,7 @@ impl<'p> Converter<'p, '_> {
             if self.unfolding.is_some() {
                 return Ok(Vec::new());
             }
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "term outside a definition calls a machine that has a premise",
             ));
@@ -395,7 +395,7 @@ impl<'p> Converter<'p, '_> {
             if self.unfolding.is_some() {
                 return Ok(());
             }
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "term outside a definition calls a machine that has a premise",
             ));
@@ -447,16 +447,19 @@ impl<'p> Converter<'p, '_> {
         scope: &Scope<'_>,
     ) -> Checked<()> {
         let Some(valuing) = scope.value else {
-            return Err(unserved(id, "recursive call outside a definition"));
+            return Err(reject_signature(id, "recursive call outside a definition"));
         };
         let next = operands
             .get(descent.measure)
-            .ok_or_else(|| unserved(id, "recursive call without its ranked argument"))?
+            .ok_or_else(|| foreign_signature(id, "recursive call without its ranked argument"))?
             .term;
         let SignatureEntryKind::Data { shape, .. } =
             &self.signature.entries[descent.nat as usize].kind
         else {
-            return Err(unserved(id, "natural order over a value without cases"));
+            return Err(reject_signature(
+                id,
+                "natural order over a value without cases",
+            ));
         };
         let cases = shape.cases();
         let zero = (0..cases).find(|&case| shape.arity(case) == 0);
@@ -464,7 +467,7 @@ impl<'p> Converter<'p, '_> {
         let (Some(zero), Some(successor), false) =
             (zero, successor, shape.has_payload() || shape.is_mutual())
         else {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "natural order over data without zero and successor",
             ));
@@ -582,7 +585,7 @@ impl<'p> Converter<'p, '_> {
             .get(id)
             .and_then(|signature| signature.ranking.as_ref());
         match ranking {
-            None if required => Err(unserved(
+            None if required => Err(reject_signature(
                 id,
                 "recursive mathematical machine without `terminates by` its dispatched formal",
             )),
@@ -593,7 +596,7 @@ impl<'p> Converter<'p, '_> {
             {
                 Ok(())
             }
-            Some(_) => Err(unserved(
+            Some(_) => Err(reject_signature(
                 id,
                 "mathematical machine ranked on a formal it does not dispatch on",
             )),
@@ -624,7 +627,8 @@ impl<'p> Converter<'p, '_> {
         operands: &[TermHandle],
     ) -> Checked<Vec<(StructuralCaseSubject, TermHandle)>> {
         let declared = self.program.record_type(id, record)?;
-        let root = crate::body::self_place().ok_or_else(|| unserved(id, "self place identity"))?;
+        let root = crate::body::self_place()
+            .ok_or_else(|| foreign_signature(id, "self place identity"))?;
         let mut inputs = vec![(StructuralCaseSubject::new(root, Vec::new()), term)];
         inputs.extend(
             declared
@@ -660,7 +664,10 @@ impl<'p> Converter<'p, '_> {
         for clause in &declared.requires {
             let goal = self.equality_at(id, clause, &[], None, &inputs)?;
             let Some(valuing) = scope.value else {
-                return Err(unserved(id, "record domain outside a checked definition"));
+                return Err(reject_signature(
+                    id,
+                    "record domain outside a checked definition",
+                ));
             };
             let source = self
                 .program
@@ -728,7 +735,7 @@ impl<'p> Converter<'p, '_> {
                 .copied()
                 .flatten()
                 .ok_or_else(|| {
-                    unserved(
+                    reject_signature(
                         id,
                         "mathematical term names the dispatched formal or a local",
                     )
@@ -745,14 +752,14 @@ impl<'p> Converter<'p, '_> {
                         applied: None,
                     })
                 }
-                _ => Err(unserved(
+                _ => Err(reject_signature(
                     id,
                     "mathematical term reads a field outside the dispatched case",
                 )),
             },
             ExpressionKind::Field { base, field } => {
                 let Some(ValueType::Record(record, ..)) = base.result else {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         id,
                         "field of a mathematical value that is no record",
                     ));
@@ -765,22 +772,21 @@ impl<'p> Converter<'p, '_> {
                 let mut operands = vec![None; fields.len()];
                 for (position, operand) in fields {
                     let term = self.expression(id, operand, scope)?.term;
-                    *operands
-                        .get_mut(*position)
-                        .ok_or_else(|| unserved(id, "mathematical record field position"))? =
-                        Some(term);
+                    *operands.get_mut(*position).ok_or_else(|| {
+                        foreign_signature(id, "mathematical record field position")
+                    })? = Some(term);
                 }
                 let operands: Vec<TermHandle> = operands
                     .into_iter()
                     .collect::<Option<_>>()
-                    .ok_or_else(|| unserved(id, "mathematical record misses a field"))?;
+                    .ok_or_else(|| foreign_signature(id, "mathematical record misses a field"))?;
                 let term = self
                     .signature
                     .arena
                     .tuple(&operands)
-                    .ok_or_else(|| unserved(id, "mathematical record with no field"))?;
+                    .ok_or_else(|| reject_signature(id, "mathematical record with no field"))?;
                 let Some(ValueType::Record(record, ..)) = expression.result else {
-                    return Err(unserved(
+                    return Err(foreign_signature(
                         id,
                         "mathematical record constructor lost its data",
                     ));
@@ -790,21 +796,23 @@ impl<'p> Converter<'p, '_> {
             }
             ExpressionKind::Case { case, fields, .. } => {
                 let Some(ValueType::Record(record, ..)) = expression.result else {
-                    return Err(unserved(id, "mathematical constructor lost its data"));
+                    return Err(foreign_signature(
+                        id,
+                        "mathematical constructor lost its data",
+                    ));
                 };
                 let data = self.data(id, record)?;
                 let mut operands = vec![None; fields.len()];
                 for (position, operand) in fields {
                     let term = self.expression(id, operand, scope)?.term;
-                    *operands
-                        .get_mut(*position)
-                        .ok_or_else(|| unserved(id, "mathematical constructor field position"))? =
-                        Some(term);
+                    *operands.get_mut(*position).ok_or_else(|| {
+                        foreign_signature(id, "mathematical constructor field position")
+                    })? = Some(term);
                 }
-                let operands: Vec<TermHandle> = operands
-                    .into_iter()
-                    .collect::<Option<_>>()
-                    .ok_or_else(|| unserved(id, "mathematical constructor misses a field"))?;
+                let operands: Vec<TermHandle> =
+                    operands.into_iter().collect::<Option<_>>().ok_or_else(|| {
+                        foreign_signature(id, "mathematical constructor misses a field")
+                    })?;
                 let constructor = match &self.signature.entries[data as usize].kind {
                     SignatureEntryKind::Data { shape, .. } => shape.constructor_entry(data, *case),
                     _ => data + 1 + *case as u32,
@@ -855,10 +863,13 @@ impl<'p> Converter<'p, '_> {
                             carrier, relation, ..
                         } = self.signature.entries[entry as usize].kind
                         else {
-                            return Err(unserved(id, "projection has no mathematical quotient"));
+                            return Err(reject_signature(
+                                id,
+                                "projection has no mathematical quotient",
+                            ));
                         };
                         let [argument] = arguments.as_slice() else {
-                            return Err(unserved(
+                            return Err(reject_signature(
                                 id,
                                 "quotient projection requires one representative",
                             ));
@@ -871,7 +882,10 @@ impl<'p> Converter<'p, '_> {
                     }
                     AppliedHead::Type(value) => {
                         if !arguments.is_empty() || !machines.is_empty() {
-                            return Err(unserved(id, "a stored type witness takes no arguments"));
+                            return Err(reject_signature(
+                                id,
+                                "a stored type witness takes no arguments",
+                            ));
                         }
                         let (term, _) = self.record_field_domain(id, value, &[], &[], false)?;
                         return Ok(plain(term));
@@ -911,7 +925,7 @@ impl<'p> Converter<'p, '_> {
                         .find(|(machine, _)| *machine == head)
                         .map(|(_, premises)| premises.clone())
                         .ok_or_else(|| {
-                            unserved(id, "generic mathematical machine lost its premises")
+                            foreign_signature(id, "generic mathematical machine lost its premises")
                         })?;
                     self.owed_at(id, head, &premises, &actuals, scope)?;
                     if let Some(fuel) = scope.value.and_then(|valuing| valuing.fuel)
@@ -929,13 +943,16 @@ impl<'p> Converter<'p, '_> {
                         ..
                     }) = scope.recursion
                     else {
-                        return Err(unserved(id, "recursive call outside its recursion"));
+                        return Err(foreign_signature(
+                            id,
+                            "recursive call outside its recursion",
+                        ));
                     };
                     let field = operands
                         .get(subject)
                         .and_then(|operand| operand.field)
                         .ok_or_else(|| {
-                            unserved(
+                            reject_signature(
                                 id,
                                 "recursive call whose ranked argument is not a field of the dispatched case",
                             )
@@ -955,7 +972,7 @@ impl<'p> Converter<'p, '_> {
                             .copied()
                             .flatten()
                             .ok_or_else(|| {
-                                unserved(
+                                reject_signature(
                                     id,
                                     "recursive call at a field that does not hold the data",
                                 )
@@ -975,7 +992,7 @@ impl<'p> Converter<'p, '_> {
                     .find(|(machine, _)| *machine == head)
                     .map(|(_, premises)| premises.clone())
                     .ok_or_else(|| {
-                        unserved(id, "generic mathematical machine lost its premises")
+                        foreign_signature(id, "generic mathematical machine lost its premises")
                     })?;
                 self.owed_at(id, head, &premises, &actuals, scope)?;
                 let function = self.constant(function);
@@ -1011,7 +1028,7 @@ impl<'p> Converter<'p, '_> {
                         .get(subject)
                         .and_then(|operand| operand.field)
                         .ok_or_else(|| {
-                            unserved(
+                            reject_signature(
                                 id,
                                 "recursive call whose ranked argument is not a field of the dispatched case",
                             )
@@ -1021,7 +1038,7 @@ impl<'p> Converter<'p, '_> {
                     if member.is_some()
                         && recursion.members.get(field as usize).copied().flatten() != member
                     {
-                        return Err(unserved(
+                        return Err(reject_signature(
                             id,
                             "mutual recursive call at a field of another member of the block",
                         ));
@@ -1039,7 +1056,7 @@ impl<'p> Converter<'p, '_> {
                             .copied()
                             .flatten()
                             .ok_or_else(|| {
-                                unserved(
+                                reject_signature(
                                     id,
                                     "recursive call at a field that does not hold the data",
                                 )
@@ -1080,7 +1097,7 @@ impl<'p> Converter<'p, '_> {
                         before,
                     )) = statements.split_last()
                     else {
-                        return Err(unserved(
+                        return Err(reject_signature(
                             *callee,
                             "nested mathematical machine body other than citations and one value",
                         ));
@@ -1089,7 +1106,7 @@ impl<'p> Converter<'p, '_> {
                         .iter()
                         .all(|statement| matches!(statement, Statement::Evaluate { .. }))
                     {
-                        return Err(unserved(
+                        return Err(reject_signature(
                             *callee,
                             "nested mathematical machine body other than citations and one value",
                         ));
@@ -1125,14 +1142,14 @@ impl<'p> Converter<'p, '_> {
                     .descriptors
                     .get(*descriptor)
                     .map(|selection| selection.machine)
-                    .ok_or_else(|| unserved(id, "machine value lost its selection"))?;
+                    .ok_or_else(|| foreign_signature(id, "machine value lost its selection"))?;
                 if self
                     .program
                     .signatures
                     .get(selected)
                     .is_none_or(|signature| !signature.requires.is_empty())
                 {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         id,
                         "mathematical machine value whose machine has a premise",
                     ));
@@ -1140,7 +1157,7 @@ impl<'p> Converter<'p, '_> {
                 let function = self.function(selected)?;
                 Ok(plain(self.constant(function)))
             }
-            _ => Err(unserved(
+            _ => Err(reject_signature(
                 id,
                 "mathematical term other than a Boolean, a formal, a field, a constructor or a call",
             )),

@@ -41,9 +41,9 @@ impl<'t> Program<'t> {
         if let Some(runtime) = runtime {
             if target.is_valid() || !machine_arguments.is_empty() || !no_evidence || static_dispatch
             {
-                return Err(refuse_at(
+                return Err(identity(
                     id,
-                    Unserved::Call("runtime call with static dispatch or evidence"),
+                    "runtime call with static dispatch or evidence",
                 ));
             }
             return self
@@ -196,7 +196,10 @@ impl<'t> Program<'t> {
                 ..
             } = &mut read.kind
             else {
-                return unserved("installed interrupt operation did not lower to a boundary call");
+                return Err(identity(
+                    id,
+                    "installed interrupt operation did not lower to a boundary call",
+                ));
             };
             *installed_interrupt = Some(site);
         }
@@ -295,9 +298,10 @@ impl<'t> Program<'t> {
         // The integer carrier query is answered only through its fields in a
         // static condition (`carriers`); its own body is no answer to run.
         if self.is_carrier_query(call) {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Call("integer carrier query read as a runtime value"),
+                source,
+                "integer carrier query read as a runtime value",
             ));
         }
         if let Some(description) = self.declaration_query(id, call, expected, source)? {
@@ -348,7 +352,10 @@ impl<'t> Program<'t> {
                         language_core::sealed_intrinsics::SealedIntrinsic::PrivateLayoutPlacement,
                     )
             {
-                return unserved("private placement requires its sealed core machine");
+                return Err(identity(
+                    id,
+                    "private placement requires its sealed core machine",
+                ));
             }
             if self.publication != terminal_codec::TerminalPublication::LayoutPolicyInvocation {
                 let caller = self.machine_symbol(id)?;
@@ -362,10 +369,7 @@ impl<'t> Program<'t> {
                         )
                     })
                     .map_err(|reason| {
-                        let mut error = refuse_at(id, Unserved::Call("private callback placement"));
-                        error.detail.push_str(": ");
-                        error.detail.push_str(&reason);
-                        error
+                        crate::reject(id, source, format!("private callback placement: {reason}"))
                     })?;
             }
         }
@@ -374,7 +378,7 @@ impl<'t> Program<'t> {
                 .quotient_operation_call(id, slots, handle, call, request, source, expected);
         }
         if call.layout_query.is_some() || call.native_code_layout.is_some() {
-            return unserved("compiler operation call");
+            return Err(identity(id, "compiler operation call"));
         }
         // Qualification names a declaration without supplying an extra
         // runtime argument. Typing owns that distinction for named operators
@@ -397,7 +401,10 @@ impl<'t> Program<'t> {
                 .expression_table
                 .static_machine_application_is_valid(call.authored_machine_application)
             {
-                return unserved("requirement call has no live supplying application");
+                return Err(identity(
+                    id,
+                    "requirement call has no live supplying application",
+                ));
             }
             let lexical_owner = self
                 .typed
@@ -407,12 +414,7 @@ impl<'t> Program<'t> {
             let scope = self
                 .typed
                 .applied_requirement_scope(lexical_owner, call.requirement_application)
-                .ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Call("requirement call lost its declaring application"),
-                    )
-                })?;
+                .ok_or_else(|| identity(id, "requirement call lost its declaring application"))?;
             if (self.rigid || self.alternative.is_some())
                 && self.checking_generic_entry(id)
                 && self
@@ -428,7 +430,10 @@ impl<'t> Program<'t> {
                 .typed
                 .requirement_application_matches_contract_scope(call.target_symbol, &scope)
             {
-                return unserved("requirement call selects another complete trait application");
+                return Err(identity(
+                    id,
+                    "requirement call selects another complete trait application",
+                ));
             }
         }
         if (call.receiver.is_valid() && !qualified) || call.exact_coercion_target.is_valid() {
@@ -473,7 +478,10 @@ impl<'t> Program<'t> {
                 ..
             } = &mut read.kind
             else {
-                return unserved("installed interrupt operation did not lower to a boundary call");
+                return Err(identity(
+                    id,
+                    "installed interrupt operation did not lower to a boundary call",
+                ));
             };
             *installed_interrupt = Some(site);
         }

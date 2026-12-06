@@ -75,10 +75,35 @@ def check(compilers, directory, entry, name, accepted,
             [compiler, "--check", "--target", "windows_x86_64", entry],
             cwd=directory, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
         )
+        output = result.stdout + result.stderr
         if result.returncode != int(not accepted) or (
-            not accepted and not any(message in result.stderr for message in diagnostics)
+            not accepted and not any(message in output for message in diagnostics)
         ):
-            raise AssertionError(f"{name}, {compiler}: exit {result.returncode}\n{result.stdout}{result.stderr}")
+            raise AssertionError(f"{name}, {compiler}: exit {result.returncode}\n{output}")
+
+
+def guarded_contracts(compilers, directory):
+    for condition, value, accepted in (
+        ("v != 0 && 10u16 / v > 0", 2, True),
+        ("v != 0 && 10u16 / v > 0", 0, False),
+        ("v != 0 && 10u16 / v > 0", 11, False),
+        ("(v != 0 && (10u16 / v > 0 && v < 10))", 2, True),
+        ("v == 0 && v == 1 || v == 2", 2, True),
+        ("!(v == 0 && v == 1)", 0, True),
+    ):
+        (directory / "main.omg").write_text(
+            f"machine inspect(v: u16) requires {condition} {{}} "
+            f"machine main() {{ inspect({value}u16); }}"
+        )
+        check(compilers, directory, "main.omg", f"{condition} at {value}", accepted,
+              ("cannot prove requires contract for call inspect", "callee requires precondition not proved"))
+
+    for condition in ("10u16 / v > 0", "v == 0 && 10u16 / v > 0"):
+        (directory / "main.omg").write_text(
+            f"machine inspect(v: u16) requires {condition} {{}} machine main() {{ inspect(0u16); }}"
+        )
+        check(compilers, directory, "main.omg", condition, False,
+              ("contract arithmetic is not proved total", "division or remainder by zero not ruled out"))
 
 
 def executable_membership(compilers, samples, directory):
@@ -186,6 +211,7 @@ def main():
         check(compilers, directory, "main.omg", f"{tier} record field overwrite", accepted)
     language = repository / "samples/spec/language"
     with tempfile.TemporaryDirectory() as tmp:
+        guarded_contracts(compilers, Path(tmp))
         executable_membership(compilers, language / "domain_carrier_identity", Path(tmp))
         predicate_calls(compilers, Path(tmp))
     aliases = language / "alias_fact_transfer"
@@ -198,6 +224,28 @@ def main():
     check(compilers, ranks / "local", "main.omg", "record rank decreases", True)
     check(compilers, ranks / "invalid_local", "main.omg", "record rank preserved", False,
           ("cannot prove the `terminates by` measure decreases", "termination measure does not strictly decrease"))
+
+    scalar_ranks = language / "nested_machine_signed_rank"
+    check(compilers, scalar_ranks / "local", "main.omg", "signed complement decreases", True)
+    check(compilers, scalar_ranks / "invalid_local", "main.omg", "signed complement preserves a cycle", False,
+          ("cannot prove the `terminates by` measure decreases", "termination measure does not strictly decrease"))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        for name, read, overwrite, accepted in (
+            ("just-written index", "written", "", True),
+            ("different index", "observed", "", False),
+            ("later overwrite", "written", "s.values[written] = 9;", False),
+        ):
+            (tmp / "main.omg").write_text(
+                "data Slots { fence: u64; values: [u64; 2]; }"
+                "machine update(s: @mutable Slots, written: u64, observed: u64) -> u64 "
+                "requires written < 2, observed < 2 ensures result == 7 {"
+                f"s.values[written] = 7; {overwrite} s.values[{read}]"
+                "} machine main() { mutable s: Slots = Slots { fence: 99, values: [3, 4] };"
+                "_ = update(@mutable s, 0, 0); }"
+            )
+            check(compilers, tmp, "main.omg", name, accepted)
 
     termination = fixtures.parent / "termination"
     for tier, accepted in (("pass", True), ("fail", False)):

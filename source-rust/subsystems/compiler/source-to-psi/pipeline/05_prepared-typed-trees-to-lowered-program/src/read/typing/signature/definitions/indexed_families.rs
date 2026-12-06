@@ -19,14 +19,14 @@ impl<'p> Converter<'p, '_> {
                 .iter()
                 .map(|case| match case {
                     Proposition::Conjunction(parts) => Ok(parts.as_slice()),
-                    _ => Err(unserved(
+                    _ => Err(reject_signature(
                         id,
                         "indexed data whose `requires` is not one clause per case",
                     )),
                 })
                 .collect::<Checked<_>>()?,
             _ => {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "indexed data whose `requires` is not one clause per case",
                 ));
@@ -47,7 +47,7 @@ impl<'p> Converter<'p, '_> {
                 .map(|(position, value)| {
                     let field = value
                         .field
-                        .ok_or_else(|| unserved(id, "payload value lost its field"))?;
+                        .ok_or_else(|| foreign_signature(id, "payload value lost its field"))?;
                     Ok((field, self.variable(payload - 1 - position as u32)))
                 })
                 .collect::<Checked<Vec<_>>>()?;
@@ -75,7 +75,7 @@ impl<'p> Converter<'p, '_> {
                 })
             });
             let (Some(parts), None) = (clauses.next(), clauses.next()) else {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "indexed data whose `requires` is not one clause per case",
                 ));
@@ -88,7 +88,7 @@ impl<'p> Converter<'p, '_> {
                 self.integer_proposition(id, part, &scope, &mut constraints)?;
             }
             let all = self.conjunction(&constraints).ok_or_else(|| {
-                unserved(
+                reject_signature(
                     id,
                     "case of indexed data that requires nothing of its payload",
                 )
@@ -137,7 +137,7 @@ impl<'p> Converter<'p, '_> {
             level_arity: 0,
         }
         .declare(&mut self.signature.arena, &mut self.signature.declarations)
-        .map_err(|_| unserved(id, "indexed data the kernel's family builder refuses"))?;
+        .map_err(|_| reject_signature(id, "indexed data the kernel's family builder refuses"))?;
         let name = self.name(family.declaration);
         self.sync(&name);
         let position = index(id, self.signature.families.len())?;
@@ -182,22 +182,25 @@ impl<'p> Converter<'p, '_> {
                 .families
                 .iter()
                 .find(|declared| declared.record == construction.record)
-                .ok_or_else(|| unserved(id, "evidence of indexed data that is not declared"))?
+                .ok_or_else(|| {
+                    reject_signature(id, "evidence of indexed data that is not declared")
+                })?
                 .clone();
             let program = self.program;
             let source = program
                 .families
                 .iter()
                 .find(|family| family.record == construction.record)
-                .ok_or_else(|| unserved(id, "evidence of indexed data that is not declared"))?;
-            let terms = declared
-                .cases
-                .get(construction.case)
-                .ok_or_else(|| unserved(id, "literal of indexed data that names no case"))?;
+                .ok_or_else(|| {
+                    reject_signature(id, "evidence of indexed data that is not declared")
+                })?;
+            let terms = declared.cases.get(construction.case).ok_or_else(|| {
+                foreign_signature(id, "literal of indexed data that names no case")
+            })?;
             if construction.at.len() != source.indices.len()
                 || construction.payload.len() != terms.payload as usize
             {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "literal of indexed data without each value once",
                 ));
@@ -317,7 +320,7 @@ impl<'p> Converter<'p, '_> {
                 });
                 Ok(self.signature.arena.apply_arguments(head, &[left, right]))
             }
-            FamilyTerm::Name(_) => Err(unserved(
+            FamilyTerm::Name(_) => Err(reject_signature(
                 id,
                 "child of indexed data at something other than an index, a payload value or a literal",
             )),
@@ -396,13 +399,13 @@ impl<'p> Converter<'p, '_> {
         for (position, (index, &term)) in family.indices.iter().zip(index_terms).enumerate() {
             if let FamilyDomain::Data(_) = index.domain {
                 let place = crate::read::families::index_place(position)
-                    .ok_or_else(|| unserved(id, "index place identity"))?;
+                    .ok_or_else(|| foreign_signature(id, "index place identity"))?;
                 inputs.push((StructuralCaseSubject::new(place, Vec::new()), term));
             }
         }
         if let Some((case, terms)) = payload {
-            let root =
-                crate::body::self_place().ok_or_else(|| unserved(id, "self place identity"))?;
+            let root = crate::body::self_place()
+                .ok_or_else(|| foreign_signature(id, "self place identity"))?;
             for (value, &(field, term)) in case.payload.iter().zip(terms) {
                 if let FamilyDomain::Data(_) = value.domain {
                     inputs.push((
@@ -435,13 +438,15 @@ impl<'p> Converter<'p, '_> {
             .families
             .iter()
             .find(|declared| declared.record == theorem.record)
-            .ok_or_else(|| unserved(id, "theorem over indexed data that is not declared"))?
+            .ok_or_else(|| reject_signature(id, "theorem over indexed data that is not declared"))?
             .clone();
         let source = program
             .families
             .iter()
             .find(|family| family.record == theorem.record)
-            .ok_or_else(|| unserved(id, "theorem over indexed data that is not declared"))?;
+            .ok_or_else(|| {
+                reject_signature(id, "theorem over indexed data that is not declared")
+            })?;
         let names = program.machine_names(id)?;
         let symbol = program.machine_symbol(id)?;
         let index_domains = source
@@ -454,9 +459,9 @@ impl<'p> Converter<'p, '_> {
             .map(|index| self.variable(indices - 1 - index))
             .collect();
         let family = self.signature.families[declared.family as usize].clone();
-        let instance = family
-            .at(&mut self.signature.arena, &[])
-            .map_err(|_| unserved(id, "indexed data the kernel's family builder refuses"))?;
+        let instance = family.at(&mut self.signature.arena, &[]).map_err(|_| {
+            reject_signature(id, "indexed data the kernel's family builder refuses")
+        })?;
         // What each step requires, per case, under the indices and the
         // case's payload; and, for the theorem's rank, that it is smaller
         // at each child the step cites.
@@ -482,7 +487,7 @@ impl<'p> Converter<'p, '_> {
                 .map(|(position, value)| {
                     let field = value
                         .field
-                        .ok_or_else(|| unserved(id, "payload value lost its field"))?;
+                        .ok_or_else(|| foreign_signature(id, "payload value lost its field"))?;
                     Ok((field, self.variable(terms.payload - 1 - position as u32)))
                 })
                 .collect::<Checked<Vec<_>>>()?;
@@ -527,7 +532,9 @@ impl<'p> Converter<'p, '_> {
                         .children
                         .get(child)
                         .and_then(|at| at.get(rank as usize))
-                        .ok_or_else(|| unserved(id, "cited child without the ranked index"))?;
+                        .ok_or_else(|| {
+                            foreign_signature(id, "cited child without the ranked index")
+                        })?;
                     let vocabulary = self.integer_vocabulary(id)?;
                     let at_most = self.constant(vocabulary.less_or_equal);
                     let add = self.constant(vocabulary.add);
@@ -554,9 +561,9 @@ impl<'p> Converter<'p, '_> {
                 },
                 &mut components,
             )?;
-            let goal = self
-                .conjunction(&components)
-                .ok_or_else(|| unserved(id, "theorem over indexed data that guarantees nothing"))?;
+            let goal = self.conjunction(&components).ok_or_else(|| {
+                reject_signature(id, "theorem over indexed data that guarantees nothing")
+            })?;
             // The goal as a function of the index: each index is a
             // projection of the tuple.
             let tuple = self.variable(0);

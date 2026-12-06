@@ -195,10 +195,9 @@ impl TerminalEffectHandler for LinuxProcessIdentityImport {
     }
 }
 
-const MODELED_WINDOWS_CMDLINE_TOKEN: u128 = 1;
 const MODELED_WINDOWS_CMDLINE: &str = "omega-program.exe";
 
-fn format_windows_cmdline(guest_arguments: &[String]) -> Vec<u8> {
+fn format_windows_cmdline(guest_arguments: &[String]) -> String {
     let mut line = String::from(MODELED_WINDOWS_CMDLINE);
     for arg in guest_arguments {
         line.push(' ');
@@ -232,13 +231,50 @@ fn format_windows_cmdline(guest_arguments: &[String]) -> Vec<u8> {
         }
         line.push('"');
     }
-    line.into_bytes()
+    line
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CommandLineEncoding {
+    Narrow,
+    Wide,
+}
+
+impl CommandLineEncoding {
+    fn unit_bytes(self) -> usize {
+        match self {
+            Self::Narrow => 1,
+            Self::Wide => 2,
+        }
+    }
+
+    fn base(self) -> u128 {
+        match self {
+            Self::Narrow => 1,
+            Self::Wide => 1 << 32,
+        }
+    }
+
+    fn encode(self, line: String) -> Result<Vec<u8>, TerminalRuntimeError> {
+        // CreateProcessW limits the complete command line, terminator included.
+        // Refuse an unrepresentable modeled launch before a reader could
+        // mistake a truncated argument for the original one.
+        if line.encode_utf16().count() >= 32_767 {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "guest arguments exceed the Windows command-line limit",
+            ));
+        }
+        Ok(match self {
+            Self::Narrow => line.into_bytes(),
+            Self::Wide => line.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WindowsCommandLineOperation {
-    GetCommandLineA,
-    CopyCStrA,
+    Get(CommandLineEncoding),
+    Copy(CommandLineEncoding),
 }
 
 impl WindowsCommandLineOperation {
@@ -256,8 +292,22 @@ impl WindowsCommandLineOperation {
             return Ok(None);
         }
         for (export, operation) in [
-            (b"GetCommandLineA".as_slice(), Self::GetCommandLineA),
-            (b"lstrcpynA".as_slice(), Self::CopyCStrA),
+            (
+                b"GetCommandLineA".as_slice(),
+                Self::Get(CommandLineEncoding::Narrow),
+            ),
+            (
+                b"GetCommandLineW".as_slice(),
+                Self::Get(CommandLineEncoding::Wide),
+            ),
+            (
+                b"lstrcpynA".as_slice(),
+                Self::Copy(CommandLineEncoding::Narrow),
+            ),
+            (
+                b"lstrcpynW".as_slice(),
+                Self::Copy(CommandLineEncoding::Wide),
+            ),
         ] {
             let offered = target::normalize_foreign_locator(
                 ForeignLocatorCandidate::PeByName {
@@ -312,7 +362,7 @@ impl WindowsCommandLineImport {
             return Err(invalid());
         }
         let (native_parameters, layout) = match operation {
-            WindowsCommandLineOperation::GetCommandLineA => {
+            WindowsCommandLineOperation::Get(_) => {
                 if !signature.scalar_parameters.is_empty()
                     || !signature.structural_parameters.is_empty()
                     || !declaration.parameter_order.is_empty()
@@ -321,7 +371,7 @@ impl WindowsCommandLineImport {
                 }
                 (Vec::new(), None)
             }
-            WindowsCommandLineOperation::CopyCStrA => {
+            WindowsCommandLineOperation::Copy(_) => {
                 let [formal] = signature.structural_parameters.as_slice() else {
                     return Err(invalid());
                 };
@@ -371,7 +421,12 @@ impl WindowsCommandLineImport {
             u64_type,
             i32_type,
             layout,
-            command_line: format_windows_cmdline(guest_arguments),
+            command_line: match operation {
+                WindowsCommandLineOperation::Get(_) => Vec::new(),
+                WindowsCommandLineOperation::Copy(encoding) => {
+                    encoding.encode(format_windows_cmdline(guest_arguments))?
+                }
+            },
         }))
     }
 
@@ -400,8 +455,8 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
             arguments: match self.operation {
-                WindowsCommandLineOperation::GetCommandLineA => &[],
-                WindowsCommandLineOperation::CopyCStrA => &[0],
+                WindowsCommandLineOperation::Get(_) => &[],
+                WindowsCommandLineOperation::Copy(_) => &[0],
             },
         }
     }
@@ -426,16 +481,16 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
             return Err(invalid());
         }
         match self.operation {
-            WindowsCommandLineOperation::GetCommandLineA => {
+            WindowsCommandLineOperation::Get(encoding) => {
                 if !call.arguments.is_empty()
                     || !call.structural_arguments.is_empty()
                     || !storage_buffers.is_empty()
                 {
                     return Err(invalid());
                 }
-                self.u64_result(MODELED_WINDOWS_CMDLINE_TOKEN)
+                self.u64_result(encoding.base())
             }
-            WindowsCommandLineOperation::CopyCStrA => {
+            WindowsCommandLineOperation::Copy(encoding) => {
                 let [
                     TerminalScalarValue::Integer {
                         scalar_type: src_type,
@@ -453,15 +508,22 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                     return Err(invalid());
                 }
                 let max_len = usize::try_from(*max_len).map_err(|_| invalid())?;
-                if *source < MODELED_WINDOWS_CMDLINE_TOKEN {
+                let unit = encoding.unit_bytes();
+                let Some(offset) = source
+                    .checked_sub(encoding.base())
+                    .and_then(|offset| usize::try_from(offset).ok())
+                else {
+                    return self.u64_result(0);
+                };
+                let Some(tail) = self.command_line.get(offset..) else {
+                    return self.u64_result(0);
+                };
+                if !offset.is_multiple_of(unit) {
                     return self.u64_result(0);
                 }
                 let layout = self.layout.as_ref().ok_or_else(invalid)?;
-                let offset =
-                    usize::try_from(*source - MODELED_WINDOWS_CMDLINE_TOKEN).unwrap_or(usize::MAX);
-                let tail = self.command_line.get(offset..).unwrap_or(&[]);
-                let copy_len = tail.len().min(max_len - 1);
-                let write_len = copy_len + 1;
+                let copy_len = (tail.len() / unit).min(max_len - 1) * unit;
+                let write_len = copy_len + unit;
                 let mut captured = CapturedStorage::capture(
                     0,
                     storage_buffers,
@@ -471,7 +533,7 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                     StorageTransfer::ReplacePrefix,
                 )?;
                 captured.bytes[..copy_len].copy_from_slice(&tail[..copy_len]);
-                captured.bytes[copy_len] = 0;
+                captured.bytes[copy_len..write_len].fill(0);
                 captured.stage(storage_buffers, write_len)?;
                 self.u64_result(*source)
             }
@@ -479,7 +541,7 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
     }
 }
 
-const MODELED_LINUX_CMDLINE_FD: i32 = 1000;
+const FIRST_LINUX_CMDLINE_FD: i32 = 1000;
 const MODELED_MACOS_PID: i32 = 1000;
 const MODELED_POSIX_ARGV0: &str = "omega-program";
 
@@ -538,6 +600,34 @@ impl LinuxCommandLineOperation {
     }
 }
 
+// Each open of /proc/self/cmdline has an independent file offset.
+#[derive(Default)]
+pub(super) struct LinuxArgumentFiles {
+    offsets: Vec<Option<usize>>,
+}
+
+impl LinuxArgumentFiles {
+    fn open(&mut self) -> Option<i32> {
+        let slot = self
+            .offsets
+            .iter()
+            .position(Option::is_none)
+            .unwrap_or(self.offsets.len());
+        let fd = FIRST_LINUX_CMDLINE_FD.checked_add(i32::try_from(slot).ok()?)?;
+        if slot == self.offsets.len() {
+            self.offsets.push(Some(0));
+        } else {
+            self.offsets[slot] = Some(0);
+        }
+        Some(fd)
+    }
+
+    fn slot(&mut self, fd: i128) -> Option<&mut Option<usize>> {
+        let slot = fd.checked_sub(i128::from(FIRST_LINUX_CMDLINE_FD))?;
+        self.offsets.get_mut(usize::try_from(slot).ok()?)
+    }
+}
+
 pub(super) struct LinuxCommandLineImport {
     signature: TerminalImportSignature,
     boundary: BoundaryMachineId,
@@ -546,7 +636,7 @@ pub(super) struct LinuxCommandLineImport {
     i64_type: IntegerType,
     path_layout: Option<NativeBorrowedStorageLayout>,
     payload: Vec<u8>,
-    cursor: Arc<Mutex<Option<usize>>>,
+    files: Arc<Mutex<LinuxArgumentFiles>>,
 }
 
 impl LinuxCommandLineImport {
@@ -556,7 +646,7 @@ impl LinuxCommandLineImport {
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
         guest_arguments: &[String],
-        cursor: Arc<Mutex<Option<usize>>>,
+        files: Arc<Mutex<LinuxArgumentFiles>>,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
         let Some(operation) =
             LinuxCommandLineOperation::from_binding(program, declaration, binding)
@@ -673,7 +763,7 @@ impl LinuxCommandLineImport {
             i64_type,
             path_layout,
             payload: format_linux_proc_cmdline(guest_arguments),
-            cursor,
+            files,
         }))
     }
 
@@ -766,11 +856,10 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                     && *mode == 0
                     && &captured.bytes[..nul_pos] == b"/proc/self/cmdline"
                 {
-                    let mut guard = self.cursor.lock().map_err(|_| {
+                    let mut files = self.files.lock().map_err(|_| {
                         TerminalEffectRejection::new("command-line cursor poisoned")
                     })?;
-                    *guard = Some(0);
-                    self.i32_result(MODELED_LINUX_CMDLINE_FD)
+                    self.i32_result(files.open().unwrap_or(-24))
                 } else {
                     self.i32_result(-2)
                 }
@@ -791,21 +880,18 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                 let [buffer] = byte_buffers else {
                     return Err(invalid());
                 };
-                if *fd != i128::from(MODELED_LINUX_CMDLINE_FD) {
-                    return self.i64_result(-9);
-                }
-                let mut guard = self
-                    .cursor
+                let mut files = self
+                    .files
                     .lock()
                     .map_err(|_| TerminalEffectRejection::new("command-line cursor poisoned"))?;
-                let Some(pos) = *guard else {
+                let Some(pos) = files.slot(*fd).and_then(Option::as_mut) else {
                     return self.i64_result(-9);
                 };
-                let remaining = self.payload.get(pos..).unwrap_or(&[]);
+                let remaining = self.payload.get(*pos..).unwrap_or(&[]);
                 let dst = buffer.bytes_mut();
                 let copy_len = remaining.len().min(dst.len());
                 dst[..copy_len].copy_from_slice(&remaining[..copy_len]);
-                *guard = Some(pos + copy_len);
+                *pos += copy_len;
                 self.i64_result(i64::try_from(copy_len).unwrap_or(0))
             }
             LinuxCommandLineOperation::Close => {
@@ -821,15 +907,15 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                 else {
                     return Err(invalid());
                 };
-                if *fd != i128::from(MODELED_LINUX_CMDLINE_FD) {
-                    return self.i32_result(-9);
-                }
-                let mut guard = self
-                    .cursor
+                let mut files = self
+                    .files
                     .lock()
                     .map_err(|_| TerminalEffectRejection::new("command-line cursor poisoned"))?;
-                *guard = None;
-                self.i32_result(0)
+                self.i32_result(if files.slot(*fd).and_then(Option::take).is_some() {
+                    0
+                } else {
+                    -9
+                })
             }
         }
     }
@@ -1148,6 +1234,27 @@ mod tests {
     use terminal_psi::{
         BoundaryCompletion, BoundaryDeclarationRole, NominalDeclarationIdentity, TerminalModule,
     };
+
+    #[test]
+    fn modeled_proc_cmdline_opens_keep_separate_offsets() {
+        let mut files = LinuxArgumentFiles::default();
+        let first = i128::from(files.open().unwrap());
+        *files.slot(first).unwrap() = Some(17);
+        let second = i128::from(files.open().unwrap());
+        assert_ne!(first, second);
+        assert_eq!(files.slot(second), Some(&mut Some(0)));
+        assert_eq!(files.slot(first).and_then(Option::take), Some(17));
+        assert_eq!(i128::from(files.open().unwrap()), first);
+        assert_eq!(files.slot(first), Some(&mut Some(0)));
+    }
+
+    #[test]
+    fn wide_command_line_limit_counts_utf16_units_and_the_terminator() {
+        let fits = "😀".repeat(16_383);
+        let encoded = CommandLineEncoding::Wide.encode(fits.clone()).unwrap();
+        assert_eq!(encoded.len(), 32_766 * 2);
+        assert!(CommandLineEncoding::Wide.encode(fits + "x").is_err());
+    }
 
     fn i32_type() -> IntegerType {
         IntegerType::new(IntegerSign::Signed, 32).unwrap()

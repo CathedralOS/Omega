@@ -105,6 +105,8 @@ expected diagnostics and exits.
 
 ## Running the sweep
 
+The sample gate runs the frozen zero-voltage endpoint case. Both operating points must converge on the first residual evaluation, with zero bisection iterations.
+
 From the repository root, build the Linux x86-64 executable and run the same
 input under Psi. The interpreter writes its output and termination status
 under the directory selected by `--outputs`.

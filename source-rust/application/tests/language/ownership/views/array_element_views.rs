@@ -526,3 +526,33 @@ public machine main() { let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; take(@mutable
         );
     }
 }
+
+#[test]
+fn mutable_view_reborrows_as_shared_after_recursive_transfer() {
+    // The back edge carries the mutable view into another block. Each read
+    // lends that same backing to a shared parameter, then mutation continues.
+    let main = r#"
+machine head(input: @[u16]) -> u16 {
+    transition input.length > 0 { true -> (input[0]), false -> 0 }
+}
+machine visit(input: @mutable [u16], count: u64) -> u16 terminates by count {
+    transition count > 0 && input.length > 0 {
+        true -> {
+            let value: u16 = head(input);
+            input[0] = value +% 1;
+            visit(input, count - 1)
+        },
+        false -> head(input)
+    }
+}
+machine main() crashes? Trap {
+    mutable input: [u16; 1] = [7];
+    let value: u16 = visit(@mutable input[..], 3);
+    transition value == 10 { true -> {}, false -> { crash Trap; } }
+}
+"#;
+    observations::assert_silent_return(
+        || stage("array-view-reborrow-after-transfer", main),
+        &["build.omg"],
+    );
+}

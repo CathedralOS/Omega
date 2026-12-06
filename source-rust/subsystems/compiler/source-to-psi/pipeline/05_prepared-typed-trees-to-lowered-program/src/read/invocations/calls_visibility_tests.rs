@@ -362,9 +362,10 @@ fn forwarded_private_callbacks_keep_the_original_selection_visibility() {
             )
             .unwrap_err();
         assert_eq!(
-            retargeted.detail,
-            "call static call changed its selected target"
+            retargeted.reason,
+            terminal_check_tables::RefusalReason::ForeignIdentity
         );
+        assert_eq!(retargeted.detail, "static call changed its selected target");
         let call = program
             .call_selected(
                 caller,

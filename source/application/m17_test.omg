@@ -204,7 +204,60 @@ machine g2_task_runtime(
     ir.ok = true;
     let neg_leak: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_LINEAR_UNCONSUMED;
 
-    pos_ok && neg_auth && neg_plan && neg_leak
+    pos_ok && neg_auth && neg_plan && neg_leak && g2_task_runtime_psi_exec(prog)
+
+    machine g2_task_runtime_psi_exec(prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+        mutable pm: |psi|::PsiModule;
+        mutable buf: |psi|::PsiBuffer;
+        mutable st: |psi|::PsiExecState;
+
+        // Positive: TASK_START -> TASK_CONTROL(finish) wire round-trip + execution (asserts tid == 1 and result == 0)
+        prog.ok = true;
+        |psi|::reset_psi_module(@mutable pm);
+        pm.ok = true;
+        pm.entry_machine_id = 1;
+        pm.machine_count = 1;
+        pm.machine_ids[1] = 1;
+        pm.machine_ret_ty[1] = |fir|::TY_U64;
+        pm.machine_first_blk[1] = 1;
+        pm.machine_blk_count[1] = 1;
+        pm.machine_first_param[1] = 1;
+        pm.machine_param_count[1] = 0;
+        pm.blk_count = 1;
+        pm.blk_ids[1] = 1;
+        pm.blk_first_op[1] = 1;
+        pm.blk_op_count[1] = 5;
+        pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+        pm.blk_term_arg0[1] = 5;
+        pm.op_count = 5;
+        pm.op_tag[1] = |psi|::P_OP_TASK_START; pm.op_res_ty[1] = |fir|::TY_U64; pm.op_dst[1] = 1; pm.op_arg0[1] = 2;
+        pm.op_tag[2] = |psi|::P_OP_TASK_CONTROL; pm.op_res_ty[2] = |fir|::TY_U64; pm.op_dst[2] = 2; pm.op_arg0[2] = 1; pm.op_imm[2] = |fir|::TASK_CTL_FINISH;
+        pm.op_tag[3] = |psi|::P_OP_READ; pm.op_res_ty[3] = |fir|::TY_U64; pm.op_dst[3] = 3; pm.op_arg0[3] = 1;
+        pm.op_tag[4] = 1; pm.op_res_ty[4] = |fir|::TY_U64; pm.op_dst[4] = 4; pm.op_imm[4] = 10;
+        pm.op_tag[5] = |psi|::P_OP_ADD_WRAP; pm.op_res_ty[5] = |fir|::TY_U64; pm.op_dst[5] = 5; pm.op_arg0[5] = 3; pm.op_arg1[5] = 2;
+        let rt_pos: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf)
+            && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+        let res_pos: |psi|::PsiExecResult = match rt_pos {
+            true -> |psi|::run_psi_module(@pm, 1000, @mutable st),
+            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        };
+        let ok_pos: bool = res_pos.outcome == |psi|::PSI_OUTCOME_RETURNED && res_pos.exit_code == 1;
+
+        // Negative: TASK_START -> TASK_CONTROL(cancel) -> TASK_CONTROL(finish) faults!
+        pm.blk_op_count[1] = 3;
+        pm.op_count = 3;
+        pm.op_tag[2] = |psi|::P_OP_TASK_CONTROL; pm.op_res_ty[2] = |fir|::TY_UNIT; pm.op_dst[2] = 0; pm.op_arg0[2] = 1; pm.op_imm[2] = |fir|::TASK_CTL_CANCEL;
+        pm.op_tag[3] = |psi|::P_OP_TASK_CONTROL; pm.op_res_ty[3] = |fir|::TY_UNIT; pm.op_dst[3] = 0; pm.op_arg0[3] = 1; pm.op_imm[3] = |fir|::TASK_CTL_FINISH;
+        let rt_neg: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf)
+            && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+        let res_neg: |psi|::PsiExecResult = match rt_neg {
+            true -> |psi|::run_psi_module(@pm, 1000, @mutable st),
+            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_RETURNED, exit_code: 0, steps_used: 0 }
+        };
+        let ok_neg: bool = res_neg.outcome == |psi|::PSI_OUTCOME_FAULTED;
+
+        ok_pos && ok_neg
+    }
 }
 
 // --- G3: Owned activations (Prepare/StepFixed/Park/Resume), crossing/reply mismatch & tag 1 rejection ---

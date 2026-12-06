@@ -168,8 +168,5 @@ machine main() { progressed(30, 2, 12, 28, 5); }
         "position + written, rem - written",
         "position + written, rem",
     );
-    refused_for(
-        &stale_count,
-        "cannot prove requires contract for call remaining from progressed",
-    );
+    refused_at_the_call(&stale_count);
 }

@@ -30,6 +30,8 @@ use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
+use project_loader.omg as loader;
+use cli.omg as cli;
 
 // Lower, check, and append every DECL_MACHINE in `prog` (in ascending DeclId order) to `pm`.
 machine compile_all_diag(
@@ -433,6 +435,195 @@ machine g4_generated_file_imports(
     ok_pos && ok_coll && ok_b1 && ok_b2 && ok_b3
 }
 
+// --- Group 5: Loader stdlib on-demand, `machine use(...)`, `build.omg` bind/product/deps/providers ---
+
+machine write_pool_src(pool: @mutable |loader|::ProjectPool, s: @[u8]) -> bool terminates? {
+    walk(pool, s, 0)
+    machine walk(pool: @mutable |loader|::ProjectPool, s: @[u8], i: u64) -> bool terminates? {
+        transition i < s.length && i < 65536 {
+            true -> { pool.buf[i] = s[i]; walk(pool, s, i + 1) },
+            _ -> { i == s.length }
+        }
+    }
+}
+
+machine g5_uses_and_omega_rel(ts: @mutable |lex|::TokenStream) -> bool terminates? {
+    mutable pool: |loader|::ProjectPool;
+    mutable uses: |loader|::ParsedUseList;
+    |loader|::project_pool_init(@mutable pool);
+
+    // 1. `machine use(...)` is NOT treated as an import; real `use {omega}/...` IS extracted
+    let src: @[u8] = "use {omega}/language/core/layout.omg; use helper.omg; machine use(x: u64) -> u64 { x }";
+    let ok_w: bool = write_pool_src(@mutable pool, src) && |lex|::lex_slice(@pool.buf[0..src.length], ts);
+    |loader|::extract_uses_from_tokens(@pool.buf, ts, @mutable uses);
+    let ok_uses: bool = ok_w && ts.ok && uses.count == 2;
+
+    // 2. Arbitrary `{omega}/...` stdlib relpaths are scannable beyond old 5-file allowlist; invalid short paths reject
+    let r_lay: @[u8] = "language/core/layout.omg";
+    let r_opt: @[u8] = "language/core/option.omg";
+    let r_dep: @[u8] = "build/dependency.omg";
+    let r_bad: @[u8] = "a.om";
+    let ok_lay: bool = write_pool_src(@mutable pool, r_lay) && |loader|::is_scannable_omega_rel(@pool.buf, 0, r_lay.length);
+    let ok_opt: bool = write_pool_src(@mutable pool, r_opt) && |loader|::is_scannable_omega_rel(@pool.buf, 0, r_opt.length);
+    let ok_dep: bool = write_pool_src(@mutable pool, r_dep) && |loader|::is_scannable_omega_rel(@pool.buf, 0, r_dep.length);
+    let neg_bad: bool = write_pool_src(@mutable pool, r_bad) && !|loader|::is_scannable_omega_rel(@pool.buf, 0, r_bad.length);
+
+    // 3. `{omega}/system/` relative imports resolve relative to importing file dir, NOT blindly `language/core/`
+    pool.file_path_start[0] = 0;
+    pool.file_path_len[0] = 13;
+    let sys_f: @[u8] = "system/io.omg";
+    let ok_sp: bool = write_pool_src(@mutable pool, sys_f);
+    let sub_u: @[u8] = "helper.omg";
+    pool.buf[100] = 104; pool.buf[101] = 101; pool.buf[102] = 108; pool.buf[103] = 112; pool.buf[104] = 101;
+    pool.buf[105] = 114; pool.buf[106] = 46; pool.buf[107] = 111; pool.buf[108] = 109; pool.buf[109] = 103;
+    mutable norm: [u8; 512];
+    let nlen: u64 = |loader|::resolve_child_rel_path(@pool, 0, |arena|::PKG_OMEGA, |arena|::PKG_OMEGA, true, 100, sub_u.length, @mutable norm);
+    let want_sys: @[u8] = "system/helper.omg";
+    let ok_sys_rel: bool = ok_sp && nlen == want_sys.length && slice_eq(@norm[0..nlen], want_sys, 0);
+
+    // 4. Non-PKG_OMEGA subdirectory file ("m/b.omg") resolves relative imports ("m/a.omg") from package root
+    pool.buf[200] = 109; pool.buf[201] = 47; pool.buf[202] = 98; pool.buf[203] = 46; pool.buf[204] = 111; pool.buf[205] = 109; pool.buf[206] = 103;
+    pool.buf[210] = 109; pool.buf[211] = 47; pool.buf[212] = 97; pool.buf[213] = 46; pool.buf[214] = 111; pool.buf[215] = 109; pool.buf[216] = 103;
+    pool.file_path_start[1] = 200;
+    pool.file_path_len[1] = 7;
+    let rlen: u64 = |loader|::resolve_child_rel_path(@pool, 1, |arena|::PKG_ROOT, |arena|::PKG_ROOT, true, 210, 7, @mutable norm);
+    let want_root: @[u8] = "m/a.omg";
+    let ok_root_rel: bool = rlen == want_root.length && slice_eq(@norm[0..rlen], want_root, 0);
+
+    // 5. Bug 2: numeric_conversion.omg and byte_observation.omg are emittable bundled stdlib files
+    let r_num: @[u8] = "language/core/numeric_conversion.omg";
+    let r_bo: @[u8] = "language/core/byte_observation/byte_observation.omg";
+    let r_unk: @[u8] = "language/core/unknown_nonexistent.omg";
+    let ok_em_num: bool = write_pool_src(@mutable pool, r_num) && |loader|::is_emittable_bundled_rel(@pool.buf, 0, r_num.length);
+    let ok_em_bo: bool = write_pool_src(@mutable pool, r_bo) && |loader|::is_emittable_bundled_rel(@pool.buf, 0, r_bo.length);
+    let neg_em_unk: bool = write_pool_src(@mutable pool, r_unk) && !|loader|::is_emittable_bundled_rel(@pool.buf, 0, r_unk.length);
+
+    ok_uses && ok_lay && ok_opt && ok_dep && neg_bad && ok_sys_rel && ok_root_rel && ok_em_num && ok_em_bo && neg_em_unk
+
+    machine slice_eq(a: @[u8], b: @[u8], k: u64) -> bool terminates? {
+        transition k < a.length && k < b.length {
+            true -> match a[k] == b[k] { true -> slice_eq(a, b, k + 1), _ -> false },
+            _ -> { a.length == b.length }
+        }
+    }
+}
+
+machine g5_build_parsing(ts: @mutable |lex|::TokenStream) -> bool terminates? {
+    mutable pool: |loader|::ProjectPool;
+    mutable buses: |loader|::BuildUseMap;
+    mutable info: |loader|::BuildParseInfo;
+    mutable deps: |cli|::BuildDepList;
+    |loader|::project_pool_init(@mutable pool);
+
+    // 1. Multi-token bind receiver, 6-target (windows_arm64/macos_x86_64), {dep}/api.omg in build.omg, select_provider, let-bound Package name
+    let b1: @[u8] = "use {dep}/api.omg as api; machine build(builder: @mutable BuildPlan) { let pkg_name: @[u8] = \"my_pkg\"; builder.product = BuildProduct::Package { name: pkg_name }; Build::select_provider::<|api|::Slot, |api|::Prov>(builder, linux_x86_64, CompositionMode::Independent); Build::bind(cfg.builder, windows_arm64::ProgramEntry, |api|::main); Build::bind(cfg.builder, macos_x86_64::ProgramEntry, |api|::main); }";
+    let w1: bool = write_pool_src(@mutable pool, b1) && |lex|::lex_slice(@pool.buf[0..b1.length], ts);
+    |loader|::inspect_build_tokens(@pool.buf, ts, @mutable buses, @mutable info);
+    let want_tgts: u8 = |cli|::target_bit(|cli|::TGT_WINDOWS_ARM64) | |cli|::target_bit(|cli|::TGT_MACOS_X86_64);
+    let ok_b1: bool = w1 && ts.ok
+        && buses.count == 1 && buses.pkg_l[0] == 3
+        && !info.has_bad_build_pkg_use
+        && info.is_package && info.has_pkg_name && info.pkg_name_l == 6
+        && info.has_bind && info.bound_targets == want_tgts
+        && info.sp_count == 1 && info.sp_tgt[0] == |cli|::TGT_LINUX_X86_64;
+
+    // 2. SharedLibrary + Workspace non-app products
+    let b2: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::SharedLibrary { name: \"lib\" }; }";
+    let w2: bool = write_pool_src(@mutable pool, b2) && |lex|::lex_slice(@pool.buf[0..b2.length], ts);
+    |loader|::inspect_build_tokens(@pool.buf, ts, @mutable buses, @mutable info);
+    let ok_sh: bool = w2 && ts.ok && info.is_non_app_product;
+
+    // 3. Source::Path + with_alias positive; Source::Git { repository, commit } arbitrary field order; positional Source::Git(...) negative
+    let p_pos: @[u8] = "machine build(builder: @mutable BuildPlan) { mutable d: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../dep_lib\" }); |dependency|::with_alias(@mutable d, \"dep\"); _ = |dependency|::add(builder, d); }";
+    let wp1: bool = write_pool_src(@mutable pool, p_pos) && |lex|::lex_slice(@pool.buf[0..p_pos.length], ts);
+    let ok_pp: bool = wp1 && ts.ok && |loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.ok && deps.count == 1;
+
+    let g_pos: @[u8] = "machine build(builder: @mutable BuildPlan) { mutable d: DependencyDescription = |dependency|::from_source(Source::Git { tag: \"v1.0\", url: \"https://example.com/r.git\" }); |dependency|::with_alias(@mutable d, \"dep\"); _ = |dependency|::add(builder, d); }";
+    let wg1: bool = write_pool_src(@mutable pool, g_pos) && |lex|::lex_slice(@pool.buf[0..g_pos.length], ts);
+    let ok_gp: bool = wg1 && ts.ok && !|loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.err_code == |loader|::LOAD_ERR_MISSING_DEP;
+
+    let g_repo: @[u8] = "machine build(builder: @mutable BuildPlan) { mutable d: DependencyDescription = |dependency|::from_source(Source::Git { repository: \"https://example.com/r.git\", commit: \"abc1234\" }); _ = |dependency|::add(builder, d); }";
+    let wgr: bool = write_pool_src(@mutable pool, g_repo) && |lex|::lex_slice(@pool.buf[0..g_repo.length], ts);
+    let ok_gr: bool = wgr && ts.ok && !|loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.err_code == |loader|::LOAD_ERR_MISSING_DEP;
+
+    let g_neg: @[u8] = "machine build(builder: @mutable BuildPlan) { let d: DependencyDescription = Source::Git(\"https://example.com/r.git\"); }";
+    let wg2: bool = write_pool_src(@mutable pool, g_neg) && |lex|::lex_slice(@pool.buf[0..g_neg.length], ts);
+    let ok_gn: bool = wg2 && ts.ok && !|loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.err_code == |loader|::LOAD_ERR_BUILD_PARSE;
+
+    // 4. Bare `input("other")` does NOT overwrite alias (`P4-isolated`); `|dependency|::input(d, ...)` / `d.input(...)` DOES; scoped `let` with `[u8; N]` ignores prior helper machine (`P8b`)
+    let p4: @[u8] = "machine input(s: @[u8]) -> u64 { 0 } machine helper() -> @[u8] { let dep: [u8; 7] = \"../bad!\"; dep } machine build(builder: @mutable BuildPlan) { let dep: [u8; 8] = \"../good!\"; mutable d: DependencyDescription = |dependency|::from_source(Source::Path { location: dep }); _ = input(\"bad_in\"); |dependency|::with_alias(@mutable d, \"dep\"); _ = |dependency|::add(builder, d); }";
+    let wp4: bool = write_pool_src(@mutable pool, p4) && |lex|::lex_slice(@pool.buf[0..p4.length], ts);
+    let ok_p4_p8: bool = wp4 && ts.ok
+        && |loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps)
+        && deps.ok && deps.count == 1
+        && deps.entries[0].loc_len == 8
+        && deps.entries[0].loc_start <= 262140
+        && pool.buf[deps.entries[0].loc_start + 3] == 103 // 'g' of "../good!", NOT 'b' of "../bad!"
+        && deps.entries[0].alias_len == 3
+        && deps.entries[0].alias_start < 262144
+        && pool.buf[deps.entries[0].alias_start] == 100; // 'd' of "dep", NOT 'b' of "bad_in"
+
+    let d_inp: @[u8] = "machine build(builder: @mutable BuildPlan) { mutable d: DependencyDescription = |dependency|::from_source(Source::Path { location: \"../dep_lib\" }); |dependency|::input(@mutable d, \"custom_in\"); _ = |dependency|::add(builder, d); }";
+    let wdi: bool = write_pool_src(@mutable pool, d_inp) && |lex|::lex_slice(@pool.buf[0..d_inp.length], ts);
+    let ok_di: bool = wdi && ts.ok && |loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps) && deps.ok && deps.count == 1 && deps.entries[0].alias_len == 9;
+
+    // 5. Bug 1: All 6 hosted targets store distinct per-target (alias, fn) bindings without Windows overwrite
+    let b_all6: @[u8] = "use lx.omg as lx; use la.omg as la; use ma.omg as ma; use mx.omg as mx; use wx.omg as wx; use wa.omg as wa; machine build(b: @mutable BuildPlan) { b.product = BuildProduct::Application { name: \"app\" }; Build::bind(b, linux_x86_64::ProgramEntry, |lx|::f1); Build::bind(b, linux_arm64::ProgramEntry, |la|::f2); Build::bind(b, macos_arm64::ProgramEntry, |ma|::f3); Build::bind(b, macos_x86_64::ProgramEntry, |mx|::f4); Build::bind(b, windows_x86_64::ProgramEntry, |wx|::f5); Build::bind(b, windows_arm64::ProgramEntry, |wa|::f6); }";
+    let wa6: bool = write_pool_src(@mutable pool, b_all6) && |lex|::lex_slice(@pool.buf[0..b_all6.length], ts);
+    |loader|::inspect_build_tokens(@pool.buf, ts, @mutable buses, @mutable info);
+    let ok_all6: bool = wa6 && ts.ok && info.has_bind
+        && info.tgt_bound[|cli|::TGT_LINUX_X86_64 as u64] && info.tgt_fn_l[|cli|::TGT_LINUX_X86_64 as u64] == 2 && info.tgt_fn_s[|cli|::TGT_LINUX_X86_64 as u64] < 262140 && pool.buf[info.tgt_fn_s[|cli|::TGT_LINUX_X86_64 as u64] + 1] == 49
+        && info.tgt_bound[|cli|::TGT_LINUX_ARM64 as u64] && info.tgt_fn_l[|cli|::TGT_LINUX_ARM64 as u64] == 2 && info.tgt_fn_s[|cli|::TGT_LINUX_ARM64 as u64] < 262140 && pool.buf[info.tgt_fn_s[|cli|::TGT_LINUX_ARM64 as u64] + 1] == 50
+        && info.tgt_bound[|cli|::TGT_MACOS_ARM64 as u64] && info.tgt_fn_l[|cli|::TGT_MACOS_ARM64 as u64] == 2 && info.tgt_fn_s[|cli|::TGT_MACOS_ARM64 as u64] < 262140 && pool.buf[info.tgt_fn_s[|cli|::TGT_MACOS_ARM64 as u64] + 1] == 51
+        && info.tgt_bound[|cli|::TGT_MACOS_X86_64 as u64] && info.tgt_fn_l[|cli|::TGT_MACOS_X86_64 as u64] == 2 && info.tgt_fn_s[|cli|::TGT_MACOS_X86_64 as u64] < 262140 && pool.buf[info.tgt_fn_s[|cli|::TGT_MACOS_X86_64 as u64] + 1] == 52
+        && info.tgt_bound[|cli|::TGT_WINDOWS_X86_64 as u64] && info.tgt_fn_l[|cli|::TGT_WINDOWS_X86_64 as u64] == 2 && info.tgt_fn_s[|cli|::TGT_WINDOWS_X86_64 as u64] < 262140 && pool.buf[info.tgt_fn_s[|cli|::TGT_WINDOWS_X86_64 as u64] + 1] == 53
+        && info.tgt_bound[|cli|::TGT_WINDOWS_ARM64 as u64] && info.tgt_fn_l[|cli|::TGT_WINDOWS_ARM64 as u64] == 2 && info.tgt_fn_s[|cli|::TGT_WINDOWS_ARM64 as u64] < 262140 && pool.buf[info.tgt_fn_s[|cli|::TGT_WINDOWS_ARM64 as u64] + 1] == 54;
+
+    // 6. Bug 5: Unrelated `h.input("wrong_alias")` does NOT hijack `Build::dependency(...)` alias
+    let e2_src: @[u8] = "machine build(builder: @mutable BuildPlan) { let d1: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../dep_one\" })); let d2: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../dep_two\" })); let h: Helper = Helper {}; h.input(\"wrong_alias\"); d1.input(\"alpha\"); d2.input(\"bravo\"); }";
+    let we2: bool = write_pool_src(@mutable pool, e2_src) && |lex|::lex_slice(@pool.buf[0..e2_src.length], ts);
+    let ok_e2: bool = we2 && ts.ok
+        && |loader|::parse_build_deps_loader(@pool.buf, ts, @mutable deps)
+        && deps.ok && deps.count == 2
+        && deps.entries[0].alias_len == 5 && deps.entries[0].alias_start < 262144 && pool.buf[deps.entries[0].alias_start] == 97  // 'a' of "alpha"
+        && deps.entries[1].alias_len == 5 && deps.entries[1].alias_start < 262144 && pool.buf[deps.entries[1].alias_start] == 98; // 'b' of "bravo"
+
+    ok_b1 && ok_sh && ok_pp && ok_gp && ok_gr && ok_gn && ok_p4_p8 && ok_di && ok_all6 && ok_e2
+}
+
+machine g5_mono_array_field(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool terminates? {
+    mutable pm: |psi|::PsiModule;
+    mutable buf: |psi|::PsiBuffer;
+    mutable st: |psi|::PsiExecState;
+    let src: @[u8] = "data Box<T> [copy] { pad: T; arr: [u64; 4]; tail: T; } machine main() -> u64 { let xs: [u64; 4] = [1, 2, 77, 4]; let b: Box<u64> = Box { pad: 10, arr: xs, tail: 20 }; let a: [u64; 4] = b.arr; transition b.pad == 10 && a[0] == 1 && a[2] == 77 && a[3] == 4 && b.tail == 20 { true -> 42, _ -> 0 } }";
+    let ok_prep: bool = |index|::scan_file(src, ts, prog)
+        && compile_all_diag(src, ts, prog, mono, ir, cs, @mutable pm) == 0;
+    pm.entry_machine_id = 2;
+    let res: |psi|::PsiExecResult = match ok_prep
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm) {
+        true -> |psi|::run_psi_module(@pm, 5000, @mutable st),
+        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    };
+    res.outcome == |psi|::PSI_OUTCOME_RETURNED && res.exit_code == 42
+}
+
+machine g5_loader_stdlib_and_build_omg(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool terminates? {
+    g5_uses_and_omega_rel(ts) && g5_build_parsing(ts) && g5_mono_array_field(ts, prog, mono, ir, cs)
+}
+
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -445,6 +636,7 @@ public machine run_all_diag(
         !g2_visibility_and_direct_deps(ts, prog, mono, ir, cs) -> 2,
         !g3_public_addresses_across_moves(ts, prog, mono, ir, cs) -> 3,
         !g4_generated_file_imports(ts, prog, mono, ir, cs) -> 4,
+        !g5_loader_stdlib_and_build_omg(ts, prog, mono, ir, cs) -> 5,
         _ -> 0
     }
 }

@@ -1,0 +1,52 @@
+use {system}/arguments.omg;
+use {omega}/language/core/process_authority.omg as process;
+
+machine require(condition: bool) crashes? Trap {
+    transition condition { true -> {}, false -> { crash Trap; } }
+}
+
+machine equal(actual: @[u8], expected: @[u8], remaining: u64) -> bool terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        remaining <= actual.length && remaining <= expected.length -> {
+            let at: u64 = remaining - 1;
+            transition actual[at] == expected[at] {
+                true -> equal(actual, expected, at), false -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine argument(index: u64, expected: @[u8]) reaches |process|::ProcessArguments crashes? Trap {
+    mutable bytes: [u8; 64];
+    let result: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(index, @mutable bytes[..]);
+    transition result {
+        |arguments|::ArgumentRead::Ok { length } -> require(length == expected.length && equal(@bytes[..], expected, length)),
+        _ -> require(false)
+    }
+}
+
+machine main() reaches |process|::ProcessArguments crashes? Trap {
+    check_end();
+    argument(1, "notes draft");
+    argument(2, "");
+    argument(3, "a\"b");
+    argument(4, "trail \\");
+    argument(5, "é😀");
+    mutable tiny: [u8; 1];
+    let result: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(5, @mutable tiny[..]);
+    transition result {
+        |arguments|::ArgumentRead::InsufficientStorage { required } -> require(required == 6),
+        _ -> require(false)
+    }
+}
+
+machine check_end() reaches |process|::ProcessArguments crashes? Trap {
+    mutable bytes: [u8; 1];
+    let result: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(6, @mutable bytes[..]);
+    transition result {
+        |arguments|::ArgumentRead::End -> {},
+        _ -> require(false)
+    }
+}

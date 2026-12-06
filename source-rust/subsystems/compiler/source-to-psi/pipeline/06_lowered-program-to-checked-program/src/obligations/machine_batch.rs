@@ -70,7 +70,7 @@ pub(crate) fn check<T: Send>(
             // A skipped row must follow the error that canceled it. Never
             // expose an incomplete batch as a successful checking product.
             crate::refusal(
-                RefusalReason::Unsupported,
+                RefusalReason::ForeignIdentity,
                 id,
                 Construct::Machine,
                 "machine checking was canceled without an earlier refusal",
