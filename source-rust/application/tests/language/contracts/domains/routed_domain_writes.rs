@@ -334,3 +334,44 @@ public machine main() crashes? Trap {{
         }
     }
 }
+
+#[test]
+fn an_owned_boundary_argument_keeps_its_issued_reader_at_the_forwarding_call() {
+    let policy = DECLARATIONS
+        .replace("data Ticket {", "public data Ticket {")
+        .replace("domain Ticket::Stamped", "public domain Ticket::Stamped")
+        .replace("allow_writers", "allow_readers")
+        .replace("WRITERS", "[|reflect|::callable(Clock::tick)]");
+    for (call, allowed) in [("Clock::tick", true), ("ordinary", false)] {
+        let ordinary = if allowed {
+            ""
+        } else {
+            "machine ordinary(ticket: Ticket in Stamped) -> u32 { ticket.amount }"
+        };
+        let source = format!(
+            r#"{policy}
+public boundary trait Clock {{ machine tick(ticket: Ticket in Stamped) -> u32 reaches none; }}
+public ClockProvider satisfies Clock {{
+    machine tick(ticket: Ticket in Stamped) -> u32 {{ ticket.amount }}
+}}
+{ordinary}
+public machine main() crashes? Trap {{
+    let ticket: Ticket in Stamped = stamp(Ticket {{ amount: 8u32 }});
+    let result: u32 = {call}(move ticket);
+    transition result == 8u32 {{ true -> done(), false -> fail() }}
+    machine done() {{}}
+    machine fail() crashes? Trap {{ crash Trap; }}
+}}"#
+        );
+        let command = if allowed { "run" } else { "--check" };
+        let (ok, report) = project::check(
+            "owned-boundary-reader",
+            &[("main.omg", &source), ("build.omg", SELECT_CLOCK)],
+            &[command, "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{report}");
+        if !allowed {
+            assert!(report.contains("not allowed to read"), "{report}");
+        }
+    }
+}

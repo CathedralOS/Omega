@@ -641,11 +641,11 @@ impl<'a> Permissions<'a> {
                     // independently acquired by the implementation has no
                     // lineage back to that formal.
                     let root = self.query(subject.machine, &subject.source)?.root;
-                    return Ok(input
-                        .contract
-                        .formals(self.module)
-                        .and_then(|formals| formals.get(input.ordinal))
-                        .is_some_and(|formal| formal.place == root));
+                    return Ok(boundary_accesses::witness_supplies_root(
+                        self.machine(entry)?,
+                        input.ordinal,
+                        root,
+                    ));
                 }
                 let PublicRequirement::Boundary(id) = input.contract else {
                     return Ok(false);

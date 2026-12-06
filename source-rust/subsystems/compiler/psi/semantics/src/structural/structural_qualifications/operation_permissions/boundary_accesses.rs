@@ -349,3 +349,58 @@ pub(super) fn witnessed_requirement(
         declaration: row.requirement_declaration.identity(),
     })
 }
+
+/// The generated source witness moves an owned formal into a fresh argument
+/// home. The boundary receives that exact home. Require the original whole
+/// formal and a single use at the authenticated forwarding call.
+pub(super) fn witness_supplies_root(
+    entry: &TerminalMachine,
+    ordinal: usize,
+    root: PlaceId,
+) -> bool {
+    let Some(formal) = entry.structural_parameters.get(ordinal) else {
+        return false;
+    };
+    if formal.place == root {
+        return true;
+    }
+    let Some(forward) = entry.module_invocations().next() else {
+        return false;
+    };
+    let Some(actual) = forward.inputs.structural_arguments.get(ordinal) else {
+        return false;
+    };
+    if formal.access != terminal_psi::StructuralAccess::Owned
+        || actual.access != formal.access
+        || actual.place != root
+        || !actual.path.is_empty()
+    {
+        return false;
+    }
+    let mut from_formal = false;
+    let mut other_use = false;
+    let mut inspect = |place| {
+        other_use |= place == root;
+        place
+    };
+    for block in &entry.blocks {
+        for operation in &block.operations {
+            if matches!(&operation.result, terminal_psi::OperationResult::Structural(result)
+                if result.place == root && result.structural_type == formal.structural_type)
+                && matches!(&operation.kind, OperationKind::MoveStructuralValue {source}
+                    if source.place == formal.place && source.access == formal.access && source.path.is_empty())
+            {
+                from_formal = true;
+            }
+            if forward.site != semantic_vocabulary::InvocationSite::Operation(operation.id) {
+                operation.kind.clone().map_structural_uses(&mut inspect);
+            }
+        }
+        if forward.site
+            != semantic_vocabulary::InvocationSite::InvokeNoNormal(block.terminator.edge())
+        {
+            block.terminator.clone().map_structural_uses(&mut inspect);
+        }
+    }
+    from_formal && !other_use
+}
