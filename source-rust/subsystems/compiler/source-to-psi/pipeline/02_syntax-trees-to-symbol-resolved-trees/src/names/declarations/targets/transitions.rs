@@ -139,6 +139,7 @@ fn terminal_call_expression(
         callback_result_relation: SymbolHandle::invalid(),
         target: name.clone(),
         requirement_application: Default::default(),
+        lifetime_arguments: Box::default(),
         machine_arguments: Box::default(),
         arguments: named.arguments,
         evidence_arguments: std::mem::take(&mut named.storage.evidence_arguments),

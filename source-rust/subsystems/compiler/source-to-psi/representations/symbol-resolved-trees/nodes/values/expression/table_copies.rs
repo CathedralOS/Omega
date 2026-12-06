@@ -220,6 +220,7 @@ impl ExpressionTable {
                     callback_result_relation: call.callback_result_relation,
                     target: call.target,
                     requirement_application: call.requirement_application,
+                    lifetime_arguments: call.lifetime_arguments,
                     machine_arguments,
                     arguments,
                     evidence_arguments: call.evidence_arguments,

@@ -241,17 +241,20 @@ impl TableCastExpression {
 
 impl TableCallExpression {
     pub fn display_name(&self, table: &ExpressionTable) -> String {
-        let machine_arguments = if self.machine_arguments.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "::<{}>",
+        let static_arguments: Vec<_> = self
+            .lifetime_arguments
+            .iter()
+            .map(|lifetime| format!("'{}", lifetime.as_str()))
+            .chain(
                 self.machine_arguments
                     .iter()
-                    .map(|argument| argument.display_name_in(table))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                    .map(|argument| argument.display_name_in(table)),
             )
+            .collect();
+        let machine_arguments = if static_arguments.is_empty() {
+            String::new()
+        } else {
+            format!("::<{}>", static_arguments.join(", "))
         };
         let arguments = comma_join_display(table.expression_handles(self.arguments), |argument| {
             table.display_name(*argument)

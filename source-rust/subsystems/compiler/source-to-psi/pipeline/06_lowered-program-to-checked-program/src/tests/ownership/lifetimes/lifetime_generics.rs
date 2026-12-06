@@ -59,6 +59,33 @@ fn a_shared_type_specialization_uses_each_callers_borrowed_arguments() {
 }
 
 #[test]
+fn explicit_call_lifetimes_pin_expression_and_statement_inputs() {
+    let source = "
+        machine count<'a>(bytes: @'a [u8]) -> u64 { bytes.length }
+        machine observe<'a>(bytes: @'a [u8]) {}
+        machine forward<'left, 'right>(left: @'left [u8], right: @'right [u8]) -> u64 {
+            observe::<'left>(left);
+            count::<'left>(left)
+        }
+        machine build_entry() {}
+    ";
+    accepted(source);
+    for callee in ["observe", "count"] {
+        let bad = source.replace(
+            &format!("{callee}::<'left>(left)"),
+            &format!("{callee}::<'left>(right)"),
+        );
+        let reason = refusal(&bad);
+        assert!(
+            reason.contains("distinct lifetime")
+                && reason.contains("'left")
+                && reason.contains("'right"),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
 fn an_explicit_borrowed_type_argument_constrains_a_single_runtime_operand() {
     let reason = refusal(
         "data Packet<'storage> { byte: @'storage u8; }

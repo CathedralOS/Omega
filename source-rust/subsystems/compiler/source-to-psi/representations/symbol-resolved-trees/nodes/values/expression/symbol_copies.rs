@@ -1234,6 +1234,7 @@ mod tests {
                     callback_result_relation: SymbolHandle::invalid(),
                     target: DiagnosticName::generated("run"),
                     requirement_application: arena::Handle::invalid(),
+                    lifetime_arguments: Box::default(),
                     machine_arguments: vec![StaticMachineArgument {
                         application: Some(Box::new(StaticSymbolApplication {
                             member: arena::Handle::invalid(),

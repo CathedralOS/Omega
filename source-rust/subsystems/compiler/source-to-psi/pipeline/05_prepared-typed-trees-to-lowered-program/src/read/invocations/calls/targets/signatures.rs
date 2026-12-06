@@ -381,7 +381,7 @@ impl<'t> Program<'t> {
         // `pick$specialized(context, item)`), the call site carries no
         // application of its own; leave the callback's type-argument regions
         // free so they unify against the runtime arguments supplied at the call.
-        let bound: crate::read::regions::Substitution = if from_callback_parameter
+        let mut bound: crate::read::regions::Substitution = if from_callback_parameter
             && !application.is_valid()
         {
             Vec::new()
@@ -396,6 +396,50 @@ impl<'t> Program<'t> {
         // A static type argument has already fixed these formals. Runtime
         // operands must have that region, just as for a named parameter.
         free.retain(|parameter| !bound.iter().any(|(fixed, _)| fixed == parameter));
+        // A lifetime named directly at the call constrains both the outer
+        // loan of a borrowed formal and any occurrence inside its value.
+        let table = &self.typed.expression_table;
+        if table.static_machine_application_is_valid(application)
+            && !table
+                .static_machine_application_lifetimes(application)
+                .is_empty()
+        {
+            use crate::source_state::type_identity::lifetime_parameter_identity;
+            let caller = table.static_machine_application(application).lexical_owner;
+            let written = self
+                .typed
+                .static_application_lifetimes_for_declaration(application, target)
+                .map_err(|detail| crate::reject(id, source, detail))?;
+            for binding in written.iter() {
+                let formal =
+                    lifetime_parameter_identity(self.typed, target, binding.parameter.as_str())
+                        .ok_or_else(|| identity(id, "explicit call lifetime lost its formal"))?;
+                let actual =
+                    lifetime_parameter_identity(self.typed, caller, binding.argument.as_str())
+                        .ok_or_else(|| {
+                            crate::reject(
+                                id,
+                                source,
+                                "explicit lifetime argument is outside the caller's scope",
+                            )
+                        })?;
+                let region = crate::read::regions::Region::Parameter(actual);
+                if let Some((_, prior)) = bound.iter().find(|(parameter, _)| *parameter == formal) {
+                    if *prior != region {
+                        return Err(crate::reject(
+                            id,
+                            source,
+                            "explicit lifetime differs from the static type argument",
+                        ));
+                    }
+                } else {
+                    bound.push((formal, region));
+                }
+                if !free.contains(&formal) {
+                    free.push(formal);
+                }
+            }
+        }
         Ok((free, bound))
     }
 

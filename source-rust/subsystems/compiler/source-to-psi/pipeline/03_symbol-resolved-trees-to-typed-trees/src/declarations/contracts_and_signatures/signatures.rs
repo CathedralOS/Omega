@@ -253,6 +253,106 @@ pub(crate) mod lexical_context {
         enclosing_declarations(program, machine).flat_map(|owner| &owner.conformance_bounds)
     }
 
+    /// Attach the written group to this occurrence's existing application.
+    /// Its ordinary operands still select types, constants and machines.
+    pub(crate) fn pin_call_lifetimes(
+        source: Option<&resolved::SymbolResolvedTrees>,
+        program: &mut typed::TypedTrees,
+        owner: SymbolHandle,
+        call: typed::references::StaticArgumentCall<'_>,
+        written: &[resolved::name::DiagnosticName],
+    ) -> Result<typed::static_applications::StaticMachineApplicationHandle, Diagnostic> {
+        use crate::lowerer::name::lower_name;
+        use typed::static_applications::StaticMachineLifetimeBinding;
+
+        let error = |detail: &str| {
+            Diagnostic::error(detail)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidLifetimeArgument)
+                .with_source_span(written[0].source_span())
+        };
+        let target = call.registration_operation(program);
+        let source =
+            source.ok_or_else(|| error("explicit call lifetimes need a declared target"))?;
+        if !target.is_valid() {
+            return Err(error("explicit call lifetimes need a declared target"));
+        }
+        let symbol = source.symbols.get(target);
+        let declaration = if symbol.kind == SymbolKind::State {
+            symbol.parent
+        } else {
+            target
+        };
+        let names: Vec<_> = if let Some(machine) = source.machine(declaration) {
+            machine.lifetime_parameters.iter().map(lower_name).collect()
+        } else {
+            typed::type_identity::declaration_lifetime_parameters(program, declaration)
+                .ok_or_else(|| error("the selected call has no declared lifetime parameters"))?
+                .to_vec()
+        };
+        if written.len() != names.len() {
+            return Err(error(
+                "explicit lifetime argument count differs from the selected declaration",
+            ));
+        }
+        let bindings: Vec<_> = names
+            .into_iter()
+            .zip(written)
+            .map(|(parameter, argument)| StaticMachineLifetimeBinding {
+                parameter,
+                argument: lower_name(argument),
+            })
+            .collect();
+        let mut application = call.application();
+        if !application.is_valid() {
+            let arguments = call.arguments(program).to_vec();
+            let name = match call {
+                typed::references::StaticArgumentCall::Expression(_, call) => call.target.clone(),
+                typed::references::StaticArgumentCall::Statement(call) => call.target.clone(),
+            };
+            application = program
+                .expression_table
+                .retain_static_machine_application(target, name, &arguments);
+            let row = program
+                .expression_table
+                .static_machine_application_mut(application);
+            row.lexical_owner = owner;
+            row.binding_declaration = declaration;
+        }
+        program
+            .expression_table
+            .set_static_machine_application_lifetimes(application, declaration, &bindings);
+        Ok(application)
+    }
+
+    pub(crate) fn pin_expression_lifetimes(
+        source: Option<&resolved::SymbolResolvedTrees>,
+        program: &mut typed::TypedTrees,
+        owner: SymbolHandle,
+        expression: typed::expression::ExpressionHandle,
+        written: &[resolved::name::DiagnosticName],
+    ) -> Result<(), Diagnostic> {
+        let Some(call) = program.expression_table.call_node(expression).cloned() else {
+            return Err(
+                Diagnostic::error("explicit call lifetimes need a declared target")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidLifetimeArgument)
+                    .with_source_span(written[0].source_span()),
+            );
+        };
+        let application = pin_call_lifetimes(
+            source,
+            program,
+            owner,
+            typed::references::StaticArgumentCall::Expression(expression, &call),
+            written,
+        )?;
+        if let typed::expression::ExpressionNode::Call(call) =
+            program.expression_table.expression_mut(expression)
+        {
+            call.authored_machine_application = application;
+        }
+        Ok(())
+    }
+
     pub(crate) fn call_arguments(
         program: Option<&resolved::SymbolResolvedTrees>,
         target: &mut typed::TypedTrees,

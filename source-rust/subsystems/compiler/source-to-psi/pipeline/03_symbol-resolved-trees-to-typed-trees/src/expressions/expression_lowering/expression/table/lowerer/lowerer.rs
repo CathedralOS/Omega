@@ -745,7 +745,19 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
     ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
         let node = self.source.expression(expression);
         let resolved::expression::ExpressionNode::Binary(binary) = node else {
-            return self.lower_nonbinary_node(expression, node);
+            let result = self.lower_nonbinary_node(expression, node)?;
+            if let resolved::expression::ExpressionNode::Call(call) = node
+                && !call.lifetime_arguments.is_empty()
+            {
+                crate::signatures::lexical_context::pin_expression_lifetimes(
+                    self.program,
+                    self.target_trees,
+                    self.source_owner,
+                    result,
+                    &call.lifetime_arguments,
+                )?;
+            }
+            return Ok(result);
         };
         if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact
             && !self.admits_policy_operators

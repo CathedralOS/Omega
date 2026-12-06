@@ -625,6 +625,7 @@ fn insert_every_node_kind(table: &mut ExpressionTable) -> super::ExpressionHandl
         callback_result_relation: SymbolHandle::invalid(),
         target: DiagnosticName::generated("measure"),
         requirement_application: arena::Handle::invalid(),
+        lifetime_arguments: Box::default(),
         machine_arguments: Box::default(),
         arguments,
         evidence_arguments: Box::from([DiagnosticName::generated("witness")]),
