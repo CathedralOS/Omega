@@ -258,11 +258,11 @@ pub fn forbidden_rules() -> Vec<Rule> {
         forbidden_packages: vec![VERIFIED_OPTIMIZATION_INPUT],
         allowed: vec![
             Allowance {
-                owner: NATIVE_STAGES[2],
+                owner: NATIVE_STAGES[1],
                 dependency: VERIFIED_OPTIMIZATION_INPUT,
             },
             Allowance {
-                owner: NATIVE_STAGES[3],
+                owner: NATIVE_STAGES[2],
                 dependency: VERIFIED_OPTIMIZATION_INPUT,
             },
         ],
@@ -336,7 +336,7 @@ pub fn forbidden_rules() -> Vec<Rule> {
     });
     rules.extend(native_stages::rules());
     rules.push(rule(
-        NATIVE_STAGES[4..=8].to_vec(),
+        NATIVE_STAGES[3..=7].to_vec(),
         vec![EARLIER_PROGRAM_FORMS, SEALED_TERMINAL_MODULE],
         "physical planning reads the retained target operations",
     ));
@@ -1544,7 +1544,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         violations.extend(transitive_exact_violations(
             &metadata,
             &[
-                linear_pipeline::NATIVE_STAGES[1],
+                linear_pipeline::NATIVE_STAGES[0],
                 TARGET_BOUND_PROGRAM,
                 "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/proposal",
                 PUBLISHED_RUNTIME_INPUT,
@@ -1646,7 +1646,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         // Native planning now owns trust reconstruction as a private operation.
         violations.extend(dependency_violations(
             &metadata,
-            linear_pipeline::NATIVE_STAGES[1],
+            linear_pipeline::NATIVE_STAGES[0],
             &native_driver_owners[1..],
         )?);
         let mut runtime_owners = vec![
@@ -1732,9 +1732,9 @@ mod tests {
             workspace_root: "/repo".into(),
             packages: vec![
                 pkg("entry-planning", INSTALLATION_BINDING, &key),
-                pkg("frame-planning", linear_pipeline::NATIVE_STAGES[8], &key),
+                pkg("frame-planning", linear_pipeline::NATIVE_STAGES[7], &key),
                 pkg("bound-framed-machine", BOUND_FRAMED_MACHINE, &key),
-                pkg("native-encoding", linear_pipeline::NATIVE_STAGES[9], &key),
+                pkg("native-encoding", linear_pipeline::NATIVE_STAGES[8], &key),
             ],
         };
         let violations = forbidden_dependency_violations(&metadata, &rules).unwrap();
@@ -1759,13 +1759,13 @@ mod tests {
             (CLI_APPLICATION, FRONTEND_OPERATIONS[0], BUILD_COORDINATOR),
             (
                 BUILD_COORDINATOR,
-                linear_pipeline::NATIVE_STAGES[1],
+                linear_pipeline::NATIVE_STAGES[0],
                 PRODUCT_COORDINATOR,
             ),
             (PRODUCT_COORDINATOR, FRONTEND_OPERATIONS[0], PSI_FACADE),
             (
                 "samples/scientific-driver",
-                linear_pipeline::NATIVE_STAGES[1],
+                linear_pipeline::NATIVE_STAGES[0],
                 BUILD_COORDINATOR,
             ),
         ] {
@@ -1890,12 +1890,12 @@ mod tests {
 
     #[test]
     fn only_the_native_driver_runs_omega_stages() {
-        let library = linear_pipeline::NATIVE_STAGES[11];
+        let library = linear_pipeline::NATIVE_STAGES[10];
         let stages = linear_pipeline::NATIVE_STAGES;
         for (owner, dependency, kind, permitted) in [
-            (native_stages::DRIVER, stages[6], None, true),
-            (stages[12], stages[10], None, false),
-            (stages[13], stages[10], None, false),
+            (native_stages::DRIVER, stages[5], None, true),
+            (stages[11], stages[9], None, false),
+            (stages[12], stages[9], None, false),
             (
                 linear_pipeline::PSI_STAGES[7],
                 SOURCE_PROVIDER_PUBLICATION,
@@ -1909,7 +1909,7 @@ mod tests {
                 true,
             ),
             (PACKAGE_MANAGER, SOURCE_PROVIDER_PUBLICATION, None, false),
-            (stages[1], SOURCE_PROVIDER_PUBLICATION, None, false),
+            (stages[0], SOURCE_PROVIDER_PUBLICATION, None, false),
             (
                 "source-rust/subsystems/compiler/psi/execution-inputs/providers",
                 "source-rust/subsystems/compiler/build/evaluation/receipts",
@@ -1928,17 +1928,17 @@ mod tests {
                 None,
                 false,
             ),
-            (library, stages[2], None, false),
-            (library, stages[2], Some("build"), false),
-            (library, stages[2], Some("dev"), true),
-            (PACKAGE_MANAGER, stages[1], None, false),
+            (library, stages[1], None, false),
+            (library, stages[1], Some("build"), false),
+            (library, stages[1], Some("dev"), true),
+            (PACKAGE_MANAGER, stages[0], None, false),
             (PACKAGE_MANAGER, PRODUCT_COORDINATOR, None, false),
             (PACKAGE_MANAGER, native_stages::DRIVER, None, false),
             (PACKAGE_MANAGER, linear_pipeline::SOURCE_DRIVER, None, false),
             (PACKAGE_MANAGER, linear_pipeline::TEXT_READER, None, true),
-            (library, stages[1], None, false),
-            (library, stages[6], None, false),
-            (native_stages::IMAGE_EMISSION, stages[2], None, false),
+            (library, stages[0], None, false),
+            (library, stages[5], None, false),
+            (native_stages::IMAGE_EMISSION, stages[1], None, false),
             (
                 native_stages::PRODUCT_PUBLICATION,
                 native_stages::NATIVE_ARTIFACT,
@@ -1976,23 +1976,23 @@ mod tests {
     fn shared_receipt_consumers_preserve_stage_boundaries() {
         for (owner, dependency, permitted) in [
             (
+                linear_pipeline::NATIVE_STAGES[1],
+                linear_pipeline::NATIVE_STAGES[0],
+                false,
+            ),
+            (
+                linear_pipeline::NATIVE_STAGES[2],
+                linear_pipeline::NATIVE_STAGES[0],
+                false,
+            ),
+            (
                 linear_pipeline::NATIVE_STAGES[2],
                 linear_pipeline::NATIVE_STAGES[1],
                 false,
             ),
             (
                 linear_pipeline::NATIVE_STAGES[3],
-                linear_pipeline::NATIVE_STAGES[1],
-                false,
-            ),
-            (
-                linear_pipeline::NATIVE_STAGES[3],
-                linear_pipeline::NATIVE_STAGES[2],
-                false,
-            ),
-            (
-                linear_pipeline::NATIVE_STAGES[4],
-                linear_pipeline::NATIVE_STAGES[1],
+                linear_pipeline::NATIVE_STAGES[0],
                 false,
             ),
         ] {
@@ -2437,7 +2437,7 @@ mod tests {
                 workspace_root: "/repo".to_owned(),
                 packages: vec![pkg(
                     "selection",
-                    linear_pipeline::NATIVE_STAGES[4],
+                    linear_pipeline::NATIVE_STAGES[3],
                     &[("dependency", dependency, kind)],
                 )],
             };
@@ -2901,10 +2901,10 @@ mod tests {
     fn verified_optimization_input_stays_a_stage_02_to_04_handoff() {
         let rules = forbidden_rules();
         for (owner, permitted) in [
+            (linear_pipeline::NATIVE_STAGES[1], true),
             (linear_pipeline::NATIVE_STAGES[2], true),
-            (linear_pipeline::NATIVE_STAGES[3], true),
             (native_stages::OBJECT_REPLAY, false),
-            (linear_pipeline::NATIVE_STAGES[1], false),
+            (linear_pipeline::NATIVE_STAGES[0], false),
             (PUBLISHED_RUNTIME_INPUT, false),
             (native_stages::IMAGE_EMISSION, false),
             (native_stages::NATIVE_ARTIFACT, false),

@@ -11,8 +11,7 @@ fn recycled(root: &str, path: &str) -> bool {
         .is_ok_and(|relative| relative.iter().any(|component| component == "_recycling"))
 }
 
-pub(super) const NATIVE_STAGES: [&str; 14] = [
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/00_psi-to-admitted-native-inputs",
+pub(super) const NATIVE_STAGES: [&str; 13] = [
     "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/01_admitted-native-inputs-to-target-bound-program",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_target-bound-program-to-abstract-operations",
     "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/04_abstract-operations-to-target-operations",
@@ -75,7 +74,6 @@ fn numbered_stage(dependency: &str) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Phase {
-    NativeAdmission,
     Source(usize),
     Native(usize),
     ProductPublication,
@@ -84,7 +82,6 @@ enum Phase {
 impl Phase {
     fn native_number(self) -> Option<usize> {
         match self {
-            Self::NativeAdmission => Some(0),
             Self::Native(index) => Some(index),
             _ => None,
         }
@@ -104,13 +101,7 @@ fn stage(path: &str) -> Option<Phase> {
     NATIVE_STAGES
         .iter()
         .position(|root| under(path, &[*root]))
-        .map(|index| {
-            if index == 0 {
-                Phase::NativeAdmission
-            } else {
-                Phase::Native(index)
-            }
-        })
+        .map(Phase::Native)
 }
 
 /// The crate that lets a source stage issue its product, the number of the
@@ -604,7 +595,7 @@ mod tests {
         const SOURCE_RECORDS: &str =
             "source-rust/subsystems/compiler/source-to-psi/representations/new-records";
         const ENCODING: &str = "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission";
-        let stage11 = NATIVE_STAGES[9];
+        let stage11 = NATIVE_STAGES[8];
         let publication = PSI_STAGES[7];
         let receipts =
             "source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts";
@@ -615,7 +606,7 @@ mod tests {
                     "records",
                     RECORDS,
                     &[
-                        ("allocation", NATIVE_STAGES[7], None),
+                        ("allocation", NATIVE_STAGES[6], None),
                         ("helper", "helper", None),
                         ("encoding", ENCODING, None),
                     ],
@@ -625,7 +616,7 @@ mod tests {
                     SOURCE_RECORDS,
                     &[("typing", PSI_STAGES[3], None)],
                 ),
-                pkg("helper", "helper", &[("selection", NATIVE_STAGES[5], None)]),
+                pkg("helper", "helper", &[("selection", NATIVE_STAGES[4], None)]),
                 pkg("encoding", ENCODING, &[("stage11", stage11, None)]),
                 pkg("receipts", receipts, &[("publication", publication, None)]),
                 pkg(
@@ -635,10 +626,10 @@ mod tests {
                 ),
                 pkg(
                     "allocation",
-                    NATIVE_STAGES[7],
+                    NATIVE_STAGES[6],
                     &[("records", RECORDS, None)],
                 ),
-                pkg("selection", NATIVE_STAGES[5], &[]),
+                pkg("selection", NATIVE_STAGES[4], &[]),
                 pkg(
                     "typing",
                     PSI_STAGES[3],
@@ -744,7 +735,7 @@ mod tests {
             packages: vec![
                 pkg(
                     "lowering",
-                    NATIVE_STAGES[3],
+                    NATIVE_STAGES[2],
                     &[("sponsor", allowed.owner, None), ("helper", "other", None)],
                 ),
                 pkg(
@@ -842,7 +833,7 @@ mod tests {
         packages.push(pkg(
             "image-emission",
             native_stages::IMAGE_EMISSION,
-            &[(name(NATIVE_STAGES[12]), NATIVE_STAGES[12], None)],
+            &[(name(NATIVE_STAGES[11]), NATIVE_STAGES[11], None)],
         ));
         packages.push(pkg(
             "native-artifact",
@@ -852,16 +843,16 @@ mod tests {
         packages.push(pkg(
             SHARED,
             SHARED,
-            &[(name(NATIVE_STAGES[5]), NATIVE_STAGES[5], None)],
+            &[(name(NATIVE_STAGES[4]), NATIVE_STAGES[4], None)],
         ));
         // Stage 07 links stage 06 both directly and through `shared`.
         let stage_07 = packages
             .iter_mut()
-            .find(|p| p.manifest_path.contains(NATIVE_STAGES[6]))
+            .find(|p| p.manifest_path.contains(NATIVE_STAGES[5]))
             .unwrap();
         stage_07.dependencies.push(Dependency {
-            name: name(NATIVE_STAGES[5]).to_owned(),
-            path: Some(format!("/repo/{}", NATIVE_STAGES[5])),
+            name: name(NATIVE_STAGES[4]).to_owned(),
+            path: Some(format!("/repo/{}", NATIVE_STAGES[4])),
             kind: None,
             features: Vec::new(),
         });
@@ -879,9 +870,9 @@ mod tests {
         .into_iter()
         .filter(|error| error.starts_with("forbidden production dependency"))
         .collect();
-        let stage_06 = name(NATIVE_STAGES[5]);
-        let stage_07_name = name(NATIVE_STAGES[6]);
-        let stage_14 = name(NATIVE_STAGES[12]);
+        let stage_06 = name(NATIVE_STAGES[4]);
+        let stage_07_name = name(NATIVE_STAGES[5]);
+        let stage_14 = name(NATIVE_STAGES[11]);
         for chain in [
             format!(": {stage_07_name} -> {stage_06} "),
             format!(": {stage_07_name} -> shared -> {stage_06} "),
@@ -977,10 +968,10 @@ mod tests {
         edge(TEXT_READER, SHARED, None);
         edge(PSI_STAGES[6], SHARED, None);
         edge(PSI_STAGES[6], PSI_STAGES[5], Some("dev"));
-        edge(NATIVE_STAGES[2], SHARED, None);
-        edge(NATIVE_STAGES[6], SHARED, None);
-        edge(SHARED, NATIVE_STAGES[1], None);
-        edge(NATIVE_STAGES[5], NATIVE_STAGES[7], None);
+        edge(NATIVE_STAGES[1], SHARED, None);
+        edge(NATIVE_STAGES[5], SHARED, None);
+        edge(SHARED, NATIVE_STAGES[0], None);
+        edge(NATIVE_STAGES[4], NATIVE_STAGES[6], None);
         edge(FRONTEND[0], FRONTEND[1], Some("dev"));
         edge(FRONTEND[1], SHARED, Some("build"));
         edge(SHARED, ENCODER, None);

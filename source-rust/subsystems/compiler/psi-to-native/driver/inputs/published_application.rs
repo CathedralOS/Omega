@@ -179,14 +179,9 @@ pub fn review_source_providers(
         target.package_permissions,
         target.semantic_bindings,
     )?;
-    let admitted = native_inputs::admit(authorization.into(), issued).map_err(|error| {
-        vec![
-            Diagnostic::error(error.to_string())
-                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeInputAdmissionFailed),
-        ]
-    })?;
     let selected = provider_realization::bind(provider_realization::PublishedProviderSelection {
-        demand: admitted,
+        authorization: authorization.into(),
+        demand: issued,
         components,
     })?;
     let artifact = selected.published_authorization().shared_artifact();
@@ -422,54 +417,31 @@ fn prepare_issued_program<Publisher>(
     let psi_ops = timings
         .is_enabled()
         .then(|| authorization.artifact().semantic_module().operation_count());
-    let admitted = timings
-        .record_result_counted(
-            StageMeta::new(
-                "Native 00 admission",
-                "IssuedDemand",
-                "AdmittedNativeInputs",
-            ),
-            || native_inputs::admit(authorization, issued),
-            |result| {
-                let input = psi_bytes.unwrap_or(0);
-                match result {
-                    Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
-                        input,
-                        "psi_bytes",
-                        psi_ops.unwrap_or(0),
-                        "psi_ops",
-                    ),
-                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(input, "psi_bytes"),
-                }
-            },
-        )
-        .map_err(|error| {
-            vec![
-                Diagnostic::error(error.to_string())
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeInputAdmissionFailed),
-            ]
-        })?;
     let descriptions = components
         .iter()
         .map(|(&package, supplier)| (package, Arc::clone(&supplier.component)))
         .collect();
     let (terminal, permissions) = timings.record_result_counted(
-        StageMeta::new("Native 01 binding", "AdmittedNativeInputs", "BoundProgram"),
+        StageMeta::new("Native 01 binding", "IssuedDemand", "BoundProgram"),
         || {
             provider_realization::bind(provider_realization::PublishedApplicationBinding {
-                demand: admitted,
+                authorization,
+                demand: issued,
                 settings,
                 components: descriptions,
                 behavior_exclusions,
             })
         },
         |result| {
-            let input = psi_ops.unwrap_or(0);
+            let input = psi_bytes.unwrap_or(0);
             match result {
                 Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
-                    input, "psi_ops", input, "psi_ops",
+                    input,
+                    "psi_bytes",
+                    psi_ops.unwrap_or(0),
+                    "psi_ops",
                 ),
-                Err(_) => artifacts::compile_timings::BoundaryCounts::input(input, "psi_ops"),
+                Err(_) => artifacts::compile_timings::BoundaryCounts::input(input, "psi_bytes"),
             }
         },
     )?;
