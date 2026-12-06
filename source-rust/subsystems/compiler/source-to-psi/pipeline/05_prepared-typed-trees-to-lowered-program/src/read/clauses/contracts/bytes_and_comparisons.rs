@@ -20,7 +20,6 @@ impl Program<'_> {
         predicate: crate::source_state::byte_predicates::ByteSequencePredicate,
         argument: ExpressionHandle,
     ) -> Checked<Proposition> {
-        let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let (root, path, value_type) = self.byte_predicate_subject(id, scope, argument)?;
         let ValueType::Record(row, _, _) = value_type else {
             unreachable!("validated byte carrier")
@@ -33,7 +32,8 @@ impl Program<'_> {
                 return self.fixed_byte_predicate_clause(id, root, path, value_type, predicate);
             }
             _ => {
-                return Err(unserved(
+                return Err(crate::publication::identity(
+                    id,
                     "byte predicate of something that is not a byte view or a byte array",
                 ));
             }
@@ -183,6 +183,7 @@ impl Program<'_> {
             return Ok(None);
         }
         let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let identity = |what: &'static str| crate::publication::identity(id, what);
         self.direct_selection(
             id,
             call.target_symbol,
@@ -210,26 +211,26 @@ impl Program<'_> {
             || call.operational_acknowledgement.acknowledges_suspend
             || call.operational_acknowledgement.acknowledges_block
         {
-            return Err(unavailable(
+            return Err(identity(
                 "float comparison in a contract cannot use a receiver, evidence arguments or another call selection",
             ));
         }
         let meaning = self
             .typed
             .numeric_intrinsic_execution(call.target_symbol)
-            .ok_or_else(|| unavailable("numeric predicate lost its exact declaration meaning"))?;
+            .ok_or_else(|| identity("numeric predicate lost its exact declaration meaning"))?;
         let signature = meaning
             .signature()
-            .ok_or_else(|| unavailable("numeric predicate has no complete scalar signature"))?;
+            .ok_or_else(|| identity("numeric predicate has no complete scalar signature"))?;
         let operand = ScalarType::from_numeric_type(signature.operand)
             .filter(|operand| matches!(operand, ScalarType::IeeeFloat(_)))
-            .ok_or_else(|| unavailable("numeric predicate has no permanent float format"))?;
+            .ok_or_else(|| identity("numeric predicate has no permanent float format"))?;
         let arguments = self
             .typed
             .expression_table
             .expression_handles(call.arguments);
         let [left, right] = arguments else {
-            return Err(unavailable("float comparison needs exactly two arguments"));
+            return Err(identity("float comparison needs exactly two arguments"));
         };
         let (left, left_type) = self
             .clause_term(id, scope, *left, ClauseUse::Scalar(Some(operand)))?
@@ -545,11 +546,17 @@ impl Program<'_> {
             return Err(unserved("mathematical match requires a single subject"));
         };
         if !table.contains_value_capture(subject_capture) {
-            return Err(unserved("mathematical match without its subject"));
+            return Err(crate::publication::identity(
+                id,
+                "mathematical match without its subject",
+            ));
         }
         let capture = table.value_capture(subject_capture);
         if capture.owner != ValueCaptureOwner::Match || capture.definition != match_expr {
-            return Err(unserved("mathematical match without its subject"));
+            return Err(crate::publication::identity(
+                id,
+                "mathematical match without its subject",
+            ));
         }
         let subject = capture.subject;
         let arms = table.match_arms(matched.arms);
@@ -686,10 +693,7 @@ impl Program<'_> {
         {
             let embedded = |term| {
                 IntegerMathTerm::embed(term).ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Contract("embed of a value that is not an integer"),
-                    )
+                    crate::publication::identity(id, "embed of a value that is not an integer")
                 })
             };
             return mathematical_relation(
@@ -806,9 +810,9 @@ impl Program<'_> {
                 }
             }
             _ => {
-                return Err(refuse_at(
+                return Err(crate::publication::identity(
                     id,
-                    Unserved::Contract("unsupported rational comparison operator"),
+                    "unsupported rational comparison operator",
                 ));
             }
         };
@@ -1046,6 +1050,6 @@ pub(super) fn mathematical_relation(
             ],
             id,
         ),
-        _ => Err(refuse_at(id, Unserved::Contract("comparison"))),
+        _ => Err(crate::publication::identity(id, "comparison")),
     }
 }

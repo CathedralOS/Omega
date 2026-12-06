@@ -208,9 +208,7 @@ impl Program<'_> {
             match value_type {
                 ValueType::Scalar(scalar, crate::body::Qualification::NONE) => {
                     let value = semantic_vocabulary::ValueId::new(bound.len() as u64 + 1)
-                        .ok_or_else(|| {
-                            refuse_at(id, Unserved::Contract("formal value identity"))
-                        })?;
+                        .ok_or_else(|| crate::publication::identity(id, "formal value identity"))?;
                     bound.push((parameter.symbol, ScalarTerm::value(value, scalar)));
                 }
                 ValueType::Record(_, crate::body::Qualification::NONE, regions)
@@ -230,7 +228,7 @@ impl Program<'_> {
             }
         }
         let result = semantic_vocabulary::ValueId::new(bound.len() as u64 + 1)
-            .ok_or_else(|| refuse_at(id, Unserved::Contract("result identity")))?;
+            .ok_or_else(|| crate::publication::identity(id, "result identity"))?;
         let returned = Proposition::Equal(
             ScalarTerm::value(result, ScalarType::Boolean),
             ScalarTerm::Boolean(true),
@@ -386,15 +384,12 @@ impl Program<'_> {
             .typed
             .owned_conformance_realization(dispatch.realization_machine)
             .ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Contract("clause dispatch names no implementation row"),
-                )
+                crate::publication::identity(id, "clause dispatch names no implementation row")
             })?;
         if row.requirement != dispatch.requirement {
-            return Err(refuse_at(
+            return Err(crate::publication::identity(
                 id,
-                Unserved::Contract("clause dispatch names another requirement than its row"),
+                "clause dispatch names another requirement than its row",
             ));
         }
         Ok((row.requirement, conformance.symbol))
@@ -610,7 +605,7 @@ impl Program<'_> {
             .values
             .get_mut(identity.right as usize)
             .ok_or_else(|| {
-                refuse_at(id, Unserved::Contract("applied comparison lost its result"))
+                crate::publication::identity(id, "applied comparison lost its result")
             })?;
         stated.operand = ClauseOperand::Scalar(stated_term);
         Ok(Some(Proposition::DeclarationIdentity(identity)))
@@ -630,7 +625,7 @@ impl Program<'_> {
         }) {
             return Ok(known.declaration);
         }
-        let unavailable = |reason| refuse_at(id, Unserved::Contract(reason));
+        let identity = |reason: &'static str| crate::publication::identity(id, reason);
         let mut identities = match self.publication {
             terminal_codec::TerminalPublication::Portable => {
                 terminal_psi::TerminalIdentityTableBuilder::default()
@@ -639,16 +634,16 @@ impl Program<'_> {
         };
         let sources = self
             .exact_toolchain_sources()
-            .map_err(|_| unavailable("a selected operation has no exact toolchain source"))?;
+            .map_err(|_| identity("a selected operation has no exact toolchain source"))?;
         let [supplier, requirement, realization] =
             [supplier, requirement, realization].map(|symbol| {
                 crate::declare::nominal(self.typed, sources, symbol, &mut identities)
-                    .map_err(unavailable)
+                    .map_err(identity)
             });
         let text = |index| {
             identities
                 .text(index)
-                .ok_or_else(|| unavailable("a selected operation has no declaration identity"))
+                .ok_or_else(|| identity("a selected operation has no declaration identity"))
         };
         Ok(ClauseDeclaration::selected(
             text(supplier?)?,
@@ -669,7 +664,7 @@ impl Program<'_> {
         carriers: &[ClauseCarrier],
         result: ValueType,
     ) -> Checked<()> {
-        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let identity = |what: &'static str| crate::publication::identity(id, what);
         let typed = self.typed;
         let result_carrier = match result {
             ValueType::Scalar(ty, _) => ClauseCarrier::Scalar(ty),
@@ -679,12 +674,10 @@ impl Program<'_> {
         let entry = typed
             .machine_by_symbol(member)
             .and_then(|machine| typed.machine_states(machine).first())
-            .ok_or_else(|| unavailable("clause application lost its member's entry"))?;
+            .ok_or_else(|| identity("clause application lost its member's entry"))?;
         let parameters = typed.state_parameters(entry);
         if parameters.len() != carriers.len() {
-            return Err(unavailable(
-                "clause application arity differs from its member",
-            ));
+            return Err(identity("clause application arity differs from its member"));
         }
         let mut values = Vec::with_capacity(carriers.len() + 2);
         let mut scalar_count = 0;
@@ -696,7 +689,7 @@ impl Program<'_> {
             }
             let local_place = |position| -> Checked<ClauseOperand> {
                 let place = semantic_vocabulary::PlaceId::new(position)
-                    .ok_or_else(|| unavailable("formal place identity"))?;
+                    .ok_or_else(|| identity("formal place identity"))?;
                 Ok(ClauseOperand::Input(
                     semantic_vocabulary::StructuralCaseSubject::new(place, Vec::new()),
                 ))
@@ -716,13 +709,13 @@ impl Program<'_> {
                 }
                 (None, ValueType::Scalar(ty, _)) => {
                     if carrier != ClauseCarrier::Scalar(ty) {
-                        return Err(unavailable(
+                        return Err(identity(
                             "clause application differs from its member's input type",
                         ));
                     }
                     scalar_count += 1;
                     let value = semantic_vocabulary::ValueId::new(scalar_count)
-                        .ok_or_else(|| unavailable("formal value identity"))?;
+                        .ok_or_else(|| identity("formal value identity"))?;
                     ClauseOperand::Scalar(ScalarTerm::value(value, ty))
                 }
                 _ => return Ok(()),
@@ -730,7 +723,7 @@ impl Program<'_> {
             values.push(ClauseValue { carrier, operand });
         }
         let applied =
-            u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
+            u32::try_from(values.len()).map_err(|_| identity("clause term table overflow"))?;
         values.push(ClauseValue {
             carrier: result_carrier,
             operand: ClauseOperand::Application {
@@ -742,12 +735,12 @@ impl Program<'_> {
         let returned = match result {
             ValueType::Scalar(ty, _) => {
                 let value = semantic_vocabulary::ValueId::new(scalar_count + 1)
-                    .ok_or_else(|| unavailable("result identity"))?;
+                    .ok_or_else(|| identity("result identity"))?;
                 ClauseOperand::Scalar(ScalarTerm::value(value, ty))
             }
             ValueType::Record(..) => {
                 let place = semantic_vocabulary::PlaceId::new(place_count + 1)
-                    .ok_or_else(|| unavailable("result place identity"))?;
+                    .ok_or_else(|| identity("result place identity"))?;
                 ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
                     place,
                     Vec::new(),
@@ -789,6 +782,7 @@ impl Program<'_> {
         call: &crate::source_state::expression::TableCallExpression,
     ) -> Checked<Proposition> {
         let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let identity = |what: &'static str| crate::publication::identity(id, what);
         let target = call.callback_result_relation;
         let actuals: Vec<ExpressionHandle> = self
             .typed
@@ -799,14 +793,14 @@ impl Program<'_> {
             let bound = self
                 .typed
                 .retained_static_machine_contract(target)
-                .ok_or_else(|| unavailable("callback binder has no retained callable contract"))?
+                .ok_or_else(|| identity("callback binder has no retained callable contract"))?
                 .signature()
                 .clone();
             let req_id = self.binder_requirement(target, &bound, &[])?;
             let req_sig = self
                 .signatures
                 .get(req_id)
-                .ok_or_else(|| unavailable("callback binder lost its lowered signature"))?
+                .ok_or_else(|| identity("callback binder lost its lowered signature"))?
                 .clone();
             if !req_sig.erased.is_empty()
                 || req_sig.borrowed.iter().any(|b| b.access.is_exclusive())
@@ -854,7 +848,7 @@ impl Program<'_> {
                 }
             }
             if actuals.len() + enclosing != expected.len() {
-                return Err(unavailable(
+                return Err(identity(
                     "callback result relation arity differs from its signature",
                 ));
             }
@@ -875,7 +869,7 @@ impl Program<'_> {
                     Ok(actual) => actual,
                     Err(term) => {
                         let index = u32::try_from(values.len())
-                            .map_err(|_| unavailable("clause term table overflow"))?;
+                            .map_err(|_| identity("clause term table overflow"))?;
                         values.push(ClauseValue {
                             carrier: ClauseCarrier::Scalar(term.scalar_type()),
                             operand: ClauseOperand::Scalar(term),
@@ -895,10 +889,10 @@ impl Program<'_> {
                     let (_, (root, path)) = self
                         .shared_borrowed_clause_projection(id, scope, target, projected, actual)?;
                     let ValueType::Record(record, ..) = carrier else {
-                        return Err(unavailable("borrowed callback subject has no storage type"));
+                        return Err(identity("borrowed callback subject has no storage type"));
                     };
                     let index = u32::try_from(values.len())
-                        .map_err(|_| unavailable("clause term table overflow"))?;
+                        .map_err(|_| identity("clause term table overflow"))?;
                     values.push(ClauseValue {
                         carrier: ClauseCarrier::Structural(record),
                         operand: semantic_vocabulary::ProjectedClauseInput { root, path }.operand(),
@@ -910,8 +904,8 @@ impl Program<'_> {
                 };
                 arg_indices.push(operand);
             }
-            let left = u32::try_from(values.len())
-                .map_err(|_| unavailable("clause term table overflow"))?;
+            let left =
+                u32::try_from(values.len()).map_err(|_| identity("clause term table overflow"))?;
             values.push(ClauseValue {
                 carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
                 operand: ClauseOperand::Application {
@@ -919,8 +913,8 @@ impl Program<'_> {
                     arguments: arg_indices,
                 },
             });
-            let right = u32::try_from(values.len())
-                .map_err(|_| unavailable("clause term table overflow"))?;
+            let right =
+                u32::try_from(values.len()).map_err(|_| identity("clause term table overflow"))?;
             values.push(ClauseValue {
                 carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
                 operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
@@ -943,7 +937,7 @@ impl Program<'_> {
         let selected_sig = self
             .signatures
             .get(selected_id)
-            .ok_or_else(|| unavailable("selected callback lost its signature"))?
+            .ok_or_else(|| identity("selected callback lost its signature"))?
             .clone();
         if !selected_sig.erased.is_empty()
             || selected_sig
@@ -960,7 +954,7 @@ impl Program<'_> {
             expected.push(result);
         }
         if actuals.len() != expected.len() {
-            return Err(unavailable(
+            return Err(identity(
                 "callback result relation arity differs from its selected signature",
             ));
         }
@@ -1023,5 +1017,30 @@ impl Program<'_> {
             substituted.push(crate::canonical::canonical_clause(clause, id)?);
         }
         crate::canonical::conjunction(substituted, id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn missing_clause_dispatch_row_refuses_as_foreign_identity() {
+        let typed = crate::source_state::TypedTrees::default();
+        let program = Program::new(&typed, false);
+        let machine = MachineId::new(1).unwrap();
+        let dispatch = crate::source_state::StaticRequirementDispatch {
+            requirement: SymbolHandle::invalid(),
+            realization_machine: SymbolHandle::invalid(),
+            realization_state: SymbolHandle::invalid(),
+            ..Default::default()
+        };
+        let refusal = program.dispatched_row(machine, &dispatch).unwrap_err();
+        assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            refusal.detail,
+            "clause dispatch names no implementation row"
+        );
     }
 }
