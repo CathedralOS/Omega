@@ -581,6 +581,42 @@ machine build(plan: @mutable BuildPlan) {
 }
 
 #[test]
+fn windows_indexed_arguments_preserve_boundaries_and_utf16_errors() {
+    let scratch = TemporaryDirectory::create("omega_indexed_arguments", false).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/arguments/run");
+    let raw = fixtures.join("windows_wide_units");
+    let native = build_target(&raw, host_target(), &scratch.path().join("raw"));
+    let output = Command::new(native).output().unwrap();
+    assert!(
+        output.status.success(),
+        "wide-unit controls: {}",
+        show(&output)
+    );
+
+    let product = fixtures.join("windows_indexed");
+    let arguments = ["notes draft", "", "a\"b", "trail \\", "é😀"];
+    for target in ["windows_x86_64", "windows_arm64"] {
+        let native = build_target(&product, target, &scratch.path().join(target));
+        let psi = Command::new(omega_bin())
+            .env("OMEGA_LIBRARY_ROOT", library_root())
+            .current_dir(&product)
+            .args(["run", "--target", target, "build.omg", "--"])
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(psi.status.success(), "{target} Psi: {}", show(&psi));
+        if target == host_target() {
+            let output = Command::new(native).args(arguments).output().unwrap();
+            assert!(
+                output.status.success(),
+                "{target} native: {}",
+                show(&output)
+            );
+        }
+    }
+}
+
+#[test]
 fn bulk_stdio_pipes_round_trip_large_payloads_native_and_psi() {
     let scratch = TemporaryDirectory::create("omega_prism_bulk_stdio", false).unwrap();
     let app_dir = scratch.path().join("app");

@@ -195,10 +195,9 @@ impl TerminalEffectHandler for LinuxProcessIdentityImport {
     }
 }
 
-const MODELED_WINDOWS_CMDLINE_TOKEN: u128 = 1;
 const MODELED_WINDOWS_CMDLINE: &str = "omega-program.exe";
 
-fn format_windows_cmdline(guest_arguments: &[String]) -> Vec<u8> {
+fn format_windows_cmdline(guest_arguments: &[String]) -> String {
     let mut line = String::from(MODELED_WINDOWS_CMDLINE);
     for arg in guest_arguments {
         line.push(' ');
@@ -232,13 +231,42 @@ fn format_windows_cmdline(guest_arguments: &[String]) -> Vec<u8> {
         }
         line.push('"');
     }
-    line.into_bytes()
+    line
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CommandLineEncoding {
+    Narrow,
+    Wide,
+}
+
+impl CommandLineEncoding {
+    fn unit_bytes(self) -> usize {
+        match self {
+            Self::Narrow => 1,
+            Self::Wide => 2,
+        }
+    }
+
+    fn base(self) -> u128 {
+        match self {
+            Self::Narrow => 1,
+            Self::Wide => 1 << 32,
+        }
+    }
+
+    fn encode(self, line: String) -> Vec<u8> {
+        match self {
+            Self::Narrow => line.into_bytes(),
+            Self::Wide => line.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WindowsCommandLineOperation {
-    GetCommandLineA,
-    CopyCStrA,
+    Get(CommandLineEncoding),
+    Copy(CommandLineEncoding),
 }
 
 impl WindowsCommandLineOperation {
@@ -256,8 +284,22 @@ impl WindowsCommandLineOperation {
             return Ok(None);
         }
         for (export, operation) in [
-            (b"GetCommandLineA".as_slice(), Self::GetCommandLineA),
-            (b"lstrcpynA".as_slice(), Self::CopyCStrA),
+            (
+                b"GetCommandLineA".as_slice(),
+                Self::Get(CommandLineEncoding::Narrow),
+            ),
+            (
+                b"GetCommandLineW".as_slice(),
+                Self::Get(CommandLineEncoding::Wide),
+            ),
+            (
+                b"lstrcpynA".as_slice(),
+                Self::Copy(CommandLineEncoding::Narrow),
+            ),
+            (
+                b"lstrcpynW".as_slice(),
+                Self::Copy(CommandLineEncoding::Wide),
+            ),
         ] {
             let offered = target::normalize_foreign_locator(
                 ForeignLocatorCandidate::PeByName {
@@ -312,7 +354,7 @@ impl WindowsCommandLineImport {
             return Err(invalid());
         }
         let (native_parameters, layout) = match operation {
-            WindowsCommandLineOperation::GetCommandLineA => {
+            WindowsCommandLineOperation::Get(_) => {
                 if !signature.scalar_parameters.is_empty()
                     || !signature.structural_parameters.is_empty()
                     || !declaration.parameter_order.is_empty()
@@ -321,7 +363,7 @@ impl WindowsCommandLineImport {
                 }
                 (Vec::new(), None)
             }
-            WindowsCommandLineOperation::CopyCStrA => {
+            WindowsCommandLineOperation::Copy(_) => {
                 let [formal] = signature.structural_parameters.as_slice() else {
                     return Err(invalid());
                 };
@@ -371,7 +413,12 @@ impl WindowsCommandLineImport {
             u64_type,
             i32_type,
             layout,
-            command_line: format_windows_cmdline(guest_arguments),
+            command_line: match operation {
+                WindowsCommandLineOperation::Get(_) => Vec::new(),
+                WindowsCommandLineOperation::Copy(encoding) => {
+                    encoding.encode(format_windows_cmdline(guest_arguments))
+                }
+            },
         }))
     }
 
@@ -400,8 +447,8 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
             arguments: match self.operation {
-                WindowsCommandLineOperation::GetCommandLineA => &[],
-                WindowsCommandLineOperation::CopyCStrA => &[0],
+                WindowsCommandLineOperation::Get(_) => &[],
+                WindowsCommandLineOperation::Copy(_) => &[0],
             },
         }
     }
@@ -426,16 +473,16 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
             return Err(invalid());
         }
         match self.operation {
-            WindowsCommandLineOperation::GetCommandLineA => {
+            WindowsCommandLineOperation::Get(encoding) => {
                 if !call.arguments.is_empty()
                     || !call.structural_arguments.is_empty()
                     || !storage_buffers.is_empty()
                 {
                     return Err(invalid());
                 }
-                self.u64_result(MODELED_WINDOWS_CMDLINE_TOKEN)
+                self.u64_result(encoding.base())
             }
-            WindowsCommandLineOperation::CopyCStrA => {
+            WindowsCommandLineOperation::Copy(encoding) => {
                 let [
                     TerminalScalarValue::Integer {
                         scalar_type: src_type,
@@ -453,15 +500,22 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                     return Err(invalid());
                 }
                 let max_len = usize::try_from(*max_len).map_err(|_| invalid())?;
-                if *source < MODELED_WINDOWS_CMDLINE_TOKEN {
+                let unit = encoding.unit_bytes();
+                let Some(offset) = source
+                    .checked_sub(encoding.base())
+                    .and_then(|offset| usize::try_from(offset).ok())
+                else {
+                    return self.u64_result(0);
+                };
+                let Some(tail) = self.command_line.get(offset..) else {
+                    return self.u64_result(0);
+                };
+                if !offset.is_multiple_of(unit) {
                     return self.u64_result(0);
                 }
                 let layout = self.layout.as_ref().ok_or_else(invalid)?;
-                let offset =
-                    usize::try_from(*source - MODELED_WINDOWS_CMDLINE_TOKEN).unwrap_or(usize::MAX);
-                let tail = self.command_line.get(offset..).unwrap_or(&[]);
-                let copy_len = tail.len().min(max_len - 1);
-                let write_len = copy_len + 1;
+                let copy_len = (tail.len() / unit).min(max_len - 1) * unit;
+                let write_len = copy_len + unit;
                 let mut captured = CapturedStorage::capture(
                     0,
                     storage_buffers,
@@ -471,7 +525,7 @@ impl TerminalEffectHandler for WindowsCommandLineImport {
                     StorageTransfer::ReplacePrefix,
                 )?;
                 captured.bytes[..copy_len].copy_from_slice(&tail[..copy_len]);
-                captured.bytes[copy_len] = 0;
+                captured.bytes[copy_len..write_len].fill(0);
                 captured.stage(storage_buffers, write_len)?;
                 self.u64_result(*source)
             }
