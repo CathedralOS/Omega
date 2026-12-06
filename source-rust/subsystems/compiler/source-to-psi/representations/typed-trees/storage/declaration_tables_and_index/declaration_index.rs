@@ -1,6 +1,6 @@
 use crate::source_state::declared_bindings::{BindingScope, StateDeclarationIndex};
 use crate::source_state::{constant::ConstDeclaration, data, machine};
-use arena::{Handle, HandleSpan, OwnedIndex};
+use arena::{HandleSpan, OwnedIndex};
 use std::sync::{Arc, OnceLock};
 use symbols::SymbolHandle;
 
@@ -640,74 +640,85 @@ pub(crate) mod tests {
     /// row count, after a same-length symbol edit and after a roster generation
     /// change. Statement edits are not inputs, so they keep the warmed index.
     #[test]
-    fn call_target_index_follows_storage_generation_and_same_length_edits() {
+    fn trait_lookup_follows_storage_generation_and_same_length_edits() {
+        use crate::source_state::signature::StateSignature;
         use crate::source_state::trait_definition::TraitDefinition;
         let first = SymbolHandle::from_parts(21, 1);
         let second = SymbolHandle::from_parts(22, 1);
         let replaced = SymbolHandle::from_parts(23, 1);
-        let trait_row = |symbol| TraitDefinition {
+        let sig_a = SymbolHandle::from_parts(31, 1);
+        let sig_b = SymbolHandle::from_parts(32, 1);
+        let trait_row = |symbol, machines| TraitDefinition {
             symbol,
+            machines,
             ..TraitDefinition::default()
         };
-        let agrees = |program: &TypedTrees, symbols: &[SymbolHandle]| {
-            let cold = program.build_call_target_index();
-            for symbol in symbols {
-                assert_eq!(
-                    program.with_call_target_index(|index| {
-                        index.trait_by_symbol.get(symbol).copied()
-                    }),
-                    cold.trait_by_symbol.get(symbol).copied()
-                );
-            }
-        };
-        let symbols = [first, second, replaced];
         let mut program = TypedTrees::default();
+        let sig_span = program.tables.trait_machine_signatures.insert_many([
+            StateSignature {
+                symbol: sig_a,
+                ..StateSignature::default()
+            },
+            StateSignature {
+                symbol: sig_b,
+                ..StateSignature::default()
+            },
+        ]);
         let mut roster = arena::HandleSpan::empty();
         program
             .tables
             .traits
-            .append_to_span(&mut roster, trait_row(first));
+            .append_to_span(&mut roster, trait_row(first, arena::HandleSpan::empty()));
         program
             .tables
             .traits
-            .append_to_span(&mut roster, trait_row(second));
+            .append_to_span(&mut roster, trait_row(second, sig_span));
         program.roots.traits = roster;
-        agrees(&program, &symbols);
-        assert_eq!(
-            program.with_call_target_index(|index| index.trait_by_symbol.get(&second).copied()),
-            Some(1)
-        );
-
-        let warmed = program.call_target_scope();
-        program
-            .statement_table
-            .insert(crate::source_state::statement::StatementNode::default());
-        assert!(program.call_target_scope() == warmed);
+        assert_eq!(program.trait_position_by_symbol(first), Some(0));
+        assert_eq!(program.trait_position_by_symbol(second), Some(1));
+        assert_eq!(program.trait_signature_position(sig_a), Some((1, 0)));
+        assert_eq!(program.trait_signature_position(sig_b), Some((1, 1)));
 
         let mut replacement = arena::Arena::default();
         let mut replacement_roster = arena::HandleSpan::empty();
-        replacement.append_to_span(&mut replacement_roster, trait_row(replaced));
-        replacement.append_to_span(&mut replacement_roster, trait_row(second));
+        replacement.append_to_span(
+            &mut replacement_roster,
+            trait_row(replaced, arena::HandleSpan::empty()),
+        );
+        replacement.append_to_span(&mut replacement_roster, trait_row(second, sig_span));
         assert_eq!(replacement_roster, roster);
         program.tables.traits = replacement.into();
-        agrees(&program, &symbols);
-        assert_eq!(
-            program.with_call_target_index(|index| index.trait_by_symbol.get(&first).copied()),
-            None
-        );
+        assert_eq!(program.trait_position_by_symbol(first), None);
+        assert_eq!(program.trait_position_by_symbol(replaced), Some(0));
+        assert_eq!(program.trait_signature_position(sig_b), Some((1, 1)));
 
         program.tables.traits.get_mut(roster.start()).symbol = first;
-        agrees(&program, &symbols);
-        assert_eq!(
-            program.with_call_target_index(|index| index.trait_by_symbol.get(&first).copied()),
-            Some(0)
-        );
+        assert_eq!(program.trait_position_by_symbol(first), Some(0));
+        assert_eq!(program.trait_position_by_symbol(replaced), None);
 
+        program
+            .tables
+            .trait_machine_signatures
+            .get_mut(sig_span.start())
+            .symbol = replaced;
+        assert_eq!(program.trait_signature_position(sig_a), None);
+        assert_eq!(program.trait_signature_position(replaced), Some((1, 0)));
+
+        let rebased = arena::Arena::from_storage(
+            TraitDefinition::default(),
+            program.tables.traits.stored_values().cloned().collect(),
+            None,
+            2,
+            true,
+        )
+        .unwrap();
+        program.tables.traits = rebased.into();
         program.roots.traits = arena::HandleSpan::from_parts(
             arena::Handle::from_parts(roster.start().arena_index(), 2),
             roster.count(),
         );
-        assert!(program.call_target_scope() != warmed);
+        assert_eq!(program.trait_position_by_symbol(first), Some(0));
+        assert_eq!(program.trait_signature_position(sig_b), Some((1, 1)));
     }
 
     /// The data-member scope names the complete roster, so a roster at the same
@@ -1169,28 +1180,6 @@ pub(crate) mod tests {
 
 type StatePositionIndex = SymbolRows<(u32, u32)>;
 
-/// Every input the call-target index reads: each arena's freshness stamp and the
-/// complete machine and trait rosters, generation included. Statement and expression
-/// storage is absent, so body edits keep this signature-only index.
-pub(crate) type CallTargetScope = (
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    HandleSpan<machine::Machine>,
-    HandleSpan<crate::source_state::trait_definition::TraitDefinition>,
-);
-
-#[derive(Clone, Default)]
-pub struct CallTargetIndex {
-    pub boundary_machine_by_state: arena::HandleKeyMap<SymbolHandle, u32>,
-    pub parameter_signature: arena::HandleKeyMap<SymbolHandle, (u32, u32)>,
-    pub trait_by_symbol: arena::HandleKeyMap<SymbolHandle, u32>,
-    pub trait_signature: arena::HandleKeyMap<SymbolHandle, (u32, u32)>,
-    pub parameter_contract: arena::HandleKeyMap<SymbolHandle, Handle<data::TypeParameter>>,
-}
-
 /// Frozen trees and their unchanged projections share each lookup table.
 /// Record the source identities at freeze and fill a table on its first read.
 struct PublishedConstantRows {
@@ -1220,7 +1209,6 @@ pub struct DeclarationIndexes {
     states: OwnedIndex<StatePositionIndex, (u64, u64, HandleSpan<machine::Machine>)>,
     pub(crate) state_declarations: OwnedIndex<StateDeclarationIndex, BindingScope>,
     data_members: OwnedIndex<DataMemberIndex, DataMemberScope>,
-    call_targets: OwnedIndex<CallTargetIndex, CallTargetScope>,
 }
 
 impl PartialEq for DeclarationIndexes {
@@ -1246,14 +1234,12 @@ impl crate::source_state::TypedTrees {
         self.with_data_members(|_| ());
         self.declaration_indexes.constants = (!self.roots.const_declarations.is_empty())
             .then(|| Arc::new(PublishedConstantRows::from_program(self)));
-        self.with_call_target_index(|_| ());
         let indexes = &mut self.declaration_indexes;
         indexes
             .state_declarations
             .seal_with(StateDeclarationIndex::densify);
         indexes.states.seal_with(SymbolRows::densify);
         indexes.data_members.seal_with(DataMemberIndex::densify);
-        indexes.call_targets.seal();
     }
 
     pub(crate) fn unseal_declaration_indexes(&mut self) {
@@ -1262,7 +1248,6 @@ impl crate::source_state::TypedTrees {
         indexes.states.unseal();
         indexes.data_members.unseal();
         indexes.constants = None;
-        indexes.call_targets.unseal();
     }
 
     pub fn machine_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
@@ -1568,73 +1553,50 @@ impl crate::source_state::TypedTrees {
             .first_position_for_symbol(self.roots.domain_definitions, symbol)
     }
 
-    pub fn with_call_target_index<R>(&self, run: impl FnOnce(&CallTargetIndex) -> R) -> R {
-        self.declaration_indexes.call_targets.with(
-            self.call_target_scope(),
-            || self.build_call_target_index(),
-            run,
-        )
+    pub fn trait_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
+        self.tables
+            .traits
+            .first_position_for_symbol(self.roots.traits, symbol)
     }
 
-    pub(crate) fn call_target_scope(&self) -> CallTargetScope {
-        (
-            self.tables.machines.revision(),
-            self.tables.machine_states.revision(),
-            self.tables.data_type_parameters.revision(),
-            self.tables.traits.revision(),
-            self.tables.trait_machine_signatures.revision(),
-            self.roots.machines,
-            self.roots.traits,
-        )
-    }
-
-    fn build_call_target_index(&self) -> CallTargetIndex {
-        let mut index = CallTargetIndex::default();
-        for (machine_index, machine) in self.machines().iter().enumerate() {
-            if machine.supply_mode.is_boundary_declaration() {
-                for state in self.machine_states(machine) {
-                    index
-                        .boundary_machine_by_state
-                        .entry(state.symbol)
-                        .or_insert(machine_index as u32);
+    pub fn trait_signature_position(&self, symbol: SymbolHandle) -> Option<(usize, usize)> {
+        use crate::source_state::spelled_declarations::roster_offset;
+        let candidates = self
+            .tables
+            .trait_machine_signatures
+            .handles_for_symbol(symbol);
+        if candidates.is_empty() {
+            return None;
+        }
+        let trait_roster = self.roots.traits;
+        let live_traits = self.tables.traits.span_or_empty(trait_roster).len() as u32;
+        if live_traits == 0 {
+            return None;
+        }
+        let mut best: Option<(u32, u32)> = None;
+        for &sig_handle in candidates {
+            for &trait_handle in self.tables.traits.traits_owning_signature(sig_handle) {
+                let Some(trait_offset) = roster_offset(trait_roster, live_traits, trait_handle)
+                else {
+                    continue;
+                };
+                let trait_def = self.tables.traits.get(trait_handle);
+                let live_sigs = self
+                    .tables
+                    .trait_machine_signatures
+                    .span_or_empty(trait_def.machines)
+                    .len() as u32;
+                let Some(sig_offset) = roster_offset(trait_def.machines, live_sigs, sig_handle)
+                else {
+                    continue;
+                };
+                let pair = (trait_offset, sig_offset);
+                if best.is_none_or(|current| pair < current) {
+                    best = Some(pair);
                 }
             }
-            for (parameter_index, parameter) in
-                self.machine_type_parameters(machine).iter().enumerate()
-            {
-                if matches!(parameter.kind, data::TypeParameterKind::Machine { .. }) {
-                    index
-                        .parameter_signature
-                        .entry(parameter.symbol)
-                        .or_insert((machine_index as u32, parameter_index as u32));
-                }
-            }
         }
-        for (trait_index, trait_definition) in self.traits().iter().enumerate() {
-            index
-                .trait_by_symbol
-                .entry(trait_definition.symbol)
-                .or_insert(trait_index as u32);
-            for (signature_index, signature) in self
-                .trait_machine_signatures(trait_definition)
-                .iter()
-                .enumerate()
-            {
-                index
-                    .trait_signature
-                    .entry(signature.symbol)
-                    .or_insert((trait_index as u32, signature_index as u32));
-            }
-        }
-        for (handle, parameter) in self.data_type_parameters.iter() {
-            if matches!(parameter.kind, data::TypeParameterKind::Machine { .. }) {
-                index
-                    .parameter_contract
-                    .entry(parameter.symbol)
-                    .or_insert(handle);
-            }
-        }
-        index
+        best.map(|(trait_offset, sig_offset)| (trait_offset as usize, sig_offset as usize))
     }
 
     pub fn domain_positions_for_symbol(&self, symbol: SymbolHandle) -> Vec<usize> {

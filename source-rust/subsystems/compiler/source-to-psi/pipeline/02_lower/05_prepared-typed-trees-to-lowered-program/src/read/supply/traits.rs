@@ -2082,9 +2082,11 @@ mod parent_contract_tests {
                 installation_bound: false,
             },
         );
-        let signature = typed.trait_machine_signatures.get_mut(machines.start());
-        signature.service_reach_row = no_services;
-        signature.contract_axes = language_core::CallableContractAxes::CLOSED_NONE;
+        {
+            let mut signature = typed.trait_machine_signatures.get_mut(machines.start());
+            signature.service_reach_row = no_services;
+            signature.contract_axes = language_core::CallableContractAxes::CLOSED_NONE;
+        }
         let mut program = Program::new(&typed, false);
         program.selected_declarations(context, &[boundary]).unwrap();
         assert_eq!(program.services.len(), 1);

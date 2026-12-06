@@ -43,10 +43,10 @@ pub struct TypedTreeTables {
     pub machine_trait_conformances: arena::RootedArena<machine::TraitConformance>,
     pub machine_states: arena::RootedArena<crate::source_state::state::State>,
     pub state_parameters: arena::RootedArena<signature::StateParameter>,
-    pub traits: arena::RootedArena<trait_definition::TraitDefinition>,
+    pub traits: TraitDeclarationTable,
     pub conformances: arena::RootedArena<trait_definition::Conformance>,
     pub trait_requirements: arena::RootedArena<trait_definition::TraitRequirement>,
-    pub trait_machine_signatures: arena::RootedArena<signature::StateSignature>,
+    pub trait_machine_signatures: TraitSignatureTable,
     pub trait_fields: arena::RootedArena<data::DataField>,
     pub(crate) applied_callable_signatures: callable_applications::AppliedCallableTable,
     pub(crate) callable_substitutions:

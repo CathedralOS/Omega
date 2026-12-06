@@ -22,6 +22,8 @@ pub(crate) mod table_reads;
 
 pub(crate) mod trait_and_machine_tables;
 
+pub(crate) mod trait_declarations;
+
 pub(crate) mod type_parameters;
 
 pub(crate) mod type_reference_queries;
