@@ -1,11 +1,13 @@
 use crate::register_model::units_of;
 use register_model::RegisterConstraintKey;
 use selected_instructions::ControlRegister;
+use selected_instructions::FxStateOperation;
 use selected_instructions::GlobalDescriptorTableOperation as DescriptorOperation;
 use selected_instructions::InterruptControlKind;
 use selected_instructions::MachineAlternativeFamily as Family;
 use selected_instructions::MachineBarrier;
 use selected_instructions::MachineEffectDeclaration;
+use selected_instructions::MachineEncodedControlEffect;
 use selected_instructions::MachineEncodedEffects;
 use selected_instructions::MachineEncodedMemoryEffect;
 use selected_instructions::MachineEncodedStackEffect;
@@ -15,6 +17,7 @@ use selected_instructions::MachineSemanticKind as Semantic;
 use selected_instructions::MachineSizeKnowledge;
 use selected_instructions::MachineTrapBehavior;
 use selected_instructions::MemoryFenceKind;
+use selected_instructions::PrivilegeExitKind;
 use selected_instructions::RegisterOperation as Operation;
 use selected_instructions::RegisterTargetApplicability;
 use selected_instructions::SegmentRegister;
@@ -30,6 +33,14 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
         }
         Operation::GlobalDescriptorTable(DescriptorOperation::Store) => {
             Semantic::GlobalDescriptorTableStore
+        }
+        Operation::FxState(FxStateOperation::Save) => Semantic::FxStateSave,
+        Operation::FxState(FxStateOperation::Restore) => Semantic::FxStateRestore,
+        Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturn) => {
+            Semantic::PrivilegeInterruptReturn
+        }
+        Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => {
+            Semantic::PrivilegeSystemReturn
         }
         Operation::TaskRegisterActivate => Semantic::TaskRegisterActivate,
         Operation::TaskRegisterRead => Semantic::TaskRegisterRead,
@@ -65,6 +76,14 @@ pub fn operation(semantic: Semantic) -> Option<Operation> {
         Semantic::GlobalDescriptorTableStore => {
             Operation::GlobalDescriptorTable(DescriptorOperation::Store)
         }
+        Semantic::FxStateSave => Operation::FxState(FxStateOperation::Save),
+        Semantic::FxStateRestore => Operation::FxState(FxStateOperation::Restore),
+        Semantic::PrivilegeInterruptReturn => {
+            Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturn)
+        }
+        Semantic::PrivilegeSystemReturn => {
+            Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn)
+        }
         Semantic::TaskRegisterActivate => Operation::TaskRegisterActivate,
         Semantic::TaskRegisterRead => Operation::TaskRegisterRead,
         Semantic::CodeSegmentReload => Operation::SegmentReload(SegmentReload::Code),
@@ -91,7 +110,14 @@ pub fn scratch(operation: Operation) -> &'static [&'static str] {
     match operation {
         Operation::SystemRead(SystemRegister::Control(_)) => &["r10", "r15"],
         Operation::SystemWrite(SystemRegister::Control(_)) => &["rax", "r10", "r11", "r15"],
-        Operation::GlobalDescriptorTable(_) => &["r10"],
+        Operation::GlobalDescriptorTable(_) | Operation::FxState(FxStateOperation::Save) => {
+            &["r10"]
+        }
+        Operation::FxState(FxStateOperation::Restore) => &[
+            "r10", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9",
+            "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+        ],
+        Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => &["rcx", "r10", "r11"],
         Operation::TaskRegisterActivate => &["r9", "r10", "r11", "condition_flags"],
         Operation::SegmentReload(SegmentReload::Code) => &["r9", "r10", "condition_flags"],
         Operation::SegmentReload(SegmentReload::Data) => {
@@ -210,6 +236,29 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
                 byte_count: 10,
             };
         }
+        Operation::FxState(FxStateOperation::Save) => {
+            encoded.implicit_unit_uses = units_of(&["mxcsr"]);
+            encoded.memory = MachineEncodedMemoryEffect::WriteFixedPointerV1 {
+                pointer_operand: 0,
+                byte_count: 512,
+            };
+        }
+        Operation::FxState(FxStateOperation::Restore) => {
+            encoded.implicit_unit_defs = units_of(&["mxcsr"]);
+            encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 0,
+                byte_count: 512,
+            };
+        }
+        Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturn) => {
+            encoded.implicit_unit_uses = units_of(&["rsp"]);
+            encoded.implicit_unit_defs = units_of(&["rflags", "rsp"]);
+            encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
+        }
+        Operation::PrivilegeExit(PrivilegeExitKind::SystemReturn) => {
+            encoded.implicit_unit_defs = units_of(&["rflags"]);
+            encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
+        }
         _ => {}
     }
     if matches!(operation, Operation::InterruptControl(_)) {
@@ -242,9 +291,13 @@ pub fn declaration(
             MachineMemoryEffect::SegmentDescriptorReloadV1
         } else if operation == Operation::TaskRegisterActivate {
             MachineMemoryEffect::TaskRegisterActivationV1
-        } else if operation == Operation::GlobalDescriptorTable(DescriptorOperation::Load) {
+        } else if operation == Operation::GlobalDescriptorTable(DescriptorOperation::Load)
+            || operation == Operation::FxState(FxStateOperation::Restore)
+        {
             MachineMemoryEffect::ReadPointerV1
-        } else if operation == Operation::GlobalDescriptorTable(DescriptorOperation::Store) {
+        } else if operation == Operation::GlobalDescriptorTable(DescriptorOperation::Store)
+            || operation == Operation::FxState(FxStateOperation::Save)
+        {
             MachineMemoryEffect::WritePointerV1
         } else {
             MachineMemoryEffect::NoneV1

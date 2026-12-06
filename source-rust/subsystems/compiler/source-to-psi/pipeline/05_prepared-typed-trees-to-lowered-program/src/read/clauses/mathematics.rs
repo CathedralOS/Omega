@@ -11,8 +11,18 @@ use crate::source_state::mathematical::{
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use semantic_vocabulary::{MachineId, Proposition};
 use symbols::{BuiltinFunction, BuiltinTypeMember, FixedCoreDeclaration, SymbolHandle};
-use terminal_check_tables::Checked;
+use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason, RefusalSite};
 use terminal_psi::MathematicalPredicateBody;
+
+fn foreign(id: MachineId, detail: impl Into<String>) -> Refusal {
+    Refusal {
+        reason: RefusalReason::ForeignIdentity,
+        site: RefusalSite::Machine(id, Construct::Machine),
+        source_span: None,
+        detail: detail.into(),
+        obligation: None,
+    }
+}
 
 use crate::Unserved;
 use crate::read::clause_terms::ClauseUse;
@@ -231,17 +241,15 @@ impl<'t> Program<'t> {
         definition: &MathematicalDefinition,
         call: &TableCallExpression,
     ) -> Checked<()> {
-        let unserved = || {
-            refuse_at(
+        let invalid = || {
+            foreign(
                 id,
-                Unserved::Contract(
-                    "mathematical application differs from its retained type arguments",
-                ),
+                "mathematical application differs from its retained type arguments",
             )
         };
-        let applied = definition.application.as_ref().ok_or_else(unserved)?;
+        let applied = definition.application.as_ref().ok_or_else(invalid)?;
         if !definition.binders.is_empty() {
-            return Err(unserved());
+            return Err(invalid());
         }
         let table = &self.typed.expression_table;
         if call.machine_arguments.is_empty() && !call.authored_machine_application.is_valid() {
@@ -260,7 +268,7 @@ impl<'t> Program<'t> {
         if !matches(&call.machine_arguments)
             || !table.static_machine_application_is_valid(call.authored_machine_application)
         {
-            return Err(unserved());
+            return Err(invalid());
         }
         let written = table.static_machine_application(call.authored_machine_application);
         if written.registration_operation != applied.template
@@ -277,7 +285,7 @@ impl<'t> Program<'t> {
             || !written.bindings.is_empty()
             || !written.lifetime_bindings.is_empty()
         {
-            return Err(unserved());
+            return Err(invalid());
         }
         for argument in &call.machine_arguments {
             self.static_argument_selections(id, argument)?;
@@ -332,6 +340,7 @@ impl<'t> Program<'t> {
         call: &TableCallExpression,
     ) -> Checked<MathematicalPredicateBody> {
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         let (definition_index, definition) = self
             .mathematical_definition(call.target_symbol)
             .ok_or_else(|| {
@@ -362,7 +371,11 @@ impl<'t> Program<'t> {
             Vec::new()
         } else if binders.is_empty() {
             if !call.machine_arguments.is_empty() {
-                return Err(unserved("open mathematical premise application"));
+                return Err(crate::reject(
+                    id,
+                    no_span,
+                    "mathematical definition takes no static arguments",
+                ));
             }
             self.applies_nothing(
                 id,
@@ -384,7 +397,11 @@ impl<'t> Program<'t> {
                 .checked_sub(call.machine_arguments.len())
                 .filter(|&missing| missing <= leading_levels)
                 .ok_or_else(|| {
-                    unserved("mathematical premise without an argument for each binder")
+                    crate::reject(
+                        id,
+                        no_span,
+                        "mathematical premise without an argument for each binder",
+                    )
                 })?;
             let matched_binders = &binders[elided..];
             let mut bound = Vec::with_capacity(matched_binders.len());
@@ -442,7 +459,9 @@ impl<'t> Program<'t> {
                                     .find(|(bound, _)| *bound == arg_symbol)
                                 {
                                     if term.scalar_type() != *scalar {
-                                        return Err(unserved(
+                                        return Err(crate::reject(
+                                            id,
+                                            no_span,
                                             "mathematical premise value binder carrier differs",
                                         ));
                                     }
@@ -452,7 +471,9 @@ impl<'t> Program<'t> {
                                         logical.symbol_input(arg_symbol)?
                                 {
                                     if leaf_scalar != *scalar {
-                                        return Err(unserved(
+                                        return Err(crate::reject(
+                                            id,
+                                            no_span,
                                             "mathematical premise value binder carrier differs",
                                         ));
                                     }
@@ -478,7 +499,9 @@ impl<'t> Program<'t> {
                                 && !argument.type_reference.is_valid()
                                 && argument.application.is_none())
                         {
-                            return Err(unserved(
+                            return Err(crate::reject(
+                                id,
+                                no_span,
                                 "mathematical premise type binder without a type argument",
                             ));
                         }
@@ -552,11 +575,18 @@ impl<'t> Program<'t> {
             call.authored_call_selection,
             call.authored_call_binding,
         )?;
+        if call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(crate::reject(
+                id,
+                no_span,
+                "mathematical premise application cannot acknowledge suspend or block",
+            ));
+        }
         if call.requirement_application.is_valid()
             || call.exact_coercion_target.is_valid()
             || call.build_selection.is_valid()
-            || call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
             || call.static_machine_parameter.is_valid()
             || call.static_requirement_dispatch.is_some()
             || call.quotient_operation.is_some()
@@ -565,7 +595,8 @@ impl<'t> Program<'t> {
             || call.layout_query.is_some()
             || call.native_code_layout.is_some()
         {
-            return Err(unserved(
+            return Err(foreign(
+                id,
                 "mathematical premise has an unformed special application",
             ));
         }
@@ -576,15 +607,21 @@ impl<'t> Program<'t> {
             .expression_handles(call.arguments);
         if parameters.len() != definition.parameters.len()
             || arguments.len() != call.arguments.len()
-            || parameters.len() != arguments.len()
         {
-            return Err(unserved("mathematical premise argument correspondence"));
+            return Err(foreign(id, "mathematical premise span is out of bounds"));
+        }
+        if parameters.len() != arguments.len() {
+            return Err(crate::reject(
+                id,
+                no_span,
+                "mathematical premise applied to the wrong number of arguments",
+            ));
         }
         bound.reserve(parameters.len());
         let mut record_arguments = Vec::new();
         for (parameter, argument) in parameters.iter().zip(arguments) {
             if !self.typed.mathematical_types.is_valid(parameter.ty) {
-                return Err(unserved("mathematical premise input has no formed type"));
+                return Err(foreign(id, "mathematical premise input has no formed type"));
             }
             let MathematicalType::Ordinary(reference) = self.typed.mathematical_type(parameter.ty)
             else {
@@ -662,7 +699,18 @@ impl<'t> Program<'t> {
                     if actual
                         != crate::body::ValueType::Scalar(scalar, crate::body::Qualification::NONE)
                     {
-                        return Err(unserved("mathematical premise input carrier differs"));
+                        if actual.qualified(crate::body::Qualification::NONE)
+                            != Some(crate::body::ValueType::plain(scalar))
+                        {
+                            return Err(crate::reject(
+                                id,
+                                crate::SourceOrigin::of(
+                                    self.typed.expression_table.source_span(*argument),
+                                ),
+                                "mathematical premise input carrier differs",
+                            ));
+                        }
+                        return Err(unserved("qualified mathematical premise input"));
                     }
                     bound.push((parameter.symbol, term));
                 }
@@ -686,7 +734,13 @@ impl<'t> Program<'t> {
                         _ => None,
                     };
                     if actual_type != Some(expected_type) {
-                        return Err(unserved("mathematical premise abstract input differs"));
+                        return Err(crate::reject(
+                            id,
+                            crate::SourceOrigin::of(
+                                self.typed.expression_table.source_span(*argument),
+                            ),
+                            "mathematical premise abstract input differs",
+                        ));
                     }
                     actual_inputs.bind_abstract_value(parameter.symbol, expected_type);
                 }
@@ -732,8 +786,10 @@ impl<'t> Program<'t> {
         codomain: crate::source_state::mathematical::MathematicalTypeHandle,
     ) -> Checked<Proposition> {
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         if !self.typed.mathematical_types.is_valid(codomain) {
-            return Err(unserved(
+            return Err(foreign(
+                id,
                 "mathematical evidence field has no formed codomain",
             ));
         }
@@ -768,8 +824,18 @@ impl<'t> Program<'t> {
                     .expression_table
                     .expression_handles(arguments)
                     .to_vec();
+                if parameters.len() != definition.parameters.len()
+                    || arg_handles.len() != arguments.len()
+                {
+                    return Err(foreign(
+                        id,
+                        "mathematical evidence codomain span is out of bounds",
+                    ));
+                }
                 if parameters.len() != arg_handles.len() {
-                    return Err(unserved(
+                    return Err(crate::reject(
+                        id,
+                        no_span,
                         "mathematical evidence codomain argument count differs from predicate",
                     ));
                 }
@@ -777,7 +843,10 @@ impl<'t> Program<'t> {
                 let actual_inputs = MathematicalInputs::empty();
                 for (parameter, argument) in parameters.iter().zip(arg_handles) {
                     if !self.typed.mathematical_types.is_valid(parameter.ty) {
-                        return Err(unserved("mathematical predicate input has no formed type"));
+                        return Err(foreign(
+                            id,
+                            "mathematical predicate input has no formed type",
+                        ));
                     }
                     let MathematicalType::Ordinary(reference) =
                         self.typed.mathematical_type(parameter.ty)
@@ -796,7 +865,18 @@ impl<'t> Program<'t> {
                     if actual
                         != crate::body::ValueType::Scalar(scalar, crate::body::Qualification::NONE)
                     {
-                        return Err(unserved("mathematical predicate input carrier differs"));
+                        if actual.qualified(crate::body::Qualification::NONE)
+                            != Some(crate::body::ValueType::plain(scalar))
+                        {
+                            return Err(crate::reject(
+                                id,
+                                crate::SourceOrigin::of(
+                                    self.typed.expression_table.source_span(argument),
+                                ),
+                                "mathematical predicate input carrier differs",
+                            ));
+                        }
+                        return Err(unserved("qualified mathematical predicate input"));
                     }
                     bound.push((parameter.symbol, term));
                 }
@@ -840,16 +920,47 @@ impl<'t> Program<'t> {
         definition: &MathematicalDefinition,
         body: MathematicalBody,
     ) -> Checked<MathematicalPredicateBody> {
-        if let MathematicalBody::DependentArrow { binders, body } = body {
-            return self.dependent_arrow_body(id, scope, binders, body);
-        }
-        let MathematicalBody::Definition(expression) = body else {
-            return Err(refuse_at(
+        let sort = self.predicate_result(definition).ok_or_else(|| {
+            refuse_at(
+                id,
+                Unserved::Contract("mathematical body without a predicate result"),
+            )
+        })?;
+        match body {
+            MathematicalBody::Definition(expression) => {
+                self.predicate_expression(id, scope, expression, sort)
+            }
+            MathematicalBody::DependentArrow { binders, body } => {
+                // The scalar arrow reader forms a family of identities between
+                // witnesses. Its codomain keeps identity's proof-relevant sort.
+                let formed = self.dependent_arrow_body(id, scope, binders, body)?;
+                self.check_predicate_sort(id, body, FixedCoreDeclaration::Type, sort)?;
+                Ok(formed)
+            }
+            MathematicalBody::Assumption => Err(refuse_at(
                 id,
                 Unserved::Contract("uninterpreted mathematical premise theory"),
-            ));
+            )),
+        }
+    }
+
+    pub(in crate::read) fn predicate_expression(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
+        expected: FixedCoreDeclaration,
+    ) -> Checked<MathematicalPredicateBody> {
+        let table = &self.typed.expression_table;
+        let callee = match table.expression(expression) {
+            ExpressionNode::Call(call) => Some(call.target_symbol),
+            ExpressionNode::Name(name) if name.static_application.is_valid() => Some(name.symbol),
+            _ => None,
         };
-        if self.predicate_result(definition) != Some(FixedCoreDeclaration::Type) {
+        if let Some(actual) = callee.and_then(|symbol| self.application_result_sort(symbol)) {
+            self.check_predicate_sort(id, expression, actual, expected)?;
+        }
+        if expected == FixedCoreDeclaration::Strict {
             return self
                 .clause(id, scope, expression)
                 .map(MathematicalPredicateBody::Proposition);
@@ -952,6 +1063,35 @@ impl<'t> Program<'t> {
         }
     }
 
+    /// Contracts may state either sort as a proposition. Read the result of
+    /// an application from its declaration before expansion erases that sort.
+    fn application_result_sort(&self, callee: SymbolHandle) -> Option<FixedCoreDeclaration> {
+        match self.typed.symbols.fixed_core_declaration_for_symbol(callee) {
+            Some(FixedCoreDeclaration::Identity | FixedCoreDeclaration::Box) => {
+                Some(FixedCoreDeclaration::Type)
+            }
+            Some(FixedCoreDeclaration::Squash) => Some(FixedCoreDeclaration::Strict),
+            _ => self.mathematical_definition_sort(callee),
+        }
+    }
+
+    pub(in crate::read) fn check_predicate_sort(
+        &self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        actual: FixedCoreDeclaration,
+        expected: FixedCoreDeclaration,
+    ) -> Checked<()> {
+        if actual == expected {
+            return Ok(());
+        }
+        Err(crate::reject(
+            id,
+            crate::SourceOrigin::of(self.typed.expression_table.source_span(expression)),
+            format!("mathematical expression has sort {actual:?}, expected {expected:?}"),
+        ))
+    }
+
     pub(in crate::read) fn mathematical_definition_sort(
         &self,
         symbol: SymbolHandle,
@@ -975,7 +1115,7 @@ impl<'t> Program<'t> {
             .typed
             .mathematical_definitions()
             .get(definition_index)
-            .ok_or_else(|| unserved("mathematical predicate has no source declaration"))?;
+            .ok_or_else(|| foreign(id, "mathematical predicate has no source declaration"))?;
         if !self
             .typed
             .symbols
@@ -985,7 +1125,10 @@ impl<'t> Program<'t> {
             || self.typed.symbols.get(definition.symbol).kind
                 != symbols::SymbolKind::MathematicalDefinition
         {
-            return Err(unserved("mathematical predicate has no exact declaration"));
+            return Err(foreign(
+                id,
+                "mathematical predicate has no exact declaration",
+            ));
         }
         // A for-every definition is read where it is applied, with the
         // written arguments for its formals (`universal_application`).
@@ -995,7 +1138,7 @@ impl<'t> Program<'t> {
         let binders = self.definition_binders(id, definition)?;
         let parameters = self.typed.mathematical_parameters(definition.parameters);
         if parameters.len() != definition.parameters.len() {
-            return Err(unserved("mathematical predicate formal correspondence"));
+            return Err(foreign(id, "mathematical predicate formal correspondence"));
         }
         if self.predicate_result(definition).is_none() {
             return Err(unserved(
@@ -1043,9 +1186,9 @@ impl<'t> Program<'t> {
                 self.value_type(id, *reference)?
             {
                 let depth = u64::try_from(records.len())
-                    .map_err(|_| unserved("mathematical formal depth"))?;
+                    .map_err(|_| foreign(id, "mathematical formal depth"))?;
                 let place = semantic_vocabulary::PlaceId::new(UNIVERSAL_BINDER_PLACE - depth)
-                    .ok_or_else(|| unserved("mathematical formal place"))?;
+                    .ok_or_else(|| foreign(id, "mathematical formal place"))?;
                 record_symbols.push(parameter.symbol);
                 records.push((parameter.symbol, place, value_type, carrier));
             }
@@ -1096,14 +1239,15 @@ impl<'t> Program<'t> {
         let output = self
             .predicate_definitions
             .get_mut(definition_index)
-            .ok_or_else(|| unserved("mathematical predicate has no declaration output slot"))?;
+            .ok_or_else(|| foreign(id, "mathematical predicate has no declaration output slot"))?;
         if let Some(retained) = output {
             if retained.symbol != definition.symbol
                 || retained.parameters != parameters
                 || retained.type_parameters != type_parameters
                 || retained.body != formed
             {
-                return Err(unserved(
+                return Err(foreign(
+                    id,
                     "mathematical definition has inconsistent formal meaning",
                 ));
             }
@@ -1176,19 +1320,31 @@ impl<'t> Program<'t> {
         body: ExpressionHandle,
     ) -> Checked<MathematicalPredicateBody> {
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let no_span = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
         let typed = self.typed;
-        if call.receiver.is_valid()
-            || !call.evidence_arguments.is_empty()
-            || !call.machine_arguments.is_empty()
-        {
+        if !call.machine_arguments.is_empty() {
+            return Err(crate::reject(
+                id,
+                no_span,
+                "for-every definition takes no static arguments",
+            ));
+        }
+        if call.receiver.is_valid() || !call.evidence_arguments.is_empty() {
             return Err(unserved(
-                "for-every definition applied with a static argument",
+                "for-every definition applied with a receiver or evidence argument",
             ));
         }
         let parameters = typed.mathematical_parameters(definition.parameters);
         let arguments = typed.expression_table.expression_handles(call.arguments);
-        if parameters.len() != definition.parameters.len() || parameters.len() != arguments.len() {
-            return Err(unserved(
+        if parameters.len() != definition.parameters.len()
+            || arguments.len() != call.arguments.len()
+        {
+            return Err(foreign(id, "for-every definition span is out of bounds"));
+        }
+        if parameters.len() != arguments.len() {
+            return Err(crate::reject(
+                id,
+                no_span,
                 "for-every definition applied to the wrong number of arguments",
             ));
         }
@@ -1202,7 +1358,10 @@ impl<'t> Program<'t> {
         let mut bound = Vec::with_capacity(binders.len());
         for (position, binder) in binders.iter().enumerate() {
             let MathematicalType::Ordinary(reference) = typed.mathematical_type(binder.ty) else {
-                return Err(unserved("for-every definition over a higher-order value"));
+                return Err(foreign(
+                    id,
+                    "for-every definition binder lost its verified ordinary type",
+                ));
             };
             let value_type = self.value_type(id, *reference)?;
             let crate::body::ValueType::Record(carrier, _, _) = value_type else {
@@ -1211,9 +1370,9 @@ impl<'t> Program<'t> {
                 ));
             };
             let depth = u64::try_from(self.universal_binders.len() + position)
-                .map_err(|_| unserved("for-every binder depth"))?;
+                .map_err(|_| foreign(id, "for-every binder depth"))?;
             let place = semantic_vocabulary::PlaceId::new(UNIVERSAL_BINDER_PLACE - depth)
-                .ok_or_else(|| unserved("for-every binder place"))?;
+                .ok_or_else(|| foreign(id, "for-every binder place"))?;
             bound.push((binder.symbol, place, value_type, carrier));
         }
         self.applied_propositions
@@ -1301,13 +1460,12 @@ impl<'t> Program<'t> {
         Ok(binders)
     }
 
-    pub(crate) fn predicate_result(
+    fn definition_level_binders(
         &self,
         definition: &MathematicalDefinition,
-    ) -> Option<FixedCoreDeclaration> {
+    ) -> impl Iterator<Item = SymbolHandle> {
         use crate::source_state::data::TypeParameterKind;
-        let level_binders: Vec<SymbolHandle> = self
-            .typed
+        self.typed
             .data_type_parameters
             .span_or_empty(definition.binders)
             .iter()
@@ -1320,8 +1478,28 @@ impl<'t> Program<'t> {
                 }
                 _ => None,
             })
-            .collect();
-        mathematical_sort_with_levels(self.typed, definition.result, &level_binders)
+    }
+
+    /// Only a closed level-zero sort can be checked as a scalar predicate.
+    /// Check a universe-polymorphic definition in the kernel under its own
+    /// level binders, including when its result is written at a fixed level.
+    pub(crate) fn kernel_mathematical_definition(
+        &self,
+        definition: &MathematicalDefinition,
+    ) -> bool {
+        self.definition_level_binders(definition).next().is_some()
+            || mathematical_sort_with_levels(self.typed, definition.result, &[]).is_none()
+            || self.kernel_term_proposition(definition)
+    }
+
+    pub(crate) fn predicate_result(
+        &self,
+        definition: &MathematicalDefinition,
+    ) -> Option<FixedCoreDeclaration> {
+        let levels = self
+            .definition_level_binders(definition)
+            .collect::<Vec<_>>();
+        mathematical_sort_with_levels(self.typed, definition.result, &levels)
     }
 }
 
@@ -1782,5 +1960,125 @@ mod address_context_tests {
             expected_predicate(model.carrier.as_checking())
         );
         assert!(program.symbols.is_empty());
+    }
+
+    #[test]
+    fn mathematical_definition_classifies_handoff_violations_and_unsupported() {
+        use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
+
+        let (typed, _, _, _) = fixture();
+        let id = MachineId::new(1).unwrap();
+        let inputs = MathematicalInputs::empty();
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: SymbolHandle::invalid(),
+            result: ResultTerm::Absent("entry"),
+            subject: None,
+            formal_fields: true,
+            logical: Some(inputs.scope(id, MathematicalAddressContext::Ordinary, &[])),
+        };
+        let within_symbol = typed.mathematical_definitions()[0].symbol;
+
+        // Out-of-bounds definition index reports ForeignIdentity.
+        let mut program = Program::new(&typed, false);
+        assert_eq!(
+            program
+                .mathematical_predicate_definition(
+                    id,
+                    99,
+                    MathematicalAddressContext::Ordinary,
+                    &[]
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Invalid codomain handle reports ForeignIdentity.
+        assert_eq!(
+            program
+                .read_mathematical_codomain_proposition(
+                    id,
+                    &scope,
+                    crate::source_state::mathematical::MathematicalTypeHandle::invalid(),
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Recursive predicate unfolding stays honestly Unsupported.
+        assert_eq!(
+            program
+                .mathematical_predicate_definition(
+                    id,
+                    0,
+                    MathematicalAddressContext::Ordinary,
+                    &[within_symbol],
+                )
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+
+        // Wrong argument count and suspend/block acknowledgement reject as Violation.
+        let wrong_arity_call = TableCallExpression {
+            target_symbol: within_symbol,
+            target: "within".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            program
+                .applied_definition(id, &scope, &wrong_arity_call)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        let mut blocking_call = TableCallExpression {
+            target_symbol: within_symbol,
+            target: "within".into(),
+            ..Default::default()
+        };
+        blocking_call.operational_acknowledgement.acknowledges_block = true;
+        assert_eq!(
+            program
+                .applied_definition(id, &scope, &blocking_call)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Unexpected static arguments on a binderless mathematical definition reject as Violation.
+        let static_arg_call = TableCallExpression {
+            target_symbol: within_symbol,
+            target: "within".into(),
+            machine_arguments: vec![Default::default()].into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            program
+                .applied_definition(id, &scope, &static_arg_call)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Conflicting special-operation tag on a mathematical definition call reports ForeignIdentity.
+        let conflicting_call = TableCallExpression {
+            target_symbol: within_symbol,
+            target: "within".into(),
+            static_machine_parameter: within_symbol,
+            ..Default::default()
+        };
+        assert_eq!(
+            program
+                .applied_definition(id, &scope, &conflicting_call)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
     }
 }

@@ -1385,9 +1385,11 @@ reports the mismatch at that argument. For example, a helper cannot install
 a source view at `'input` into a caller's writable holder at `'slot` unless
 the caller can establish that relationship. [Lifetime rules](../../../../../../wiki/spec/language/lifetimes.md#returned-views)
 
-The reader can still refuse a shared-only call with independent view
-lifetimes while their common instantiation is unsettled.
-[Owner question](../../../../../../OWNER_QUESTIONS.md#may-a-call-infer-a-common-shorter-lifetime-for-independent-shared-views)
+The reader currently still refuses a shared-only call with independent view
+lifetimes (`CALL-SHARED-VIEW-LIFETIME-INTERSECTION`); under the ratified
+[call-site shared-view lifetime intersection](../../../../../../wiki/spec/language/lifetimes.md#call-site-shared-view-lifetime-intersection)
+rule, covariant read-only arguments infer their common shorter lifetime while
+keeping every contributing loan active.
 
 ### Parameter storage and writable locals
 

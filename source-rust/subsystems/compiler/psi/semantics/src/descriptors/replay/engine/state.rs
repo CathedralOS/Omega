@@ -129,14 +129,6 @@ impl Slots {
         self.values.keys()
     }
 
-    pub(in crate::descriptors::replay) fn iter(
-        &self,
-    ) -> impl Iterator<Item = (&DescriptorLocation, &Value)> {
-        self.values
-            .iter()
-            .map(|(location, value)| (location, value.as_ref()))
-    }
-
     pub(in crate::descriptors::replay) fn replace_subtree(
         &mut self,
         root: DescriptorLocation,
@@ -535,23 +527,25 @@ impl State {
         query: &'state DescriptorContentsQuery,
         depth: usize,
     ) -> impl Iterator<Item = &'state DescriptorLocation> {
-        self.slots.iter().filter_map(move |(prefix, value)| {
-            (value.is_none()
-                && prefix.root == query.root
-                && !prefix.path.is_empty()
-                && prefix.path.len() <= depth
-                && prefix.path.iter().zip(&query.steps).all(|(segment, step)| {
-                    matches!(step, DescriptorContentsStep::Address(actual) if actual == segment)
-                        || matches!(
-                            (segment, step),
-                            (
-                                DescriptorPathSegment::FixedIndex(_),
-                                DescriptorContentsStep::Element { .. }
+        self.slots
+            .values
+            .descendants(DescriptorLocation::whole(query.root))
+            .filter_map(move |(prefix, value)| {
+                (value.is_none()
+                    && !prefix.path.is_empty()
+                    && prefix.path.len() <= depth
+                    && prefix.path.iter().zip(&query.steps).all(|(segment, step)| {
+                        matches!(step, DescriptorContentsStep::Address(actual) if actual == segment)
+                            || matches!(
+                                (segment, step),
+                                (
+                                    DescriptorPathSegment::FixedIndex(_),
+                                    DescriptorContentsStep::Element { .. }
+                                )
                             )
-                        )
-                }))
-            .then_some(prefix)
-        })
+                    }))
+                .then_some(prefix)
+            })
     }
 
     pub(crate) fn slots_mut(&mut self) -> &mut Slots {

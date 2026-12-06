@@ -1,3 +1,4 @@
+use crate::publication::identity as foreign;
 use crate::read::refuse_at;
 /*
 The statement family of the reader: local bindings, locals declared without
@@ -115,9 +116,9 @@ impl Program<'_> {
         handle: StatementHandle,
     ) -> Checked<crate::body::Expression> {
         let StatementNode::Call(call) = self.typed.statement_table.statement(handle) else {
-            return Err(refuse_at(
+            return Err(foreign(
                 id,
-                Unserved::Statement("call occurrence does not name a call statement"),
+                "call occurrence does not name a call statement",
             ));
         };
         if call.runtime_call.is_none() {
@@ -188,6 +189,7 @@ impl Program<'_> {
         id: MachineId,
         slots: &[Slot],
         index: usize,
+        source: SourceOrigin,
     ) -> Checked<()> {
         if slots[index].borrowed.is_some()
             && !slots[index].homed
@@ -197,10 +199,7 @@ impl Program<'_> {
                 .and_then(|signature| signature.borrowed(index))
                 .is_some_and(|borrowed| borrowed.referent == crate::body::BorrowedReferent::Value)
         {
-            return Err(refuse_at(
-                id,
-                Unserved::Statement("whole assignment through a reference"),
-            ));
+            return Err(reject(id, source, "whole assignment through a reference"));
         }
         Ok(())
     }
@@ -211,8 +210,6 @@ impl Program<'_> {
         slots: &[Slot],
         assignment: &TableAssignment,
     ) -> Checked<Statement> {
-        let unserved = |what| refuse_at(id, Unserved::Statement(what));
-        let typing = || refuse_at(id, Unserved::Typing("assigned value type"));
         let assigned = |program: &Self, value: &crate::Expression, place: ValueType| {
             program.mistyped(
                 id,
@@ -235,7 +232,7 @@ impl Program<'_> {
         {
             return self.atomic_store(id, slots, assignment.target, atomic, source);
         }
-        let write_refusal = |slot: &Slot, unsupported| {
+        let write_refusal = |slot: &Slot, reason| {
             // A borrowed formal's slot names its referent directly, so the
             // path has no explicit descriptor crossing to check its access.
             match (slot.erased, slot.borrowed) {
@@ -252,7 +249,7 @@ impl Program<'_> {
                     source,
                     "writing to an immutable owned binding requires `mutable`",
                 ),
-                _ => unserved(unsupported),
+                _ => reject(id, source, reason),
             }
         };
         match self.node(id, assignment.target)? {
@@ -354,7 +351,7 @@ impl Program<'_> {
                             self.plain_scalar_storage(id, scalar)?
                         }
                         (Some(reference), _) => self.storage_type(id, reference, value_type)?,
-                        _ => return Err(typing()),
+                        _ => return Err(foreign(id, "assigned value type")),
                     };
                     Some(self.data_type(id, storage)?.identity.clone())
                 } else {
@@ -395,10 +392,10 @@ impl Program<'_> {
                 // the replacement's exact loans."
                 let place = self.place(id, slots, assignment.target, None, Access::Replace)?;
                 if let ExpressionKind::Slot(slot) = place.kind {
-                    self.require_whole_replacement(id, slots, slot)?;
+                    self.require_whole_replacement(id, slots, slot, source)?;
                 }
                 let Some(stored) = place.result else {
-                    return Err(typing());
+                    return Err(reject(id, source, "assigned value type"));
                 };
                 if let Some(accessor) = self.accessor_leaf_info(stored).cloned() {
                     self.require_mutable_access_view_place(
@@ -425,7 +422,7 @@ impl Program<'_> {
                 // descriptor. Keep the read expression out of the place walk.
                 let storage = if let ExpressionKind::ByteElement { base, .. } = &place.kind {
                     let Some(value_type @ ValueType::Record(record, _, _)) = base.result else {
-                        return Err(typing());
+                        return Err(foreign(id, "assigned value type"));
                     };
                     use crate::StorageShape::ByteSequence;
                     use terminal_psi::{ByteSequenceCarrier::BorrowedView, StructuralAccess};
@@ -468,7 +465,11 @@ impl Program<'_> {
                                 StructuralAccess::SharedBorrow,
                             ));
                         }
-                        return Err(unserved("store through a byte view without mutable access"));
+                        return Err(reject(
+                            id,
+                            source,
+                            "store through a byte view without mutable access",
+                        ));
                     }
                     self.authorized(id, value_type, Access::Write)?;
                     base.as_ref()
@@ -478,14 +479,14 @@ impl Program<'_> {
                 let byte_store = matches!(place.kind, ExpressionKind::ByteElement { .. });
                 let root = crate::read::storage_path::walk(
                     storage,
-                    |_| Err(unserved("store into a value that is not a local")),
+                    |_| Err(reject(id, source, "store into a value that is not a local")),
                     // The captured path retains a payload's exact case and
                     // field. Storage checking proves that case at the store;
                     // ancestry itself grants no membership or write authority.
                     |_, _| Ok(()),
                 )?;
                 let ExpressionKind::Slot(slot) = root.kind else {
-                    return Err(unserved("store into a value that is not a local"));
+                    return Err(reject(id, source, "store into a value that is not a local"));
                 };
                 let crossed = self.reference_place_access(
                     id,
@@ -502,7 +503,11 @@ impl Program<'_> {
                 if byte_store
                     && slots[slot].borrowed == Some(language_core::ReferenceAccess::Shared)
                 {
-                    return Err(unserved("store through shared descriptor storage"));
+                    return Err(reject(
+                        id,
+                        source,
+                        "store through shared descriptor storage",
+                    ));
                 }
                 self.written_through(id, storage)?;
                 let value = self.initializer(id, slots, assignment.value, Some(stored), true)?;
@@ -536,7 +541,9 @@ impl Program<'_> {
             | ExpressionNode::StructLiteral(_)
             | ExpressionNode::String(_)
             | ExpressionNode::Unary(_)
-            | ExpressionNode::ZeroValue(_) => Err(unserved("assignment to a projected place")),
+            | ExpressionNode::ZeroValue(_) => {
+                Err(reject(id, source, "assignment to a projected place"))
+            }
         }
     }
 
@@ -547,12 +554,13 @@ impl Program<'_> {
         local: &TableLocalData,
     ) -> Checked<(Slot, Statement)> {
         let unserved = |what| Err(refuse_at(id, Unserved::Statement(what)));
+        let fault = |what| Err(foreign(id, what));
         match local.role {
             language_core::LocalBindingRole::Value
             | language_core::LocalBindingRole::DispatchSubject => {}
             language_core::LocalBindingRole::AssemblyRegister => {
                 if local.initial_value.is_valid() || !local.is_mutable {
-                    return unserved("assembly register with an implicit initial value");
+                    return fault("assembly register with an implicit initial value");
                 }
                 return Ok((
                     Slot {
@@ -570,23 +578,23 @@ impl Program<'_> {
                 ));
             }
             language_core::LocalBindingRole::AtomicObservedResult => {
-                return unserved("atomic observed result");
+                return fault("atomic observed result");
             }
             // A pattern's marker binds no value: the body driver reads it
             // with `record_pattern` and never as a local.
             language_core::LocalBindingRole::RecordPattern => {
-                return unserved("record pattern binding");
+                return fault("record pattern binding");
             }
-            language_core::LocalBindingRole::ArmPattern => return unserved("arm pattern binding"),
+            language_core::LocalBindingRole::ArmPattern => return fault("arm pattern binding"),
             language_core::LocalBindingRole::DispatchObservation => {
-                return unserved("dispatch observation");
+                return fault("dispatch observation");
             }
         }
         if !local.symbol.is_valid() {
-            return Err(refuse_at(id, Unserved::Spelling("local without a symbol")));
+            return fault("local without a symbol");
         }
         if local.reflected_query_origin.is_some() {
-            return unserved("reflected query");
+            return fault("reflected query");
         }
         // A selector must keep the value captured before later operands run.
         // Resolution emits an immutable relevant binding. The ordinary
@@ -597,7 +605,7 @@ impl Program<'_> {
                 || local.is_mutable
                 || local.relevance != language_core::BindingRelevance::Relevant
             {
-                return unserved("operand capture without its immutable value binding");
+                return fault("operand capture without its immutable value binding");
             }
             if !self
                 .typed
@@ -608,7 +616,7 @@ impl Program<'_> {
                     .type_reference_table
                     .contains_type_reference(local.type_reference)
             {
-                return unserved("operand capture without its retained initializer and type");
+                return fault("operand capture without its retained initializer and type");
             }
         }
         // Dispatch subjects and saved operands may retain an incoming
@@ -625,7 +633,7 @@ impl Program<'_> {
             && self.view_type(id, local.type_reference)?.is_none()
         {
             if local.is_mutable || local.relevance != language_core::BindingRelevance::Relevant {
-                return unserved("reference capture without an immutable relevant binding");
+                return fault("reference capture without an immutable relevant binding");
             }
             // The binding's type is read as a local's annotation is
             // (`local_type`): an elided lifetime there is a region variable
@@ -641,13 +649,19 @@ impl Program<'_> {
                 ExpressionNode::Name(path) => {
                     let original = self.slot_of(id, slots, path)?;
                     if slots[original].erased {
-                        return unserved("reference capture of an erased binding");
+                        return Err(reject(
+                            id,
+                            SourceOrigin::of(
+                                self.typed.expression_table.source_span(local.initial_value),
+                            ),
+                            "reference capture of an erased binding",
+                        ));
                     }
                     let value_type = slots[original].value_type;
                     if slots[original].borrowed != Some(*access)
                         || !self.same_type(Some(value_type), declared)
                     {
-                        return unserved("reference capture without matching storage and access");
+                        return fault("reference capture without matching storage and access");
                     }
                     return Ok((
                         Slot {
@@ -667,14 +681,14 @@ impl Program<'_> {
                 }
                 ExpressionNode::Borrow(borrow) => {
                     if borrow.access != *access {
-                        return unserved("reference capture without matching storage and access");
+                        return fault("reference capture without matching storage and access");
                     }
                     let value = self.expression(id, slots, borrow.target, Some(declared))?;
                     let Some(value_type) = value.result else {
-                        return unserved("reference capture without matching storage and access");
+                        return fault("reference capture without matching storage and access");
                     };
                     if !self.same_type(Some(value_type), declared) {
-                        return unserved("reference capture without matching storage and access");
+                        return fault("reference capture without matching storage and access");
                     }
                     if !matches!(value_type, ValueType::Record(..)) {
                         return unserved("reference capture of a non-record borrow");
@@ -682,10 +696,14 @@ impl Program<'_> {
                     let Some(root) =
                         crate::read::storage_path::root_slot(id, &value, &self.captures)?
                     else {
-                        return unserved("reference capture without a storage root");
+                        return fault("reference capture without a storage root");
                     };
                     if slots[root].erased {
-                        return unserved("reference capture of an erased binding");
+                        return Err(reject(
+                            id,
+                            value.source,
+                            "reference capture of an erased binding",
+                        ));
                     }
                     let permitted = match *access {
                         language_core::ReferenceAccess::Shared => true,
@@ -694,7 +712,11 @@ impl Program<'_> {
                                 || (slots[root].borrowed.is_none() && slots[root].assignable)
                         }
                         language_core::ReferenceAccess::WriteOnly => {
-                            return unserved("reference capture of a write-only borrow");
+                            return Err(reject(
+                                id,
+                                value.source,
+                                "reference capture of a write-only borrow",
+                            ));
                         }
                     };
                     if !permitted {
@@ -721,7 +743,7 @@ impl Program<'_> {
                         },
                     ));
                 }
-                _ => return unserved("reference capture without an existing reference binding"),
+                _ => return fault("reference capture without an existing reference binding"),
             }
         }
         if local.relevance != language_core::BindingRelevance::Relevant {
@@ -732,10 +754,6 @@ impl Program<'_> {
             // records that actual initializer, and the checker proves its
             // default-domain obligations before observation. This is not an
             // assumed zero for genuinely uninitialized storage.
-            if !local.type_reference.is_valid() {
-                return unserved("uninitialized local without a declared type");
-            }
-            let value_type = self.local_type(id, local.type_reference)?;
             let source = self
                 .typed
                 .symbols
@@ -744,8 +762,16 @@ impl Program<'_> {
                     SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                     SourceOrigin::of,
                 );
+            if !local.type_reference.is_valid() {
+                return Err(reject(
+                    id,
+                    source,
+                    "uninitialized local without a declared type",
+                ));
+            }
+            let value_type = self.local_type(id, local.type_reference)?;
             if matches!(value_type, ValueType::Rigid(_)) {
-                return unserved("local of a rigid type");
+                return Err(reject(id, source, "local of a rigid type"));
             }
             if self.zero_needs_field_construction(id, value_type)? {
                 let value = self.zero_value(id, value_type, None, source)?;
@@ -768,7 +794,7 @@ impl Program<'_> {
             }
             self.zero_established(id, value_type, None, source)?;
             let home = match value_type {
-                ValueType::Rigid(_) => return unserved("local of a rigid type"),
+                ValueType::Rigid(_) => return Err(reject(id, source, "local of a rigid type")),
                 // A policy changes arithmetic, but never excludes zero.
                 // Named domains still need their own storage predicates.
                 ValueType::Scalar(_, qualification)
@@ -783,9 +809,7 @@ impl Program<'_> {
                 )
                 .filter(|identity| !identity.is_empty())
                 .map(Some)
-                .ok_or_else(|| {
-                    refuse_at(id, Unserved::Spelling("local type without an identity"))
-                })?,
+                .ok_or_else(|| foreign(id, "local type without an identity"))?,
             };
             let slot = Slot {
                 symbol: local.symbol,
@@ -842,10 +866,7 @@ impl Program<'_> {
             .result
             .or_else(|| value.diverges().then_some(declared).flatten())
         else {
-            return Err(refuse_at(
-                id,
-                Unserved::Typing("local bound to a Unit call"),
-            ));
+            return Err(reject(id, value.source, "local bound to a Unit call"));
         };
         // A borrowed formal already addresses its referent, so reading `$v`
         // lowers to the same slot. An inferred binding may copy that value.
@@ -1005,16 +1026,17 @@ impl Program<'_> {
         expected: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<crate::Expression> {
-        let unserved = |what| refuse_at(id, Unserved::Statement(what));
         if slots.len() < self.block_slot_base
             || slots.len() - self.block_slot_base > self.block_slots.len()
         {
-            return Err(unserved("a block value outside a body statement"));
+            return Err(foreign(id, "a block value outside a body statement"));
         }
         let mut scope = slots.to_vec();
         self.adopt_block_slots(&mut scope);
         let floor = self.block_floor.replace(scope.len());
+        let static_truths_len = self.static_truths.len();
         let read = self.block_statements(id, &mut scope, block, expected, source);
+        self.static_truths.truncate(static_truths_len);
         self.block_floor = floor;
         read
     }
@@ -1030,7 +1052,6 @@ impl Program<'_> {
         use crate::body::ArmGuard;
         use crate::publication::selection_questions::TransitionRead;
 
-        let unserved = |what| refuse_at(id, Unserved::Statement(what));
         let typed = self.typed;
         let machine_symbol =
             *terminal_check_tables::row(&self.symbols, id, id, Construct::Machine)?;
@@ -1040,12 +1061,11 @@ impl Program<'_> {
         let mut statements = Vec::with_capacity(block_statements.len());
         let mut completed = false;
         let mut statically_completed = false;
-        let static_truths_len = self.static_truths.len();
         let mut position = 0;
         while let Some(statement) = block_statements.get(position) {
             let handle = block.statements.handle_at(
                 u32::try_from(position)
-                    .map_err(|_| unserved("statement position exceeds its source arena"))?,
+                    .map_err(|_| foreign(id, "statement position exceeds its source arena"))?,
             );
             if statically_completed && let StatementNode::Transition(transition) = statement {
                 let read = match transition.guard {
@@ -1070,11 +1090,7 @@ impl Program<'_> {
                 continue;
             }
             if completed {
-                self.static_truths.truncate(static_truths_len);
-                return Err(refuse_at(
-                    id,
-                    Unserved::Completion("statement after an unconditional arm"),
-                ));
+                return Err(reject(id, source, "statement after an unconditional arm"));
             }
             let read = match statement {
                 StatementNode::Assignment(assignment) => self.assignment(id, scope, assignment)?,
@@ -1103,8 +1119,17 @@ impl Program<'_> {
                 StatementNode::LocalData(local)
                     if local.role == language_core::LocalBindingRole::AtomicObservedResult =>
                 {
-                    self.static_truths.truncate(static_truths_len);
-                    return Err(unserved("an atomic observed result inside a block value"));
+                    let (slot, statement) = self
+                        .atomic_binding(id, scope, local, block_statements.get(position + 1))
+                        .map_err(|refusal| {
+                            self.read_failure_at(refusal, local.symbol, "the local binding")
+                        })?;
+                    self.adopt_block_slots(scope);
+                    scope.push(slot.clone());
+                    self.block_slots
+                        .push((slot, local.name.as_str().to_owned()));
+                    position += 1;
+                    statement
                 }
                 StatementNode::LocalData(local) => {
                     let checks =
@@ -1179,8 +1204,11 @@ impl Program<'_> {
                     }
                 }
                 StatementNode::Assembly(_) | StatementNode::AssemblyFact(_) => {
-                    self.static_truths.truncate(static_truths_len);
-                    return Err(unserved("an assembly statement inside a block value"));
+                    return Err(reject(
+                        id,
+                        source,
+                        "an assembly statement inside a block value",
+                    ));
                 }
             };
             self.adopt_block_slots(scope);
@@ -1189,17 +1217,16 @@ impl Program<'_> {
         }
         let value = if self.typed.expression_table.expression_is_valid(block.tail) {
             if completed {
-                self.static_truths.truncate(static_truths_len);
-                return Err(refuse_at(
+                return Err(reject(
                     id,
-                    Unserved::Completion("statement after an unconditional arm"),
+                    SourceOrigin::of(typed.expression_table.source_span(block.tail)),
+                    "statement after an unconditional arm",
                 ));
             }
             Some(Box::new(self.expression(id, scope, block.tail, expected)?))
         } else {
             None
         };
-        self.static_truths.truncate(static_truths_len);
         Ok(crate::Expression {
             call_context: None,
             result: value.as_ref().and_then(|value| value.result),
@@ -1219,7 +1246,11 @@ impl Program<'_> {
     ) -> Checked<(Slot, Statement)> {
         let unserved = |what| Err(refuse_at(id, Unserved::Statement(what)));
         if !local.initial_value.is_valid() {
-            return unserved("erased local without an initializer");
+            return Err(reject(
+                id,
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "erased local without an initializer",
+            ));
         }
         // An erased local of data indexed by values is evidence. Its
         // initializer is the mathematical signature's to read; here the
@@ -1269,10 +1300,14 @@ impl Program<'_> {
             declared.and_then(ValueType::scalar),
         )?;
         let Some(value_type) = term.result else {
-            return unserved("erased local of a data type");
+            return Err(reject(
+                id,
+                term.source,
+                "erased local initializer has no value type",
+            ));
         };
         if declared.is_some_and(|declared| declared != value_type) {
-            return Err(refuse_at(id, Unserved::Typing("local initializer type")));
+            return Err(reject(id, term.source, "local initializer type"));
         }
         let slot = Slot {
             symbol: local.symbol,
@@ -1290,5 +1325,561 @@ impl Program<'_> {
                 term,
             },
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::expression::{
+        TableAtomicExpression, TableBlockExpression, TableBorrowExpression, TableNamePath,
+    };
+    use crate::source_state::name::Identifier;
+    use crate::source_state::statement::{
+        AssemblyFactKind, TableAssemblyFact, TableTransition, TransitionExit, TransitionGuardNode,
+        TransitionTargetNode,
+    };
+    use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+    use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+    use language_core::atomic::{
+        AtomicExpressionResultCustody, AtomicOrderingPlan, MemoryOrdering,
+    };
+    use language_core::{BindingRelevance, LocalBindingRole, ReferenceAccess};
+    use numerics::integer_carrier::FixedInteger;
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+    use symbols::{BuiltinTypeAtom, SymbolHandle, SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason;
+    use terminal_psi::AtomicAccessEvent;
+
+    fn name_expr(typed: &mut TypedTrees, symbol: SymbolHandle, text: &str) -> ExpressionHandle {
+        let mut names = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member(&mut names, Identifier::generated(text));
+        let mut syms = arena::HandleSpan::empty();
+        typed
+            .expression_table
+            .push_name_path_member_symbol(&mut syms, symbol);
+        typed
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath::new(
+                names, syms, symbol, symbol,
+            )))
+    }
+
+    #[test]
+    fn block_value_lowers_atomic_observed_result_and_rejects_unpaired_twin() {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Machine, SymbolNameRef::Static("entry")),
+                (SymbolKind::Local, SymbolNameRef::Static("cell")),
+                (SymbolKind::Local, SymbolNameRef::Static("prior")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let entry_sym = handles[handles.len() - 3];
+        let cell_sym = handles[handles.len() - 2];
+        let prior_sym = handles[handles.len() - 1];
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let atomic_u32_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::AtomicU32)
+            .expect("AtomicU32");
+        let u32_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)))
+            .expect("u32");
+        let atomic_u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: atomic_u32_sym,
+            name: Identifier::generated("AtomicU32"),
+        });
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_sym,
+            name: Identifier::generated("u32"),
+        });
+        let cell_expr = name_expr(&mut typed, cell_sym, "cell");
+        let prior_expr = name_expr(&mut typed, prior_sym, "prior");
+        let zero = typed.expression_table.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::zero(),
+        ));
+        let swap_expr =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Atomic(TableAtomicExpression {
+                    value: zero,
+                    exchange_operands: None,
+                    result: prior_expr,
+                    ordering: AtomicOrderingPlan::Swap(MemoryOrdering::ReceivePublish),
+                    result_custody: AtomicExpressionResultCustody::Scalar,
+                }));
+        let observed_local = TableLocalData {
+            role: LocalBindingRole::AtomicObservedResult,
+            symbol: prior_sym,
+            name: Identifier::generated("prior"),
+            type_reference: u32_ref,
+            initial_value: zero,
+            is_mutable: false,
+            type_is_inferred: false,
+            is_operand_capture: false,
+            relevance: BindingRelevance::Relevant,
+            ..Default::default()
+        };
+        let paired_stmts = typed.statement_table.insert_statements([
+            StatementNode::LocalData(observed_local.clone()),
+            StatementNode::Assignment(TableAssignment {
+                target: cell_expr,
+                value: swap_expr,
+            }),
+        ]);
+        let unpaired_stmts = typed
+            .statement_table
+            .insert_statements([StatementNode::LocalData(observed_local)]);
+
+        let mut program = Program::new(&typed, false);
+        let id = program.reserve_row(entry_sym).expect("reserve entry");
+        program
+            .signatures
+            .get_mut(id)
+            .expect("signature row")
+            .result = Some(ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
+        )));
+        let cell_ty = program
+            .atomic_type(id, atomic_u32_ref)
+            .expect("atomic cell type")
+            .expect("atomic cell");
+        let slots = [Slot {
+            symbol: cell_sym,
+            value_type: cell_ty,
+            assignable: true,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: crate::body::Regions::NONE,
+        }];
+        program.block_slot_base = slots.len();
+        let source = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+
+        // Positive twin: paired `AtomicObservedResult` + `Swap` assignment inside a block value.
+        let lowered = program
+            .block_value(
+                id,
+                &slots,
+                &TableBlockExpression {
+                    statements: paired_stmts,
+                    tail: prior_expr,
+                },
+                None,
+                source,
+            )
+            .expect("paired atomic observed result inside a block value must lower");
+        assert!(matches!(
+            lowered.kind,
+            ExpressionKind::Block {
+                ref statements,
+                value: Some(ref tail),
+            } if matches!(
+                statements.as_slice(),
+                [Statement::Bind {
+                    slot: 1,
+                    value: crate::Expression {
+                        kind: ExpressionKind::Atomic(crate::body::AtomicOperation::Access(
+                            crate::body::AtomicAccess {
+                                event: AtomicAccessEvent::Swap {
+                                    ordering: MemoryOrdering::ReceivePublish,
+                                    ..
+                                },
+                                ..
+                            }
+                        )),
+                        ..
+                    },
+                }]
+            ) && matches!(tail.kind, ExpressionKind::Slot(1))
+        ));
+
+        // Negative twin: unpaired `AtomicObservedResult` inside a block value is rejected.
+        program.block_slots.clear();
+        program.block_slot_base = slots.len();
+        let unpaired = program
+            .block_value(
+                id,
+                &slots,
+                &TableBlockExpression {
+                    statements: unpaired_stmts,
+                    tail: prior_expr,
+                },
+                None,
+                source,
+            )
+            .expect_err("unpaired atomic observed result inside a block value must be rejected");
+        assert_eq!(unpaired.reason, RefusalReason::Violation);
+    }
+
+    #[test]
+    fn statement_reader_classifies_foreign_violation_and_unsupported() {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Machine, SymbolNameRef::Static("entry")),
+                (SymbolKind::Local, SymbolNameRef::Static("erased_slot")),
+                (SymbolKind::Local, SymbolNameRef::Static("val")),
+                (SymbolKind::Local, SymbolNameRef::Static("fresh")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+            ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let entry_sym = handles[handles.len() - 5];
+        let erased_sym = handles[handles.len() - 4];
+        let val_sym = handles[handles.len() - 3];
+        let fresh_sym = handles[handles.len() - 2];
+        let rigid_sym = handles[handles.len() - 1];
+
+        let mut typed = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u32_sym = typed
+            .symbols
+            .builtin_atom_symbol(BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)))
+            .expect("u32");
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_sym,
+            name: Identifier::generated("u32"),
+        });
+        let rigid_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: rigid_sym,
+            name: Identifier::generated("T"),
+        });
+        let shared_u32_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: u32_ref,
+                access: ReferenceAccess::Shared,
+                lifetime: None,
+            });
+
+        let erased_expr = name_expr(&mut typed, erased_sym, "erased_slot");
+        let val_expr = name_expr(&mut typed, val_sym, "val");
+        let zero = typed.expression_table.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::zero(),
+        ));
+        let bool_true = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let shared_borrow =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Borrow(TableBorrowExpression {
+                    access: ReferenceAccess::Shared,
+                    target: val_expr,
+                }));
+        let non_call_stmt = typed
+            .statement_table
+            .insert(StatementNode::Expression(bool_true));
+        let asm_stmts = typed
+            .statement_table
+            .insert_statements([StatementNode::AssemblyFact(TableAssemblyFact {
+                kind: AssemblyFactKind::Requires,
+                fact: Default::default(),
+            })]);
+        let terminal_target = typed
+            .statement_table
+            .insert_transition_target(TransitionTargetNode::Terminal);
+        let trailing_stmts = typed.statement_table.insert_statements([
+            StatementNode::Transition(TableTransition {
+                has_row_guard: false,
+                patterns: arena::HandleSpan::empty(),
+                target: terminal_target,
+                continuation: Default::default(),
+                guard: TransitionGuardNode::Always,
+                proof_selectors: arena::HandleSpan::empty(),
+                exit: TransitionExit::Ordinary,
+                subject_count: 0,
+                ends_dispatch: false,
+                source_span: source_text::SourceSpan::default(),
+            }),
+            StatementNode::Expression(bool_true),
+        ]);
+
+        let mut program = Program::new(&typed, false);
+        let id = program.reserve_row(entry_sym).expect("reserve entry");
+        program.scope.push((
+            rigid_sym,
+            ValueType::Rigid(terminal_check_tables::values::RigidType(0)),
+        ));
+
+        let u32_ty = ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
+        ));
+        let slots = [
+            Slot {
+                symbol: erased_sym,
+                value_type: u32_ty,
+                assignable: false,
+                homed: false,
+                erased: true,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+            Slot {
+                symbol: val_sym,
+                value_type: u32_ty,
+                assignable: true,
+                homed: false,
+                erased: false,
+                borrowed: None,
+                borrowed_regions: crate::body::Regions::NONE,
+            },
+        ];
+
+        let local_err = |program: &mut Program<'_>, local: &TableLocalData| {
+            program.local(id, &slots, local).map(drop).unwrap_err()
+        };
+
+        // ForeignIdentity: non-Call statement, AssemblyRegister with initializer,
+        // DispatchObservation role, invalid local symbol, reflected_query_origin,
+        // non-borrow/non-name reference capture, and block_value with out-of-range block_slot_base.
+        assert_eq!(
+            program
+                .call_statement_at(id, &slots, non_call_stmt)
+                .unwrap_err()
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            local_err(
+                &mut program,
+                &TableLocalData {
+                    role: LocalBindingRole::AssemblyRegister,
+                    symbol: fresh_sym,
+                    initial_value: zero,
+                    is_mutable: true,
+                    ..Default::default()
+                }
+            )
+            .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            local_err(
+                &mut program,
+                &TableLocalData {
+                    role: LocalBindingRole::DispatchObservation,
+                    symbol: fresh_sym,
+                    ..Default::default()
+                }
+            )
+            .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            local_err(
+                &mut program,
+                &TableLocalData {
+                    role: LocalBindingRole::Value,
+                    symbol: SymbolHandle::invalid(),
+                    ..Default::default()
+                }
+            )
+            .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            local_err(
+                &mut program,
+                &TableLocalData {
+                    role: LocalBindingRole::Value,
+                    symbol: fresh_sym,
+                    reflected_query_origin: Some(Default::default()),
+                    ..Default::default()
+                }
+            )
+            .reason,
+            RefusalReason::ForeignIdentity
+        );
+        assert_eq!(
+            local_err(
+                &mut program,
+                &TableLocalData {
+                    role: LocalBindingRole::DispatchSubject,
+                    symbol: fresh_sym,
+                    type_reference: shared_u32_ref,
+                    initial_value: zero,
+                    is_mutable: false,
+                    relevance: BindingRelevance::Relevant,
+                    ..Default::default()
+                }
+            )
+            .reason,
+            RefusalReason::ForeignIdentity
+        );
+        program.block_slot_base = slots.len() + 5;
+        assert_eq!(
+            program
+                .block_value(
+                    id,
+                    &slots,
+                    &TableBlockExpression {
+                        statements: arena::HandleSpan::empty(),
+                        tail: ExpressionHandle::invalid(),
+                    },
+                    None,
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                )
+                .unwrap_err()
+                .reason,
+            RefusalReason::ForeignIdentity
+        );
+
+        // Violation: assignment to an erased slot, non-place assignment, uninitialized local
+        // without declared type, uninitialized rigid local, assembly inside block value,
+        // statement after unconditional arm, erased local without initializer or with mistyped
+        // initializer.
+        assert_eq!(
+            program
+                .assignment(
+                    id,
+                    &slots,
+                    &TableAssignment {
+                        target: erased_expr,
+                        value: zero,
+                    }
+                )
+                .unwrap_err()
+                .reason,
+            RefusalReason::Violation
+        );
+        let non_place = program
+            .assignment(
+                id,
+                &slots,
+                &TableAssignment {
+                    target: zero,
+                    value: zero,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(non_place.reason, RefusalReason::Violation);
+        assert_eq!(non_place.detail, "assignment to a projected place");
+        let no_type = local_err(
+            &mut program,
+            &TableLocalData {
+                role: LocalBindingRole::Value,
+                symbol: fresh_sym,
+                type_reference: TypeReferenceHandle::invalid(),
+                initial_value: ExpressionHandle::invalid(),
+                relevance: BindingRelevance::Relevant,
+                ..Default::default()
+            },
+        );
+        assert_eq!(no_type.reason, RefusalReason::Violation);
+        assert_eq!(
+            no_type.detail,
+            "uninitialized local without a declared type"
+        );
+        program.reading_schema = true;
+        let rigid_uninit = local_err(
+            &mut program,
+            &TableLocalData {
+                role: LocalBindingRole::Value,
+                symbol: fresh_sym,
+                type_reference: rigid_ref,
+                initial_value: ExpressionHandle::invalid(),
+                relevance: BindingRelevance::Relevant,
+                ..Default::default()
+            },
+        );
+        program.reading_schema = false;
+        assert_eq!(rigid_uninit.reason, RefusalReason::Violation);
+        program.block_slot_base = slots.len();
+        assert_eq!(
+            program
+                .block_value(
+                    id,
+                    &slots,
+                    &TableBlockExpression {
+                        statements: asm_stmts,
+                        tail: ExpressionHandle::invalid(),
+                    },
+                    None,
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                )
+                .unwrap_err()
+                .reason,
+            RefusalReason::Violation
+        );
+        assert_eq!(
+            program
+                .block_value(
+                    id,
+                    &slots,
+                    &TableBlockExpression {
+                        statements: trailing_stmts,
+                        tail: ExpressionHandle::invalid(),
+                    },
+                    None,
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                )
+                .unwrap_err()
+                .reason,
+            RefusalReason::Violation
+        );
+        assert_eq!(
+            local_err(
+                &mut program,
+                &TableLocalData {
+                    role: LocalBindingRole::Value,
+                    symbol: fresh_sym,
+                    type_reference: u32_ref,
+                    initial_value: ExpressionHandle::invalid(),
+                    relevance: BindingRelevance::Erased,
+                    ..Default::default()
+                }
+            )
+            .reason,
+            RefusalReason::Violation
+        );
+        assert_eq!(
+            local_err(
+                &mut program,
+                &TableLocalData {
+                    role: LocalBindingRole::Value,
+                    symbol: fresh_sym,
+                    type_reference: u32_ref,
+                    initial_value: bool_true,
+                    relevance: BindingRelevance::Erased,
+                    ..Default::default()
+                }
+            )
+            .reason,
+            RefusalReason::Violation
+        );
+
+        // Unsupported: non-record borrow capture (scalar borrow) remains honestly Unsupported.
+        assert_eq!(
+            local_err(
+                &mut program,
+                &TableLocalData {
+                    role: LocalBindingRole::DispatchSubject,
+                    symbol: fresh_sym,
+                    type_reference: shared_u32_ref,
+                    initial_value: shared_borrow,
+                    is_mutable: false,
+                    relevance: BindingRelevance::Relevant,
+                    ..Default::default()
+                }
+            )
+            .reason,
+            RefusalReason::Unsupported
+        );
     }
 }

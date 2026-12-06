@@ -7,6 +7,8 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use selected_instructions::VirtualRegisterId;
 use semantic_vocabulary::{IntegerValue, PlaceId};
 
+const INLINE_MAX_LEAF_STORES: usize = 8;
+
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
@@ -22,7 +24,8 @@ pub(crate) fn establish(
                 established,
             )
         })
-        .flatten();
+        .flatten()
+        .filter(|stores| stores.len() <= INLINE_MAX_LEAF_STORES);
     let slot = builder.transport.push_structural_local_slot(
         row.operation,
         established.place,

@@ -56,9 +56,9 @@ impl ExternalProviderNamespace {
         module: &mut TerminalModule,
         typed_source: Option<&crate::source_state::TypedTrees>,
     ) -> Checked<Vec<ExternalProviderCandidate>> {
-        let refuse = |detail| crate::read::services::unavailable(context, detail);
+        let foreign = |detail| crate::publication::identity(context, detail);
         if !module.interfaces.external_providers.is_empty() {
-            return Err(refuse(
+            return Err(foreign(
                 "native candidates cannot overwrite checked provider publication",
             ));
         }
@@ -67,12 +67,12 @@ impl ExternalProviderNamespace {
         for source in &self.rows {
             let required = boundaries
                 .row(source.requirement)
-                .ok_or_else(|| refuse("native candidate lost its exact boundary requirement"))?;
+                .ok_or_else(|| foreign("native candidate lost its exact boundary requirement"))?;
             let boundary = module
                 .boundary_machine(source.requirement)
-                .ok_or_else(|| refuse("native candidate requirement has no published header"))?;
+                .ok_or_else(|| foreign("native candidate requirement has no published header"))?;
             let checked_requirement = boundary.declaration.as_ref().ok_or_else(|| {
-                refuse("native candidate requirement lost its source declaration")
+                foreign("native candidate requirement lost its source declaration")
             })?;
             let mut header = |signature: &Signature| {
                 crate::lower::signature_header(
@@ -99,19 +99,19 @@ impl ExternalProviderNamespace {
                 services,
                 &mut qualifications.identities,
             )
-            .map_err(refuse)?;
+            .map_err(foreign)?;
             let provider = source
                 .provider
                 .as_ref()
                 .map(|owner| -> Checked<ExternalProviderOwner> {
                     let typed = typed_source.ok_or_else(|| {
-                        refuse("native provider owner lost its immutable source declaration table")
+                        foreign("native provider owner lost its immutable source declaration table")
                     })?;
                     let sources = source_admission::source_identity::toolchain_source_identities(
                         typed.symbols.source_files(),
                     )
                     .map_err(|_| {
-                        refuse("native provider owner lost its exact toolchain source identities")
+                        foreign("native provider owner lost its exact toolchain source identities")
                     })?;
                     let declaration = crate::declare::nominal(
                         typed,
@@ -119,7 +119,7 @@ impl ExternalProviderNamespace {
                         owner.nominal,
                         &mut qualifications.identities,
                     )
-                    .map_err(refuse)?;
+                    .map_err(foreign)?;
                     Ok(ExternalProviderOwner {
                         declaration: terminal_psi::NominalDeclarationIdentity::new(declaration),
                         identity: qualifications.identities.intern(&owner.identity),

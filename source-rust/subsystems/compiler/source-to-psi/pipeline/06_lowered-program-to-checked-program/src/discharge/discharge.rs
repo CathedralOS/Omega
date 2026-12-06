@@ -8,6 +8,7 @@
 //! - [`knowledge_index`] indexes dominating facts and searches for certificates.
 //! - [`verification`] collects hypotheses, compacts proof indices, and verifies with the kernel.
 
+mod assembly_obligations;
 mod goals;
 mod knowledge_index;
 mod machine;

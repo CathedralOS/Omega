@@ -7,7 +7,9 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 // File handles remain native HANDLE values; zero is absent. Opens preserve
 // read/write/delete sharing. Append requests omit FILE_WRITE_DATA, so every
 // ordinary write uses the OS's append placement rather than a racy seek to EOF.
-// Positioned I/O has its own independent-object path, never seek/restore here.
+// Positioned I/O operates on a duplicate of the same file object in
+// `windows_filesystem_position.omg` so locks remain valid while preserving the
+// shared cursor and original granted access.
 // Owned opens add SECURITY_SQOS_PRESENT with the zero Anonymous level: a
 // file-like endpoint must not inherit permission to impersonate the caller.
 // The raw create_file API still preserves its caller's explicit native flags.
@@ -149,9 +151,9 @@ blocks? {
     }
 }
 
-// The raw positioned operations preserve the original object's cursor and
-// cannot upgrade its granted data rights. Validate portable arguments before
-// acquiring their temporary independent object; retain the actual short count.
+// The raw positioned operations preserve the original object's lock identity,
+// shared cursor and granted data rights. Validate portable arguments before
+// pinning the duplicate handle; retain the actual short count.
 machine windows_filesystem_read_at(file: |filesystem|::File, buffer: @mutable [u8], count: u64, offset: i64) -> |filesystem|::IoResult
 reaches |authority|::FilesystemContentRead
 blocks? {

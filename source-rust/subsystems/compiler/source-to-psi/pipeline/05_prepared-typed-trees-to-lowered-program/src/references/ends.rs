@@ -2,8 +2,9 @@
 //! Releases precede the operation, or the dispatch, after the last use;
 //! handles the complement. Both are planned by the same owned-region walk.
 
+use super::{identity, identity_at};
 use crate::lower::machine_order::{ModuleWalks, WalkRefusal};
-use crate::{SourceOrigin, Unpositioned, Unserved, refuse};
+use crate::{SourceOrigin, Unpositioned};
 use arena::IdTable;
 use semantic_vocabulary::{CanonicalStructuralPathSegment, MachineId};
 use terminal_check_tables::bindings::{self, Segment};
@@ -53,9 +54,19 @@ fn candidates_refusal(
         .or_else(|| error.operation.map(Construct::Operation))
         .or_else(|| error.block.map(Construct::Block))
         .unwrap_or(Construct::Machine);
+    let reason = if error.detail.contains("cyclic descriptor-storage ancestry")
+        || error.detail.contains("no finite owned slot inventory")
+        || error
+            .detail
+            .contains("without exact live backing correspondence")
+    {
+        RefusalReason::Unsupported
+    } else {
+        RefusalReason::ForeignIdentity
+    };
     Refusal {
         source_span,
-        reason: RefusalReason::Unsupported,
+        reason,
         site: terminal_check_tables::RefusalSite::Machine(error.machine, concerns),
         detail: error.detail,
         obligation: None,
@@ -70,13 +81,9 @@ fn plan_machine_reference_ends(
     sources: &IdTable<MachineId, MachineSources>,
 ) -> Checked<Option<terminal_semantics::plain_affine::Plan>> {
     let owner = machine.id;
-    let candidates = candidates.get(owner).ok_or_else(|| {
-        refuse(
-            owner,
-            Construct::Machine,
-            Unserved::Machine("reference disposition lost its machine"),
-        )
-    })?;
+    let candidates = candidates
+        .get(owner)
+        .ok_or_else(|| identity(owner, "reference disposition lost its machine"))?;
     if candidates.is_empty() {
         return Ok(None);
     }
@@ -185,19 +192,15 @@ pub(crate) fn install(
             Err(refused) => return Err(refused),
         };
         let source = sources_ref.get(owner).ok_or_else(|| {
-            refuse(
+            identity(
                 owner,
-                Construct::Machine,
-                Unserved::Machine("reference disposition lost its source correspondence"),
+                "reference disposition lost its source correspondence",
             )
         })?;
-        let machine_tables = tables.machines.get_mut(owner).ok_or_else(|| {
-            refuse(
-                owner,
-                Construct::Machine,
-                Unserved::Machine("reference disposition lost its storage tables"),
-            )
-        })?;
+        let machine_tables = tables
+            .machines
+            .get_mut(owner)
+            .ok_or_else(|| identity(owner, "reference disposition lost its storage tables"))?;
         if plan.reference_ends.is_empty() {
             continue;
         }
@@ -214,10 +217,10 @@ pub(crate) fn install(
                 let at = (
                     block.id,
                     u32::try_from(position).map_err(|_| {
-                        refuse(
+                        identity_at(
                             owner,
                             Construct::Block(block.id),
-                            Unserved::Machine("reference end position overflows"),
+                            "reference end position overflows",
                         )
                     })?,
                 );
@@ -238,10 +241,10 @@ pub(crate) fn install(
                         &argument.path,
                     )
                     .ok_or_else(|| {
-                        refuse(
+                        identity_at(
                             owner,
                             Construct::Operation(id),
-                            Unserved::Machine("reference end has no exact owned path"),
+                            "reference end has no exact owned path",
                         )
                     })?;
                     // Intern the released region like every other
@@ -249,10 +252,10 @@ pub(crate) fn install(
                     // checker receives covers it. The path walk also
                     // refuses a release that crosses borrowed storage.
                     let mut place = *machine_tables.roots.get(argument.place).ok_or_else(|| {
-                        refuse(
+                        identity_at(
                             owner,
                             Construct::Operation(id),
-                            Unserved::Machine("reference end lost its exact root"),
+                            "reference end lost its exact root",
                         )
                     })?;
                     for segment in path {
@@ -263,10 +266,10 @@ pub(crate) fn install(
                             }
                             CanonicalStructuralPathSegment::Case(case) => Segment::Case(case),
                             CanonicalStructuralPathSegment::Referent => {
-                                return Err(refuse(
+                                return Err(identity_at(
                                     owner,
                                     Construct::Operation(id),
-                                    Unserved::Machine("reference end crosses borrowed storage"),
+                                    "reference end crosses borrowed storage",
                                 ));
                             }
                         };
@@ -319,10 +322,10 @@ pub(crate) fn install(
                 .obligations
                 .get_mut(id)
                 .ok_or_else(|| {
-                    refuse(
+                    identity_at(
                         owner,
                         Construct::Obligation(id),
-                        Unserved::Machine("reference disposition lost its relocated obligation"),
+                        "reference disposition lost its relocated obligation",
                     )
                 })?
                 .created_at = point;
@@ -335,10 +338,9 @@ pub(crate) fn install(
             }
         }
         if ends.next().is_some() {
-            return Err(refuse(
+            return Err(identity(
                 owner,
-                Construct::Machine,
-                Unserved::Machine("reference end has no owning operation boundary"),
+                "reference end has no owning operation boundary",
             ));
         }
         if !new_operations.is_empty() {
@@ -348,10 +350,9 @@ pub(crate) fn install(
     }
     for (owner, new_operations) in pending_sources {
         let source = sources.get_mut(owner).ok_or_else(|| {
-            refuse(
+            identity(
                 owner,
-                Construct::Machine,
-                Unserved::Machine("reference disposition lost its source correspondence"),
+                "reference disposition lost its source correspondence",
             )
         })?;
         for origin in new_operations {
@@ -485,5 +486,53 @@ mod tests {
             from_block.site,
             terminal_check_tables::RefusalSite::Machine(machine, Construct::Block(block))
         );
+    }
+
+    #[test]
+    fn missing_machine_candidates_refuses_as_foreign_identity() {
+        let machine_id = MachineId::new(1).unwrap();
+        let mut module = TerminalModule::for_entry(machine_id);
+        module
+            .machines
+            .push(super::super::empty_machine(machine_id));
+        let walks = ModuleWalks::from_reusable(&module, &[], None, &[]);
+        let candidates = IdTable::default();
+        let sources = IdTable::default();
+        let err =
+            match plan_machine_reference_ends(&walks, &module.machines[0], &candidates, &sources) {
+                Ok(_) => panic!("missing machine candidates must be refused"),
+                Err(err) => err,
+            };
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(err.detail, "reference disposition lost its machine");
+    }
+
+    #[test]
+    fn candidates_refusal_separates_ir_defects_from_analysis_limits() {
+        let machine = MachineId::new(1).unwrap();
+        let sources = IdTable::default();
+        let defect = candidates_refusal(
+            terminal_semantics::reference_ends::Error {
+                machine,
+                block: None,
+                operation: None,
+                edge: None,
+                detail: "reference disposition lost its root type".into(),
+            },
+            &sources,
+        );
+        assert_eq!(defect.reason, RefusalReason::ForeignIdentity);
+
+        let limit = candidates_refusal(
+            terminal_semantics::reference_ends::Error {
+                machine,
+                block: None,
+                operation: None,
+                edge: None,
+                detail: "reference disposition has cyclic descriptor-storage ancestry".into(),
+            },
+            &sources,
+        );
+        assert_eq!(limit.reason, RefusalReason::Unsupported);
     }
 }

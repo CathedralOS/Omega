@@ -247,11 +247,7 @@ impl Denotation {
                     }) else {
                         return Ok(None);
                     };
-                    let qa = self.apply_integer_operation(
-                        IntegerOperation::exact_divide(ity),
-                        vt,
-                        Some(s.literal_term),
-                    )?;
+                    let qa = self.int_quot_terms(vt, s.literal_term)?;
                     let (ub, lb) = if pos { (le_pv, le_vp) } else { (le_vp, le_pv) };
                     let upper = self.law(
                         CoreLaw::QuotBound {

@@ -37,9 +37,9 @@ impl Program<'_> {
                 && subject.bare_fields
             {
                 let ValueType::Record(record, _, _) = subject.value_type else {
-                    return Err(refuse_at(
+                    return Err(crate::publication::identity(
                         id,
-                        Unserved::Contract("data predicate subject without its record declaration"),
+                        "data predicate subject without its record declaration",
                     ));
                 };
                 terminal_check_tables::row(&self.record_sources, record, id, Construct::Machine)?
@@ -125,16 +125,22 @@ impl Program<'_> {
         } else {
             let definition = typed
                 .proposition_definition_by_symbol(proposition_symbol)
-                .ok_or_else(|| unserved("named proposition without its declaration"))?;
+                .ok_or_else(|| {
+                    crate::publication::identity(id, "named proposition without its declaration")
+                })?;
             let parameters = typed
                 .state_parameters
                 .span(definition.parameters)
-                .ok_or_else(|| unserved("named proposition lost its parameters"))?;
+                .ok_or_else(|| {
+                    crate::publication::identity(id, "named proposition lost its parameters")
+                })?;
             if !definition.binders.is_empty() || !application.binder_arguments.is_empty() {
                 return Err(unserved("named proposition with a binder"));
             }
             if parameters.len() != arguments.len() {
-                return Err(unserved(
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(definition.symbol),
                     "named proposition applied to the wrong number of arguments",
                 ));
             }
@@ -172,7 +178,11 @@ impl Program<'_> {
                                 if port_ty.scalar() != Some(u16_ty)
                                     || byte_ty.scalar() != Some(u8_ty)
                                 {
-                                    return Err(unserved(
+                                    return Err(crate::reject(
+                                        id,
+                                        SourceOrigin::of(
+                                            typed.expression_table.source_span(arguments[0]),
+                                        ),
                                         "port_written requires a u16 port and a u8 byte",
                                     ));
                                 }
@@ -192,31 +202,35 @@ impl Program<'_> {
                                     .expect("u64 is a valid integer carrier"),
                             );
                             let (prop, formed) = self.with_clause_arguments(id, |program| {
-                            let (index, index_ty) = program
-                                .clause_term(
-                                    id,
-                                    scope,
-                                    arguments[0],
-                                    ClauseUse::Scalar(Some(u32_ty)),
-                                )?
-                                .scalar(id)?;
-                            let (value, value_ty) = program
-                                .clause_term(
-                                    id,
-                                    scope,
-                                    arguments[1],
-                                    ClauseUse::Scalar(Some(u64_ty)),
-                                )?
-                                .scalar(id)?;
-                            if index_ty.scalar() != Some(u32_ty)
-                                || value_ty.scalar() != Some(u64_ty)
-                            {
-                                return Err(unserved(
-                                    "model_specific_written requires a u32 index and a u64 value",
-                                ));
-                            }
-                            Ok(Proposition::ModelSpecificWritten { index, value })
-                        })?;
+                                let (index, index_ty) = program
+                                    .clause_term(
+                                        id,
+                                        scope,
+                                        arguments[0],
+                                        ClauseUse::Scalar(Some(u32_ty)),
+                                    )?
+                                    .scalar(id)?;
+                                let (value, value_ty) = program
+                                    .clause_term(
+                                        id,
+                                        scope,
+                                        arguments[1],
+                                        ClauseUse::Scalar(Some(u64_ty)),
+                                    )?
+                                    .scalar(id)?;
+                                if index_ty.scalar() != Some(u32_ty)
+                                    || value_ty.scalar() != Some(u64_ty)
+                                {
+                                    return Err(crate::reject(
+                                        id,
+                                        SourceOrigin::of(
+                                            typed.expression_table.source_span(arguments[0]),
+                                        ),
+                                        "model_specific_written requires a u32 index and a u64 value",
+                                    ));
+                                }
+                                Ok(Proposition::ModelSpecificWritten { index, value })
+                            })?;
                             self.form_call_arguments(id, prop, formed)
                         }
                         _ => return Err(unserved("named proposition declared without a formula")),
@@ -366,10 +380,7 @@ impl Program<'_> {
         self.clause_arguments.push(Vec::new());
         let read = read(self);
         let arguments = self.clause_arguments.pop().ok_or_else(|| {
-            refuse_at(
-                id,
-                Unserved::Contract("clause lost its argument formation scope"),
-            )
+            crate::publication::identity(id, "clause lost its argument formation scope")
         })?;
         read.map(|result| (result, arguments))
     }
@@ -389,9 +400,9 @@ impl Program<'_> {
             return Ok(());
         }
         let arguments = self.clause_arguments.last_mut().ok_or_else(|| {
-            refuse_at(
+            crate::publication::identity(
                 id,
-                Unserved::Contract("called machine has no owning clause for argument formation"),
+                "called machine has no owning clause for argument formation",
             )
         })?;
         arguments.extend(pending);
@@ -455,45 +466,62 @@ impl Program<'_> {
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
         member: &crate::source_state::expression::StaticMachineArgument,
+        expected: Option<symbols::FixedCoreDeclaration>,
     ) -> Checked<Proposition> {
+        use symbols::FixedCoreDeclaration::{Box as BoxType, Squash, Strict, Type};
+
         let typed = self.typed;
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
-        let fixed = typed
+        let constructor = typed
             .symbols
             .fixed_core_declaration_for_symbol(member.symbol);
-        if let Some(
-            fixed @ (symbols::FixedCoreDeclaration::Box | symbols::FixedCoreDeclaration::Squash),
-        ) = fixed
-        {
+        if let Some(constructor @ (BoxType | Squash)) = constructor {
+            let (domain, result) = if constructor == BoxType {
+                (Strict, Type)
+            } else {
+                (Type, Strict)
+            };
+            if let Some(expected) = expected {
+                self.check_predicate_sort(id, expression, result, expected)?;
+            }
             let Some([argument]) = member
                 .application
                 .as_ref()
-                .map(|application| application.arguments.as_ref())
+                .map(|app| app.arguments.as_ref())
             else {
-                return Err(unserved(
+                return Err(crate::reject(
+                    id,
+                    SourceOrigin::of(typed.expression_table.source_span(expression)),
                     "foundation type applied to other than one argument",
                 ));
             };
-            let inner = Box::new(self.foundation_type_clause(id, scope, argument)?);
-            return Ok(match fixed {
-                symbols::FixedCoreDeclaration::Box => Proposition::Boxed(inner),
-                _ => Proposition::Squash(inner),
+            let inner = Box::new(self.foundation_type_clause(
+                id,
+                scope,
+                expression,
+                argument,
+                Some(domain),
+            )?);
+            return Ok(if constructor == BoxType {
+                Proposition::Boxed(inner)
+            } else {
+                Proposition::Squash(inner)
             });
         }
-        if member.type_reference.is_valid()
-            && let TypeReferenceNode::ConstExpression(expression) = typed
+        if let Some(expected) = expected
+            && member.type_reference.is_valid()
+            && let TypeReferenceNode::ConstExpression(operand) = typed
                 .type_reference_table
                 .type_reference(member.type_reference)
         {
-            if let ExpressionNode::Call(call) = typed.expression_table.expression(*expression)
-                && typed
-                    .proposition_definition_by_symbol(call.target_symbol)
-                    .is_some()
-            {
-                return self.named_proposition_call(id, scope, call);
-            }
-            return self.clause(id, scope, *expression);
+            return match self.predicate_expression(id, scope, *operand, expected)? {
+                terminal_psi::MathematicalPredicateBody::Proposition(inner) => Ok(inner),
+                _ => Err(unserved(
+                    "foundation type argument is an abstract type parameter",
+                )),
+            };
         }
         Err(unserved(
             "foundation type argument that is not a proposition",
@@ -513,29 +541,39 @@ impl Program<'_> {
         case: SymbolHandle,
     ) -> Checked<Proposition> {
         use semantic_vocabulary::{ClauseCarrier, ClauseOperand, ClauseValue, ScalarType};
-        let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let subject_origin = SourceOrigin::of(self.typed.expression_table.source_span(subject));
         let mut values = Vec::new();
         let tested = self
             .clause_term(id, scope, subject, ClauseUse::InferredOperand(&mut values))?
             .operand(id)?;
         let ClauseCarrier::Structural(record) = values[tested as usize].carrier else {
-            return Err(unserved("case test of something that is not a sum"));
+            return Err(crate::reject(
+                id,
+                subject_origin,
+                "case test of something that is not a sum",
+            ));
         };
         let position = self
             .source(id, record)?
             .cases
             .iter()
             .position(|(known, _)| *known == case)
-            .ok_or_else(|| unserved("case of another type than its subject's"))?;
+            .ok_or_else(|| {
+                crate::reject(
+                    id,
+                    subject_origin,
+                    "case of another type than its subject's",
+                )
+            })?;
         let case = self
             .data_type(id, record)?
             .cases()
             .get(position)
             .map(|known| known.id)
-            .ok_or_else(|| unserved("case test lost its case"))?;
+            .ok_or_else(|| crate::publication::identity(id, "case test lost its case"))?;
         let boolean = ClauseCarrier::Scalar(ScalarType::Boolean);
-        let left =
-            u32::try_from(values.len()).map_err(|_| unserved("clause term table overflow"))?;
+        let left = u32::try_from(values.len())
+            .map_err(|_| crate::publication::identity(id, "clause term table overflow"))?;
         values.push(ClauseValue {
             carrier: boolean,
             operand: ClauseOperand::CaseTest {
@@ -566,8 +604,12 @@ impl Program<'_> {
         let typed = self.typed;
         let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
         if !expression.is_valid() {
-            return unserved("missing clause expression");
+            return Err(crate::publication::identity(
+                id,
+                "missing clause expression",
+            ));
         }
+        let expr_origin = SourceOrigin::of(typed.expression_table.source_span(expression));
         if let ExpressionNode::Call(call) = typed.expression_table.expression(expression)
             && let Some((predicate, argument)) = self.byte_observation_clause_call(id, call)?
         {
@@ -596,9 +638,11 @@ impl Program<'_> {
                     | ClauseTerm::Place(..)
                     | ClauseTerm::Integer(_)
                     | ClauseTerm::Operand(_)
-                    | ClauseTerm::TypeParameter(_) => {
-                        unserved("value application used as a proposition")
-                    }
+                    | ClauseTerm::TypeParameter(_) => Err(crate::reject(
+                        id,
+                        expr_origin,
+                        "value application used as a proposition",
+                    )),
                 };
             }
             ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
@@ -618,9 +662,9 @@ impl Program<'_> {
                     .expression_table
                     .static_member(path.static_application)
                     .ok_or_else(|| {
-                        refuse_at(id, Unserved::Contract("foundation type without its member"))
+                        crate::publication::identity(id, "foundation type without its member")
                     })?;
-                return self.foundation_type_clause(id, scope, member);
+                return self.foundation_type_clause(id, scope, expression, member, None);
             }
             // Read a standalone Boolean clause like any operand: `requires $flag`
             // on `flag: @bool` reads the referent, and `clause_term` rejects bare `flag`.
@@ -644,7 +688,7 @@ impl Program<'_> {
                 if self.clause_operand_type(id, value_type)? != ScalarType::Boolean {
                     return Err(reject(
                         id,
-                        SourceOrigin::of(typed.expression_table.source_span(expression)),
+                        expr_origin,
                         "a contract predicate must have type bool",
                     ));
                 }
@@ -678,7 +722,7 @@ impl Program<'_> {
             && !matches!(self.clause_truth(expression), Some(TypeTruth::Known(_)))
         {
             let input = semantic_vocabulary::ValueId::new(next)
-                .ok_or_else(|| refuse_at(id, Unserved::Contract("input identity")))?;
+                .ok_or_else(|| crate::publication::identity(id, "input identity"))?;
             self.open_equation_inputs = Some(next + 1);
             return canonical::equal(
                 ScalarTerm::value(input, ScalarType::Boolean),
@@ -751,7 +795,11 @@ impl Program<'_> {
             {
                 let zero_type = self.value_type(id, *zero_type)?;
                 let Some(sum) = self.opened(id, Some(zero_type), Access::Read)? else {
-                    return unserved("case test of something that is not a sum");
+                    return Err(crate::reject(
+                        id,
+                        expr_origin,
+                        "case test of something that is not a sum",
+                    ));
                 };
                 return Ok(if self.case_position(id, sum, case)? == 0 {
                     Proposition::Truth
@@ -765,7 +813,11 @@ impl Program<'_> {
                 self.unfolded_operand_arms(id, scope, binary.left, None)?
             {
                 let Some(sum) = self.opened(id, Some(tested), Access::Read)? else {
-                    return unserved("case test of something that is not a sum");
+                    return Err(crate::reject(
+                        id,
+                        expr_origin,
+                        "case test of something that is not a sum",
+                    ));
                 };
                 if operator == BinaryOperator::Equal {
                     self.require_intrinsic_tag_equality(id, sum)?;
@@ -808,10 +860,18 @@ impl Program<'_> {
                 {
                     return self.computed_case_test(id, scope, binary.left, case);
                 }
-                return unserved("case test of something that is not a sum");
+                return Err(crate::reject(
+                    id,
+                    expr_origin,
+                    "case test of something that is not a sum",
+                ));
             };
             let Some(sum) = self.opened(id, Some(tested), Access::Read)? else {
-                return unserved("case test of something that is not a sum");
+                return Err(crate::reject(
+                    id,
+                    expr_origin,
+                    "case test of something that is not a sum",
+                ));
             };
             if operator == BinaryOperator::Equal {
                 self.require_intrinsic_tag_equality(id, sum)?;
@@ -891,7 +951,13 @@ impl Program<'_> {
             | BinaryOperator::ShiftRight
             | BinaryOperator::BitwiseAnd
             | BinaryOperator::BitwiseOr
-            | BinaryOperator::BitwiseXor => return unserved("arithmetic clause"),
+            | BinaryOperator::BitwiseXor => {
+                return Err(crate::reject(
+                    id,
+                    expr_origin,
+                    "arithmetic expression used as a Boolean clause",
+                ));
+            }
             BinaryOperator::CaseMembership => return unserved("case membership"),
         };
         // Comparisons with `embed`, mathematical integer/rational operations,
@@ -935,7 +1001,7 @@ impl Program<'_> {
                         id,
                         Some(left_type),
                         Some(right_type),
-                        SourceOrigin::of(typed.expression_table.source_span(expression)),
+                        expr_origin,
                     )?
                 {
                     return unserved("sum comparison needs intrinsic tag equality");
@@ -945,7 +1011,10 @@ impl Program<'_> {
                     self.operator_operand_reference(right_type),
                 ];
                 let ValueType::Record(record, ..) = left_type else {
-                    return unserved("sum comparison lost its declared case roster");
+                    return Err(crate::publication::identity(
+                        id,
+                        "sum comparison lost its declared case roster",
+                    ));
                 };
                 let mut tests = Vec::new();
                 for case in self.data_type(id, record)?.cases() {
@@ -1011,18 +1080,16 @@ impl Program<'_> {
         {
             let embedded = |term| {
                 IntegerMathTerm::embed(term).ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Contract("embed of a value that is not an integer"),
-                    )
+                    crate::publication::identity(id, "embed of a value that is not an integer")
                 })
             };
             return mathematical_relation(comparison, embedded(left)?, embedded(right)?, id);
         }
         if left_type != right_type {
-            return Err(refuse_at(
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("clause operand types differ"),
+                expr_origin,
+                "clause operand types differ",
             ));
         }
         if matches!(left_type, ScalarType::IeeeFloat(_)) {
@@ -1036,7 +1103,7 @@ impl Program<'_> {
                 premise: Box::new(canonical::equal(left, right, id)?),
                 conclusion: Box::new(Proposition::Falsehood),
             }),
-            _ if !ordered => unserved("ordering of Booleans"),
+            _ if !ordered => Err(crate::reject(id, expr_origin, "ordering of Booleans")),
             BinaryOperator::Less => Ok(Proposition::LessThan(left, right)),
             BinaryOperator::LessOrEqual => Ok(Proposition::LessOrEqual(left, right)),
             BinaryOperator::Greater => Ok(Proposition::LessThan(right, left)),
@@ -1052,5 +1119,101 @@ impl Program<'_> {
             ),
             _ => unserved("comparison"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::expression::TableBinaryExpression;
+    use crate::source_state::proposition::PropositionApplication;
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Violation};
+
+    #[test]
+    fn clause_reader_classifies_handoff_defects_and_clause_violations() {
+        let mut typed = TypedTrees::default();
+        let bool_true = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let bool_false = typed
+            .expression_table
+            .insert(ExpressionNode::Boolean(false));
+        let bool_less =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::Less,
+                    left: bool_true,
+                    right: bool_false,
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                }));
+        let arith_expr =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::Add,
+                    left: bool_true,
+                    right: bool_false,
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                }));
+
+        let id = MachineId::new(1).expect("1 is nonzero");
+        let mut program = Program::new(&typed, false);
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: SymbolHandle::invalid(),
+            result: ResultTerm::Absent("no result"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+
+        // Missing clause expression -> ForeignIdentity.
+        let mut operands = [None, None];
+        assert_eq!(
+            program
+                .read_clause(id, &scope, ExpressionHandle::invalid(), &mut operands)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Missing proposition declaration -> ForeignIdentity.
+        let missing_prop = PropositionApplication {
+            name: "missing".into(),
+            proposition: SymbolHandle::invalid(),
+            binder_arguments: Default::default(),
+            arguments: Default::default(),
+        };
+        assert_eq!(
+            program
+                .named_proposition(id, &scope, &missing_prop)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Arithmetic expression used as a Boolean clause -> Violation.
+        assert_eq!(
+            program
+                .read_clause(id, &scope, arith_expr, &mut operands)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Ordering of Booleans -> Violation.
+        assert_eq!(
+            program
+                .read_clause(id, &scope, bool_less, &mut operands)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
     }
 }

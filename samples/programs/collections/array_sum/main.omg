@@ -45,7 +45,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         }
     }
 
-    machine add(main: @mutable Main) terminates? blocks? {
+    machine add(main: @mutable Main) requires main.i < 2 terminates? blocks? {
         main.sum =
             main.sum
             + (|numeric_conversion|::widen_i32_to_i64(main.nums[main.i]) as i64 + |numeric_policy|::Wrapping);

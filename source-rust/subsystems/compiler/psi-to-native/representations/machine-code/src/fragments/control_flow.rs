@@ -14,6 +14,9 @@ pub enum FunctionFragmentControlProvenance {
         psi_edge: EdgeId,
         cause: terminal_psi::CrashCause,
     },
+    PrivilegeExit {
+        psi_edge: EdgeId,
+    },
     HostedExitProcess {
         completion_edge: EdgeId,
     },

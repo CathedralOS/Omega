@@ -55,6 +55,7 @@ pub(in crate::instruction_selection::selection) fn structural_successors(
         Terminator::StructuralCase { cases, .. } => ([None, None], cases.as_slice()),
         Terminator::EliminateEmpty { .. }
         | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. }
         | Terminator::InvokeNoNormal { .. }
         | Terminator::ExternalCompletion { .. }
         | Terminator::Return(_)

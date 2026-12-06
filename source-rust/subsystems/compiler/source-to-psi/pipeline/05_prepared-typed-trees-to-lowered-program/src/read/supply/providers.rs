@@ -14,6 +14,7 @@ use symbols::SymbolHandle;
 use terminal_check_tables::Checked;
 
 use crate::declare::external_providers::{ExternalProviderSource, ProviderOwnerSource};
+use crate::publication::identity as foreign;
 use crate::read::Program;
 
 impl Program<'_> {
@@ -32,7 +33,7 @@ impl Program<'_> {
             return Ok(false);
         }
         if !self.typed.symbols.symbols().nodes().is_valid(symbol) {
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 "native selection has a stale source declaration",
             ));
@@ -46,7 +47,7 @@ impl Program<'_> {
 
     pub(crate) fn prepare_external_providers(&mut self, context: MachineId) -> Checked<()> {
         if std::mem::replace(&mut self.external_providers.prepared, true) {
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 "native declaration headers were already prepared",
             ));
@@ -107,7 +108,7 @@ impl Program<'_> {
                 .iter()
                 .any(|row| row.source == symbol)
             {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "selected native declaration supplied no exact checked conformance question",
                 ));
@@ -126,19 +127,19 @@ impl Program<'_> {
             .machine_trait_conformances
             .try_get(satisfaction)
             .ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "native conformance lost its exact declaration occurrence",
                 )
             })?;
         if !edge.requirement_symbol.is_valid() || edge.via_expression.is_valid() {
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 "native conformance has no exact retained requirement or binding",
             ));
         }
         let Some((owner, required)) = typed.trait_machine_signature(edge.requirement_symbol) else {
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 "native conformance needs its exact supported boundary requirement header",
             ));
@@ -163,7 +164,7 @@ impl Program<'_> {
         )?;
         let Some((requirement, _)) = self.read_boundary_declaration(context, required.symbol)?
         else {
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 "native conformance requirement lost its boundary declaration",
             ));
@@ -186,13 +187,13 @@ impl Program<'_> {
             ));
         }
         let Some([state]) = typed.machine_states(machine).as_array() else {
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 "native provider has no unique exact entry signature",
             ));
         };
         if !state.statement_nodes.is_empty() || !state.contracts.is_empty() {
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 "native provider header contains a body or separate state contract",
             ));
@@ -245,7 +246,7 @@ impl Program<'_> {
         let mut operational = declared.clone();
         if operational.service_reach_row == ServiceReachRowId::NULL {
             if sealed_intrinsic.is_none() {
-                return Err(crate::read::unavailable(
+                return Err(foreign(
                     context,
                     "native provider has an unresolved service contract",
                 ));
@@ -262,12 +263,7 @@ impl Program<'_> {
         for satisfaction in typed.machine_trait_conformances(machine) {
             let (declaring, requirement) = typed
                 .trait_machine_signature(satisfaction.requirement_symbol)
-                .ok_or_else(|| {
-                    crate::read::unavailable(
-                        context,
-                        "native service use lost its exact requirement",
-                    )
-                })?;
+                .ok_or_else(|| foreign(context, "native service use lost its exact requirement"))?;
             native_binding(
                 typed,
                 context,
@@ -307,7 +303,7 @@ impl Program<'_> {
                     nominal: symbol,
                     identity: typed
                         .normalized_hermetic_symbol_identity(symbol)
-                        .map_err(|reason| crate::read::unavailable(context, reason))?,
+                        .map_err(|reason| foreign(context, reason))?,
                     package: typed.symbols.symbol_package_identity(symbol),
                 })
             })
@@ -315,9 +311,7 @@ impl Program<'_> {
         let callable = typed
             .machine_callable_identity_text(machine)
             .filter(|identity| !identity.is_empty())
-            .ok_or_else(|| {
-                crate::read::unavailable(context, "native provider has no exact callable identity")
-            })?;
+            .ok_or_else(|| foreign(context, "native provider has no exact callable identity"))?;
         let declaration = crate::declare::boundary_source(
             typed,
             machine.symbol,
@@ -326,7 +320,7 @@ impl Program<'_> {
             &declared,
             callable,
         )
-        .map_err(|reason| crate::read::unavailable(context, reason))?;
+        .map_err(|reason| foreign(context, reason))?;
         self.admitted_declarations.include(machine.symbol);
         self.admitted_declarations.include(owner.symbol);
         self.admitted_declarations.include(required.symbol);
@@ -454,13 +448,13 @@ fn native_binding(
             .identity(binding)
             .filter(|identity| identity.mechanism() == mechanism)
             .ok_or_else(|| {
-                crate::read::unavailable(
+                foreign(
                     context,
                     "native provider lost its exact retained binding identity",
                 )
             })?;
         if retained != Some(binding) {
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 "native provider and conformance name different bindings",
             ));
@@ -479,14 +473,14 @@ fn native_binding(
             Some(SealedIntrinsic::FixedImageRequirement(expected)),
         ) if actual == expected => terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(actual),
         _ => {
-            return Err(crate::read::unavailable(
+            return Err(foreign(
                 context,
                 "native source declaration has no exact retained binding owner",
             ));
         }
     };
     if retained.is_some() {
-        return Err(crate::read::unavailable(
+        return Err(foreign(
             context,
             "native source declaration has no exact retained binding owner",
         ));

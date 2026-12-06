@@ -40,8 +40,7 @@ pub(crate) fn read(
         // applications belong to their use's scope (which may still be open)
         // and are read through that use, just like generated machines.
         if definition.application.is_none()
-            && (program.predicate_result(definition).is_none()
-                || program.kernel_term_proposition(definition))
+            && program.kernel_mathematical_definition(definition)
             && !program.returns_indexed_data(definition)
             && program
                 .owned_by_subject(first, definition.symbol, subjects, *purpose)

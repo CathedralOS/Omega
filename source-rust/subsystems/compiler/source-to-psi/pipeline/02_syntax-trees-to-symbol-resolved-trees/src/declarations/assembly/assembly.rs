@@ -287,8 +287,16 @@ fn expand(
             }
             block.has_no_local_post_state |= matches!(
                 instruction.contract.shape,
-                AsmInstructionShape::Halt | AsmInstructionShape::DerivedExit
+                AsmInstructionShape::Halt
+                    | AsmInstructionShape::DerivedExit
+                    | AsmInstructionShape::PrivilegeExit(_)
             );
+            if matches!(
+                instruction.contract.shape,
+                AsmInstructionShape::PrivilegeExit(_)
+            ) {
+                block.exit = AssemblyExit::PrivilegeExit;
+            }
             if matches!(
                 syntax_trees.statements.statement(instruction.statement),
                 StatementNode::Transition(_)

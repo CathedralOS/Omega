@@ -1231,7 +1231,7 @@ machine test_check_m9_dropped_by_cleanup(
     ok_p && ok9na && ok9nb
 }
 
-// M10 Group 40: Self-recursion (`u64` descending) + Signed `i64` measure non-negativity (T1, T2).
+// M10 Group 40: natural and declared signed ranking views on recursive calls.
 machine test_check_m10_self_recursion_and_signed_measure(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -1239,16 +1239,43 @@ machine test_check_m10_self_recursion_and_signed_measure(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    let pos: [u8; 181] = "machine sum_down(n:u64)->u64 terminates by n{transition n==0{true->0,_->sum_down(n-1)}} machine down(n:i64)->i64 requires n>=0 terminates by n{transition n==0{true->0,_->down(n-1)}}";
-    let ok_p: bool = compile_and_check_mono(@pos[..], ts, prog, mono, ir, cs);
+    let natural: [u8; 79] = "machine down(n:u64)->u64 terminates by n{transition n==0{true->0,_->down(n-1)}}";
+    let natural_ok: bool = compile_and_check_mono(@natural[..], ts, prog, mono, ir, cs);
 
-    let t1_n: [u8; 55] = "machine sum_bad(n:u64)->u64 terminates by n{sum_bad(n)}";
-    let ok1n: bool = !compile_and_check(@t1_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
+    let unchanged: [u8; 49] = "machine down(n:u64)->u64 terminates by n{down(n)}";
+    let unchanged_ok: bool = !compile_and_check_mono(@unchanged[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
 
-    let t2_n: [u8; 57] = "machine down_bad(n:i64)->i64 terminates by n{down_bad(n)}";
-    let ok2n: bool = !compile_and_check(@t2_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NONNEGATIVE;
+    let signed: [u8; 93] = "machine down(n:i64)->i64 requires n>=0 terminates by n{transition n==0{true->0,_->down(n-1)}}";
+    let signed_ok: bool = !compile_and_check_mono(@signed[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NATURAL_CARRIER;
 
-    ok_p && ok1n && ok2n
+    let core_alias: [u8; 152] = "use {omega}/language/core/nat.omg as order; machine down(n:u8)->u8 terminates by n -> |order|::Nat::Descending{transition n>0u8{true->down(n-1u8),_->n}}";
+    let core_alias_ok: bool = compile_and_check_mono(@core_alias[..], ts, prog, mono, ir, cs);
+
+    let different_file: [u8; 125] = "use other/nat.omg; machine down(n:u8)->u8 terminates by n -> |nat|::Nat::Descending{transition n>0u8{true->down(n-1u8),_->n}}";
+    let different_file_ok: bool = !compile_and_check_mono(@different_file[..], ts, prog, mono, ir, cs) && prog.err_kind == |arena|::CHK_TERM_UNRESOLVED_VIEW;
+
+    let local_measure: [u8; 155] = "data Steps{} measure Steps::Descending(v:u8)->u8{0u8} machine down(n:u8)->u8 terminates by n -> Steps::Descending{transition n>0u8{true->down(n-1u8),_->n}}";
+    let local_measure_ok: bool = !compile_and_check_mono(@local_measure[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
+
+    let shadow: [u8; 149] = "data Nat{} measure Nat::Descending(v:u8)->u8{0u8} machine down(n:u8)->u8 terminates by n -> Nat::Descending{transition n>0u8{true->down(n-1u8),_->n}}";
+    let shadow_ok: bool = !compile_and_check_mono(@shadow[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
+
+    let named: [u8; 186] = "data Steps{} measure Steps::Complement(v:i8)->i8{5i8-v} machine up(n:i8)->i8 requires n>=4i8,n<=7i8 terminates by n -> Steps::Complement in -2..=1{transition n<7i8{true->up(n+1i8),_->n}}";
+    let named_ok: bool = compile_and_check_mono(@named[..], ts, prog, mono, ir, cs);
+    let preserving: [u8; 184] = "data Steps{} measure Steps::Complement(v:i8)->i8{0i8} machine up(n:i8)->i8 requires n>=4i8,n<=7i8 terminates by n -> Steps::Complement in -2..=1{transition n<7i8{true->up(n+1i8),_->n}}";
+    let preserving_ok: bool = !compile_and_check_mono(@preserving[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
+    let no_floor: [u8; 161] = "data Steps{} measure Steps::Value(v:i8)->i8{v} machine down(n:i8)->i8 requires n>=-2i8 terminates by n -> Steps::Value{transition n>-2i8{true->down(n-1i8),_->n}}";
+    let no_floor_ok: bool = compile_and_check_mono(@no_floor[..], ts, prog, mono, ir, cs);
+
+    let below: [u8; 173] = "data Steps{} measure Steps::Value(v:i8)->i8{v} machine down(n:i8)->i8 requires n>=-2i8 terminates by n -> Steps::Value in -1..=127{transition n>-2i8{true->down(n-1i8),_->n}}";
+    let below_rejected: bool = !compile_and_check_mono(@below[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NONNEGATIVE;
+    let above: [u8; 171] = "data Steps{} measure Steps::Value(v:i8)->i8{v} machine down(n:i8)->i8 requires n>=-2i8 terminates by n -> Steps::Value in -2..=5{transition n>-2i8{true->down(n-1i8),_->n}}";
+    let above_rejected: bool = !compile_and_check_mono(@above[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_UPPER_BOUND;
+
+    let outside_carrier: [u8; 175] = "data Steps{} measure Steps::Value(v:i8)->i8{v} machine down(n:i8)->i8 requires n>=-2i8 terminates by n -> Steps::Value in -129..=127{transition n>-2i8{true->down(n-1i8),_->n}}";
+    let bad_carrier: bool = !compile_and_check_mono(@outside_carrier[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CONST_RANGE;
+
+    natural_ok && unchanged_ok && signed_ok && core_alias_ok && different_file_ok && local_measure_ok && shadow_ok && below_rejected && above_rejected && named_ok && preserving_ok && no_floor_ok && bad_carrier
 }
 
 // M10 Group 41: 2-state mutual tail-call SCC (Kahn's acyclicity) + Lexicographic tuple `(r, c)` (T3, T4).
@@ -1271,7 +1298,7 @@ machine test_check_m10_mutual_scc_and_lex_tuple(
     ok_p && ok3n && ok4n
 }
 
-// M10 Group 42: `IncreasingTo(limit)` upward loop + Calling terminating vs non-terminating callees (T5, T6).
+// M10 Group 42: `IncreasingTo(limit)`, `BoundedDistance`, `Length` declaration resolution + Calling terminating vs non-terminating callees (T5, T6).
 machine test_check_m10_increasing_to_and_callees(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -1279,11 +1306,34 @@ machine test_check_m10_increasing_to_and_callees(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    let pos: [u8; 256] = "machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}} public machine helper(x:u64)->u64{x} machine priv(x:u64)->u64{x} machine outer()->u64{let a:u64=helper(5);priv(a)}";
+    let pos: [u8; 291] = "use {omega}/language/core/nat.omg; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}} public machine helper(x:u64)->u64{x} machine priv(x:u64)->u64{x} machine outer()->u64{let a:u64=helper(5);priv(a)}";
     let ok_p: bool = compile_and_check_mono(@pos[..], ts, prog, mono, ir, cs);
 
-    let t5_n: [u8; 118] = "machine scan_bad(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){scan_bad(i,lim)}";
+    let t5_n: [u8; 153] = "use {omega}/language/core/nat.omg; machine scan_bad(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){scan_bad(i,lim)}";
     let ok5n: bool = !compile_and_check(@t5_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
+
+    let inc_alias: [u8; 187] = "use {omega}/language/core/nat.omg as order; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |order|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}}";
+    let ok_inc_alias: bool = compile_and_check_mono(@inc_alias[..], ts, prog, mono, ir, cs);
+    let inc_other: [u8; 160] = "use other/nat.omg; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> |nat|::Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}}";
+    let ok_inc_other: bool = !compile_and_check_mono(@inc_other[..], ts, prog, mono, ir, cs) && prog.err_kind == |arena|::CHK_TERM_UNRESOLVED_VIEW;
+    let inc_local: [u8; 181] = "machine Nat::IncreasingTo(c:u64,l:u64)->u64{0} machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by i -> Nat::IncreasingTo(lim){transition i<lim{true->scan(i+1,lim),_->i}}";
+    let ok_inc_local: bool = !compile_and_check_mono(@inc_local[..], ts, prog, mono, ir, cs) && prog.err_kind == |arena|::CHK_TERM_UNRESOLVED_VIEW;
+
+    let bd_alias: [u8; 191] = "use {omega}/language/core/nat.omg as order; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by (i,lim) -> |order|::Nat::BoundedDistance{transition i<lim{true->scan(i+1,lim),_->i}}";
+    let ok_bd_alias: bool = compile_and_check_mono(@bd_alias[..], ts, prog, mono, ir, cs);
+    let bd_other: [u8; 164] = "use other/nat.omg; machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by (i,lim) -> |nat|::Nat::BoundedDistance{transition i<lim{true->scan(i+1,lim),_->i}}";
+    let ok_bd_other: bool = !compile_and_check_mono(@bd_other[..], ts, prog, mono, ir, cs) && prog.err_kind == |arena|::CHK_TERM_UNRESOLVED_VIEW;
+    let bd_local: [u8; 188] = "machine Nat::BoundedDistance(c:u64,l:u64)->u64{0} machine scan(i:u64,lim:u64)->u64 requires i<=lim terminates by (i,lim) -> Nat::BoundedDistance{transition i<lim{true->scan(i+1,lim),_->i}}";
+    let ok_bd_local: bool = !compile_and_check_mono(@bd_local[..], ts, prog, mono, ir, cs) && prog.err_kind == |arena|::CHK_TERM_UNRESOLVED_VIEW;
+
+    let len_ok: [u8; 115] = "machine walk(s:@[u8])->u64 terminates by s -> Slice::Length{transition s.length>0{true->walk(s[1..s.length]),_->0}}";
+    let ok_len: bool = compile_and_check_mono(@len_ok[..], ts, prog, mono, ir, cs);
+    let len_other: [u8; 145] = "use other/slice.omg; machine walk(s:@[u8])->u64 terminates by s -> |slice|::Slice::Length{transition s.length>0{true->walk(s[1..s.length]),_->0}}";
+    let ok_len_other: bool = !compile_and_check_mono(@len_other[..], ts, prog, mono, ir, cs) && prog.err_kind == |arena|::CHK_TERM_UNRESOLVED_VIEW;
+    let len_local: [u8; 147] = "data Steps{} measure Steps::Length(v:u8)->u8{0u8} machine down(n:u8)->u8 terminates by n -> Steps::Length{transition n>0u8{true->down(n-1u8),_->n}}";
+    let ok_len_local: bool = !compile_and_check_mono(@len_local[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE;
+    let len_shadow: [u8; 154] = "machine Slice::Length(s:@[u8])->u64{0} machine walk(s:@[u8])->u64 terminates by s -> Slice::Length{transition s.length>0{true->walk(s[1..s.length]),_->0}}";
+    let ok_len_shadow: bool = !compile_and_check_mono(@len_shadow[..], ts, prog, mono, ir, cs) && prog.err_kind == |arena|::CHK_TERM_UNRESOLVED_VIEW;
 
     let t6_n: [u8; 70] = "public machine spin()->u64 terminates?{0} machine outer()->u64{spin()}";
     let ok6n: bool = !compile_and_check_mono(@t6_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_CALLS_NONTERM;
@@ -1291,7 +1341,10 @@ machine test_check_m10_increasing_to_and_callees(
     let t6_p2: [u8; 82] = "public machine spin()->u64 terminates?{0} machine outer()->u64 terminates?{spin()}";
     let ok6p2: bool = compile_and_check_mono(@t6_p2[..], ts, prog, mono, ir, cs);
 
-    ok_p && ok5n && ok6n && ok6p2
+    ok_p && ok5n && ok_inc_alias && ok_inc_other && ok_inc_local
+        && ok_bd_alias && ok_bd_other && ok_bd_local
+        && ok_len && ok_len_other && ok_len_local && ok_len_shadow
+        && ok6n && ok6p2
 }
 
 // M10 Group 43: Cyclic `terminates` without `by` + `ProcessExit` / `crash` + `terminates` (T7, T8).

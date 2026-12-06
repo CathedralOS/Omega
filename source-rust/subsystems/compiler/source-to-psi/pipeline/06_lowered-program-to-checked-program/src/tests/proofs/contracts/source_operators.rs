@@ -1197,10 +1197,12 @@ fn static_false_pattern_keeps_the_computation_guard() {
     binary.right = false_value;
     let verdicts = crate::tests::boundary_calls::compilation_results_of(&typed);
     assert!(
-        verdicts.iter().any(|verdict| matches!(verdict,
-        Ok(RouteVerdict::FallBack(refusal))
-            if refusal.reason == RefusalReason::Unsupported
-                && refusal.detail.contains("guard and pattern condition differ"))),
+        verdicts.iter().any(|verdict| matches!(
+            verdict,
+            Err(crate::CompilationRefusal::Elaboration(refusal))
+                if refusal.reason == RefusalReason::ForeignIdentity
+                    && refusal.detail.contains("guard and pattern condition differ")
+        )),
         "pruning cannot waive the ordinary computation guard: {verdicts:#?}"
     );
 }

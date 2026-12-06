@@ -49,6 +49,7 @@ pub fn windows_receiver_import_locators(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostedEntryMode {
     LoaderStack,
+    LinuxArguments,
     OwnedStack,
     Receiver,
 }

@@ -4,8 +4,6 @@
 //! ensures clause checks operand types and selects its actual operators; it
 //! does not prove that equality. The catalog keeps the complete normal-result
 //! meaning and result policy. Opaque mathematical types remain type references.
-use crate::read::refuse_at;
-
 use crate::source_state::declarations::intrinsic_requirements::IntrinsicRequirement;
 use crate::source_state::signature::SignatureContractKind;
 use semantic_vocabulary::{MachineId, ValueId};
@@ -13,9 +11,9 @@ use terminal_check_tables::Checked;
 use terminal_psi::{CrashPredicateTerm, CrashRouteGuard};
 
 use crate::body::{CrashCeiling, Regions, Signature, ValueType};
+use crate::canonical;
 use crate::read::contracts::{ClauseScope, ResultTerm};
 use crate::read::{Program, Slot, crash_cause, span};
-use crate::{Unserved, canonical};
 
 impl<'t> Program<'t> {
     pub(in crate::read) fn numeric_contract_sources(
@@ -24,7 +22,7 @@ impl<'t> Program<'t> {
         source: &IntrinsicRequirement<'t>,
         signature: &Signature,
     ) -> Checked<()> {
-        let unavailable = |detail| refuse_at(id, Unserved::Contract(detail));
+        let identity = |detail: &'static str| crate::publication::identity(id, detail);
         let slots: Vec<_> = source
             .parameters
             .iter()
@@ -54,10 +52,10 @@ impl<'t> Program<'t> {
             logical: None,
         };
         let Some(ValueType::Scalar(result, qualification)) = signature.result else {
-            return Err(unavailable("numeric source contract has no scalar result"));
+            return Err(identity("numeric source contract has no scalar result"));
         };
         let result_value = ValueId::new(slots.len() as u64 + 1)
-            .ok_or_else(|| unavailable("numeric source result identity overflow"))?;
+            .ok_or_else(|| identity("numeric source result identity overflow"))?;
         let exit = ClauseScope {
             result: ResultTerm::Named(result_value, result, qualification),
             ..entry
@@ -65,12 +63,12 @@ impl<'t> Program<'t> {
         let typed = self.typed;
         let contracts = source
             .contracts(typed)
-            .ok_or_else(|| unavailable("numeric source has no actual contract roster"))?;
+            .ok_or_else(|| identity("numeric source has no actual contract roster"))?;
         let mut requires = Vec::new();
         let mut routes = Vec::new();
         for contract in contracts {
             if contract.binding.is_some() {
-                return Err(unavailable("numeric source contract has a result binding"));
+                return Err(identity("numeric source contract has a result binding"));
             }
             let facts = span(
                 |span| typed.proof_facts.span(span),
@@ -112,16 +110,14 @@ impl<'t> Program<'t> {
                     }
                 }
                 SignatureContractKind::EnsuresForResultCase { .. } => {
-                    return Err(unavailable(
-                        "numeric source has an outcome-specific guarantee",
-                    ));
+                    return Err(identity("numeric source has an outcome-specific guarantee"));
                 }
             }
         }
         if canonical::conjunction(requires, id)?
             != canonical::conjunction(signature.requires.clone(), id)?
         {
-            return Err(unavailable(
+            return Err(identity(
                 "numeric source requirements differ from the catalog",
             ));
         }
@@ -129,11 +125,11 @@ impl<'t> Program<'t> {
             CrashCeiling::DeclaredNone => &[][..],
             CrashCeiling::Authored(routes) => routes.as_slice(),
             CrashCeiling::Inferred => {
-                return Err(unavailable("numeric catalog has an open crash ceiling"));
+                return Err(identity("numeric catalog has an open crash ceiling"));
             }
         };
         if canonical::routes(routes) != expected_routes {
-            return Err(unavailable(
+            return Err(identity(
                 "numeric source crash guards differ from the catalog",
             ));
         }

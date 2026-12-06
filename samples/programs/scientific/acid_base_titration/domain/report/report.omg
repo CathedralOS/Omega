@@ -31,14 +31,18 @@ machine mantissa(value: f64) reaches |process_authority|::StandardOutput termina
         }
     }
     machine separator(bytes: @mutable [u8; 18],
-                    remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
+                    remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping)
+    requires position > 0 && position < 18
+    terminates? crashes? Trap {
         transition position == 2 {
             true -> digits(bytes, remaining, position - 1),
             _ -> store(bytes, remaining, position)
         }
     }
     machine store(bytes: @mutable [u8; 18],
-                remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
+                remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping)
+    requires position > 0 && position < 18
+    terminates? crashes? Trap {
         let digit: i32 = |numeric_conversion|::narrow_i64_to_i32_trapping((remaining % 10 + 48) as - |numeric_policy|::Wrapping);
         bytes[position as - |numeric_policy|::Wrapping] = |numeric_conversion|::narrow_i32_to_u8_trapping(digit);
         transition { _ -> digits(bytes, remaining / 10, position - 1) }

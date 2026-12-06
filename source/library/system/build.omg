@@ -1352,6 +1352,7 @@ machine configure_arguments(builder: @mutable BuildPlan) {
     Build::bind_native::<|linux_x86_64_arguments_impl|::LinuxX64CommandLineIo::close>(builder, linux_x86_64,
         |native|::ForeignBinding::Syscall { number: 3 });
     Build::select_provider::<|arguments|::CommandLine, |linux_x86_64_arguments_impl|::LinuxX64CommandLine>(builder, linux_x86_64);
+    Build::select_provider::<|arguments|::ProcessArgumentReader, |linux_x86_64_arguments_impl|::LinuxX64ArgumentReader>(builder, linux_x86_64);
 
     Build::bind_native::<|linux_arm64_arguments_impl|::LinuxArm64CommandLineIo::openat>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 56 });
@@ -1360,6 +1361,7 @@ machine configure_arguments(builder: @mutable BuildPlan) {
     Build::bind_native::<|linux_arm64_arguments_impl|::LinuxArm64CommandLineIo::close>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 57 });
     Build::select_provider::<|arguments|::CommandLine, |linux_arm64_arguments_impl|::LinuxArm64CommandLine>(builder, linux_arm64);
+    Build::select_provider::<|arguments|::ProcessArgumentReader, |linux_arm64_arguments_impl|::LinuxArm64ArgumentReader>(builder, linux_arm64);
 
     Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::getpid>(builder, macos_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {

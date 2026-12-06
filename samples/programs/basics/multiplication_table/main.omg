@@ -49,7 +49,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine clear(main: @mutable Main) terminates? blocks? crashes? Trap {
         transition main.k >= 0 && main.k < 28 { true -> blocks? clear_cell(main), _ -> blocks? col_init(main) }
     }
-    machine clear_cell(main: @mutable Main) terminates? blocks? crashes? Trap {
+    machine clear_cell(main: @mutable Main) requires main.k >= 0 && main.k < 28 terminates? blocks? crashes? Trap {
         (@mutable main.line as -Ascii)[main.k] = 32; // ' '
         main.k = main.k + 1;
         transition { _ -> blocks? clear(main) }

@@ -19,9 +19,22 @@ impl Program<'_> {
             Call, StaticArgument,
         };
 
-        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let foreign = |what| foreign_identity(id, what);
+        let typed = self.typed;
+        let expressions = &typed.expression_table;
+        let source = expressions.source_span(expression);
         if call.receiver.is_valid()
-            || call.runtime_call.is_some()
+            || !call.evidence_arguments.is_empty()
+            || call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(reject(
+                id,
+                SourceOrigin::of(source),
+                "Identity cannot use a receiver, evidence arguments, or operational acknowledgements",
+            ));
+        }
+        if call.runtime_call.is_some()
             || call.build_selection.is_valid()
             || call.exact_coercion_target.is_valid()
             || call.requirement_application.is_valid()
@@ -32,19 +45,18 @@ impl Program<'_> {
             || call.installed_interrupt_operation.is_some()
             || call.layout_query.is_some()
             || call.native_code_layout.is_some()
-            || !call.evidence_arguments.is_empty()
-            || call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
         {
-            return Err(unavailable("Identity has a special invocation form"));
+            return Err(foreign("Identity has a special invocation form"));
         }
-        let typed = self.typed;
-        let expressions = &typed.expression_table;
         let [argument] = call.machine_arguments.as_ref() else {
-            return Err(unavailable("Identity requires one explicit type argument"));
+            return Err(reject(
+                id,
+                SourceOrigin::of(source),
+                "Identity requires one explicit type argument",
+            ));
         };
         if !typed.contains_type_reference(argument.type_reference) {
-            return Err(unavailable("Identity lost its written type reference"));
+            return Err(foreign("Identity lost its written type reference"));
         }
         let (subject, applied) = match typed
             .type_reference_table
@@ -60,7 +72,15 @@ impl Program<'_> {
             {
                 (*base_symbol, true)
             }
-            _ => return Err(unavailable("Identity lost its exact written type")),
+            TypeReferenceNode::Named { .. } | TypeReferenceNode::Generic { .. } => {
+                return Err(foreign("Identity lost its exact written type"));
+            }
+            _ => {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Contract("Identity over a non-nominal type argument"),
+                ));
+            }
         };
         if !typed.symbols.symbols().nodes().is_valid(subject)
             || argument.application.is_some()
@@ -69,11 +89,11 @@ impl Program<'_> {
             || argument.authored_machine_application.is_valid()
             || argument.authored_selection.is_some()
         {
-            return Err(unavailable("Identity lost its exact written type"));
+            return Err(foreign("Identity lost its exact written type"));
         }
         let application_handle = call.authored_machine_application;
         if !expressions.static_machine_application_is_valid(application_handle) {
-            return Err(unavailable("Identity lost its authored type application"));
+            return Err(foreign("Identity lost its authored type application"));
         }
         let application = expressions.static_machine_application(application_handle);
         // A concrete body's result belongs to its entry state, while its
@@ -89,7 +109,7 @@ impl Program<'_> {
             .find_map(|applied| applied.declaration)
             .unwrap_or(owner);
         if !typed.symbols.symbols().nodes().is_valid(owner) || application.lexical_owner != owner {
-            return Err(unavailable(
+            return Err(foreign(
                 "Identity application has a different lexical declaration",
             ));
         }
@@ -121,11 +141,8 @@ impl Program<'_> {
                 }
             )
         {
-            return Err(unavailable(
-                "Identity changed its authored type application",
-            ));
+            return Err(foreign("Identity changed its authored type application"));
         }
-        let source = expressions.source_span(expression);
         let within_call = |selected: source_text::SourceSpan| {
             selected.source_id == source.source_id
                 && source.span.start <= selected.span.start
@@ -135,11 +152,11 @@ impl Program<'_> {
         let ledger = typed.authored_declaration_selections();
         let selection = call
             .authored_call_selection
-            .ok_or_else(|| unavailable("Identity lost its authored declaration"))?;
+            .ok_or_else(|| foreign("Identity lost its authored declaration"))?;
         let call_row = ledger
             .get(selection)
             .filter(|row| row.kind() == Call && within_call(row.source_span()))
-            .ok_or_else(|| unavailable("Identity changed its source call occurrence"))?;
+            .ok_or_else(|| foreign("Identity changed its source call occurrence"))?;
         if call_row
             .target()
             .as_resolved()
@@ -147,7 +164,7 @@ impl Program<'_> {
             != Some(call.target_symbol)
             || call.authored_call_binding.is_none()
         {
-            return Err(unavailable("Identity changed its selected declaration"));
+            return Err(foreign("Identity changed its selected declaration"));
         }
         let call_source = call_row.source_span();
         self.direct_selection(
@@ -163,16 +180,16 @@ impl Program<'_> {
         for occurrence in expressions.authored_selection_occurrences(expression) {
             let row = ledger
                 .get(occurrence)
-                .ok_or_else(|| unavailable("Identity lost an attached source selection"))?;
+                .ok_or_else(|| foreign("Identity lost an attached source selection"))?;
             if occurrence == selection {
                 if std::mem::replace(&mut attached_call, true) {
-                    return Err(unavailable("Identity repeats its source call occurrence"));
+                    return Err(foreign("Identity repeats its source call occurrence"));
                 }
             } else if row.kind() == StaticArgument
                 && row.top_level_static_argument_position() == Some(0)
                 && written_type.replace(row).is_some()
             {
-                return Err(unavailable("Identity repeats its written type selection"));
+                return Err(foreign("Identity repeats its written type selection"));
             } else if applied
                 && row.kind() == StaticArgument
                 && row.top_level_static_argument_position().is_none()
@@ -181,9 +198,7 @@ impl Program<'_> {
                     .target()
                     .as_resolved()
                     .map(|selected| selected.selected_symbol())
-                    .ok_or_else(|| {
-                        unavailable("Identity has an unresolved nested type selection")
-                    })?;
+                    .ok_or_else(|| foreign("Identity has an unresolved nested type selection"))?;
                 nested_types.push((row.source_span(), symbol));
             }
         }
@@ -262,7 +277,7 @@ impl Program<'_> {
             let lexical = typed.symbols.get(supplier).parent;
             let required = typed
                 .static_record_bound_requirement(lexical, supplier, owner)
-                .map_err(|_| unavailable("Identity lost its supplying requirement scope"))?;
+                .map_err(|_| foreign("Identity lost its supplying requirement scope"))?;
             required.is_some_and(|required| {
                 written_binder(required.application.declaration).is_some_and(|binder| {
                     names_subject(required.application.parameter_argument(typed, binder))
@@ -379,7 +394,7 @@ impl Program<'_> {
                 },
             )
         {
-            return Err(unavailable(
+            return Err(foreign(
                 "Identity lost the source selection for its written type",
             ));
         }
@@ -392,13 +407,13 @@ impl Program<'_> {
         });
         if applied && supplied_for_binder {
             if written_type.is_some() || !nested_types.is_empty() {
-                return Err(unavailable(
+                return Err(foreign(
                     "Identity has an extra selection for a substituted type parameter",
                 ));
             }
         } else if applied {
-            let head = written_type
-                .ok_or_else(|| unavailable("Identity lost its applied type selection"))?;
+            let head =
+                written_type.ok_or_else(|| foreign("Identity lost its applied type selection"))?;
             let (written, bindings) = specialized_type
                 .as_ref()
                 .map(|(authored, bindings)| (*authored, bindings.as_slice()))
@@ -453,7 +468,6 @@ impl Program<'_> {
         call: &TableCallExpression,
     ) -> Checked<Option<Proposition>> {
         use crate::source_state::mathematical::MathematicalBody;
-        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
         let typed = self.typed;
         let Some((_, definition)) = self.mathematical_definition(call.target_symbol) else {
             return Ok(None);
@@ -509,9 +523,19 @@ impl Program<'_> {
         // From here the call is a wrapper application, and every part of it
         // must be exact.
         self.served(id, definition.symbol)?;
+        let origin = SourceOrigin::of(typed.expression_table.source_span(expression));
         if call.receiver.is_valid()
-            || call.runtime_call.is_some()
             || !call.evidence_arguments.is_empty()
+            || call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(reject(
+                id,
+                origin,
+                "Identity wrapper cannot use a receiver, evidence arguments, or operational acknowledgements",
+            ));
+        }
+        if call.runtime_call.is_some()
             || call.requirement_application.is_valid()
             || call.exact_coercion_target.is_valid()
             || call.build_selection.is_valid()
@@ -522,10 +546,9 @@ impl Program<'_> {
             || call.installed_interrupt_operation.is_some()
             || call.layout_query.is_some()
             || call.native_code_layout.is_some()
-            || call.operational_acknowledgement.acknowledges_suspend
-            || call.operational_acknowledgement.acknowledges_block
         {
-            return Err(unavailable(
+            return Err(foreign_identity(
+                id,
                 "Identity wrapper has a special invocation form",
             ));
         }
@@ -534,7 +557,9 @@ impl Program<'_> {
             binders.get(position),
             Some(crate::read::clauses::mathematics::DefinitionBinder::Type(_))
         ) {
-            return Err(unavailable(
+            return Err(reject(
+                id,
+                origin,
                 "Identity wrapper over a binder that is not a type",
             ));
         }
@@ -550,16 +575,28 @@ impl Program<'_> {
                     )
                 })
             })
-            .ok_or_else(|| unavailable("Identity wrapper without an argument for each binder"))?;
-        let argument = position
+            .ok_or_else(|| {
+                reject(
+                    id,
+                    origin,
+                    "Identity wrapper without an argument for each binder",
+                )
+            })?;
+        let argument = &call.machine_arguments[position
             .checked_sub(elided)
-            .and_then(|at| call.machine_arguments.get(at))
-            .ok_or_else(|| unavailable("Identity wrapper without its type argument"))?;
-        if !typed.contains_type_reference(argument.type_reference)
-            || argument.const_literal.is_some()
-            || argument.evidence_projection.is_some()
-        {
-            return Err(unavailable("Identity wrapper lost its written type"));
+            .expect("type binder is not among elided level binders")];
+        if argument.const_literal.is_some() || argument.evidence_projection.is_some() {
+            return Err(reject(
+                id,
+                origin,
+                "Identity wrapper requires a type argument for its type binder",
+            ));
+        }
+        if !typed.contains_type_reference(argument.type_reference) {
+            return Err(foreign_identity(
+                id,
+                "Identity wrapper lost its written type",
+            ));
         }
         let subject = match typed
             .type_reference_table
@@ -567,10 +604,18 @@ impl Program<'_> {
         {
             TypeReferenceNode::Named { symbol, .. } => *symbol,
             TypeReferenceNode::Generic { base_symbol, .. } => *base_symbol,
-            _ => return Err(unavailable("Identity wrapper lost its written type")),
+            _ => {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Contract("Identity wrapper over a non-nominal type argument"),
+                ));
+            }
         };
         if !typed.symbols.symbols().nodes().is_valid(subject) {
-            return Err(unavailable("Identity wrapper lost its written type"));
+            return Err(foreign_identity(
+                id,
+                "Identity wrapper lost its written type",
+            ));
         }
         self.direct_selection(
             id,
@@ -580,7 +625,11 @@ impl Program<'_> {
         )?;
         let arguments = typed.expression_table.expression_handles(call.arguments);
         if arguments.len() != formals.len() {
-            return Err(unavailable("Identity wrapper argument correspondence"));
+            return Err(reject(
+                id,
+                origin,
+                "Identity wrapper argument correspondence",
+            ));
         }
         let origin = SourceOrigin::Authored(typed.expression_table.source_span(expression));
         self.identity_over(
@@ -701,12 +750,11 @@ impl Program<'_> {
         left: &[OperandArm],
         right: &[OperandArm],
     ) -> Checked<Proposition> {
-        let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let mut alternatives = Vec::with_capacity(left.len() * right.len());
         for (left_premises, left_values, left_root) in left {
             for (right_premises, right_values, right_root) in right {
                 let offset = u32::try_from(left_values.len())
-                    .map_err(|_| unserved("clause term table overflow"))?;
+                    .map_err(|_| foreign_identity(id, "clause term table overflow"))?;
                 let mut values = left_values.clone();
                 values.extend(right_values.iter().cloned().map(|mut value| {
                     if let semantic_vocabulary::ClauseOperand::Application { arguments, .. }
@@ -785,7 +833,9 @@ impl Program<'_> {
             true,
             |program, callee, body, expected, places| {
                 if carrier.is_some_and(|carrier| carrier != expected) {
-                    return Err(unserved(
+                    return Err(reject(
+                        id,
+                        SourceOrigin::of(source),
                         "unfolded call's result differs from its written carrier",
                     ));
                 }
@@ -838,7 +888,7 @@ impl Program<'_> {
                             places,
                         )?
                     else {
-                        return Err(unserved("unfolded call lost its value table"));
+                        unreachable!("DeclarationIdentity rebinds to DeclarationIdentity");
                     };
                     let premises = premise
                         .map(|premise| Self::rebind_clause_proposition(id, &premise, places))
@@ -952,7 +1002,6 @@ impl Program<'_> {
             CanonicalStructuralPathSegment as Segment, ClauseCarrier, ClauseOperand, ClauseValue,
             ContentPlaceVersion, ScalarTerm, ScalarType, StructuralCaseSubject,
         };
-        let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let mut pending = vec![(left, right)];
         let mut parts = Vec::new();
         let mut pairs = Vec::new();
@@ -993,10 +1042,12 @@ impl Program<'_> {
                             .iter()
                             .find(|known| known.id == case)
                             .map(|known| known.fields.iter().map(|field| field.id).collect())
-                            .ok_or_else(|| unserved("Identity case literal lost its case"))?,
+                            .ok_or_else(|| {
+                                foreign_identity(id, "Identity case literal lost its case")
+                            })?,
                     };
                     if fields.len() != arguments.len() {
-                        return Err(unserved("Identity literal lost a field"));
+                        return Err(foreign_identity(id, "Identity literal lost a field"));
                     }
                     let mut prefix = subject.path().to_vec();
                     if let Some(case) = case {
@@ -1041,7 +1092,7 @@ impl Program<'_> {
                     }
                     for (operand, carrier, argument) in named {
                         let position = u32::try_from(values.len())
-                            .map_err(|_| unserved("clause term table overflow"))?;
+                            .map_err(|_| foreign_identity(id, "clause term table overflow"))?;
                         values.push(ClauseValue { carrier, operand });
                         pending.push((position, argument));
                     }
@@ -1073,7 +1124,7 @@ impl Program<'_> {
                     continue;
                 }
                 renumbered[position] = u32::try_from(kept.len())
-                    .map_err(|_| unserved("clause term table overflow"))?;
+                    .map_err(|_| foreign_identity(id, "clause term table overflow"))?;
                 let mut value = value.clone();
                 if let ClauseOperand::Application { arguments, .. }
                 | ClauseOperand::MathematicalApplication { arguments, .. }
@@ -1112,7 +1163,6 @@ impl Program<'_> {
         sides: [ExpressionHandle; 2],
         classes: &semantic_vocabulary::ClauseIdentity,
     ) -> Checked<()> {
-        let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let typed = self.typed;
         let mut representatives = Vec::with_capacity(2);
         for side in sides {
@@ -1121,9 +1171,9 @@ impl Program<'_> {
                 _ => return Ok(()),
             }
         }
-        let (index, definition) = self
-            .mathematical_definition(relation)
-            .ok_or_else(|| unserved("quotient relation that is no mathematical definition"))?;
+        let (index, definition) = self.mathematical_definition(relation).ok_or_else(|| {
+            foreign_identity(id, "quotient relation that is no mathematical definition")
+        })?;
         let body = self.mathematical_predicate_definition(
             id,
             index,
@@ -1132,7 +1182,9 @@ impl Program<'_> {
         )?;
         let parameters = typed.mathematical_parameters(definition.parameters);
         if parameters.len() != 2 {
-            return Err(unserved(
+            return Err(reject(
+                id,
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                 "quotient relation over something other than two values of its carrier",
             ));
         }
@@ -1150,7 +1202,11 @@ impl Program<'_> {
         // The relation is one Identity, or one equality of two scalars,
         // which is their Identity at the scalar's type.
         let terminal_psi::MathematicalPredicateBody::Proposition(mut read) = read? else {
-            return Err(unserved("quotient relation with an open type result"));
+            return Err(reject(
+                id,
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "quotient relation with an open type result",
+            ));
         };
         let related = match &mut read {
             Proposition::DeclarationIdentity(related) => std::mem::replace(
@@ -1181,9 +1237,12 @@ impl Program<'_> {
                 }
             }
             _ => {
-                return Err(unserved(
-                    "Identity of two classes of a quotient whose relation is not one Identity \
-                     or one equality",
+                return Err(refuse_at(
+                    id,
+                    Unserved::Contract(
+                        "Identity of two classes of a quotient whose relation is not one Identity \
+                         or one equality",
+                    ),
                 ));
             }
         };
@@ -1199,5 +1258,197 @@ impl Program<'_> {
             self.quotient_soundness.push((id, row));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::RecordType;
+    use crate::read::places::RecordSource;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::expression::{StaticMachineArgument, TableCastExpression};
+    use semantic_vocabulary::{ClauseCarrier, ClauseOperand, ClauseValue, StructuralCaseId};
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
+
+    fn empty_scope() -> ClauseScope<'static> {
+        ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: SymbolHandle::from_arena_index(1),
+            result: ResultTerm::Absent("unused"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        }
+    }
+
+    #[test]
+    fn identity_inputs_classifies_violations_foreign_identity_and_non_nominal_types() {
+        let mut typed = TypedTrees::default();
+        let recv_expr = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: SymbolHandle::from_arena_index(2),
+            name: Default::default(),
+        });
+        let slice_ref = typed.type_reference_table.insert(TypeReferenceNode::Slice {
+            element_type: u32_ref,
+        });
+        let call_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Call(TableCallExpression::default()));
+
+        let id = MachineId::new(1).unwrap();
+        let scope = empty_scope();
+        let mut program = Program::new(&typed, false);
+
+        // User-authored receiver -> Violation.
+        let with_receiver = TableCallExpression {
+            receiver: recv_expr,
+            ..Default::default()
+        };
+        assert_eq!(
+            program
+                .identity_inputs(id, &scope, call_expr, &with_receiver)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Missing explicit type argument -> Violation.
+        assert_eq!(
+            program
+                .identity_inputs(id, &scope, call_expr, &TableCallExpression::default())
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+
+        // Compiler-attached special binding -> ForeignIdentity.
+        let with_build_sel = TableCallExpression {
+            build_selection: arena::Handle::from_arena_index(1),
+            ..Default::default()
+        };
+        assert_eq!(
+            program
+                .identity_inputs(id, &scope, call_expr, &with_build_sel)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Stale type_reference handle -> ForeignIdentity.
+        let with_stale_ref = TableCallExpression {
+            machine_arguments: vec![StaticMachineArgument {
+                type_reference: TypeReferenceHandle::invalid(),
+                ..Default::default()
+            }]
+            .into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            program
+                .identity_inputs(id, &scope, call_expr, &with_stale_ref)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        // Non-nominal type argument (Slice) -> retained Unsupported.
+        let with_slice = TableCallExpression {
+            machine_arguments: vec![StaticMachineArgument {
+                type_reference: slice_ref,
+                ..Default::default()
+            }]
+            .into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            program
+                .identity_inputs(id, &scope, call_expr, &with_slice)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+    }
+
+    #[test]
+    fn field_identities_and_quotient_soundness_report_corrupt_internal_rows_as_foreign_identity() {
+        let mut typed = TypedTrees::default();
+        let cast_expr = typed
+            .expression_table
+            .insert(ExpressionNode::Cast(TableCastExpression {
+                value: ExpressionHandle::invalid(),
+                target_type: TypeReferenceHandle::invalid(),
+                operand_type: TypeReferenceHandle::invalid(),
+                recast_storage_type: TypeReferenceHandle::invalid(),
+                result_type: TypeReferenceHandle::invalid(),
+                target_label: Default::default(),
+                domain: numerics::arithmetic::ArithmeticDomain::Exact,
+                semantic_domain: Default::default(),
+                semantic_domain_arguments: Default::default(),
+                semantic_domain_symbol: SymbolHandle::invalid(),
+                semantic_domain_id: Default::default(),
+                form: Default::default(),
+            }));
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).unwrap();
+        let rec = program.push_record_row(
+            RecordType {
+                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+                cleanup: None,
+                identity: String::from("Empty"),
+                shape: StorageShape::Record(Vec::new()),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            RecordSource::default(),
+        );
+        let values = vec![
+            ClauseValue {
+                carrier: ClauseCarrier::Structural(rec),
+                operand: ClauseOperand::Construction {
+                    case: Some(StructuralCaseId::new(7).unwrap()),
+                    arguments: Vec::new(),
+                },
+            },
+            ClauseValue {
+                carrier: ClauseCarrier::Structural(rec),
+                operand: ClauseOperand::Input(StructuralCaseSubject::new(
+                    PlaceId::new(1).unwrap(),
+                    Vec::new(),
+                )),
+            },
+        ];
+        assert_eq!(
+            program
+                .field_identities(id, values, 0, 1)
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        let scope = empty_scope();
+        let classes = semantic_vocabulary::ClauseIdentity {
+            values: Vec::new(),
+            left: 0,
+            right: 0,
+        };
+        assert_eq!(
+            program
+                .quotient_soundness(
+                    id,
+                    &scope,
+                    SymbolHandle::from_arena_index(99),
+                    [cast_expr, cast_expr],
+                    &classes,
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
     }
 }

@@ -394,6 +394,13 @@ impl<'artifact> TerminalExecution<'artifact> {
                                     OperationKind::GlobalDescriptorTable { operation: action, ref source, .. } => {
                                         self.execute_global_descriptor_table(operation, action, source)?
                                     }
+                                    OperationKind::FxState { operation: action, .. } => {
+                                        return Err(TerminalInterpretError::UnsupportedCapability(
+                                            crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
+                                                operation: terminal_psi::RegisterOperation::FxState(action),
+                                            },
+                                        ));
+                                    }
                                     OperationKind::RegisterAccess { event, .. } => {
                                         return Err(TerminalInterpretError::UnsupportedCapability(
                                             crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
@@ -545,6 +552,13 @@ impl<'artifact> TerminalExecution<'artifact> {
                     self.settle_return_structural(terminator, meter)?
                 }
                 Terminator::Crash { .. } => self.settle_crash(terminator, meter)?,
+                Terminator::PrivilegeExit { kind, .. } => {
+                    return Err(TerminalInterpretError::UnsupportedCapability(
+                        crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
+                            operation: terminal_psi::RegisterOperation::PrivilegeExit(*kind),
+                        },
+                    ));
+                }
                 Terminator::ExternalCompletion { .. } => {
                     self.settle_external_completion(terminator, meter)?
                 }

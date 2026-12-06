@@ -84,6 +84,152 @@ impl<'a> DefaultRequirements<'a> {
         shown
     }
 
+    /// Find a whole-value replacement or exclusive mutable loan whose displayed
+    /// type and checked callee postconditions drop a routed domain declared on
+    /// the actual backing storage, when this machine is not an authorized
+    /// issuer for that domain (`wiki/spec/language/domains.md#mutable-views`).
+    ///
+    /// Partial field mutations (`Changed::Containing`) keep the same issued
+    /// value and are governed separately by the domain's field writer policy
+    /// (`operation_permissions`).
+    pub(super) fn unauthorized_routed_replacement(
+        &self,
+        module: &TerminalModule,
+        operation: &Operation,
+        before: crate::descriptor_lifetimes::DescriptorPosition,
+        references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    ) -> Judged<Option<StructuralDomainId>> {
+        if !operation_writes_default_storage(&operation.kind) {
+            return Ok(None);
+        }
+        let mut unauthorized = None;
+        self.changed_storage(module, operation, before, references, &mut |changed| {
+            if unauthorized.is_some() {
+                return Ok(());
+            }
+            let Changed::Replaced {
+                displayed_root,
+                displayed_path,
+                root,
+                path,
+                call_argument,
+            } = changed
+            else {
+                return Ok(());
+            };
+            let delivers_to_backing = matches!(
+                &operation.kind,
+                OperationKind::StoreStructuralField {
+                    disposition: terminal_psi::StructuralStoreDisposition::Vacant,
+                    field: None,
+                    value,
+                    ..
+                } if value.access == terminal_psi::StructuralAccess::Owned
+            ) && root == displayed_root
+                && path == displayed_path;
+            if delivers_to_backing {
+                return Ok(());
+            }
+            let backing = self.declared.at(root, &path);
+            if !backing.whole.is_empty() {
+                let delivered = self.delivered_domains(
+                    module,
+                    operation,
+                    displayed_root,
+                    displayed_path,
+                    call_argument,
+                );
+                if let Some(denied) =
+                    self.unauthorized_routed_domain(module, &backing.whole, &delivered)
+                {
+                    unauthorized = Some(denied);
+                    return Ok(());
+                }
+            }
+            if !backing.projected.is_empty() {
+                let mut referent_displayed = displayed_path.to_vec();
+                referent_displayed.push(StructuralPathSegment::Referent);
+                for row in &backing.projected {
+                    let mut disp_sub = displayed_path.to_vec();
+                    disp_sub.extend_from_slice(&row.path);
+                    let mut delivered = self.declared.at(displayed_root, &disp_sub).whole;
+                    let mut ref_sub = referent_displayed.clone();
+                    ref_sub.extend_from_slice(&row.path);
+                    delivered.extend(self.declared.at(displayed_root, &ref_sub).whole);
+                    if let Some(argument_index) = call_argument {
+                        delivered.extend(call_restored_domains_at(
+                            module,
+                            operation,
+                            argument_index,
+                            &row.path,
+                        ));
+                    }
+                    if let Some(denied) =
+                        self.unauthorized_routed_domain(module, &[row.domain], &delivered)
+                    {
+                        unauthorized = Some(denied);
+                        return Ok(());
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        Ok(unauthorized)
+    }
+
+    fn domain_closure_ids(&self, seeds: &[StructuralDomainId]) -> Vec<StructuralDomainId> {
+        let mut closure = Vec::with_capacity(seeds.len());
+        for &id in seeds {
+            if !closure.contains(&id) {
+                closure.push(id);
+            }
+            if let Ok(position) = self.domains.binary_search_by_key(&id, |row| row.id)
+                && let Some(rows) = self.domains[position].required_domain_closure(self.domains)
+            {
+                for row in rows {
+                    if !closure.contains(&row.id) {
+                        closure.push(row.id);
+                    }
+                }
+            }
+        }
+        closure
+    }
+
+    fn unauthorized_routed_domain(
+        &self,
+        module: &TerminalModule,
+        required: &[StructuralDomainId],
+        delivered: &[StructuralDomainId],
+    ) -> Option<StructuralDomainId> {
+        let required_ids = self.domain_closure_ids(required);
+        let delivered_ids = self.domain_closure_ids(delivered);
+        for id in required_ids {
+            if delivered_ids.contains(&id) {
+                continue;
+            }
+            let Ok(position) = self.domains.binary_search_by_key(&id, |row| row.id) else {
+                continue;
+            };
+            let Some(routes) = self.domains[position].establishment_routes.as_deref() else {
+                continue;
+            };
+            let authorized = self
+                .machine
+                .declaration
+                .as_ref()
+                .is_some_and(|declaration| {
+                    routes.iter().any(|route| {
+                        issuer_route_authorizes(module, self.machine, declaration, route)
+                    })
+                });
+            if !authorized {
+                return Some(id);
+            }
+        }
+        None
+    }
+
     /// Visit the existing storage `operation` changes, resolved through each
     /// captured address to the lender that actually holds it.
     pub(super) fn changed_storage<'operation>(

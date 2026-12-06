@@ -423,11 +423,22 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut block_places: Vec<Facts<PlaceId, LockBinding>> =
             vec![Facts::default(); block_count];
         let mut block_events: Vec<Vec<ProtocolEvent<LockResource>>> = vec![Vec::new(); block_count];
+        let mut block_async_backed: Vec<Option<Vec<AsyncBackedField<LockResource>>>> =
+            vec![None; block_count];
+        let mut block_guaranteed_writes: Vec<Option<Vec<LockResource>>> = vec![None; block_count];
+        let mut block_guaranteed_enabling_writes: Vec<Option<Vec<LockResource>>> =
+            vec![None; block_count];
+        let mut block_must_unmasked: Vec<Option<bool>> = vec![None; block_count];
+        let mut block_definitely_unmasked_in_block = vec![false; block_count];
 
         reachable[entry_idx] = true;
         block_stores[entry_idx] = Some(Vec::new());
         block_mask[entry_idx] = Some(entry_mask);
         block_places[entry_idx] = entry_places;
+        block_async_backed[entry_idx] = Some(Vec::new());
+        block_guaranteed_writes[entry_idx] = Some(Vec::new());
+        block_guaranteed_enabling_writes[entry_idx] = Some(Vec::new());
+        block_must_unmasked[entry_idx] = Some(entry_mask == MaskState::MayUnmasked);
 
         let mut worklist = vec![entry_idx];
         let mut in_queue = vec![false; block_count];
@@ -440,6 +451,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut exit_held: Vec<(LockResource, SpinCondition)> = Vec::new();
         let mut exit_stores: Option<Vec<(LockResource, Scalar)>> = None;
         let mut exit_mask: Option<MaskState> = None;
+        let mut exit_async_backed: Option<Vec<AsyncBackedField<LockResource>>> = None;
+        let mut exit_guaranteed_writes: Option<Vec<LockResource>> = None;
+        let mut exit_guaranteed_enabling_writes: Option<Vec<LockResource>> = None;
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
         let self_enabling_spin = self
             .spins
@@ -482,8 +496,6 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let own_shared_cycle = !cycle_wait_formals.is_empty();
         let mut unresolved_binding: Option<PrivateWaitFailure> = None;
         let mut spin_state = ObservedSpinState::new();
-        let mut async_locals: Vec<usize> = Vec::new();
-        let mut async_formals: Vec<usize> = Vec::new();
         let mut unknown_call: Option<(MachineId, OperationId)> = None;
         let mut opaque_boundary_call: Option<(MachineId, OperationId)> = None;
         let mut callee_may_diverge = false;
@@ -507,6 +519,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             let mut def_stores = block_stores[b_idx].clone().unwrap_or_default();
             let mut mask = block_mask[b_idx].unwrap_or(entry_mask);
             let mut places = block_places[b_idx].clone();
+            let mut async_backed = block_async_backed[b_idx].clone().unwrap_or_default();
+            let mut guaranteed_writes = block_guaranteed_writes[b_idx].clone().unwrap_or_default();
+            let mut guaranteed_enabling_writes = block_guaranteed_enabling_writes[b_idx]
+                .clone()
+                .unwrap_or_default();
+            let mut must_unmasked =
+                block_must_unmasked[b_idx].unwrap_or(entry_mask == MaskState::MayUnmasked);
+            let mut saw_must_unmasked = must_unmasked;
             let mut scalars: Facts<ValueId, Scalar> = Facts::default();
             let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
             let mut may_have_crashed = false;
@@ -531,6 +551,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             )
                         });
                     let held_before_call = !held.is_empty();
+                    let mut call_enables = false;
                     let (call_may_diverge, call_may_crash) = self.step_declared_call(
                         machine,
                         op,
@@ -539,7 +560,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut held,
                         &mut def_stores,
                         &mut mask,
-                        &mut enables_interrupts,
+                        &mut call_enables,
                         &mut all_acquires,
                         &mut all_constraints,
                         &mut all_unmasked,
@@ -552,10 +573,19 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         prepared_workers,
                         &mut callee_prepares_workers,
                         &mut cycle_wait_formals,
-                        &mut async_locals,
-                        &mut async_formals,
+                        &mut async_backed,
+                        &mut guaranteed_writes,
+                        &mut guaranteed_enabling_writes,
+                        may_have_crashed,
                         preceded_by_crash_or_wait,
                     );
+                    if call_enables {
+                        enables_interrupts = true;
+                        saw_must_unmasked = true;
+                        must_unmasked = mask == MaskState::MayUnmasked;
+                    } else if mask == MaskState::Masked {
+                        must_unmasked = false;
+                    }
                     if may_have_crashed {
                         for ev in &mut events[prev_len..] {
                             if let ProtocolEvent::WriteSignal { guaranteed, .. } = ev {
@@ -595,7 +625,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         let mut merged_held = held.clone();
                         let mut merged_stores: Option<Vec<(LockResource, Scalar)>> = None;
                         let mut merged_mask = mask;
-                        for target in targets {
+                        for &target in &targets {
                             if let Some(callee) = self.summarize_machine(target, mask) {
                                 let mut arm_held = held.clone();
                                 let mut arm_stores = def_stores.clone();
@@ -645,24 +675,46 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 {
                                     unknown_while_holding.get_or_insert((machine.id, op.id));
                                 }
+                                if callee.summary.enables_interrupts && targets.len() == 1 {
+                                    saw_must_unmasked = true;
+                                    must_unmasked = !callee.summary.masks_on_return;
+                                } else if callee.summary.masks_on_return {
+                                    must_unmasked = false;
+                                }
                                 callee_may_diverge |= callee.summary.may_diverge;
                                 machine_may_crash |= callee.summary.may_crash;
                                 callee_prepares_workers |= callee.summary.prepares_workers;
-                                record_async_worker_args(
-                                    &callee.summary.spawns_async_workers_on,
-                                    call.structural_arguments,
-                                    &places,
-                                    &mut async_locals,
-                                    &mut async_formals,
-                                );
+                                if targets.len() == 1 {
+                                    if !may_have_crashed {
+                                        record_guaranteed_writes_from_summary(
+                                            &callee.summary.guaranteed_writes,
+                                            call.structural_arguments,
+                                            &places,
+                                            &mut guaranteed_writes,
+                                        );
+                                        record_guaranteed_writes_from_summary(
+                                            &callee.summary.guaranteed_enabling_writes,
+                                            call.structural_arguments,
+                                            &places,
+                                            &mut guaranteed_enabling_writes,
+                                        );
+                                    }
+                                    record_async_worker_subjects(
+                                        &callee.summary.spawns_async_workers_on,
+                                        call.structural_arguments,
+                                        &places,
+                                        &mut async_backed,
+                                    );
+                                }
                                 propagate_cycle_wait_formals(
                                     &callee.summary.cycle_wait_formals,
+                                    callee.summary.observed_atomics.as_deref(),
                                     call.structural_arguments,
                                     &places,
                                     machine.id,
                                     op.id,
-                                    &async_locals,
-                                    &async_formals,
+                                    &async_backed,
+                                    &guaranteed_writes,
                                     &mut cycle_wait_formals,
                                     &mut unresolved_binding,
                                 );
@@ -758,10 +810,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     } => match kind {
                         AsmInterruptControlKind::Disable => {
                             mask = MaskState::Masked;
+                            must_unmasked = false;
                         }
                         AsmInterruptControlKind::Enable => {
                             mask = MaskState::MayUnmasked;
                             enables_interrupts = true;
+                            must_unmasked = true;
+                            saw_must_unmasked = true;
                             for (resource, _) in &held {
                                 insert_unmasked(
                                     &mut all_unmasked,
@@ -782,6 +837,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     } => {
                         mask = MaskState::MayUnmasked;
                         enables_interrupts = true;
+                        must_unmasked = true;
+                        saw_must_unmasked = true;
                         for (resource, _) in &held {
                             insert_unmasked(&mut all_unmasked, resource.clone(), machine.id, op.id);
                         }
@@ -949,6 +1006,42 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }
                         if !matches!(event, AtomicAccessEvent::Load { .. }) {
                             if let Some(target) = resolved {
+                                if !may_have_crashed && let Some(lock) = target.exact() {
+                                    match event {
+                                        AtomicAccessEvent::Store { value, .. }
+                                        | AtomicAccessEvent::Swap { value, .. } => {
+                                            insert_resource(&mut guaranteed_writes, lock.clone());
+                                            if scalars
+                                                .get(value)
+                                                .is_none_or(|&s| !is_zero_scalar(s))
+                                            {
+                                                insert_resource(
+                                                    &mut guaranteed_enabling_writes,
+                                                    lock.clone(),
+                                                );
+                                            }
+                                        }
+                                        AtomicAccessEvent::ReadModifyWrite {
+                                            operation:
+                                                terminal_psi::AtomicReadModifyWrite::FetchAdd
+                                                | terminal_psi::AtomicReadModifyWrite::FetchSub
+                                                | terminal_psi::AtomicReadModifyWrite::FetchOr
+                                                | terminal_psi::AtomicReadModifyWrite::FetchXor,
+                                            operand,
+                                            ..
+                                        } if scalars
+                                            .get(operand)
+                                            .is_some_and(|&s| !is_zero_scalar(s)) =>
+                                        {
+                                            insert_resource(&mut guaranteed_writes, lock.clone());
+                                            insert_resource(
+                                                &mut guaranteed_enabling_writes,
+                                                lock.clone(),
+                                            );
+                                        }
+                                        _ => {}
+                                    }
+                                }
                                 if let AtomicAccessEvent::Store { value, .. } = event
                                     && let Some(&scalar) = scalars.get(value)
                                 {
@@ -996,6 +1089,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     _ => {}
                 }
             }
+            block_definitely_unmasked_in_block[b_idx] = saw_must_unmasked;
             let cleanup_op = block
                 .operations
                 .last()
@@ -1048,6 +1142,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     }
                     union_held(&mut exit_held, &held);
                     intersect_stores(&mut exit_stores, &def_stores);
+                    intersect_async_backed(&mut exit_async_backed, &async_backed);
+                    intersect_resources(&mut exit_guaranteed_writes, &guaranteed_writes);
+                    intersect_resources(
+                        &mut exit_guaranteed_enabling_writes,
+                        &guaranteed_enabling_writes,
+                    );
                     exit_mask = Some(exit_mask.map_or(mask, |prev| prev.join(mask)));
                 }
                 Terminator::Jump { .. }
@@ -1135,6 +1235,38 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             &mut worklist,
                             &mut in_queue,
                         );
+                        let async_changed = intersect_async_backed(
+                            &mut block_async_backed[successor],
+                            &async_backed,
+                        );
+                        let written_changed = intersect_resources(
+                            &mut block_guaranteed_writes[successor],
+                            &guaranteed_writes,
+                        );
+                        let enabling_changed = intersect_resources(
+                            &mut block_guaranteed_enabling_writes[successor],
+                            &guaranteed_enabling_writes,
+                        );
+                        let must_unmasked_changed = match block_must_unmasked[successor] {
+                            None => {
+                                block_must_unmasked[successor] = Some(must_unmasked);
+                                true
+                            }
+                            Some(prev) => {
+                                let next = prev && must_unmasked;
+                                block_must_unmasked[successor] = Some(next);
+                                next != prev
+                            }
+                        };
+                        if (async_changed
+                            || written_changed
+                            || enabling_changed
+                            || must_unmasked_changed)
+                            && !in_queue[successor]
+                        {
+                            in_queue[successor] = true;
+                            worklist.push(successor);
+                        }
                         if !incoming_edges[successor].contains(&incoming) {
                             incoming_edges[successor].push(incoming);
                         }
@@ -1216,23 +1348,37 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         if callee_body.summary.unknown_while_holding.is_some() {
                             unknown_while_holding.get_or_insert((machine.id, cleanup_op));
                         }
-                        record_async_worker_args(
+                        if !may_have_crashed {
+                            record_guaranteed_writes_from_summary(
+                                &callee_body.summary.guaranteed_writes,
+                                structural_arguments,
+                                &places,
+                                &mut guaranteed_writes,
+                            );
+                            record_guaranteed_writes_from_summary(
+                                &callee_body.summary.guaranteed_enabling_writes,
+                                structural_arguments,
+                                &places,
+                                &mut guaranteed_enabling_writes,
+                            );
+                        }
+                        record_async_worker_subjects(
                             &callee_body.summary.spawns_async_workers_on,
                             structural_arguments,
                             &places,
-                            &mut async_locals,
-                            &mut async_formals,
+                            &mut async_backed,
                         );
                         let had_unresolved = unresolved_binding.is_some();
                         let prev_waits = cycle_wait_formals.len();
                         propagate_cycle_wait_formals(
                             &callee_body.summary.cycle_wait_formals,
+                            callee_body.summary.observed_atomics.as_deref(),
                             structural_arguments,
                             &places,
                             machine.id,
                             cleanup_op,
-                            &async_locals,
-                            &async_formals,
+                            &async_backed,
+                            &guaranteed_writes,
                             &mut cycle_wait_formals,
                             &mut unresolved_binding,
                         );
@@ -1333,6 +1479,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     }
                 }
                 Terminator::EliminateEmpty { .. } | Terminator::ExternalCompletion { .. } => {}
+                Terminator::PrivilegeExit { .. } => {
+                    enables_interrupts = true;
+                    if !held.is_empty() {
+                        unknown_while_holding.get_or_insert((machine.id, cleanup_op));
+                    }
+                }
             }
             if events.iter().any(|ev| {
                 matches!(
@@ -1548,21 +1700,57 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             })
             .collect();
         let prepares_workers = !prepared_workers.is_empty() || callee_prepares_workers;
-        cycle_wait_formals.retain(|p| !async_formals.contains(p));
         cycle_wait_formals.sort_unstable();
         cycle_wait_formals.dedup();
-        async_formals.sort_unstable();
-        async_formals.dedup();
+        let formal_async_spawns: Vec<AsyncBackedField<LockSubject>> = exit_async_backed
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|entry| {
+                let mutated = entry.mutated.as_formal()?.clone();
+                let blocked_on = entry.blocked_on.map(|waits| {
+                    waits
+                        .into_iter()
+                        .filter_map(|w| w.as_formal().cloned())
+                        .collect()
+                });
+                Some(AsyncBackedField {
+                    mutated,
+                    blocked_on,
+                })
+            })
+            .collect();
+        let mut formal_guaranteed_writes: Vec<LockSubject> = exit_guaranteed_writes
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|res| res.as_formal().cloned())
+            .collect();
+        formal_guaranteed_writes.sort();
+        formal_guaranteed_writes.dedup();
+        let mut formal_guaranteed_enabling_writes: Vec<LockSubject> =
+            exit_guaranteed_enabling_writes
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|res| res.as_formal().cloned())
+                .collect();
+        formal_guaranteed_enabling_writes.sort();
+        formal_guaranteed_enabling_writes.dedup();
         let own_cycle_wait = spin_cycle_failure.is_some() || own_shared_cycle;
         let has_unmasked_cycle = own_cycle_wait
             && crate::control_graph::control_cycle_members(machine)
-                .iter()
-                .flatten()
-                .flatten()
-                .any(|block_id| {
-                    block_indices
-                        .get(block_id)
-                        .is_some_and(|&idx| block_mask[idx] == Some(MaskState::MayUnmasked))
+                .ok()
+                .is_some_and(|cycles| {
+                    !cycles.is_empty()
+                        && cycles.iter().all(|scc| {
+                            let any_reachable = scc
+                                .iter()
+                                .any(|id| block_indices.get(id).is_some_and(|&idx| reachable[idx]));
+                            !any_reachable
+                                || scc.iter().any(|id| {
+                                    block_indices.get(id).is_some_and(|&idx| {
+                                        reachable[idx] && block_definitely_unmasked_in_block[idx]
+                                    })
+                                })
+                        })
                 });
         if let Some(failure) = spin_cycle_failure {
             unresolved_binding.get_or_insert(failure);
@@ -1630,7 +1818,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 observed_atomics: spin_state.observed_atomics,
                 interrupt_wait_subjects,
                 cycle_wait_formals,
-                spawns_async_workers_on: async_formals,
+                spawns_async_workers_on: formal_async_spawns,
+                guaranteed_writes: formal_guaranteed_writes,
+                guaranteed_enabling_writes: formal_guaranteed_enabling_writes,
             },
             all_constraints,
             all_protocol_events,
@@ -1662,12 +1852,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         prepared_workers: &mut Vec<PreparedWorker>,
         callee_prepares_workers: &mut bool,
         cycle_wait_formals: &mut Vec<usize>,
-        async_locals: &mut Vec<usize>,
-        async_formals: &mut Vec<usize>,
+        async_backed: &mut Vec<AsyncBackedField<LockResource>>,
+        guaranteed_writes: &mut Vec<LockResource>,
+        guaranteed_enabling_writes: &mut Vec<LockResource>,
+        may_have_crashed: bool,
         preceded_by_crash_or_wait: bool,
     ) -> (bool, bool) {
         if let TargetMachineCallable::Boundary(slot) = call.callee {
-            for (_, arg_indices) in super::super::async_workers::async_mutating_callback_args(
+            for (cb_id, mutations) in super::super::async_workers::async_mutating_callback_fields(
                 self.module,
                 machine.id,
                 op.id,
@@ -1675,12 +1867,64 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 call.structural_arguments,
                 self.boundary,
             ) {
-                record_async_worker_args(
-                    &arg_indices,
+                let Some(cb_body) = self.summarize_machine(cb_id, MaskState::MayUnmasked) else {
+                    unresolved_binding.get_or_insert(PrivateWaitFailure {
+                        machine: machine.id,
+                        operation: op.id,
+                        cause: ProgressFailure::Unproved,
+                    });
+                    continue;
+                };
+                if let Some(failure) = cb_body.summary.unresolved_binding {
+                    unresolved_binding.get_or_insert(failure);
+                }
+                if let Some(self_loop) =
+                    cb_body.all_constraints.iter().find(|e| e.before == e.after)
+                {
+                    unresolved_binding.get_or_insert(PrivateWaitFailure {
+                        machine: self_loop.machine,
+                        operation: self_loop.operation,
+                        cause: ProgressFailure::Deadlock,
+                    });
+                }
+                if !cb_body.summary.holds_on_return.is_empty()
+                    || cb_body.summary.unknown_while_holding.is_some()
+                    || cb_body.summary.unknown_call.is_some()
+                    || cb_body.summary.nonformal_wait.is_some()
+                {
+                    unresolved_binding.get_or_insert(PrivateWaitFailure {
+                        machine: machine.id,
+                        operation: op.id,
+                        cause: ProgressFailure::Unproved,
+                    });
+                }
+                if !cb_body.summary.constraints.is_empty() {
+                    let cb_param_count = self
+                        .module
+                        .machine(cb_id)
+                        .map_or(0, |m| m.structural_parameters.len());
+                    let mut cb_bindings: Vec<Option<LockBinding>> = vec![None; cb_param_count];
+                    for m in &mutations {
+                        if let Some(arg) = call.structural_arguments.get(m.arg_index)
+                            && let Some(slot) = cb_bindings.get_mut(m.callback_param)
+                            && slot.is_none()
+                        {
+                            *slot = capture_argument_binding(places, arg);
+                        }
+                    }
+                    if let Err(failure) = super::checks::bind_constraints(
+                        all_constraints,
+                        &cb_body.summary.constraints,
+                        |subject| substitute_in_bindings(subject, &cb_bindings),
+                    ) {
+                        unresolved_binding.get_or_insert(failure);
+                    }
+                }
+                record_async_worker_mutations(
+                    &mutations,
                     call.structural_arguments,
                     places,
-                    async_locals,
-                    async_formals,
+                    async_backed,
                 );
             }
             // `OwnedActivation::Prepare`: record worker entry and actual structural arguments.
@@ -1779,23 +2023,37 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if callee.summary.unknown_while_holding.is_some() {
                         unknown_while_holding.get_or_insert((machine.id, op.id));
                     }
-                    record_async_worker_args(
+                    if !may_have_crashed {
+                        record_guaranteed_writes_from_summary(
+                            &callee.summary.guaranteed_writes,
+                            call.structural_arguments,
+                            places,
+                            guaranteed_writes,
+                        );
+                        record_guaranteed_writes_from_summary(
+                            &callee.summary.guaranteed_enabling_writes,
+                            call.structural_arguments,
+                            places,
+                            guaranteed_enabling_writes,
+                        );
+                    }
+                    record_async_worker_subjects(
                         &callee.summary.spawns_async_workers_on,
                         call.structural_arguments,
                         places,
-                        async_locals,
-                        async_formals,
+                        async_backed,
                     );
                     let had_unresolved = unresolved_binding.is_some();
                     let prev_waits = cycle_wait_formals.len();
                     propagate_cycle_wait_formals(
                         &callee.summary.cycle_wait_formals,
+                        callee.summary.observed_atomics.as_deref(),
                         call.structural_arguments,
                         places,
                         machine.id,
                         op.id,
-                        async_locals,
-                        async_formals,
+                        async_backed,
+                        guaranteed_writes,
                         cycle_wait_formals,
                         unresolved_binding,
                     );
@@ -1927,9 +2185,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             });
                             if all_shared_formals {
                                 for param in shared_formals {
-                                    if !async_formals.contains(&param)
-                                        && !cycle_wait_formals.contains(&param)
-                                    {
+                                    let backed = async_backed.iter().any(|entry| {
+                                        matches!(&entry.mutated, LockResource::Formal(s) if s.parameter == param)
+                                            && async_entry_is_enabled(entry, guaranteed_writes)
+                                    });
+                                    if !backed && !cycle_wait_formals.contains(&param) {
                                         cycle_wait_formals.push(param);
                                     }
                                 }
@@ -2071,23 +2331,37 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 if summary.unknown_while_holding.is_some() {
                     unknown_while_holding.get_or_insert((machine.id, op.id));
                 }
-                record_async_worker_args(
+                if !may_have_crashed {
+                    record_guaranteed_writes_from_summary(
+                        &summary.guaranteed_writes,
+                        call.structural_arguments,
+                        places,
+                        guaranteed_writes,
+                    );
+                    record_guaranteed_writes_from_summary(
+                        &summary.guaranteed_enabling_writes,
+                        call.structural_arguments,
+                        places,
+                        guaranteed_enabling_writes,
+                    );
+                }
+                record_async_worker_subjects(
                     &summary.spawns_async_workers_on,
                     call.structural_arguments,
                     places,
-                    async_locals,
-                    async_formals,
+                    async_backed,
                 );
                 let had_unresolved = unresolved_binding.is_some();
                 let prev_waits = cycle_wait_formals.len();
                 propagate_cycle_wait_formals(
                     &summary.cycle_wait_formals,
+                    summary.observed_atomics.as_deref(),
                     call.structural_arguments,
                     places,
                     machine.id,
                     op.id,
-                    async_locals,
-                    async_formals,
+                    async_backed,
+                    guaranteed_writes,
                     cycle_wait_formals,
                     unresolved_binding,
                 );
@@ -2453,15 +2727,138 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
     }
 }
 
-fn record_async_worker_args(
-    arg_indices: &[usize],
+fn is_zero_scalar(scalar: Scalar) -> bool {
+    matches!(
+        scalar,
+        Scalar::Integer {
+            value: semantic_vocabulary::IntegerValue::Unsigned(0)
+                | semantic_vocabulary::IntegerValue::Signed(0),
+            ..
+        } | Scalar::Boolean(false)
+    )
+}
+
+fn insert_resource(list: &mut Vec<LockResource>, resource: LockResource) {
+    if !list.contains(&resource) {
+        list.push(resource);
+    }
+}
+
+fn intersect_resources(slot: &mut Option<Vec<LockResource>>, incoming: &[LockResource]) -> bool {
+    match slot {
+        None => {
+            *slot = Some(incoming.to_vec());
+            true
+        }
+        Some(existing) => {
+            let before = existing.len();
+            existing.retain(|r| incoming.contains(r));
+            existing.len() != before
+        }
+    }
+}
+
+fn record_guaranteed_writes_from_summary(
+    subjects: &[LockSubject],
     actuals: &[StructuralArgument],
     places: &Facts<PlaceId, LockBinding>,
-    async_locals: &mut Vec<usize>,
-    async_formals: &mut Vec<usize>,
+    dest: &mut Vec<LockResource>,
 ) {
-    for &idx in arg_indices {
-        let Some(arg) = actuals.get(idx) else {
+    for subject in subjects {
+        let Some(arg) = actuals.get(subject.parameter) else {
+            continue;
+        };
+        let Some(binding) = capture_argument_binding(places, arg) else {
+            continue;
+        };
+        let Some(targets) = binding.targets_at(&[]) else {
+            continue;
+        };
+        let Some(exact) = targets.exact() else {
+            continue;
+        };
+        if let Some(extended) = exact.extended(&subject.path) {
+            insert_resource(dest, extended);
+        }
+    }
+}
+
+fn insert_async_backed(
+    async_backed: &mut Vec<AsyncBackedField<LockResource>>,
+    mutated: LockResource,
+    blocked_on: Option<Vec<LockResource>>,
+) {
+    if let Some(existing) = async_backed.iter_mut().find(|e| e.mutated == mutated) {
+        match (&mut existing.blocked_on, blocked_on) {
+            (_, None) => existing.blocked_on = None,
+            (None, _) => {}
+            (Some(existing_waits), Some(new_waits)) => {
+                for w in new_waits {
+                    if !existing_waits.contains(&w) {
+                        existing_waits.push(w);
+                    }
+                }
+            }
+        }
+    } else {
+        async_backed.push(AsyncBackedField {
+            mutated,
+            blocked_on,
+        });
+    }
+}
+
+fn intersect_async_backed(
+    slot: &mut Option<Vec<AsyncBackedField<LockResource>>>,
+    incoming: &[AsyncBackedField<LockResource>],
+) -> bool {
+    match slot {
+        None => {
+            *slot = Some(incoming.to_vec());
+            true
+        }
+        Some(existing) => {
+            let mut changed = false;
+            let mut next = Vec::with_capacity(existing.len());
+            for entry in existing.iter() {
+                let Some(inc) = incoming.iter().find(|e| e.mutated == entry.mutated) else {
+                    changed = true;
+                    continue;
+                };
+                let merged_blocked = match (&entry.blocked_on, &inc.blocked_on) {
+                    (None, None) => None,
+                    (None, Some(w)) | (Some(w), None) => Some(w.clone()),
+                    (Some(a), Some(b)) => Some(
+                        a.iter()
+                            .filter(|w| b.contains(w))
+                            .cloned()
+                            .collect::<Vec<_>>(),
+                    ),
+                };
+                if merged_blocked != entry.blocked_on {
+                    changed = true;
+                }
+                next.push(AsyncBackedField {
+                    mutated: entry.mutated.clone(),
+                    blocked_on: merged_blocked,
+                });
+            }
+            if changed {
+                *existing = next;
+            }
+            changed
+        }
+    }
+}
+
+fn record_async_worker_mutations(
+    mutations: &[super::super::async_workers::AsyncMutation],
+    actuals: &[StructuralArgument],
+    places: &Facts<PlaceId, LockBinding>,
+    async_backed: &mut Vec<AsyncBackedField<LockResource>>,
+) {
+    for mutation in mutations {
+        let Some(arg) = actuals.get(mutation.arg_index) else {
             continue;
         };
         let Some(binding) = capture_argument_binding(places, arg) else {
@@ -2469,33 +2866,101 @@ fn record_async_worker_args(
         };
         if let Some(targets) = binding.targets_at(&[]) {
             for resource in targets.resources() {
-                match resource {
-                    LockResource::Formal(subj) => {
-                        if !async_formals.contains(&subj.parameter) {
-                            async_formals.push(subj.parameter);
+                let mutated = resource
+                    .extended(&mutation.path)
+                    .unwrap_or_else(|| resource.clone());
+                let blocked_on = mutation.blocked_on.as_ref().map(|wait_paths| {
+                    let mut waits = Vec::new();
+                    for wp in wait_paths {
+                        let wait_res = resource.extended(wp).unwrap_or_else(|| resource.clone());
+                        if !waits.contains(&wait_res) {
+                            waits.push(wait_res);
                         }
                     }
-                    LockResource::Local { allocation, .. } => {
-                        if !async_locals.contains(allocation) {
-                            async_locals.push(*allocation);
-                        }
-                    }
-                    LockResource::ProviderResult { .. } => {}
-                }
+                    waits
+                });
+                insert_async_backed(async_backed, mutated, blocked_on);
             }
         }
     }
 }
 
+fn record_async_worker_subjects(
+    subjects: &[AsyncBackedField<LockSubject>],
+    actuals: &[StructuralArgument],
+    places: &Facts<PlaceId, LockBinding>,
+    async_backed: &mut Vec<AsyncBackedField<LockResource>>,
+) {
+    for entry in subjects {
+        let Some(arg) = actuals.get(entry.mutated.parameter) else {
+            continue;
+        };
+        let Some(binding) = capture_argument_binding(places, arg) else {
+            continue;
+        };
+        let mapped_waits = entry.blocked_on.as_ref().map(|waits| {
+            let mut resolved = Vec::new();
+            for w in waits {
+                let Some(w_arg) = actuals.get(w.parameter) else {
+                    continue;
+                };
+                let Some(w_binding) = capture_argument_binding(places, w_arg) else {
+                    continue;
+                };
+                if let Some(w_targets) = w_binding.targets_at(&[]) {
+                    for w_res in w_targets.resources() {
+                        let extended = w_res.extended(&w.path).unwrap_or_else(|| w_res.clone());
+                        if !resolved.contains(&extended) {
+                            resolved.push(extended);
+                        }
+                    }
+                }
+            }
+            resolved
+        });
+        if let Some(targets) = binding.targets_at(&[]) {
+            for resource in targets.resources() {
+                let mutated = resource
+                    .extended(&entry.mutated.path)
+                    .unwrap_or_else(|| resource.clone());
+                insert_async_backed(async_backed, mutated, mapped_waits.clone());
+            }
+        }
+    }
+}
+
+fn async_entry_is_enabled(
+    entry: &AsyncBackedField<LockResource>,
+    guaranteed_writes: &[LockResource],
+) -> bool {
+    match &entry.blocked_on {
+        None => true,
+        Some(waits) => waits
+            .iter()
+            .any(|w| guaranteed_writes.iter().any(|gw| gw.conflicts_with(w))),
+    }
+}
+
+fn resource_is_async_backed(
+    resource: &LockResource,
+    async_backed: &[AsyncBackedField<LockResource>],
+    guaranteed_writes: &[LockResource],
+) -> bool {
+    async_backed.iter().any(|entry| {
+        resource.conflicts_with(&entry.mutated) && async_entry_is_enabled(entry, guaranteed_writes)
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn propagate_cycle_wait_formals(
     callee_formals: &[usize],
+    callee_observed: Option<&[LockSubject]>,
     actuals: &[StructuralArgument],
     places: &Facts<PlaceId, LockBinding>,
     caller_machine: MachineId,
     call_op: OperationId,
-    async_locals: &[usize],
-    async_formals: &[usize],
+    async_backed: &[AsyncBackedField<LockResource>],
+    guaranteed_writes: &[LockResource],
     caller_formals: &mut Vec<usize>,
     unresolved_binding: &mut Option<PrivateWaitFailure>,
 ) {
@@ -2517,18 +2982,36 @@ fn propagate_cycle_wait_formals(
             });
             continue;
         };
+        // Collect exact observed field paths on `param_idx` when known; fall
+        // back to the parameter root only when the callee has no field list.
+        let param_paths: Vec<&[terminal_psi::StructuralPathSegment]> = callee_observed
+            .map(|obs| {
+                obs.iter()
+                    .filter(|s| s.parameter == param_idx)
+                    .map(|s| s.path.as_slice())
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut unbacked = false;
         for resource in targets.resources() {
+            let check_backed = |res: &LockResource| -> bool {
+                if param_paths.is_empty() {
+                    resource_is_async_backed(res, async_backed, guaranteed_writes)
+                } else {
+                    param_paths.iter().all(|suffix| {
+                        let projected = res.extended(suffix).unwrap_or_else(|| res.clone());
+                        resource_is_async_backed(&projected, async_backed, guaranteed_writes)
+                    })
+                }
+            };
             match resource {
                 LockResource::Formal(subj) => {
-                    if !async_formals.contains(&subj.parameter)
-                        && !caller_formals.contains(&subj.parameter)
-                    {
+                    if !check_backed(resource) && !caller_formals.contains(&subj.parameter) {
                         caller_formals.push(subj.parameter);
                     }
                 }
-                LockResource::Local { allocation, .. } => {
-                    if !async_locals.contains(allocation) {
+                LockResource::Local { .. } => {
+                    if !check_backed(resource) {
                         unbacked = true;
                     }
                 }

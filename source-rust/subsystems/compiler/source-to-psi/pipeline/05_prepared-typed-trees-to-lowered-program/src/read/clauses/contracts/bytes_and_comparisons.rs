@@ -20,7 +20,6 @@ impl Program<'_> {
         predicate: crate::source_state::byte_predicates::ByteSequencePredicate,
         argument: ExpressionHandle,
     ) -> Checked<Proposition> {
-        let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let (root, path, value_type) = self.byte_predicate_subject(id, scope, argument)?;
         let ValueType::Record(row, _, _) = value_type else {
             unreachable!("validated byte carrier")
@@ -33,7 +32,8 @@ impl Program<'_> {
                 return self.fixed_byte_predicate_clause(id, root, path, value_type, predicate);
             }
             _ => {
-                return Err(unserved(
+                return Err(crate::publication::identity(
+                    id,
                     "byte predicate of something that is not a byte view or a byte array",
                 ));
             }
@@ -51,16 +51,38 @@ impl Program<'_> {
         scope: &ClauseScope<'_>,
         argument: ExpressionHandle,
     ) -> Checked<(PlaceId, Vec<CanonicalStructuralPathSegment>, ValueType)> {
-        let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let source = crate::SourceOrigin::of(self.typed.expression_table.source_span(argument));
+        if let ExpressionNode::Borrow(borrow) = self.typed.expression_table.expression(argument)
+            && borrow.access != language_core::ReferenceAccess::Shared
+        {
+            return Err(crate::reject(
+                id,
+                source,
+                "logical byte observation requires a shared borrow",
+            ));
+        }
+        // Honest Unsupported: partial-range byte observations (`&buf[start..end]`) are not yet
+        // supported in logical clauses.
         let subject = crate::source_state::byte_predicates::whole_byte_observation_subject(
             self.typed, argument,
         )
-        .ok_or_else(|| unserved("logical byte observation requires a shared exact whole view"))?;
+        .ok_or_else(|| {
+            refuse_at(
+                id,
+                Unserved::Contract("logical byte observation requires a shared exact whole view"),
+            )
+        })?;
         let Some((root, path, value_type)) = self.projected(id, scope, subject)? else {
-            return Err(unserved("byte predicate of something that is not storage"));
+            return Err(crate::reject(
+                id,
+                source,
+                "byte predicate of something that is not storage",
+            ));
         };
         let ValueType::Record(row, _, _) = value_type else {
-            return Err(unserved(
+            return Err(crate::reject(
+                id,
+                source,
                 "byte predicate of something that is not a byte carrier",
             ));
         };
@@ -82,7 +104,7 @@ impl Program<'_> {
             StorageShape::ByteSequence(_) if explicit_loan => true,
             StorageShape::FixedArray { .. } if explicit_loan => {
                 let Some(array) = self.opened(id, Some(value_type), Access::Read)? else {
-                    return Err(unserved("byte array is not readable"));
+                    return Err(crate::reject(id, source, "byte array is not readable"));
                 };
                 let (element, qualification, _) = self.array_element(id, array)?;
                 matches!(self.storage_value_type(id, element, qualification)?,
@@ -92,7 +114,9 @@ impl Program<'_> {
             _ => false,
         };
         if !valid {
-            return Err(unserved(
+            return Err(crate::reject(
+                id,
+                source,
                 "byte predicate requires a byte view or fixed u8 array",
             ));
         }
@@ -183,6 +207,7 @@ impl Program<'_> {
             return Ok(None);
         }
         let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let identity = |what: &'static str| crate::publication::identity(id, what);
         self.direct_selection(
             id,
             call.target_symbol,
@@ -210,35 +235,39 @@ impl Program<'_> {
             || call.operational_acknowledgement.acknowledges_suspend
             || call.operational_acknowledgement.acknowledges_block
         {
-            return Err(unavailable(
+            return Err(identity(
                 "float comparison in a contract cannot use a receiver, evidence arguments or another call selection",
             ));
         }
         let meaning = self
             .typed
             .numeric_intrinsic_execution(call.target_symbol)
-            .ok_or_else(|| unavailable("numeric predicate lost its exact declaration meaning"))?;
+            .ok_or_else(|| identity("numeric predicate lost its exact declaration meaning"))?;
         let signature = meaning
             .signature()
-            .ok_or_else(|| unavailable("numeric predicate has no complete scalar signature"))?;
+            .ok_or_else(|| identity("numeric predicate has no complete scalar signature"))?;
         let operand = ScalarType::from_numeric_type(signature.operand)
             .filter(|operand| matches!(operand, ScalarType::IeeeFloat(_)))
-            .ok_or_else(|| unavailable("numeric predicate has no permanent float format"))?;
+            .ok_or_else(|| identity("numeric predicate has no permanent float format"))?;
         let arguments = self
             .typed
             .expression_table
             .expression_handles(call.arguments);
-        let [left, right] = arguments else {
-            return Err(unavailable("float comparison needs exactly two arguments"));
+        let [left_expr, right_expr] = arguments else {
+            return Err(identity("float comparison needs exactly two arguments"));
         };
         let (left, left_type) = self
-            .clause_term(id, scope, *left, ClauseUse::Scalar(Some(operand)))?
+            .clause_term(id, scope, *left_expr, ClauseUse::Scalar(Some(operand)))?
             .scalar(id)?;
         let (right, right_type) = self
-            .clause_term(id, scope, *right, ClauseUse::Scalar(Some(operand)))?
+            .clause_term(id, scope, *right_expr, ClauseUse::Scalar(Some(operand)))?
             .scalar(id)?;
         if left_type != ValueType::plain(operand) || right_type != ValueType::plain(operand) {
-            return Err(unavailable(
+            let source =
+                crate::SourceOrigin::of(self.typed.expression_table.source_span(*left_expr));
+            return Err(crate::reject(
+                id,
+                source,
                 "numeric predicate changes its selected carrier or qualification",
             ));
         }
@@ -422,15 +451,14 @@ impl Program<'_> {
             ValueType::Scalar(scalar, qualification) if qualification.domains.is_empty() => {
                 Ok(scalar)
             }
-            ValueType::Scalar(..) => Err(refuse_at(
+            ValueType::Scalar(..) => Err(crate::reject(
                 id,
-                Unserved::Contract(
-                    "builtin operator on a value with a declared domain in a clause",
-                ),
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "builtin operator on a value with a declared domain in a clause",
             )),
-            _ => Err(refuse_at(
+            _ => Err(crate::publication::identity(
                 id,
-                Unserved::Contract("non-scalar clause operand"),
+                "non-scalar clause operand",
             )),
         }
     }
@@ -545,16 +573,23 @@ impl Program<'_> {
             return Err(unserved("mathematical match requires a single subject"));
         };
         if !table.contains_value_capture(subject_capture) {
-            return Err(unserved("mathematical match without its subject"));
+            return Err(crate::publication::identity(
+                id,
+                "mathematical match without its subject",
+            ));
         }
         let capture = table.value_capture(subject_capture);
         if capture.owner != ValueCaptureOwner::Match || capture.definition != match_expr {
-            return Err(unserved("mathematical match without its subject"));
+            return Err(crate::publication::identity(
+                id,
+                "mathematical match without its subject",
+            ));
         }
         let subject = capture.subject;
         let arms = table.match_arms(matched.arms);
+        let match_source = crate::SourceOrigin::of(table.source_span(match_expr));
         if arms.is_empty() {
-            return Err(unserved("empty mathematical match"));
+            return Err(crate::reject(id, match_source, "empty mathematical match"));
         }
         let mut prior_failures: Vec<Proposition> = Vec::new();
         let mut arm_clauses: Vec<Proposition> = Vec::with_capacity(arms.len());
@@ -632,7 +667,11 @@ impl Program<'_> {
             prior_failures.push(arm_failure);
         }
         if !exhaustive {
-            return Err(unserved("mathematical match must be exhaustive"));
+            return Err(crate::reject(
+                id,
+                match_source,
+                "mathematical match must be exhaustive",
+            ));
         }
         canonical::conjunction(arm_clauses, id)
     }
@@ -686,10 +725,7 @@ impl Program<'_> {
         {
             let embedded = |term| {
                 IntegerMathTerm::embed(term).ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Contract("embed of a value that is not an integer"),
-                    )
+                    crate::publication::identity(id, "embed of a value that is not an integer")
                 })
             };
             return mathematical_relation(
@@ -700,9 +736,11 @@ impl Program<'_> {
             );
         }
         if left_type != right_type {
-            return Err(refuse_at(
+            let source = crate::SourceOrigin::of(self.typed.expression_table.source_span(pattern));
+            return Err(crate::reject(
                 id,
-                Unserved::Typing("match pattern type differs from subject"),
+                source,
+                "match pattern type differs from subject",
             ));
         }
         canonical::equal(left, right, id)
@@ -806,9 +844,9 @@ impl Program<'_> {
                 }
             }
             _ => {
-                return Err(refuse_at(
+                return Err(crate::publication::identity(
                     id,
-                    Unserved::Contract("unsupported rational comparison operator"),
+                    "unsupported rational comparison operator",
                 ));
             }
         };
@@ -901,7 +939,12 @@ impl Program<'_> {
                     crate::policy::suffix(binary.policy),
                     crate::policy::Suffix::Unwritten
                 ) {
-                    return Err(unavailable("policy operator on mathematical rationals"));
+                    let source = crate::SourceOrigin::of(table.source_span(expression));
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "policy operator on mathematical rationals",
+                    ));
                 }
                 let left = self.rational_clause_term(id, scope, binary.left, divisors)?;
                 let right = self.rational_clause_term(id, scope, binary.right, divisors)?;
@@ -1046,6 +1089,123 @@ pub(super) fn mathematical_relation(
             ],
             id,
         ),
-        _ => Err(refuse_at(id, Unserved::Contract("comparison"))),
+        _ => Err(crate::publication::identity(id, "comparison")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::{DomainInstance, DomainSet, Qualification};
+    use crate::source_state::TypedTrees;
+    use crate::source_state::expression::{
+        TableBorrowExpression, TableIndexedExpression, TableRangeExpression,
+    };
+    use numeric_literals::IntegerLiteral;
+    use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported, Violation};
+
+    #[test]
+    fn clause_operand_type_and_byte_predicate_subject_classify_refusals() {
+        let mut typed = TypedTrees::default();
+        let zero = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+        let one = typed
+            .expression_table
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+        let partial_range =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Range(TableRangeExpression {
+                    start: zero,
+                    end: one,
+                    end_inclusive: false,
+                }));
+        let indexed =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Indexed(TableIndexedExpression {
+                    collection: zero,
+                    index: partial_range,
+                }));
+        let mutable_borrow =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Borrow(TableBorrowExpression {
+                    access: language_core::ReferenceAccess::Mutable,
+                    target: zero,
+                }));
+        let partial_borrow =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Borrow(TableBorrowExpression {
+                    access: language_core::ReferenceAccess::Shared,
+                    target: indexed,
+                }));
+
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).unwrap();
+        let plain_bool = ValueType::plain(ScalarType::Boolean);
+        assert_eq!(
+            program.clause_operand_type(id, plain_bool),
+            Ok(ScalarType::Boolean)
+        );
+
+        let mut domain_set = DomainSet::EMPTY;
+        domain_set = domain_set
+            .with(DomainInstance {
+                declaration: symbols::SymbolHandle::invalid(),
+                identity: Default::default(),
+            })
+            .unwrap();
+        let qualified_bool = ValueType::Scalar(
+            ScalarType::Boolean,
+            Qualification {
+                policy: None,
+                domains: domain_set,
+            },
+        );
+        assert_eq!(
+            program
+                .clause_operand_type(id, qualified_bool)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .clause_operand_type(
+                    id,
+                    ValueType::Rigid(terminal_check_tables::values::RigidType(0)),
+                )
+                .unwrap_err()
+                .reason,
+            ForeignIdentity
+        );
+
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &[],
+            owner: symbols::SymbolHandle::invalid(),
+            result: ResultTerm::Absent("test"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+        assert_eq!(
+            program
+                .byte_predicate_subject(id, &scope, mutable_borrow)
+                .unwrap_err()
+                .reason,
+            Violation
+        );
+        assert_eq!(
+            program
+                .byte_predicate_subject(id, &scope, partial_borrow)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
     }
 }

@@ -1242,7 +1242,7 @@ fn a_byte_store_needs_mutable_access_and_its_own_index_bound() {
         verdict(
             "machine build_entry(bytes: @ @mutable [u8]) requires bytes.length > 0 { bytes[0] = 42; }"
         ),
-        "statement store through shared descriptor storage while reading the body of `build_entry`"
+        "rejected: store through shared descriptor storage while reading the body of `build_entry`"
     );
 }
 
@@ -1790,7 +1790,7 @@ machine use(same: bool) { }"
             "machine build_entry(path: @[u8], count: u64) { use(path == count); }
 machine use(same: bool) { }"
         ),
-        "expression operator on an operand that is not a plain or policy-qualified scalar while \
+        "rejected: operator on an operand that is not a plain or policy-qualified scalar while \
          reading the body of `build_entry`"
     );
 }
@@ -2215,9 +2215,11 @@ machine entry() -> u32 {
     let verdict = check(&moving);
     assert!(
         match &verdict {
-            Err(crate::CompilationRefusal::Elaboration(Refusal { detail, .. }))
-            | Ok(RouteVerdict::FallBack(Refusal { detail, .. })) =>
-                detail.contains("copying a slice element requires a copyable element type"),
+            Ok(RouteVerdict::Rejected { violations, .. }) => violations.iter().any(|violation| {
+                violation
+                    .statement
+                    .contains("copying a slice element requires a copyable element type")
+            }),
             _ => false,
         },
         "a shared view cannot give away its affine element: {verdict:?}"

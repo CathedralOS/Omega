@@ -1,0 +1,4 @@
+point,status,source_V,diode_V,current_A,residual_V,width_V,iterations,evaluations
+0,converged,0,0,0,0,0,0,1
+1,converged,0,0,0,0,0,0,1
+summary,2,0

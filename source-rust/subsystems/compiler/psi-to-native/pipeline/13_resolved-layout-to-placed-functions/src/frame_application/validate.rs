@@ -135,6 +135,7 @@ fn validate_function(
                     | FunctionFragmentControlProvenance::OperationTrap { .. }
                     | FunctionFragmentControlProvenance::EliminateEmpty { .. }
                     | FunctionFragmentControlProvenance::Crash { .. }
+                    | FunctionFragmentControlProvenance::PrivilegeExit { .. }
                     | FunctionFragmentControlProvenance::InternalCall {
                         owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
                         ..

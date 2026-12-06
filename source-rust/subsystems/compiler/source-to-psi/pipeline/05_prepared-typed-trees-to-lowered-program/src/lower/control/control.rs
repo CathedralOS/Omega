@@ -374,6 +374,8 @@ impl Lowering<'_> {
             Statement::Store { source, .. }
             | Statement::RegisterAccess { source, .. }
             | Statement::GlobalDescriptorTable { source, .. }
+            | Statement::FxState { source, .. }
+            | Statement::PrivilegeExit { source, .. }
             | Statement::AssemblyAdjacent { source, .. }
             | Statement::AssemblyGraph { source, .. }
             | Statement::Declare { source, .. }
@@ -496,7 +498,29 @@ impl Lowering<'_> {
                         }
                     }
                 };
+                let before = self.here()?;
                 let id = self.operation_identity(*source);
+                if matches!(
+                    &kind,
+                    terminal_psi::OperationKind::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::Write {
+                            register: language_core::inline_assembly::AsmSystemRegister::Control(
+                                language_core::inline_assembly::AsmControlRegister::Cr3,
+                            ),
+                            ..
+                        },
+                        ..
+                    }
+                ) {
+                    self.obligation(
+                        ObligationKind::AssemblyInstructionContract {
+                            site: terminal_check_tables::obligations::ExecutionSite::Operation(id),
+                            check: terminal_check_tables::obligations::AssemblyInstructionCheck::Cr3RootAddress,
+                        },
+                        before,
+                        *source,
+                    );
+                }
                 self.emit(id, None, kind)?;
                 Ok(Reached::Value(()))
             }
@@ -533,6 +557,134 @@ impl Lowering<'_> {
                     self.retire_homes(&[temp], *source)?;
                 }
                 Ok(Reached::Value(()))
+            }
+            Statement::FxState {
+                operation,
+                operand,
+                access,
+                source,
+            } => {
+                let lent = continuing!(self.lend(operand, *access, false));
+                let target_place = lent.place;
+                let temporary = lent.temporary;
+                let before = self.here()?;
+                let id = self.operation_identity(*source);
+                let site = terminal_check_tables::obligations::ExecutionSite::Operation(id);
+                let arguments = self.structural_arguments(vec![lent.argument], site, *source)?;
+                let [argument] = arguments.try_into().map_err(|_| {
+                    self.internal("fx-state instruction requires one structural argument")
+                })?;
+                self.obligation(
+                    ObligationKind::AssemblyInstructionContract {
+                        site,
+                        check: terminal_check_tables::obligations::AssemblyInstructionCheck::FxStateBufferAlignment,
+                    },
+                    before,
+                    *source,
+                );
+                self.emit(
+                    id,
+                    None,
+                    terminal_psi::OperationKind::FxState {
+                        operation: *operation,
+                        source: argument,
+                    },
+                )?;
+                if operation.writes_operand() {
+                    self.unknown_contents(target_place, id)?;
+                }
+                if let Some(temp) = temporary {
+                    self.retire_homes(&[temp], *source)?;
+                }
+                Ok(Reached::Value(()))
+            }
+            Statement::PrivilegeExit {
+                kind,
+                operands,
+                frame,
+                machine_control,
+                interrupt_control,
+                source,
+                ..
+            } => {
+                use language_core::inline_assembly::AsmPrivilegeExitKind;
+                use terminal_check_tables::obligations::AssemblyInstructionCheck as Check;
+                let u64_ty = ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        64,
+                    )
+                    .expect("u64 is a valid carrier"),
+                );
+                let lowered = if let Some((frame_expr, access)) = frame {
+                    let lent = continuing!(self.lend(frame_expr, *access, false));
+                    let temporary = lent.temporary;
+                    let (root, steps, _) = lent.argument;
+                    let mut words = Vec::with_capacity(5);
+                    for index in 0..5u64 {
+                        let op_id = self.operation_identity(*source);
+                        let mut path = self.storage_path(
+                            &steps,
+                            terminal_check_tables::obligations::ExecutionSite::Operation(op_id),
+                            *source,
+                        )?;
+                        path.push(terminal_psi::StructuralPathSegment::FixedIndex(index));
+                        let Value::Scalar(value) = self.emit(
+                            op_id,
+                            Some(u64_ty),
+                            terminal_psi::OperationKind::PrimitiveScalarRead { source: root, path },
+                        )?
+                        else {
+                            return Err(self.internal("iretq frame read has no scalar result"));
+                        };
+                        words.push(value);
+                    }
+                    if let Some(temp) = temporary {
+                        self.retire_homes(&[temp], *source)?;
+                    }
+                    words
+                } else {
+                    let mut words = Vec::with_capacity(operands.len());
+                    for operand in operands {
+                        words.push(continuing!(self.scalar(operand)));
+                    }
+                    words
+                };
+                let site = self.current()?;
+                let before = self.here()?;
+                let checks: &[Check] = match kind {
+                    AsmPrivilegeExitKind::InterruptReturn => &[
+                        Check::IretCanonicalRip,
+                        Check::IretCanonicalRsp,
+                        Check::IretSelectors,
+                        Check::TrapSafeRflags,
+                    ],
+                    AsmPrivilegeExitKind::SystemReturn => &[
+                        Check::SysretCanonicalUserRip,
+                        Check::TrapSafeRflags,
+                        Check::SysretStarConfiguration,
+                        Check::SysretLstarConfiguration,
+                    ],
+                };
+                for &check in checks {
+                    self.obligation(
+                        ObligationKind::AssemblyInstructionContract {
+                            site: terminal_check_tables::obligations::ExecutionSite::Block(site),
+                            check,
+                        },
+                        before,
+                        *source,
+                    );
+                }
+                let edge = self.no_successor_edge(Vec::new(), *source)?;
+                self.terminate(Terminator::PrivilegeExit {
+                    edge,
+                    machine_control: *machine_control,
+                    interrupt_control: *interrupt_control,
+                    kind: *kind,
+                    operands: lowered,
+                })?;
+                Ok(Reached::Ended(*source))
             }
             Statement::AssemblyAdjacent {
                 slots,

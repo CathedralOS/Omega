@@ -272,7 +272,7 @@ fn cast_and_axiom_chains_certify_zero_remainder_and_record_provisional_rule() {
                 .rules
                 .contains(&AcceptedProofRule::IntegerAffineBound)
         );
-        assert!(AcceptedProofRule::IntegerMultipleRemainder.is_provisional());
+        assert!(!AcceptedProofRule::IntegerMultipleRemainder.is_provisional());
         assert_eq!(accepted.semantic_axioms.len(), 3);
     }
 

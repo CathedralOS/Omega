@@ -7,6 +7,18 @@ pub(super) fn call_restored_domains(
     operation: &Operation,
     argument_index: usize,
 ) -> Vec<StructuralDomainId> {
+    call_restored_domains_at(module, operation, argument_index, &[])
+}
+
+/// Domains that `operation`'s callee contract proves restored at `expected_path`
+/// beneath its `argument_index`-th exclusively borrowed structural parameter at
+/// normal handback.
+pub(super) fn call_restored_domains_at(
+    module: &TerminalModule,
+    operation: &Operation,
+    argument_index: usize,
+    expected_path: &[StructuralPathSegment],
+) -> Vec<StructuralDomainId> {
     let (parameters, ensures) = if let Some(call) = operation.declared_invocation() {
         match call.callee {
             terminal_psi::TargetMachineCallable::Machine(callee) => {
@@ -59,7 +71,34 @@ pub(super) fn call_restored_domains(
                 path,
                 version: semantic_vocabulary::ContentPlaceVersion::Current,
                 domain,
-            } if *root == formal.place && path.is_empty() => Some(*domain),
+            } if *root == formal.place => {
+                if expected_path.is_empty() {
+                    return path.is_empty().then_some(*domain);
+                }
+                let descriptor_segments = path
+                    .iter()
+                    .map(|step| match *step {
+                        semantic_vocabulary::CanonicalStructuralPathSegment::Field(id) => {
+                            crate::descriptor_lifetimes::DescriptorPathSegment::Field(id)
+                        }
+                        semantic_vocabulary::CanonicalStructuralPathSegment::FixedIndex(index) => {
+                            crate::descriptor_lifetimes::DescriptorPathSegment::FixedIndex(index)
+                        }
+                        semantic_vocabulary::CanonicalStructuralPathSegment::Case(id) => {
+                            crate::descriptor_lifetimes::DescriptorPathSegment::Case(id)
+                        }
+                        semantic_vocabulary::CanonicalStructuralPathSegment::Referent => {
+                            crate::descriptor_lifetimes::DescriptorPathSegment::Referent
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                let resolved = crate::descriptor_lifetimes::descriptor_path(
+                    &module.types.structural_types,
+                    formal.structural_type,
+                    &descriptor_segments,
+                )?;
+                (resolved.as_slice() == expected_path).then_some(*domain)
+            }
             _ => None,
         })
         .collect()

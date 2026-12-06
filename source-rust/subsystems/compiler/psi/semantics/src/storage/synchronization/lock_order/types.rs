@@ -558,9 +558,27 @@ pub struct LockOrderSummary {
     /// Formal structural parameter indices on which this machine (or a callee)
     /// enters an unmodeled atomic-dependent cycle awaiting an external writer.
     pub(in crate::storage::synchronization) cycle_wait_formals: Vec<usize>,
-    /// Formal structural parameter indices shared with an asynchronous native
-    /// callback whose body atomically writes/RMWs them.
-    pub(in crate::storage::synchronization) spawns_async_workers_on: Vec<usize>,
+    /// Formal structural fields shared with an asynchronous native callback on
+    /// every normal return path, along with the exact wait fields (if any) that
+    /// block the callback from reaching that mutation.
+    pub(in crate::storage::synchronization) spawns_async_workers_on:
+        Vec<AsyncBackedField<LockSubject>>,
+    /// Exact formal atomic fields unconditionally written (non-CAS, non-noop)
+    /// before every normal return path, with no preceding crash risk.
+    pub(in crate::storage::synchronization) guaranteed_writes: Vec<LockSubject>,
+    /// Subset of `guaranteed_writes` that also excludes known constant-zero
+    /// stores/swaps, used to prove interrupt-handler wake-enabling writes.
+    pub(in crate::storage::synchronization) guaranteed_enabling_writes: Vec<LockSubject>,
+}
+
+/// One field-level atomic mutation backed by a spawned asynchronous worker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::storage::synchronization) struct AsyncBackedField<S> {
+    pub mutated: S,
+    /// `None` when the worker reaches the mutation without first traversing a
+    /// non-`Terminates` control cycle or blocking call. Otherwise `Some(waits)`
+    /// lists the exact fields observed in the worker's blocking waits.
+    pub blocked_on: Option<Vec<S>>,
 }
 
 impl LockOrderSummary {
@@ -687,17 +705,55 @@ impl LockOrderSummary {
         }
         self.cycle_wait_formals.sort_unstable();
         self.cycle_wait_formals.dedup();
-        let mut mapped_spawns = Vec::new();
-        for &param in &self.spawns_async_workers_on {
-            let mut subject = LockSubject {
-                parameter: param,
-                path: Vec::new(),
+        let mut mapped_spawns: Vec<AsyncBackedField<LockSubject>> = Vec::new();
+        for entry in &self.spawns_async_workers_on {
+            let mut mutated = entry.mutated.clone();
+            if map_one(&mut mutated).is_none() {
+                continue;
+            }
+            let blocked_on = match &entry.blocked_on {
+                None => None,
+                Some(waits) => {
+                    let mut mapped_waits = Vec::new();
+                    for w in waits {
+                        let mut mw = w.clone();
+                        if map_one(&mut mw).is_some() && !mapped_waits.contains(&mw) {
+                            mapped_waits.push(mw);
+                        }
+                    }
+                    Some(mapped_waits)
+                }
             };
-            if map_one(&mut subject).is_some() && !mapped_spawns.contains(&subject.parameter) {
-                mapped_spawns.push(subject.parameter);
+            if let Some(existing) = mapped_spawns.iter_mut().find(|e| e.mutated == mutated) {
+                match (&mut existing.blocked_on, &blocked_on) {
+                    (_, None) => existing.blocked_on = None,
+                    (None, _) => {}
+                    (Some(ew), Some(nw)) => {
+                        for w in nw {
+                            if !ew.contains(w) {
+                                ew.push(w.clone());
+                            }
+                        }
+                    }
+                }
+            } else {
+                mapped_spawns.push(AsyncBackedField {
+                    mutated,
+                    blocked_on,
+                });
             }
         }
         self.spawns_async_workers_on = mapped_spawns;
+        for subject in &mut self.guaranteed_writes {
+            map_one(subject)?;
+        }
+        self.guaranteed_writes.sort();
+        self.guaranteed_writes.dedup();
+        for subject in &mut self.guaranteed_enabling_writes {
+            map_one(subject)?;
+        }
+        self.guaranteed_enabling_writes.sort();
+        self.guaranteed_enabling_writes.dedup();
         Some(())
     }
 }

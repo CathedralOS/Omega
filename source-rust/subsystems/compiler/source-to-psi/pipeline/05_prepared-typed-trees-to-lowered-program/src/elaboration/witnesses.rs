@@ -12,11 +12,13 @@ use super::program::lower_program;
 use crate::Elaboration;
 use crate::body::{self, ArmGuard, Body, Expression, ExpressionKind, Statement, Target};
 use crate::publication::PreparedProgram;
+#[cfg(any(test, feature = "test-support"))]
+use crate::publication::identity as foreign;
 use crate::shared::SharedReading;
 #[cfg(any(test, feature = "test-support"))]
 use crate::shared::shared_reading;
 use crate::source_state::TypedTrees;
-use crate::{CallbackWitness, SourceOrigin, Unpositioned, Unserved, read, refuse};
+use crate::{CallbackWitness, SourceOrigin, Unpositioned, read, reject};
 use arena::IdTable;
 use semantic_vocabulary::{MachineId, PackageKeyIdentity};
 use symbols::SymbolHandle;
@@ -244,10 +246,10 @@ fn witness_call(
     // requirement when its signature is the requirement's once they are
     // instantiated, as the witness's call instantiates them.
     if !program.same_signature(entry, &required, &supplied, supplied_machine)? {
-        return Err(refuse(
+        return Err(reject(
             entry,
-            Construct::Machine,
-            Unserved::Typing("implementation signature differs from the requirement's"),
+            SourceOrigin::Unpositioned(Unpositioned::ConformanceWitness),
+            "implementation signature differs from the requirement's",
         ));
     }
     let source = SourceOrigin::Unpositioned(Unpositioned::ConformanceWitness);
@@ -357,13 +359,8 @@ fn finish_logical_witness<'source>(
     mut bodies: IdTable<MachineId, Body>,
 ) -> Checked<PreparedProgram<'source>> {
     while bodies.len() < program.signatures.len() {
-        let id = MachineId::new(bodies.len() as u64 + 1).ok_or_else(|| {
-            refuse(
-                entry,
-                Construct::Machine,
-                Unserved::Machine("identity overflow"),
-            )
-        })?;
+        let id = MachineId::new(bodies.len() as u64 + 1)
+            .ok_or_else(|| foreign(entry, "identity overflow"))?;
         let signature =
             terminal_check_tables::row(&program.signatures, id, entry, Construct::Machine)?;
         bodies.push(Body {
@@ -418,7 +415,7 @@ fn finish_logical_witness<'source>(
             &mut witness.program,
             &witness.source.records,
         )
-        .map_err(|reason| refuse(entry, Construct::Machine, Unserved::Declaration(reason)))?,
+        .map_err(|reason| foreign(entry, reason))?,
     );
     Ok(witness)
 }

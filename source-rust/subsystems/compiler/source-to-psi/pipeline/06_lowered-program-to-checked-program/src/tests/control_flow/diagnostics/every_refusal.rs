@@ -169,20 +169,17 @@ fn a_direct_reading_still_refuses_at_the_first() {
 fn every_machine_lowering_cannot_plan_is_its_own_verdict() {
     let take = |name: &str| {
         format!(
-            "machine {name}(value: Inner in Stamped, next: Inner in Stamped) -> Inner in Stamped {{\n\
-             mutable owner: Inner in Stamped = value;\n\
-             let local: @mutable Inner in Stamped = @mutable owner;\n\
-             let taken: Inner in Stamped = move local;\n\
+            "machine {name}(value: Inner, next: Inner) -> Both {{\n\
+             mutable owner: Inner = value;\n\
+             let local: @mutable Inner = @mutable owner;\n\
+             let taken: Inner = move $local;\n\
              $local = next;\n\
-             taken\n}}\n"
+             Both {{ detached: move taken, restored: move owner }}\n}}\n"
         )
     };
     let source = format!(
-        "use {{omega}}/language/core/layout.omg;\n\
-         use {{omega}}/language/core/reflect/reflect.omg as reflect;\n\
-         data Inner {{ value: u32; }}\n\
-         domain Inner::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;\n\
-         machine stamp(value: Inner) -> Inner in Stamped {{ value as +Stamped }}\n\
+        "data Inner [linear] {{ value: u32; }}\n\
+         data Both [linear] {{ detached: Inner; restored: Inner; }}\n\
          {}{}",
         take("take"),
         take("take_again"),
@@ -216,7 +213,7 @@ fn every_machine_lowering_cannot_plan_is_its_own_verdict() {
         .collect();
     assert_eq!(refused.len(), 2, "{verdicts:#?}");
     assert!(refused.iter().all(|refused| refused.detail.contains(
-        "whole-referent restoration requires unqualified nonlinear owned storage without claims"
+        "whole-referent restoration cannot yet replay this owned home's custody or qualification obligations"
     )));
     let machines: Vec<_> = refused
         .iter()

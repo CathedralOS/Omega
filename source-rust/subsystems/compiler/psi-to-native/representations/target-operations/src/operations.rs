@@ -645,6 +645,12 @@ pub enum TargetUnitOperation {
         source: terminal_psi::StructuralArgument,
         indices: Vec<TargetStructuralRuntimeIndex>,
     },
+    FxState {
+        psi_operation: OperationId,
+        operation: terminal_psi::FxStateOperation,
+        source: terminal_psi::StructuralArgument,
+        indices: Vec<TargetStructuralRuntimeIndex>,
+    },
     RegisterAccess {
         psi_operation: OperationId,
         service: Option<ServiceId>,

@@ -5,7 +5,7 @@ use register_model::{
 use selected_instructions::{SelectedInstructionId, VirtualRegister, VirtualRegisterId};
 use semantic_vocabulary::IntegerSign;
 
-pub(crate) const INLINE_MAX_BYTES: u32 = 4096;
+pub(crate) const INLINE_MAX_BYTES: u32 = 64;
 
 pub(crate) fn chunks(byte_size: u32) -> impl Iterator<Item = (u32, u8)> {
     let mut offset = 0;

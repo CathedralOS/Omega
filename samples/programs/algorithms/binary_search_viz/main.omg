@@ -47,7 +47,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine init_loop(main: @mutable Main) terminates? blocks? {
         transition main.x >= 0 && main.x < 31 { true -> blocks? init_cell(main), _ -> blocks? setup(main) }
     }
-    machine init_cell(main: @mutable Main) terminates? blocks? {
+    machine init_cell(main: @mutable Main) requires main.x >= 0 && main.x < 31 terminates? blocks? {
         main.arr[main.x] = main.x;
         main.x = main.x + 1;
         transition { _ -> blocks? init_loop(main) }
@@ -94,11 +94,11 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine put_cell(main: @mutable Main) terminates? blocks? {
         transition main.kind >= 0 && main.kind < 4 { true -> blocks? glyph_lookup(main), _ -> bad(main) }
     }
-    machine glyph_lookup(main: @mutable Main) terminates? blocks? {
+    machine glyph_lookup(main: @mutable Main) requires main.kind >= 0 && main.kind < 4 terminates? blocks? {
         main.glyph = (@main.chars as -Utf8)[main.kind];
         transition main.x >= 0 && main.x < 31 && main.glyph <= 127 { true -> blocks? emit_cell(main), _ -> bad(main) }
     }
-    machine emit_cell(main: @mutable Main) terminates? blocks? {
+    machine emit_cell(main: @mutable Main) requires main.x >= 0 && main.x < 31 && main.glyph <= 127 terminates? blocks? {
         (@mutable main.line as -Ascii)[main.x] = main.glyph;
         main.x = main.x + 1;
         transition { _ -> blocks? render_loop(main) }
@@ -115,7 +115,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine probe(main: @mutable Main) terminates? blocks? {
         transition main.mid >= 0 && main.mid < 31 { true -> blocks? probe_read(main), _ -> bad(main) }
     }
-    machine probe_read(main: @mutable Main) terminates? blocks? {
+    machine probe_read(main: @mutable Main) requires main.mid >= 0 && main.mid < 31 terminates? blocks? {
         main.vmid = main.arr[main.mid];
         transition main.vmid == main.target { true -> blocks? finish(main), _ -> blocks? narrow(main) }
     }

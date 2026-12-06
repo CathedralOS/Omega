@@ -286,6 +286,7 @@ pub(crate) mod places {
                 | Self::FixedArrayLength { source }
                 | Self::UpgradeMutability { source }
                 | Self::GlobalDescriptorTable { source, .. }
+                | Self::FxState { source, .. }
                 | Self::MoveStructuralValue { source }
                 | Self::PackedIntegerUnary { source, .. }
                 | Self::PackedFloatUnary { source, .. }
@@ -527,6 +528,16 @@ pub(crate) mod places {
                 Self::GlobalDescriptorTable {
                     operation, source, ..
                 } => {
+                    push(
+                        argument_projection(source).into(),
+                        Some(if operation.writes_operand() {
+                            Write
+                        } else {
+                            Read
+                        }),
+                    );
+                }
+                Self::FxState { operation, source } => {
                     push(
                         argument_projection(source).into(),
                         Some(if operation.writes_operand() {
@@ -884,6 +895,7 @@ pub(crate) mod places {
                 | Self::FixedArrayLength { source }
                 | Self::UpgradeMutability { source }
                 | Self::GlobalDescriptorTable { source, .. }
+                | Self::FxState { source, .. }
                 | Self::MoveStructuralValue { source }
                 | Self::PackedIntegerUnary { source, .. }
                 | Self::PackedFloatUnary { source, .. }

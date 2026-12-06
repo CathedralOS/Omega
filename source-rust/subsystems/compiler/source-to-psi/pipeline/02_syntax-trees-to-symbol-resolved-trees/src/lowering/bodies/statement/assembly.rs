@@ -60,6 +60,7 @@ pub(super) fn lower(
                 syntax::AssemblyExit::Fallthrough => AssemblyExit::Fallthrough,
                 syntax::AssemblyExit::Adjacent => AssemblyExit::Adjacent,
                 syntax::AssemblyExit::Return => AssemblyExit::Return,
+                syntax::AssemblyExit::PrivilegeExit => AssemblyExit::PrivilegeExit,
                 syntax::AssemblyExit::EnclosingTransition => AssemblyExit::EnclosingTransition,
                 syntax::AssemblyExit::Jump(_) => AssemblyExit::Jump(Handle::invalid()),
                 syntax::AssemblyExit::ZeroFlag(_, when_set) => {

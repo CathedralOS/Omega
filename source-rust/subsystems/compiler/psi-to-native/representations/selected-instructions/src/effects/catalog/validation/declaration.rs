@@ -118,8 +118,12 @@ pub(super) fn validate_declaration_header(
         _ if callback_writes => crate::MachineMemoryEffect::PrivateCallbackMaterializationV1,
         _ if table_call => crate::MachineMemoryEffect::ReadPointerV1,
         _ if temporary_stack => crate::MachineMemoryEffect::TemporaryStackStorageV1,
-        MachineSemanticKind::GlobalDescriptorTableLoad => crate::MachineMemoryEffect::ReadPointerV1,
-        MachineSemanticKind::GlobalDescriptorTableStore => WritePointerV1,
+        MachineSemanticKind::GlobalDescriptorTableLoad | MachineSemanticKind::FxStateRestore => {
+            crate::MachineMemoryEffect::ReadPointerV1
+        }
+        MachineSemanticKind::GlobalDescriptorTableStore | MachineSemanticKind::FxStateSave => {
+            WritePointerV1
+        }
         MachineSemanticKind::InstalledInterruptCpuCheck => {
             crate::MachineMemoryEffect::InstalledInterruptCpuCheckV1
         }
@@ -277,6 +281,10 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::SystemRegisterWrite
         | MachineSemanticKind::GlobalDescriptorTableLoad
         | MachineSemanticKind::GlobalDescriptorTableStore
+        | MachineSemanticKind::FxStateSave
+        | MachineSemanticKind::FxStateRestore
+        | MachineSemanticKind::PrivilegeInterruptReturn
+        | MachineSemanticKind::PrivilegeSystemReturn
         | MachineSemanticKind::TaskRegisterActivate
         | MachineSemanticKind::InstalledInterruptCpuCheck
         | MachineSemanticKind::InstalledInterruptTaskCommit

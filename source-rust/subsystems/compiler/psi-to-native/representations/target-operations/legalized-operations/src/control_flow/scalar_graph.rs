@@ -252,6 +252,7 @@ impl LegalizedScalarInstruction {
             LegalizedScalarInstructionKind::ByteSequenceLength { indices, .. }
             | LegalizedScalarInstructionKind::ElementViewLength { indices, .. }
             | LegalizedScalarInstructionKind::GlobalDescriptorTable { indices, .. }
+            | LegalizedScalarInstructionKind::FxState { indices, .. }
             | LegalizedScalarInstructionKind::ObserveStorageLocation { indices, .. }
             | LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. }
             | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength {
@@ -659,6 +660,12 @@ pub enum LegalizedScalarInstructionKind {
     GlobalDescriptorTable {
         service: semantic_vocabulary::ServiceId,
         operation: terminal_psi::GlobalDescriptorTableOperation,
+        source: semantic_vocabulary::PlaceId,
+        path: Vec<terminal_psi::StructuralPathSegment>,
+        indices: Vec<LegalizedRuntimeIndexOperand>,
+    },
+    FxState {
+        operation: terminal_psi::FxStateOperation,
         source: semantic_vocabulary::PlaceId,
         path: Vec<terminal_psi::StructuralPathSegment>,
         indices: Vec<LegalizedRuntimeIndexOperand>,
@@ -1217,6 +1224,7 @@ impl LegalizedScalarInstructionKind {
             | Self::ReloadSegmentDescriptors { .. }
             | Self::ReadSegmentSelector { .. }
             | Self::GlobalDescriptorTable { .. }
+            | Self::FxState { .. }
             | Self::RegisterAccess { .. }
             | Self::AtomicFence { .. }
             | Self::IeeeFloatCompare { .. }
@@ -1382,6 +1390,16 @@ pub enum LegalizedScalarTerminator {
         effect: EffectLink,
         ownership: Vec<OwnershipEvent>,
     },
+    PrivilegeExit {
+        psi_edge: semantic_vocabulary::EdgeId,
+        machine_control: semantic_vocabulary::ServiceId,
+        interrupt_control: semantic_vocabulary::ServiceId,
+        kind: terminal_psi::PrivilegeExitKind,
+        operands: Vec<ValueId>,
+        work: Vec<operation_evidence::provenance::WorkSettlement>,
+        effect: EffectLink,
+        ownership: Vec<OwnershipEvent>,
+    },
     StructuralCase {
         psi_block: BlockId,
         source: LegalizedStructuralCaseSource,
@@ -1506,6 +1524,7 @@ impl LegalizedScalarTerminator {
                 _ => false,
             }),
             Self::Crash { .. } => false,
+            Self::PrivilegeExit { operands, .. } => operands.contains(&value),
             Self::StructuralCase { cases, indices, .. } => {
                 indices.iter().any(|index| index.operand.value == value)
                     || cases

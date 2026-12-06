@@ -133,7 +133,7 @@ fn the_recursive_jump_claims_descent_with_the_value_it_passes() {
     program.judged(|_| {}).accepted();
 }
 
-const NO_STRICT_EDGE: &str = "removing strict rank edges leaves a control cycle";
+const NO_STRICT_EDGE: &str = "a complete cycle preserves the measure on every edge";
 
 fn refusal(verdict: Verdict) -> String {
     match verdict {
@@ -154,7 +154,12 @@ fn refusal(verdict: Verdict) -> String {
 fn the_checker_follows_the_claim_and_the_value_on_the_jump_back() {
     let unchanged = Program::of(&countdown("n"));
     assert!(
-        refusal(unchanged.judged(|_| {})).contains(NO_STRICT_EDGE),
+        unchanged
+            .judged(|_| {})
+            .rejected()
+            .unproved_details
+            .iter()
+            .any(|detail| detail == NO_STRICT_EDGE),
         "count(n)"
     );
 
@@ -166,10 +171,19 @@ fn the_checker_follows_the_claim_and_the_value_on_the_jump_back() {
         .iter()
         .position(|edge| edge.edge == back)
         .unwrap();
-    let detail = refusal(program.judged_in("count", |machine| {
-        cycle_mut(machine).edges[position].comparison = TerminalNaturalRankComparison::Preserving;
-    }));
-    assert!(detail.contains(NO_STRICT_EDGE), "{detail}");
+    let rejection = program
+        .judged_in("count", |machine| {
+            cycle_mut(machine).edges[position].comparison =
+                TerminalNaturalRankComparison::Preserving;
+        })
+        .rejected();
+    assert!(
+        rejection
+            .unproved_details
+            .iter()
+            .any(|detail| detail == NO_STRICT_EDGE),
+        "{rejection:?}"
+    );
 
     let rank = cycle(count)
         .ranks

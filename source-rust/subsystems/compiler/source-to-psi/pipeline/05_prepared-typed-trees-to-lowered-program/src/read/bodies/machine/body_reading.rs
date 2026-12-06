@@ -1,4 +1,5 @@
 use super::*;
+use crate::publication::identity as foreign;
 
 impl<'t> Program<'t> {
     // The outer caller may only receive a refusal, without the partial machine
@@ -143,10 +144,7 @@ impl<'t> Program<'t> {
         }
         binders.extend((0..open_extents).map(crate::read::machine::open_extent_binder));
         if formals.len() + binders.len() != signature.parameters.len() {
-            return Err(refuse_at(
-                id,
-                Unserved::Machine("formals that differ from the signature's"),
-            ));
+            return Err(foreign(id, "formals that differ from the signature's"));
         }
         let mut slot_names: Vec<String> = formals
             .iter()
@@ -185,7 +183,7 @@ impl<'t> Program<'t> {
         let ranking = self.ranking(id, machine, &slots)?;
         self.signatures
             .get_mut(id)
-            .ok_or_else(|| refuse_at(id, Unserved::Machine("missing signature")))?
+            .ok_or_else(|| foreign(id, "missing signature"))?
             .ranking = ranking;
         let statements = typed.statement_table.statements(state.statement_nodes);
         if let Some(names) = self.machine_names_mut(id) {
@@ -216,14 +214,10 @@ impl<'t> Program<'t> {
         self.static_truths.clear();
         let mut position = 0;
         while let Some(statement) = statements.get(position) {
-            let handle = state
-                .statement_nodes
-                .handle_at(u32::try_from(position).map_err(|_| {
-                    refuse_at(
-                        id,
-                        Unserved::Statement("statement position exceeds its source arena"),
-                    )
-                })?);
+            let handle = state.statement_nodes.handle_at(
+                u32::try_from(position)
+                    .map_err(|_| foreign(id, "statement position exceeds its source arena"))?,
+            );
             if statically_completed && let StatementNode::Transition(transition) = statement {
                 // A later closed type predicate still has checked operators.
                 // This specialization reads neither a runtime guard nor its target.
@@ -265,9 +259,10 @@ impl<'t> Program<'t> {
                 continue;
             }
             if completed {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Completion("statement after an unconditional arm"),
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "statement after an unconditional arm",
                 ));
             }
             let last = position + 1 == statements.len();
@@ -281,10 +276,7 @@ impl<'t> Program<'t> {
                     let graph = typed.statement_table.assembly(*graph);
                     let end = position + 1 + graph.statement_count as usize;
                     let local = statements.get(position + 1..end).ok_or_else(|| {
-                        refuse_at(
-                            id,
-                            Unserved::Statement("assembly outside the containing statement body"),
-                        )
+                        foreign(id, "assembly outside the containing statement body")
                     })?;
                     let (assembly, returns) = self.assembly_machine(
                         id,
@@ -300,10 +292,10 @@ impl<'t> Program<'t> {
                     continue;
                 }
                 StatementNode::Assembly(_) => {
-                    return Err(refuse_at(id, Unserved::Statement("assembly")));
+                    return Err(foreign(id, "assembly"));
                 }
                 StatementNode::AssemblyFact(_) => {
-                    return Err(refuse_at(id, Unserved::Statement("assembly fact")));
+                    return Err(foreign(id, "assembly fact"));
                 }
                 StatementNode::Assignment(assignment) => self.assignment(id, &slots, assignment)?,
                 StatementNode::Call(call) => {
@@ -313,14 +305,10 @@ impl<'t> Program<'t> {
                         let called = self.call_statement_at(
                             id,
                             &slots,
-                            state
-                                .statement_nodes
-                                .handle_at(u32::try_from(position).map_err(|_| {
-                                    refuse_at(
-                                        id,
-                                        Unserved::Statement("statement coordinate overflows"),
-                                    )
-                                })?),
+                            state.statement_nodes.handle_at(
+                                u32::try_from(position)
+                                    .map_err(|_| foreign(id, "statement coordinate overflows"))?,
+                            ),
                         )?;
                         Statement::Evaluate {
                             expression: called,
@@ -657,6 +645,8 @@ fn bindings(statement: &Statement, slot_names: &[String], out: &mut Vec<(SourceS
         | Statement::AssemblyGraph { .. }
         | Statement::RegisterAccess { .. }
         | Statement::GlobalDescriptorTable { .. }
+        | Statement::FxState { .. }
+        | Statement::PrivilegeExit { .. }
         | Statement::CaptureReference { .. }
         | Statement::Decompose { .. }
         | Statement::ProveCase { .. }
@@ -683,6 +673,8 @@ fn value_exits(statement: &Statement, exits: &mut Vec<(SourceSpan, usize)>) {
         | Statement::AssemblyGraph { .. }
         | Statement::RegisterAccess { .. }
         | Statement::GlobalDescriptorTable { .. }
+        | Statement::FxState { .. }
+        | Statement::PrivilegeExit { .. }
         | Statement::CaptureReference { .. }
         | Statement::Decompose { .. }
         | Statement::ProveCase { .. }

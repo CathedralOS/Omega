@@ -1,0 +1,22 @@
+machine start(arguments: @[@[u8]]) crashes? Trap {
+    transition arguments.length {
+        0 -> {},
+        4 -> {
+            let first: @[u8] = arguments[0];
+            let unicode: @[u8] = arguments[2];
+            require(arguments[1].length == 0 && arguments[3].length == 0);
+            transition {
+                first.length == 3 && unicode.length == 2 -> {
+                    require(first[0] == 97 && first[1] == 32 && first[2] == 98);
+                    require(unicode[0] == 195 && unicode[1] == 169);
+                },
+                _ -> { crash Trap; }
+            }
+        },
+        _ -> { crash Trap; }
+    }
+}
+
+machine require(value: bool) crashes? Trap {
+    transition value { true -> {}, false -> { crash Trap; } }
+}

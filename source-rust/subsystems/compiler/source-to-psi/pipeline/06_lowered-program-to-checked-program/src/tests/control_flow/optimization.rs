@@ -139,10 +139,13 @@ fn boolean_operands_cannot_reach_integer_ordering_in_the_optimizer() {
         unreachable!()
     };
     operation.kind = OperationKind::IntegerLessThan { left, right };
-    let crate::tests::RouteVerdict::FallBack(refusal) = crate::tests::judge(Ok(lowered)).unwrap()
-    else {
+    let Err(refusal) = crate::tests::judge(Ok(lowered)) else {
         panic!("the original judgment must refuse integer ordering on Boolean operands");
     };
+    assert_eq!(
+        refusal.reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
     assert!(
         refusal
             .detail

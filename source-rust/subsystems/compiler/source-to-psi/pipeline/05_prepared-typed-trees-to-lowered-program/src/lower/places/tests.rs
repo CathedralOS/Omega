@@ -471,3 +471,274 @@ mod byte_domain_identity_tests {
         );
     }
 }
+
+#[test]
+fn malformed_declaration_handoffs_report_foreign_identity() {
+    let entry = MachineId::new(1).unwrap();
+    let base_record = |identity: &str, shape| RecordType {
+        authored_layout: None,
+        has_erased_lifetimes: false,
+        erased: Vec::new(),
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        cleanup: None,
+        identity: identity.into(),
+        shape,
+        requires: Vec::new(),
+    };
+    let field_id = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
+
+    // Rigid field bypassing reader check.
+    let mut rigid_types = IdTable::default();
+    rigid_types.push(base_record(
+        "RigidCarrier",
+        StorageShape::Record(vec![RecordField {
+            id: field_id,
+            identity: "value".into(),
+            value_type: ValueType::Rigid(terminal_check_tables::values::RigidType(0)),
+            byte_predicates: semantic_vocabulary::ByteSequencePredicateSet::EMPTY,
+        }]),
+    ));
+    let rigid_refusal = declare(
+        entry,
+        &rigid_types,
+        &IdTable::default(),
+        std::iter::empty::<&Signature>(),
+        &[],
+        None,
+        TerminalIdentityTableBuilder::default(),
+    )
+    .err()
+    .expect("rigid field must refuse");
+    assert_eq!(rigid_refusal.reason, RefusalReason::ForeignIdentity);
+
+    // Non-topological (self-referencing) record field.
+    let mut cyclic_types = IdTable::default();
+    cyclic_types.push(base_record(
+        "SelfField",
+        StorageShape::Record(vec![RecordField {
+            id: field_id,
+            identity: "self_ref".into(),
+            value_type: ValueType::record(StructuralTypeId::new(1).unwrap()),
+            byte_predicates: semantic_vocabulary::ByteSequencePredicateSet::EMPTY,
+        }]),
+    ));
+    let cyclic_refusal = declare(
+        entry,
+        &cyclic_types,
+        &IdTable::default(),
+        std::iter::empty::<&Signature>(),
+        &[],
+        None,
+        TerminalIdentityTableBuilder::default(),
+    )
+    .err()
+    .expect("forward record field must refuse");
+    assert_eq!(cyclic_refusal.reason, RefusalReason::ForeignIdentity);
+
+    // Dangling reference referent.
+    let mut dangling_types = IdTable::default();
+    dangling_types.push(base_record(
+        "DanglingRef",
+        StorageShape::Reference {
+            referent: StructuralTypeId::new(99).unwrap(),
+            access: StructuralAccess::SharedBorrow,
+        },
+    ));
+    let dangling_refusal = declare(
+        entry,
+        &dangling_types,
+        &IdTable::default(),
+        std::iter::empty::<&Signature>(),
+        &[],
+        None,
+        TerminalIdentityTableBuilder::default(),
+    )
+    .err()
+    .expect("dangling referent must refuse");
+    assert_eq!(dangling_refusal.reason, RefusalReason::ForeignIdentity);
+
+    // Non-topological fixed array element.
+    let mut bad_array_types = IdTable::default();
+    bad_array_types.push(base_record(
+        "ForwardArray",
+        StorageShape::FixedArray {
+            element: StructuralTypeId::new(1).unwrap(),
+            qualification: Qualification::NONE,
+            length: terminal_psi::ArrayExtent::Literal(2),
+        },
+    ));
+    let array_refusal = declare(
+        entry,
+        &bad_array_types,
+        &IdTable::default(),
+        std::iter::empty::<&Signature>(),
+        &[],
+        None,
+        TerminalIdentityTableBuilder::default(),
+    )
+    .err()
+    .expect("forward array element must refuse");
+    assert_eq!(array_refusal.reason, RefusalReason::ForeignIdentity);
+}
+
+#[test]
+fn lending_refusal_classifications_distinguish_violation_from_foreign_identity() {
+    let entry = MachineId::new(1).unwrap();
+    let callee = MachineId::new(2).unwrap();
+    let source = SourceOrigin::Unpositioned(Unpositioned::SpanAbsent);
+    let slot_expr = |slot, value_type| Expression {
+        call_context: None,
+        kind: ExpressionKind::Slot(slot),
+        result: Some(value_type),
+        source,
+    };
+
+    // Moving a non-copyable record out of a shared formal violates ownership.md.
+    let mut linear_types = IdTable::default();
+    let token = linear_types.push(RecordType {
+        authored_layout: None,
+        has_erased_lifetimes: false,
+        erased: Vec::new(),
+        multiplicity: StructuralMultiplicity::Linear,
+        cleanup: None,
+        identity: "Token".into(),
+        shape: StorageShape::Record(Vec::new()),
+        requires: Vec::new(),
+    });
+    let mut signatures = IdTable::default();
+    signatures.push(Signature {
+        operational: Default::default(),
+        parameters: vec![ValueType::record(token)],
+        erased: Vec::new(),
+        borrowed: vec![Borrowed {
+            proof_fields: Vec::new(),
+            position: 0,
+            access: language_core::ReferenceAccess::Shared,
+            referent: crate::body::BorrowedReferent::Value,
+            regions: crate::body::Regions::NONE,
+            home: None,
+        }],
+        result: Some(ValueType::record(token)),
+        membership_requires: Vec::new(),
+        membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
+        content_ensures: Vec::new(),
+        requires: Vec::new(),
+        ensures: Vec::new(),
+        reaches: crate::Ceiling::Inferred,
+        invokes: crate::Ceiling::Inferred,
+        crashes: CrashCeiling::Authored(Vec::new()),
+        termination: Termination::Silent,
+        ranking: None,
+    });
+    let mut bodies = IdTable::default();
+    bodies.push(Body {
+        assembly_target_requirement: Default::default(),
+        slots: vec![ValueType::record(token)],
+        statements: vec![Statement::Arm {
+            guard: ArmGuard::Always,
+            target: Target::Value(slot_expr(0, ValueType::record(token))),
+            source,
+        }],
+    });
+    let violation = crate::lower_bodies(entry, &bodies, &signatures, &linear_types)
+        .expect_err("moving non-copyable value from @shared formal must reject");
+    assert_eq!(violation.reason, RefusalReason::Violation);
+
+    // Lending a shared byte view whose RecordType was marked Linear is a broken producer handoff.
+    let mut view_types = IdTable::default();
+    let bad_view = view_types.push(RecordType {
+        authored_layout: None,
+        has_erased_lifetimes: false,
+        erased: Vec::new(),
+        multiplicity: StructuralMultiplicity::Linear,
+        cleanup: None,
+        identity: "CorruptSharedBytes".into(),
+        shape: StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+            access: Some(StructuralAccess::SharedBorrow),
+        }),
+        requires: Vec::new(),
+    });
+    let mut view_sigs = IdTable::default();
+    view_sigs.push(Signature {
+        operational: Default::default(),
+        parameters: vec![ValueType::record(bad_view)],
+        erased: Vec::new(),
+        borrowed: Vec::new(),
+        result: None,
+        membership_requires: Vec::new(),
+        membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
+        content_ensures: Vec::new(),
+        requires: Vec::new(),
+        ensures: Vec::new(),
+        reaches: crate::Ceiling::Inferred,
+        invokes: crate::Ceiling::Inferred,
+        crashes: CrashCeiling::Authored(Vec::new()),
+        termination: Termination::Silent,
+        ranking: None,
+    });
+    view_sigs.push(Signature {
+        operational: Default::default(),
+        parameters: vec![ValueType::record(bad_view)],
+        erased: Vec::new(),
+        borrowed: vec![Borrowed {
+            proof_fields: Vec::new(),
+            position: 0,
+            access: language_core::ReferenceAccess::Shared,
+            referent: crate::body::BorrowedReferent::Value,
+            regions: crate::body::Regions::NONE,
+            home: None,
+        }],
+        result: None,
+        membership_requires: Vec::new(),
+        membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
+        content_ensures: Vec::new(),
+        requires: Vec::new(),
+        ensures: Vec::new(),
+        reaches: crate::Ceiling::Inferred,
+        invokes: crate::Ceiling::Inferred,
+        crashes: CrashCeiling::Authored(Vec::new()),
+        termination: Termination::Silent,
+        ranking: None,
+    });
+    let mut view_bodies = IdTable::default();
+    view_bodies.push(Body {
+        assembly_target_requirement: Default::default(),
+        slots: vec![ValueType::record(bad_view)],
+        statements: vec![Statement::discard(Expression {
+            call_context: None,
+            kind: ExpressionKind::Call {
+                callee: CallTarget::Machine(callee),
+                arguments: vec![Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Borrow {
+                        access: language_core::ReferenceAccess::Shared,
+                        place: Box::new(slot_expr(0, ValueType::record(bad_view))),
+                        home: None,
+                        window: None,
+                    },
+                    result: Some(ValueType::record(bad_view)),
+                    source,
+                }],
+                designated: None,
+                required_contract: None,
+                static_reach_binding: None,
+                static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
+                proof_arguments: Vec::new(),
+            },
+            result: None,
+            source,
+        })],
+    });
+    view_bodies.push(Body {
+        assembly_target_requirement: Default::default(),
+        slots: vec![ValueType::record(bad_view)],
+        statements: Vec::new(),
+    });
+    let foreign = crate::lower_bodies(entry, &view_bodies, &view_sigs, &view_types)
+        .expect_err("non-copyable shared-view descriptor must refuse as ForeignIdentity");
+    assert_eq!(foreign.reason, RefusalReason::ForeignIdentity);
+}

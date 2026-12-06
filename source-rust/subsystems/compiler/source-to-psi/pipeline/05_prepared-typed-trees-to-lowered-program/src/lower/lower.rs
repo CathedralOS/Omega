@@ -1278,6 +1278,8 @@ impl<'a> Lowering<'a> {
                 } => Some(value.source),
                 Statement::RegisterAccess { source, .. }
                 | Statement::GlobalDescriptorTable { source, .. }
+                | Statement::FxState { source, .. }
+                | Statement::PrivilegeExit { source, .. }
                 | Statement::AssemblyAdjacent { source, .. }
                 | Statement::AssemblyGraph { source, .. }
                 | Statement::Declare { source, .. }
@@ -1498,7 +1500,7 @@ impl<'a> Lowering<'a> {
 
     fn internal(&self, detail: &str) -> Refusal {
         Refusal {
-            reason: RefusalReason::Unsupported,
+            reason: RefusalReason::ForeignIdentity,
             site: terminal_check_tables::RefusalSite::Machine(
                 self.id,
                 self.current.map_or(Construct::Machine, Construct::Block),

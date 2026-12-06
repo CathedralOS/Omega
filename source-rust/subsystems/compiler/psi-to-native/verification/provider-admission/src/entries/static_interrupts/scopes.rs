@@ -606,6 +606,17 @@ impl ConfigurationLease {
                     ));
                 }
             }
+            for block in &body.blocks {
+                if matches!(
+                    block.terminator,
+                    terminal_psi::Terminator::PrivilegeExit { .. }
+                ) {
+                    return Err(format!(
+                        "installed context requires stable CPU configuration; machine {:?} block {:?} executes a privilege exit",
+                        body.id, block.id,
+                    ));
+                }
+            }
         }
         for &boundary in &closure.boundaries {
             if !self.boundaries.insert(boundary) {
@@ -856,6 +867,7 @@ fn changes_configuration(operation: RegisterOperation) -> bool {
             | RegisterOperation::SegmentReload(_)
             | RegisterOperation::SystemWrite(_)
             | RegisterOperation::ModelSpecificWrite
+            | RegisterOperation::PrivilegeExit(_)
     )
 }
 

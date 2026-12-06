@@ -73,9 +73,12 @@ pub(crate) fn run(arguments: CompileArguments, output: DiagnosticOutput) {
         return;
     }
     let started = Instant::now();
-    let outcome = compile_project(&arguments, output, started);
-    if arguments.timings {
+    let (outcome, source_bytes) = compile_project(&arguments, output, started);
+    if arguments.timings || arguments.stats {
         print_work_counters();
+        if arguments.stats {
+            print_process_stats(started, source_bytes);
+        }
         print_elapsed(started);
     }
     if arguments.timings_tsv {
@@ -122,6 +125,7 @@ struct CliBuildObserver<'a> {
     output: DiagnosticOutput,
     report: &'a mut String,
     timeline: Timeline,
+    source_bytes: u64,
 }
 
 impl BuildObserver for CliBuildObserver<'_> {
@@ -143,7 +147,16 @@ impl BuildObserver for CliBuildObserver<'_> {
     }
 
     fn on_phase_timings(&mut self, scope: &str, timings: &CompileTimings) {
-        if self.arguments.timings {
+        if self.arguments.stats {
+            for phase in timings.phases() {
+                if phase.input_kind == Some("bytes")
+                    && let Some(bytes) = phase.input_units
+                {
+                    self.source_bytes = self.source_bytes.saturating_add(bytes);
+                }
+            }
+        }
+        if self.arguments.timings || self.arguments.stats {
             print_phases(scope, timings);
         }
         if self.arguments.timings_tsv {
@@ -328,7 +341,7 @@ fn compile_project(
     arguments: &CompileArguments,
     output: DiagnosticOutput,
     started: Instant,
-) -> CompilerRequestOutcome {
+) -> (CompilerRequestOutcome, u64) {
     let mut report = String::new();
     if arguments.stage_validators.enumerates_every() {
         let names: Vec<_> = StageValidator::ROSTER
@@ -355,7 +368,7 @@ fn compile_project(
 
     let request = project_request(arguments);
     let options = ExecutionOptions {
-        timings: arguments.timings || arguments.timings_tsv,
+        timings: arguments.timings || arguments.timings_tsv || arguments.stats,
         capture_process_evidence: arguments.report_file.is_some(),
         log_check_subjects_to_stderr: true,
     };
@@ -364,12 +377,14 @@ fn compile_project(
         output,
         report: &mut report,
         timeline: Timeline::new(started, arguments.timings),
+        source_bytes: 0,
     };
     let summary = execute_project_build(&request, &options, &mut observer);
     crate::commands::report_unused_imports(&summary.file_imports);
     if summary.outcome == CompilerRequestOutcome::Complete {
         crate::commands::report_unused_declarations(&summary.declaration_usage);
     }
+    let source_bytes = observer.source_bytes;
     let timeline = observer.timeline;
     if let Some(path) = &arguments.report_file {
         write_report_or_exit(path, &report);
@@ -377,7 +392,7 @@ fn compile_project(
     if arguments.timings {
         timeline.print();
     }
-    summary.outcome
+    (summary.outcome, source_bytes)
 }
 
 fn build_saved(arguments: CompileArguments) -> Result<CompilerRequestOutcome, SavedProgramError> {
@@ -541,6 +556,77 @@ fn print_elapsed(started: Instant) {
     );
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ProcessResourceStats {
+    peak_rss_kib: Option<u64>,
+    minor_faults: Option<u64>,
+    major_faults: Option<u64>,
+}
+
+fn parse_proc_status_vm_hwm_kib(status: &str) -> Option<u64> {
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("VmHWM:") {
+            let value = rest.split_whitespace().next()?;
+            return value.parse().ok();
+        }
+    }
+    None
+}
+
+/// Parse Linux `/proc/self/stat` fields 10 (`minflt`) and 12 (`majflt`).
+/// Splits after the last `')'` so process names containing spaces or
+/// parentheses never shift field indices.
+fn parse_proc_stat_page_faults(stat: &str) -> Option<(u64, u64)> {
+    let after_comm = stat.rsplit_once(')')?.1;
+    let mut fields = after_comm.split_whitespace();
+    // Fields after `(comm)` start at field 3 (`state`):
+    // 3=state(0), 4=ppid(1), 5=pgrp(2), 6=session(3), 7=tty_nr(4),
+    // 8=tpgid(5), 9=flags(6), 10=minflt(7), 11=cminflt(8), 12=majflt(9).
+    let minflt = fields.nth(7)?.parse().ok()?;
+    let majflt = fields.nth(1)?.parse().ok()?;
+    Some((minflt, majflt))
+}
+
+fn read_process_resource_stats() -> ProcessResourceStats {
+    let peak_rss_kib = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|text| parse_proc_status_vm_hwm_kib(&text));
+    let faults = std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|text| parse_proc_stat_page_faults(&text));
+    ProcessResourceStats {
+        peak_rss_kib,
+        minor_faults: faults.map(|(min, _)| min),
+        major_faults: faults.map(|(_, maj)| maj),
+    }
+}
+
+fn print_process_stats(started: Instant, source_bytes: u64) {
+    let elapsed_secs = started.elapsed().as_secs_f64();
+    let res = read_process_resource_stats();
+    let mut parts = Vec::new();
+    if source_bytes > 0 {
+        if elapsed_secs > 0.0 {
+            let mb_per_s = (source_bytes as f64) / (1_000_000.0 * elapsed_secs);
+            parts.push(format!("source_bytes={source_bytes} ({mb_per_s:.2} MB/s)"));
+        } else {
+            parts.push(format!("source_bytes={source_bytes}"));
+        }
+    }
+    if let Some(kib) = res.peak_rss_kib {
+        parts.push(format!("peak_rss_kib={kib}"));
+    }
+    if let Some(minflt) = res.minor_faults {
+        parts.push(format!("minor_faults={minflt}"));
+    }
+    if let Some(majflt) = res.major_faults {
+        parts.push(format!("major_faults={majflt}"));
+    }
+    if !parts.is_empty() {
+        eprintln!("Process stats: {}", parts.join(" "));
+    }
+}
+
 fn assumption_text(row: &installation_conditions::InstallationEnvironmentAssumption) -> String {
     format!(
         "Caller assumption (not proof or observation): {}; entry {:?}; installation {:?}; target {}; Psi {}; environment SHA-256 {}; source {}; caller {}",
@@ -571,5 +657,21 @@ fn write_report_or_exit(path: &Path, contents: &str) {
             path.display()
         );
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_proc_stat_page_faults, parse_proc_status_vm_hwm_kib};
+
+    #[test]
+    fn parses_proc_status_vm_hwm_and_proc_stat_faults() {
+        let status = "Name:\tomega\nVmPeak:\t  123456 kB\nVmHWM:\t   45678 kB\n";
+        assert_eq!(parse_proc_status_vm_hwm_kib(status), Some(45678));
+        assert_eq!(parse_proc_status_vm_hwm_kib("Name:\tomega\n"), None);
+
+        let stat = "42 (omega (test)) R 1 42 42 0 -1 4194304 1234 0 56 0 10 20";
+        assert_eq!(parse_proc_stat_page_faults(stat), Some((1234, 56)));
+        assert_eq!(parse_proc_stat_page_faults("malformed"), None);
     }
 }

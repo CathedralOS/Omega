@@ -861,6 +861,8 @@ pub enum CheckingRefusalKind {
     UnprovedIntegerWidthPositive,
     /// Could not prove operation safety.
     UnprovedOperationSafety,
+    /// Could not prove a checked-assembly instruction obligation.
+    UnprovedAssemblyInstructionContract,
     /// Could not prove supplied theorem premise.
     UnprovedTheoremRequirement,
     /// Could not prove callee `requires` clause at a call site.
@@ -929,6 +931,9 @@ impl CheckingRefusalKind {
             Self::UnprovedDomainMembership => "checking:unproved_domain_membership",
             Self::UnprovedIntegerWidthPositive => "checking:unproved_integer_width_positive",
             Self::UnprovedOperationSafety => "checking:unproved_operation_safety",
+            Self::UnprovedAssemblyInstructionContract => {
+                "checking:unproved_assembly_instruction_contract"
+            }
             Self::UnprovedTheoremRequirement => "checking:unproved_theorem_requirement",
             Self::UnprovedCallRequirement => "checking:unproved_call_requirement",
             Self::UnprovedGuarantee => "checking:unproved_guarantee",

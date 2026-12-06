@@ -125,9 +125,9 @@ pub use target_vocabulary::{
     SaturatingCarrier, SaturatingOperation, TrappingForm, TrappingOperation,
 };
 pub use terminal_psi::{
-    ByteSequencePredicate, ControlRegister, GlobalDescriptorTableOperation, InterruptControlKind,
-    MemoryFenceKind, RegisterOperation, RegisterTargetApplicability, SegmentRegister,
-    SegmentReload, SystemRegister,
+    ByteSequencePredicate, ControlRegister, FxStateOperation, GlobalDescriptorTableOperation,
+    InterruptControlKind, MemoryFenceKind, PrivilegeExitKind, RegisterOperation,
+    RegisterTargetApplicability, SegmentRegister, SegmentReload, SystemRegister,
 };
 pub use values::{SelectedOperand, VirtualRegister, VirtualRegisterOrigin};
 

@@ -117,6 +117,27 @@ def check_rejected(compilers, directory, entry, label):
             raise AssertionError(f"{label} ({compiler}): unexpectedly accepted")
 
 
+def check_literal_proofs(compiler, directory, cases):
+    for name, setup, argument, predicate, truth in cases:
+        for required in (True, False):
+            condition = "result" if required else "!result"
+            (directory / "main.omg").write_text(
+                "use {omega}/language/core/byte_observation/byte_observation.omg as bytes;\n"
+                f"machine proof(value: u8) -> bool ensures {condition} {{ {setup} |bytes|::{predicate}({argument}) }}\n"
+                "machine main() { let ignored: bool = proof(65); }\n"
+            )
+            result = subprocess.run(
+                [str(compiler), "--check", "--target", "linux_x86_64", "main.omg"],
+                cwd=directory, capture_output=True, text=True, timeout=120,
+            )
+            output = result.stdout + result.stderr
+            accepted = truth is not None and required == truth
+            if result.returncode != int(not accepted) or (
+                not accepted and "cannot prove ensures" not in output and "postcondition not proved" not in output
+            ):
+                raise AssertionError(f"{name}, ensures {condition} ({compiler}): exit {result.returncode}\n{output}")
+
+
 def write_build(directory, target_entry_target):
     (directory / "build.omg").write_text(
         "use main.omg as app;\n\n"
@@ -225,6 +246,86 @@ machine main() crashes? Trap {
 """
 
 
+def check_qualified_prefixes(compilers):
+    cases = [
+        ("ascii_only", "storage", "buffer.used", True),
+        ("ascii_only", "storage", "4", True),
+        ("no_nul", "storage", "buffer.used", True),
+        ("ascii_only", "neighbor", "buffer.used", False),
+        ("valid_utf8", "storage", "buffer.used", False),
+        ("non_empty", "storage", "buffer.used", False),
+    ]
+    with scratch_dir() as tmp:
+        root = Path(tmp)
+        for primitive, field, end, permitted in cases:
+            (root / "main.omg").write_text(f"""use {{omega}}/language/core/byte_observation/byte_observation.omg as bytes;
+domain [u8; 32]::Policy requires |bytes|::{primitive}(@self[..]);
+data Buffer requires used <= 32 {{ storage: [u8; 32] in Policy; neighbor: [u8; 32]; used: u64; }}
+machine witness(buffer: @Buffer) -> bool ensures result {{
+    let prefix: @[u8] = @(@buffer.{field}{' as -Policy' if field == 'storage' else ''})[..{end}];
+    |bytes|::{primitive}(prefix)
+}}
+machine main() {{}}
+""")
+            for compiler in compilers:
+                result = subprocess.run([compiler, "--check", "--target", "linux_x86_64", "main.omg"],
+                                        cwd=root, capture_output=True, text=True, timeout=120)
+                output = result.stdout + result.stderr
+                if result.returncode != int(not permitted) or (
+                    not permitted and "cannot prove ensures" not in output and "postcondition not proved" not in output
+                ):
+                    raise AssertionError(f"{primitive} on {field}[..{end}] ({compiler}): {result.returncode}\n{output}")
+
+
+def check_qualified_storage(compilers):
+    prelude = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+domain [u8; 4]::Text requires |bytes|::ascii_only(@self[..]);
+data Owner { text: [u8; 4] in Text; raw: [u8; 4]; }
+machine overwrite(raw: @mutable [u8; 4]) { raw[0] = 255; }
+"""
+    assignments = [
+        ('owner.text = "good" as +Text;', True),
+        ('owner.text = "good";', False),
+        (r'owner.text = "\xFFxyz" as +Text;', False),
+        ('owner.text = "abc" as +Text;', False),
+        ('owner.raw = "longer";', False),
+        ('owner.raw = "abcd";', True),
+        ('overwrite(@mutable owner.raw);', True),
+        ('overwrite(@mutable owner.text);', False),
+        ('overwrite(@mutable owner.text as -Text);', False),
+    ]
+    loans = [
+        ("ensures value in Text", 65, True),
+        ("ensures value in Text", 255, False),
+        ("", 255, False),
+    ]
+    subjects = [(body, prelude, permitted) for body, permitted in assignments]
+    restore = """machine restore(value: @mutable [u8; 4])
+    requires value in Text ensures value in Text { value[0] = 65; }
+"""
+    subjects.append(("restore(@mutable owner.text as -Text);", prelude + restore, True))
+    for guarantee, octet, permitted in loans:
+        helper = f"machine fill(value: @mutable [u8; 4] in Text) {guarantee} {{ (value as -Text)[0] = {octet}; }}\n"
+        subjects.append(("fill(@mutable owner.text);", prelude + helper, permitted))
+    for guarantee, octet, permitted in [("ensures value in Text", 65, True), ("", 255, False)]:
+        helper = f"""machine write(value: @mutable [u8; 4] in Text) {guarantee} {{ (value as -Text)[0] = {octet}; }}
+machine maybe_write(value: @mutable [u8; 4] in Text, change: bool) ensures value in Text {{
+    transition change {{ true -> write(value), _ -> done() }}
+    machine done() {{}}
+}}
+"""
+        subjects.append(("maybe_write(@mutable owner.text, true); maybe_write(@mutable owner.text, false);", prelude + helper, permitted))
+    with scratch_dir() as tmp:
+        root = Path(tmp)
+        for body, declarations, permitted in subjects:
+            (root / "main.omg").write_text(declarations + "machine assign(owner: @mutable Owner) { " + body + " }\nmachine main() {}\n")
+            for compiler in compilers:
+                result = subprocess.run([compiler, "--check", "--target", "linux_x86_64", "main.omg"],
+                                        cwd=root, capture_output=True, text=True, timeout=120)
+                if result.returncode != int(not permitted):
+                    raise AssertionError(f"{declarations}{body} ({compiler}): exit {result.returncode}\n{result.stdout}{result.stderr}")
+
+
 def check_contracts(compilers):
     prelude = """use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 machine consume(view: @[u8]) requires |bytes|::ascii_only(view) {}
@@ -241,6 +342,15 @@ machine non_ascii(view: @[u8]) requires !|bytes|::ascii_only(view) {}
             "observation on only one incoming path", "",
             "let allowed: bool = match other.length == 0 { true -> |bytes|::ascii_only(view), _ -> true }; "
             "match allowed { true -> { consume(view); }, _ -> {} };", False,
+        ),
+        (
+            "surviving guard path", "crashes? Trap",
+            "match |bytes|::ascii_only(view) { true -> {}, _ -> { crash Trap; } }; consume(view);", True,
+        ),
+        (
+            "refusal path can bypass the guard", "crashes? Trap",
+            "match other.length == 0 { true -> { match |bytes|::ascii_only(view) "
+            "{ true -> {}, _ -> { crash Trap; } }; }, _ -> {} }; consume(view);", False,
         ),
         ("different view", "requires |bytes|::ascii_only(other)", "consume(view);", False),
         ("justified postcondition", "requires |bytes|::ascii_only(view) ensures |bytes|::ascii_only(view)", "", True),
@@ -275,6 +385,8 @@ def main():
     omega = args.omega.resolve(strict=True)
     compilers = [rust, omega]
     native_tgt = host_target()
+    check_qualified_prefixes(compilers)
+    check_qualified_storage(compilers)
     check_contracts(compilers)
 
     # 1. Existing UTF-8 witness fixture must exit 0 under both CLIs (Psi + .psi replay).
@@ -303,6 +415,49 @@ def main():
         write_build(root, native_tgt)
         for compiler in compilers:
             run_native(compiler, root, native_tgt, expected_exit=0)
+
+    # A predicate with constant input proves its computed Boolean independently of a branch.
+    with scratch_dir() as tmp:
+        root = Path(tmp)
+        literals = [
+            ("ascii in a packed literal", "", '"sixteen-ascii-bytes"', "ascii_only", True),
+            ("bad continuation", "", r'"a\xff"', "valid_utf8", False),
+            ("embedded NUL", "", r'"a\0b"', "no_nul", False),
+            ("empty literal", "", '""', "non_empty", False),
+        ]
+        for compiler in compilers:
+            check_literal_proofs(compiler, root, literals)
+        array = r'let octets: [u8; 5] = "A\xE2\x82\xAC!";'
+        check_literal_proofs(omega, root, [
+            ("complete UTF-8 scalar", array, "@octets[1..4]", "valid_utf8", True),
+            ("slice through a scalar", array, "@octets[1..3]", "valid_utf8", False),
+            ("empty window", array, "@octets[3..3]", "non_empty", False),
+            ("overwritten byte", 'mutable octets: [u8; 1] = "A"; octets[0] = 255;', "@octets[..]", "ascii_only", False),
+            ("unknown replacement", 'mutable octets: [u8; 1] = "A"; octets[0] = value;', "@octets[..]", "ascii_only", None),
+        ])
+
+    # Both returned literals remain live across the second call.
+    with scratch_dir() as tmp:
+        root = Path(tmp)
+        first = "A" * 257
+        second = "B" * 257
+        (root / "main.omg").write_text(
+            f'machine first() -> @[u8] {{ "{first}" }}\n'
+            f'machine second() -> @[u8] {{ "{second}" }}\n'
+            """machine main() crashes? Trap {
+    let a: @[u8] = first();
+    let b: @[u8] = second();
+    transition a.length == 257 && b.length == 257 {
+        true -> { transition a[0] == 65 && b[0] == 66 { true -> {}, _ -> fail() } },
+        _ -> fail()
+    }
+    machine fail() crashes Trap { crash Trap; }
+}
+"""
+        )
+        write_build(root, native_tgt)
+        for compiler in compilers:
+            run_native(compiler, root, native_tgt)
 
     # 3. Compile-time rejections: unknown member, unknown alias, unrelated module, wrong arg type.
     with scratch_dir() as tmp:

@@ -602,8 +602,16 @@ pub(super) fn declared_callee_may_crash(
     module: &TerminalModule,
     callee: TargetMachineCallable,
 ) -> bool {
-    let TargetMachineCallable::Machine(id) = callee else {
-        return true;
+    let id = match callee {
+        TargetMachineCallable::Machine(id) => id,
+        TargetMachineCallable::Boundary(slot) => {
+            return !module
+                .boundary_machine(slot)
+                .and_then(|row| row.declaration.as_ref())
+                .is_some_and(|decl| {
+                    decl.execution == terminal_psi::CheckedBoundaryExecution::StaticInterruptContext
+                });
+        }
     };
     let Some(machine) = module.machine(id) else {
         return true;
@@ -700,6 +708,7 @@ pub(super) fn must_execute_without_crash(
                 | Terminator::Return { .. }
                 | Terminator::ReturnStructural { .. }
                 | Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. }
                 | Terminator::ExternalCompletion { .. }
                 | Terminator::InvokeNoNormal { .. } => None,
             };

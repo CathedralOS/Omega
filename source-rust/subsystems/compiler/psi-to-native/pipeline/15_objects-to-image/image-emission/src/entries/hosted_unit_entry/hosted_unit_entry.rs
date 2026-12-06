@@ -24,6 +24,7 @@ pub(crate) enum EntrySurface {
     ProvisionedUnit,
     DarwinReceiver,
     LinuxReceiver,
+    LinuxArguments,
     LinuxArm64Receiver,
     WindowsReceiver,
     DarwinUnit,

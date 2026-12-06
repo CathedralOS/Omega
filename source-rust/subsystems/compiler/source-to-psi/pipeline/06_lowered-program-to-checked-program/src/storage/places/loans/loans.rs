@@ -582,7 +582,7 @@ fn graph_refusal(
     error: terminal_semantics::descriptor_results::DescriptorGraphError,
 ) -> terminal_check_tables::Refusal {
     crate::refusal(
-        RefusalReason::Unsupported,
+        crate::storage::owned_cleanup::descriptor_graph_refusal_reason(&error),
         error.machine(),
         error
             .operation(module)

@@ -26,7 +26,6 @@ mod theorems_and_integers;
 #[path = "definitions/value_types.rs"]
 mod value_types;
 
-use crate::read::refuse_at;
 /*
 Turns the mathematical declarations this reader has read into one kernel
 signature (`terminal_check_tables::mathematics`).
@@ -84,7 +83,6 @@ use terminal_check_tables::mathematics::{
 };
 use terminal_check_tables::{Checked, Construct, Refusal};
 
-use crate::Unserved;
 use crate::body::{
     AppliedHead, ArmGuard, Body, CallTarget, CaseSelector, Expression, ExpressionKind, Statement,
     Target, ValueType,
@@ -784,10 +782,6 @@ struct Integers<'e> {
     payload: Option<(StructuralCaseId, &'e [(StructuralFieldId, TermHandle)])>,
     /// Data-typed index or payload values mapped from clause subject to term.
     inputs: &'e [(StructuralCaseSubject, TermHandle)],
-}
-
-fn unserved(id: MachineId, what: &'static str) -> Refusal {
-    refuse_at(id, Unserved::Machine(what))
 }
 
 fn reject_signature(id: MachineId, what: &str) -> Refusal {

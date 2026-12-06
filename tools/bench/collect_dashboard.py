@@ -97,6 +97,7 @@ def parse_compile_tsv(path: Path) -> dict[str, Any]:
     workloads: list[dict[str, Any]] = []
     by_name: dict[str, dict[str, Any]] = {}
     has_native: dict[str, bool] = {}
+    stage_accum: dict[str, dict[str, dict[str, Any]]] = {}
 
     for raw in path.read_text().splitlines():
         if not raw or raw.startswith("#"):
@@ -115,19 +116,29 @@ def parse_compile_tsv(path: Path) -> dict[str, Any]:
                 "wall_ms": round(wall_ns / 1e6, 1) if status == "PASS" else None,
                 "cpu_ms": round(cpu_ns / 1e6, 1) if status == "PASS" else None,
                 "rss_mib": round(rss_bytes / (1024 * 1024), 1) if status == "PASS" else None,
+                "bin_kib": None,
                 "psi_stages": {k: 0.0 for k in PSI_STAGE_KEYS} if status == "PASS" else None,
                 "native_stages": {k: 0.0 for k in NATIVE_STAGE_KEYS} if status == "PASS" else None,
+                "stage_metrics": {} if status == "PASS" else None,
             }
             workloads.append(entry)
             by_name[name] = entry
             has_native[name] = False
+            stage_accum[name] = {}
         elif kind == "S":
             name = cols[1]
+            scope = cols[2]
             stage_name = cols[3]
             elapsed_us = int(cols[4])
+            in_units = int(cols[6]) if len(cols) > 6 and cols[6].isdigit() else None
+            in_kind = cols[7] if len(cols) > 7 and cols[7] != "-" else None
+            out_units = int(cols[8]) if len(cols) > 8 and cols[8].isdigit() else None
+            out_kind = cols[9] if len(cols) > 9 and cols[9] != "-" else None
             entry = by_name.get(name)
             if not entry or entry["status"] != "PASS":
                 continue
+            if "ExecutableImage" in stage_name and out_units is not None:
+                entry["bin_kib"] = round(out_units / 1024.0, 1)
             mapped = map_stage_key(stage_name)
             if not mapped:
                 continue
@@ -138,6 +149,41 @@ def parse_compile_tsv(path: Path) -> dict[str, Any]:
                 has_native[name] = True
                 entry["native_stages"][key] = round(entry["native_stages"][key] + elapsed_us / 1000.0, 2)
 
+            acc = stage_accum[name].get(key)
+            if acc is None:
+                acc = {
+                    "elapsed_us": elapsed_us,
+                    "scopes": {scope},
+                    "in_units": in_units,
+                    "in_kind": in_kind,
+                    "out_units": out_units,
+                    "out_kind": out_kind,
+                }
+                stage_accum[name][key] = acc
+            else:
+                acc["elapsed_us"] += elapsed_us
+                if scope not in acc["scopes"]:
+                    # Distinct scopes (e.g. Build + Dependency Builds) process disjoint files -> sum.
+                    acc["scopes"].add(scope)
+                    if in_units is not None and in_kind == acc["in_kind"]:
+                        acc["in_units"] = (acc["in_units"] or 0) + in_units
+                    elif acc["in_units"] is None and in_units is not None:
+                        acc["in_units"] = in_units
+                        acc["in_kind"] = in_kind
+                    if out_units is not None and out_kind == acc["out_kind"]:
+                        acc["out_units"] = (acc["out_units"] or 0) + out_units
+                    elif acc["out_units"] is None and out_units is not None:
+                        acc["out_units"] = out_units
+                        acc["out_kind"] = out_kind
+                else:
+                    # Same-scope sub-steps (e.g. Native 00/01/02/15): keep first input, latest output.
+                    if acc["in_units"] is None and in_units is not None:
+                        acc["in_units"] = in_units
+                        acc["in_kind"] = in_kind
+                    if out_units is not None:
+                        acc["out_units"] = out_units
+                        acc["out_kind"] = out_kind
+
     for w in workloads:
         if w["status"] == "PASS":
             for k in PSI_STAGE_KEYS:
@@ -147,6 +193,20 @@ def parse_compile_tsv(path: Path) -> dict[str, Any]:
             else:
                 for k in NATIVE_STAGE_KEYS:
                     w["native_stages"][k] = round(w["native_stages"][k], 1)
+            metrics: dict[str, Any] = {}
+            for k, acc in stage_accum[w["name"]].items():
+                us = acc["elapsed_us"]
+                in_u = acc["in_units"]
+                rate = round(in_u / (us / 1e6), 1) if (in_u is not None and in_u > 0 and us > 0) else None
+                metrics[k] = {
+                    "ms": round(us / 1000.0, 2),
+                    "in_units": in_u,
+                    "in_kind": acc["in_kind"],
+                    "out_units": acc["out_units"],
+                    "out_kind": acc["out_kind"],
+                    "rate": rate,
+                }
+            w["stage_metrics"] = metrics
 
     passed = sum(1 for w in workloads if w["status"] == "PASS")
     return {
@@ -296,9 +356,6 @@ def main() -> None:
     apps: list[dict[str, Any]] = []
     for app_path in args.app_json:
         apps.append(json.loads(app_path.read_text()))
-    lex_card = build_lexer_app_card(runtime_data)
-    if lex_card is not None:
-        apps.append(lex_card)
 
     doc["revision"] = args.revision
     doc["date"] = args.date

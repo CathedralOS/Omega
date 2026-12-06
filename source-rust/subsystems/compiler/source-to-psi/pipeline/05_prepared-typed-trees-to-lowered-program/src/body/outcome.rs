@@ -75,14 +75,10 @@ pub struct Outcome {
 
 /// The outcomes of every machine, indexed by `MachineId`.
 ///
-/// Machines may call each other in a cycle, so the table is the least fixed
-/// point of one rule: every machine starts as never completing and reaching
-/// no crash, each body is walked against the table as it stands, and a body
-/// is walked again only when a callee's row changed. Both terms only grow (a
-/// machine found to complete stays so, a cause found stays), so the walk
-/// ends. A machine whose only paths call it again never completes normally,
-/// which is what `wiki/spec/terminal-psi/control_flow.md` says of it: "An
-/// infinite path has no normal return".
+/// Effect rows start empty and grow as bodies contribute their own effects
+/// and those of callees. An ordinary call keeps a normal continuation unless
+/// the callee's visible contract excludes one. In particular, recursion alone
+/// cannot make a following instruction unreachable for source checking.
 ///
 /// The walk follows `components`, the call components of these bodies, with
 /// callees' components first, so a body outside a call cycle is walked once,
@@ -257,11 +253,7 @@ impl<'b> Walk<'b> {
         let mut local = bodies.map(|_, _| local_bodies.is_none());
         for &machine in local_bodies.unwrap_or_default() {
             *local.get_mut(machine).ok_or_else(|| {
-                refuse(
-                    machine,
-                    Construct::Machine,
-                    Unserved::Machine("local body summary outside the module"),
-                )
+                crate::publication::identity(machine, "local body summary outside the module")
             })? = true;
         }
         Ok(Walk {
@@ -373,13 +365,10 @@ impl<'b> Walk<'b> {
                 row
             }),
         };
-        let slot = self.reached.get_mut(machine).ok_or_else(|| {
-            refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Call("callee outside the module"),
-            )
-        })?;
+        let slot = self
+            .reached
+            .get_mut(machine)
+            .ok_or_else(|| crate::publication::identity(machine, "callee outside the module"))?;
         Ok(if *slot != found {
             *slot = found;
             true
@@ -456,16 +445,13 @@ impl<'b> Walk<'b> {
         let signature = self.signatures.get(machine.into(), machine)?;
         let contributed = &reached.contributed[axis as usize];
         Ok(match signature.ceiling(axis) {
-            Ceiling::Authored(_) if judged && contributed.open && axis != Axis::Reach => {
+            Ceiling::Authored(_) if judged && contributed.open && axis == Axis::Entries => {
+                // Honest Unsupported: deferred callback `invokes` ceilings are not yet substituted
+                // in Stage 06.
                 return Err(refuse(
                     machine,
                     Construct::Machine,
-                    Unserved::Machine(match axis {
-                        Axis::Reach => "reach ceiling over a requirement that defers its reach",
-                        Axis::Entries => {
-                            "invokes ceiling over a requirement that defers its entries"
-                        }
-                    }),
+                    Unserved::Machine("invokes ceiling over a requirement that defers its entries"),
                 ));
             }
             Ceiling::Authored(ceiling) => ceiling.clone(),
@@ -501,10 +487,27 @@ impl<'b> Walk<'b> {
                         }
                     }
                 }
-                Statement::GlobalDescriptorTable { operand, .. } => {
+                Statement::GlobalDescriptorTable { operand, .. }
+                | Statement::FxState { operand, .. } => {
                     if !self.expression(machine, operand)? {
                         return Ok(normal);
                     }
+                }
+                Statement::PrivilegeExit {
+                    operands, frame, ..
+                } => {
+                    for operand in operands {
+                        if !self.expression(machine, operand)? {
+                            return Ok(normal);
+                        }
+                    }
+                    if let Some((frame_expr, _)) = frame
+                        && !self.expression(machine, frame_expr)?
+                    {
+                        return Ok(normal);
+                    }
+                    // Non-local privilege exit never falls through to subsequent statements.
+                    return Ok(normal);
                 }
                 Statement::Store {
                     destination, value, ..
@@ -840,14 +843,13 @@ impl<'b> Walk<'b> {
                         return Ok(false);
                     }
                 }
-                match callee {
+                let callee = match callee {
                     CallTarget::Selected { contract, .. } => {
                         let contract =
                             self.callables.contracts.get(*contract).ok_or_else(|| {
-                                refuse(
+                                crate::publication::identity(
                                     machine,
-                                    Construct::Machine,
-                                    Unserved::Call("selected call has no public contract"),
+                                    "selected call has no public contract",
                                 )
                             })?;
                         let signature = &contract.signature;
@@ -864,19 +866,17 @@ impl<'b> Walk<'b> {
                             }
                             CrashCeiling::DeclaredNone => {}
                             CrashCeiling::Inferred => {
-                                return Err(refuse(
+                                return Err(crate::publication::identity(
                                     machine,
-                                    Construct::Machine,
-                                    Unserved::Call("selected call has an open crash ceiling"),
+                                    "selected call has an open crash ceiling",
                                 ));
                             }
                         }
                         for axis in Axis::ALL {
                             let Ceiling::Authored(row) = signature.ceiling(axis) else {
-                                return Err(refuse(
+                                return Err(crate::publication::identity(
                                     machine,
-                                    Construct::Machine,
-                                    Unserved::Call("selected call has an open operational ceiling"),
+                                    "selected call has an open operational ceiling",
                                 ));
                             };
                             self.contributed[axis as usize]
@@ -904,19 +904,17 @@ impl<'b> Walk<'b> {
                             *contributes |= published;
                         }
                         let routes = signature.declared_crash_routes().ok_or_else(|| {
-                            refuse(
+                            crate::publication::identity(
                                 machine,
-                                Construct::Machine,
-                                Unserved::Call("boundary call has no published crash contract"),
+                                "boundary call has no published crash contract",
                             )
                         })?;
                         self.causes.extend(routes.iter().map(|route| route.cause));
                         for axis in Axis::ALL {
                             let Ceiling::Authored(row) = signature.ceiling(axis) else {
-                                return Err(refuse(
+                                return Err(crate::publication::identity(
                                     machine,
-                                    Construct::Machine,
-                                    Unserved::Call("boundary call has an open operational ceiling"),
+                                    "boundary call has an open operational ceiling",
                                 ));
                             };
                             self.contributed[axis as usize]
@@ -932,28 +930,17 @@ impl<'b> Walk<'b> {
                             || self.signatures.completion(*boundary, machine)?
                                 == semantic_vocabulary::BoundaryCompletion::NormalReturn));
                     }
-                    CallTarget::Machine(_) => {}
-                }
-                let CallTarget::Machine(callee) = callee else {
-                    return Err(refuse(
-                        machine,
-                        Construct::Machine,
-                        Unserved::Call("call outcome lost its target classification"),
-                    ));
+                    CallTarget::Machine(callee) => callee,
                 };
                 // A caller sees the causes the callee publishes, as the
                 // table stands: its ceiling when it authors one, what its
                 // body reaches when the routes are inferred, none under
                 // `crashes none` or a deferring requirement.
                 let reached = self.reached.get(*callee).ok_or_else(|| {
-                    refuse(
-                        machine,
-                        Construct::Machine,
-                        Unserved::Call("callee outside the module"),
-                    )
+                    crate::publication::identity(machine, "callee outside the module")
                 })?;
-                // A routed requirement advertises its own contract, never
-                // the stronger private outcome of its chosen implementation.
+                // Every call admits a continuation unless its visible result type
+                // or postcondition excludes one. The body contributes effects.
                 let causes = reached.causes.clone();
                 let signature =
                     self.signatures
@@ -963,7 +950,7 @@ impl<'b> Walk<'b> {
                     signature.result,
                 ) && !terminal_semantics::inhabitation::predicates_are_false(
                     &signature.ensures,
-                ) && (required_contract.is_some() || reached.completes_normally);
+                );
                 let published = signature.operational.published(reached.operational);
                 for (contributes, published) in self.operational.iter_mut().zip(published) {
                     *contributes |= published;
@@ -1004,5 +991,45 @@ impl<'b> Walk<'b> {
                 Ok(completes)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Signature;
+    use terminal_check_tables::RefusalReason::ForeignIdentity;
+
+    #[test]
+    fn walk_new_rejects_out_of_module_local_body_as_foreign_identity() {
+        let bodies = IdTable::<MachineId, Body>::default();
+        let machines = IdTable::<MachineId, Signature>::default();
+        let declarations = IdTable::default();
+        let boundaries = crate::declare::boundaries::BoundaryNamespace::default();
+        let signatures = Signatures {
+            theorems: &[],
+            machines: &machines,
+            declarations: &declarations,
+            declaration_aliases: None,
+            binder_crash_relaxations: None,
+            boundaries: &boundaries,
+        };
+        let callables = crate::callables::CallableNamespace::default();
+        let inhabitation = terminal_semantics::inhabitation::Inhabitation::default();
+        let missing = MachineId::new(1).unwrap();
+
+        let refusal = Walk::new(
+            &bodies,
+            signatures,
+            &[],
+            &[],
+            &callables,
+            Some(&[missing]),
+            &inhabitation,
+        )
+        .err()
+        .expect("out-of-module local_bodies entry must fail");
+        assert_eq!(refusal.reason, ForeignIdentity);
+        assert_eq!(refusal.detail, "local body summary outside the module");
     }
 }

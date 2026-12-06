@@ -71,10 +71,7 @@ impl AcceptedProofRule {
     pub const fn is_provisional(self) -> bool {
         matches!(
             self,
-            Self::IntegerRemainderWithinDividend
-                | Self::IntegerQuotientAtMostDividend
-                | Self::IntegerBitwiseLiteralWithinPrefix
-                | Self::IntegerMultipleRemainder
+            Self::IntegerBitwiseLiteralWithinPrefix
                 | Self::IeeeFloatOrderChain
                 | Self::FloatMeaningNormalization
                 | Self::FloatIntegerConversion

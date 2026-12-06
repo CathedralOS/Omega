@@ -304,6 +304,14 @@ fn portable_filesystem_public_calls_preserve_neighboring_bytes() {
     check_program(&project, &build, None);
 }
 
+#[test]
+fn positioned_io_preserves_the_lock_cursor_and_original_access() {
+    let build = support::repository_root()
+        .join("source-rust/application/tests/fixtures/filesystem/run/locked_position/build.omg");
+    let project = Project::new("locked-position");
+    check_program(&project, &build, None);
+}
+
 // This rule checks POSIX mode bits and consumes its input directory.
 #[cfg(unix)]
 #[test]

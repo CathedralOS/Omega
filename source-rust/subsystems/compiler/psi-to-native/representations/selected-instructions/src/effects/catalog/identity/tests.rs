@@ -67,6 +67,10 @@ fn keys() -> SelectedConstraintKeys {
             processor_halt: Some(instruction(810)),
             interrupt_control: Some(instruction(811)),
             global_descriptor_table: Some(instruction(906)),
+            fx_state_save: Some(instruction(915)),
+            fx_state_restore: Some(instruction(916)),
+            privilege_interrupt_return: Some(instruction(917)),
+            privilege_system_return: Some(instruction(918)),
             task_register_activate: Some(instruction(907)),
             task_register_read: Some(instruction(908)),
             installed_interrupt_cpu_check: Some(instruction(912)),
@@ -905,12 +909,16 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 295] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 299] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
     (MachineAlternativeFamily::GlobalDescriptorTableLoad, 259),
     (MachineAlternativeFamily::GlobalDescriptorTableStore, 260),
+    (MachineAlternativeFamily::FxStateSave, 419),
+    (MachineAlternativeFamily::FxStateRestore, 420),
+    (MachineAlternativeFamily::PrivilegeInterruptReturn, 421),
+    (MachineAlternativeFamily::PrivilegeSystemReturn, 422),
     (MachineAlternativeFamily::TaskRegisterActivate, 261),
     (MachineAlternativeFamily::TaskRegisterRead, 262),
     (MachineAlternativeFamily::CodeSegmentReload, 263),

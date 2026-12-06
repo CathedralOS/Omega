@@ -1,4 +1,5 @@
 use super::*;
+use crate::publication::identity as foreign;
 
 impl<'t> Program<'t> {
     /// Reads the requirement signature for a conformance proof at `arguments`
@@ -44,9 +45,10 @@ impl<'t> Program<'t> {
         }
         if let Some((_, (owner, applied))) = conformer {
             if owner != declaring_trait || !self.applies_requirement(applied.symbol, requirement) {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Machine("conformance witness cannot rebind a declared requirement"),
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "conformance witness cannot rebind a declared requirement",
                 ));
             }
             if refined.is_none() {
@@ -70,12 +72,7 @@ impl<'t> Program<'t> {
                         .map_or(applied.symbol, |closed| closed.template)
                         == requirement
                 })
-                .ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Machine("witness needs its exact closed trait application"),
-                    )
-                })?;
+                .ok_or_else(|| foreign(id, "witness needs its exact closed trait application"))?;
             source = WitnessRequirement::Selected;
         }
         if expected.is_some_and(|signature| {
@@ -86,9 +83,9 @@ impl<'t> Program<'t> {
                     .map_or(signature.symbol, |application| application.template)
                     != requirement
         }) {
-            return Err(refuse_at(
+            return Err(foreign(
                 id,
-                Unserved::Machine("selected witness names another public declaration"),
+                "selected witness names another public declaration",
             ));
         }
         // Read the mapped requirement in the implementation's own binder scope.
@@ -203,11 +200,10 @@ impl<'t> Program<'t> {
                 }
             }
             if expected != signature {
-                return Err(refuse_at(
+                return Err(crate::reject(
                     id,
-                    Unserved::Machine(
-                        "selected call disagrees with its independent public witness",
-                    ),
+                    SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                    "selected call disagrees with its independent public witness",
                 ));
             }
         }
@@ -305,11 +301,9 @@ impl<'t> Program<'t> {
                     .typed
                     .machine_parameter_contract_view(contract)
                     .ok_or_else(|| {
-                        refuse_at(
+                        foreign(
                             context,
-                            Unserved::Call(
-                                "a requirement callback needs its declared callable contract",
-                            ),
+                            "a requirement callback needs its declared callable contract",
                         )
                     })?
                     .signature();
@@ -359,9 +353,9 @@ impl<'t> Program<'t> {
             .map(|parameter| parameter.symbol)
             .collect();
         if binders.len() != types.len() {
-            return Err(refuse_at(
+            return Err(foreign(
                 caller,
-                Unserved::Call("requirement application lost its type argument tuple"),
+                "requirement application lost its type argument tuple",
             ));
         }
         let source = self.extended_source_scope(type_sources);
@@ -422,10 +416,13 @@ impl<'t> Program<'t> {
         }
         let receiving = scope
             .declaring_scope(self.typed, owner.symbol)
-            .ok_or_else(|| refused("open service call names another declaring receiver"))?;
-        let receiver = receiving
-            .callable_contract_key(self.typed)
-            .ok_or_else(|| refused("open service call lost its complete receiving contract"))?;
+            .ok_or_else(|| foreign(caller, "open service call names another declaring receiver"))?;
+        let receiver = receiving.callable_contract_key(self.typed).ok_or_else(|| {
+            foreign(
+                caller,
+                "open service call lost its complete receiving contract",
+            )
+        })?;
         let header = self
             .typed
             .applied_callable_signature(&receiving, target)
@@ -434,7 +431,12 @@ impl<'t> Program<'t> {
                     .keeps_declared_signatures(self.typed)
                     .then_some(declared)
             })
-            .ok_or_else(|| refused("open service call lost its applied requirement header"))?;
+            .ok_or_else(|| {
+                foreign(
+                    caller,
+                    "open service call lost its applied requirement header",
+                )
+            })?;
         let view_owner = self
             .machine_symbol(caller)
             .ok()
@@ -449,7 +451,10 @@ impl<'t> Program<'t> {
             .collect::<Vec<_>>();
         if binders.len() != types.len() {
             self.signature_view_owner = outer_view;
-            return Err(refused("open service call lost its method binder tuple"));
+            return Err(foreign(
+                caller,
+                "open service call lost its method binder tuple",
+            ));
         }
         let bound = !types.is_empty();
         let (outer_scope, outer_source) = if bound {

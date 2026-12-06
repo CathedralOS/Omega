@@ -2,6 +2,7 @@
 //! when its current descriptor displays fewer domains. Plan these questions
 //! after reference origins and lifetime ends have been published.
 
+use super::identity;
 use crate::{Unserved, refuse};
 use arena::{IdTable, NumericId};
 use semantic_vocabulary::MachineId;
@@ -64,6 +65,20 @@ pub(crate) fn install(
         })
         .map(|(machine, _)| machine.id);
     let no_graph = |error: terminal_semantics::descriptor_results::DescriptorGraphError| {
+        if matches!(
+            error,
+            terminal_semantics::descriptor_results::DescriptorGraphError::MissingOrAmbiguousMachine(
+                _
+            )
+        ) {
+            return crate::publication::identity(
+                error.machine(),
+                format!(
+                    "default restoration has no complete borrowed-storage graph: {}",
+                    error.in_module(module)
+                ),
+            );
+        }
         let mut refused = refuse(
             error.machine(),
             Construct::Machine,
@@ -94,8 +109,6 @@ pub(crate) fn install(
             use crate::lower::places::contents::{
                 append_resolved_storage_contents, interned_place, structural_path_to_segments,
             };
-            let unavailable =
-                |detail| refuse(machine.id, Construct::Machine, Unserved::Machine(detail));
             let types = &module.types.structural_types;
             let resolve_reads = required.has_borrowed_read_source();
             let mut extra_demands = Vec::new();
@@ -105,10 +118,13 @@ pub(crate) fn install(
                 let mut at = ProgramPoint::BlockEntry(block.id);
                 for (position, operation) in block.operations.iter().enumerate() {
                     let position = u32::try_from(position).map_err(|_| {
-                        unavailable("default restoration position exceeds the descriptor graph")
+                        identity(
+                            machine.id,
+                            "default restoration position exceeds the descriptor graph",
+                        )
                     })?;
                     let origin = *source.operations.get(operation.id).ok_or_else(|| {
-                        unavailable("default restoration lost its operation source")
+                        identity(machine.id, "default restoration lost its operation source")
                     })?;
                     let clauses = required
                         .operation(module, operation, (block.id, position), references)
@@ -134,7 +150,7 @@ pub(crate) fn install(
                             {
                                 let clause = required
                                     .clause(item)
-                                    .map_err(|error| unavailable(error.detail))?;
+                                    .map_err(|error| identity(machine.id, error.detail))?;
                                 extra_clauses.push((item.root, segments, item.carrier, clause));
                             }
                         }
@@ -193,8 +209,9 @@ pub(crate) fn install(
                         }
                     }
                     for clause in 0..clauses.len() {
-                        let clause = u32::try_from(clause)
-                            .map_err(|_| unavailable("default restoration has too many clauses"))?;
+                        let clause = u32::try_from(clause).map_err(|_| {
+                            identity(machine.id, "default restoration has too many clauses")
+                        })?;
                         let obligation = machine_tables.obligations.push(ObligationRow {
                             kind: ObligationKind::DataDomain {
                                 operation: operation.id,
@@ -203,7 +220,8 @@ pub(crate) fn install(
                             created_at: at,
                         });
                         if source.obligations.push(origin) != obligation {
-                            return Err(unavailable(
+                            return Err(identity(
+                                machine.id,
                                 "default restoration question/source identities differ",
                             ));
                         }
@@ -260,15 +278,13 @@ pub(crate) fn install(
     } else {
         let mut references = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
         for (machine, required) in module.machines.iter().zip(defaults) {
-            let unavailable =
-                |detail| refuse(machine.id, Construct::Machine, Unserved::Machine(detail));
             let machine_tables = tables
                 .machines
                 .get_mut(machine.id)
-                .ok_or_else(|| unavailable("default restoration lost its check tables"))?;
+                .ok_or_else(|| identity(machine.id, "default restoration lost its check tables"))?;
             let source = sources
                 .get_mut(machine.id)
-                .ok_or_else(|| unavailable("default restoration lost its source owner"))?;
+                .ok_or_else(|| identity(machine.id, "default restoration lost its source owner"))?;
             install_machine(machine, required, machine_tables, source, &mut references)?;
         }
     }
@@ -331,5 +347,28 @@ fn referent_read_path(
             Some((*source, resolved))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn install_rejects_missing_machine_tables_as_foreign_identity() {
+        let machine_id = MachineId::new(1).unwrap();
+        let mut module = TerminalModule::for_entry(machine_id);
+        module
+            .machines
+            .push(super::super::empty_machine(machine_id));
+        let mut tables = CheckTables::default();
+        let mut sources = IdTable::default();
+        let err = match install(&module, &[], &mut tables, &mut sources, None, &[], false) {
+            Ok(_) => panic!("missing machine tables must be refused"),
+            Err(err) => err,
+        };
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(err.detail, "default restoration lost its check tables");
     }
 }

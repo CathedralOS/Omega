@@ -43,7 +43,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine clear_loop(main: @mutable Main) terminates? blocks? {
         transition main.x >= 0 && main.x < 40 { true -> blocks? clear_cell(main), _ -> blocks? place(main) }
     }
-    machine clear_cell(main: @mutable Main) terminates? blocks? {
+    machine clear_cell(main: @mutable Main) requires main.x < 40 terminates? blocks? {
         main.line[main.x] = 32;
         main.x = main.x + 1;
         transition { _ -> blocks? clear_loop(main) }
@@ -51,7 +51,7 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
     machine place(main: @mutable Main) terminates? blocks? {
         transition main.p >= 0 && main.p < 40 { true -> blocks? set_ball(main), _ -> blocks? bad(main) }
     }
-    machine set_ball(main: @mutable Main) terminates? blocks? {
+    machine set_ball(main: @mutable Main) requires main.p < 40 terminates? blocks? {
         main.line[main.p] = 79;
         transition { _ -> blocks? emit(main) }
     }
@@ -65,21 +65,21 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         blocks? |clock|::Clock::sleep(25);
         transition main.frame < 50 { true -> blocks? frame_bump(main), _ -> blocks? finish(main) }
     }
-    machine frame_bump(main: @mutable Main) terminates? blocks? {
+    machine frame_bump(main: @mutable Main) requires main.frame < 50 terminates? blocks? {
         main.frame = main.frame + 1;
         transition main.dir == 1 { true -> blocks? move_right_guard(main), _ -> blocks? move_left_guard(main) }
     }
     machine move_right_guard(main: @mutable Main) terminates? blocks? {
         transition main.p >= 0 && main.p < 40 { true -> blocks? move_right(main), _ -> blocks? bad(main) }
     }
-    machine move_right(main: @mutable Main) terminates? blocks? {
+    machine move_right(main: @mutable Main) requires main.p < 40 terminates? blocks? {
         main.p = main.p + 1;
         transition { _ -> blocks? bounce_hi(main) }
     }
     machine move_left_guard(main: @mutable Main) terminates? blocks? {
         transition main.p >= 1 && main.p < 41 { true -> blocks? move_left(main), _ -> blocks? bad(main) }
     }
-    machine move_left(main: @mutable Main) terminates? blocks? {
+    machine move_left(main: @mutable Main) requires main.p >= 1 terminates? blocks? {
         main.p = main.p - 1;
         transition { _ -> blocks? bounce_hi(main) }
     }

@@ -13,6 +13,15 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
     let (core, order, mul, pow2) = theory
         .ensure_pow2_laws(&mut arena, &mut declarations)
         .expect("emit full integer theory");
+    let (_, _, clamp) = theory
+        .ensure_clamp_laws(&mut arena, &mut declarations)
+        .expect("emit clamp integer theory");
+    let (_, _, compare_ops, compare) = theory
+        .ensure_compare_laws(&mut arena, &mut declarations)
+        .expect("emit compare integer theory");
+    let (_, _, _, div_ops, div_laws) = theory
+        .ensure_div_laws(&mut arena, &mut declarations)
+        .expect("emit division integer theory");
 
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
     let signature = check_signature_with_attribution(&mut arena, &declarations, &mut budget)
@@ -66,12 +75,71 @@ fn all_integer_arithmetic_order_mul_and_pow2_theorems_check_with_zero_assumption
         mul.int_mul_le_mono_left,
         mul.int_mul_monotone_pos,
         mul.int_mul_antitone_neg,
+        mul.int_mul_neg_left,
+        mul.int_mul_assoc,
         pow2.int_pow2,
         pow2.int_pow2_zero,
         pow2.int_pow2_succ,
         pow2.int_pow2_double,
         pow2.int_pow2_odd,
         pow2.int_pow2_mono,
+        clamp.int_clamp_nonneg,
+        clamp.int_clamp_nonneg_nonneg,
+        clamp.int_clamp_nonneg_of_nonneg,
+        clamp.int_le_clamp_nonneg,
+        clamp.int_clamp_nonneg_le_of_le,
+        clamp.int_clamp_nonneg_lt_of_lt,
+        clamp.int_sub_lt_monotone_antitone_left,
+        clamp.int_sub_lt_monotone_antitone_right,
+        clamp.int_lt_to_sub_pos,
+        compare_ops.nat_eq_bool,
+        compare_ops.nat_eq_bool_refl,
+        compare_ops.nat_eq_bool_true_to_eq,
+        compare_ops.int_is_nonneg,
+        compare_ops.int_is_pos,
+        compare_ops.int_le_bool,
+        compare_ops.int_lt_bool,
+        compare_ops.int_eq_bool,
+        compare_ops.int_eq_bool_refl,
+        compare_ops.int_eq_bool_true_to_eq,
+        compare_ops.int_eq_to_eq_bool_true,
+        compare.int_le_bool_true_to_le,
+        compare.int_le_to_le_bool_true,
+        compare.int_le_bool_false_to_lt,
+        compare.int_lt_to_le_bool_false,
+        compare.int_lt_bool_true_to_lt,
+        compare.int_lt_to_lt_bool_true,
+        compare.int_lt_bool_false_to_le,
+        compare.int_le_to_lt_bool_false,
+        compare.int_eq_bool_false_to_ne,
+        compare.int_ne_to_eq_bool_false,
+        div_ops.nat_rem,
+        div_ops.nat_div,
+        div_ops.int_abs_nat,
+        div_ops.int_quot,
+        div_ops.int_rem,
+        div_laws.nat_div_rem_spec,
+        div_laws.int_quot_rem_eq,
+        div_laws.int_rem_nonneg,
+        div_laws.int_rem_nonpos,
+        div_laws.nat_rem_le_dividend,
+        div_laws.int_rem_le_upper,
+        div_laws.int_rem_ge_lower,
+        div_laws.nat_div_le_dividend,
+        div_laws.int_quot_le_dividend,
+        div_laws.int_quot_lt_dividend,
+        div_laws.int_div_bound_nonneg,
+        div_laws.int_div_bound_nonpos,
+        div_laws.nat_rem_lt,
+        div_laws.int_rem_lt_pos,
+        div_laws.int_rem_gt_neg_pos,
+        div_laws.int_rem_neg_divisor,
+        div_laws.int_quot_bound_pos_upper,
+        div_laws.int_quot_bound_pos_lower,
+        div_laws.int_quot_bound_neg_upper,
+        div_laws.int_quot_bound_neg_lower,
+        div_laws.int_rem_mul_zero_pos,
+        div_laws.int_rem_mul_zero_neg,
     ];
     for decl in key_theorems {
         let term = arena.insert(Term::Constant {

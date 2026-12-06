@@ -3,7 +3,6 @@
 //! the exact inputs used to produce each realization.
 mod realization;
 
-use crate::read::unavailable;
 use realization::{field_coordinates, realization};
 
 use crate::source_state::{PlanLaidLayout, PlanLaidRealizations};
@@ -96,7 +95,7 @@ impl Program<'_> {
                     };
                 let old_fields = previous
                     .fields(old)
-                    .map_err(|reason| unavailable(machine, reason))?;
+                    .map_err(|reason| malformed(machine, reason))?;
                 let fields: Vec<NativeLayoutFieldIdentity> = if old_fields.len()
                     == source.fields.len()
                 {
@@ -132,7 +131,7 @@ impl Program<'_> {
                     fields,
                     previous
                         .realizations(old)
-                        .map_err(|reason| unavailable(machine, reason))?
+                        .map_err(|reason| malformed(machine, reason))?
                         .iter()
                         .cloned(),
                 );
@@ -207,13 +206,13 @@ impl Program<'_> {
                 field_coordinates(&schema_source.fields, schema_record.fields(), machine)?;
             let policy = storage
                 .native_policy_identity(typed)
-                .map_err(|reason| unavailable(machine, reason))?;
+                .map_err(|reason| malformed(machine, reason))?;
             let semantic = storage
                 .native_semantic_identity(typed)
-                .map_err(|reason| unavailable(machine, reason))?;
+                .map_err(|reason| malformed(machine, reason))?;
             let data_identity = storage
                 .native_data_identity(typed, data, &policy)
-                .map_err(|reason| unavailable(machine, reason))?;
+                .map_err(|reason| malformed(machine, reason))?;
             let policy_identity = identities.intern(&policy);
             // The complete storage application retains both the semantic type
             // and selected policy tuple; a bare member name would lose them.
@@ -242,7 +241,7 @@ impl Program<'_> {
                 for (field, symbol) in record.fields().iter().zip(&source.fields) {
                     let identity = typed
                         .normalized_hermetic_symbol_identity(*symbol)
-                        .map_err(|reason| unavailable(machine, reason))?;
+                        .map_err(|reason| malformed(machine, reason))?;
                     nominal.push(NativeLayoutFieldIdentity {
                         field: field.id,
                         declaration_identity: identities.intern(&identity),
@@ -340,7 +339,7 @@ fn target_geometry(
     machine: MachineId,
 ) -> Checked<TargetGeometry> {
     let PlanLaidRealizations::TargetInputs(span) = plan.realizations else {
-        return Err(unavailable(
+        return Err(malformed(
             machine,
             "layout has no retained target input roster",
         ));
@@ -406,7 +405,7 @@ fn target_geometry(
                 report: member
                     .geometry
                     .native_layout_report()
-                    .map_err(|reason| unavailable(machine, reason))?,
+                    .map_err(|reason| malformed(machine, reason))?,
             });
         }
     }

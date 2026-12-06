@@ -71,3 +71,23 @@ fn settlement_preserves_authored_selection_and_records_only_subtraction() {
         &build_selected
     );
 }
+
+#[test]
+fn disable_all_subtracts_every_catalog_optimization() {
+    let build_selected = OptimizationSelections::new([
+        Optimization::ControlFlowCleanup,
+        Optimization::CopyPropagation,
+        Optimization::X86RelaxConditionalBranchesToRel8,
+    ])
+    .expect("distinct authored rules");
+    let rollback = OptimizationRollback::disable_all();
+    assert_eq!(
+        rollback.requested_disabled().as_slice().len(),
+        Optimization::ALL.len()
+    );
+    let settlement = rollback.settle(&build_selected);
+    assert!(settlement.effective().is_empty());
+    let receipt = settlement.into_receipt().expect("nonempty request");
+    assert_eq!(receipt.actually_disabled(), &build_selected);
+    assert!(receipt.is_consistent());
+}

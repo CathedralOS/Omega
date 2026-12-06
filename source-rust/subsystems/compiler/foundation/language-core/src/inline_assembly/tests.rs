@@ -1,10 +1,13 @@
 use super::{
     AsmAuthorityRequirement, AsmCacheOperationKind, AsmCatalogEntry, AsmControlRegister,
-    AsmFenceKind, AsmFlagsDataFlow, AsmGlobalDescriptorTableOperation, AsmInstructionAvailability,
-    AsmInstructionRefusal, AsmInstructionSerializationKind, AsmInstructionShape,
-    AsmInterruptControlKind, AsmInterruptFlagEffect, AsmMemoryOrdering, AsmMemoryTransferKind,
-    AsmOperandAccess, AsmSchedulingHintKind, AsmSystemRegister, AsmTargetApplicability,
-    X86FlagsEnvironment, asm_catalog_entry, asm_intrinsic_mnemonic, scratch_register,
+    AsmFenceKind, AsmFlagsDataFlow, AsmFxStateOperation, AsmGlobalDescriptorTableOperation,
+    AsmInstructionAvailability, AsmInstructionRefusal, AsmInstructionSerializationKind,
+    AsmInstructionShape, AsmInterruptControlKind, AsmInterruptFlagEffect, AsmMemoryOrdering,
+    AsmMemoryTransferKind, AsmOperandAccess, AsmPrivilegeExitKind, AsmSchedulingHintKind,
+    AsmSystemRegister, AsmTargetApplicability, X86FlagsEnvironment, asm_catalog_entry,
+    asm_intrinsic_mnemonic, is_canonical_fxsave_control_state, is_canonical_x86_address,
+    is_canonical_x86_user_address, is_safe_x86_trap_rflags, is_valid_x86_cr3_root,
+    is_valid_x86_iret_selectors, is_valid_x86_lstar_msr, is_valid_x86_star_msr, scratch_register,
 };
 
 #[test]
@@ -22,7 +25,56 @@ fn catalog_separates_user_and_deriver_availability() {
     else {
         panic!("iretq must be a contracted instruction");
     };
-    assert_eq!(iretq.availability, AsmInstructionAvailability::DeriverOnly);
+    assert_eq!(iretq.availability, AsmInstructionAvailability::UserChecked);
+    assert_eq!(
+        iretq.shape,
+        AsmInstructionShape::PrivilegeExit(AsmPrivilegeExitKind::InterruptReturn)
+    );
+    assert_eq!(
+        iretq.required_authority,
+        AsmAuthorityRequirement::MachineAndInterruptControl
+    );
+    assert_eq!(iretq.operands.len(), 5);
+
+    for spelling in ["sysret", "sysretq"] {
+        let AsmCatalogEntry::Contract(sysret) =
+            asm_catalog_entry(spelling).expect("sysret contract")
+        else {
+            panic!("{spelling} must be a contracted instruction");
+        };
+        assert_eq!(sysret.availability, AsmInstructionAvailability::UserChecked);
+        assert_eq!(
+            sysret.shape,
+            AsmInstructionShape::PrivilegeExit(AsmPrivilegeExitKind::SystemReturn)
+        );
+        assert_eq!(
+            sysret.required_authority,
+            AsmAuthorityRequirement::MachineAndInterruptControl
+        );
+        assert_eq!(sysret.operands.len(), 2);
+        assert_eq!(sysret.clobbers, &["rcx", "r10", "r11"]);
+    }
+
+    for (spelling, op, expected_ty) in [
+        ("fxsave64", AsmFxStateOperation::Save, "@mutable [u8; 512]"),
+        ("fxrstor64", AsmFxStateOperation::Restore, "@[u8; 512]"),
+    ] {
+        let AsmCatalogEntry::Contract(fx) = asm_catalog_entry(spelling).expect("fx contract")
+        else {
+            panic!("{spelling} must be a contracted instruction");
+        };
+        assert_eq!(fx.availability, AsmInstructionAvailability::UserChecked);
+        assert_eq!(fx.shape, AsmInstructionShape::FxState(op));
+        assert_eq!(fx.required_authority, AsmAuthorityRequirement::None);
+        assert_eq!(fx.operands.len(), 1);
+        assert_eq!(fx.operands[0].expected_type_name, expected_ty);
+        assert_eq!(fx.clobbers, &["r10"]);
+    }
+
+    let AsmCatalogEntry::Contract(eret) = asm_catalog_entry("eret").expect("eret contract") else {
+        panic!("eret must be a contracted instruction");
+    };
+    assert_eq!(eret.availability, AsmInstructionAvailability::DeriverOnly);
 
     let AsmCatalogEntry::Contract(lidt) = asm_catalog_entry("lidt").expect("lidt contract") else {
         panic!("lidt must be a contracted instruction");
@@ -34,6 +86,64 @@ fn catalog_separates_user_and_deriver_availability() {
     assert!(lidt.operands[0].requires_place());
     assert_eq!(lidt.operands[0].target_register, "r10");
     assert_eq!(lidt.clobbers, &["r10"]);
+}
+
+#[test]
+fn x86_privilege_and_fxstate_architectural_predicates() {
+    // CR3 page-aligned canonical physical address.
+    assert!(is_valid_x86_cr3_root(0x0010_0000));
+    assert!(is_valid_x86_cr3_root(0x000f_ffff_ffff_f000));
+    assert!(!is_valid_x86_cr3_root(0x0010_0001)); // unaligned
+    assert!(!is_valid_x86_cr3_root(0x0010_0000_0000_0000)); // > 52-bit physical
+    assert!(!is_valid_x86_cr3_root(0xffff_8000_0010_0000)); // kernel virtual, not physical
+
+    // Canonical addresses.
+    assert!(is_canonical_x86_address(0x0000_7fff_ffff_ffff));
+    assert!(is_canonical_x86_address(0xffff_8000_0000_0000));
+    assert!(!is_canonical_x86_address(0x0000_8000_0000_0000));
+    assert!(!is_canonical_x86_address(0xffff_7fff_ffff_ffff));
+    assert!(is_canonical_x86_user_address(0x0000_0000_0040_1000));
+    assert!(!is_canonical_x86_user_address(0xffff_8000_0000_0000));
+
+    // Safe RFLAGS mask.
+    assert!(is_safe_x86_trap_rflags(0x202));
+    assert!(is_safe_x86_trap_rflags(0x002));
+    assert!(!is_safe_x86_trap_rflags(0x000)); // missing bit 1
+    assert!(!is_safe_x86_trap_rflags(0x3202)); // IOPL=3
+    assert!(!is_safe_x86_trap_rflags(0x4202)); // NT=1
+    assert!(!is_safe_x86_trap_rflags(0x20202)); // VM=1
+
+    // Valid Ring-0 and Ring-3 IRET selectors.
+    assert!(is_valid_x86_iret_selectors(0x08, 0x10)); // Ring 0
+    assert!(is_valid_x86_iret_selectors(0x08, 0x00)); // Ring 0 null SS permitted in 64-bit
+    assert!(is_valid_x86_iret_selectors(0x23, 0x1b)); // Ring 3
+    assert!(!is_valid_x86_iret_selectors(0x00, 0x10)); // null CS
+    assert!(!is_valid_x86_iret_selectors(0x23, 0x00)); // Ring 3 null SS
+    assert!(!is_valid_x86_iret_selectors(0x23, 0x10)); // mismatched RPL
+    assert!(!is_valid_x86_iret_selectors(0x09, 0x11)); // Ring 1 forbidden
+    assert!(!is_valid_x86_iret_selectors(0x27, 0x1f)); // LDT TI=1 forbidden
+
+    // Valid STAR / LSTAR MSRs.
+    assert!(is_valid_x86_star_msr((0x0013u64 << 48) | (0x0008u64 << 32)));
+    assert!(!is_valid_x86_star_msr(0x0013u64 << 48)); // null kernel CS
+    assert!(!is_valid_x86_star_msr(
+        (0x0017u64 << 48) | (0x0008u64 << 32)
+    )); // LDT TI=1
+    assert!(is_valid_x86_lstar_msr(0xffff_8000_0010_0000));
+    assert!(!is_valid_x86_lstar_msr(0));
+    assert!(!is_valid_x86_lstar_msr(0x0000_8000_0000_0000)); // non-canonical
+
+    // Canonical FXSAVE64 control state.
+    let mut fx = [0u8; 512];
+    fx[0] = 0x7f;
+    fx[1] = 0x03;
+    fx[24] = 0x80;
+    fx[25] = 0x1f;
+    assert!(is_canonical_fxsave_control_state(&fx));
+    fx[24] = 0x81; // sticky exception flag bit 0 ignored
+    assert!(is_canonical_fxsave_control_state(&fx));
+    fx[25] = 0x00; // unmasked SSE exceptions -> non-canonical
+    assert!(!is_canonical_fxsave_control_state(&fx));
 }
 
 #[test]

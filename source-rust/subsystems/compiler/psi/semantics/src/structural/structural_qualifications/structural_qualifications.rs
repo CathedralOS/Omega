@@ -419,7 +419,7 @@ use default_bindings::{
     Rerooted, displayed, domain, field_segments, judged_elsewhere, require_exact,
     type_has_defaults, validate_declared, zero_active_path, zero_admits, zero_defaults_supported,
 };
-use default_requirements::call_restored_domains;
+use default_requirements::{call_restored_domains, call_restored_domains_at};
 use machine_validation::{byte_change_judgment, validate_machine};
 
 /// Check the exact membership transfers, domain theories and issuer routes.
@@ -456,7 +456,7 @@ fn validate_shape_for_bodies_from(
             detail: error.detail,
         }
     })?;
-    validate_shape_from_facts(rows, &facts, &[])
+    validate_shape_from_facts(rows, &facts, &[], &[])
 }
 
 /// `validate_shape_for_bodies` over the bodies whose memberships the scalar
@@ -467,7 +467,7 @@ fn validate_shape_for_bodies_from(
 pub fn validate_shape_with_memberships(
     memberships: &crate::membership_facts::BodyMemberships<'_>,
 ) -> Judged<()> {
-    validate_generic_shape_with_memberships(memberships, &[])
+    validate_generic_shape_with_memberships(memberships, &[], &[])
 }
 
 /// In a generic body, bind an abstract callback to its originating parameter
@@ -475,23 +475,31 @@ pub fn validate_shape_with_memberships(
 pub fn validate_generic_shape_with_memberships(
     memberships: &crate::membership_facts::BodyMemberships<'_>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
 ) -> Judged<()> {
     let module = memberships.module();
     validate_access_policies(module)?;
     let rows = DescriptorRowSource::new(module);
-    validate_shape_from_facts(&rows, memberships.facts(), static_parameters)
+    validate_shape_from_facts(
+        &rows,
+        memberships.facts(),
+        static_parameters,
+        source_witnesses,
+    )
 }
 
 fn validate_shape_from_facts(
     rows: &DescriptorRowSource<'_, '_>,
     facts: &crate::membership_facts::MembershipFacts,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
 ) -> Judged<()> {
     let module = rows.module();
     for machine in &module.machines {
         validate_machine(rows, machine, facts, None)?;
     }
-    operation_permissions::validate(rows, static_parameters)?;
+    validate_routed_replacements(rows)?;
+    operation_permissions::validate(rows, static_parameters, source_witnesses)?;
     validate_change_owners(module)
 }
 
@@ -656,8 +664,89 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
             );
         }
     }
-    operation_permissions::validate(rows, &[])?;
+    validate_routed_replacements(rows)?;
+    operation_permissions::validate(rows, &[], &[])?;
     validate_change_owners(module)
+}
+
+/// Reject whole-value replacements and weakened exclusive mutable loans that
+/// drop a routed domain without restoring it or running inside an authorized
+/// issuer route (`wiki/spec/language/domains.md#mutable-views`).
+///
+/// Field mutations inside an existing issued value keep the value's issuance
+/// and are judged by `operation_permissions::validate` against `allow_writers`.
+fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
+    let module = rows.module();
+    if !module
+        .types
+        .structural_domains
+        .iter()
+        .any(|domain| domain.establishment_routes.is_some())
+    {
+        return Ok(());
+    }
+    let defaults = module
+        .machines
+        .iter()
+        .map(|machine| {
+            DefaultRequirements::new(
+                &module.types.structural_types,
+                &module.types.structural_domains,
+                machine,
+            )
+        })
+        .collect::<Judged<Vec<_>>>()?;
+    let roots = module
+        .machines
+        .iter()
+        .zip(&defaults)
+        .filter(|(_, required)| required.needs_borrowed_storage())
+        .map(|(machine, _)| machine.id);
+    let graph = rows
+        .closure(
+            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+            roots,
+        )
+        .map_err(|error| StructuralQualificationError {
+            violation: None,
+            machine: Some(error.machine()),
+            detail: "a routed replacement has no complete borrowed-storage graph",
+        })?;
+    let mut references = crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+        &module.types.structural_types,
+        &graph,
+    );
+    for (machine, required) in module.machines.iter().zip(&defaults) {
+        for block in &machine.blocks {
+            for (position, operation) in block.operations.iter().enumerate() {
+                let position =
+                    u32::try_from(position).map_err(|_| StructuralQualificationError {
+                        violation: None,
+                        machine: Some(machine.id),
+                        detail: "a routed replacement position exceeds the descriptor graph",
+                    })?;
+                if required
+                    .unauthorized_routed_replacement(
+                        module,
+                        operation,
+                        (block.id, position),
+                        &mut references,
+                    )?
+                    .is_some()
+                {
+                    return Err(StructuralQualificationError {
+                        machine: Some(machine.id),
+                        detail: "this operation replaces or lends storage carrying a routed domain without restoring it or belonging to the domain's establishment routes",
+                        violation: Some(QualificationViolation::Operation {
+                            machine: machine.id,
+                            operation: operation.id,
+                        }),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@ impl<'p> Converter<'p, '_> {
             .any(|(symbol, _, _)| *symbol == source.declaration);
         if program.self_containing.binary_search(&record).is_err() && !named_sum {
             if self.declaring.contains(&record) {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "record depends on its own unfinished mathematical type",
                 ));
@@ -39,7 +39,7 @@ impl<'p> Converter<'p, '_> {
         // recursion through another declaration: a mutual block, which this
         // reader does not declare.
         if self.declaring.contains(&record) {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "data that contains itself through another declaration",
             ));
@@ -186,7 +186,7 @@ impl<'p> Converter<'p, '_> {
     ) -> Checked<u32> {
         let program = self.program;
         if records.iter().any(|record| self.declaring.contains(record)) {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mutual block of data whose payload contains the block",
             ));
@@ -206,8 +206,9 @@ impl<'p> Converter<'p, '_> {
                 }
                 members.push(cases);
             }
-            PlainData::block(members)
-                .ok_or_else(|| unserved(id, "mutual block of data with a member without a case"))
+            PlainData::block(members).ok_or_else(|| {
+                reject_signature(id, "mutual block of data with a member without a case")
+            })
         })();
         self.declaring
             .truncate(self.declaring.len() - records.len());
@@ -261,7 +262,7 @@ impl<'p> Converter<'p, '_> {
             ));
         }
         if kinds.len() != declarations.len() {
-            return Err(unserved(
+            return Err(foreign_signature(
                 id,
                 "mutual block of data whose cases differ from its declarations",
             ));
@@ -313,19 +314,19 @@ impl<'p> Converter<'p, '_> {
                 .contracts
                 .get(contract)
                 .map(|row| row.signature.clone())
-                .ok_or_else(|| unserved(id, "stored callable lost its contract"))?;
+                .ok_or_else(|| foreign_signature(id, "stored callable lost its contract"))?;
             if signature
                 .parameters
                 .iter()
                 .any(|&parameter| self.mentions_block(parameter, records, 0))
             {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "data that contains itself as the input of a stored callable: a negative occurrence",
                 ));
             }
             let Some(at) = signature.result.and_then(member) else {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "data that contains itself inside the result of a stored callable",
                 ));
@@ -335,7 +336,7 @@ impl<'p> Converter<'p, '_> {
                 signature.erased.is_empty(),
                 signature.borrowed.is_empty(),
             ) else {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "data that contains itself through a stored callable of other than one plain parameter",
                 ));
@@ -396,7 +397,7 @@ impl<'p> Converter<'p, '_> {
             cases.push(fields);
         }
         let shape = PlainData::new(cases)
-            .ok_or_else(|| unserved(id, "data that contains itself without a case"))?;
+            .ok_or_else(|| reject_signature(id, "data that contains itself without a case"))?;
         let first = index(id, self.signature.declarations.len())?;
         let declarations = shape.declarations(&mut self.signature.arena, first);
         Ok((shape, declarations))
@@ -418,14 +419,14 @@ impl<'p> Converter<'p, '_> {
         let source = program.record_source(id, record)?;
         let (parameters, template) = program
             .generic_template_fields(source.declaration)
-            .map_err(|what| unserved(id, what))?;
+            .map_err(|what| reject_signature(id, what))?;
         if template.len() != declared.cases().len()
             || template
                 .iter()
                 .zip(declared.cases())
                 .any(|(fields, case)| fields.len() != case.fields.len())
         {
-            return Err(unserved(
+            return Err(foreign_signature(
                 id,
                 "application of generic data whose cases differ from its template",
             ));
@@ -441,7 +442,7 @@ impl<'p> Converter<'p, '_> {
                 row.push(match *kind {
                     TemplateField::Recursive => {
                         if field.value_type != ValueType::record(record) {
-                            return Err(unserved(
+                            return Err(reject_signature(
                                 id,
                                 "application of generic data whose recursive field is another type",
                             ));
@@ -452,7 +453,7 @@ impl<'p> Converter<'p, '_> {
                         let ty = self.value_ty(id, field.value_type)?.0;
                         match arguments[position as usize] {
                             Some(known) if !self.signature.arena.structurally_equal(known, ty) => {
-                                return Err(unserved(
+                                return Err(reject_signature(
                                     id,
                                     "application of generic data at two types for one parameter",
                                 ));
@@ -473,7 +474,7 @@ impl<'p> Converter<'p, '_> {
                 .into_iter()
                 .collect::<Option<_>>()
                 .ok_or_else(|| {
-                    unserved(
+                    reject_signature(
                         id,
                         "generic mathematical data with a parameter no field holds",
                     )
@@ -494,7 +495,9 @@ impl<'p> Converter<'p, '_> {
                 &arguments,
                 &levels,
             )
-            .ok_or_else(|| unserved(id, "application of generic data the kernel cannot state"))
+            .ok_or_else(|| {
+                reject_signature(id, "application of generic data the kernel cannot state")
+            })
     }
 
     /// The kernel declares a generic sum once, whether a caller supplies closed
@@ -506,11 +509,12 @@ impl<'p> Converter<'p, '_> {
         parameters: u32,
         cases: Vec<Vec<GenericPlainField>>,
     ) -> Checked<(u32, GenericPlainData)> {
-        let shape = GenericPlainData::new(parameters, cases)
-            .ok_or_else(|| unserved(id, "generic mathematical data without a well-formed case"))?;
+        let shape = GenericPlainData::new(parameters, cases).ok_or_else(|| {
+            reject_signature(id, "generic mathematical data without a well-formed case")
+        })?;
         if let Some((_, entry, known)) = self.generic.iter().find(|(name, ..)| *name == symbol) {
             if *known != shape {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "application of generic data whose closed fields differ from the template's",
                 ));
@@ -579,7 +583,10 @@ impl<'p> Converter<'p, '_> {
             &mut Default::default(),
         ) {
             Ok(Sort::Type(level)) => Ok(level),
-            _ => Err(unserved(id, "mathematical domain has no type universe")),
+            _ => Err(reject_signature(
+                id,
+                "mathematical domain has no type universe",
+            )),
         }
     }
 }

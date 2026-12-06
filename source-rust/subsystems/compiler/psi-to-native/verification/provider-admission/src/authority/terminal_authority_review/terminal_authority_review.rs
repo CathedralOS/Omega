@@ -93,6 +93,12 @@ pub(crate) enum PhysicalAuthorityUse {
         port_value: Option<semantic_vocabulary::ValueId>,
         operation: semantic_vocabulary::OperationId,
     },
+    CheckedPrivilegeExit {
+        machine_control: semantic_vocabulary::ServiceId,
+        interrupt_control: semantic_vocabulary::ServiceId,
+        kind: terminal_psi::PrivilegeExitKind,
+        edge: semantic_vocabulary::EdgeId,
+    },
 }
 
 pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalAuthorityUse {
@@ -170,6 +176,28 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
             register_operation: terminal_psi::RegisterOperation::GlobalDescriptorTable(*operation),
             port_value: None,
             operation: *psi_operation,
+        },
+        AbstractOperation::FxState {
+            operation,
+            psi_operation,
+            ..
+        } => PhysicalAuthorityUse::CheckedRegister {
+            service: None,
+            register_operation: terminal_psi::RegisterOperation::FxState(*operation),
+            port_value: None,
+            operation: *psi_operation,
+        },
+        AbstractOperation::PrivilegeExit {
+            psi_edge,
+            machine_control,
+            interrupt_control,
+            kind,
+            ..
+        } => PhysicalAuthorityUse::CheckedPrivilegeExit {
+            machine_control: *machine_control,
+            interrupt_control: *interrupt_control,
+            kind: *kind,
+            edge: *psi_edge,
         },
         AbstractOperation::RegisterAccess {
             service,

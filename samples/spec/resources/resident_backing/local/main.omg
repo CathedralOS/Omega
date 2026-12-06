@@ -74,7 +74,7 @@ TestRoots satisfies |extent|::ExtentRootProvider {
         requires root.length <= 1048576, root.base <= 18446744073708503039
         ensures |extent|::no_wrap(result.base, result.length)
         { root }
-        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }
+        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap ensures false { crash Trap; }
     }
 }
 TestVacant satisfies |extent|::VacantContentTransfer {
@@ -111,7 +111,7 @@ machine main() crashes? Trap crashes? Abort {
         }
     }
     machine done(first: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, second: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) { |process|::ProcessExit::exit_process(0); }
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes Trap ensures false { crash Trap; }
 }
 
 machine transport(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, choose: bool) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes? Trap { let retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = storage; exercise(retained) }
@@ -138,5 +138,5 @@ machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent
             false -> bad()
         }
     }
-    machine bad() -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes Trap { crash Trap; }
+    machine bad() -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes Trap ensures false { crash Trap; }
 }

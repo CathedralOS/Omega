@@ -410,10 +410,14 @@ impl<'a> Storage<'a> {
                     parameter.structural_type,
                 )
                 .ok_or_else(|| {
-                    self.unsupported(
-                        concerns,
-                        "pending payload effect has no incoming reference inventory",
-                    )
+                    if self.type_index.find(parameter.structural_type).is_none() {
+                        self.foreign(concerns, "parameter type is absent")
+                    } else {
+                        self.unsupported(
+                            concerns,
+                            "pending payload effect has no incoming reference inventory",
+                        )
+                    }
                 })?;
             for mut slot in inventory.slots {
                 let Some(ty) = self
@@ -534,10 +538,14 @@ impl<'a> Storage<'a> {
                     let inventory = DescriptorSlotKind::BorrowedStorage
                         .owned_inventory_indexed(self.type_index, input.root, ty)
                         .ok_or_else(|| {
-                            self.unsupported(
-                                concerns,
-                                "escaping input has no retained borrowed-slot inventory",
-                            )
+                            if self.type_index.find(ty).is_none() {
+                                self.foreign(concerns, "escaping input type is absent")
+                            } else {
+                                self.unsupported(
+                                    concerns,
+                                    "escaping input has no retained borrowed-slot inventory",
+                                )
+                            }
                         })?;
                     for mut slot in inventory.slots {
                         let mut path = input.path.clone();
@@ -666,10 +674,14 @@ impl<'a> Storage<'a> {
             Shape::Typed(row) => DescriptorSlotKind::Views
                 .inventory_indexed(self.type_index, region.root, row)
                 .ok_or_else(|| {
-                    self.unsupported(
-                        concerns,
-                        "payload write has no complete descriptor inventory",
-                    )
+                    if self.type_index.find(row).is_none() {
+                        self.foreign(concerns, "payload write type is absent")
+                    } else {
+                        self.unsupported(
+                            concerns,
+                            "payload write has no complete descriptor inventory",
+                        )
+                    }
                 })?,
             Shape::View => {
                 return Ok(PayloadInventory {

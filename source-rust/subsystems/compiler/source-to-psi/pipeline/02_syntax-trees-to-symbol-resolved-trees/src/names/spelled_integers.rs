@@ -113,11 +113,14 @@ pub(crate) fn spelled_integers(syntax: &syntax_trees::SyntaxTrees) -> SpelledInt
                 application,
             } => {
                 let members = syntax.expressions.identifier_path_members(*members);
-                // A standalone expression name is a value. Only its qualifiers can name types.
                 for qualifier in members.split_last().map_or(&[][..], |(_, head)| head) {
                     integers.record_name(qualifier.as_str(syntax));
                 }
                 if let Some(application) = application {
+                    // A type equation can use the applied head itself, as in `T == u::<W>`.
+                    if let Some(head) = members.last() {
+                        integers.record_name(head.as_str(syntax));
+                    }
                     integers.record_application(syntax, application);
                 }
             }

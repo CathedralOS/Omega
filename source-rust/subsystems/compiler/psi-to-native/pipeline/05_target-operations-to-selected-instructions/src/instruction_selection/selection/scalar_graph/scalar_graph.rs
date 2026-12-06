@@ -411,7 +411,8 @@ pub(crate) fn select_function(
             start,
         });
         structural::block_entry(source, block, &mut builder)?;
-        let branch_suffix = control::branch_suffix_start(source, block);
+        let branch_suffix =
+            control::branch_suffix_start(source, block, |v| builder.required_values.contains(&v));
         let literal = folded_literal(source, block, branch_suffix);
         for (operation_index, operation) in block.instructions.iter().enumerate() {
             let open = builder.open_block.ok_or_else(invalid)?;
@@ -588,6 +589,7 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::ReloadSegmentDescriptors { .. }
                     | LegalizedScalarInstructionKind::ReadSegmentSelector { .. }
                     | LegalizedScalarInstructionKind::GlobalDescriptorTable { .. }
+                    | LegalizedScalarInstructionKind::FxState { .. }
                     | LegalizedScalarInstructionKind::RegisterAccess { .. }
                     | LegalizedScalarInstructionKind::AtomicFence { .. }
                     | LegalizedScalarInstructionKind::AtomicAccess { .. }

@@ -13,7 +13,12 @@ impl<'p> Converter<'p, '_> {
         )? {
             None => {}
             Some(Read::Function(entry)) => return Ok(entry),
-            Some(_) => return Err(unserved(id, "term that calls a machine with no result")),
+            Some(_) => {
+                return Err(reject_signature(
+                    id,
+                    "term that calls a machine with no result",
+                ));
+            }
         }
         let outer = (
             std::mem::take(&mut self.callable_scope),
@@ -28,7 +33,7 @@ impl<'p> Converter<'p, '_> {
         let program = self.program;
         let signature = program.machine_signature(id)?;
         if signature.has_structural_guarantees() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical machine with a result and a structural guarantee",
             ));
@@ -38,7 +43,7 @@ impl<'p> Converter<'p, '_> {
             id,
             signature
                 .result
-                .ok_or_else(|| unserved(id, "mathematical function without a result"))?,
+                .ok_or_else(|| reject_signature(id, "mathematical function without a result"))?,
         )?;
         let count = formals.len();
         let body = self.body(id)?;
@@ -66,9 +71,9 @@ impl<'p> Converter<'p, '_> {
         if let Some(template) = template.filter(|template| !template.lowered) {
             // A machine generic over machines: its value, read as a term
             // with its contract, under its machine parameters and formals.
-            let value = template
-                .value
-                .ok_or_else(|| unserved(id, "generic mathematical machine without a value"))?;
+            let value = template.value.ok_or_else(|| {
+                reject_signature(id, "generic mathematical machine without a value")
+            })?;
             let (terms, _) = self.operands(id, &template.values, &open, None)?;
             let mut term = terms[value as usize];
             let mut ty = result;
@@ -106,14 +111,14 @@ impl<'p> Converter<'p, '_> {
             Some([measure]) => match measure.kind {
                 ExpressionKind::Slot(slot) if slot < count => Some(slot),
                 _ => {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         id,
                         "mathematical machine ranked on something other than one formal",
                     ));
                 }
             },
             Some(_) => {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "mathematical machine ranked on something other than one formal",
                 ));
@@ -244,7 +249,7 @@ impl<'p> Converter<'p, '_> {
         let data = formals[subject].1;
         let SignatureEntryKind::Data { shape, .. } = &self.signature.entries[data as usize].kind
         else {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical dispatch on a value without cases",
             ));
@@ -276,7 +281,7 @@ impl<'p> Converter<'p, '_> {
             body: landing,
         });
         if arms.len() != shape.cases() {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "mathematical dispatch without exactly one value arm per case",
             ));
@@ -287,13 +292,16 @@ impl<'p> Converter<'p, '_> {
             let (Some((selector, Target::Value(value), _)), None) =
                 (selected.next(), selected.next())
             else {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "mathematical dispatch without exactly one value arm per case",
                 ));
             };
             if selector.condition.is_some() {
-                return Err(unserved(id, "mathematical dispatch on a field value"));
+                return Err(reject_signature(
+                    id,
+                    "mathematical dispatch on a field value",
+                ));
             }
             let arity = shape.arity(case);
             let arena = &mut self.signature.arena;
@@ -430,7 +438,7 @@ impl<'p> Converter<'p, '_> {
                 result
                     .map(|result| (machine, member, subject, result))
                     .ok_or_else(|| {
-                        unserved(machine, "machine of a mutual recursion with no result")
+                        reject_signature(machine, "machine of a mutual recursion with no result")
                     })
             })
             .collect::<Checked<Vec<_>>>()?;
@@ -538,7 +546,7 @@ impl<'p> Converter<'p, '_> {
                         },
                     ] => arms.as_slice(),
                     _ => {
-                        return Err(unserved(
+                        return Err(reject_signature(
                             machine,
                             "machine of a mutual recursion that is not one dispatch on its formal",
                         ));
@@ -546,7 +554,7 @@ impl<'p> Converter<'p, '_> {
                 }
             };
             if machine_arms.len() != at.cases() {
-                return Err(unserved(
+                return Err(reject_signature(
                     machine,
                     "mathematical dispatch without exactly one value arm per case",
                 ));
@@ -558,13 +566,16 @@ impl<'p> Converter<'p, '_> {
                 let (Some((selector, Target::Value(value), _)), None) =
                     (selected.next(), selected.next())
                 else {
-                    return Err(unserved(
+                    return Err(reject_signature(
                         machine,
                         "mathematical dispatch without exactly one value arm per case",
                     ));
                 };
                 if selector.condition.is_some() {
-                    return Err(unserved(machine, "mathematical dispatch on a field value"));
+                    return Err(reject_signature(
+                        machine,
+                        "mathematical dispatch on a field value",
+                    ));
                 }
                 let arity = at.arity(case);
                 let arena = &mut self.signature.arena;
@@ -650,7 +661,9 @@ impl<'p> Converter<'p, '_> {
         let position = group
             .iter()
             .position(|(machine, ..)| *machine == id)
-            .ok_or_else(|| unserved(id, "mutual recursion that does not define its machine"))?;
+            .ok_or_else(|| {
+                reject_signature(id, "mutual recursion that does not define its machine")
+            })?;
         let (_, _, subject, _) = group[position];
         let own = &defined[position];
         let count = own.formals.len();
@@ -690,7 +703,7 @@ impl<'p> Converter<'p, '_> {
         let first = shape.member_entry(data, 0);
         let group = self.mutual_group(id, first, shape.members())?;
         if !group.iter().any(|(machine, ..)| *machine == id) {
-            return Err(unserved(
+            return Err(reject_signature(
                 id,
                 "law by induction over a mutual block of data on a formal it does not dispatch on",
             ));
@@ -707,7 +720,7 @@ impl<'p> Converter<'p, '_> {
                 .iter()
                 .any(|satisfaction| satisfaction.machine == machine);
             if !single || satisfies {
-                return Err(unserved(
+                return Err(reject_signature(
                     machine,
                     "law of a mutual induction that is not one equality of its own",
                 ));
@@ -786,7 +799,7 @@ impl<'p> Converter<'p, '_> {
             .collect();
         for (position, &(machine, member, ..)) in group.iter().enumerate() {
             if self.template(machine).is_some() {
-                return Err(unserved(
+                return Err(reject_signature(
                     machine,
                     "generic machine of a mutual recursion over a block of data",
                 ));
@@ -795,7 +808,7 @@ impl<'p> Converter<'p, '_> {
                 .iter()
                 .any(|(_, other, ..)| *other == member)
             {
-                return Err(unserved(
+                return Err(reject_signature(
                     id,
                     "mutual recursion with two machines over one member of the block",
                 ));

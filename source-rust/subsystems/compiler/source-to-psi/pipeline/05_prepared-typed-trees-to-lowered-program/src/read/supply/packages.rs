@@ -1,6 +1,6 @@
 //! Checks that every field of an existential package uses the same hidden
 //! types before lowering chooses a physical layout.
-use crate::Unserved;
+use crate::publication::identity;
 use crate::source_state::TypedTrees;
 use crate::source_state::data::{DataDefinition, DataMember};
 use crate::source_state::expression::{PackageFieldType, TableStructLiteral};
@@ -32,7 +32,7 @@ pub(in crate::read) fn check_construction<'a>(
     data: &DataDefinition,
     literal: &'a TableStructLiteral,
 ) -> Checked<Option<PackageFields<'a>>> {
-    let invalid = |reason| crate::read::refuse_at(machine, Unserved::Typing(reason));
+    let invalid = |reason| identity(machine, reason);
     if data.package_parameters.is_empty() {
         return if literal.package.is_none() {
             Ok(None)
@@ -270,7 +270,7 @@ impl crate::read::Program<'_> {
         let owner = typed.symbols.get(symbol).parent;
         let identity = typed.package_qualified_type_identity_text(reference);
         if identity.is_empty() {
-            return Err(crate::read::unavailable(
+            return Err(crate::publication::identity(
                 machine,
                 "package witness lacks its nominal identity",
             ));
@@ -319,13 +319,10 @@ impl crate::read::Program<'_> {
         let parameters = typed
             .data_type_parameters
             .span(data.package_parameters)
-            .ok_or_else(|| {
-                crate::read::unavailable(machine, "package schema lost its binder roster")
-            })?;
+            .ok_or_else(|| identity(machine, "package schema lost its binder roster"))?;
         let mut witnesses = Vec::with_capacity(parameters.len());
         for parameter in parameters {
-            let missing =
-                || crate::read::unavailable(machine, "package schema lost its declared witness");
+            let missing = || identity(machine, "package schema lost its declared witness");
             let types = &typed.type_reference_table;
             let reference = types
                 .find_named_type_reference(parameter.symbol)
@@ -473,6 +470,10 @@ mod tests {
             let mut changed = literal(file, file_fields);
             changed.package.as_mut().unwrap().fields[1].symbol = replacement;
             let error = check_construction(&typed, machine, &data, &changed).unwrap_err();
+            assert_eq!(
+                error.reason,
+                terminal_check_tables::RefusalReason::ForeignIdentity
+            );
             assert!(error.detail.contains(expected), "{error:?}");
         }
         for fields in [
@@ -481,6 +482,10 @@ mod tests {
         ] {
             let error =
                 check_construction(&typed, machine, &data, &literal(file, fields)).unwrap_err();
+            assert_eq!(
+                error.reason,
+                terminal_check_tables::RefusalReason::ForeignIdentity
+            );
             assert!(error.detail.contains("witness substitution"), "{error:?}");
         }
     }

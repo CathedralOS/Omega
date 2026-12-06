@@ -1,5 +1,6 @@
 //! Match each closed public method to the body that was prepared for its arguments.
 
+use crate::publication::identity as foreign;
 use crate::read::Program;
 use crate::source_state::machine::Machine;
 use crate::source_state::signature::StateSignature;
@@ -26,17 +27,14 @@ impl<'program> Program<'program> {
                         .then_some(required)
                 })
                 .ok_or_else(|| {
-                    crate::read::unavailable(
-                        context,
-                        "conformance lost its prepared requirement header",
-                    )
+                    foreign(context, "conformance lost its prepared requirement header")
                 })?;
             return Ok(vec![(header, supplied)]);
         }
         if !self.generic_templates.contains(&supplied.symbol) {
             self.generic_templates.push(supplied.symbol);
         }
-        let unavailable = |reason| crate::read::unavailable(context, reason);
+        let defect = |reason| foreign(context, reason);
         let mut members = Vec::new();
         for receipt in typed
             .machine_specializations
@@ -49,7 +47,7 @@ impl<'program> Program<'program> {
                 continue;
             };
             if !typed.requirement_application_matches_contract_scope(closed.symbol, application) {
-                return Err(unavailable(
+                return Err(defect(
                     "the selected method belongs to another trait application",
                 ));
             }
@@ -64,7 +62,7 @@ impl<'program> Program<'program> {
             .windows(2)
             .any(|pair| pair[0].0.symbol == pair[1].0.symbol)
         {
-            return Err(unavailable(
+            return Err(defect(
                 "the selected method has two bodies for the same public arguments",
             ));
         }
@@ -98,9 +96,14 @@ impl<'program> Program<'program> {
         }
         let member_type_parameters = typed.machine_type_parameters(member);
         let member_parameters = typed.machine_callable_parameters(member);
+        let origin = typed.symbols.symbol_source_span(member.symbol).map_or(
+            crate::SourceOrigin::Unpositioned(crate::Unpositioned::ConformanceWitness),
+            crate::SourceOrigin::of,
+        );
         if parameters.len() != member_parameters.len() {
-            return Err(crate::read::unavailable(
+            return Err(crate::reject(
                 context,
+                origin,
                 "the requirement and its implementation declare different numbers of static parameters",
             ));
         }
@@ -143,8 +146,9 @@ impl<'program> Program<'program> {
                     public, private,
                 )
             {
-                return Err(crate::read::unavailable(
+                return Err(crate::reject(
                     context,
+                    origin,
                     "the method implementation gives a public type parameter a different contract",
                 ));
             }
@@ -152,9 +156,7 @@ impl<'program> Program<'program> {
                 .scope
                 .iter()
                 .find_map(|(symbol, ty)| (*symbol == private.symbol).then_some(*ty))
-                .ok_or_else(|| {
-                    crate::read::unavailable(context, "the implementation lost its type parameter")
-                })?;
+                .ok_or_else(|| foreign(context, "the implementation lost its type parameter"))?;
             bindings.push((public.symbol, value));
             let private_reference = typed
                 .type_reference_table
@@ -190,13 +192,14 @@ impl<'program> Program<'program> {
                             .find(|parameter| parameter.symbol == private.symbol)
                             .map(|parameter| &parameter.kind)
                         else {
-                            return Err(crate::read::unavailable(
+                            return Err(foreign(
                                 context,
                                 "the implementation callback lost its declared contract",
                             ));
                         };
                         self.match_method_callback(
                             context,
+                            origin,
                             public.symbol,
                             private.symbol,
                             required,
@@ -205,8 +208,9 @@ impl<'program> Program<'program> {
                     }
                     (TypeParameterKind::Machine { .. }, _)
                     | (_, TypeParameterKind::Machine { .. }) => {
-                        return Err(crate::read::unavailable(
+                        return Err(crate::reject(
                             context,
+                            origin,
                             "the method and its requirement disagree on a callable parameter",
                         ));
                     }
@@ -248,16 +252,18 @@ impl<'program> Program<'program> {
                             }
                         }
                         if !arguments_match {
-                            return Err(crate::read::unavailable(
+                            return Err(crate::reject(
                                 context,
+                                origin,
                                 "the method and its requirement disagree on an implementation evidence bound",
                             ));
                         }
                     }
                     (TypeParameterKind::Implementation, _)
                     | (_, TypeParameterKind::Implementation) => {
-                        return Err(crate::read::unavailable(
+                        return Err(crate::reject(
                             context,
+                            origin,
                             "the method and its requirement disagree on an implementation parameter",
                         ));
                     }
@@ -265,8 +271,9 @@ impl<'program> Program<'program> {
                 }
             }
             if required.conformance_bounds.len() != member.conformance_bounds.len() {
-                return Err(crate::read::unavailable(
+                return Err(crate::reject(
                     context,
+                    origin,
                     "the method and its requirement declare different conformance bounds",
                 ));
             }
@@ -286,6 +293,7 @@ impl<'program> Program<'program> {
     fn match_method_callback(
         &mut self,
         context: MachineId,
+        origin: crate::SourceOrigin,
         public_parameter: SymbolHandle,
         private_parameter: SymbolHandle,
         required: &'program crate::source_state::data::MachineParameterContract,
@@ -340,8 +348,9 @@ impl<'program> Program<'program> {
             _ => false,
         };
         if !same_nominal {
-            return Err(crate::read::unavailable(
+            return Err(crate::reject(
                 context,
+                origin,
                 "the method and its requirement need the same nominal callback selection",
             ));
         }
@@ -350,11 +359,10 @@ impl<'program> Program<'program> {
                 .machine_parameter_contract_view(contract)
                 .map(|view| view.signature())
         };
-        let required = signature(required).ok_or_else(|| {
-            crate::read::unavailable(context, "the public callback has no checked contract")
-        })?;
+        let required = signature(required)
+            .ok_or_else(|| foreign(context, "the public callback has no checked contract"))?;
         let implementation = signature(implementation).ok_or_else(|| {
-            crate::read::unavailable(
+            foreign(
                 context,
                 "the implementation callback has no checked contract",
             )
@@ -408,8 +416,9 @@ impl<'program> Program<'program> {
             || required.service_reach_is_installation_bound
                 != implementation.service_reach_is_installation_bound
         {
-            return Err(crate::read::unavailable(
+            return Err(crate::reject(
                 context,
+                origin,
                 "the method requires a different callback contract from its public requirement",
             ));
         }
@@ -473,9 +482,9 @@ impl<'program> Program<'program> {
         template: SymbolHandle,
     ) -> Checked<Option<&'program StateSignature>> {
         let typed = self.typed;
-        let unavailable = |reason| crate::read::unavailable(id, reason);
+        let defect = |reason| foreign(id, reason);
         let Some(crate::source_state::MachineInstantiation::Specialization(receipt)) =
-            typed.machine_instantiation(machine).map_err(unavailable)?
+            typed.machine_instantiation(machine).map_err(defect)?
         else {
             return Ok(None);
         };
@@ -483,7 +492,7 @@ impl<'program> Program<'program> {
             .expression_table
             .static_machine_application_is_valid(receipt.binding_application)
         {
-            return Err(unavailable("the selected method lost its static arguments"));
+            return Err(defect("the selected method lost its static arguments"));
         }
         let actual = typed
             .expression_table
@@ -494,9 +503,9 @@ impl<'program> Program<'program> {
         };
         typed
             .specialization_binding_declaration(receipt)
-            .map_err(unavailable)?;
+            .map_err(defect)?;
         if closed.template != template || actual.binding_declaration != receipt.template {
-            return Err(unavailable(
+            return Err(defect(
                 "the selected method belongs to another requirement or implementation",
             ));
         }
@@ -505,7 +514,7 @@ impl<'program> Program<'program> {
                 closed.signature.symbol,
                 closed.application,
             )
-            .map_err(unavailable)?;
+            .map_err(defect)?;
         let public = typed
             .expression_table
             .static_machine_application(closed.application);
@@ -516,19 +525,19 @@ impl<'program> Program<'program> {
             .expression_table
             .static_machine_application_bindings(receipt.binding_application);
         if bindings.len() != arguments.len() {
-            return Err(unavailable(
+            return Err(defect(
                 "the selected method and its public requirement take different numbers of arguments",
             ));
         }
         let template_machine = typed
             .machine_by_symbol(receipt.template)
-            .ok_or_else(|| unavailable("the selected method lost its template declaration"))?;
+            .ok_or_else(|| defect("the selected method lost its template declaration"))?;
         let template_parameters = typed.machine_callable_parameters(template_machine);
         for (binding, argument) in bindings.iter().zip(arguments) {
             let parameter = template_parameters
                 .iter()
                 .find(|parameter| parameter.symbol == binding.parameter)
-                .ok_or_else(|| unavailable("the selected method lost its declared parameter"))?;
+                .ok_or_else(|| defect("the selected method lost its declared parameter"))?;
             if !typed.static_binding_matches_argument(
                 &parameter.kind,
                 &binding.value,
@@ -536,7 +545,7 @@ impl<'program> Program<'program> {
                 public.lexical_owner,
                 actual.lexical_owner,
             ) {
-                return Err(unavailable(
+                return Err(defect(
                     "the selected method has a different argument for a public requirement parameter",
                 ));
             }
@@ -583,7 +592,7 @@ impl<'program> Program<'program> {
                 .is_some_and(|closed| closed.symbol == target)
             {
                 if selected.is_some_and(|known| known != receipt.instance) {
-                    return Err(crate::read::unavailable(
+                    return Err(foreign(
                         id,
                         "the selected member has two bodies for the same public arguments",
                     ));

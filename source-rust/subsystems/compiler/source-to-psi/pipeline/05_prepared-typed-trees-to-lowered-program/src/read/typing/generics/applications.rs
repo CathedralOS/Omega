@@ -2,6 +2,7 @@
 //! of whether the declaration combines types, value consts or schema consts.
 
 use crate::body::ValueType;
+use crate::publication::identity as foreign;
 use crate::read::Program;
 use crate::source_state::trait_definition::AppliedTraitScope;
 use semantic_vocabulary::{MachineId, ScalarTerm};
@@ -87,14 +88,15 @@ impl<'source> Program<'source> {
         } else if let Some((_, method)) = typed.trait_machine_signature(target) {
             typed.state_signature_type_parameters(method)
         } else {
-            return Err(unavailable("generic application has no actual callee"));
+            return Err(foreign(id, "generic application has no actual callee"));
         };
         let source = if application.is_valid() {
             if !typed
                 .expression_table
                 .static_machine_application_is_valid(application)
             {
-                return Err(unavailable(
+                return Err(foreign(
+                    id,
                     "generic application has a stale retained source",
                 ));
             }
@@ -147,12 +149,14 @@ impl<'source> Program<'source> {
         if source.is_some_and(|source| {
             arguments.len() != source.arguments.len() || bindings.len() != source.bindings.len()
         }) {
-            return Err(unavailable(
+            return Err(foreign(
+                id,
                 "generic application has a stale argument or binding span",
             ));
         }
         if !authored.is_empty() && authored != arguments {
-            return Err(unavailable(
+            return Err(foreign(
+                id,
                 "generic actuals differ from their retained source tuple",
             ));
         }
@@ -208,19 +212,21 @@ impl<'source> Program<'source> {
                 || arguments.len() != parameters.len()
                 || bindings.len() != parameters.len())
         {
-            return Err(unavailable(
+            return Err(foreign(
+                id,
                 "generic application has no complete exact binder tuple",
             ));
         }
         let mut retained = arena::HandleKeyMap::<SymbolHandle, _>::default();
         for binding in bindings {
             if !typed.symbols.symbols().nodes().is_valid(binding.parameter) {
-                return Err(unavailable(
+                return Err(foreign(
+                    id,
                     "generic application has a foreign retained binder",
                 ));
             }
             if retained.insert(binding.parameter, binding).is_some() {
-                return Err(unavailable("generic application repeats a retained binder"));
+                return Err(foreign(id, "generic application repeats a retained binder"));
             }
         }
         if !inherited
@@ -228,7 +234,7 @@ impl<'source> Program<'source> {
                 .iter()
                 .any(|parameter| !retained.contains_key(&parameter.symbol))
         {
-            return Err(unavailable("generic application lost a declared binder"));
+            return Err(foreign(id, "generic application lost a declared binder"));
         }
         Ok(ApplicationBindings {
             lexical_owner: source.map_or(caller, |source| source.lexical_owner),
@@ -304,7 +310,10 @@ impl<'source> Program<'source> {
                     _ => None,
                 })
                 .ok_or_else(|| {
-                    unavailable("structural static argument is outside the caller's telescope")
+                    foreign(
+                        id,
+                        "structural static argument is outside the caller's telescope",
+                    )
                 })?;
             if typed.normalized_type_identity(supplied)
                 != typed.normalized_type_identity(type_reference)
@@ -327,7 +336,7 @@ impl<'source> Program<'source> {
                         && input.owner == id
                         && input.scalar_type == scalar_type
                 })
-                .ok_or_else(|| unavailable("inherited scalar Const lost its exact caller input"))?;
+                .ok_or_else(|| foreign(id, "inherited scalar Const lost its exact caller input"))?;
             semantic_vocabulary::ScalarTerm::value(input.value, scalar_type)
         }))
     }
@@ -374,20 +383,21 @@ impl<'source> Program<'source> {
                         })
                         .map(|(formal, _)| formal.proof_position)
                         .ok_or_else(|| {
-                            unavailable("forwarded theorem has no exact caller formal")
+                            foreign(id, "forwarded theorem has no exact caller formal")
                         })?;
                     proofs.push(crate::body::ProofSupply::plain(
                         terminal_psi::TheoremSource::Formal(formal),
                     ));
                 } else {
                     let binding = retained.get(&parameter.symbol).ok_or_else(|| {
-                        unavailable("proof parameter has no unique explicit actual")
+                        foreign(id, "proof parameter has no unique explicit actual")
                     })?;
                     let crate::source_state::static_applications::StaticMachineBindingValue::Proof(
                         argument,
                     ) = &binding.value
                     else {
-                        return Err(unavailable(
+                        return Err(foreign(
+                            id,
                             "proof parameter was supplied with an executable or type binding",
                         ));
                     };
@@ -399,19 +409,21 @@ impl<'source> Program<'source> {
                 &parameter.kind
             {
                 if typed.machine_parameter_contract_view(contract).is_none() {
-                    return Err(unavailable(
+                    return Err(foreign(
+                        id,
                         "generic callable lost its complete declared contract",
                     ));
                 }
                 if !inherited {
                     let binding = retained.get(&parameter.symbol).ok_or_else(|| {
-                        unavailable("callable parameter has no unique retained actual")
+                        foreign(id, "callable parameter has no unique retained actual")
                     })?;
                     let crate::source_state::static_applications::StaticMachineBindingValue::Machine(
                         argument,
                     ) = &binding.value
                     else {
-                        return Err(unavailable(
+                        return Err(foreign(
+                            id,
                             "callable parameter was supplied with another binding kind",
                         ));
                     };
@@ -425,17 +437,18 @@ impl<'source> Program<'source> {
                         .iter()
                         .find_map(|(binder, value)| (*binder == parameter.symbol).then_some(*value))
                         .ok_or_else(|| {
-                            unavailable("inherited type lost its exact caller binding")
+                            foreign(id, "inherited type lost its exact caller binding")
                         })?
                 } else {
                     let binding = retained.get(&parameter.symbol).ok_or_else(|| {
-                        unavailable("type parameter has no unique retained actual")
+                        foreign(id, "type parameter has no unique retained actual")
                     })?;
                     let crate::source_state::static_applications::StaticMachineBindingValue::Type(
                         reference,
                     ) = binding.value
                     else {
-                        return Err(unavailable(
+                        return Err(foreign(
+                            id,
                             "type parameter was supplied with another binding kind",
                         ));
                     };
@@ -458,12 +471,13 @@ impl<'source> Program<'source> {
             } else {
                 let binding = retained
                     .get(&parameter.symbol)
-                    .ok_or_else(|| unavailable("Const parameter has no unique retained actual"))?;
+                    .ok_or_else(|| foreign(id, "Const parameter has no unique retained actual"))?;
                 let crate::source_state::static_applications::StaticMachineBindingValue::Const(
                     reference,
                 ) = binding.value
                 else {
-                    return Err(unavailable(
+                    return Err(foreign(
+                        id,
                         "Const parameter was supplied with another binding kind",
                     ));
                 };
@@ -471,7 +485,7 @@ impl<'source> Program<'source> {
                     .type_reference_table
                     .contains_type_reference(reference)
                 {
-                    return Err(unavailable("Const actual has a stale value reference"));
+                    return Err(foreign(id, "Const actual has a stale value reference"));
                 }
                 Some(reference)
             };
@@ -484,10 +498,10 @@ impl<'source> Program<'source> {
                 } // The exact same source value, already formed above.
                 let expected_application = record.account.application.clone();
                 let actual_ref =
-                    reference.ok_or_else(|| unavailable("record actual lost its reference"))?;
+                    reference.ok_or_else(|| foreign(id, "record actual lost its reference"))?;
                 let operand = typed
                     .static_operand_from_type_reference(actual_ref)
-                    .map_err(unavailable)?;
+                    .map_err(|reason| foreign(id, reason))?;
                 let (actual, actual_scope) =
                     if let Some(binding) = self.record_parameter(operand.symbol) {
                         if !typed
@@ -495,7 +509,8 @@ impl<'source> Program<'source> {
                             .iter()
                             .any(|parameter| parameter.symbol == operand.symbol)
                         {
-                            return Err(unavailable(
+                            return Err(foreign(
+                                id,
                                 "forwarded record is outside the caller's exact telescope",
                             ));
                         }
@@ -518,7 +533,7 @@ impl<'source> Program<'source> {
                             .and_then(|scope| scope.portable_application_identity(typed))
                             .and_then(|identity| typed.type_identity_text(identity))
                             .ok_or_else(|| {
-                                unavailable("record actual lost its exact schema application")
+                                foreign(id, "record actual lost its exact schema application")
                             })?;
                         (identity, scope)
                     };
@@ -675,9 +690,37 @@ impl<'source> Program<'source> {
                     };
                     identity(target, binding.parameter.as_str())
                         .zip(identity(caller, binding.argument.as_str()))
-                        .ok_or_else(|| unavailable("record actual names an undeclared lifetime"))
+                        .ok_or_else(|| foreign(id, "record actual names an undeclared lifetime"))
                 })
                 .collect::<Checked<_>>()?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::static_applications::StaticMachineApplicationHandle;
+    use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn missing_callee_refuses_as_foreign_identity() {
+        let typed = TypedTrees::default();
+        let program = Program::new(&typed, false);
+        let id = MachineId::new(1).expect("nonzero machine id");
+
+        let refused = program
+            .application_bindings(
+                id,
+                SymbolHandle::invalid(),
+                SymbolHandle::invalid(),
+                StaticMachineApplicationHandle::invalid(),
+                &[],
+            )
+            .err()
+            .expect("missing generic callee must refuse as ForeignIdentity");
+        assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(refused.detail, "generic application has no actual callee");
     }
 }

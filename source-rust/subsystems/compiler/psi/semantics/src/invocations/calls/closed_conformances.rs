@@ -784,7 +784,7 @@ pub(crate) fn identity_package(
             Ok(())
         }
         fn embedded_name(&mut self, _: &str) -> Result<(), TypeIdentityVisitError> {
-            Err(TypeIdentityVisitError::UnsupportedEmbeddedName)
+            Err(TypeIdentityVisitError::MalformedIdentity)
         }
     }
     let text = identities
@@ -1477,4 +1477,54 @@ pub fn static_application_order_key<'a>(
         arguments,
         commitment: application.application_commitment,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identity_package_resolves_single_owner_and_refuses_embedded_or_duplicate_owners() {
+        let mut builder = terminal_psi::TerminalIdentityTableBuilder::default();
+        let pkg = builder.intern(&format!(
+            "nominal(package-owner(32:{}),path(Widget))",
+            "22".repeat(32)
+        ));
+        let toolchain = builder.intern(&application_identity::type_identity::encoding::compound(
+            application_identity::type_identity::vocabulary::NameForm::Nominal,
+            [
+                application_identity::type_identity::encoding::byte_atom(
+                    application_identity::type_identity::vocabulary::OwnerForm::ToolchainSource,
+                    &[0x33; 32],
+                ),
+                application_identity::type_identity::encoding::atom(
+                    application_identity::type_identity::vocabulary::Label::Path,
+                    "CoreType",
+                ),
+            ],
+        ));
+        let duplicate = builder.intern(&format!(
+            "generic(nominal(package-owner(32:{}),path(Box)),[nominal(package-owner(32:{}),path(Item))])",
+            "22".repeat(32),
+            "44".repeat(32)
+        ));
+        let embedded = builder.intern("named(name(Widget))");
+        let table = builder.build();
+
+        assert_eq!(
+            identity_package(&table, pkg),
+            Ok(semantic_vocabulary::PackageKeyIdentity::from_digest(
+                [0x22; 32]
+            ))
+        );
+        assert_eq!(identity_package(&table, toolchain), Ok(None));
+        assert_eq!(
+            identity_package(&table, duplicate),
+            Err("selected declaration lost its exact canonical package owner")
+        );
+        assert_eq!(
+            identity_package(&table, embedded),
+            Err("selected declaration lost its exact canonical package owner")
+        );
+    }
 }

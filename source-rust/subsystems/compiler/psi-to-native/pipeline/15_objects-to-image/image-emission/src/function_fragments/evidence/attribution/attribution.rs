@@ -74,7 +74,9 @@ pub(super) fn produce_current(
                     ));
                 }
             }
-            Control::EliminateEmpty { psi_edge } | Control::Crash { psi_edge, .. } => {
+            Control::EliminateEmpty { psi_edge }
+            | Control::Crash { psi_edge, .. }
+            | Control::PrivilegeExit { psi_edge } => {
                 push(SemanticCodeSite::Edge(*psi_edge), offset, length)?
             }
             Control::HostedExitProcess { completion_edge } => {
@@ -253,7 +255,9 @@ pub(super) fn validate_current(
                 }
                 Vec::new()
             }
-            Control::EliminateEmpty { psi_edge } | Control::Crash { psi_edge, .. } => {
+            Control::EliminateEmpty { psi_edge }
+            | Control::Crash { psi_edge, .. }
+            | Control::PrivilegeExit { psi_edge } => {
                 vec![*psi_edge]
             }
             Control::HostedExitProcess { completion_edge } => vec![*completion_edge],
@@ -486,9 +490,9 @@ fn supports(
         }
         SemanticCodeSite::Edge(edge) => match &instruction.control {
             Control::OperationTrap { .. } => false,
-            Control::EliminateEmpty { psi_edge } | Control::Crash { psi_edge, .. } => {
-                ordinary && edge == *psi_edge
-            }
+            Control::EliminateEmpty { psi_edge }
+            | Control::Crash { psi_edge, .. }
+            | Control::PrivilegeExit { psi_edge } => ordinary && edge == *psi_edge,
             Control::HostedExitProcess { completion_edge } => edge == *completion_edge && ordinary,
             Control::Return { psi_return_edge } => ordinary && edge == *psi_return_edge,
             Control::Jump { successor } => {

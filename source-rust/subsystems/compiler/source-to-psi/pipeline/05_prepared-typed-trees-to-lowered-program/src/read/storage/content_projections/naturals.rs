@@ -20,6 +20,7 @@ impl Program<'_> {
     ) -> Checked<ContentProjectionScalar> {
         let typed = self.typed;
         let table = &typed.expression_table;
+        let identity = |what: &'static str| crate::publication::identity(id, what);
         let unsupported = || {
             refuse_at(
                 id,
@@ -29,13 +30,13 @@ impl Program<'_> {
             )
         };
         if !table.expression_is_valid(expression) {
-            return Err(unsupported());
+            return Err(identity("content natural expression is outside its table"));
         }
         match table.expression(expression) {
             ExpressionNode::Name(name) if !name.static_application.is_valid() => {
                 let variant = name.symbol;
                 if !variant.is_valid() {
-                    return Err(unsupported());
+                    return Err(identity("content natural name has no resolved symbol"));
                 }
                 let nat = typed.symbols.get(variant).parent;
                 if typed.core_vocabulary(nat) != Some(CoreVocabulary::ProofNatural) {
@@ -43,7 +44,7 @@ impl Program<'_> {
                 }
                 let data = typed
                     .unique_data_definition_by_symbol(nat)
-                    .ok_or_else(unsupported)?;
+                    .ok_or_else(|| identity("proof natural lost its data declaration"))?;
                 if !typed.data_members(data).iter().any(|member| matches!(member, DataMember::Variant(case)
                     if case.symbol == variant && case.name.as_str() == "Zero" && case.payload.is_empty())) {
                     return Err(unsupported());
@@ -65,7 +66,7 @@ impl Program<'_> {
                 }
                 let data = typed
                     .unique_data_definition_by_symbol(literal.type_symbol)
-                    .ok_or_else(unsupported)?;
+                    .ok_or_else(|| identity("proof natural literal lost its data declaration"))?;
                 let case = typed
                     .data_members(data)
                     .iter()
@@ -75,7 +76,9 @@ impl Program<'_> {
                         }
                         _ => None,
                     })
-                    .ok_or_else(unsupported)?;
+                    .ok_or_else(|| {
+                        identity("proof natural literal lost its variant declaration")
+                    })?;
                 let fields = table.struct_fields(literal.fields);
                 match case.name.as_str() {
                     "Zero" if fields.is_empty() && case.payload.is_empty() => {
@@ -83,14 +86,18 @@ impl Program<'_> {
                     }
                     "Succ" => {
                         let Some([declared]) = typed.data_payload_fields(case).as_array() else {
-                            return Err(unsupported());
+                            return Err(identity("proof natural Succ lost its payload field"));
                         };
                         let [written] = fields else {
-                            return Err(unsupported());
+                            return Err(identity(
+                                "proof natural Succ literal needs its single payload field",
+                            ));
                         };
                         if written.field_symbol != declared.symbol || written.name != declared.name
                         {
-                            return Err(unsupported());
+                            return Err(identity(
+                                "proof natural Succ literal names another payload field",
+                            ));
                         }
                         Ok(ContentProjectionScalar::Successor(Box::new(
                             self.content_natural(id, written.value, subject, entry, carrier)?,
@@ -258,12 +265,20 @@ impl Program<'_> {
                         .fields()
                         .iter()
                         .find(|part| part.id == field)
-                        .ok_or_else(missing)?;
+                        .ok_or_else(|| {
+                            crate::publication::identity(
+                                id,
+                                "content projection field is outside its declared carrier",
+                            )
+                        })?;
                     names.push(field.identity.clone());
                     value = field.value_type;
                 }
                 if !matches!(value, ValueType::Scalar(ScalarType::Integer(ty),_) if ty==integer) {
-                    return Err(missing());
+                    return Err(crate::publication::identity(
+                        id,
+                        "content projection field changed its scalar integer type",
+                    ));
                 }
                 ContentProjectionScalar::RuntimeScalarEmbedding(names)
             }

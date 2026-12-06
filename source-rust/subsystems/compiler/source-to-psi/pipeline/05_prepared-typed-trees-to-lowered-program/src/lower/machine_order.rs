@@ -809,14 +809,19 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
             for &index in &wave {
                 let id = module.machines[index].id;
                 let planned = advance[index].take().expect("wave entry is present");
-                if apply(
+                match apply(
                     &mut module.machines[index],
                     &module.types.structural_types,
                     planned,
-                )? == ApplyOutcome::AffectsCallers
-                {
-                    mutated.insert(id);
-                    dirty_slots.push(index);
+                )? {
+                    ApplyOutcome::Unchanged => {}
+                    ApplyOutcome::LocalOnly => {
+                        dirty_slots.push(index);
+                    }
+                    ApplyOutcome::AffectsCallers => {
+                        mutated.insert(id);
+                        dirty_slots.push(index);
+                    }
                 }
                 unapplied.remove(id);
             }
@@ -849,16 +854,21 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
             let id = machine.id;
             let slot = ordinal;
             ordinal += 1;
-            if apply(
+            match apply(
                 &mut module.machines[slot],
                 &module.types.structural_types,
                 next,
-            )? == ApplyOutcome::AffectsCallers
-            {
-                if let Err(position) = changed.binary_search(&id) {
-                    changed.insert(position, id);
+            )? {
+                ApplyOutcome::Unchanged => {}
+                ApplyOutcome::LocalOnly => {
+                    dirty_slots.push(slot);
                 }
-                dirty_slots.push(slot);
+                ApplyOutcome::AffectsCallers => {
+                    if let Err(position) = changed.binary_search(&id) {
+                        changed.insert(position, id);
+                    }
+                    dirty_slots.push(slot);
+                }
             }
         }
         if ordinal >= count {
@@ -908,6 +918,7 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         dirty_slots.clear();
         for (slot, edited) in local_edits {
             module.machines[slot] = edited;
+            dirty_slots.push(slot);
         }
         if let Some((slot, applied)) = edit {
             let id = applied.id;
@@ -973,6 +984,77 @@ impl WalkRefusal {
             Construct::Operation(at) => sources.operations.get(at).copied(),
             Construct::Edge(at) => sources.edges.get(at).copied(),
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use terminal_psi::{MachineContract, TerminalMachine, TerminalModule};
+
+    fn empty_machine(raw: u64) -> TerminalMachine {
+        let id = MachineId::new(raw).unwrap();
+        TerminalMachine {
+            call_formations: Vec::new(),
+            assembly_target_requirement: Default::default(),
+            id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: semantic_vocabulary::BlockId::new(1).unwrap(),
+            blocks: Vec::new(),
+            contract: MachineContract::empty(semantic_vocabulary::ContractId::new(raw).unwrap()),
+        }
+    }
+
+    #[test]
+    fn local_only_edits_record_dirty_slots_without_replanning_callers() {
+        let caller_id = MachineId::new(1).unwrap();
+        let callee_id = MachineId::new(2).unwrap();
+        for parallel in [false, true] {
+            let mut module = TerminalModule::declarations();
+            module.machines.push(empty_machine(1));
+            module.machines.push(empty_machine(2));
+            let caller_plans = AtomicUsize::new(0);
+            let (_, dirty) = plan_then_apply_speculative_outcomes(
+                &mut module,
+                &[],
+                parallel,
+                None,
+                &[],
+                |_walks, machine| {
+                    if machine.id == caller_id {
+                        caller_plans.fetch_add(1, Ordering::Relaxed);
+                        vec![caller_id, callee_id]
+                    } else {
+                        vec![callee_id]
+                    }
+                },
+                |reads| Some(reads.as_slice()),
+                |machine, _| -> Result<ApplyOutcome, ()> {
+                    if machine.id == callee_id {
+                        Ok(ApplyOutcome::LocalOnly)
+                    } else {
+                        Ok(ApplyOutcome::Unchanged)
+                    }
+                },
+            )
+            .expect("planning succeeds");
+            assert_eq!(
+                caller_plans.load(Ordering::Relaxed),
+                1,
+                "LocalOnly edit must not force callers to re-plan (parallel={parallel})"
+            );
+            assert!(
+                dirty.contains(&1),
+                "LocalOnly edit must invalidate the edited machine slot in carried analyses (parallel={parallel}): {dirty:?}"
+            );
         }
     }
 }
