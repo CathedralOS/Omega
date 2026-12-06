@@ -132,6 +132,13 @@ impl<'a> DescriptorAnalysis<'a> {
             .collect()
     }
 
+    /// True when complete replay of `identity` succeeded and observed no normal exit.
+    pub fn has_no_normal_body_observation(&mut self, identity: MachineId) -> bool {
+        self.replay
+            .summary(identity, 0)
+            .is_some_and(|summary| summary.result.is_unobserved())
+    }
+
     pub fn result_contents(
         &mut self,
         module: &terminal_psi::TerminalModule,

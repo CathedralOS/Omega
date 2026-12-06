@@ -2198,9 +2198,9 @@ machine entry() -> u32 reaches TicketBridge {
     );
 }
 
-/// An exact-machine issuer establishes its result only through a written
-/// cast (authority.md, "Establishment routes"): its `ensures` is an
-/// obligation, not evidence, and a body without the cast is rejected.
+/// An exact-machine issuer establishes its own declared result provenance on a
+/// bare result (authority.md, "Requirement and exact-machine routes"), while an
+/// unlisted machine returning a bare result without a cast is rejected.
 #[test]
 fn a_routed_result_without_its_cast_is_rejected() {
     let text = r#"
@@ -2220,16 +2220,34 @@ machine entry() -> u32 { default_folder().id }
         matches!(accepted, Ok(RouteVerdict::Accepted(_))),
         "{accepted:?}"
     );
-    let uncast = text.replace(
+    // The authorized exact machine also establishes provenance on a bare result.
+    let bare_exact = text.replace(
         "let issued: Folder in Writable = Folder { id: 3u32 } as +Writable;\n    issued as -Writable",
         "Folder { id: 3u32 }",
     );
-    assert_ne!(uncast, text);
-    let typed = boundary_calls::typed(&uncast);
+    assert_ne!(bare_exact, text);
+    let typed = boundary_calls::typed(&bare_exact);
+    let accepted = entryless::judged_typed_result(&typed, false);
+    assert!(
+        matches!(accepted, Ok(RouteVerdict::Accepted(_))),
+        "exact issuer bare result: {accepted:?}"
+    );
+    // An unlisted machine is not authorized by `IssuedBy<callable(default_folder)>`
+    // and is rejected at its own body when returning a bare result.
+    let unlisted = r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Folder { id: u32; }
+domain Folder::Writable access |layout|::IssuedBy<|reflect|::callable(default_folder)>;
+machine default_folder() -> Folder ensures result in Writable { Folder { id: 3u32 } }
+machine other_folder() -> Folder ensures result in Writable { Folder { id: 3u32 } }
+machine entry() -> u32 { other_folder().id }
+"#;
+    let typed = boundary_calls::typed(unlisted);
     let violation = routed_result_violation(
         entryless::judged_typed_result(&typed, false),
-        "uncast issuer",
+        "unlisted issuer",
     );
-    let issuer = uncast.find("machine default_folder").unwrap() + "machine ".len();
-    assert_eq!(violation.site.unwrap().span.start, issuer, "{violation:?}");
+    let other = unlisted.find("machine other_folder").unwrap() + "machine ".len();
+    assert_eq!(violation.site.unwrap().span.start, other, "{violation:?}");
 }

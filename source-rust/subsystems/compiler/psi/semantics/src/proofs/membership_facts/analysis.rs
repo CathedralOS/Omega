@@ -144,8 +144,10 @@ pub(super) fn observed_defaults(
 }
 
 pub(super) fn returned_binding(
+    module: &TerminalModule,
     machine: &TerminalMachine,
     terminator: &terminal_psi::Terminator,
+    inhabitation: &mut Option<crate::inhabitation::Inhabitation>,
 ) -> Judged<Option<SubjectBinding>> {
     Ok(match (terminator, &machine.result) {
         (
@@ -159,19 +161,51 @@ pub(super) fn returned_binding(
         (
             terminal_psi::Terminator::ReturnStructural { source, .. },
             terminal_psi::TerminalMachineResult::Structural(result),
-        ) => Some(SubjectBinding::Structural {
-            formal: result.place,
-            carrier: result.structural_type,
-            actual: DescriptorLocation::whole(*source),
-        }),
+        ) if machine.structural_place_type(*source) == Some(result.structural_type) => {
+            Some(SubjectBinding::Structural {
+                formal: result.place,
+                carrier: result.structural_type,
+                actual: DescriptorLocation::whole(*source),
+            })
+        }
         (
             terminal_psi::Terminator::ReturnUnit { .. },
             terminal_psi::TerminalMachineResult::Unit,
         ) => Some(SubjectBinding::Unit),
+        (terminal_psi::Terminator::ReturnStructural { .. }, _) => {
+            // Match `ReturnSources::validate_return`: an owned `ProvedEmpty`
+            // value ends control without completing normally with the declared
+            // result type.
+            let query = match inhabitation {
+                Some(query) => query,
+                None => inhabitation.insert(
+                    crate::inhabitation::Inhabitation::prepare(
+                        &crate::inhabitation::TerminalContracts::new(
+                            module.types.structural_types.iter(),
+                        ),
+                    )
+                    .map_err(|_| {
+                        unavailable(
+                            machine.id,
+                            "membership completion has no valid inhabitation table",
+                        )
+                    })?,
+                ),
+            };
+            let uninhabited = crate::normal_completion::ReturnSources::new(machine)
+                .and_then(|sources| sources.is_uninhabited_return(terminator, query))
+                .map_err(|detail| unavailable(machine.id, detail))?;
+            if uninhabited {
+                None
+            } else {
+                return Err(unavailable(
+                    machine.id,
+                    "membership completion differs from its declared result",
+                ));
+            }
+        }
         (
-            terminal_psi::Terminator::Return { .. }
-            | terminal_psi::Terminator::ReturnStructural { .. }
-            | terminal_psi::Terminator::ReturnUnit { .. },
+            terminal_psi::Terminator::Return { .. } | terminal_psi::Terminator::ReturnUnit { .. },
             _,
         ) => {
             return Err(unavailable(
@@ -459,6 +493,7 @@ pub(super) fn analyze_observations(
     }
     let mut storage =
         DescriptorAnalysis::with_reference_slots(&module.types.structural_types, &graphs);
+    let mut inhabitation = None;
     for machine in &module.machines {
         if bodies.binary_search(&machine.id).is_err() {
             continue;
@@ -581,7 +616,9 @@ pub(super) fn analyze_observations(
             for edge in block.terminator.edges() {
                 machine_facts.edges.push((edge, cut));
             }
-            if let Some(binding) = returned_binding(machine, &block.terminator)? {
+            if let Some(binding) =
+                returned_binding(module, machine, &block.terminator, &mut inhabitation)?
+            {
                 returns.insert(cut, binding);
             }
         }
