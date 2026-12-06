@@ -20,7 +20,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> done(main)
         }
     }
-    machine row(main: @mutable Main, input: @|input|::Input, position: i32 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
+    machine row(main: @mutable Main, input: @|input|::Input, position: i32 in |numeric_policy|::Wrapping)
+    requires position >= 6 && position < 22
+    terminates? crashes? Trap {
         mutable result: |equilibrium|::Equilibrium;
         |equilibrium|::solve(input, input.values[position as - |numeric_policy|::Wrapping], @mutable result);
         |report|::report(input.values[position as - |numeric_policy|::Wrapping], @result);
