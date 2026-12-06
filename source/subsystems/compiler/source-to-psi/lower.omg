@@ -16705,10 +16705,11 @@ requires at_i < 4088 terminates? {
         }
     }
     machine eval_slice_rhs(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, rhs_i: u64, ety: u16, is_mut: bool, mut_flag: u8, n_pos: u64, n_len: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
-        let is_at_fld: bool = rhs_i < 4090 && tok_kind(ts, rhs_i) == |lex|::TOK_AT
-            && ((tok_kind(ts, rhs_i + 1) == |lex|::TOK_IDENT && tok_kind(ts, rhs_i + 2) == |lex|::TOK_DOT)
-                || (tok_kind(ts, rhs_i + 1) == |lex|::TOK_MUTABLE && tok_kind(ts, rhs_i + 2) == |lex|::TOK_IDENT && tok_kind(ts, rhs_i + 3) == |lex|::TOK_DOT));
-        let res: ExprResult = match is_at_fld {
+        let mutable_rhs: bool = rhs_i < 4090 && tok_kind(ts, rhs_i + 1) == |lex|::TOK_MUTABLE;
+        let start: u64 = match rhs_i < 4090 && mutable_rhs { true -> rhs_i + 2, _ -> match rhs_i < 4090 { true -> rhs_i + 1, _ -> 0 } };
+        let projected: bool = start > 0 && start < 4093 && tok_kind(ts, rhs_i) == |lex|::TOK_AT && mutable_rhs == is_mut
+            && (tok_kind(ts, start) == |lex|::TOK_LPAREN || (tok_kind(ts, start) == |lex|::TOK_IDENT && tok_kind(ts, start + 1) == |lex|::TOK_DOT));
+        let res: ExprResult = match projected {
             true -> lower_borrow_expr(src, prog, ts, rhs_i, base, |fir|::TY_SLICE, ir),
             _ -> match tok_kind(ts, rhs_i) == |lex|::TOK_AT || tok_kind(ts, rhs_i) == |lex|::TOK_STRING {
                 true -> lower_slice_arg(src, prog, ts, rhs_i, ety, is_mut, base, ir),
