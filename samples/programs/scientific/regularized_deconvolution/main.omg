@@ -34,11 +34,15 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine kernel(application: @mutable Application) blocks? terminates? {
         transition application.index >= 0 && application.index < application.width && application.index < 5 { true -> blocks? read_kernel(application), _ -> blocks? normalized(application) }
     }
-    machine read_kernel(application: @mutable Application) blocks? terminates? {
+    machine read_kernel(application: @mutable Application) blocks? terminates?
+    requires application.index >= 0 && application.index < 5
+    {
         let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition value.valid && value.value >= 0.0 && value.value <= 1.0 { true -> blocks? store_kernel(application, value.value), _ -> invalid(application) }
     }
-    machine store_kernel(application: @mutable Application, value: f64) blocks? terminates? {
+    machine store_kernel(application: @mutable Application, value: f64) blocks? terminates?
+    requires application.index >= 0 && application.index < 5
+    {
         application.kernel[application.index as - |numeric_policy|::Wrapping] = value; application.kernel_sum = application.kernel_sum + value; application.index = application.index + 1;
         transition { _ -> blocks? kernel(application) }
     }
@@ -49,11 +53,15 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine measurement(application: @mutable Application) blocks? terminates? {
         transition application.index >= 0 && application.index < application.length && application.index < 32 { true -> blocks? read_measurement(application), _ -> blocks? complete(application) }
     }
-    machine read_measurement(application: @mutable Application) blocks? terminates? {
+    machine read_measurement(application: @mutable Application) blocks? terminates?
+    requires application.index >= 0 && application.index < 32
+    {
         let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition value.valid && value.value >= 0.0 { true -> blocks? store_measurement(application, value.value), _ -> invalid(application) }
     }
-    machine store_measurement(application: @mutable Application, value: f64) blocks? terminates? {
+    machine store_measurement(application: @mutable Application, value: f64) blocks? terminates?
+    requires application.index >= 0 && application.index < 32
+    {
         application.measurements[application.index as - |numeric_policy|::Wrapping] = value;
         application.sum = application.sum + value; application.index = application.index + 1;
         transition { _ -> blocks? measurement(application) }
@@ -70,7 +78,9 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine initialize(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.length && application.index < 32 { true -> initial_value(application), _ -> iterate_start(application) }
     }
-    machine initial_value(application: @mutable Application) terminates? {
+    machine initial_value(application: @mutable Application) terminates?
+    requires application.index >= 0 && application.index < 32
+    {
         let mean: f64 = application.sum / |float_operations|::F64::from_i32(application.length as - |numeric_policy|::Wrapping) / (application.kernel_sum * application.kernel_sum);
         let value: f64 = application.right[application.index as - |numeric_policy|::Wrapping] - mean * application.kernel_sum * application.kernel_sum;
         application.solution[application.index as - |numeric_policy|::Wrapping] = mean; application.residual[application.index as - |numeric_policy|::Wrapping] = value; application.direction[application.index as - |numeric_policy|::Wrapping] = value;
@@ -117,7 +127,9 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine update(application: @mutable Application, alpha: f64) terminates? {
         transition application.index >= 0 && application.index < application.length && application.index < 32 { true -> updated(application, alpha), _ -> direction_start(application) }
     }
-    machine updated(application: @mutable Application, alpha: f64) terminates? {
+    machine updated(application: @mutable Application, alpha: f64) terminates?
+    requires application.index >= 0 && application.index < 32
+    {
         application.solution[application.index as - |numeric_policy|::Wrapping] = application.solution[application.index as - |numeric_policy|::Wrapping] + alpha * application.direction[application.index as - |numeric_policy|::Wrapping];
         let value: f64 = application.residual[application.index as - |numeric_policy|::Wrapping] - alpha * application.product[application.index as - |numeric_policy|::Wrapping];
         application.residual[application.index as - |numeric_policy|::Wrapping] = value; application.squared = application.squared + value * value;
@@ -131,7 +143,9 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine direction(application: @mutable Application, beta: f64) terminates? {
         transition application.index >= 0 && application.index < application.length && application.index < 32 { true -> directed(application, beta), _ -> iterate(application) }
     }
-    machine directed(application: @mutable Application, beta: f64) terminates? {
+    machine directed(application: @mutable Application, beta: f64) terminates?
+    requires application.index >= 0 && application.index < 32
+    {
         application.direction[application.index as - |numeric_policy|::Wrapping] = application.residual[application.index as - |numeric_policy|::Wrapping] + beta * application.direction[application.index as - |numeric_policy|::Wrapping];
         application.index = application.index + 1; transition { _ -> direction(application, beta) }
     }
