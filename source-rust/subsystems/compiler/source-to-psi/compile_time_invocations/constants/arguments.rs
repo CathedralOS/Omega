@@ -874,6 +874,9 @@ impl<'input> Arguments<'input> {
         accounting: &mut SourceCompletionAccounting,
     ) -> Result<(), String> {
         let job = &self.jobs[value];
+        if super::request_references(program, job.expression).uses_native_code_layout(program) {
+            return Err(super::LATE_NATIVE_CODE_LAYOUT_ERROR.to_owned());
+        }
         let shared = self
             .round
             .as_ref()
