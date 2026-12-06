@@ -55,7 +55,12 @@ impl Program<'_> {
             reference,
             scope.owner,
         )
-        .map_err(|_| unavailable(id, "content equation lost the written algebra application"))?;
+        .map_err(|_| {
+            crate::publication::identity(
+                id,
+                "content equation lost the written algebra application",
+            )
+        })?;
         // In either algebra, r = residual(w, k) is exactly w = separate(k, r).
         // The existing separation proof establishes containment as well as equality.
         let (mut whole, mut parts) = match self.residual_operands(id, right)? {
@@ -96,7 +101,7 @@ impl Program<'_> {
         }
         self.content_call(id, call)?;
         let &[whole, kept] = table.expression_handles(call.arguments) else {
-            return Err(unavailable(
+            return Err(crate::publication::identity(
                 id,
                 "content residual requires a whole and a kept part",
             ));
@@ -112,7 +117,7 @@ impl Program<'_> {
         parts: &[ExpressionHandle],
     ) -> Checked<(ProjectedContent, ContentAlgebra)> {
         let Some((&first, others)) = parts.split_first() else {
-            return Err(unavailable(id, "empty content separation"));
+            return Err(crate::publication::identity(id, "empty content separation"));
         };
         let (first, algebra) = self.content_term(id, scope, expected, first)?;
         if others.is_empty() {
@@ -211,9 +216,9 @@ impl Program<'_> {
         {
             return Err(unavailable(id, "result has no entry content"));
         }
-        let bare = actual
-            .qualified(Qualification::NONE)
-            .ok_or_else(|| unavailable(id, "content observation lost its carrier"))?;
+        let bare = actual.qualified(Qualification::NONE).ok_or_else(|| {
+            crate::publication::identity(id, "content observation lost its carrier")
+        })?;
         self.declared_domain(
             id,
             domain,
@@ -233,7 +238,10 @@ impl Program<'_> {
                     }
                 }
                 base.ok_or_else(|| {
-                    unavailable(id, "content subject lost its structural input root")
+                    crate::publication::identity(
+                        id,
+                        "content subject lost its structural input root",
+                    )
                 })?
             }
         };
@@ -252,7 +260,12 @@ impl Program<'_> {
             .find(|declared| declared.instance == domain && declared.carrier == bare)
             .and_then(|declared| declared.content_projection.as_ref())
             .filter(|projection| projection.algebra == algebra)
-            .ok_or_else(|| unavailable(id, "content subject has no retained checked projection"))?
+            .ok_or_else(|| {
+                crate::publication::identity(
+                    id,
+                    "content subject has no retained checked projection",
+                )
+            })?
             .expression
             .clone();
         let subject = semantic_vocabulary::ContentStructuralPlace {
@@ -333,7 +346,7 @@ impl Program<'_> {
             || call.operational_acknowledgement.acknowledges_suspend
             || call.operational_acknowledgement.acknowledges_block
         {
-            return Err(unavailable(
+            return Err(crate::publication::identity(
                 id,
                 "content term has a special invocation or extra operand",
             ));
