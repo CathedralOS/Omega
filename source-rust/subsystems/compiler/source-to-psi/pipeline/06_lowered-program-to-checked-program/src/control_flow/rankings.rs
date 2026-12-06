@@ -93,7 +93,7 @@ struct Binding {
 pub(crate) struct Bindings {
     machine: MachineId,
     rows: Vec<(ObligationId, Binding)>,
-    components_with_preserving_cycle: BTreeSet<CycleComponentId>,
+    contains_preserving_cycle: Vec<bool>,
 }
 
 impl Bindings {
@@ -259,7 +259,7 @@ pub(crate) fn form(
         ));
     }
     let mut expected = Vec::new();
-    let mut components_with_preserving_cycle = BTreeSet::new();
+    let mut contains_preserving_cycle = Vec::with_capacity(ranked.len());
     let mut descriptors = Vec::new();
     let mut pure_callees = Vec::new();
     let mut normalizer = Normalize {
@@ -420,11 +420,9 @@ pub(crate) fn form(
                 "ranking has surplus unbound observations",
             ));
         }
-        if !acyclic(machine, cycle, |edge| {
+        contains_preserving_cycle.push(!acyclic(machine, cycle, |edge| {
             edge.comparison == TerminalNaturalRankComparison::Preserving
-        })? {
-            components_with_preserving_cycle.insert(component);
-        }
+        })?);
     }
     expected.sort_by_key(|(key, _, _)| *key);
     if expected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
@@ -437,7 +435,7 @@ pub(crate) fn form(
     let mut bindings = Bindings {
         machine: machine.id,
         rows: Vec::with_capacity(expected.len()),
-        components_with_preserving_cycle,
+        contains_preserving_cycle,
     };
     for (obligation, row) in tables.obligations.iter() {
         let key = match row.kind {
