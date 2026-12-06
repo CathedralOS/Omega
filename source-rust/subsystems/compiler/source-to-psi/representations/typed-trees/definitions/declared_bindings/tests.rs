@@ -877,15 +877,23 @@ fn incomplete_field_relation_refuses_every_prefix_and_refreshes() {
     variant.payload = payload;
     assert!(program.unique_declared_field_by_symbol(fields[0]).is_some());
     let definition = program.roots.data_definitions.handle_at(1);
-    program.tables.data_definitions.get_mut(definition).members = HandleSpan::from_parts(
-        arena::Handle::from_parts(
-            second.start().arena_index(),
-            second.start().generation() + 1,
-        ),
-        second.count(),
-    );
+    program
+        .tables
+        .data_definitions
+        .mutate_handle(definition, |row| {
+            row.members = HandleSpan::from_parts(
+                arena::Handle::from_parts(
+                    second.start().arena_index(),
+                    second.start().generation() + 1,
+                ),
+                second.count(),
+            );
+        });
     assert_eq!(program.unique_declared_field_by_symbol(fields[0]), None);
-    program.tables.data_definitions.get_mut(definition).members = second;
+    program
+        .tables
+        .data_definitions
+        .mutate_handle(definition, |row| row.members = second);
     assert!(program.unique_declared_field_by_symbol(fields[0]).is_some());
     assert!(
         snapshot

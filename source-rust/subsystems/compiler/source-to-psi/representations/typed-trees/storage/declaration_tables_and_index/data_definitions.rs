@@ -1,9 +1,7 @@
 use crate::source_state::data::DataDefinition;
-use crate::source_state::declaration_index::SymbolRows;
-use arena::{Arena, Handle, HandleSpan, OwnedIndex};
+use arena::{Arena, Handle, HandleKeyMap, HandleSpan, RootedArena};
+use std::sync::Arc;
 use symbols::SymbolHandle;
-
-use arena::HandleKeyMap as HashMap;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -37,9 +35,6 @@ pub(crate) mod tests {
                 program.data_definition_positions_for_symbol(symbol),
                 positions
             );
-            program.with_data_definition_index(|index| {
-                assert_eq!(index.positions_for_symbol(symbol), positions.as_slice());
-            });
             assert_eq!(program.data_definition_position_by_symbol(symbol), first);
             assert_eq!(
                 program.data_definition_by_symbol(symbol),
@@ -117,8 +112,9 @@ pub(crate) mod tests {
         program
             .tables
             .data_definitions
-            .get_mut(roster.start())
-            .symbol = replacement;
+            .mutate_handle(roster.start(), |definition| {
+                definition.symbol = replacement;
+            });
         assert_ne!(program.tables.data_definitions.revision(), revision);
         program.roots.data_definitions = HandleSpan::from_parts(roster.start(), 1);
         assert_fresh_rows(&program, &symbols, &names);
@@ -129,8 +125,9 @@ pub(crate) mod tests {
         snapshot
             .tables
             .data_definitions
-            .get_mut(roster.start())
-            .symbol = original;
+            .mutate_handle(roster.start(), |definition| {
+                definition.symbol = original;
+            });
         assert_fresh_rows(&snapshot, &symbols, &names);
         assert_fresh_rows(&program, &symbols, &names);
         assert!(program.unique_data_definition_by_symbol(original).is_none());
@@ -146,8 +143,9 @@ pub(crate) mod tests {
         program
             .tables
             .data_definitions
-            .get_mut(roster.start())
-            .symbol = original;
+            .mutate_handle(roster.start(), |definition| {
+                definition.symbol = original;
+            });
         assert_fresh_rows(&program, &symbols, &names);
         assert_fresh_rows(&FrozenTypedTrees::from(program), &symbols, &names);
 
@@ -163,7 +161,16 @@ pub(crate) mod tests {
             program.tables.data_definitions.revision()
         );
         assert_eq!(incoming_handle, program.roots.data_definitions.start());
-        *program.tables.data_definitions = incoming.into();
+        program.tables.data_definitions.replace_arena(incoming);
+        assert_fresh_rows(&program, &symbols, &names);
+
+        // Interleaving an unindexed application view forces the next root push to relocate
+        // the roster span; queries must still match the relocated roster positions.
+        program
+            .tables
+            .data_definitions
+            .insert_application_view(definition(replacement, "Replacement"));
+        program.push_data_definition(definition(other, "Second"));
         assert_fresh_rows(&program, &symbols, &names);
 
         let mut source = TypedTrees::default();
@@ -180,58 +187,45 @@ pub(crate) mod tests {
 }
 
 #[derive(Clone, Default)]
-pub struct DataDefinitionIndex {
-    by_symbol: SymbolRows<u32>,
-    by_name: HashMap<Box<str>, Vec<u32>>,
-}
-
-impl DataDefinitionIndex {
-    pub fn positions_for_symbol(&self, symbol: SymbolHandle) -> &[u32] {
-        self.by_symbol.get(symbol)
-    }
-
-    pub(crate) fn first_position(&self, symbol: SymbolHandle) -> Option<usize> {
-        self.by_symbol
-            .first(symbol)
-            .map(|position| *position as usize)
-    }
-
-    pub(crate) fn positions_for_name(&self, name: &str) -> &[u32] {
-        self.by_name.get(name).map(Vec::as_slice).unwrap_or(&[])
-    }
-
-    fn build(definitions: arena::RootRows<'_, DataDefinition>) -> Self {
-        let mut by_symbol = Vec::with_capacity(definitions.len());
-        let mut by_name: HashMap<Box<str>, Vec<u32>> = HashMap::default();
-        for (position, definition) in definitions.iter().enumerate() {
-            let position = position as u32;
-            if definition.symbol.is_valid() {
-                by_symbol.push((definition.symbol, position));
-            }
-            by_name
-                .entry(definition.name.as_str().into())
-                .or_default()
-                .push(position);
-        }
-        Self {
-            by_symbol: SymbolRows::new(by_symbol),
-            by_name,
-        }
-    }
-}
-
-#[derive(Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct DataDefinitionTable {
-    arena: arena::RootedArena<DataDefinition>,
-    index: OwnedIndex<DataDefinitionIndex, (HandleSpan<DataDefinition>, usize)>,
+    arena: RootedArena<DataDefinition>,
+    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<DataDefinition>>>>,
+    by_name: Arc<HandleKeyMap<Box<str>, Vec<Handle<DataDefinition>>>>,
+}
+
+impl PartialEq for DataDefinitionTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.arena == other.arena
+    }
+}
+
+impl Eq for DataDefinitionTable {}
+
+impl record_storage::Record for DataDefinitionTable {
+    fn write(
+        &self,
+        writer: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        self.arena.write(writer)
+    }
+
+    fn read<Context>(
+        reader: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let arena = RootedArena::<DataDefinition>::read(reader)?;
+        Ok(Self::from_rooted_arena(arena))
+    }
 }
 
 impl From<Arena<DataDefinition>> for DataDefinitionTable {
     fn from(arena: Arena<DataDefinition>) -> Self {
-        Self {
-            arena: arena.into(),
-            index: OwnedIndex::default(),
-        }
+        Self::from_rooted_arena(arena.into())
+    }
+}
+
+impl From<RootedArena<DataDefinition>> for DataDefinitionTable {
+    fn from(arena: RootedArena<DataDefinition>) -> Self {
+        Self::from_rooted_arena(arena)
     }
 }
 
@@ -242,53 +236,260 @@ impl std::fmt::Debug for DataDefinitionTable {
 }
 
 impl std::ops::Deref for DataDefinitionTable {
-    type Target = arena::RootedArena<DataDefinition>;
+    type Target = RootedArena<DataDefinition>;
 
     fn deref(&self) -> &Self::Target {
         &self.arena
     }
 }
 
-impl std::ops::DerefMut for DataDefinitionTable {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.index.clear();
-        &mut self.arena
-    }
-}
-
 impl DataDefinitionTable {
-    pub fn insert(&mut self, definition: DataDefinition) -> Handle<DataDefinition> {
-        let before = self.arena.append_epoch();
-        let handle = self.arena.insert(definition);
-        let appended = before.zip(self.arena.append_epoch()).is_some_and(
-            |((before_epoch, before_len), (after_epoch, after_len))| {
-                before_epoch == after_epoch && before_len.checked_add(1) == Some(after_len)
-            },
-        );
-        if !appended {
-            self.index.clear();
+    pub fn from_rooted_arena(arena: RootedArena<DataDefinition>) -> Self {
+        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<DataDefinition>>> =
+            HandleKeyMap::default();
+        let mut by_name: HandleKeyMap<Box<str>, Vec<Handle<DataDefinition>>> =
+            HandleKeyMap::default();
+        for (handle, definition) in arena.iter() {
+            if definition.symbol.is_valid() {
+                by_symbol.entry(definition.symbol).or_default().push(handle);
+            }
+            by_name
+                .entry(definition.name.as_str().into())
+                .or_default()
+                .push(handle);
+        }
+        Self {
+            arena,
+            by_symbol: Arc::new(by_symbol),
+            by_name: Arc::new(by_name),
+        }
+    }
+
+    /// Store an instantiated data-application view outside the root declaration
+    /// roster. Root queries filter by the roster span, so skipping index
+    /// insertion avoids retaining non-root handles in the root lookup maps.
+    pub fn insert_application_view(
+        &mut self,
+        definition: DataDefinition,
+    ) -> Handle<DataDefinition> {
+        self.arena.insert(definition)
+    }
+
+    pub fn project(
+        &mut self,
+        span: HandleSpan<DataDefinition>,
+        keep: impl FnMut(&DataDefinition) -> bool,
+    ) -> HandleSpan<DataDefinition> {
+        let before_len = self.arena.len();
+        let projected = self.arena.project(span, keep);
+        if self.arena.len() > before_len {
+            self.record_span(projected);
+        }
+        projected
+    }
+
+    pub fn append_to_span(
+        &mut self,
+        span: &mut HandleSpan<DataDefinition>,
+        definition: DataDefinition,
+    ) -> Handle<DataDefinition> {
+        let before_len = self.arena.len();
+        let handle = self.arena.append_to_span(span, definition);
+        let added = self.arena.len().saturating_sub(before_len);
+        if added == 1 {
+            let symbol = self.arena.get(handle).symbol;
+            let name = self.arena.get(handle).name.as_str();
+            if symbol.is_valid() {
+                let rows = Arc::make_mut(&mut self.by_symbol)
+                    .entry(symbol)
+                    .or_default();
+                insert_handle_ordered(rows, handle);
+            }
+            let by_name = Arc::make_mut(&mut self.by_name);
+            if let Some(rows) = by_name.get_mut(name) {
+                insert_handle_ordered(rows, handle);
+            } else {
+                by_name.insert(name.into(), vec![handle]);
+            }
+        } else if added > 1 {
+            self.record_span(*span);
         }
         handle
     }
 
-    pub(crate) fn with_index<Result>(
+    pub fn mutate_handle<R>(
+        &mut self,
+        handle: Handle<DataDefinition>,
+        edit: impl FnOnce(&mut DataDefinition) -> R,
+    ) -> R {
+        let old_symbol = self.arena.get(handle).symbol;
+        let old_name = self.arena.get(handle).name.clone();
+        let result = edit(self.arena.get_mut(handle));
+        let new_symbol = self.arena.get(handle).symbol;
+        let new_name = self.arena.get(handle).name.as_str();
+        if old_symbol != new_symbol {
+            let map = Arc::make_mut(&mut self.by_symbol);
+            if old_symbol.is_valid()
+                && let Some(rows) = map.get_mut(&old_symbol)
+            {
+                rows.retain(|&existing| existing != handle);
+                if rows.is_empty() {
+                    map.remove(&old_symbol);
+                }
+            }
+            if new_symbol.is_valid() {
+                insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+            }
+        }
+        if old_name.as_str() != new_name {
+            let map = Arc::make_mut(&mut self.by_name);
+            if let Some(rows) = map.get_mut(old_name.as_str()) {
+                rows.retain(|&existing| existing != handle);
+                if rows.is_empty() {
+                    map.remove(old_name.as_str());
+                }
+            }
+            if let Some(rows) = map.get_mut(new_name) {
+                insert_handle_ordered(rows, handle);
+            } else {
+                map.insert(new_name.into(), vec![handle]);
+            }
+        }
+        result
+    }
+
+    pub fn replace_arena(&mut self, arena: impl Into<RootedArena<DataDefinition>>) {
+        *self = Self::from_rooted_arena(arena.into());
+    }
+
+    pub(crate) fn first_position_for_symbol(
         &self,
         roster: HandleSpan<DataDefinition>,
-        read: impl FnOnce(&DataDefinitionIndex) -> Result,
-    ) -> Result {
-        let definitions = self.arena.span_or_empty(roster);
-        self.index.with(
-            (roster, definitions.len()),
-            || DataDefinitionIndex::build(definitions),
-            read,
-        )
+        symbol: SymbolHandle,
+    ) -> Option<usize> {
+        if !symbol.is_valid() {
+            return None;
+        }
+        let live_len = self.arena.span_or_empty(roster).len() as u32;
+        if live_len == 0 {
+            return None;
+        }
+        self.by_symbol
+            .get(&symbol)?
+            .iter()
+            .find_map(|&handle| roster_offset(roster, live_len, handle))
+            .map(|position| position as usize)
     }
 
-    pub(crate) fn seal(&mut self) {
-        self.index.seal_with(|index| index.by_symbol.densify());
+    pub(crate) fn unique_position_for_symbol(
+        &self,
+        roster: HandleSpan<DataDefinition>,
+        symbol: SymbolHandle,
+    ) -> Option<usize> {
+        if !symbol.is_valid() {
+            return None;
+        }
+        let live_len = self.arena.span_or_empty(roster).len() as u32;
+        if live_len == 0 {
+            return None;
+        }
+        let mut matches = self
+            .by_symbol
+            .get(&symbol)?
+            .iter()
+            .filter_map(|&handle| roster_offset(roster, live_len, handle));
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first as usize)
     }
 
-    pub(crate) fn unseal(&mut self) {
-        self.index.unseal();
+    pub(crate) fn positions_for_symbol(
+        &self,
+        roster: HandleSpan<DataDefinition>,
+        symbol: SymbolHandle,
+    ) -> Vec<u32> {
+        if !symbol.is_valid() {
+            return Vec::new();
+        }
+        let live_len = self.arena.span_or_empty(roster).len() as u32;
+        if live_len == 0 {
+            return Vec::new();
+        }
+        self.by_symbol
+            .get(&symbol)
+            .map(|handles| {
+                handles
+                    .iter()
+                    .filter_map(|&handle| roster_offset(roster, live_len, handle))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn positions_for_name(
+        &self,
+        roster: HandleSpan<DataDefinition>,
+        name: &str,
+    ) -> Vec<u32> {
+        let live_len = self.arena.span_or_empty(roster).len() as u32;
+        if live_len == 0 {
+            return Vec::new();
+        }
+        self.by_name
+            .get(name)
+            .map(|handles| {
+                handles
+                    .iter()
+                    .filter_map(|&handle| roster_offset(roster, live_len, handle))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn record_span(&mut self, span: HandleSpan<DataDefinition>) {
+        if span.is_empty() {
+            return;
+        }
+        let by_symbol = Arc::make_mut(&mut self.by_symbol);
+        let by_name = Arc::make_mut(&mut self.by_name);
+        for (offset, definition) in self.arena.span_or_empty(span).iter().enumerate() {
+            let handle = span.handle_at(offset as u32);
+            if definition.symbol.is_valid() {
+                insert_handle_ordered(by_symbol.entry(definition.symbol).or_default(), handle);
+            }
+            let name = definition.name.as_str();
+            if let Some(rows) = by_name.get_mut(name) {
+                insert_handle_ordered(rows, handle);
+            } else {
+                by_name.insert(name.into(), vec![handle]);
+            }
+        }
+    }
+}
+
+fn roster_offset(
+    roster: HandleSpan<DataDefinition>,
+    live_len: u32,
+    handle: Handle<DataDefinition>,
+) -> Option<u32> {
+    if handle.generation() != roster.start().generation() {
+        return None;
+    }
+    let offset = handle
+        .arena_index()
+        .checked_sub(roster.start().arena_index())?;
+    (offset < live_len).then_some(offset)
+}
+
+fn insert_handle_ordered(rows: &mut Vec<Handle<DataDefinition>>, handle: Handle<DataDefinition>) {
+    match rows.last() {
+        None => rows.push(handle),
+        Some(last) if last.arena_index() < handle.arena_index() => rows.push(handle),
+        Some(_) => {
+            let pos =
+                rows.partition_point(|existing| existing.arena_index() < handle.arena_index());
+            if rows.get(pos) != Some(&handle) {
+                rows.insert(pos, handle);
+            }
+        }
     }
 }
