@@ -52,6 +52,7 @@ impl Program<'_> {
                 Some(crate::read::regions::CallRegionSite {
                     origin: base.source,
                     fixed: &[],
+                    intersect: &[],
                 }),
                 &free,
                 formal.regions,
@@ -65,6 +66,7 @@ impl Program<'_> {
                 Some(crate::read::regions::CallRegionSite {
                     origin: base.source,
                     fixed: &[],
+                    intersect: &[],
                 }),
                 &free,
                 declared,

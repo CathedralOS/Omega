@@ -428,6 +428,7 @@ impl<'t> Program<'t> {
             let site = Some(crate::read::regions::CallRegionSite {
                 origin: argument_source(&lent),
                 fixed: &[],
+                intersect: &[],
             });
             self.unify_regions(id, site, &free, borrowed.regions, actual, &mut bound)?;
             if let Some(actual) = lent.result {

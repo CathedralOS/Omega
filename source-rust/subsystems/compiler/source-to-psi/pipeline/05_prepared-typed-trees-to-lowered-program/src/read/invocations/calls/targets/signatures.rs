@@ -506,6 +506,7 @@ impl<'t> Program<'t> {
                 .then_some(*parameter)
             })
             .collect();
+        let intersect = self.intersecting_call_parameters(id, &signature, &free, &fixed);
         if let Some(span) = source.span() {
             let requires = match &callee {
                 CallTarget::Boundary { boundary, .. } => self
@@ -550,11 +551,12 @@ impl<'t> Program<'t> {
                 .iter()
                 .copied()
                 .filter(|(parameter, region)| {
-                    fixed.contains(parameter)
-                        || !matches!(
-                            self.resolved(*region),
-                            crate::read::regions::Region::Parameter(_)
-                        )
+                    !intersect.contains(parameter)
+                        && (fixed.contains(parameter)
+                            || !matches!(
+                                self.resolved(*region),
+                                crate::read::regions::Region::Parameter(_)
+                            ))
                 })
                 .collect();
             let formal = self.substitute(*declared, &contextual_bound);
@@ -645,6 +647,7 @@ impl<'t> Program<'t> {
             let site = Some(crate::read::regions::CallRegionSite {
                 origin: at,
                 fixed: &fixed,
+                intersect: &intersect,
             });
             if !free.is_empty()
                 && let Some(borrowed) = borrowed
@@ -702,10 +705,12 @@ impl<'t> Program<'t> {
                 }
                 structural_ordinal += 1;
             }
+            let presented =
+                self.call_argument_at_intersection(*declared, formal, actual.result, &intersect);
             let agrees = if borrowed.is_some() {
-                self.same_type(actual.result, formal)
+                self.same_type(actual.result, presented)
             } else {
-                self.agrees(actual.result, Some(formal))
+                self.agrees(actual.result, Some(presented))
             };
             let mut agrees = agrees
                 || nominal_agrees

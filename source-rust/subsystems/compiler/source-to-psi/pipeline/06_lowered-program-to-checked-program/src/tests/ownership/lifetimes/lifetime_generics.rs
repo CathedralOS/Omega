@@ -115,6 +115,52 @@ machine build_entry(source: @Holder) {{
     ));
 }
 
+const CHOOSE: &str = "
+machine choose<'both>(left: @'both [u8], right: @'both [u8]) -> @'both [u8] {
+    transition left.length > right.length { true -> left, _ -> right }
+}
+";
+
+#[test]
+fn a_call_uses_the_overlap_of_independent_shared_inputs() {
+    let source = format!(
+        "{CHOOSE}
+        machine size<'left, 'right>(left: @'left [u8], right: @'right [u8]) -> u64 {{
+            let chosen: @[u8] = choose(left, right);
+            chosen.length
+        }}
+        machine build_entry() crashes? Trap {{
+            let a: [u8; 1] = [1u8];
+            let b: [u8; 2] = [2u8, 3u8];
+            transition size(@a[..], @b[..]) == 2u64 {{ true -> ok(), _ -> bad() }}
+            machine ok() {{}}
+            machine bad() crashes Trap {{ crash Trap; }}
+        }}"
+    );
+    crate::tests::build_purpose::execute_unit(&source);
+    crate::tests::build_purpose::execute_unit(
+        &source.replace("choose(left, right)", "choose(right, left)"),
+    );
+}
+
+#[test]
+fn a_shared_call_result_cannot_escape_either_input() {
+    for lifetime in ["left", "right"] {
+        let source = format!("{CHOOSE}
+            machine escape<'left, 'right>(left: @'left [u8], right: @'right [u8]) -> @'{lifetime} [u8] {{
+                let chosen: @[u8] = choose(left, right);
+                chosen
+            }}
+            machine build_entry() {{}}
+        ");
+        let reason = refusal(&source);
+        assert!(
+            reason.contains("lifetime") && !reason.contains("not supported"),
+            "{reason}"
+        );
+    }
+}
+
 /// The two holders `adopt` takes must be at one region. Two formals whose
 /// lifetimes the caller elided are two regions, so the call is refused
 /// rather than letting one holder keep a view that may outlive its backing.

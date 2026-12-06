@@ -127,6 +127,7 @@ pub(crate) type Substitution = Vec<(LifetimeParameterIdentity, Region)>;
 pub(in crate::read) struct CallRegionSite<'a> {
     pub origin: crate::SourceOrigin,
     pub fixed: &'a [LifetimeParameterIdentity],
+    pub intersect: &'a [LifetimeParameterIdentity],
 }
 
 /// Two source arguments can have the same lifetime at the first formation of
@@ -227,7 +228,11 @@ impl Program<'_> {
         let mut pending = vec![region];
         let mut visited = std::collections::HashSet::new();
         while let Some(region) = pending.pop() {
-            match self.resolved(region) {
+            let region = self.resolved(region);
+            if matches(region) {
+                return true;
+            }
+            match region {
                 Region::Variable(variable) => {
                     if !visited.insert(variable) {
                         continue;
@@ -242,7 +247,6 @@ impl Program<'_> {
                         }
                     }
                 }
-                ceiling if matches(ceiling) => return true,
                 _ => {}
             }
         }
@@ -714,6 +718,24 @@ impl Program<'_> {
             if !free.contains(parameter) {
                 continue;
             }
+            if argument_site.is_some_and(|site| site.intersect.contains(parameter)) {
+                // Only the call's chosen region gets narrower. The source
+                // loans (including undecided loans of caller storage) keep
+                // their identity and their own upper bounds.
+                if let Some((_, region)) = bound.iter().find(|(known, _)| known == parameter) {
+                    if let Region::Variable(variable) = self.resolved(*region) {
+                        let ceiling = self.resolved(*actual);
+                        if !self.has_region_ceiling(*region, |known| known == ceiling) {
+                            self.bound_variable_within(variable, ceiling);
+                        }
+                        continue;
+                    }
+                } else {
+                    let chosen = self.loan_region(*actual);
+                    bound.push((*parameter, chosen));
+                    continue;
+                }
+            }
             match bound
                 .iter()
                 .find(|(known, _)| known == parameter)
@@ -1174,6 +1196,116 @@ impl Program<'_> {
         self.bound_variable_within(variable, left);
         self.bound_variable_within(variable, right);
         joined
+    }
+
+    /// Select repeated input binders whose occurrences all admit shared
+    /// shortening. Inspect the whole signature before reading any argument:
+    /// a later writable referent can make an earlier shared input exact.
+    pub(in crate::read) fn intersecting_call_parameters(
+        &self,
+        id: MachineId,
+        signature: &crate::body::Signature,
+        free: &[LifetimeParameterIdentity],
+        fixed: &[LifetimeParameterIdentity],
+    ) -> Vec<LifetimeParameterIdentity> {
+        let mut counts = vec![0; free.len()];
+        let mut invariant = fixed.to_vec();
+        for (position, formal) in signature.parameters.iter().enumerate() {
+            let borrowed = signature.borrowed(position);
+            if let Some(semantic_vocabulary::ScalarType::Callable(contract)) = formal.scalar()
+                && let Some(contract) = self.callables.contracts.get(contract)
+            {
+                // The callback consumes these lifetimes. Its caller cannot
+                // replace a parameter by a shorter lifetime of its choice.
+                for input in &contract.signature.parameters {
+                    for region in self.region_tuple(input.regions()) {
+                        if let Region::Parameter(parameter) = region {
+                            invariant.push(*parameter);
+                        }
+                    }
+                }
+                for loan in &contract.signature.borrowed {
+                    for region in self.region_tuple(loan.regions) {
+                        if let Region::Parameter(parameter) = region {
+                            invariant.push(*parameter);
+                        }
+                    }
+                }
+            }
+            let mut observe = |region: Region, covariant: bool| {
+                if let Region::Parameter(parameter) = region
+                    && let Some(slot) = free.iter().position(|known| *known == parameter)
+                {
+                    counts[slot] += 1;
+                    if !covariant && !invariant.contains(&parameter) {
+                        invariant.push(parameter);
+                    }
+                }
+            };
+            if let Some(loan) = borrowed {
+                for &region in self.region_tuple(loan.regions) {
+                    observe(
+                        region,
+                        loan.access == language_core::ReferenceAccess::Shared,
+                    );
+                }
+            }
+            if let ValueType::Record(row, _, regions) = *formal {
+                let tuple = self.region_tuple(regions);
+                let covariance = self.covariant_region_positions(id, row, tuple.len());
+                // A borrowed slice represents its outer loan a second time
+                // in its descriptor. The remaining positions are its elements.
+                let skip = usize::from(
+                    borrowed
+                        .is_some_and(|loan| loan.referent == crate::body::BorrowedReferent::Slice),
+                );
+                let shared = borrowed
+                    .is_none_or(|loan| loan.access == language_core::ReferenceAccess::Shared);
+                for (&region, covariant) in tuple.iter().zip(covariance).skip(skip) {
+                    observe(region, shared && covariant);
+                }
+            }
+        }
+        free.iter()
+            .copied()
+            .zip(counts)
+            .filter_map(|(parameter, count)| {
+                (count > 1 && !invariant.contains(&parameter)).then_some(parameter)
+            })
+            .collect()
+    }
+
+    /// A call may present an argument at the shorter region already inferred
+    /// from it. Every other position still undergoes ordinary type equality.
+    pub(in crate::read) fn call_argument_at_intersection(
+        &mut self,
+        declared: ValueType,
+        formal: ValueType,
+        actual: Option<ValueType>,
+        intersect: &[LifetimeParameterIdentity],
+    ) -> ValueType {
+        let Some(actual) = actual else { return formal };
+        if intersect.is_empty() || actual.erased() != formal.erased() {
+            return formal;
+        }
+        let ValueType::Record(row, qualification, regions) = formal else {
+            return formal;
+        };
+        let mut expected = self.region_tuple(regions).to_vec();
+        let source = self.region_tuple(actual.regions());
+        let declared = self.region_tuple(declared.regions());
+        if expected.len() != source.len() || declared.len() != expected.len() {
+            return formal;
+        }
+        for ((region, &actual), &parameter) in expected.iter_mut().zip(source).zip(declared) {
+            if let Region::Parameter(parameter) = parameter
+                && intersect.contains(&parameter)
+                && self.has_region_ceiling(*region, |known| known == self.resolved(actual))
+            {
+                *region = actual;
+            }
+        }
+        ValueType::Record(row, qualification, self.intern_regions(expected))
     }
 
     /// Which region positions of `row` may be shortened when joining values
