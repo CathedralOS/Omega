@@ -370,21 +370,6 @@ impl Program<'_> {
         terminal_check_tables::row(&self.records, record, id, Construct::Machine)
     }
 
-    /// The position of the field `symbol` names in `record`'s declaration.
-    pub(in crate::read) fn field_position(
-        &self,
-        id: MachineId,
-        record: StructuralTypeId,
-        symbol: SymbolHandle,
-        absent: Unserved,
-    ) -> Checked<usize> {
-        self.source(id, record)?
-            .fields
-            .iter()
-            .position(|field| *field == symbol)
-            .ok_or_else(|| refuse_at(id, absent))
-    }
-
     /// The position in `RecordType::erased` of the erased field `symbol`
     /// names in `record`, if it names one.
     pub(in crate::read) fn erased_member(

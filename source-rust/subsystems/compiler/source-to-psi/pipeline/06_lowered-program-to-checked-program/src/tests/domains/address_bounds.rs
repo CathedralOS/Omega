@@ -53,12 +53,11 @@ machine build_entry() {{ sized(); }}"
 #[test]
 fn a_runtime_value_in_a_mathematical_term_still_needs_embed() {
     assert_eq!(
-        verdict(
+        violation(
             "machine sized(limit: u64) requires embed(limit) + limit == 3 { }
 machine build_entry() { sized(1); }"
         ),
-        "contract runtime value in a mathematical term without embed while reading the signature of \
-         `sized`"
+        "runtime value in a mathematical term without embed while reading the signature of `sized`"
     );
 }
 

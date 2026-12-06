@@ -75,9 +75,9 @@ impl ClauseTerm {
             Self::TypeParameter(slot) => {
                 Ok(terminal_psi::MathematicalPredicateBody::TypeParameter(slot))
             }
-            _ => Err(refuse_at(
+            _ => Err(crate::publication::identity(
                 id,
-                Unserved::Contract("expected a proof-relevant mathematical type"),
+                "expected a proof-relevant mathematical type",
             )),
         }
     }
@@ -94,9 +94,10 @@ impl ClauseTerm {
     pub(in crate::read) fn operand(self, id: MachineId) -> Checked<u32> {
         match self {
             Self::Operand(position) => Ok(position),
-            _ => Err(refuse_at(
+            _ => Err(reject(
                 id,
-                Unserved::Contract("expected a value operand of Identity"),
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "expected a value operand of Identity",
             )),
         }
     }
@@ -104,9 +105,10 @@ impl ClauseTerm {
     pub(in crate::read) fn scalar(self, id: MachineId) -> Checked<(ScalarTerm, ValueType)> {
         match self {
             Self::Scalar(term, value_type) => Ok((term, value_type)),
-            _ => Err(refuse_at(
+            _ => Err(reject(
                 id,
-                Unserved::Contract("expected a scalar operand"),
+                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                "expected a scalar operand",
             )),
         }
     }
@@ -114,9 +116,9 @@ impl ClauseTerm {
     pub(in crate::read) fn integer(self, id: MachineId) -> Checked<IntegerMathTerm> {
         match self {
             Self::Integer(term) => Ok(term),
-            _ => Err(refuse_at(
+            _ => Err(crate::publication::identity(
                 id,
-                Unserved::Contract("expected a mathematical integer"),
+                "expected a mathematical integer",
             )),
         }
     }
