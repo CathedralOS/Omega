@@ -1284,3 +1284,195 @@ machine build_entry() -> u32 {{
         "returning 1 instead of 0 on `(0u32, 0u32)` in tuple match must fail"
     );
 }
+
+#[test]
+fn clause_calls_unfold_structural_sum_record_and_guarded_scalar_dispatches() {
+    let run_u32 = |source: &str| -> u128 {
+        let accepted = match judge_build(source) {
+            Ok(RouteVerdict::Accepted(accepted)) => accepted,
+            other => panic!("expected acceptance, got {other:?}"),
+        };
+        let publication = accepted.publish_invocation().unwrap();
+        let program =
+            terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+        let mut instance = program.instantiate(Default::default()).unwrap();
+        match instance
+            .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+            .unwrap()
+        {
+            terminal_interpreter::TerminalExecutionStatus::Complete(
+                terminal_interpreter::TerminalExecutionResult::Scalar(
+                    terminal_interpreter::TerminalScalarValue::Integer {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(v),
+                        ..
+                    },
+                ),
+            ) => v,
+            other => panic!("expected unsigned scalar completion, got {other:?}"),
+        }
+    };
+
+    // 1. Sum-dispatch predicate machine (payload equality test + case destructuring)
+    // and sum-dispatching value helper returning a payload-free sum (`classify_reading`).
+    let sum_predicate = |entry_arg: &str| {
+        format!(
+            r#"
+data Mode [copy] {{ case Idle; case Run; case Stop; }}
+data Reading [copy] {{
+    case Empty;
+    case Sample(value: u32);
+}}
+machine has_positive(r: Reading) -> bool {{
+    transition r {{
+        Reading::Sample {{ value: 0u32 }} -> false,
+        Reading::Sample {{ value }} -> (value <= 100u32),
+        Reading::Empty -> false,
+    }}
+}}
+trait Classifier {{
+    machine classify_reading(r: Reading) -> Mode reaches none;
+}}
+ReadingOps satisfies Classifier {{
+    machine classify_reading(r: Reading) -> Mode reaches none {{
+        transition r {{
+            Reading::Sample {{ value: 0u32 }} -> Mode::Idle,
+            Reading::Sample {{ value }} -> Mode::Run,
+            Reading::Empty -> Mode::Stop,
+        }}
+    }}
+}}
+machine use_reading(r: Reading) -> u32
+    requires has_positive(r)
+    ensures ReadingOps::classify_reading(r) == Mode::Run
+{{
+    match r {{
+        Reading::Sample {{ value }} -> 100u32 / value,
+        Reading::Empty -> 0u32,
+    }}
+}}
+machine build_entry() -> u32 {{
+    use_reading({entry_arg})
+}}
+"#
+        )
+    };
+    assert_eq!(
+        run_u32(&sum_predicate("Reading::Sample { value: 4u32 }")),
+        25
+    );
+    assert!(
+        !unproved(&sum_predicate("Reading::Empty")).is_empty(),
+        "passing Reading::Empty to `requires has_positive(r)` must fail"
+    );
+    assert!(
+        !unproved(&sum_predicate("Reading::Sample { value: 0u32 }")).is_empty(),
+        "passing Reading::Sample {{ value: 0u32 }} to `requires has_positive(r)` must fail"
+    );
+    assert!(
+        !unproved(&sum_predicate("Reading::Sample { value: 101u32 }")).is_empty(),
+        "passing Reading::Sample {{ value: 101u32 }} to `requires has_positive(r)` must fail"
+    );
+
+    // 2. Payload-free enum predicate with wildcard fallback.
+    let enum_predicate = |mode_expr: &str| {
+        format!(
+            r#"
+data Mode [copy] {{ case Idle; case Run; case Stop; }}
+machine is_active(m: Mode) -> bool {{
+    transition m {{
+        Mode::Run -> true,
+        _ -> false,
+    }}
+}}
+machine use_active(m: Mode) -> u32
+    requires is_active(m)
+{{
+    match m {{
+        Mode::Run -> 7u32,
+        _ -> 0u32,
+    }}
+}}
+machine build_entry() -> u32 {{
+    use_active({mode_expr})
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&enum_predicate("Mode::Run")), 7);
+    assert!(
+        !unproved(&enum_predicate("Mode::Idle")).is_empty(),
+        "passing Mode::Idle to `requires is_active(m)` must fail"
+    );
+
+    // 3. Record-destructuring predicate with field test and guard.
+    let record_predicate = |lo: u32, hi: u32| {
+        format!(
+            r#"
+data Pair [copy] {{
+    lo: u32;
+    hi: u32;
+}}
+machine is_valid_pair(p: Pair) -> bool {{
+    transition p {{
+        Pair {{ lo: 0u32, hi }} -> (hi > 0u32 && hi <= 100u32),
+        Pair {{ lo, hi }} if lo < hi -> (hi <= 100u32),
+        Pair {{ lo, hi }} -> false,
+    }}
+}}
+machine use_pair(p: Pair) -> u32
+    requires is_valid_pair(p)
+{{
+    p.hi - p.lo
+}}
+machine build_entry() -> u32 {{
+    use_pair(Pair {{ lo: {lo}u32, hi: {hi}u32 }})
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&record_predicate(0, 5)), 5);
+    assert_eq!(run_u32(&record_predicate(2, 8)), 6);
+    assert!(
+        !unproved(&record_predicate(0, 0)).is_empty(),
+        "passing Pair {{ lo: 0, hi: 0 }} to `requires is_valid_pair(p)` must fail"
+    );
+    assert!(
+        !unproved(&record_predicate(5, 3)).is_empty(),
+        "passing Pair {{ lo: 5, hi: 3 }} to `requires is_valid_pair(p)` must fail"
+    );
+    assert!(
+        !unproved(&record_predicate(2, 101)).is_empty(),
+        "passing Pair {{ lo: 2, hi: 101 }} to `requires is_valid_pair(p)` must fail"
+    );
+
+    // 4. Guarded scalar transition row (`n if n > 10u32`) in a predicate machine.
+    let guarded_scalar = |arg: u32| {
+        format!(
+            r#"
+machine in_band(x: u32) -> bool {{
+    transition x {{
+        n if n > 10u32 -> (n <= 20u32),
+        _ -> false,
+    }}
+}}
+machine use_band(x: u32) -> u32
+    requires in_band(x)
+{{
+    x - 10u32
+}}
+machine build_entry() -> u32 {{
+    use_band({arg}u32)
+}}
+"#
+        )
+    };
+    assert_eq!(run_u32(&guarded_scalar(15)), 5);
+    assert!(
+        !unproved(&guarded_scalar(10)).is_empty(),
+        "passing 10 to `requires in_band(x)` must fail"
+    );
+    assert!(
+        !unproved(&guarded_scalar(21)).is_empty(),
+        "passing 21 to `requires in_band(x)` must fail"
+    );
+}

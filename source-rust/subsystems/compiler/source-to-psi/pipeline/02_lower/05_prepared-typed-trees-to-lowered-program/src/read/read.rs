@@ -560,6 +560,9 @@ pub(crate) struct Program<'t> {
     )>,
     /// Lexically active subjects of structural matches inside contract clauses.
     clause_match_subjects: Vec<contracts::ClauseMatchSubject>,
+    /// Lexically active structural local bindings (such as `DispatchSubject`
+    /// locals) while unfolding a called predicate or value machine in a clause.
+    clause_dispatch_subjects: Vec<clause_calls::ClauseDispatchSubject>,
     /// Generic trait requirements read on the trait's own form for package review.
     owned_schema_requirements: Vec<SymbolHandle>,
     /// The subject's generic machines, set aside by `subject_declarations`.
@@ -819,6 +822,7 @@ impl<'t> Program<'t> {
             cases_minted: 0,
             captures: Vec::new(),
             clause_match_subjects: Vec::new(),
+            clause_dispatch_subjects: Vec::new(),
             owned_schema_requirements: Vec::new(),
             generic_templates: Vec::new(),
             conformance_witnesses: Vec::new(),
