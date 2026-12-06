@@ -275,3 +275,34 @@ fn forged_multiply_and_pow2_order_conclusions_are_rejected_by_kernel() {
     };
     assert!(check_type(&mut arena, &ctx, bad_pow2_term, bad_pow2_ty, &mut budget).is_err());
 }
+
+#[test]
+fn ieee_order_laws_check_without_assumptions() {
+    let mut arena = TermArena::new();
+    let mut decls = Vec::new();
+    let mut theory = IntegerTheory::default();
+    let (_, ieee) = theory
+        .ensure_ieee_order_laws(&mut arena, &mut decls)
+        .expect("emit ieee order laws");
+    assert!(
+        decls.iter().all(|d| !d.is_assumption()),
+        "IeeeOrderLaws must introduce zero kernel assumptions"
+    );
+    let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
+    let sig = check_signature(&mut arena, &decls, &mut budget)
+        .expect("IeeeOrderLaws signature checks cleanly");
+    for decl in [
+        ieee.ieee_eq_sym_eq,
+        ieee.ieee_eq_sym,
+        ieee.ieee_eq_trans,
+        ieee.ieee_eq_to_le,
+        ieee.ieee_lt_to_le,
+        ieee.ieee_le_trans,
+        ieee.ieee_lt_trans,
+        ieee.ieee_lt_le_trans,
+        ieee.ieee_le_lt_trans,
+        ieee.ieee_eq_nonzero_finite_to_id,
+    ] {
+        assert!(sig.get(decl).is_some());
+    }
+}

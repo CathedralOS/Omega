@@ -771,16 +771,13 @@ impl<'a> Elaboration<'a> {
                     ps.iter().map(|p| &p.conclusion),
                 )
                 .map_err(BoundedDenotationError::Certificate)?;
-                let (evs, prems) = (
-                    ps.iter().map(|p| ops.take(p)).collect(),
-                    ps.iter().map(|p| p.conclusion.clone()).collect(),
-                );
-                self.rule_instance(
-                    AcceptedProofRule::IeeeFloatOrderChain,
-                    prems,
-                    evs,
-                    &proof.conclusion,
-                )
+                let pairs: Vec<(&Proposition, TermHandle)> =
+                    ps.iter().map(|p| (&p.conclusion, ops.take(p))).collect();
+                let term = self
+                    .denotation
+                    .ieee_float_order_chain_evidence(&proof.conclusion, &pairs)?;
+                self.rules.insert(AcceptedProofRule::IeeeFloatOrderChain);
+                Ok(term)
             }
             ProofRule::Primitive(j) => {
                 decide_primitive(self.context, &proof.conclusion, *j)
