@@ -324,7 +324,7 @@ fn two_entries_share_a_loop_and_both_prove_the_receivers_requirement() {
 }
 
 #[test]
-fn a_loop_with_no_way_out_never_completes_and_its_caller_does_not_continue() {
+fn a_spinning_body_ends_its_callers_path_only_with_a_published_no_return_contract() {
     // machine 1 { spin(); }   machine spin() { spin() }
     let caller = Body {
         assembly_target_requirement: Default::default(),
@@ -340,20 +340,30 @@ fn a_loop_with_no_way_out_never_completes_and_its_caller_does_not_continue() {
             source: nowhere(),
         }],
     };
-    let elaboration = elaborate(vec![
-        (caller, signature(Vec::new(), None)),
-        (spin, signature(Vec::new(), None)),
-    ])
-    .unwrap();
-    // The caller's call has no normal successor.
-    assert!(matches!(
-        block(machine(&elaboration.module, 1), 1).terminator,
-        Terminator::InvokeNoNormal { .. }
-    ));
-    // `spin` is an entry, a head and a jump from the head to itself.
-    let spin = machine(&elaboration.module, 2);
-    assert_eq!(spin.blocks.len(), 2);
-    assert_eq!(jump_of(block(spin, 2)).0, id(2));
+    let ordinary = signature(Vec::new(), None);
+    for (contract, no_return) in [
+        (ordinary.clone(), false),
+        (no_return_signature(ordinary), true),
+    ] {
+        let elaboration = elaborate(vec![
+            (caller.clone(), signature(Vec::new(), None)),
+            (spin.clone(), contract),
+        ])
+        .unwrap();
+        let caller = machine(&elaboration.module, 1);
+        assert_eq!(caller.module_invocations().count(), 1);
+        assert_eq!(
+            matches!(
+                block(caller, 1).terminator,
+                Terminator::InvokeNoNormal { .. }
+            ),
+            no_return
+        );
+        // Either contract lowers the loop itself to the same back edge.
+        let spin = machine(&elaboration.module, 2);
+        assert_eq!(spin.blocks.len(), 2);
+        assert_eq!(jump_of(block(spin, 2)).0, id(2));
+    }
 }
 
 #[test]
