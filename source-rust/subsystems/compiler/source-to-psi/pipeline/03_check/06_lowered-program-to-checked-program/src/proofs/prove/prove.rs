@@ -635,6 +635,10 @@ pub(crate) struct Prover<'a> {
     /// Pre-reduced row-echelon basis of this `Prover`'s fixed linear equations,
     /// built lazily once and shared across `linear_equality` and `linear_order`.
     linear_system: std::cell::OnceCell<Option<Box<arithmetic::linear::CachedLinearSystem>>>,
+    /// Exposed integer order facts and their distances (`end - start`), built
+    /// lazily once per `Prover` so `translated_fact_order` does not re-denote
+    /// every order fact on every subgoal.
+    translated_order_facts: Option<Vec<search::translation::TranslatedOrderFact>>,
     /// Whether a failed goal may split over a disjunctive fact. Guard
     /// contradiction search disables this to avoid re-entering itself.
     case_split: bool,
@@ -1271,6 +1275,7 @@ impl<'a> Prover<'a> {
             order_graph: std::cell::OnceCell::new(),
             contradiction_result: None,
             linear_system: std::cell::OnceCell::new(),
+            translated_order_facts: None,
             case_split: true,
             remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
             case_combinations_exhausted: false,
