@@ -574,7 +574,6 @@ fn provider_forwards_result_memberships(
                 .as_ref()
                 .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
             && domain.byte_predicate.is_none()
-            && domain.content_projection.is_none()
     };
     result.qualifications.iter().all(|id| {
         let Some(domain) = module.structural_domain(*id) else {
@@ -594,18 +593,24 @@ fn provider_forwards_result_memberships(
         if forwarded {
             return true;
         }
-        if checked_result {
-            return domain
-                .required_domain_closure(&module.types.structural_domains)
-                .is_some_and(|closure| closure.into_iter().all(is_unconditional));
-        }
         let prerequisites = domain.missing_membership_requirements(
             &module.types.structural_domains,
             &result.qualifications,
         );
-        is_unconditional(domain)
+        if is_unconditional(domain)
             && authorizes(domain)
             && prerequisites.is_some_and(|missing| missing.is_empty())
+        {
+            return true;
+        }
+        checked_result
+            && domain
+                .required_domain_closure(&module.types.structural_domains)
+                .is_some_and(|closure| {
+                    closure
+                        .into_iter()
+                        .all(|row| is_unconditional(row) && row.content_projection.is_none())
+                })
     })
 }
 
