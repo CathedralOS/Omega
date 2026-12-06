@@ -75,7 +75,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> blocks? report(main, final)
         }
     }
-    machine interpret(main: @mutable Main, final: bool) blocks? terminates? {
+    machine interpret(main: @mutable Main, final: bool)
+    requires main.second >= 48 && main.second <= 57
+    blocks? terminates? {
         let argument: i32 in |numeric_policy|::Saturating = (main.second - 48) as i32 + |numeric_policy|::Saturating;
         main.decision = |model|::apply(@mutable main.laboratory, main.first, argument);
         transition { _ -> blocks? report(main, final) }
