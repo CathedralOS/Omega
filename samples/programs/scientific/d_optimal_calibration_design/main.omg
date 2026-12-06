@@ -21,7 +21,7 @@ machine number(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping) re
     machine digits(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) terminates? {
         transition divisor > 0 { true -> emit(main, value, divisor), _ -> done() }
     }
-    machine emit(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine emit(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) requires divisor > 0 terminates? {
         |console|::Console::write_byte((((value/divisor)%10) as - |numeric_policy|::Wrapping as i32) + 48);
         transition { _ -> digits(main, value, divisor/10) }
     }
@@ -115,7 +115,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine store(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, sign: i64 in |numeric_policy|::Wrapping, digits: i64 in |numeric_policy|::Wrapping, eof: i64 in |numeric_policy|::Wrapping) blocks? terminates? {
         transition digits > 0 && main.used >= 0 && main.used < 29 { true -> blocks? save(main, value, sign, eof), _ -> invalid(main) }
     }
-    machine save(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, sign: i64 in |numeric_policy|::Wrapping, eof: i64 in |numeric_policy|::Wrapping) blocks? terminates? {
+    machine save(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, sign: i64 in |numeric_policy|::Wrapping, eof: i64 in |numeric_policy|::Wrapping) requires main.used >= 0 && main.used < 29 blocks? terminates? {
         main.tokens[main.used as - |numeric_policy|::Wrapping] = value*sign; main.used = main.used+1;
         transition eof == 1 { true -> header(main), _ -> blocks? read(main, 0 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
@@ -138,29 +138,29 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             true -> candidate_values(main, index), _ -> invalid(main)
         }
     }
-    machine candidate_values(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine candidate_values(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) requires index >= 0 && index < 12 terminates? {
         let setting: i64 in |numeric_policy|::Wrapping = main.tokens[(2*index+2) as - |numeric_policy|::Wrapping];
         let precision: i64 in |numeric_policy|::Wrapping = main.tokens[(2*index+3) as - |numeric_policy|::Wrapping];
         transition setting >= -10 && setting <= 10 && precision >= 1 && precision <= 10 {
             true -> candidate_store(main, index, setting, precision), _ -> invalid(main)
         }
     }
-    machine candidate_store(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping, setting: i64 in |numeric_policy|::Wrapping, precision: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine candidate_store(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping, setting: i64 in |numeric_policy|::Wrapping, precision: i64 in |numeric_policy|::Wrapping) requires index >= 0 && index < 12 terminates? {
         main.design.settings[index as - |numeric_policy|::Wrapping] = setting; main.design.precisions[index as - |numeric_policy|::Wrapping] = precision;
         transition { _ -> candidate(main, index+1) }
     }
     machine prediction(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 3 { true -> prediction_bound(main, index), _ -> analyze(main) }
     }
-    machine prediction_bound(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine prediction_bound(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) requires index >= 0 && index < 3 terminates? {
         let position: i64 in |numeric_policy|::Wrapping = 2*main.design.count+2+index;
         transition position >= 0 && position < 29 { true -> prediction_value(main, index, position), _ -> invalid(main) }
     }
-    machine prediction_value(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping, position: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine prediction_value(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping, position: i64 in |numeric_policy|::Wrapping) requires index >= 0 && index < 3 && position >= 0 && position < 29 terminates? {
         let value: i64 in |numeric_policy|::Wrapping = main.tokens[position as - |numeric_policy|::Wrapping];
         transition value >= -10 && value <= 10 { true -> prediction_store(main, index, value), _ -> invalid(main) }
     }
-    machine prediction_store(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine prediction_store(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) requires index >= 0 && index < 3 terminates? {
         main.design.predictions[index as - |numeric_policy|::Wrapping] = value;
         transition { _ -> prediction(main, index+1) }
     }
@@ -172,7 +172,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine selected(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 12 { true -> selected_value(main, index), _ -> information(main, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
-    machine selected_value(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine selected_value(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) requires index >= 0 && index < 12 terminates? {
         transition main.design.selected[index as - |numeric_policy|::Wrapping] == 1 { true -> selected_emit(main, index), _ -> selected(main, index+1) }
     }
     machine selected_emit(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) terminates? {
@@ -197,7 +197,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let position: i64 in |numeric_policy|::Wrapping = row*3+column;
         transition position >= 0 && position < 9 { true -> information_emit(main, row, column, position), _ -> invalid(main) }
     }
-    machine information_emit(main: @mutable Main, row: i64 in |numeric_policy|::Wrapping, column: i64 in |numeric_policy|::Wrapping, position: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine information_emit(main: @mutable Main, row: i64 in |numeric_policy|::Wrapping, column: i64 in |numeric_policy|::Wrapping, position: i64 in |numeric_policy|::Wrapping) requires position >= 0 && position < 9 terminates? {
         let value: i64 in |numeric_policy|::Wrapping = main.design.information[position as - |numeric_policy|::Wrapping];
         |console|::Console::write(" "); number(main, value);
         transition { _ -> information(main, row, column+1) }
@@ -232,7 +232,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let position: i64 in |numeric_policy|::Wrapping = row*3+column;
         transition position >= 0 && position < 9 { true -> covariance_emit(main, row, column, position), _ -> invalid(main) }
     }
-    machine covariance_emit(main: @mutable Main, row: i64 in |numeric_policy|::Wrapping, column: i64 in |numeric_policy|::Wrapping, position: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine covariance_emit(main: @mutable Main, row: i64 in |numeric_policy|::Wrapping, column: i64 in |numeric_policy|::Wrapping, position: i64 in |numeric_policy|::Wrapping) requires position >= 0 && position < 9 terminates? {
         let numerator: i64 in |numeric_policy|::Wrapping = main.design.covariance[position as - |numeric_policy|::Wrapping];
         let denominator: i64 in |numeric_policy|::Wrapping = main.design.determinant;
         |console|::Console::write(" "); rational(main, numerator, denominator);
@@ -241,7 +241,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine variances(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 3 { true -> variance_emit(main, index), _ -> done(main) }
     }
-    machine variance_emit(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine variance_emit(main: @mutable Main, index: i64 in |numeric_policy|::Wrapping) requires index >= 0 && index < 3 terminates? {
         let numerator: i64 in |numeric_policy|::Wrapping = main.design.variances[index as - |numeric_policy|::Wrapping];
         let denominator: i64 in |numeric_policy|::Wrapping = main.design.determinant;
         |console|::Console::write("variance "); rational(main, numerator, denominator); |console|::Console::write_byte(10);
