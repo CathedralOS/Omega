@@ -387,10 +387,7 @@ pub(super) fn ordinary_data_owner(
     if !live_symbol(program, symbol) {
         return None;
     }
-    let position = program
-        .resolution_indexes
-        .data_definition_position(&program.data_definitions, symbol)?;
-    let data = &program.data_definitions[position as usize];
+    let data = program.data_definitions.by_symbol(symbol)?;
     (data.symbol == symbol
         && data.supply_mode == language_core::DataSupplyMode::CheckedShape
         && data.quotient.is_none())

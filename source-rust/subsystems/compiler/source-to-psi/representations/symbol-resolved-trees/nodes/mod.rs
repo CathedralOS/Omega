@@ -2,6 +2,7 @@
 pub mod callable_values;
 pub mod calls;
 pub mod control_flow;
+pub mod data_definitions;
 pub mod declarations;
 pub mod evidence;
 pub mod machine_declarations;

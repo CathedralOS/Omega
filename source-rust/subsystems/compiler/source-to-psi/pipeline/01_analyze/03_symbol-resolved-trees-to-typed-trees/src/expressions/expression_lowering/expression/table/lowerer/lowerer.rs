@@ -14,7 +14,9 @@ use crate::expressions::proposition::is_proposition_call_target;
 use crate::lowerer::name::lower_name;
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
-use crate::types::type_reference::lower_type_reference_into_trees_with_exposure;
+use crate::types::type_reference::{
+    lower_type_reference_into_trees_with_exposure, lower_type_reference_into_trees_with_origins,
+};
 use diagnostics::Diagnostic;
 use resolved::expression::display_name_path;
 use resolved::types::TypeReference;
@@ -33,6 +35,8 @@ struct NullaryErasedInitializer {
 
 pub(crate) struct ExpressionTableLowerer<'program, 'target> {
     pub(crate) program: Option<&'program resolved::SymbolResolvedTrees>,
+    generic_origins:
+        Option<&'target crate::types::type_reference::generic_origins::GenericOriginIndex>,
     pub(crate) source: &'program resolved::expression::ExpressionTable,
     pub(crate) target_trees: &'target mut typed::TypedTrees,
     local_types: Option<&'target crate::expressions::statement::LocalTypes>,
@@ -90,6 +94,7 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
     ) -> Self {
         Self {
             program,
+            generic_origins: None,
             source,
             target_trees,
             symbol_substitution,
@@ -115,6 +120,7 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
         .with_source_owner(lowerer.source_owner)
         .admitting_policy_operators(true)
         .collecting_blocks(&mut lowerer.pending_blocks, &lowerer.block_captures);
+        expressions.generic_origins = Some(&lowerer.generic_origins);
         expressions.local_types = Some(&lowerer.local_types);
         expressions
     }
@@ -399,8 +405,9 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
             .child_type_references(binding.trait_arguments)
             .iter()
             .map(|reference| {
-                crate::types::type_reference::lower_type_reference_into_trees_with_exposure(
+                lower_type_reference_into_trees_with_origins(
                     program,
+                    self.generic_origins,
                     self.target_trees,
                     reference,
                     exposure,
@@ -695,8 +702,9 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
             let exposure = self.source.authored_expression_exposure(expression).unwrap_or(
                 crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
             );
-            let carrier = lower_type_reference_into_trees_with_exposure(
+            let carrier = lower_type_reference_into_trees_with_origins(
                 program,
+                self.generic_origins,
                 self.target_trees,
                 carrier,
                 exposure,
@@ -871,8 +879,9 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 let exposure = self.source.authored_expression_exposure(expression).unwrap_or(
         crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
     );
-                let target_type = lower_type_reference_into_trees_with_exposure(
+                let target_type = lower_type_reference_into_trees_with_origins(
                     program,
+                    self.generic_origins,
                     self.target_trees,
                     program.child_type_reference(cast.target_type),
                     exposure,
@@ -891,8 +900,9 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                     .child_type_references(cast.semantic_domain_arguments)
                     .iter()
                     .map(|argument| {
-                        lower_type_reference_into_trees_with_exposure(
+                        lower_type_reference_into_trees_with_origins(
                             program,
+                            self.generic_origins,
                             self.target_trees,
                             argument,
                             exposure,
@@ -1272,8 +1282,9 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                         )
                         .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
                     })?;
-                    lower_type_reference_into_trees_with_exposure(
+                    lower_type_reference_into_trees_with_origins(
                         program,
+                        self.generic_origins,
                         self.target_trees,
                         program.child_type_reference(call.requirement_application),
                         self.source.authored_expression_exposure(expression),
@@ -1593,8 +1604,9 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 let exposure = self.source.authored_expression_exposure(expression).unwrap_or(
         crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
     );
-                let reference = lower_type_reference_into_trees_with_exposure(
+                let reference = lower_type_reference_into_trees_with_origins(
                     program,
+                    self.generic_origins,
                     self.target_trees,
                     program.child_type_reference(*type_reference),
                     exposure,
@@ -1622,8 +1634,9 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 let exposure = self.source.authored_expression_exposure(expression).unwrap_or(
         crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
     );
-                let type_reference = lower_type_reference_into_trees_with_exposure(
+                let type_reference = lower_type_reference_into_trees_with_origins(
                     program,
+                    self.generic_origins,
                     self.target_trees,
                     program.child_type_reference(*type_reference),
                     exposure,
@@ -2105,8 +2118,9 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
             .child_type_references(membership.domain_arguments)
             .iter()
             .map(|argument| {
-                lower_type_reference_into_trees_with_exposure(
+                lower_type_reference_into_trees_with_origins(
                     program,
+                    self.generic_origins,
                     self.target_trees,
                     argument,
                     self.source.authored_expression_exposure(expression),

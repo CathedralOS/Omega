@@ -7,7 +7,6 @@ use application_identity::const_value;
 use diagnostics::Diagnostic;
 
 use crate::lowerer::name::{lower_name, lower_names};
-use crate::types::type_reference::constraints::lower_type_constraint_node_span_with_context;
 
 /*
     A static argument that applies a proposition, as in
@@ -107,12 +106,14 @@ fn integer_family_width(
 
 pub(crate) fn lower_type_reference_handle_with_context(
     source_trees: &SymbolResolvedTrees,
+    origins: Option<&super::generic_origins::GenericOriginIndex>,
     typed_trees: &mut typed::TypedTrees,
     type_reference: &resolved::types::TypeReference,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     lower_operand_with_retention(
         source_trees,
+        origins,
         typed_trees,
         type_reference,
         exposure,
@@ -123,6 +124,7 @@ pub(crate) fn lower_type_reference_handle_with_context(
 
 pub(super) fn lower_application_arguments(
     source: &SymbolResolvedTrees,
+    origins: Option<&super::generic_origins::GenericOriginIndex>,
     target: &mut typed::TypedTrees,
     declaration: symbols::SymbolHandle,
     arguments: &[resolved::types::TypeReference],
@@ -135,6 +137,7 @@ pub(super) fn lower_application_arguments(
         .map(|(position, argument)| {
             lower_operand_with_retention(
                 source,
+                origins,
                 target,
                 argument,
                 exposure,
@@ -147,6 +150,7 @@ pub(super) fn lower_application_arguments(
 
 pub(super) fn lower_operand_with_retention(
     source_trees: &SymbolResolvedTrees,
+    origins: Option<&super::generic_origins::GenericOriginIndex>,
     typed_trees: &mut typed::TypedTrees,
     type_reference: &resolved::types::TypeReference,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
@@ -159,6 +163,7 @@ pub(super) fn lower_operand_with_retention(
         ($reference:expr) => {
             lower_type_reference_handle_with_context(
                 source_trees,
+                origins,
                 typed_trees,
                 $reference,
                 exposure,
@@ -179,14 +184,16 @@ pub(super) fn lower_operand_with_retention(
         resolved::types::TypeReference::Constrained(constrained) => {
             let base_type = lower_operand_with_retention(
                 source_trees,
+                origins,
                 typed_trees,
                 source_trees.child_type_reference(constrained.base_type),
                 exposure,
                 None,
                 retention,
             )?;
-            let constraints = lower_type_constraint_node_span_with_context(
+            let constraints = super::constraints::lower_type_constraint_node_span_with_origins(
                 source_trees,
+                origins,
                 typed_trees,
                 constrained.constraints,
                 exposure,
@@ -202,6 +209,7 @@ pub(super) fn lower_operand_with_retention(
             let element_type = lower!(source_trees.child_type_reference(fixed_array.element_type))?;
             lower_fixed_array_type(
                 source_trees,
+                origins,
                 typed_trees,
                 element_type,
                 &fixed_array.length,
@@ -219,6 +227,7 @@ pub(super) fn lower_operand_with_retention(
         resolved::types::TypeReference::Generic(generic) if generic.opens_bare_package() => {
             super::lower_named_type_reference(
                 source_trees,
+                origins,
                 typed_trees,
                 generic.base_symbol,
                 &generic.base_name,
@@ -231,6 +240,7 @@ pub(super) fn lower_operand_with_retention(
             if generic.arguments.is_empty()
                 && let Some(application) = super::generic_origins::region_application(
                     source_trees,
+                    origins,
                     &generic.base_name,
                     generic.base_symbol,
                     &generic.lifetime_arguments,
@@ -238,6 +248,7 @@ pub(super) fn lower_operand_with_retention(
             {
                 lower_operand_with_retention(
                     source_trees,
+                    origins,
                     typed_trees,
                     application,
                     exposure,
@@ -249,6 +260,7 @@ pub(super) fn lower_operand_with_retention(
                 integer_family_width(source_trees, generic, source_arguments)?;
                 let lowered_arguments = lower_application_arguments(
                     source_trees,
+                    origins,
                     typed_trees,
                     generic.base_symbol,
                     source_arguments,
@@ -265,8 +277,9 @@ pub(super) fn lower_operand_with_retention(
                     .type_reference_table
                     .insert_type_reference_handles(lowered_arguments);
 
-                super::retain_type_reference_selection(
+                super::retain_type_reference_selection_with_origins(
                     source_trees,
+                    origins,
                     typed_trees,
                     &generic.base_name,
                     generic.base_symbol,
@@ -305,6 +318,7 @@ pub(super) fn lower_operand_with_retention(
         resolved::types::TypeReference::Named { symbol, name, .. } => {
             super::lower_named_type_reference(
                 source_trees,
+                origins,
                 typed_trees,
                 *symbol,
                 name,
@@ -321,6 +335,7 @@ pub(super) fn lower_operand_with_retention(
         } => {
             let expansion = lower_operand_with_retention(
                 source_trees,
+                origins,
                 typed_trees,
                 expansion,
                 None,
@@ -341,6 +356,7 @@ pub(super) fn lower_operand_with_retention(
             };
             let application = lower_operand_with_retention(
                 source_trees,
+                origins,
                 typed_trees,
                 application,
                 exposure,
@@ -473,6 +489,7 @@ pub(crate) fn check_fixed_array_extent_carriers(
 
 pub(crate) fn lower_fixed_array_type(
     source_trees: &SymbolResolvedTrees,
+    origins: Option<&super::generic_origins::GenericOriginIndex>,
     typed_trees: &mut typed::TypedTrees,
     element_type: typed::types::TypeReferenceHandle,
     length: &resolved::types::FixedArrayLength,
@@ -517,8 +534,9 @@ pub(crate) fn lower_fixed_array_type(
                                 )
                                 .with_source_span(name.source_span())
                         })?;
-                super::retain_type_reference_selection(
+                super::retain_type_reference_selection_with_origins(
                     source_trees,
+                    origins,
                     typed_trees,
                     name,
                     *symbol,
@@ -559,6 +577,7 @@ pub(crate) fn lower_fixed_array_type(
         resolved::types::FixedArrayLength::Expression(value) => {
             let argument = lower_type_reference_handle_with_context(
                 source_trees,
+                origins,
                 typed_trees,
                 source_trees.child_type_reference(*value),
                 exposure,
