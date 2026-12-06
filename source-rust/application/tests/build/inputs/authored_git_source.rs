@@ -161,11 +161,17 @@ machine build(plan: @mutable BuildPlan) suspends? {{
     );
     fs::write(app.join("build.omg"), retained).unwrap();
     let result = build(&app, &remote, &dir.path().join("retained"), false);
-    let reason = String::from_utf8_lossy(&result.stderr);
+    let diagnostics = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(1), "{diagnostics}");
+    let reason = diagnostics
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix("error: "))
+        .expect("the checker reports a reason for refusing the retained registration");
     assert!(
-        !result.status.success()
-            && reason.contains("lifetime")
+        reason
+            .split_whitespace()
+            .any(|word| matches!(word, "lifetime" | "lifetimes"))
             && !reason.contains("not supported"),
-        "{reason}"
+        "{diagnostics}"
     );
 }
