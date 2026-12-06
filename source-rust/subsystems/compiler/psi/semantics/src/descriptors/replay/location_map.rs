@@ -3,20 +3,22 @@
 //! so a write copies its group instead of the entire machine's map.
 
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, btree_map};
-use std::ops::Bound::{Included, Unbounded};
+use std::cmp::Ordering;
 use std::sync::Arc;
+
+use semantic_vocabulary::PlaceId;
 
 use crate::descriptors::descriptor_lifetimes::DescriptorLocation;
 
 // A step that changes one root's row copies that root's whole page, and the
 // saved state that later drops the copy frees all of it. Replay changes a
 // few roots per step, so small pages keep both cheap; the page list stays
-// short because it holds only pages that have rows. In two alternating
-// release checks of popcount (2026-11-25), four roots per page used about 4%
-// less CPU than 64.
+// short because it holds only pages that have rows. Each page holds a flat
+// sorted Vec instead of a BTreeMap so 1–6 entry pages avoid B-tree node
+// allocation, pointer chasing, and tree-rebuilding on copy-on-write.
 const ROOTS_PER_PAGE: u64 = 4;
-type Page<Value> = (u64, Arc<BTreeMap<DescriptorLocation, Value>>);
+type PageRows<Value> = Vec<(DescriptorLocation, Value)>;
+type Page<Value> = (u64, Arc<PageRows<Value>>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LocationMap<Value> {
@@ -36,13 +38,30 @@ impl<Value> LocationMap<Value> {
         Self::default()
     }
 
-    fn page(&self, location: &DescriptorLocation) -> Result<usize, usize> {
-        let page = (location.root.get() - 1) / ROOTS_PER_PAGE;
+    fn page_for_root(&self, root: PlaceId) -> Result<usize, usize> {
+        let page = (root.get() - 1) / ROOTS_PER_PAGE;
         self.pages.binary_search_by_key(&page, |(page, _)| *page)
     }
 
+    fn page(&self, location: &DescriptorLocation) -> Result<usize, usize> {
+        self.page_for_root(location.root)
+    }
+
     pub(super) fn get(&self, location: &DescriptorLocation) -> Option<&Value> {
-        self.pages.get(self.page(location).ok()?)?.1.get(location)
+        let rows = &self.pages.get(self.page(location).ok()?)?.1;
+        let idx = rows.binary_search_by(|(key, _)| key.cmp(location)).ok()?;
+        Some(&rows[idx].1)
+    }
+
+    /// Look up `DescriptorLocation::whole(root)` without constructing a
+    /// `DescriptorLocation` value. Empty paths sort before non-empty paths for
+    /// the same root, so `(root, false)` uniquely identifies the whole root.
+    pub(super) fn get_whole(&self, root: PlaceId) -> Option<&Value> {
+        let rows = &self.pages.get(self.page_for_root(root).ok()?)?.1;
+        let idx = rows
+            .binary_search_by(|(key, _)| (key.root, !key.path.is_empty()).cmp(&(root, false)))
+            .ok()?;
+        Some(&rows[idx].1)
     }
 
     pub(super) fn contains_key(&self, location: &DescriptorLocation) -> bool {
@@ -55,19 +74,25 @@ impl<Value> LocationMap<Value> {
         prefix: impl Borrow<DescriptorLocation> + 'a,
     ) -> impl Iterator<Item = (&'a DescriptorLocation, &'a Value)> {
         let start = prefix.borrow();
-        let rows = self
+        let slice = self
             .page(start)
             .ok()
-            .map(|index| self.pages[index].1.range((Included(start), Unbounded)));
-        rows.into_iter()
-            .flatten()
+            .map(|index| {
+                let rows = self.pages[index].1.as_slice();
+                let pos = rows.partition_point(|(key, _)| key < start);
+                &rows[pos..]
+            })
+            .unwrap_or(&[]);
+        slice
+            .iter()
+            .map(|(location, value)| (location, value))
             .take_while(move |(location, _)| prefix.borrow().contains(location))
     }
 
     pub(super) fn iter(&self) -> Iter<'_, Value> {
         Iter {
             pages: self.pages.iter(),
-            current: None,
+            current: [].iter(),
         }
     }
 
@@ -84,11 +109,15 @@ impl<Value> LocationMap<Value> {
         visit_ordered_pairs(left, right, |_, a, b| match (a, b) {
             (Some(a), Some(b)) if Arc::ptr_eq(a, b) => {}
             (Some(a), Some(b)) => {
-                visit_ordered_pairs(a.iter(), b.iter(), |key, left, right| {
-                    if left != right {
-                        visit(key, left, right);
-                    }
-                });
+                visit_ordered_pairs(
+                    a.iter().map(|(k, v)| (k, v)),
+                    b.iter().map(|(k, v)| (k, v)),
+                    |key, left, right| {
+                        if left != right {
+                            visit(key, left, right);
+                        }
+                    },
+                );
             }
             (Some(page), None) => {
                 for (key, value) in page.iter() {
@@ -119,15 +148,15 @@ fn visit_ordered_pairs<'a, K: 'a + Ord, V: 'a>(
     let mut b = right.next();
     while let (Some((left_key, left_value)), Some((right_key, right_value))) = (a, b) {
         match left_key.cmp(right_key) {
-            std::cmp::Ordering::Less => {
+            Ordering::Less => {
                 visit(left_key, Some(left_value), None);
                 a = left.next();
             }
-            std::cmp::Ordering::Greater => {
+            Ordering::Greater => {
                 visit(right_key, None, Some(right_value));
                 b = right.next();
             }
-            std::cmp::Ordering::Equal => {
+            Ordering::Equal => {
                 visit(left_key, Some(left_value), Some(right_value));
                 a = left.next();
                 b = right.next();
@@ -145,53 +174,58 @@ fn visit_ordered_pairs<'a, K: 'a + Ord, V: 'a>(
 impl<Value: Clone + PartialEq> LocationMap<Value> {
     pub(super) fn remove(&mut self, location: &DescriptorLocation) -> Option<Value> {
         let index = self.page(location).ok()?;
+        let pos = self.pages[index]
+            .1
+            .binary_search_by(|(key, _)| key.cmp(location))
+            .ok()?;
         let page = Arc::make_mut(&mut self.pages[index].1);
-        let removed = page.remove(location);
+        let (_, removed) = page.remove(pos);
         if page.is_empty() {
             self.pages.remove(index);
         }
-        removed
+        Some(removed)
     }
 
     pub(super) fn get_mut(&mut self, location: &DescriptorLocation) -> Option<&mut Value> {
         let index = self.page(location).ok()?;
-        let page = &mut self.pages.get_mut(index)?.1;
-        if !page.contains_key(location) {
-            return None;
-        }
-        Arc::make_mut(page).get_mut(location)
+        let pos = self.pages[index]
+            .1
+            .binary_search_by(|(key, _)| key.cmp(location))
+            .ok()?;
+        Some(&mut Arc::make_mut(&mut self.pages[index].1)[pos].1)
     }
 
     pub(super) fn insert(&mut self, location: DescriptorLocation, value: Value) -> Option<Value> {
         let index = match self.page(&location) {
             Ok(index) => index,
             Err(index) => {
-                self.pages.insert(
-                    index,
-                    (
-                        (location.root.get() - 1) / ROOTS_PER_PAGE,
-                        Arc::new(BTreeMap::new()),
-                    ),
-                );
-                index
+                let page_num = (location.root.get() - 1) / ROOTS_PER_PAGE;
+                self.pages
+                    .insert(index, (page_num, Arc::new(vec![(location, value)])));
+                return None;
             }
         };
         let page = &mut self.pages[index].1;
-        // A saved state shares this page. Rewriting a value it already holds
-        // leaves the map unchanged, so keep sharing instead of copying the page.
-        if Arc::get_mut(page).is_none()
-            && let Some(existing) = page.get(&location)
-            && *existing == value
-        {
-            return Some(value);
+        match page.binary_search_by(|(key, _)| key.cmp(&location)) {
+            Ok(pos) => {
+                // A saved state shares this page. Rewriting a value it already holds
+                // leaves the map unchanged, so keep sharing instead of copying the page.
+                if Arc::get_mut(page).is_none() && page[pos].1 == value {
+                    return Some(value);
+                }
+                Some(std::mem::replace(&mut Arc::make_mut(page)[pos].1, value))
+            }
+            Err(pos) => {
+                Arc::make_mut(page).insert(pos, (location, value));
+                None
+            }
         }
-        Arc::make_mut(page).insert(location, value)
     }
 
     pub(super) fn retain(&mut self, mut keep: impl FnMut(&DescriptorLocation, &Value) -> bool) {
         self.pages.retain_mut(|(_, page)| {
             if let Some(page) = Arc::get_mut(page) {
-                page.retain(|location, value| keep(location, value));
+                page.retain(|(location, value)| keep(location, value));
                 return !page.is_empty();
             }
             // A saved state shares this page. Copy only the rows that stay,
@@ -206,11 +240,12 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
             if removed.is_none() {
                 return true;
             }
-            let mut copy = page
-                .iter()
-                .take(kept)
-                .map(|(location, value)| (location.clone(), value.clone()))
-                .collect::<Vec<_>>();
+            let mut copy = Vec::with_capacity(page.len() - 1);
+            copy.extend(
+                page.iter()
+                    .take(kept)
+                    .map(|(location, value)| (location.clone(), value.clone())),
+            );
             copy.extend(
                 rows.filter(|(location, value)| keep(location, value))
                     .map(|(location, value)| (location.clone(), value.clone())),
@@ -218,7 +253,7 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
             if copy.is_empty() {
                 return false;
             }
-            *page = Arc::new(copy.into_iter().collect());
+            *page = Arc::new(copy);
             true
         });
     }
@@ -231,23 +266,33 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
         other: &Self,
         mut merge: impl FnMut(&Value, &Value) -> Value,
     ) -> Self {
-        let mut pages = Vec::new();
+        let mut pages = Vec::with_capacity(self.pages.len().min(other.pages.len()));
         let mut left_index = 0;
         let mut right_index = 0;
         while left_index < self.pages.len() && right_index < other.pages.len() {
             let (left_num, left_page) = &self.pages[left_index];
             let (right_num, right_page) = &other.pages[right_index];
             match left_num.cmp(right_num) {
-                std::cmp::Ordering::Less => left_index += 1,
-                std::cmp::Ordering::Greater => right_index += 1,
-                std::cmp::Ordering::Equal => {
+                Ordering::Less => left_index += 1,
+                Ordering::Greater => right_index += 1,
+                Ordering::Equal => {
                     if Arc::ptr_eq(left_page, right_page) {
                         pages.push((*left_num, Arc::clone(left_page)));
                     } else {
-                        let mut merged = BTreeMap::new();
-                        for (location, left_value) in left_page.iter() {
-                            if let Some(right_value) = right_page.get(location) {
-                                merged.insert(location.clone(), merge(left_value, right_value));
+                        let mut merged = Vec::with_capacity(left_page.len().min(right_page.len()));
+                        let (mut li, mut ri) = (0, 0);
+                        while li < left_page.len() && ri < right_page.len() {
+                            match left_page[li].0.cmp(&right_page[ri].0) {
+                                Ordering::Less => li += 1,
+                                Ordering::Greater => ri += 1,
+                                Ordering::Equal => {
+                                    merged.push((
+                                        left_page[li].0.clone(),
+                                        merge(&left_page[li].1, &right_page[ri].1),
+                                    ));
+                                    li += 1;
+                                    ri += 1;
+                                }
                             }
                         }
                         if !merged.is_empty() {
@@ -289,7 +334,7 @@ impl<Value: Clone + PartialEq, const COUNT: usize> From<[(DescriptorLocation, Va
 
 pub(crate) struct Iter<'map, Value> {
     pages: std::slice::Iter<'map, Page<Value>>,
-    current: Option<btree_map::Iter<'map, DescriptorLocation, Value>>,
+    current: std::slice::Iter<'map, (DescriptorLocation, Value)>,
 }
 
 impl<'map, Value> Iterator for Iter<'map, Value> {
@@ -297,10 +342,10 @@ impl<'map, Value> Iterator for Iter<'map, Value> {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            if let Some(value) = self.current.as_mut().and_then(Iterator::next) {
-                return Some(value);
+            if let Some((location, value)) = self.current.next() {
+                return Some((location, value));
             }
-            self.current = Some(self.pages.next()?.1.iter());
+            self.current = self.pages.next()?.1.iter();
         }
     }
 }
@@ -316,7 +361,7 @@ impl<'map, Value> IntoIterator for &'map LocationMap<Value> {
 
 pub(crate) struct IntoIter<Value> {
     pages: std::vec::IntoIter<Page<Value>>,
-    current: Option<btree_map::IntoIter<DescriptorLocation, Value>>,
+    current: Option<std::vec::IntoIter<(DescriptorLocation, Value)>>,
 }
 
 impl<Value: Clone> Iterator for IntoIter<Value> {
@@ -376,7 +421,16 @@ mod tests {
         }
         for missing in [4, 6, 9] {
             assert!(rows.descendants(root(missing)).next().is_none());
+            assert_eq!(rows.get_whole(PlaceId::new(missing).unwrap()), None);
         }
+        assert_eq!(rows.get_whole(PlaceId::new(1).unwrap()), None);
+        let mut with_whole = rows.clone();
+        with_whole.insert(root(1), 100);
+        with_whole.insert(root(5), 500);
+        assert_eq!(with_whole.get_whole(PlaceId::new(1).unwrap()), Some(&100));
+        assert_eq!(with_whole.get_whole(PlaceId::new(5).unwrap()), Some(&500));
+        assert_eq!(with_whole.get_whole(PlaceId::new(2).unwrap()), None);
+        assert_eq!(with_whole.get(&child(1)), Some(&1));
     }
 
     #[derive(Debug)]
