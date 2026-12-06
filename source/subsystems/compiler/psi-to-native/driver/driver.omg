@@ -3,6 +3,7 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
+use {compiler_foundation}/pipeline_ir.omg as pir;
 use emit.omg as x64;
 use emit_arm64.omg as arm64;
 use regalloc.omg as ra;
@@ -26,6 +27,25 @@ public machine emit_body_with_plan(
     }
 }
 
+public machine emit_body_with_plan_stats(
+    target: u8,
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    plan: @mutable |ra|::RegAllocPlan,
+    out: @mutable |x64|::OutputBuffer,
+    stats: @mutable |pir|::PipelineStats
+) -> bool terminates? {
+    let before: u64 = out.len;
+    let ok: bool = emit_body_with_plan(target, prog, ir, cs, plan, out);
+    let delta: u64 = match ok && out.len >= before { true -> out.len - before, _ -> 0 };
+    match ok {
+        true -> |pir|::pipeline_stats_record_emit(stats, delta),
+        _ -> {}
+    };
+    ok
+}
+
 public machine emit_body(
     target: u8,
     prog: @|arena|::ProgramArena,
@@ -43,6 +63,24 @@ public machine emit_body(
         6 -> |x64|::emit_x64_append(prog, ir, cs, |x64|::ABI_SYSV64, out),
         _ -> false
     }
+}
+
+public machine emit_body_with_stats(
+    target: u8,
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    out: @mutable |x64|::OutputBuffer,
+    stats: @mutable |pir|::PipelineStats
+) -> bool terminates? {
+    let before: u64 = out.len;
+    let ok: bool = emit_body(target, prog, ir, cs, out);
+    let delta: u64 = match ok && out.len >= before { true -> out.len - before, _ -> 0 };
+    match ok {
+        true -> |pir|::pipeline_stats_record_emit(stats, delta),
+        _ -> {}
+    };
+    ok
 }
 
 public machine finish_program(target: u8, main_id: u64, out: @mutable |x64|::OutputBuffer) -> u64 terminates? {
