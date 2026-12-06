@@ -291,6 +291,13 @@ a:hover { text-decoration: underline; }
   margin-bottom: 10px;
 }
 
+.head-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .stage-bulk {
   display: inline-flex;
   align-items: center;
@@ -533,6 +540,57 @@ a:hover { text-decoration: underline; }
   gap: 10px;
 }
 
+/* Stage Deep Dive */
+.dive-parity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 8px 11px;
+  margin-bottom: 10px;
+  border-radius: 5px;
+  background: var(--paper);
+  border: 1px solid var(--rule-soft);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+.dive-parity b { color: var(--ink); }
+.dive-parity-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 220px;
+  max-width: 380px;
+}
+
+.dive-head {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr) 114px 1px minmax(0, 1fr) 156px;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 7px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+.dive-head .right { text-align: right; }
+
+.dive-row {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr) 114px 1px minmax(0, 1fr) 156px;
+  align-items: center;
+  gap: 10px;
+}
+
+.seg { height: 100%; cursor: pointer; transition: opacity 100ms ease; }
+
 .hist-legend, .app-legend {
   display: flex;
   flex-wrap: wrap;
@@ -641,7 +699,7 @@ a:hover { text-decoration: underline; }
 /* App Carveout Cards */
 .app-grid {
   display: grid;
-  grid-template-columns: 1.45fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
   gap: 12px;
   align-items: start;
 }
@@ -745,5 +803,10 @@ a:hover { text-decoration: underline; }
   .fused-row .fused-divider { display: none; }
   .fused-row .nat-bars { grid-column: 2; }
   .fused-row .nat-val { grid-column: 3; }
+  .dive-head { display: none; }
+  .dive-row { grid-template-columns: 120px 1fr 110px; }
+  .dive-row .fused-divider { display: none; }
+  .dive-row .vol-bars { grid-column: 2; }
+  .dive-row .vol-val { grid-column: 3; }
   .app-row { grid-template-columns: 148px 1fr 126px; }
 }

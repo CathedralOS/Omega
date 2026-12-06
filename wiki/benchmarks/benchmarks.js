@@ -57,6 +57,11 @@
     { key: "numerical_rt_ms", label: "numerical (M/s)", unit: " M/s", color: "#a65d53" },
   ];
 
+  const ALL_STAGES = [
+    ...PSI_STAGES.map((s) => ({ ...s, group: "Psi", fullLabel: `Psi ${s.label}` })),
+    ...NATIVE_STAGES.map((s) => ({ ...s, group: "Native Lowering", fullLabel: `Native ${s.label}` })),
+  ];
+
   const state = {
     targets: [],
     machines: {},
@@ -66,6 +71,8 @@
     compareOverlays: new Set(),
     psiMode: "log",
     nativeMode: "log",
+    diveStage: "psi00_lex",
+    diveScale: "linear",
     binScale: "linear",
     appScale: "log",
     enabledPsi: new Set(PSI_STAGES.map((s) => s.key)),
@@ -74,7 +81,7 @@
     runtimeHistKey: "lexer_mibs",
   };
 
-  let dragToggle = null; // { panel: "psi" | "native", targetOn: boolean, lastCol: number, lastRow: number }
+  let dragToggle = null; // { panel: "psi" | "native", lastKey: string, lastCol: number, lastRow: number }
   let suppressOutsideClose = false;
 
   const $ = (id) => document.getElementById(id);
@@ -88,6 +95,49 @@
   const fmtSec = (s) => (s == null ? "—" : s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${s.toFixed(1)} s`);
   const fmtRss = (mib) => (mib == null ? "—" : mib >= 1024 ? `${(mib / 1024).toFixed(2)} GiB` : `${mib.toFixed(0)} MiB`);
   const fmtKib = (kib) => (kib == null ? "—" : kib >= 1024 ? `${(kib / 1024).toFixed(2)} MiB` : `${kib.toFixed(1)} KiB`);
+  // Format a paired comparison using one consistent unit across both values.
+  const fmtKibPair = (a, b) => {
+    if (a == null || b == null) return null;
+    if (Math.max(a, b) >= 1024) {
+      return [`${(a / 1024).toFixed(2)} MiB`, `${(b / 1024).toFixed(2)} MiB`];
+    }
+    return [`${a.toFixed(1)} KiB`, `${b.toFixed(1)} KiB`];
+  };
+  const isByteKind = (k) => k === "bytes" || k === "psi_bytes" || k === "emitted_bytes";
+  const fmtCount = (n, kind) => {
+    if (n == null) return "—";
+    if (isByteKind(kind)) {
+      if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MiB`;
+      if (n >= 1024) return `${(n / 1024).toFixed(1)} KiB`;
+      return `${n} B`;
+    }
+    if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+    if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
+    return String(n);
+  };
+  // Choose one shared display scale & unit suffix across all workloads for a stage's throughput.
+  function rateUnitSpec(maxRate, kind) {
+    const kLabel = (kind || "units")
+      .replace("syntax_nodes", "nodes")
+      .replace("typed_nodes", "nodes")
+      .replace("prepared_bodies", "bodies")
+      .replace("lowered_instructions", "insns")
+      .replace("checked_instructions", "insns")
+      .replace("machine_instructions", "insns")
+      .replace("abstract_ops", "ops")
+      .replace("target_ops", "ops")
+      .replace("psi_ops", "ops")
+      .replace("tokens", "tok")
+      .replace("symbols", "syms");
+    if (isByteKind(kind)) {
+      if (maxRate >= 1024 * 1024) return { div: 1024 * 1024, unit: "MiB/s" };
+      if (maxRate >= 1024) return { div: 1024, unit: "KiB/s" };
+      return { div: 1, unit: "B/s" };
+    }
+    if (maxRate >= 1e6) return { div: 1e6, unit: `M ${kLabel}/s` };
+    if (maxRate >= 1e3) return { div: 1e3, unit: `k ${kLabel}/s` };
+    return { div: 1, unit: `${kLabel}/s` };
+  }
   const mKey = (t, m) => `${t}/${m}`;
   const profSpec = (id) => PROFILES.find((p) => p.id === id) || { id, name: id, color: "#4a6b43" };
 
@@ -140,6 +190,7 @@
     pickDefaultMachine(hashMachine);
 
     initHistorySelects();
+    initStageDiveSelect();
     buildStageDropdown("psi", PSI_STAGES, $("psiStageGrid"));
     buildStageDropdown("native", NATIVE_STAGES, $("nativeStageGrid"));
     wireControls();
@@ -155,6 +206,16 @@
     $("runtimeHistSelect").innerHTML = RUNTIME_HIST_OPTS.map(
       (o) => `<option value="${esc(o.key)}" ${o.key === state.runtimeHistKey ? "selected" : ""}>${esc(o.label)}</option>`
     ).join("");
+  }
+
+  function initStageDiveSelect() {
+    const psiOpts = PSI_STAGES.map(
+      (s) => `<option value="${esc(s.key)}" ${s.key === state.diveStage ? "selected" : ""}>Psi ${esc(s.label)}</option>`
+    ).join("");
+    const natOpts = NATIVE_STAGES.map(
+      (s) => `<option value="${esc(s.key)}" ${s.key === state.diveStage ? "selected" : ""}>Native ${esc(s.label)}</option>`
+    ).join("");
+    $("stageDiveSelect").innerHTML = `<optgroup label="Psi Pipeline">${psiOpts}</optgroup><optgroup label="Native Lowering">${natOpts}</optgroup>`;
   }
 
   // Build dropdown stage lists once so click-and-drag across items/columns stays uninterrupted.
@@ -177,36 +238,29 @@
       el.addEventListener("pointerdown", (e) => {
         if (e.button !== 0) return;
         e.preventDefault();
-        const set = panel === "psi" ? state.enabledPsi : state.enabledNative;
         const key = el.dataset.stage;
-        const nextOn = !set.has(key);
         const col = Number(el.dataset.col);
         const row = Number(el.dataset.row);
-        dragToggle = { panel, targetOn: nextOn, lastCol: col, lastRow: row };
+        dragToggle = { panel, lastKey: key, lastCol: col, lastRow: row };
         document.body.classList.add("stage-dragging");
-        if (setStageSilent(panel, key, nextOn)) {
-          flushStageChange(panel);
-        }
+        toggleStageSilent(panel, key);
+        flushStageChange(panel);
       });
 
       el.addEventListener("keydown", (e) => {
         if (e.key === " " || e.key === "Enter") {
           e.preventDefault();
-          const set = panel === "psi" ? state.enabledPsi : state.enabledNative;
-          if (setStageSilent(panel, el.dataset.stage, !set.has(el.dataset.stage))) {
-            flushStageChange(panel);
-          }
+          toggleStageSilent(panel, el.dataset.stage);
+          flushStageChange(panel);
         }
       });
     });
   }
 
-  function setStageSilent(panel, key, on) {
+  function toggleStageSilent(panel, key) {
     const set = panel === "psi" ? state.enabledPsi : state.enabledNative;
-    if (set.has(key) === on) return false;
-    if (on) set.add(key);
-    else set.delete(key);
-    return true;
+    if (set.has(key)) set.delete(key);
+    else set.add(key);
   }
 
   function flushStageChange(panel) {
@@ -216,18 +270,18 @@
   }
 
   // Hit-test pointer against stage grid rects so dragging works smoothly across
-  // column gaps (col 2 <-> col 1) and even if the pointer strays outside the popover.
+  // column gaps (col 2 <-> col 1), stays active when mousing outside the popover,
+  // and toggles any stage again when dragging back over it.
   function handleStageDragMove(e) {
     if (!dragToggle) return;
     if ((e.buttons & 1) === 0) {
       endStageDrag();
       return;
     }
-    const { panel, targetOn } = dragToggle;
+    const { panel } = dragToggle;
     const grid = $(panel === "psi" ? "psiStageGrid" : "nativeStageGrid");
     if (!grid) return;
     const gridRect = grid.getBoundingClientRect();
-    // Allow generous horizontal/vertical slack outside the popover so mousing out never drops drag-select.
     if (
       e.clientX < gridRect.left - 120 ||
       e.clientX > gridRect.right + 120 ||
@@ -240,7 +294,6 @@
     const opts = Array.from(grid.querySelectorAll(".stage-opt"));
     if (!opts.length) return;
 
-    // Pick the nearest stage item by clamped coordinates (zero dead-zone between columns/rows).
     const cx = Math.min(Math.max(e.clientX, gridRect.left), gridRect.right);
     const cy = Math.min(Math.max(e.clientY, gridRect.top), gridRect.bottom);
     let best = null;
@@ -257,33 +310,30 @@
     }
     if (!best) return;
 
+    const curKey = best.dataset.stage;
+    if (curKey === dragToggle.lastKey) return;
+
     const curCol = Number(best.dataset.col);
     const curRow = Number(best.dataset.row);
     const stages = panel === "psi" ? PSI_STAGES : NATIVE_STAGES;
     const rowsPerCol = 8;
-    let changed = false;
 
-    if (curCol === dragToggle.lastCol) {
-      const r0 = Math.min(dragToggle.lastRow, curRow);
-      const r1 = Math.max(dragToggle.lastRow, curRow);
-      for (let r = r0; r <= r1; r++) {
+    if (curCol === dragToggle.lastCol && Math.abs(curRow - dragToggle.lastRow) > 1) {
+      const step = curRow > dragToggle.lastRow ? 1 : -1;
+      for (let r = dragToggle.lastRow + step; r !== curRow + step; r += step) {
         const idx = curCol * rowsPerCol + r;
-        if (idx < stages.length && setStageSilent(panel, stages[idx].key, targetOn)) {
-          changed = true;
+        if (idx >= 0 && idx < stages.length) {
+          toggleStageSilent(panel, stages[idx].key);
         }
       }
     } else {
-      // Sweeping across columns (e.g. col 2 -> col 1 or col 1 -> col 2):
-      // toggle the entered cell (and interpolate vertically in the destination column if moving fast).
-      const idx = curCol * rowsPerCol + curRow;
-      if (idx < stages.length && setStageSilent(panel, stages[idx].key, targetOn)) {
-        changed = true;
-      }
+      toggleStageSilent(panel, curKey);
     }
 
+    dragToggle.lastKey = curKey;
     dragToggle.lastCol = curCol;
     dragToggle.lastRow = curRow;
-    if (changed) flushStageChange(panel);
+    flushStageChange(panel);
   }
 
   function endStageDrag() {
@@ -343,6 +393,33 @@
         const host = currentHost();
         if (host) renderFusedPipeline(activeProfileList(host));
       });
+    });
+
+    document.querySelectorAll(".mode-btn[data-dive-scale]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.diveScale = btn.dataset.diveScale;
+        document.querySelectorAll(".mode-btn[data-dive-scale]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.diveScale === state.diveScale);
+        });
+        const host = currentHost();
+        if (host) renderStageDive(activeProfileList(host));
+      });
+    });
+
+    $("stageDiveSelect").addEventListener("change", (e) => {
+      state.diveStage = e.target.value;
+      const host = currentHost();
+      if (host) renderStageDive(activeProfileList(host));
+    });
+
+    // Clicking any stage segment in the Fused Pipeline jumps Stage Deep Dive to that stage.
+    $("fusedPipelineRows").addEventListener("click", (e) => {
+      const seg = e.target.closest(".seg[data-stage]");
+      if (!seg) return;
+      state.diveStage = seg.dataset.stage;
+      $("stageDiveSelect").value = state.diveStage;
+      const host = currentHost();
+      if (host) renderStageDive(activeProfileList(host));
     });
 
     document.querySelectorAll(".mode-btn[data-bin-scale]").forEach((btn) => {
@@ -449,6 +526,7 @@
       .join("");
   }
 
+
   function renderCompareDropdown(host) {
     const box = $("compareChecks");
     const summary = $("compareSummary");
@@ -520,6 +598,7 @@
     renderProfiles(host, active, overlayProfiles);
     renderStats(active);
     renderFusedPipeline(overlayProfiles);
+    renderStageDive(overlayProfiles);
     renderRuntime(overlayProfiles);
     renderBinarySizes(overlayProfiles);
     renderApps(active);
@@ -655,7 +734,7 @@
             const val = stMap[st.key] || 0;
             if (val <= 0) return "";
             const share = (val / total) * 100;
-            return `<div class="seg" style="width:${share.toFixed(2)}%;background:${st.color}" title="${esc(profSpec(p.id).name)} · ${esc(prefix)} ${esc(st.label)}: ${fmtMs(val)} (${share.toFixed(1)}%)"></div>`;
+            return `<div class="seg" data-stage="${esc(st.key)}" style="width:${share.toFixed(2)}%;background:${st.color}" title="${esc(profSpec(p.id).name)} · ${esc(prefix)} ${esc(st.label)}: ${fmtMs(val)} (${share.toFixed(1)}%) — click to inspect"></div>`;
           })
           .join("");
 
@@ -692,6 +771,131 @@
             <div class="fused-divider" aria-hidden="true"></div>
             <div class="nat-bars">${nat.barsHtml}</div>
             <div class="row-val nat-val">${nat.valHtml}</div>
+          </div>`;
+      })
+      .join("");
+  }
+
+
+  function renderStageDive(profs) {
+    const primary = profs[0];
+    const stKey = state.diveStage;
+    const stSpec = ALL_STAGES.find((s) => s.key === stKey) || ALL_STAGES[0];
+    $("stageDiveProfileLabel").textContent = profs.map((p) => profSpec(p.id).name).join(" vs ");
+
+    // Show Omega vs Rust Psi 00 lexer parity strip right inside Psi 00: lex (uniform MiB/s + MiB).
+    const parityEl = $("stageDiveParity");
+    const lex = primary?.runtime?.lexer;
+    if (stKey === "psi00_lex" && lex && lex.rust_mibs != null) {
+      const maxLex = Math.max(lex.omega_mibs, lex.rust_mibs, 1);
+      const pct = ((lex.omega_mibs / lex.rust_mibs) * 100).toFixed(1);
+      const binPair = fmtKibPair(lex.omega_bin_kib, lex.rust_bin_kib);
+      const binTxt = binPair ? ` · Binary <b>${binPair[0]}</b> vs ${binPair[1]}` : "";
+      const omColor = profSpec(primary.id).color;
+      parityEl.hidden = false;
+      parityEl.innerHTML = `
+        <div class="dive-parity">
+          <span><b>Omega Lexer vs Rust Psi 00</b> · ${lex.omega_mibs.toFixed(1)} vs ${lex.rust_mibs.toFixed(1)} MiB/s (<b>${pct}%</b>)${binTxt} · RSS <b>${lex.omega_rss_mib.toFixed(1)}</b> vs ${lex.rust_rss_mib.toFixed(1)} MiB</span>
+          <div class="dive-parity-bars">
+            <div class="bar-track compact" title="Omega Lexer: ${lex.omega_mibs.toFixed(1)} MiB/s"><div class="bar-fill" style="width:${((lex.omega_mibs / maxLex) * 100).toFixed(1)}%;background:${omColor}"></div></div>
+            <div class="bar-track compact" title="Rust Psi 00: ${lex.rust_mibs.toFixed(1)} MiB/s"><div class="bar-fill" style="width:${((lex.rust_mibs / maxLex) * 100).toFixed(1)}%;background:#6b7c8a"></div></div>
+          </div>
+        </div>`;
+    } else {
+      parityEl.hidden = true;
+      parityEl.innerHTML = "";
+    }
+
+    const passingNames = (primary.compile?.workloads || [])
+      .filter((w) => w.status === "PASS")
+      .map((w) => w.name);
+
+    const getMetric = (p, wname) => p.compile?.workloads?.find((w) => w.name === wname)?.stage_metrics?.[stKey] || null;
+    const allMetrics = profs.flatMap((p) => passingNames.map((n) => getMetric(p, n))).filter(Boolean);
+    const sampleWithKind = allMetrics.find((m) => m.in_kind);
+    const inKind = sampleWithKind?.in_kind || "units";
+    const outKind = allMetrics.find((m) => m.out_kind)?.out_kind || inKind;
+
+    const allRates = allMetrics.map((m) => m.rate).filter((v) => v != null && v > 0);
+    const allVols = allMetrics.map((m) => m.in_units).filter((v) => v != null && v > 0);
+    const maxRate = Math.max(...allRates, 0);
+    const maxVol = Math.max(...allVols, 0);
+    const uSpec = rateUnitSpec(maxRate, inKind);
+    const compact = profs.length > 1;
+
+    $("stageDiveHead").innerHTML = `
+      <div>Workload</div>
+      <div>Throughput (${esc(uSpec.unit)})</div>
+      <div class="right">Rate</div>
+      <div class="fused-divider"></div>
+      <div>Work Volume (${esc(inKind)})</div>
+      <div class="right">In → Out · Time</div>`;
+
+    const barPct = (val, maxVal) => {
+      if (!val || val <= 0 || maxVal <= 0) return 0;
+      if (state.diveScale === "log") {
+        const unit = Math.max(maxVal / 50, 0.05);
+        return Math.max(4, (Math.log(val / unit + 1) / Math.log(maxVal / unit + 1)) * 100);
+      }
+      return Math.max(2, (val / maxVal) * 100);
+    };
+
+    const fmtRate = (r) => {
+      if (r == null) return "—";
+      const scaled = r / uSpec.div;
+      return `${scaled >= 100 ? scaled.toFixed(0) : scaled >= 10 ? scaled.toFixed(1) : scaled.toFixed(2)} ${uSpec.unit}`;
+    };
+
+    $("stageDiveRows").innerHTML = passingNames
+      .map((wname) => {
+        const m0 = getMetric(primary, wname);
+        if (!m0) {
+          return `
+            <div class="dive-row">
+              <div class="row-name">${esc(wname)}</div>
+              <div class="bar-track"><span class="track-na">check-only</span></div>
+              <div class="row-val">—</div>
+              <div class="fused-divider"></div>
+              <div class="bar-track vol-bars"><span class="track-na">check-only</span></div>
+              <div class="row-val vol-val">—</div>
+            </div>`;
+        }
+
+        const rateBars = profs
+          .map((p) => {
+            const m = getMetric(p, wname);
+            if (!m || m.rate == null) {
+              return `<div class="bar-track ${compact ? "compact" : ""}"><span class="track-na">${m && m.ms === 0 ? "< 0.01 ms" : "—"}</span></div>`;
+            }
+            const col = profs.length > 1 ? profSpec(p.id).color : stSpec.color;
+            return `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(profSpec(p.id).name)} · ${esc(stSpec.fullLabel)}: ${fmtRate(m.rate)}"><div class="bar-fill" style="width:${barPct(m.rate, maxRate).toFixed(1)}%;background:${col}"></div></div>`;
+          })
+          .join("");
+
+        const volBars = profs
+          .map((p) => {
+            const m = getMetric(p, wname);
+            if (!m || m.in_units == null) return `<div class="bar-track ${compact ? "compact" : ""}"></div>`;
+            const col = profs.length > 1 ? profSpec(p.id).color : "#6b7c8a";
+            return `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(profSpec(p.id).name)}: ${m.in_units.toLocaleString()} ${esc(inKind)} -> ${(m.out_units ?? 0).toLocaleString()} ${esc(outKind)} in ${fmtMs(m.ms)}"><div class="bar-fill" style="width:${barPct(m.in_units, maxVol).toFixed(1)}%;background:${col}"></div></div>`;
+          })
+          .join("");
+
+        const ioSummary =
+          m0.in_units != null && m0.out_units != null
+            ? `${fmtCount(m0.in_units, m0.in_kind)} → ${fmtCount(m0.out_units, m0.out_kind)}`
+            : m0.in_units != null
+              ? fmtCount(m0.in_units, m0.in_kind)
+              : "—";
+
+        return `
+          <div class="dive-row">
+            <div class="row-name" title="${esc(wname)}">${esc(wname)}</div>
+            <div class="overlay-stack">${rateBars}</div>
+            <div class="row-val">${fmtRate(m0.rate)}</div>
+            <div class="fused-divider" aria-hidden="true"></div>
+            <div class="overlay-stack vol-bars">${volBars}</div>
+            <div class="row-val vol-val">${esc(ioSummary)}<small>${fmtMs(m0.ms)}</small></div>
           </div>`;
       })
       .join("");
@@ -824,6 +1028,7 @@
       .join("");
   }
 
+
   function renderApps(prof) {
     const apps = prof?.apps || [];
     const section = $("appSection");
@@ -846,7 +1051,8 @@
         }
         if (b.omega_bin_kib != null && b.rust_bin_kib != null) {
           const ratio = (b.rust_bin_kib / Math.max(b.omega_bin_kib, 0.1)).toFixed(1);
-          kpiParts.push(`<span>Binary <b>${fmtKib(b.omega_bin_kib)}</b> vs ${fmtKib(b.rust_bin_kib)} (${ratio}× smaller)</span>`);
+          const pair = fmtKibPair(b.omega_bin_kib, b.rust_bin_kib);
+          kpiParts.push(`<span>Binary <b>${pair[0]}</b> vs ${pair[1]} (${ratio}× smaller)</span>`);
         } else if (b.omega_bin_kib != null) {
           kpiParts.push(`<span>Binary <b>${fmtKib(b.omega_bin_kib)}</b></span>`);
         }
@@ -875,7 +1081,7 @@
                     <div class="bar-fill" style="width:${pctWidth(w.rust_rate).toFixed(1)}%;background:${cmpColor}"></div>
                   </div>
                 </div>
-                <div class="row-val">${w.omega_rate.toFixed(1)} ${esc(w.unit)}<small>vs ${w.rust_rate.toFixed(1)} · ${sharePct}%</small></div>
+                <div class="row-val">${w.omega_rate.toFixed(1)} ${esc(w.unit)}<small>vs ${w.rust_rate.toFixed(1)} ${esc(w.unit)} · ${sharePct}%</small></div>
               </div>`;
           })
           .join("");
@@ -897,6 +1103,7 @@
       })
       .join("");
   }
+
 
   function renderSeriesSvg(points, seriesList, unit, logScale) {
     const w = 520;
