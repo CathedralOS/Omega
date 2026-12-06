@@ -11,7 +11,6 @@ use crate::declarations::generic_data::ClosedConstraintIdentity;
 use crate::declarations::generic_data::GenericData;
 use crate::declarations::generic_data::selected_data_item;
 use crate::declarations::type_equations::{EquationTemplate, complete_equation_arguments};
-use crate::names::builtin_type_atom_by_symbol_name;
 use crate::tables::syntax_type_references;
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
@@ -523,18 +522,7 @@ pub(crate) fn closed_argument_identity(
                 _ => None,
             }
         }
-        TypeReferenceNode::Named(name) => {
-            if let Some(atom) = builtin_type_atom_by_symbol_name(name.as_str(syntax)) {
-                return Some(ClosedArgumentIdentity::Builtin(atom));
-            }
-            if let Some(declaration) = selected_data_item(syntax, selection, name) {
-                Some(ClosedArgumentIdentity::Nominal(declaration))
-            } else {
-                Some(ClosedArgumentIdentity::RetainedNominal(
-                    selection?.retained_identity(syntax, name, symbols::SymbolKind::Data)?,
-                ))
-            }
-        }
+        TypeReferenceNode::Named(name) => super::closed_name_identity(syntax, selection, name),
         TypeReferenceNode::FixedArray {
             element_type,
             length,
