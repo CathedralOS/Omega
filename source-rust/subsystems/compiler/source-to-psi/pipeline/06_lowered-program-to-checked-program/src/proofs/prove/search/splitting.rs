@@ -425,6 +425,69 @@ impl<'a> Prover<'a> {
         Some(branches)
     }
 
+    /// A bound on a weighted sum can exclude an endpoint of an operand even
+    /// when its own interval still includes it. Split on the checked Boolean
+    /// comparison at that endpoint and prove the goal under both outcomes.
+    pub(in crate::proofs::prove) fn split_integer_bound(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        if self.branch || order_with_closed_endpoint(goal).is_none() {
+            return None;
+        }
+        let subjects = self.definition_closure(proposition_subjects(goal));
+        let comparison = self.facts.iter().find_map(|fact| {
+            let (false, left, right) = order_with_closed_endpoint(fact.proposition())? else {
+                return None;
+            };
+            let subject = if left.integer_value().is_some() {
+                right
+            } else {
+                left
+            };
+            let ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Integer(integer),
+            } = subject
+            else {
+                return None;
+            };
+            if !subjects.contains(subject)
+                || !self.facts.iter().any(|other| {
+                    let relation = other.proposition();
+                    math_order_with_closed_endpoint(relation).is_some()
+                        && relation.any_value_id(|value| value == *id)
+                        && relation.any_value_id(|value| value != *id)
+                })
+            {
+                return None;
+            }
+            ScalarTerm::integer_less_than(*integer, left.clone(), right.clone()).ok()
+        })?;
+        let parts = [false, true]
+            .map(|value| Proposition::Equal(comparison.clone(), ScalarTerm::Boolean(value)));
+        let Some(before) = reserve_cases(
+            &mut self.remaining_case_combinations,
+            &mut self.case_combinations_exhausted,
+            parts.len(),
+        ) else {
+            self.subgoal_case_exhausted = true;
+            return None;
+        };
+        let branches = self.prove_alternatives(&parts, goal, before)?;
+        let cases = node(
+            Proposition::Disjunction(parts.into()),
+            ProofRule::StructuralCaseExhaustion,
+        );
+        Some(node(
+            goal.clone(),
+            ProofRule::DisjunctionElimination {
+                disjunction: Box::new(cases),
+                branches,
+            },
+        ))
+    }
+
     /// A Boolean equality can describe two cases for the same result. If neither
     /// alternative follows alone, prove both under the result's two possible values.
     pub(in crate::proofs::prove) fn split_boolean_alternatives(

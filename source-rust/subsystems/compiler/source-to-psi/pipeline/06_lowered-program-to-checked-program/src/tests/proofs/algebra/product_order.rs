@@ -85,3 +85,16 @@ fn a_product_premise_bounds_only_what_its_factors_order() {
         &INVARIANT.replace("acc + (n + 1) * n <= 10100", "acc + n <= 10100")
     ));
 }
+
+#[test]
+fn weighted_budget_can_exclude_the_digit_counters_upper_endpoint() {
+    let budget = r"
+machine consume(count: u64) requires count <= 9 {}
+machine budget(rest: u64, count: u64)
+requires rest >= 100 && count <= 9 && embed(rest) + 100 * embed(count) <= 999
+{ consume(count + 1); }
+";
+    assert!(accepted(budget));
+    // At a budget of 1000, rest=100 and count=9 really can make the call.
+    assert!(!accepted(&budget.replace("<= 999", "<= 1000")));
+}
