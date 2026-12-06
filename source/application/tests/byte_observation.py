@@ -263,6 +263,15 @@ machine non_ascii(view: @[u8]) requires !|bytes|::ascii_only(view) {}
             "let allowed: bool = match other.length == 0 { true -> |bytes|::ascii_only(view), _ -> true }; "
             "match allowed { true -> { consume(view); }, _ -> {} };", False,
         ),
+        (
+            "surviving guard path", "crashes? Trap",
+            "match |bytes|::ascii_only(view) { true -> {}, _ -> { crash Trap; } }; consume(view);", True,
+        ),
+        (
+            "refusal path can bypass the guard", "crashes? Trap",
+            "match other.length == 0 { true -> { match |bytes|::ascii_only(view) "
+            "{ true -> {}, _ -> { crash Trap; } }; }, _ -> {} }; consume(view);", False,
+        ),
         ("different view", "requires |bytes|::ascii_only(other)", "consume(view);", False),
         ("justified postcondition", "requires |bytes|::ascii_only(view) ensures |bytes|::ascii_only(view)", "", True),
         ("unjustified postcondition", "ensures |bytes|::ascii_only(view)", "", False),
