@@ -195,6 +195,7 @@ pub fn prepare_replay<'source>(
             &memberships,
             &elaboration.static_reach_parameters,
             &elaboration.witness_boundary_conformances,
+            &elaboration.private_helpers,
         );
         drop(memberships);
         match generic_shape_result {

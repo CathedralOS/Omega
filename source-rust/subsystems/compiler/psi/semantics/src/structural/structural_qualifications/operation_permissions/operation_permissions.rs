@@ -93,6 +93,9 @@ struct Permissions<'a> {
     graph: DescriptorRowView<'a>,
     // Each public requirement accounts for every selected target body.
     routed_providers: Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>,
+    // Sorted private helpers that cannot be entered directly from outside a
+    // package (never public, separately callable, or provider realizations).
+    private_helpers: Vec<MachineId>,
     /// The same rows sorted by machine, for lookup and for checking callers
     /// in a fixed order.
     by_id: Vec<&'a DescriptorMachine>,
@@ -668,7 +671,12 @@ impl<'a> Permissions<'a> {
         Ok(Some(boundary))
     }
     fn is_entry(&self, subject: &Subject) -> Judged<bool> {
-        if self.module.entry.is_none() {
+        if self.module.entry.is_none()
+            && self
+                .private_helpers
+                .binary_search(&subject.machine)
+                .is_err()
+        {
             return Ok(self.uncalled_routed_boundary(subject)?.is_none());
         }
         if self.module.entry == Some(TargetMachineCallable::Machine(subject.machine)) {
@@ -1658,6 +1666,7 @@ pub(super) fn validate(
     rows: &DescriptorRowSource<'_, '_>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
+    private_helpers: &[MachineId],
 ) -> Judged<()> {
     let module = rows.module();
     let has_rules = |id| has_operation_rules(module, id);
@@ -1808,9 +1817,31 @@ pub(super) fn validate(
             "memory access repeats a function identity",
         ));
     }
+    let mut private_helpers = private_helpers.to_vec();
+    if !private_helpers.is_empty() {
+        let mut separately_callable: std::collections::BTreeSet<_> = module
+            .execution
+            .callables
+            .descriptors
+            .iter()
+            .map(|descriptor| descriptor.machine)
+            .collect();
+        for machine in &module.machines {
+            separately_callable.extend(machine.operations().filter_map(|operation| {
+                match &operation.kind {
+                    OperationKind::MachineAddress { machine } => Some(*machine),
+                    _ => None,
+                }
+            }));
+        }
+        private_helpers.retain(|id| !separately_callable.contains(id));
+        private_helpers.sort_unstable();
+        private_helpers.dedup();
+    }
     let mut permissions = Permissions {
         module,
         routed_providers,
+        private_helpers,
         graph: graph.view(),
         by_id: by_id.clone(),
         analysis: DescriptorAnalysis::with_borrowed_storage_slots(
@@ -1929,6 +1960,51 @@ pub(super) fn validate(
     if let Some(live) = &live {
         permissions.incoming.retain(|(callee, caller, ..)| {
             live.binary_search(callee).is_err() || live.binary_search(caller).is_ok()
+        });
+    } else if module.entry.is_none() && !permissions.private_helpers.is_empty() {
+        // A private helper folded into an enclosing SCC can leave an uncalled
+        // body whose stale calls would otherwise look like unauthorized callers
+        // of the SCC entry. Keep only private helpers reachable from a package
+        // entry, provider, callback, or separately callable root.
+        let mut worklist: Vec<MachineId> = module
+            .machines
+            .iter()
+            .map(|machine| machine.id)
+            .filter(|id| permissions.private_helpers.binary_search(id).is_err())
+            .collect();
+        let mut reachable: Vec<MachineId> = worklist.clone();
+        reachable.sort_unstable();
+        let mut edges: Vec<(MachineId, MachineId)> = permissions
+            .incoming
+            .iter()
+            .map(|&(callee, caller, ..)| (caller, callee))
+            .chain(module.machines.iter().flat_map(|machine| {
+                machine
+                    .module_invocations()
+                    .map(move |call| (machine.id, call.inputs.callee))
+            }))
+            .collect();
+        edges.sort_unstable();
+        edges.dedup();
+        while let Some(caller) = worklist.pop() {
+            let start = edges.partition_point(|&(from, _)| from < caller);
+            for &(_, callee) in edges[start..]
+                .iter()
+                .take_while(|&&(from, _)| from == caller)
+            {
+                if let Err(pos) = reachable.binary_search(&callee) {
+                    reachable.insert(pos, callee);
+                    worklist.push(callee);
+                }
+            }
+        }
+        permissions.incoming.retain(|(_, caller, ..)| {
+            permissions.private_helpers.binary_search(caller).is_err()
+                || reachable.binary_search(caller).is_ok()
+        });
+        roots.retain(|id| {
+            permissions.private_helpers.binary_search(id).is_err()
+                || reachable.binary_search(id).is_ok()
         });
     }
     permissions

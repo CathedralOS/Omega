@@ -1074,6 +1074,7 @@ pub(super) fn lower_program_with_parallel<'source>(
             calling_relationship_spans: Vec::new(),
             machines: IdTable::default(),
             private_inputs: Vec::new(),
+            private_helpers: Vec::new(),
             requirements: requirements.to_vec(),
             root_witness_callees: Vec::new(),
             requirement_ceilings,
