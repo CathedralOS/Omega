@@ -206,6 +206,38 @@ fn a_long_nondecreasing_chain_has_an_all_equal_counterexample_to_strict_order() 
 }
 
 #[test]
+fn weighted_order_counterexamples_still_satisfy_the_unprojected_premises() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+    let (values, context) = integer_parameters(2, ty);
+    let variable = |id| Term::MathValue {
+        value: ValueId::new(id).unwrap(),
+        source_type: ty,
+    };
+    let literal = |n| Term::literal(IntegerValue::Unsigned(n));
+    let product = Term::Multiply(Box::new(literal(3)), Box::new(variable(2)));
+    let total = Term::Add(Box::new(product), Box::new(variable(1)));
+    let le = Proposition::IntegerMathLessOrEqual;
+    let goal = le(total.clone(), literal(15));
+    let find = |limit, goal: &Proposition| {
+        let facts = [
+            le(literal(2), variable(2)),
+            le(total.clone(), literal(limit)),
+        ];
+        let mut activity = ProofSearchActivity::default();
+        Prover::new(&context, &facts, &[], &values, &mut activity).order_counterexample(goal)
+    };
+    // With y = 2, x = 10 violates the goal. The weighted premise permits
+    // that model at 16 and excludes it at 15.
+    let witness = find(16, &goal).expect("x + 3*y can reach 16");
+    assert_eq!(witness.assignments.len(), 2);
+    assert!(find(15, &goal).is_none());
+
+    // The scaled sum may also be on the right of a strict comparison.
+    let strict = Proposition::IntegerMathLessThan(literal(6), total.clone());
+    assert!(find(15, &strict).is_some(), "x = 0, y = 2 gives equality");
+}
+
+#[test]
 fn sixty_four_step_chain_replays_under_floor_only() {
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let count = 65u64;
