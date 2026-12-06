@@ -110,9 +110,9 @@ pub(crate) use public_policy::PackagePolicyOperatorShape;
 pub(in crate::record) use public_policy::validation;
 pub use public_policy::{
     PackagePolicyConformanceShape, PackagePolicyDataShape, PackagePolicyDomainShape,
-    PackagePolicyMachineParameterContract, PackagePolicyPublicApi, PackagePolicyTraitRequirement,
-    PackagePolicyTraitShape, PackagePolicyTypeAlias, PackagePolicyTypeParameter,
-    PackagePolicyTypeParameterKind,
+    PackagePolicyMachineParameterContract, PackagePolicyMathematicalDefinition,
+    PackagePolicyPublicApi, PackagePolicyTraitRequirement, PackagePolicyTraitShape,
+    PackagePolicyTypeAlias, PackagePolicyTypeParameter, PackagePolicyTypeParameterKind,
 };
 pub use representation::{
     PackagePolicyRepresentation, PackagePolicyRepresentationAvailability,

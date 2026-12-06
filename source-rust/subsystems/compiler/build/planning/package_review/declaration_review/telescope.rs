@@ -283,7 +283,7 @@ impl PolicySource<'_> {
             owner: nested.symbol,
             subject: None,
             statics: source.state_signature_type_parameters(nested),
-            parameters: source.state_signature_parameters(nested),
+            parameters: source.state_signature_parameters(nested).into(),
             result: None,
         };
         let nested_contracts = self.signature_contracts(

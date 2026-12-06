@@ -335,7 +335,7 @@ impl PolicySource<'_> {
             owner: signature.symbol,
             subject: None,
             statics: statics.as_slice().into(),
-            parameters: formals,
+            parameters: formals.into(),
             result: None,
         };
         let contracts = self.signature_contracts(

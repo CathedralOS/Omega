@@ -300,7 +300,7 @@ impl PolicySource<'_> {
                 owner: signature.symbol,
                 subject: None,
                 statics: source.state_signature_type_parameters(signature),
-                parameters: source.state_signature_parameters(signature),
+                parameters: source.state_signature_parameters(signature).into(),
                 result: None,
             },
             signature.return_type,
@@ -635,7 +635,7 @@ impl PolicySource<'_> {
                             owner: signature.symbol,
                             subject: None,
                             statics: source.state_signature_type_parameters(signature),
-                            parameters: source.state_signature_parameters(signature),
+                            parameters: source.state_signature_parameters(signature).into(),
                             result: None,
                         },
                     )

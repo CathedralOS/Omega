@@ -35,6 +35,8 @@ impl PackagePolicyBaseline {
         }
         self.public_api
             .type_aliases_for_version(self.schema_version)?;
+        self.public_api
+            .mathematical_definitions_for_version(self.schema_version)?;
         for domain in &self.public_api.domains {
             domain.requirements_for_version(self.schema_version)?;
             domain.access_plan_for_version(self.schema_version)?;
