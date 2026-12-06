@@ -1,0 +1,48 @@
+use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
+
+data Token [linear] { id: u64; guard: u64; }
+machine consume_token(token: Token) { let Token { id as _, guard as _ } = move token; }
+public data Value { number: Token; }
+public domain Value::Placed access ValueAccess;
+public data ValueStorage = |layout|::LayoutStorage<Value, ValueLayout>;
+
+public ValueLayout satisfies |layout|::FixedLayout<Value> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 16, size_is_dynamic: false, align: 8 }
+    }
+}
+
+public ValueAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Value::number),
+            |layout|::FieldAccess::Stable { read: false, take: true, write: true, swap: true, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+
+machine main() crashes? Trap {
+    mutable value: Value = Value { number: Token { id: 17, guard: 101 } };
+    let view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable value);
+    let original: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number);
+    let duplicate: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.number);
+    consume_token(duplicate);
+    |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 29, guard: 202 });
+    let displaced: Token = |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.number, Token { id: 43, guard: 303 });
+    let observed: bool = original.id == 17 && original.guard == 101
+        && displaced.id == 29 && displaced.guard == 202
+        && value.number.id == 43 && value.number.guard == 303;
+    consume_token(original);
+    consume_token(displaced);
+    let Value { number as installed } = move value;
+    consume_token(installed);
+    transition observed { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
