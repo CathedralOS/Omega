@@ -311,8 +311,8 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
 
     machine close_dir(directory: |filesystem|::ReadDir) -> |filesystem|::UnitResult {
         mutable context: PosixFilesystem;
+        let descriptor: i32 = posix_filesystem_descriptor(|filesystem|::File { handle: directory.cursor.handle });
         let |filesystem|::ReadDir { cursor } = move directory;
-        let descriptor: i32 = posix_filesystem_descriptor(|filesystem|::File { handle: cursor.handle });
         let closed: i32 = |raw|::PosixFilesystemHost::close(descriptor);
         transition closed == 0 { true -> |filesystem|::UnitResult::Ok, false -> failed(@mutable context, closed) }
         machine failed(context: @mutable PosixFilesystem, result: i32) -> |filesystem|::UnitResult {
