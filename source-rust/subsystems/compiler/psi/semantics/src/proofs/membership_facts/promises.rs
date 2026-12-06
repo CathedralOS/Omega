@@ -48,6 +48,7 @@ fn exact_issuer_establishes_result(
     machine: &TerminalMachine,
     fact: &Fact,
 ) -> bool {
+    use semantic_vocabulary::Proposition;
     use terminal_psi::{StructuralEstablishmentRoute, TerminalMachineResult};
 
     let routes = match (&machine.result, &fact.subject, fact.domain) {
@@ -55,7 +56,13 @@ fn exact_issuer_establishes_result(
             if result.id == *value =>
         {
             crate::scalar_qualifications::scalar_domain(module, id)
-                .filter(|domain| domain.predicate.is_none() && domain.has_no_required_memberships())
+                .filter(|domain| {
+                    domain
+                        .predicate
+                        .as_ref()
+                        .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
+                        && domain.has_no_required_memberships()
+                })
                 .and_then(|domain| domain.establishment_routes.as_deref())
         }
         (
@@ -69,7 +76,10 @@ fn exact_issuer_establishes_result(
             .structural_domain(id)
             .filter(|domain| {
                 domain.complete_predicate_theory
-                    && domain.predicate.is_none()
+                    && domain
+                        .predicate
+                        .as_ref()
+                        .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
                     && domain.byte_predicate.is_none()
                     && domain.content_projection.is_none()
                     && domain.has_no_required_memberships()
