@@ -623,12 +623,12 @@ fn conditional_target_arithmetic_owes_the_range_on_its_own_branch() {
     use bignum::BigInt;
     use terminal_psi::ScalarRangeObservation;
 
-    for (guard, expected) in [("==", 0u128), (">", u128::from(u64::MAX) + 16)] {
+    for (guard, rhs, expected) in [("==", 1u64, 0u128), (">", 0u64, u128::from(u64::MAX) + 16)] {
         let source = format!(
             "data Row {{ tag: u8; count: u64; }}
             machine guarded() -> u64 {{
                 let bytes: u64 = size_of::<Row>();
-                match bytes {guard} 0u64 {{
+                match bytes {guard} {rhs}u64 {{
                     true -> bytes + 18446744073709551615u64, _ -> 0u64
                 }}
             }}"
@@ -663,6 +663,38 @@ fn conditional_target_arithmetic_owes_the_range_on_its_own_branch() {
             "{guard}"
         );
     }
+}
+
+#[test]
+fn relational_guard_discharges_layout_tagged_subtraction_without_coarse_target_range() {
+    let source = r#"
+        data Cell { value: u32; }
+        machine remaining(prefix: u64, total: u64, count: u64) -> u64
+        requires
+            prefix <= total,
+            count <= 1000u64,
+            embed(total) == embed(count) * embed(size_of::<[Cell; 1]>())
+        {
+            total - prefix
+        }
+    "#;
+    let typed = super::boundary_calls::typed(source);
+    let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
+    let RouteVerdict::Accepted(closure) = verdict else {
+        panic!("relational guard must discharge subtraction target-independently: {verdict:?}");
+    };
+    assert!(
+        closure
+            .elaboration
+            .module
+            .scalars
+            .scalar_applications
+            .conditions
+            .ranges()
+            .is_empty(),
+        "relational subtraction must not emit a coarse interval target range"
+    );
 }
 
 #[test]
