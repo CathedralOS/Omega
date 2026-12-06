@@ -35,23 +35,9 @@ machine constant_inst(body: @|ir|::FlatIR, value: u64, before: u64) -> u64 termi
     }
 }
 
-// Follow the value which supplied a slice at its read. Other memory effects
-// end the straight-line reaching definition.
-machine stored_view(body: @|ir|::FlatIR, place: u64, first: u64, before: u64) -> Window terminates? {
-    transition before > first && before <= |ir|::MAX_INSTS {
-        true -> inspect(body, place, first, before - 1),
-        _ -> Window { .. }
-    }
-    machine inspect(body: @|ir|::FlatIR, place: u64, first: u64, i: u64) -> Window
-    requires i < |ir|::MAX_INSTS terminates? {
-        let op: |ir|::Inst = body.insts[i];
-        transition {
-            op.op == |ir|::OP_STORE && op.dst == place -> view_window(body, op.arg0, first, i),
-            |ir|::observed_place_unchanged(body, i, i + 1) || op.op == |ir|::OP_NOP -> stored_view(body, place, first, i),
-            _ -> Window { .. }
-        }
-    }
-}
+// Compose nested subslices while walking toward the original backing. An
+// unbounded request initially denotes the entire observed view.
+data RequestedRange [copy] { bounded: bool; start: u64; end: u64; }
 
 machine array_window(body: @|ir|::FlatIR, place: u64) -> Window terminates? {
     transition place > 0 && place <= body.place_count && place < |ir|::MAX_PLACES
@@ -62,36 +48,68 @@ machine array_window(body: @|ir|::FlatIR, place: u64) -> Window terminates? {
     }
 }
 
-machine view_window(body: @|ir|::FlatIR, value: u64, first: u64, before: u64) -> Window terminates? {
+machine view_window(body: @|ir|::FlatIR, value: u64, first: u64, before: u64, range: RequestedRange) -> Window terminates? {
     let def: u64 = defining_inst(body, value, before);
     transition first > 0 && def >= first && def < |ir|::MAX_INSTS {
-        true -> inspect(body, first, def, body.insts[def]),
+        true -> inspect(body, first, def, body.insts[def], range),
         _ -> Window { .. }
     }
-    machine inspect(body: @|ir|::FlatIR, first: u64, i: u64, op: |ir|::Inst) -> Window terminates? {
-        let backing: Window = array_window(body, op.arg0);
+    machine inspect(body: @|ir|::FlatIR, first: u64, i: u64, op: |ir|::Inst, range: RequestedRange) -> Window terminates? {
         transition {
-            op.op == |ir|::OP_MAKE_SLICE && backing.backing > 0 && op.imm == backing.end -> backing,
-            op.op == |ir|::OP_MAKE_SUBSLICE -> subview(body, first, i, op, backing),
-            op.op == |ir|::OP_READ && op.arg0 > 0 && op.arg0 < |ir|::MAX_PLACES
-                && body.places[op.arg0].kind == |ir|::PLACE_LOCAL && body.places[op.arg0].type_id == |ir|::TY_SLICE
-                -> stored_view(body, op.arg0, first, i),
-            op.op == |ir|::OP_ADMIT_DOMAIN || op.op == |ir|::OP_STRIP_DOMAIN -> view_window(body, op.arg0, first, i),
+            op.op == |ir|::OP_MAKE_SLICE -> whole(array_window(body, op.arg0), op.imm, range),
+            op.op == |ir|::OP_MAKE_SUBSLICE -> bounds(body, first, i, op, range),
+            op.op == |ir|::OP_READ -> stored(body, op.arg0, first, i, range),
+            op.op == |ir|::OP_ADMIT_DOMAIN || op.op == |ir|::OP_STRIP_DOMAIN -> view_window(body, op.arg0, first, i, range),
             _ -> Window { .. }
         }
     }
-    machine subview(body: @|ir|::FlatIR, first: u64, i: u64, op: |ir|::Inst, array: Window) -> Window terminates? {
-        let parent: Window = match array.backing > 0 { true -> array, _ -> stored_view(body, op.arg0, first, i) };
+    machine whole(array: Window, len: u64, range: RequestedRange) -> Window terminates? {
+        transition {
+            array.backing == 0 || len != array.end -> Window { .. },
+            !range.bounded -> array,
+            range.start <= range.end && range.end <= len -> Window { backing: array.backing, start: range.start, end: range.end },
+            _ -> Window { .. }
+        }
+    }
+    machine bounds(body: @|ir|::FlatIR, first: u64, i: u64, op: |ir|::Inst, range: RequestedRange) -> Window terminates? {
         let lo: u64 = constant_inst(body, (op.imm >> 16) & 65535, i);
         let hi: u64 = constant_inst(body, op.imm & 65535, i);
         transition lo > 0 && lo < |ir|::MAX_INSTS && hi > 0 && hi < |ir|::MAX_INSTS {
-            true -> cut(parent, body.insts[lo].imm, body.insts[hi].imm),
+            true -> compose(body, op.arg0, first, i, body.insts[lo].imm, body.insts[hi].imm, range),
             _ -> Window { .. }
         }
     }
-    machine cut(parent: Window, lo: u64, hi: u64) -> Window terminates? {
-        transition parent.backing > 0 && parent.start <= parent.end && lo <= hi && hi <= parent.end - parent.start {
-            true -> Window { backing: parent.backing, start: parent.start + lo, end: parent.start + hi },
+    machine compose(body: @|ir|::FlatIR, place: u64, first: u64, i: u64, lo: u64, hi: u64, range: RequestedRange) -> Window terminates? {
+        transition {
+            lo > hi -> Window { .. },
+            !range.bounded -> parent(body, place, first, i, RequestedRange { bounded: true, start: lo, end: hi }),
+            range.start <= range.end && lo <= hi && range.end <= hi - lo
+                && lo <= 18446744073709551615 - range.start && lo <= 18446744073709551615 - range.end
+                -> parent(body, place, first, i, RequestedRange { bounded: true, start: lo + range.start, end: lo + range.end }),
+            _ -> Window { .. }
+        }
+    }
+    machine parent(body: @|ir|::FlatIR, place: u64, first: u64, i: u64, range: RequestedRange) -> Window terminates? {
+        let array: Window = array_window(body, place);
+        transition array.backing > 0 {
+            true -> whole(array, array.end, range),
+            _ -> stored(body, place, first, i, range)
+        }
+    }
+    // Select the most recent definition of this descriptor before its read.
+    machine stored(body: @|ir|::FlatIR, place: u64, first: u64, before: u64, range: RequestedRange) -> Window terminates? {
+        transition place > 0 && place < |ir|::MAX_PLACES && body.places[place].kind == |ir|::PLACE_LOCAL
+            && body.places[place].type_id == |ir|::TY_SLICE && before > first && before <= |ir|::MAX_INSTS {
+            true -> binding(body, place, first, before - 1, range),
+            _ -> Window { .. }
+        }
+    }
+    machine binding(body: @|ir|::FlatIR, place: u64, first: u64, i: u64, range: RequestedRange) -> Window
+    requires i < |ir|::MAX_INSTS terminates? {
+        let op: |ir|::Inst = body.insts[i];
+        transition {
+            op.op == |ir|::OP_STORE && op.dst == place -> view_window(body, op.arg0, first, i, range),
+            |ir|::observed_place_unchanged(body, i, i + 1) || op.op == |ir|::OP_NOP -> stored(body, place, first, i, range),
             _ -> Window { .. }
         }
     }
@@ -159,7 +177,7 @@ machine read_window(body: @|ir|::FlatIR, win: Window, first: u64, at: u64, out: 
 
 public machine read_array(body: @|ir|::FlatIR, place: u64, at: u64, out: @mutable [u8]) -> bool terminates? {
     let win: Window = array_window(body, place);
-    read_window(body, win, block_start(body, at, 1), at, out)
+    win.end == out.length && read_window(body, win, block_start(body, at, 1), at, out)
 }
 
 
@@ -167,7 +185,7 @@ public machine read_array(body: @|ir|::FlatIR, place: u64, at: u64, out: @mutabl
 // means that no Boolean is known on this arrival.
 public machine observation(body: @|ir|::FlatIR, value: u64, at: u64, predicate: u64) -> u64 terminates? {
     let first: u64 = block_start(body, at, 1);
-    let win: Window = view_window(body, value, first, at);
+    let win: Window = view_window(body, value, first, at, RequestedRange { .. });
     transition win.backing > 0 && win.start <= win.end {
         true -> evaluate(body, win, first, at, win.end - win.start, predicate),
         _ -> 2

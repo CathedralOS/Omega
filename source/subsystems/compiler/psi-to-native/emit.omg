@@ -2501,7 +2501,7 @@ machine emit_make_slice(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64,
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, arr_p < |fir|::MAX_PLACES, h_off > 8, arr_len > 0, arr_len <= 256 terminates? {
         mutable sbuf: [u8; 256];
         let at: u64 = match dst_v < |fir|::MAX_VALS { true -> ir.vals[dst_v].def_inst, _ -> 0 };
-        transition |constant_bytes|::read_array(ir, arr_p, at, @mutable sbuf[..]) {
+        transition |constant_bytes|::read_array(ir, arr_p, at, @mutable sbuf[..arr_len]) {
             true -> {
                 let ok_p: bool = emit_inline_str(@sbuf, arr_len, out);
                 finish_ms(ok_p, out, vb, dst_v, h_off, arr_len)
