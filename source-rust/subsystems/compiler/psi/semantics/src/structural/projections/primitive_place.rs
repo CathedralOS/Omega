@@ -808,13 +808,14 @@ pub(crate) fn projection_storage_dependencies<'a>(
     declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
-    dependencies: &mut std::collections::BTreeSet<StructuralTypeId>,
+    dependencies: &mut impl Extend<StructuralTypeId>,
     include_root: bool,
 ) -> Option<Option<StructuralTypeId>> {
     let backing = match path.split_last() {
         Some((StructuralPathSegment::FixedRange { .. }, backing)) => backing,
         _ => path,
     };
+    let mut record = |id| dependencies.extend(std::iter::once(id));
     let tip = walk_primitive_projection_with_policy(
         declarations,
         root,
@@ -822,15 +823,13 @@ pub(crate) fn projection_storage_dependencies<'a>(
         plain_scalar_field,
         |_| {},
         |_, _| true,
-        Some((include_root, dependencies)),
+        Some((include_root, &mut record)),
     )?;
     Some(match tip {
         ProjectionTip::Declared(declaration) => Some(declaration.id),
         ProjectionTip::ScalarField(_) | ProjectionTip::ByteElement => None,
     })
 }
-
-type TypeDependencies = std::collections::BTreeSet<StructuralTypeId>;
 
 fn walk_primitive_projection_with_policy<'a>(
     declarations: impl StructuralDeclarations<'a>,
@@ -839,7 +838,7 @@ fn walk_primitive_projection_with_policy<'a>(
     scalar_field: impl Fn(&StructuralFieldType) -> Option<ScalarType>,
     mut step: impl FnMut(Option<CanonicalStructuralPathSegment>),
     mut may_step: impl FnMut(Option<StructuralTypeId>, &StructuralPathSegment) -> bool,
-    mut dependencies: Option<(bool, &mut TypeDependencies)>,
+    mut dependencies: Option<(bool, &mut dyn FnMut(StructuralTypeId))>,
 ) -> Option<ProjectionTip<'a>> {
     let mut position = Position::Declared(root);
     let mut payload_fields = None;
@@ -852,7 +851,7 @@ fn walk_primitive_projection_with_policy<'a>(
             (dependencies.as_mut(), declared)
             && (*include_root || ordinal > 0)
         {
-            dependencies.insert(declared);
+            dependencies(declared);
         }
         if !may_step(declared, segment) {
             return None;
@@ -1006,7 +1005,7 @@ fn walk_primitive_projection_with_policy<'a>(
             if let Some((include_root, dependencies)) = dependencies
                 && (include_root || !path.is_empty())
             {
-                dependencies.insert(root);
+                dependencies(root);
             }
             Some(ProjectionTip::Declared(declaration))
         }

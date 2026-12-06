@@ -180,17 +180,18 @@ pub(crate) fn canonical_storage_dependencies<'a>(
     types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
-    dependencies: &mut std::collections::BTreeSet<StructuralTypeId>,
+    dependencies: &mut impl Extend<StructuralTypeId>,
     include_root: bool,
 ) -> Option<()> {
     let declaration = |identity| exactly_one(types.clone(), |row| row.id == identity);
+    let mut record = |id| dependencies.extend(std::iter::once(id));
     canonical_projection_type_with_lookup(
         types.clone(),
         declaration,
         root,
         path,
         None,
-        Some((include_root, dependencies)),
+        Some((include_root, &mut record)),
     )?;
     Some(())
 }
@@ -241,14 +242,14 @@ fn canonical_projection_type_with_lookup<'a>(
     mut root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
     mut storage: Option<&mut Vec<StructuralPathSegment>>,
-    mut dependencies: Option<(bool, &mut std::collections::BTreeSet<StructuralTypeId>)>,
+    mut dependencies: Option<(bool, &mut dyn FnMut(StructuralTypeId))>,
 ) -> Option<StructuralTypeId> {
     let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
     for (ordinal, segment) in path.iter().enumerate() {
         if let Some((include_root, dependencies)) = dependencies.as_mut()
             && (*include_root || ordinal > 0)
         {
-            dependencies.insert(root);
+            dependencies(root);
         }
         let shape = &declaration(root)?.shape;
         match segment {
@@ -331,7 +332,7 @@ fn canonical_projection_type_with_lookup<'a>(
     if let Some((include_root, dependencies)) = dependencies
         && (include_root || !path.is_empty())
     {
-        dependencies.insert(selected);
+        dependencies(selected);
     }
     Some(selected)
 }
