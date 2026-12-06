@@ -197,10 +197,12 @@ fn extension_rebase_shifts_every_extension_owned_occurrence_store() {
         .append(tree_call(base_occurrence));
     trees
         .statement_table_mut()
-        .insert(statement::StatementNode::Call(statement::TableCall {
-            authored_call_selection: Some(base_occurrence),
-            ..Default::default()
-        }));
+        .insert(statement::StatementNode::Call(Box::new(
+            statement::TableCall {
+                authored_call_selection: Some(base_occurrence),
+                ..Default::default()
+            },
+        )));
     trees
         .declarations_mut()
         .proof_facts
@@ -228,10 +230,12 @@ fn extension_rebase_shifts_every_extension_owned_occurrence_store() {
     let extension_table_statement =
         trees
             .statement_table_mut()
-            .insert(statement::StatementNode::Call(statement::TableCall {
-                authored_call_selection: Some(extension_occurrence),
-                ..Default::default()
-            }));
+            .insert(statement::StatementNode::Call(Box::new(
+                statement::TableCall {
+                    authored_call_selection: Some(extension_occurrence),
+                    ..Default::default()
+                },
+            )));
     let extension_fact =
         trees
             .declarations_mut()
@@ -380,16 +384,18 @@ fn extension_rebase_late_failures_preserve_every_earlier_store() {
             .append(tree_call(extension));
         trees
             .statement_table_mut()
-            .insert(statement::StatementNode::Call(statement::TableCall {
-                authored_call_selection: Some(
-                    if failed_store == AuthoredSelectionOccurrenceStore::Statements {
-                        outside_source
-                    } else {
-                        extension
-                    },
-                ),
-                ..Default::default()
-            }));
+            .insert(statement::StatementNode::Call(Box::new(
+                statement::TableCall {
+                    authored_call_selection: Some(
+                        if failed_store == AuthoredSelectionOccurrenceStore::Statements {
+                            outside_source
+                        } else {
+                            extension
+                        },
+                    ),
+                    ..Default::default()
+                },
+            )));
         trees.statement_table_mut().insert_transition_target(
             statement::TransitionTargetNode::Named {
                 authored_call_selection: Some(

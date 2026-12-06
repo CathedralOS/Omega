@@ -8,6 +8,7 @@ use mono.omg as mono;
 use lower.omg as lower;
 use check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
+use {compiler_foundation}/pipeline_ir.omg as pir;
 use private_progress.omg as progress;
 use psi_opt.omg as popt;
 
@@ -21,6 +22,28 @@ public machine check_source(
     |index|::scan_file(src, ts, prog) && check_program(src, false, ts, prog, ir, cs)
 }
 
+public machine check_source_with_stats(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    disable_opt: bool,
+    stats: @mutable |pir|::PipelineStats
+) -> bool terminates? {
+    stats.source_bytes = |pir|::sat_add_u64(stats.source_bytes, src.length);
+    stats.opt_bypassed = disable_opt;
+    let scanned: bool = |index|::scan_file(src, ts, prog);
+    match scanned {
+        true -> {
+            stats.files_count = match prog.file_count <= 4294967295u64 { true -> prog.file_count as u32, _ -> 4294967295u32 };
+            stats.decls_count = match prog.decl_count <= 4294967295u64 { true -> prog.decl_count as u32, _ -> 4294967295u32 };
+        },
+        _ -> {}
+    };
+    scanned && check_program_with_stats(src, false, ts, prog, ir, cs, disable_opt, stats)
+}
+
 public machine check_loaded_program(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
@@ -29,6 +52,80 @@ public machine check_loaded_program(
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     check_program(src, true, ts, prog, ir, cs)
+}
+
+public machine check_loaded_program_with_stats(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    disable_opt: bool,
+    stats: @mutable |pir|::PipelineStats
+) -> bool terminates? {
+    stats.source_bytes = |pir|::sat_add_u64(stats.source_bytes, src.length);
+    stats.files_count = match prog.file_count <= 4294967295u64 { true -> prog.file_count as u32, _ -> 4294967295u32 };
+    stats.decls_count = match prog.decl_count <= 4294967295u64 { true -> prog.decl_count as u32, _ -> 4294967295u32 };
+    stats.opt_bypassed = disable_opt;
+    check_program_with_stats(src, true, ts, prog, ir, cs, disable_opt, stats)
+}
+
+machine check_program_with_stats(
+    src: @[u8],
+    project: bool,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    disable_opt: bool,
+    stats: @mutable |pir|::PipelineStats
+) -> bool terminates? {
+    mutable mt: |mono|::MonoTable;
+    |mono|::reset_mono(@mutable mt);
+    transition prog.has_atomic_types {
+        true -> {
+            let ok: bool = private_progress(src, 0, 0, 0, project, ts, prog, ir, cs);
+            ok && |chk|::verify_program_termination(prog, cs)
+        },
+        _ -> walk(src, project, ts, prog, @mutable mt, 1, ir, cs, disable_opt, stats)
+    }
+    machine walk(
+        src: @[u8],
+        project: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable,
+        did: u64,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        disable_opt: bool,
+        stats: @mutable |pir|::PipelineStats
+    ) -> bool terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(src, project, ts, prog, mt, did, ir, cs, disable_opt, stats),
+            _ -> |chk|::verify_program_termination(prog, cs)
+        }
+    }
+    machine step(
+        src: @[u8],
+        project: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable,
+        did: u64,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        disable_opt: bool,
+        stats: @mutable |pir|::PipelineStats
+    ) -> bool
+    requires did < 512 terminates? {
+        let ok: bool = !selects_body(prog, did, project)
+            || check_body_with_stats(src, prog, mt, did, ts, ir, cs, disable_opt, stats);
+        transition ok {
+            true -> walk(src, project, ts, prog, mt, did + 1, ir, cs, disable_opt, stats),
+            _ -> false
+        }
+    }
 }
 
 machine check_program(
@@ -94,6 +191,39 @@ public machine check_body(
 ) -> bool
 requires did < 512 terminates? {
     lower_decl_with_mono(src, prog, mt, did, ts, ir) && |chk|::check_machine(prog, ir, cs)
+}
+
+public machine check_body_with_stats(
+    src: @[u8],
+    prog: @mutable |arena|::ProgramArena,
+    mt: @mutable |mono|::MonoTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    disable_opt: bool,
+    stats: @mutable |pir|::PipelineStats
+) -> bool
+requires did < 512 terminates? {
+    let lowered: bool = lower_decl_with_mono(src, prog, mt, did, ts, ir);
+    transition lowered {
+        true -> run_check_and_opt(prog, ir, cs, disable_opt, stats),
+        _ -> false
+    }
+    machine run_check_and_opt(
+        prog: @mutable |arena|::ProgramArena,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |cst|::CheckState,
+        disable_opt: bool,
+        stats: @mutable |pir|::PipelineStats
+    ) -> bool terminates? {
+        let opt_st: |popt|::PsiOptStats = |popt|::run_psi_opt_pipeline(
+            prog, ir, cs, |popt|::OPT_ALL_CORE, disable_opt
+        );
+        let ran_opt: bool = opt_st.ok && !disable_opt && opt_st.passes_run != 0;
+        |pir|::pipeline_stats_record_ir(stats, ir.block_count, ir.inst_count, opt_st.ok, ran_opt);
+        opt_st.ok
+    }
 }
 
 public machine optimize_body(

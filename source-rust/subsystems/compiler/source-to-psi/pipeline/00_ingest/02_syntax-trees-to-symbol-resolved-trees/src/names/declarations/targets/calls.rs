@@ -292,16 +292,16 @@ pub(in crate::names) fn resolve_call_target_symbol(
             machine_entry_symbol(symbols, declaration, target.as_str())
         }
         SymbolLookup::Ambiguous { .. } => SymbolHandle::invalid(),
-        SymbolLookup::NotFound => {
-            let requirement = machine
-                .lexical_requirements
-                .select(symbols, target.as_str());
-            if requirement.is_valid() {
-                requirement
-            } else {
+        SymbolLookup::NotFound => match machine
+            .lexical_requirements
+            .lookup(symbols, target.as_str())
+        {
+            crate::names::scopes::RequirementLookup::Unique(requirement) => requirement,
+            crate::names::scopes::RequirementLookup::Ambiguous => SymbolHandle::invalid(),
+            crate::names::scopes::RequirementLookup::NotFound => {
                 resolve_free_call_target_symbol(symbols, target)
             }
-        }
+        },
     }
 }
 
@@ -753,7 +753,7 @@ pub(in crate::names) fn assign_call_static_argument_symbol(
         && assign_projected_value_symbol(symbols, machine, subjects, argument)
         && let Some(field) = argument.evidence_projection.take()
     {
-        let value = projected_field_expression(symbols, machine, subjects, expressions, field);
+        let value = projected_field_expression(symbols, machine, subjects, expressions, *field);
         argument.type_reference = child_type_references.insert(value);
         return;
     }

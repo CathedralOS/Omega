@@ -26,7 +26,7 @@ fresh liveness, live-range, and legality checks before its homes are accepted.
 
 /*
 - Native stage 06 (`selected-instructions-to-selected-instructions`) supplies `SelectedBody`.
-- Native stage 08 (`register-homes-to-post-allocation-machine`) consumes the issued `allocated_body::AllocatedBody`; replay evidence stays with the driver.
+- Post-allocation machine lowering (`crate::post_allocation`) consumes `RetainedAllocation` directly and publishes `machine_body::MachineBody` for native stage 09; replay evidence stays with the driver.
 - Module map:
   - `../../allocate_registers.rs`: the stage entrance: select the recovery catalog entry, take the legality analysis, run the procedure the entry names, admit the result.
   - `assignment/mod.rs`: baseline homes, the three allocation procedures, runtime-spill recovery, and post-allocation manifest staging.

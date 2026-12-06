@@ -18,36 +18,23 @@ impl TerminalIdentityIndex {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct TerminalIdentityTable {
     entries: Vec<String>,
     invocation: Option<InvocationCodeScope>,
     invocation_local: Vec<TerminalIdentityIndex>,
     private_inputs: Option<std::sync::Arc<InvocationPrivateInputs>>,
     private_results: Option<std::sync::Arc<[super::InvocationPrivateResult]>>,
-    positions: TerminalIdentityPositionsMemo,
+    positions: std::collections::HashMap<String, u32>,
 }
 
-#[derive(Default)]
-struct TerminalIdentityPositionsMemo(std::sync::OnceLock<std::collections::HashMap<String, u32>>);
-
-impl Clone for TerminalIdentityPositionsMemo {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-impl PartialEq for TerminalIdentityPositionsMemo {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for TerminalIdentityPositionsMemo {}
-
-impl std::fmt::Debug for TerminalIdentityPositionsMemo {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("TerminalIdentityPositionsMemo")
+impl PartialEq for TerminalIdentityTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries == other.entries
+            && self.invocation == other.invocation
+            && self.invocation_local == other.invocation_local
+            && self.private_inputs == other.private_inputs
+            && self.private_results == other.private_results
     }
 }
 
@@ -69,7 +56,7 @@ impl Default for TerminalIdentityTable {
             invocation_local: Vec::new(),
             private_inputs: None,
             private_results: None,
-            positions: TerminalIdentityPositionsMemo::default(),
+            positions: [(String::new(), 0)].into_iter().collect(),
         }
     }
 }
@@ -190,48 +177,21 @@ impl TerminalIdentityTable {
     }
 
     pub fn index_of(&self, text: &str) -> Option<TerminalIdentityIndex> {
-        let positions = self.positions.0.get_or_init(|| {
-            self.entries
-                .iter()
-                .enumerate()
-                .map(|(position, entry)| (entry.clone(), position as u32))
-                .collect()
-        });
-        positions.get(text).copied().map(TerminalIdentityIndex)
+        self.positions.get(text).copied().map(TerminalIdentityIndex)
     }
 
     pub fn text(&self, index: TerminalIdentityIndex) -> Option<&str> {
         self.entries.get(index.0 as usize).map(String::as_str)
     }
 
-    pub fn into_builder(mut self) -> TerminalIdentityTableBuilder {
-        let positions = self.positions.0.take().unwrap_or_else(|| {
-            self.entries
-                .iter()
-                .enumerate()
-                .map(|(position, entry)| (entry.clone(), position as u32))
-                .collect()
-        });
-        TerminalIdentityTableBuilder {
-            table: self,
-            positions,
-        }
+    pub fn into_builder(self) -> TerminalIdentityTableBuilder {
+        TerminalIdentityTableBuilder { table: self }
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct TerminalIdentityTableBuilder {
     table: TerminalIdentityTable,
-    positions: std::collections::HashMap<String, u32>,
-}
-
-impl Default for TerminalIdentityTableBuilder {
-    fn default() -> Self {
-        Self {
-            table: TerminalIdentityTable::default(),
-            positions: [(String::new(), 0)].into_iter().collect(),
-        }
-    }
 }
 
 impl TerminalIdentityTableBuilder {
@@ -241,7 +201,6 @@ impl TerminalIdentityTableBuilder {
                 invocation: Some(InvocationCodeScope(std::sync::Arc::new(()))),
                 ..TerminalIdentityTable::default()
             },
-            ..Self::default()
         }
     }
 
@@ -270,19 +229,18 @@ impl TerminalIdentityTableBuilder {
     }
 
     pub fn intern(&mut self, text: &str) -> TerminalIdentityIndex {
-        if let Some(&position) = self.positions.get(text) {
+        if let Some(&position) = self.table.positions.get(text) {
             return TerminalIdentityIndex(position);
         }
         let position = u32::try_from(self.table.entries.len())
             .expect("terminal identity table overflowed u32 entries");
-        self.positions.insert(text.to_owned(), position);
+        self.table.positions.insert(text.to_owned(), position);
         self.table.entries.push(text.to_owned());
-        let _ = self.table.positions.0.take();
         TerminalIdentityIndex(position)
     }
 
     pub fn index_of(&self, text: &str) -> Option<TerminalIdentityIndex> {
-        self.positions.get(text).copied().map(TerminalIdentityIndex)
+        self.table.index_of(text)
     }
 
     pub fn text(&self, index: TerminalIdentityIndex) -> Option<&str> {
@@ -298,20 +256,24 @@ impl TerminalIdentityTableBuilder {
     }
 
     pub fn build(self) -> TerminalIdentityTable {
-        let _ = self.table.positions.0.set(self.positions);
         self.table
     }
 }
 
 impl From<Vec<String>> for TerminalIdentityTable {
     fn from(entries: Vec<String>) -> Self {
+        let positions = entries
+            .iter()
+            .enumerate()
+            .map(|(position, entry)| (entry.clone(), position as u32))
+            .collect();
         Self {
             entries,
             invocation: None,
             invocation_local: Vec::new(),
             private_inputs: None,
             private_results: None,
-            positions: TerminalIdentityPositionsMemo::default(),
+            positions,
         }
     }
 }
@@ -340,5 +302,45 @@ impl record_storage::Record for TerminalIdentityTable {
             }
         }
         Ok(builder.build())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_stay_consistent_across_builder_roundtrips_and_from_vec() {
+        let mut builder = TerminalIdentityTableBuilder::default();
+        assert_eq!(
+            builder.as_table().index_of(""),
+            Some(TerminalIdentityIndex::ABSENT)
+        );
+        let alpha = builder.intern("pkg::alpha");
+        let beta = builder.intern("pkg::beta");
+        assert_eq!(builder.intern("pkg::alpha"), alpha);
+        assert_eq!(builder.as_table().index_of("pkg::alpha"), Some(alpha));
+        assert_eq!(builder.as_table().index_of("pkg::beta"), Some(beta));
+        assert_eq!(builder.as_table().index_of("pkg::missing"), None);
+
+        let snapshot = builder.snapshot();
+        assert_eq!(snapshot.index_of("pkg::beta"), Some(beta));
+
+        let table = builder.build();
+        assert_eq!(table, snapshot);
+
+        let mut resumed = table.into_builder();
+        let gamma = resumed.intern("pkg::gamma");
+        assert_eq!(resumed.index_of("pkg::alpha"), Some(alpha));
+        assert_eq!(resumed.index_of("pkg::gamma"), Some(gamma));
+
+        let from_vec = TerminalIdentityTable::from(vec![
+            String::new(),
+            "pkg::alpha".to_owned(),
+            "pkg::beta".to_owned(),
+        ]);
+        assert_eq!(from_vec, snapshot);
+        assert_eq!(from_vec.index_of("pkg::alpha"), Some(alpha));
+        assert_eq!(from_vec.index_of("pkg::beta"), Some(beta));
     }
 }

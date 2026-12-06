@@ -373,7 +373,7 @@ fn decomposition_partitions_custody_without_moving_its_home() {
     let empty_cases = BTreeMap::new();
     let decompose = |types: &crate::embedding::program::ProgramDeclarations<'_, _>,
                      frontier: &mut std::collections::BTreeSet<StructuralAffineDiscard>,
-                     claims: &mut BTreeMap<ClaimId, LiveClaim>| {
+                     claims: &mut crate::SortedIdMap<ClaimId, LiveClaim>| {
         super::decompose_owned_subject(
             types,
             &values,
@@ -385,30 +385,31 @@ fn decomposition_partitions_custody_without_moving_its_home() {
             structural_type(1),
         )
     };
-    let validate_frontier = |types: &crate::embedding::program::ProgramDeclarations<'_, _>,
-                             frontier: &std::collections::BTreeSet<StructuralAffineDiscard>,
-                             claims: &BTreeMap<ClaimId, LiveClaim>| {
-        super::validate_complete_affine_frontier(
-            types,
-            &values,
-            &empty_cases,
-            frontier,
-            claims.values(),
-            &subject,
-            structural_type(1),
-        )
-    };
+    let validate_frontier =
+        |types: &crate::embedding::program::ProgramDeclarations<'_, _>,
+         frontier: &std::collections::BTreeSet<StructuralAffineDiscard>,
+         claims: &crate::SortedIdMap<ClaimId, LiveClaim>| {
+            super::validate_complete_affine_frontier(
+                types,
+                &values,
+                &empty_cases,
+                frontier,
+                claims.values(),
+                &subject,
+                structural_type(1),
+            )
+        };
     // Independent claims must remain settled by an explicit correspondence.
     assert!(
         decompose(
             &types,
             &mut frontier,
-            &mut BTreeMap::from([(claim(1), linear(1, Vec::new()))]),
+            &mut crate::SortedIdMap::from([(claim(1), linear(1, Vec::new()))]),
         )
         .is_err()
     );
     assert_eq!(frontier, std::collections::BTreeSet::from([wrapper]));
-    decompose(&types, &mut frontier, &mut BTreeMap::new()).unwrap();
+    decompose(&types, &mut frontier, &mut crate::SortedIdMap::new()).unwrap();
     assert_eq!(values.get(&place(1)), Some(&home));
     assert_eq!(
         frontier,
@@ -418,7 +419,7 @@ fn decomposition_partitions_custody_without_moving_its_home() {
             structural_type: structural_type(2),
         }])
     );
-    assert!(decompose(&types, &mut frontier, &mut BTreeMap::new()).is_err());
+    assert!(decompose(&types, &mut frontier, &mut crate::SortedIdMap::new()).is_err());
     assert!(
         super::consume_affine_projection(&types, &values, &empty_cases, &mut frontier, &subject)
             .is_err()
@@ -442,7 +443,7 @@ fn decomposition_partitions_custody_without_moving_its_home() {
             fields.push(sibling);
         }
         let types = crate::embedding::program::ProgramDeclarations::new(&declarations);
-        let mut claims = BTreeMap::from([(claim(1), linear(1, vec![field("left")]))]);
+        let mut claims = crate::SortedIdMap::from([(claim(1), linear(1, vec![field("left")]))]);
         let retained_claims = claims.clone();
         let mut frontier = super::whole_value_frontier(
             &types,
@@ -639,9 +640,9 @@ fn entry_content_follows_the_active_argument_claim() {
         assert_eq!(execution.live_claims.contains_key(&claim(1)), active);
         assert!(execution.live_claims.contains_key(&claim(2)));
         let caller = if active {
-            BTreeMap::from([(claim(5), linear(5, path.clone()))])
+            crate::SortedIdMap::from([(claim(5), linear(5, path.clone()))])
         } else {
-            BTreeMap::new()
+            crate::SortedIdMap::new()
         };
         let (_, received) = transfer_claims(
             &crate::embedding::program::ProgramDeclarations::new(&types),
@@ -670,8 +671,14 @@ fn entry_content_follows_the_active_argument_claim() {
 }
 
 fn pair_transfer(
-    caller_claims: &BTreeMap<ClaimId, LiveClaim>,
-) -> Result<(BTreeMap<ClaimId, LiveClaim>, BTreeMap<ClaimId, LiveClaim>), TerminalInterpretError> {
+    caller_claims: &crate::SortedIdMap<ClaimId, LiveClaim>,
+) -> Result<
+    (
+        crate::SortedIdMap<ClaimId, LiveClaim>,
+        crate::SortedIdMap<ClaimId, LiveClaim>,
+    ),
+    TerminalInterpretError,
+> {
     let callee = parameter(2, 0, 1, StructuralMultiplicity::Affine);
     let callee_values =
         RuntimeRows::from_rows(None, [(callee.place, value(9, 1, Vec::new()))]).unwrap();
@@ -716,7 +723,7 @@ fn pair_transfer(
 
 #[test]
 fn a_borrow_keeps_its_claim_while_an_owned_sibling_transfers() {
-    let claims = BTreeMap::from([
+    let claims = crate::SortedIdMap::from([
         (claim(1), linear(5, vec![field("left")])),
         (claim(2), linear(5, vec![field("right")])),
     ]);
@@ -749,7 +756,7 @@ fn a_borrow_keeps_its_claim_while_an_owned_sibling_transfers() {
         ];
         assert_eq!(
             super::complete_claims(&claims, &arguments, std::slice::from_ref(&receipt)).unwrap(),
-            BTreeMap::from([(claim(1), linear(5, vec![field("left")]))])
+            crate::SortedIdMap::from([(claim(1), linear(5, vec![field("left")]))])
         );
         assert_eq!(
             super::complete_claims(&claims, &arguments, &[forged.clone(), receipt.clone()]),
@@ -760,7 +767,7 @@ fn a_borrow_keeps_its_claim_while_an_owned_sibling_transfers() {
 
 #[test]
 fn completion_receipts_cover_each_projected_claim_once() {
-    let claims = BTreeMap::from([
+    let claims = crate::SortedIdMap::from([
         (claim(1), linear(5, vec![field("left")])),
         (claim(2), linear(5, vec![field("right")])),
     ]);
@@ -779,7 +786,7 @@ fn completion_receipts_cover_each_projected_claim_once() {
     };
     assert_eq!(
         complete(std::slice::from_ref(&receipt)).unwrap(),
-        BTreeMap::from([(claim(1), linear(5, vec![field("left")]))])
+        crate::SortedIdMap::from([(claim(1), linear(5, vec![field("left")]))])
     );
     let mismatch = Err(TerminalInterpretError::CompletionReceiptMismatch);
     assert_eq!(complete(&[]), mismatch);
@@ -795,7 +802,7 @@ fn completion_receipts_cover_each_projected_claim_once() {
 
 #[test]
 fn claim_transfers_join_entry_claims_by_path_not_position() {
-    let caller = BTreeMap::from([
+    let caller = crate::SortedIdMap::from([
         (claim(2), linear(5, vec![field("right")])),
         (claim(3), linear(5, vec![field("left")])),
     ]);
@@ -807,7 +814,7 @@ fn claim_transfers_join_entry_claims_by_path_not_position() {
 
 #[test]
 fn claim_transfer_without_its_entry_path_refuses() {
-    let caller = BTreeMap::from([
+    let caller = crate::SortedIdMap::from([
         (claim(2), linear(5, vec![field("right")])),
         (claim(3), linear(5, vec![field("middle")])),
     ]);
@@ -819,7 +826,7 @@ fn claim_transfer_without_its_entry_path_refuses() {
 
 #[test]
 fn claim_transfers_cannot_match_one_entry_claim_twice() {
-    let caller = BTreeMap::from([
+    let caller = crate::SortedIdMap::from([
         (claim(2), linear(5, vec![field("right")])),
         (claim(3), linear(5, vec![field("right")])),
     ]);

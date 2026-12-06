@@ -345,8 +345,10 @@ pub(crate) fn boundary_call_write_effect_for_row(
 
     // Waiting on a copied integer hands the provider no caller storage.
     // The published service and synchronous-entry ceilings are checked below.
-    let numeric = |scalar| matches!(scalar, semantic_vocabulary::ScalarType::Integer(integer)
-        if !integer.is_address());
+    let numeric = |scalar| {
+        matches!(scalar, semantic_vocabulary::ScalarType::Integer(integer)
+        if !integer.is_address())
+    };
     let waits_without_storage = structural_arguments.is_empty()
         && declaration.scalar_parameters.iter().copied().all(numeric)
         && match &declaration.result {
@@ -449,7 +451,12 @@ pub(crate) fn selected_checked_provider_bodies(
     let providers: std::collections::BTreeSet<_> = installations.into_values().collect();
     let mut bodies = Vec::with_capacity(providers.len());
     for (identity, provider) in providers {
-        bodies.push(checked_candidate_body(module, declaration, identity, provider)?);
+        bodies.push(checked_candidate_body(
+            module,
+            declaration,
+            identity,
+            provider,
+        )?);
     }
     bodies.sort_unstable();
     bodies.dedup();
@@ -504,7 +511,11 @@ fn selected_provider_choices<'a>(
         if !covers_service {
             continue;
         }
-        visit(&choice.target, choice.provider_identity, choice.provider_declaration)?;
+        visit(
+            &choice.target,
+            choice.provider_identity,
+            choice.provider_declaration,
+        )?;
         matched = true;
     }
     matched.then_some(())

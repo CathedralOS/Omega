@@ -586,30 +586,32 @@ fn lower_nonbinary_expression_node_into_table(
                 .collect::<Result<Vec<_>, _>>()?
                 .into_boxed_slice();
             Ok(
-                expression_table(lowerer).insert(ExpressionNode::Call(TableCallExpression {
-                    callee,
-                    target_is_static: call.target_is_static,
-                    authored_call_binding: None,
-                    receiver,
-                    target_symbol: SymbolHandle::invalid(),
-                    callback_result_relation: SymbolHandle::invalid(),
-                    target: lower_name(syntax_trees, &call.target),
-                    requirement_application,
-                    lifetime_arguments: call
-                        .lifetime_arguments
-                        .iter()
-                        .map(|name| lower_name(syntax_trees, name))
-                        .collect(),
-                    machine_arguments,
-                    arguments,
-                    evidence_arguments: call
-                        .evidence_arguments
-                        .iter()
-                        .map(|value| lower_name(syntax_trees, value))
-                        .collect::<Vec<_>>()
-                        .into_boxed_slice(),
-                    operational_acknowledgement: call.operational_acknowledgement,
-                })),
+                expression_table(lowerer).insert(ExpressionNode::Call(Box::new(
+                    TableCallExpression {
+                        callee,
+                        target_is_static: call.target_is_static,
+                        authored_call_binding: None,
+                        receiver,
+                        target_symbol: SymbolHandle::invalid(),
+                        callback_result_relation: SymbolHandle::invalid(),
+                        target: lower_name(syntax_trees, &call.target),
+                        requirement_application,
+                        lifetime_arguments: call
+                            .lifetime_arguments
+                            .iter()
+                            .map(|name| lower_name(syntax_trees, name))
+                            .collect(),
+                        machine_arguments,
+                        arguments,
+                        evidence_arguments: call
+                            .evidence_arguments
+                            .iter()
+                            .map(|value| lower_name(syntax_trees, value))
+                            .collect::<Vec<_>>()
+                            .into_boxed_slice(),
+                        operational_acknowledgement: call.operational_acknowledgement,
+                    },
+                ))),
             )
         }
         syntax::expression::ExpressionNode::UndeterminedNaN(format) => {
@@ -671,14 +673,14 @@ fn lower_nonbinary_expression_node_into_table(
                     qualifier: member
                         .qualifier
                         .as_ref()
-                        .map(|value| lower_name(syntax_trees, value)),
+                        .map(|value| Box::new(lower_name(syntax_trees, value))),
                     qualifier_symbol: SymbolHandle::invalid(),
                     member: lower_name(syntax_trees, &member.member),
                     position: member.position,
                     case_variant: member
                         .case_variant
                         .as_ref()
-                        .map(|value| lower_name(syntax_trees, value)),
+                        .map(|value| Box::new(lower_name(syntax_trees, value))),
                 })),
             )
         }
@@ -785,7 +787,7 @@ fn lower_nonbinary_expression_node_into_table(
             )?;
             let requirement = crate::lowering::name::lower_name(syntax_trees, &binding.requirement);
             Ok(
-                expression_table(lowerer).insert(ExpressionNode::RequirementBinding(
+                expression_table(lowerer).insert(ExpressionNode::RequirementBinding(Box::new(
                     crate::source_resolved::expression::TableRequirementBinding {
                         machine,
                         trait_name,
@@ -796,7 +798,7 @@ fn lower_nonbinary_expression_node_into_table(
                         requirement,
                         requirement_symbol: SymbolHandle::invalid(),
                     },
-                )),
+                ))),
             )
         }
         syntax::expression::ExpressionNode::StructLiteral(struct_literal) => {
@@ -839,7 +841,7 @@ fn lower_nonbinary_expression_node_into_table(
                 );
             }
             Ok(
-                expression_table(lowerer).insert(ExpressionNode::StructLiteral(
+                expression_table(lowerer).insert(ExpressionNode::StructLiteral(Box::new(
                     TableStructLiteral {
                         zero_omitted_fields: struct_literal.zero_omitted_fields,
                         application_type,
@@ -849,7 +851,7 @@ fn lower_nonbinary_expression_node_into_table(
                         case_symbol: None,
                         fields,
                     },
-                )),
+                ))),
             )
         }
     }
@@ -960,11 +962,11 @@ pub(crate) fn lower_static_machine_argument(
             .transpose()?,
         const_literal: argument.const_literal.clone(),
         evidence_projection: argument.evidence_projection.as_ref().map(|projection| {
-            EvidenceProjection {
+            Box::new(EvidenceProjection {
                 term: lower_name(syntax_trees, &projection.term),
                 member: lower_name(syntax_trees, &projection.member),
                 term_symbol: SymbolHandle::invalid(),
-            }
+            })
         }),
         symbol: SymbolHandle::invalid(),
         signature_free_requirement: None,

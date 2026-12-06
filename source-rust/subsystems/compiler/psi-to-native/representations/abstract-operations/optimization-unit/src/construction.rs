@@ -9,7 +9,7 @@ Terminal module catalogs and frontier facts are attached.
 */
 
 use super::{
-    AbstractFunction, AbstractOperation, AbstractOperationPlan, Arc, BTreeSet, BlockId, EffectLink,
+    AbstractFunction, AbstractOperation, AbstractOperationPlan, Arc, BlockId, EffectLink,
     MachineId, ObligationId, OperationId, OptimizationBlock, OptimizationEdge, OptimizationFact,
     OptimizationNode, OptimizationUnitIdentity, OwnershipEvent, PlaceId, PsiOptimizationFunction,
     PsiOptimizationUnit, PsiProvenance, ScalarType, StructuralPlaceDeclaration,
@@ -154,7 +154,7 @@ pub fn reconstruct_psi_optimization_function_seed(
         .map(|parameter| parameter.place)
         .chain(function.entry_claims.iter().map(|claim| claim.input))
         .chain(function.result.structural().map(|result| result.place))
-        .collect::<BTreeSet<_>>();
+        .collect::<Vec<_>>();
     let mut effect_token = 0u64;
     for entry in &function.blocks {
         for parameter in &entry.structural_parameters {
@@ -165,7 +165,7 @@ pub fn reconstruct_psi_optimization_function_seed(
                     position: parameter.position,
                 },
             });
-            declared_places.insert(parameter.place);
+            declared_places.push(parameter.place);
         }
     }
     let mut blocks = Vec::with_capacity(function.blocks.len());
@@ -244,6 +244,16 @@ pub fn reconstruct_psi_optimization_function_seed(
         });
     }
 
+    declared_places.sort_unstable();
+    declared_places.dedup();
+    let mut entry_claims = function
+        .entry_claims
+        .iter()
+        .map(|claim| claim.claim)
+        .collect::<Vec<_>>();
+    entry_claims.sort_unstable();
+    entry_claims.dedup();
+
     Ok(PsiOptimizationFunction {
         machine: function.machine,
         attachment: function.attachment,
@@ -258,11 +268,7 @@ pub fn reconstruct_psi_optimization_function_seed(
         content_entry_claims: Vec::new(),
         verified_contract: None,
         evidence_contract_lanes: Vec::new(),
-        entry_claims: function
-            .entry_claims
-            .iter()
-            .map(|claim| claim.claim)
-            .collect(),
+        entry_claims,
         published_service_ceiling: function.published_service_ceiling.clone(),
         declared_service_reach: Vec::new(),
         facts,
@@ -884,11 +890,11 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
     }
 }
 
-pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSet<PlaceId>) {
+pub(super) fn collect_places(operation: &AbstractOperation, places: &mut Vec<PlaceId>) {
     use AbstractOperation as O;
     match operation {
         O::EliminateEmpty { source, .. } => {
-            places.insert(*source);
+            places.push(*source);
         }
         O::EstablishByteSequenceConcatenation {
             result,
@@ -901,11 +907,11 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
         O::EstablishStructuralArray {
             result, elements, ..
         } => {
-            places.insert(result.place);
+            places.push(result.place);
             places.extend(elements.iter().map(|argument| argument.place));
         }
         abstract_operations::establish_record_or_case_pattern!(result, fields, ..) => {
-            places.insert(result.place);
+            places.push(result.place);
             places.extend(
                 fields
                     .iter()
@@ -943,29 +949,29 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
             );
         }
         O::ByteSequenceSubslice { source, result, .. } => {
-            places.insert(source.place);
-            places.insert(result.place);
+            places.push(source.place);
+            places.push(result.place);
         }
         O::ElementViewSubslice { source, result, .. }
         | O::ElementViewFixedArray { source, result, .. } => {
-            places.insert(source.place);
-            places.insert(result.place);
+            places.push(source.place);
+            places.push(result.place);
         }
         O::EstablishElementView { result, source, .. } => {
-            places.insert(result.place);
-            places.insert(source.place);
+            places.push(result.place);
+            places.push(source.place);
         }
         O::PrimitiveLocalStore { destination, .. } => {
-            places.insert(*destination);
+            places.push(*destination);
         }
         O::WriteOnlyPrimitiveStore { destination, .. } => {
-            places.insert(destination.place());
+            places.push(destination.place());
         }
         O::StructuralScalarFieldStore { destination, .. } => {
-            places.insert(destination.place());
+            places.push(destination.place());
         }
         abstract_operations::byte_literal_establish_pair_pattern!(place, ..) => {
-            places.insert(place.id);
+            places.push(place.id);
         }
         O::EstablishActivationClaim { result, .. }
         | O::EstablishNativeCodeLayout { result, .. }
@@ -981,7 +987,7 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
             result: abstract_operations::AbstractBoundaryResult::Structural(result),
             ..
         } => {
-            places.insert(result.place);
+            places.push(result.place);
         }
         O::TransformContent {
             source,
@@ -989,8 +995,8 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
             result,
             ..
         } => {
-            places.insert(result.place);
-            places.insert(source.place);
+            places.push(result.place);
+            places.push(source.place);
             places.extend(parents.iter().map(|parent| parent.place));
         }
         O::PackedIntegerUnary { source, result, .. }
@@ -1017,50 +1023,50 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
             places.extend([result.place, a.place, b.place, c.place]);
         }
         O::StructuralLeafCopy { source, result, .. } => {
-            places.insert(*source);
-            places.insert(result.place);
+            places.push(*source);
+            places.push(result.place);
         }
         O::BorrowAt { result, .. } => {
-            places.insert(result.place);
+            places.push(result.place);
         }
         O::UpgradeMutability { result, source, .. }
         | O::EstablishReference { result, source, .. }
         | O::MoveStructuralValue { result, source, .. }
         | O::EstablishAccessReference { result, source, .. } => {
-            places.insert(result.place);
-            places.insert(source.place);
+            places.push(result.place);
+            places.push(source.place);
         }
         O::ElementViewLength { source, .. }
         | O::ByteSequenceLength { source, .. }
         | O::ByteSequenceRead { source, .. } => {
-            places.insert(source.place);
+            places.push(source.place);
         }
         O::ByteSequenceWrite { destination, .. } => {
-            places.insert(destination.place);
+            places.push(destination.place);
         }
         O::DecomposeStructuralValue {
             subject: source, ..
         }
         | O::ReleaseActivationClaim { source, .. }
         | O::ElementViewRead { source, .. } => {
-            places.insert(source.place);
+            places.push(source.place);
         }
         O::ReleaseReference { source, .. } => {
-            places.insert(*source);
+            places.push(*source);
         }
         O::MoveStructuralField { source, result, .. } => {
-            places.insert(source.place());
-            places.insert(result.place);
+            places.push(source.place());
+            places.push(result.place);
         }
         O::StoreStructuralField {
             destination, value, ..
         } => {
-            places.insert(destination.place());
-            places.insert(value.place);
+            places.push(destination.place());
+            places.push(value.place);
         }
         abstract_operations::byte_sequence_store_pair_pattern!(destination, source, ..) => {
-            places.insert(*destination);
-            places.insert(*source);
+            places.push(*destination);
+            places.push(*source);
         }
         abstract_operations::primitive_storage_observation_pattern!(source, ..)
         | O::StructuralByteSequenceFieldByteStore {
@@ -1070,10 +1076,10 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
         | abstract_operations::byte_len_or_field_read_pattern!(source, ..)
         | O::StructuralScalarFieldRead { source, .. }
         | O::ReturnStructural { source, .. } => {
-            places.insert(*source);
+            places.push(*source);
         }
         O::StructuralCase { source, cases, .. } => {
-            places.insert(*source);
+            places.push(*source);
             places.extend(
                 cases
                     .iter()
@@ -1083,13 +1089,13 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut BTreeSe
         }
         O::AtomicEvent { event, .. } => {
             if let Some(place) = event.place() {
-                places.insert(place);
+                places.push(place);
             }
             if let abstract_operations::AbstractAtomicEvent::CompareExchangeOnce {
                 outcome, ..
             } = event
             {
-                places.insert(outcome.place);
+                places.push(outcome.place);
             }
         }
         _ => {}

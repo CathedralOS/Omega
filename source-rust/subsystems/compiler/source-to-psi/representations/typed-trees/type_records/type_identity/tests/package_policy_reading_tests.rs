@@ -430,7 +430,7 @@ pub(crate) mod fixture {
                 .machine_selection
                 .clone()
                 .expect("fixture publishes its exact selected machine application");
-            self.expression(ExpressionNode::MachineValue(value))
+            self.expression(ExpressionNode::MachineValue(Box::new(value)))
         }
 
         fn install_placed_view(&mut self) {
@@ -629,7 +629,7 @@ pub(crate) mod fixture {
                 .program
                 .expression_table
                 .insert_expression_handles(arguments);
-            self.expression(ExpressionNode::Call(TableCallExpression {
+            self.expression(ExpressionNode::Call(Box::new(TableCallExpression {
                 authored_operator: None,
                 runtime_call: None,
                 authored_call_selection: None,
@@ -653,7 +653,7 @@ pub(crate) mod fixture {
                 arguments,
                 evidence_arguments: Box::new([]),
                 operational_acknowledgement: Default::default(),
-            }))
+            })))
         }
 
         pub(crate) fn render_in_lifetime_scope(

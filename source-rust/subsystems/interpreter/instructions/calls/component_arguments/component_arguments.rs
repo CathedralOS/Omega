@@ -18,7 +18,7 @@ use crate::storage::byte_sequences::{ByteSequenceView, binding::ByteSequenceBind
 pub(crate) struct PreparedComponentArguments {
     pub(crate) custody: ComponentInputCustody,
     pub(crate) remaining_affine: BTreeSet<StructuralAffineDiscard>,
-    pub(crate) remaining_claims: BTreeMap<ClaimId, crate::engine::execution::LiveClaim>,
+    pub(crate) remaining_claims: crate::SortedIdMap<ClaimId, crate::engine::execution::LiveClaim>,
     pub(crate) retired_sources: Vec<PlaceId>,
     pub(crate) borrowed_mutations: Vec<StructuralRuntimePlace>,
 }

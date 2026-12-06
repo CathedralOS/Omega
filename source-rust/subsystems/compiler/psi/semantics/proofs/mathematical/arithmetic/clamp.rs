@@ -518,13 +518,258 @@ pub(super) fn emit_clamp_laws(
         },
     )?;
 
+    // 10. int_clamp_nonneg_of_le_zero : Π(x : Int). int_le x int_zero -> Id Int (int_clamp_nonneg x) int_zero
+    let int_clamp_nonneg_of_le_zero = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("x", i, |b| {
+                let x = b.var("x");
+                let z = b.c0(c.int_zero);
+                let cx = b.app1(int_clamp_nonneg, x);
+                b.arrow(b.app2(c.int_le, x, z), b.id(i, cx, z))
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("x", i, |b| {
+                let x = b.var("x");
+                let z = b.c0(c.int_zero);
+                let h_ty = b.app2(c.int_le, x, z);
+                b.lam("h", h_ty, |b| {
+                    let x = b.var("x");
+                    let z = b.c0(c.int_zero);
+                    let h = b.var("h");
+                    let cx = b.app1(int_clamp_nonneg, x);
+                    let z_le_z = b.app1(o.int_le_refl, z);
+                    let cx_le_z = b.apps(b.c0(int_clamp_nonneg_le_of_le), &[x, z, h, z_le_z]);
+                    let z_le_cx = b.app1(int_clamp_nonneg_nonneg, x);
+                    b.apps(b.c0(o.int_le_antisym), &[cx, z, cx_le_z, z_le_cx])
+                })
+            })
+        },
+    )?;
+
+    // 11. int_clamp_nonneg_mono : Π(x y : Int). int_le x y -> int_le (int_clamp_nonneg x) (int_clamp_nonneg y)
+    let int_clamp_nonneg_mono = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("x", i, |b| {
+                b.pi("y", i, |b| {
+                    let x = b.var("x");
+                    let y = b.var("y");
+                    let cx = b.app1(int_clamp_nonneg, x);
+                    let cy = b.app1(int_clamp_nonneg, y);
+                    b.arrow(b.app2(c.int_le, x, y), b.app2(c.int_le, cx, cy))
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("x", i, |b| {
+                b.lam("y", i, |b| {
+                    let x = b.var("x");
+                    let y = b.var("y");
+                    let h_ty = b.app2(c.int_le, x, y);
+                    b.lam("h", h_ty, |b| {
+                        let x = b.var("x");
+                        let y = b.var("y");
+                        let h = b.var("h");
+                        let cy = b.app1(int_clamp_nonneg, y);
+                        let y_le_cy = b.app1(int_le_clamp_nonneg, y);
+                        let x_le_cy = b.apps(b.c0(o.int_le_trans), &[x, y, cy, h, y_le_cy]);
+                        let z_le_cy = b.app1(int_clamp_nonneg_nonneg, y);
+                        b.apps(b.c0(int_clamp_nonneg_le_of_le), &[x, cy, x_le_cy, z_le_cy])
+                    })
+                })
+            })
+        },
+    )?;
+
+    // 12. int_clamp_range : Int -> Int -> Int -> Int
+    //     int_clamp_range lo hi x = hi - int_clamp_nonneg (hi - (lo + int_clamp_nonneg (x - lo)))
+    let int_clamp_range = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.arrow(i, b.arrow(i, b.arrow(i, i)))
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("lo", i, |b| {
+                b.lam("hi", i, |b| {
+                    b.lam("x", i, |b| {
+                        let lo = b.var("lo");
+                        let hi = b.var("hi");
+                        let x = b.var("x");
+                        let x_sub_lo = b.app2(c.int_sub, x, lo);
+                        let lo_clamped = b.app2(c.int_add, lo, b.app1(int_clamp_nonneg, x_sub_lo));
+                        let hi_sub = b.app2(c.int_sub, hi, lo_clamped);
+                        b.app2(c.int_sub, hi, b.app1(int_clamp_nonneg, hi_sub))
+                    })
+                })
+            })
+        },
+    )?;
+
+    // 12b. int_clamp_range_def_eq : Π(lo hi x : Int). Id Int (int_clamp_range lo hi x) (hi - int_clamp_nonneg (hi - (lo + int_clamp_nonneg (x - lo))))
+    let int_clamp_range_def_eq = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("lo", i, |b| {
+                b.pi("hi", i, |b| {
+                    b.pi("x", i, |b| {
+                        let lo = b.var("lo");
+                        let hi = b.var("hi");
+                        let x = b.var("x");
+                        let lhs = b.apps(b.c0(int_clamp_range), &[lo, hi, x]);
+                        let x_sub_lo = b.app2(c.int_sub, x, lo);
+                        let lo_clamped = b.app2(c.int_add, lo, b.app1(int_clamp_nonneg, x_sub_lo));
+                        let hi_sub = b.app2(c.int_sub, hi, lo_clamped);
+                        let rhs = b.app2(c.int_sub, hi, b.app1(int_clamp_nonneg, hi_sub));
+                        b.id(i, lhs, rhs)
+                    })
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("lo", i, |b| {
+                b.lam("hi", i, |b| {
+                    b.lam("x", i, |b| {
+                        let lo = b.var("lo");
+                        let hi = b.var("hi");
+                        let x = b.var("x");
+                        let lhs = b.apps(b.c0(int_clamp_range), &[lo, hi, x]);
+                        b.refl(i, lhs)
+                    })
+                })
+            })
+        },
+    )?;
+
+    // 13. int_clamp_range_mono : Π(lo hi x y : Int). int_le x y -> int_le (int_clamp_range lo hi x) (int_clamp_range lo hi y)
+    let int_clamp_range_mono = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("lo", i, |b| {
+                b.pi("hi", i, |b| {
+                    b.pi("x", i, |b| {
+                        b.pi("y", i, |b| {
+                            let lo = b.var("lo");
+                            let hi = b.var("hi");
+                            let x = b.var("x");
+                            let y = b.var("y");
+                            let cx = b.apps(b.c0(int_clamp_range), &[lo, hi, x]);
+                            let cy = b.apps(b.c0(int_clamp_range), &[lo, hi, y]);
+                            b.arrow(b.app2(c.int_le, x, y), b.app2(c.int_le, cx, cy))
+                        })
+                    })
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("lo", i, |b| {
+                b.lam("hi", i, |b| {
+                    b.lam("x", i, |b| {
+                        b.lam("y", i, |b| {
+                            let x = b.var("x");
+                            let y = b.var("y");
+                            let h_ty = b.app2(c.int_le, x, y);
+                            b.lam("h", h_ty, |b| {
+                                let lo = b.var("lo");
+                                let hi = b.var("hi");
+                                let x = b.var("x");
+                                let y = b.var("y");
+                                let h = b.var("h");
+                                let lo_refl = b.app1(o.int_le_refl, lo);
+                                let hi_refl = b.app1(o.int_le_refl, hi);
+                                let x_lo = b.app2(c.int_sub, x, lo);
+                                let y_lo = b.app2(c.int_sub, y, lo);
+                                let h1 = b.apps(
+                                    b.c0(o.int_sub_monotone_antitone),
+                                    &[x, y, lo, lo, h, lo_refl],
+                                );
+                                let cx_lo = b.app1(int_clamp_nonneg, x_lo);
+                                let cy_lo = b.app1(int_clamp_nonneg, y_lo);
+                                let h2 = b.apps(b.c0(int_clamp_nonneg_mono), &[x_lo, y_lo, h1]);
+                                let ax = b.app2(c.int_add, lo, cx_lo);
+                                let ay = b.app2(c.int_add, lo, cy_lo);
+                                let h3 = b.apps(
+                                    b.c0(o.int_add_monotone_both),
+                                    &[lo, lo, cx_lo, cy_lo, lo_refl, h2],
+                                );
+                                let hy = b.app2(c.int_sub, hi, ay);
+                                let hx = b.app2(c.int_sub, hi, ax);
+                                let h4 = b.apps(
+                                    b.c0(o.int_sub_monotone_antitone),
+                                    &[hi, hi, ay, ax, hi_refl, h3],
+                                );
+                                let chy = b.app1(int_clamp_nonneg, hy);
+                                let chx = b.app1(int_clamp_nonneg, hx);
+                                let h5 = b.apps(b.c0(int_clamp_nonneg_mono), &[hy, hx, h4]);
+                                b.apps(
+                                    b.c0(o.int_sub_monotone_antitone),
+                                    &[hi, hi, chx, chy, hi_refl, h5],
+                                )
+                            })
+                        })
+                    })
+                })
+            })
+        },
+    )?;
+
+    // 14. int_sub_def_eq : Π(a b : Int). Id Int (int_sub a b) (int_add a (int_neg b))
+    let int_sub_def_eq = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("a", i, |b| {
+                b.pi("b", i, |b| {
+                    let a = b.var("a");
+                    let bv = b.var("b");
+                    let lhs = b.app2(c.int_sub, a, bv);
+                    let rhs = b.app2(c.int_add, a, b.app1(c.int_neg, bv));
+                    b.id(i, lhs, rhs)
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("a", i, |b| {
+                b.lam("b", i, |b| {
+                    let a = b.var("a");
+                    let bv = b.var("b");
+                    b.refl(i, b.app2(c.int_sub, a, bv))
+                })
+            })
+        },
+    )?;
+
     Some(IntegerClampLaws {
         int_clamp_nonneg,
         int_clamp_nonneg_nonneg,
         int_clamp_nonneg_of_nonneg,
+        int_clamp_nonneg_of_le_zero,
         int_le_clamp_nonneg,
         int_clamp_nonneg_le_of_le,
+        int_clamp_nonneg_mono,
         int_clamp_nonneg_lt_of_lt,
+        int_clamp_range,
+        int_clamp_range_def_eq,
+        int_clamp_range_mono,
+        int_sub_def_eq,
         int_sub_lt_monotone_antitone_left,
         int_sub_lt_monotone_antitone_right,
         int_lt_to_sub_pos,

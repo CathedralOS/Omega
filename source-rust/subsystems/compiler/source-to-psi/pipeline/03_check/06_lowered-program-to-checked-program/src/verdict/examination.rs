@@ -141,36 +141,45 @@ pub(super) fn examine(
     {
         Ok(prepared) => prepared,
         Err(refused) => {
-            let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
-                .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
-                .map_err(|error| no_shared_analyses(&elaboration, error))?;
-            let (unavailable, _) = check_affine(&elaboration, &analyses, further)?;
+            let unavailable = elaboration.with_provisional_provider_candidates(
+                |elaboration| -> Result<_, Checked<RouteVerdict>> {
+                    let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
+                        .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
+                        .map_err(|error| no_shared_analyses(elaboration, error))?;
+                    let (unavailable, _) = check_affine(elaboration, &analyses, further)?;
+                    Ok(unavailable)
+                },
+            )?;
             return Err(discharge_refusal(&elaboration, refused, unavailable));
         }
     };
     // `prepare_discharge` made the last module edit before publishing rankings.
     // Rebind the cached analyses from inference so affine and machine checks
     // reuse unchanged descriptor rows, call fences, and callee summaries.
-    let analyses = prepared
-        .take_analyses(&elaboration.module, &elaboration.nominal_calls)
-        .map_err(|error| no_shared_analyses(&elaboration, error))?;
-    let (affine_unestablished, verified) = check_affine(&elaboration, &analyses, further)?;
-    let finished = crate::finish_discharge(
-        crate::ElaborationView {
-            module: &elaboration.module,
-            sources: &elaboration.sources,
-            requirements: &elaboration.requirements,
-            nominal_calls: &elaboration.nominal_calls,
-            schemas: &elaboration.static_schemas,
+    let (affine_unestablished, finished) = elaboration.with_provisional_provider_candidates(
+        |elaboration| -> Result<_, Checked<RouteVerdict>> {
+            let analyses = prepared
+                .take_analyses(&elaboration.module, &elaboration.nominal_calls)
+                .map_err(|error| no_shared_analyses(elaboration, error))?;
+            let (affine_unestablished, verified) = check_affine(elaboration, &analyses, further)?;
+            let finished = crate::finish_discharge(
+                crate::ElaborationView {
+                    module: &elaboration.module,
+                    sources: &elaboration.sources,
+                    requirements: &elaboration.requirements,
+                    nominal_calls: &elaboration.nominal_calls,
+                    schemas: &elaboration.static_schemas,
+                },
+                &mut elaboration.tables,
+                prepared,
+                carried,
+                Some(&verified),
+                &analyses,
+                activity,
+            );
+            Ok((affine_unestablished, finished))
         },
-        &mut elaboration.tables,
-        prepared,
-        carried,
-        Some(&verified),
-        &analyses,
-        activity,
-    );
-    drop(analyses);
+    )?;
     match finished.and_then(|discharged| {
         crate::publish_rankings(&mut elaboration.module, &discharged.machines)?;
         Ok(discharged)

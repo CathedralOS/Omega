@@ -6,7 +6,6 @@ use crate::{
     ContentConservation, ContentPlaceVersion, ContentTerm, PlaceId, PropositionId,
     StructuralCaseId, StructuralPlaceKind, ValueId,
 };
-use std::collections::BTreeMap;
 
 mod value_operations;
 
@@ -355,11 +354,54 @@ impl Proposition {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PropositionContext {
-    value_types: BTreeMap<ValueId, ScalarType>,
-    structural_places: BTreeMap<PlaceId, StructuralPlaceKind>,
+    value_types: Vec<(ValueId, ScalarType)>,
+    structural_places: Vec<(PlaceId, StructuralPlaceKind)>,
 }
 
 impl PropositionContext {
+    fn value_type(&self, id: ValueId) -> Option<ScalarType> {
+        self.value_types
+            .binary_search_by_key(&id, |&(entry_id, _)| entry_id)
+            .ok()
+            .map(|index| self.value_types[index].1)
+    }
+
+    fn place_kind(&self, id: PlaceId) -> Option<StructuralPlaceKind> {
+        self.structural_places
+            .binary_search_by_key(&id, |&(entry_id, _)| entry_id)
+            .ok()
+            .map(|index| self.structural_places[index].1)
+    }
+
+    fn set_place_kind(
+        &mut self,
+        id: PlaceId,
+        kind: StructuralPlaceKind,
+    ) -> Option<StructuralPlaceKind> {
+        match self
+            .structural_places
+            .binary_search_by_key(&id, |&(entry_id, _)| entry_id)
+        {
+            Ok(index) => Some(std::mem::replace(
+                &mut self.structural_places[index].1,
+                kind,
+            )),
+            Err(index) => {
+                self.structural_places.insert(index, (id, kind));
+                None
+            }
+        }
+    }
+
+    fn remove_place_kind(&mut self, id: PlaceId) {
+        if let Ok(index) = self
+            .structural_places
+            .binary_search_by_key(&id, |&(entry_id, _)| entry_id)
+        {
+            self.structural_places.remove(index);
+        }
+    }
+
     pub fn from_value_types(
         value_types: impl IntoIterator<Item = (ValueId, ScalarType)>,
     ) -> Result<Self, PropositionError> {
@@ -372,18 +414,25 @@ impl PropositionContext {
     ) -> Result<Self, PropositionError> {
         let mut context = Self::default();
         for (id, scalar_type) in value_types {
-            if let Some(previous) = context.value_types.insert(id, scalar_type)
-                && previous != scalar_type
+            match context
+                .value_types
+                .binary_search_by_key(&id, |&(entry_id, _)| entry_id)
             {
-                return Err(PropositionError::ConflictingValueType {
-                    id,
-                    first: previous,
-                    second: scalar_type,
-                });
+                Ok(index) => {
+                    let previous = context.value_types[index].1;
+                    if previous != scalar_type {
+                        return Err(PropositionError::ConflictingValueType {
+                            id,
+                            first: previous,
+                            second: scalar_type,
+                        });
+                    }
+                }
+                Err(index) => context.value_types.insert(index, (id, scalar_type)),
             }
         }
         for (id, kind) in structural_places {
-            if let Some(previous) = context.structural_places.insert(id, kind)
+            if let Some(previous) = context.set_place_kind(id, kind)
                 && previous != kind
             {
                 return Err(PropositionError::ConflictingStructuralPlaceKind {
@@ -415,11 +464,10 @@ impl PropositionContext {
             let proposition = match step {
                 Pending::Proposition(proposition) => proposition,
                 Pending::Restore(binder, previous) => {
-                    let places = &mut context.to_mut().structural_places;
                     if let Some(previous) = previous {
-                        places.insert(binder, previous);
+                        context.to_mut().set_place_kind(binder, previous);
                     } else {
-                        places.remove(&binder);
+                        context.to_mut().remove_place_kind(binder);
                     }
                     continue;
                 }
@@ -435,7 +483,7 @@ impl PropositionContext {
                         match &value.operand {
                             crate::ClauseOperand::Scalar(term) => context.validate_term(term)?,
                             crate::ClauseOperand::ProjectedInput(subject) => {
-                                if !context.structural_places.contains_key(&subject.root) {
+                                if context.place_kind(subject.root).is_none() {
                                     return Err(PropositionError::UnknownStructuralPlace(
                                         subject.root,
                                     ));
@@ -445,7 +493,7 @@ impl PropositionContext {
                                 }
                             }
                             crate::ClauseOperand::Input(subject)
-                                if !context.structural_places.contains_key(&subject.root()) =>
+                                if context.place_kind(subject.root()).is_none() =>
                             {
                                 return Err(PropositionError::UnknownStructuralPlace(
                                     subject.root(),
@@ -461,8 +509,7 @@ impl PropositionContext {
                 Proposition::Universal { binder, body, .. } => {
                     let previous = context
                         .to_mut()
-                        .structural_places
-                        .insert(*binder, StructuralPlaceKind::Parameter { position: 0 });
+                        .set_place_kind(*binder, StructuralPlaceKind::Parameter { position: 0 });
                     pending.push(Pending::Restore(*binder, previous));
                     pending.push(Pending::Proposition(body));
                 }
@@ -484,7 +531,7 @@ impl PropositionContext {
                 }
                 Proposition::IeeeFloatComparison { left, right, .. } => {
                     for field in [left, right] {
-                        if !context.structural_places.contains_key(&field.root) {
+                        if context.place_kind(field.root).is_none() {
                             return Err(PropositionError::UnknownStructuralPlace(field.root));
                         }
                     }
@@ -494,7 +541,7 @@ impl PropositionContext {
                     context.validate_term(right)?;
                 }
                 Proposition::StructuralCaseMembership { subject, .. } => {
-                    if !context.structural_places.contains_key(&subject.root) {
+                    if context.place_kind(subject.root).is_none() {
                         return Err(PropositionError::UnknownStructuralPlace(subject.root));
                     }
                 }
@@ -534,14 +581,14 @@ impl PropositionContext {
             match term {
                 IntegerMathTerm::Embed(term) => self.validate_term(term)?,
                 IntegerMathTerm::MathValue { source_type, value } => {
-                    let Some(expected) = self.value_types.get(value) else {
+                    let Some(expected) = self.value_type(*value) else {
                         return Err(PropositionError::UnknownValue(*value));
                     };
                     let actual = ScalarType::Integer(*source_type);
-                    if expected != &actual {
+                    if expected != actual {
                         return Err(PropositionError::ValueTypeMismatch {
                             id: *value,
-                            expected: *expected,
+                            expected,
                             actual,
                         });
                     }
@@ -569,7 +616,7 @@ impl PropositionContext {
         while let Some(term) = pending.pop() {
             match term {
                 ContentTerm::Projection { subject, .. } => {
-                    let Some(kind) = self.structural_places.get(&subject.root) else {
+                    let Some(kind) = self.place_kind(subject.root) else {
                         return Err(PropositionError::UnknownStructuralPlace(subject.root));
                     };
                     if subject.version == ContentPlaceVersion::Entry
@@ -609,25 +656,25 @@ impl PropositionContext {
         while let Some(term) = next.take().or_else(|| pending.pop()) {
             match term {
                 ScalarTerm::Value { id, scalar_type } => {
-                    let Some(expected) = self.value_types.get(id) else {
+                    let Some(expected) = self.value_type(*id) else {
                         return Err(PropositionError::UnknownValue(*id));
                     };
-                    if expected != scalar_type {
+                    if expected != *scalar_type {
                         return Err(PropositionError::ValueTypeMismatch {
                             id: *id,
-                            expected: *expected,
+                            expected,
                             actual: *scalar_type,
                         });
                     }
                 }
                 ScalarTerm::StructuralRead { root, .. } => {
-                    if !self.structural_places.contains_key(root) {
+                    if self.place_kind(*root).is_none() {
                         return Err(PropositionError::UnknownStructuralPlace(*root));
                     }
                     term.push_operands_reversed(&mut pending);
                 }
                 crate::scalar_term_predicate_quint_pattern!(root, ..) => {
-                    let Some(kind) = self.structural_places.get(root) else {
+                    let Some(kind) = self.place_kind(*root) else {
                         return Err(PropositionError::UnknownStructuralPlace(*root));
                     };
                     if term.field_version() == Some(ContentPlaceVersion::Entry)

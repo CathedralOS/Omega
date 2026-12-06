@@ -1,4 +1,4 @@
-use super::{LoweredAffineLocal, StructuralLiteral};
+use super::{BlockTable, LoweredAffineLocal, StructuralLiteral, ValueTypeTable};
 use crate::operations::LoweringError;
 #[path = "operation/operation.rs"]
 mod operation;
@@ -8,7 +8,6 @@ use abstract_operations::{
 };
 use operation::lower_operation;
 use semantic_vocabulary::StructuralPlaceKind;
-use std::collections::BTreeMap;
 use terminal_psi::{StructuralTypeDeclaration, TerminalMachine};
 use terminator::lower_terminator;
 
@@ -20,25 +19,23 @@ pub(super) fn lower_machine(
     packages: &terminal_semantics::packages::CheckedPackageSites,
 ) -> Result<AbstractFunction, LoweringError> {
     let result = machine.result.scalar();
-    let blocks = machine
-        .blocks
-        .iter()
-        .map(|block| (block.id, block))
-        .collect::<BTreeMap<_, _>>();
+    let blocks = BlockTable::from_blocks(&machine.blocks);
     let mut lowered_blocks = Vec::with_capacity(machine.blocks.len());
-    let value_types = machine
-        .parameters
-        .iter()
-        .chain(result.iter())
-        .chain(machine.block_parameters())
-        .chain(machine.blocks.iter().flat_map(|block| {
-            block
-                .operations
-                .iter()
-                .filter_map(|operation| operation.result.scalar_ref())
-        }))
-        .map(|value| (value.id, value.scalar_type))
-        .collect::<BTreeMap<_, _>>();
+    let value_types = ValueTypeTable::from_rows(
+        machine
+            .parameters
+            .iter()
+            .chain(result.iter())
+            .chain(machine.block_parameters())
+            .chain(machine.blocks.iter().flat_map(|block| {
+                block
+                    .operations
+                    .iter()
+                    .filter_map(|operation| operation.result.scalar_ref())
+            }))
+            .map(|value| (value.id, value.scalar_type))
+            .collect(),
+    );
     let byte_sequence_literals = machine
         .structural_places
         .iter()

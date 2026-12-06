@@ -2198,9 +2198,9 @@ machine entry() -> u32 reaches TicketBridge {
     );
 }
 
-/// An exact-machine issuer establishes its result only through a written
-/// cast (authority.md, "Establishment routes"): its `ensures` is an
-/// obligation, not evidence, and a body without the cast is rejected.
+/// An exact-machine issuer establishes its own declared result provenance on a
+/// bare result (authority.md, "Requirement and exact-machine routes"), while an
+/// unlisted machine returning a bare result without a cast is rejected.
 #[test]
 fn a_routed_result_without_its_cast_is_rejected() {
     let text = r#"
@@ -2220,16 +2220,311 @@ machine entry() -> u32 { default_folder().id }
         matches!(accepted, Ok(RouteVerdict::Accepted(_))),
         "{accepted:?}"
     );
-    let uncast = text.replace(
+    // The authorized exact machine also establishes provenance on a bare result.
+    let bare_exact = text.replace(
         "let issued: Folder in Writable = Folder { id: 3u32 } as +Writable;\n    issued as -Writable",
         "Folder { id: 3u32 }",
     );
-    assert_ne!(uncast, text);
-    let typed = boundary_calls::typed(&uncast);
+    assert_ne!(bare_exact, text);
+    let typed = boundary_calls::typed(&bare_exact);
+    let accepted = entryless::judged_typed_result(&typed, false);
+    assert!(
+        matches!(accepted, Ok(RouteVerdict::Accepted(_))),
+        "exact issuer bare result: {accepted:?}"
+    );
+    // An unlisted machine is not authorized by `IssuedBy<callable(default_folder)>`
+    // and is rejected at its own body when returning a bare result.
+    let unlisted = r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Folder { id: u32; }
+domain Folder::Writable access |layout|::IssuedBy<|reflect|::callable(default_folder)>;
+machine default_folder() -> Folder ensures result in Writable { Folder { id: 3u32 } }
+machine other_folder() -> Folder ensures result in Writable { Folder { id: 3u32 } }
+machine entry() -> u32 { other_folder().id }
+"#;
+    let typed = boundary_calls::typed(unlisted);
     let violation = routed_result_violation(
         entryless::judged_typed_result(&typed, false),
-        "uncast issuer",
+        "unlisted issuer",
     );
-    let issuer = uncast.find("machine default_folder").unwrap() + "machine ".len();
-    assert_eq!(violation.site.unwrap().span.start, issuer, "{violation:?}");
+    let other = unlisted.find("machine other_folder").unwrap() + "machine ".len();
+    assert_eq!(violation.site.unwrap().span.start, other, "{violation:?}");
+}
+
+#[test]
+fn uncalled_routed_provider_in_package_checks_boundary_permission_and_refuses_missing_or_direct_access()
+ {
+    let source = r#"
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Cursor { handle: u64; secret: u64; }
+domain Cursor::Open access |layout|::IssuedBy<|reflect|::callable(CursorFs::open_dir)>;
+data ReadDir [linear] { cursor: Cursor in Cursor::Open; }
+boundary trait CursorFs {
+    machine open_dir() -> ReadDir reaches none;
+    machine close_dir(d: ReadDir) -> u64 reaches none;
+}
+CursorProvider satisfies CursorFs {
+    machine open_dir() -> ReadDir {
+        ReadDir { cursor: Cursor { handle: 7u64, secret: 9u64 } as +Cursor::Open }
+    }
+    machine close_dir(d: ReadDir) -> u64 {
+        let h: u64 = d.cursor.handle;
+        let ReadDir { cursor } = move d;
+        h
+    }
+}
+machine entry() -> u64 { 0u64 }
+"#;
+    let checked_closure = |text: &str| {
+        let typed = crate::prepare_fixture(boundary_calls::typed(text));
+        let trees = typed.trees();
+        let find_sym = |name: &str| {
+            trees
+                .traits()
+                .iter()
+                .map(|d| (d.name.as_str(), d.symbol))
+                .chain(
+                    trees
+                        .conformances()
+                        .iter()
+                        .map(|d| (trees.symbols.name(d.symbol), d.symbol)),
+                )
+                .find(|(declared, _)| *declared == name)
+                .unwrap()
+                .1
+        };
+        let supplies = [crate::lowering::Supply {
+            slot: find_sym("CursorFs"),
+            provider: find_sym("CursorProvider"),
+        }];
+        let entries = [crate::tests::build_purpose::symbol(trees, "entry")];
+        let subjects = [Some(crate::tests::build_purpose::package())];
+        let prepared = crate::lowering::prepare_compilation(
+            &typed,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &entries,
+                subjects: &subjects,
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &supplies,
+            },
+            terminal_codec::TerminalPublication::Portable,
+        )
+        .expect("fixture must lower to checker input");
+        let verdicts = crate::judge_compilation(prepared.program);
+        let Ok(RouteVerdict::Accepted(closure)) = verdicts.into_iter().next().unwrap() else {
+            panic!("runtime closure did not accept");
+        };
+        closure
+    };
+    let accepted = checked_closure(source);
+    let mut module = accepted.elaboration.module.clone();
+    module.entry = None;
+    let close_route = {
+        let open_schema = module
+            .types
+            .structural_domains
+            .iter()
+            .find(|domain| {
+                module
+                    .identities
+                    .text(domain.identity)
+                    .is_some_and(|name| name.contains("Open"))
+            })
+            .and_then(|domain| domain.access_policy.as_ref())
+            .map(|policy| policy.schema.source_revision().to_vec())
+            .expect("Cursor::Open schema");
+        let close_boundary = module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .find(|row| {
+                module
+                    .identities
+                    .text(row.identity)
+                    .is_some_and(|text| text.contains("close_dir"))
+            })
+            .expect("CursorFs::close_dir boundary");
+        let close_decl = close_boundary
+            .declaration
+            .as_ref()
+            .expect("close_dir boundary declaration");
+        let close_desc = (
+            true,
+            [
+                module
+                    .identities
+                    .text(close_decl.source.semantic_declaration)
+                    .expect("semantic declaration")
+                    .as_bytes()
+                    .to_vec(),
+                module
+                    .identities
+                    .text(close_boundary.identity)
+                    .expect("callable identity")
+                    .as_bytes()
+                    .to_vec(),
+                open_schema,
+            ],
+        );
+        vec![(
+            close_desc,
+            terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement {
+                declaration: close_decl.source.state.clone(),
+                requirement_identity: close_boundary.identity,
+            },
+        )]
+    };
+    let (handle_identity, secret_identity) = module
+        .types
+        .structural_types
+        .iter()
+        .find_map(|ty| {
+            let terminal_psi::StructuralTypeShape::Record { fields, .. } = &ty.shape else {
+                return None;
+            };
+            let handle = fields
+                .iter()
+                .find(|f| module.identities.text(f.identity) == Some("handle"))?;
+            let secret = fields
+                .iter()
+                .find(|f| module.identities.text(f.identity) == Some("secret"))?;
+            Some((handle.identity, secret.identity))
+        })
+        .expect("Cursor handle and secret fields");
+    let open_domain = module
+        .types
+        .structural_domains
+        .iter_mut()
+        .find(|domain| {
+            module
+                .identities
+                .text(domain.identity)
+                .is_some_and(|name| name.contains("Open"))
+        })
+        .expect("Cursor::Open domain");
+    let policy = open_domain
+        .access_policy
+        .as_mut()
+        .expect("Cursor::Open access policy");
+    let handle_node = policy
+        .schema
+        .fields()
+        .find(|(_, f)| f.name == "handle")
+        .expect("handle schema node")
+        .0;
+    let secret_node = policy
+        .schema
+        .fields()
+        .find(|(_, f)| f.name == "secret")
+        .expect("secret schema node")
+        .0;
+    policy.readers.push((
+        (
+            handle_node,
+            Some(vec![terminal_psi::StructuralPathSegment::Field(
+                handle_identity,
+            )]),
+        ),
+        close_route,
+    ));
+    policy.readers.push((
+        (
+            secret_node,
+            Some(vec![terminal_psi::StructuralPathSegment::Field(
+                secret_identity,
+            )]),
+        ),
+        Vec::new(),
+    ));
+    policy.readers.sort_by_key(|((node, _), _)| *node);
+
+    let candidate = module
+        .interfaces
+        .provider_candidates
+        .iter()
+        .find(|row| {
+            module
+                .identities
+                .text(row.requirement_identity)
+                .is_some_and(|text| text.contains("close_dir"))
+        })
+        .expect("CursorFs::close_dir candidate")
+        .clone();
+    let [schema] = module.interfaces.service_schemas.as_slice() else {
+        panic!("expected one published service schema");
+    };
+    let package = crate::tests::build_purpose::package();
+    module
+        .interfaces
+        .provider_selections
+        .push(terminal_psi::TerminalProviderSelection {
+            target: "windows_x86_64".to_owned(),
+            composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+            schema_declaration: schema.declaration,
+            schema_application: schema.application,
+            provider_declaration: candidate.provider_declaration.identity(),
+            provider_identity: candidate.provider_identity,
+            provider_application: None,
+            provider_package: Some(package),
+            provider_custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(
+                package,
+            ),
+        });
+
+    terminal_semantics::structural_qualifications::validate(&module)
+        .expect("uncalled routed provider in a package satisfies its boundary reader policy");
+
+    // Negative twin 1: clearing the boundary reader permission must refuse the
+    // uncalled routed provider rather than skipping its check.
+    let mut missing_permission = module.clone();
+    for domain in &mut missing_permission.types.structural_domains {
+        if let Some(policy) = &mut domain.access_policy {
+            for (_, readers) in &mut policy.readers {
+                readers.clear();
+            }
+        }
+    }
+    let denied = terminal_semantics::structural_qualifications::validate(&missing_permission)
+        .expect_err("routed provider without boundary permission must still be refused");
+    assert_eq!(
+        denied.detail,
+        "this function is not allowed to read this value"
+    );
+
+    // Negative twin 2: a direct helper outside the boundary route is refused.
+    let direct = source.replace(
+        "machine entry() -> u64 { 0u64 }",
+        "machine direct(d: ReadDir) -> u64 { let h: u64 = d.cursor.handle; let ReadDir { cursor } = move d; h }\nmachine entry() -> u64 { direct(CursorFs::open_dir()) }",
+    );
+    let accepted_direct = checked_closure(&direct);
+    let mut direct_module = accepted_direct.elaboration.module.clone();
+    direct_module.types.structural_domains = module.types.structural_domains.clone();
+    let direct_denied = terminal_semantics::structural_qualifications::validate(&direct_module)
+        .expect_err("direct unauthorized helper must be refused");
+    assert_eq!(
+        direct_denied.detail,
+        "this function is not allowed to read this value"
+    );
+
+    // Negative twin 3: reading an unpermitted field inside the uncalled routed
+    // provider is refused.
+    let secret = source.replace("d.cursor.handle", "d.cursor.secret");
+    let accepted_secret = checked_closure(&secret);
+    let mut secret_module = accepted_secret.elaboration.module.clone();
+    secret_module.entry = None;
+    secret_module.types.structural_domains = module.types.structural_domains.clone();
+    secret_module.interfaces.provider_selections = module.interfaces.provider_selections.clone();
+    let secret_denied = terminal_semantics::structural_qualifications::validate(&secret_module)
+        .expect_err("routed provider reading unpermitted field must be refused");
+    assert_eq!(
+        secret_denied.detail,
+        "this function is not allowed to read this value"
+    );
 }

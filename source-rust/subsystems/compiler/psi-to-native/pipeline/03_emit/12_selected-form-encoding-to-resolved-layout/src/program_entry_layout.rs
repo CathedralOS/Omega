@@ -1,35 +1,36 @@
-//! Resolve the layout of each declared entry field before the object assigns its relocation.
-use crate::{EncodedForm, sealed::EncodedFormSealed};
+//! Resolve and publish object-relative relocation fields for hosted and physical program entries.
+use crate::bridge_object::bridge_from_call_field;
+use crate::{EncodedForm, RelocationKind, sealed::EncodedFormSealed};
 use diagnostics::Diagnostic;
 use encoded_body::entries::{EncodedHostedProgramEntry, EncodedPhysicalEntry};
 use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol};
-use resolved_layout::entries::{ResolvedHostedProgram, ResolvedPhysicalProgram};
-use resolved_layout_issuer::RESOLVER;
+use published_object::{HostedProgramObject, PhysicalProgramObject};
+use published_object_issuer::OBJECT_PUBLISHER;
 use target::Architecture;
 
 impl<Context> EncodedFormSealed for EncodedHostedProgramEntry<Context> {
-    type Resolved = ResolvedHostedProgram<Context>;
+    type Published = HostedProgramObject<Context>;
     type Error = Diagnostic;
 
-    fn resolve_encoded(self) -> Result<Self::Resolved, Self::Error> {
-        resolve_hosted_program(self)
+    fn publish_encoded(self) -> Result<Self::Published, Self::Error> {
+        publish_hosted_program(self)
     }
 }
 impl<Context> EncodedForm for EncodedHostedProgramEntry<Context> {}
 
 impl<Context> EncodedFormSealed for EncodedPhysicalEntry<Context> {
-    type Resolved = ResolvedPhysicalProgram<Context>;
+    type Published = PhysicalProgramObject<Context>;
     type Error = Diagnostic;
 
-    fn resolve_encoded(self) -> Result<Self::Resolved, Self::Error> {
-        resolve_physical_program(self)
+    fn publish_encoded(self) -> Result<Self::Published, Self::Error> {
+        publish_physical_program(self)
     }
 }
 impl<Context> EncodedForm for EncodedPhysicalEntry<Context> {}
 
-fn resolve_hosted_program<Context>(
+fn publish_hosted_program<Context>(
     encoded: EncodedHostedProgramEntry<Context>,
-) -> Result<ResolvedHostedProgram<Context>, Diagnostic> {
+) -> Result<HostedProgramObject<Context>, Diagnostic> {
     let (context, entry, imports) = encoded.into_parts();
     let invalid = || {
         Diagnostic::error("hosted entry has a misaligned, overlapping or unresolved fixup field")
@@ -62,14 +63,28 @@ fn resolve_hosted_program<Context>(
         }
         previous_end = end;
     }
-    Ok(ResolvedHostedProgram::from_resolution(
-        RESOLVER, context, entry, imports,
+    let relocations = entry
+        .fixups
+        .iter()
+        .map(|field| match field.kind {
+            EntryFixupKind::X86Relative32 => RelocationKind::X86_64Relative32,
+            EntryFixupKind::Aarch64Branch26 => RelocationKind::Aarch64Branch26,
+            EntryFixupKind::Aarch64Page21 => RelocationKind::Aarch64Page21,
+            EntryFixupKind::Aarch64PageOffset12 => RelocationKind::Aarch64PageOffset12,
+        })
+        .collect();
+    Ok(HostedProgramObject::issue(
+        OBJECT_PUBLISHER,
+        context,
+        entry,
+        imports,
+        relocations,
     ))
 }
 
-fn resolve_physical_program<Context>(
+fn publish_physical_program<Context>(
     encoded: EncodedPhysicalEntry<Context>,
-) -> Result<ResolvedPhysicalProgram<Context>, Diagnostic> {
+) -> Result<PhysicalProgramObject<Context>, Diagnostic> {
     let (context, bridge, switch) = encoded.into_parts();
     switch.validate_bridge(&bridge)?;
     let mut previous_end = 0;
@@ -86,11 +101,15 @@ fn resolve_physical_program<Context>(
         }
         previous_end = end;
     }
-    let bridge = crate::entry_layout::resolve_native_entry_bridge(bridge).map_err(|error| {
-        Diagnostic::error(error.to_string())
-            .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
-    })?;
-    Ok(ResolvedPhysicalProgram::from_resolution(
-        RESOLVER, context, bridge, switch,
+    let (bridge_code, call) =
+        crate::entry_layout::resolve_native_entry_bridge(bridge).map_err(|error| {
+            Diagnostic::error(error.to_string())
+                .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
+        })?;
+    Ok(PhysicalProgramObject::issue(
+        OBJECT_PUBLISHER,
+        context,
+        bridge_from_call_field(bridge_code, call),
+        switch,
     ))
 }

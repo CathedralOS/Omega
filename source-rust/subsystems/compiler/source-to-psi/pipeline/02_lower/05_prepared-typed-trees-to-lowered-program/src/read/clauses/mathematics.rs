@@ -1646,12 +1646,12 @@ mod address_context_tests {
             let target_name = typed.symbols.name(target).into();
             typed
                 .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                     target_symbol: target,
                     target: target_name,
                     arguments,
                     ..Default::default()
-                }))
+                })))
         }
         let bound = name(&mut typed, bound, "Bound");
         let embed = typed

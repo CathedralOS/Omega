@@ -1,6 +1,5 @@
 //! Check the selected evidence route against the obligation and its authorized premises.
 
-use std::collections::BTreeSet;
 pub use terminal_psi::ProofSystemMarker;
 pub use terminal_psi::{AdmissionEvidence, AdmissionKind, CertificateEnvelope, EvidenceRoute};
 
@@ -63,7 +62,7 @@ pub fn verify_obligation(
         obligation,
         assumptions,
         semantic_axioms,
-        &BTreeSet::new(),
+        &[],
         route,
     )
 }
@@ -73,7 +72,7 @@ pub fn verify_obligation_with_machine_parameters(
     obligation: &Obligation,
     assumptions: &[Proposition],
     semantic_axioms: &[Proposition],
-    machine_parameter_values: &BTreeSet<semantic_vocabulary::ValueId>,
+    machine_parameter_values: &[semantic_vocabulary::ValueId],
     route: EvidenceRoute<&crate::ProofNode>,
 ) -> Result<AcceptedFact, EvidenceError> {
     context

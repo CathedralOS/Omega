@@ -939,18 +939,19 @@ impl<'b> Walk<'b> {
                 let reached = self.reached.get(*callee).ok_or_else(|| {
                     crate::publication::identity(machine, "callee outside the module")
                 })?;
-                // Every call admits a continuation unless its visible result type
-                // or postcondition excludes one. The body contributes effects.
+                // Every call admits a continuation unless its visible result type,
+                // postcondition, or guaranteed `crashes` contract excludes one.
+                // The body contributes effects.
                 let causes = reached.causes.clone();
                 let signature =
                     self.signatures
                         .invocation((*callee).into(), *required_contract, machine)?;
-                let completes = !crate::body::inhabitation::excludes_result(
-                    self.inhabitation,
-                    signature.result,
-                ) && !terminal_semantics::inhabitation::predicates_are_false(
-                    &signature.ensures,
-                );
+                let completes = !signature.operational.must_crash
+                    && !crate::body::inhabitation::excludes_result(
+                        self.inhabitation,
+                        signature.result,
+                    )
+                    && !terminal_semantics::inhabitation::predicates_are_false(&signature.ensures);
                 let published = signature.operational.published(reached.operational);
                 for (contributes, published) in self.operational.iter_mut().zip(published) {
                     *contributes |= published;

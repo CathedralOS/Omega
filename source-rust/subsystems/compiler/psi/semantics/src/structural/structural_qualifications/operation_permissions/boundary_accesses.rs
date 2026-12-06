@@ -8,15 +8,20 @@ pub(super) struct BoundaryAccess {
     pub(super) bytes: Option<ByteSequenceAccess>,
 }
 
-/// Every runtime field belongs to this storage. A descriptor, address,
-/// callable, or alternate layout would need a separate backing account.
-fn inline_data(module: &TerminalModule, root: StructuralTypeId) -> bool {
-    let numeric = |scalar| match scalar {
+/// Ordinary scalars carry no address, storage loan, or callable handle.
+fn non_address_scalar(scalar: semantic_vocabulary::ScalarType) -> bool {
+    match scalar {
         semantic_vocabulary::ScalarType::Boolean
         | semantic_vocabulary::ScalarType::IeeeFloat(_) => true,
         semantic_vocabulary::ScalarType::Integer(integer) => !integer.is_address(),
         semantic_vocabulary::ScalarType::Callable(_) => false,
-    };
+    }
+}
+
+/// Every runtime field belongs to this storage. A descriptor, address,
+/// callable, or alternate layout would need a separate backing account.
+fn inline_data(module: &TerminalModule, root: StructuralTypeId) -> bool {
+    let numeric = non_address_scalar;
     let owned_bytes = |carrier| {
         matches!(
             carrier,
@@ -120,7 +125,9 @@ impl Permissions<'_> {
         // interface. Keep arbitrary services and installation-dependent reach
         // opaque, including raw memory and foreign execution authority.
         let filesystem_reach = |services: &[semantic_vocabulary::ServiceId]| {
-            services.iter().all(|id| self.module.core_filesystem_service(*id).is_ok())
+            services
+                .iter()
+                .all(|id| self.module.core_filesystem_service(*id).is_ok())
         };
         let filesystem = !header.published_service_ceiling.is_empty()
             && filesystem_reach(&header.published_service_ceiling)
@@ -133,31 +140,39 @@ impl Permissions<'_> {
                 .boundary_envelope(header.id)
                 .is_some_and(|ceiling| {
                     ceiling.invocations.is_empty()
-                        && (ceiling.service_reach.is_empty() || (filesystem && filesystem_reach(&ceiling.service_reach)))
+                        && (ceiling.service_reach.is_empty()
+                            || (filesystem && filesystem_reach(&ceiling.service_reach)))
                         && !ceiling.suspends
                         && (may_wait || !ceiling.blocks)
                 })
         };
         if declaration.execution != terminal_psi::CheckedBoundaryExecution::Provider
-            || (declaration.source.published_may_block
-                && !closed_envelope(true))
+            || (declaration.source.published_may_block && !closed_envelope(true))
             || declaration.source.published_may_suspend
             || header.attachment.is_some()
             || arguments.len() != header.scalar_parameters.len()
-            || !arguments.iter().zip(&header.scalar_parameters).all(|(actual, declared)| {
-                // An ordinary numeric value carries no storage loan. Its
-                // producing read remains charged at its original instruction.
-                matches!(declared, semantic_vocabulary::ScalarType::Integer(integer) if !integer.is_address())
-                    && scalar_type(*actual) == Some(*declared)
-            })
-            || (!filesystem && (!header.published_service_ceiling.is_empty() || !header.fixed_service_reach.is_empty()))
-            || (filesystem && (!closed_envelope(true) || matches!(&header.result,
-                terminal_psi::BoundaryMachineResult::Scalar(v) if !matches!(v.scalar_type,
-                    semantic_vocabulary::ScalarType::Integer(integer) if !integer.is_address()))))
+            || !arguments
+                .iter()
+                .zip(&header.scalar_parameters)
+                .all(|(actual, declared)| {
+                    // An ordinary scalar value carries no storage loan. Its
+                    // producing read remains charged at its original instruction.
+                    non_address_scalar(*declared) && scalar_type(*actual) == Some(*declared)
+                })
+            || (!filesystem
+                && (!header.published_service_ceiling.is_empty()
+                    || !header.fixed_service_reach.is_empty()))
+            || (filesystem
+                && (!closed_envelope(true)
+                    || matches!(&header.result,
+                terminal_psi::BoundaryMachineResult::Scalar(v) if !non_address_scalar(v.scalar_type))))
             || header.service_reach_is_installation_bound
             || !header.published_synchronous_entries.is_empty()
             || !header.content_guarantees.is_empty()
-            || header.requires.iter().any(|requirement| has_operation_rules(self.module, requirement.domain))
+            || header
+                .requires
+                .iter()
+                .any(|requirement| has_operation_rules(self.module, requirement.domain))
             || !header.membership_requires.is_empty()
             || !header.scalar_domain_requirements.is_empty()
             || !header.reference_outputs.is_empty()
@@ -179,9 +194,21 @@ impl Permissions<'_> {
             .zip(&call.argument_contents)
         {
             if formal.access != actual.access
-                || !matches!(formal.multiplicity, terminal_psi::nonlinear_multiplicity_pair_pattern!())
-                || formal.qualifications.iter().copied()
-                    .chain(formal.projected_qualifications.iter().chain(&formal.additional_input_qualifications).map(|row| row.domain))
+                || !matches!(
+                    formal.multiplicity,
+                    terminal_psi::nonlinear_multiplicity_pair_pattern!()
+                )
+                || formal
+                    .qualifications
+                    .iter()
+                    .copied()
+                    .chain(
+                        formal
+                            .projected_qualifications
+                            .iter()
+                            .chain(&formal.additional_input_qualifications)
+                            .map(|row| row.domain),
+                    )
                     .any(|domain| has_operation_rules(self.module, domain))
                 || type_has_governed_scalar(self.module, formal.structural_type)
             {
@@ -250,9 +277,14 @@ pub(super) fn routed_provider_bodies(
                 .filter_map(|domain| domain.access_policy.as_ref()),
         )
         .filter(|policy| policy.has_operation_rules())
-        .flat_map(|policy| policy.readers.iter().chain(&policy.writers)
-            .flat_map(|(_, callers)| callers)
-            .chain(policy.issuance.iter().flatten()))
+        .flat_map(|policy| {
+            policy
+                .readers
+                .iter()
+                .chain(&policy.writers)
+                .flat_map(|(_, callers)| callers)
+                .chain(policy.issuance.iter().flatten())
+        })
         .filter_map(|(_, route)| match route {
             StructuralEstablishmentRoute::BoundaryRequirement {
                 declaration,
@@ -283,16 +315,29 @@ pub(super) fn routed_provider_bodies(
     }
     let mut routed = Vec::new();
     for header in &module.interfaces.boundary_machines {
-        let Some(declaration) = &header.declaration else { continue; };
+        let Some(declaration) = &header.declaration else {
+            continue;
+        };
         if !authorized.contains(&(&declaration.source.state, header.identity)) {
             continue;
         }
-        let Some(bodies) = crate::descriptor_results::boundary_calls::selected_checked_provider_bodies(module, header) else { continue; };
+        let Some(bodies) =
+            crate::descriptor_results::boundary_calls::selected_checked_provider_bodies(
+                module, header,
+            )
+        else {
+            continue;
+        };
         // An unaccounted entry into even one selected body leaves the
         // requirement open. Check all targets before delegating its inputs.
-        if bodies.iter().any(|body| separately_callable.contains(body)
-            || module.interfaces.provider_candidates.iter()
-                .any(|row| row.candidate == *body && row.boundary != header.id)) {
+        if bodies.iter().any(|body| {
+            separately_callable.contains(body)
+                || module
+                    .interfaces
+                    .provider_candidates
+                    .iter()
+                    .any(|row| row.candidate == *body && row.boundary != header.id)
+        }) {
             continue;
         }
         routed.extend(bodies.into_iter().map(|body| (header.id, body)));

@@ -2,7 +2,7 @@
 // descriptor in the next state's parameter instead of copying it.
 data Bufs { a: [u8; 4]; b: [u8; 4]; }
 
-machine first(view: @[u8]) -> u32 {
+machine first(view: @[u8]) -> u32 ensures result <= 255 {
     transition 0 < view.length {
         true -> (view[0] as u32),
         false -> 0

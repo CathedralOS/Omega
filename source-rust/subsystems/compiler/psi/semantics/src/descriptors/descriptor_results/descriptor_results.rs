@@ -369,12 +369,148 @@ pub fn result_access<'types>(
 pub(crate) type DescriptorReadQueries =
     BTreeMap<(DescriptorPosition, DescriptorLocation, DescriptorLocation), DescriptorContentsQuery>;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlatIdMap<K, V>(Vec<(K, V)>);
+
+impl<K, V> Default for FlatIdMap<K, V> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<K: Ord, V> FlatIdMap<K, V> {
+    pub fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn get(&self, key: &K) -> Option<&V> {
+        self.0
+            .binary_search_by(|(entry, _)| entry.cmp(key))
+            .ok()
+            .map(|index| &self.0[index].1)
+    }
+
+    pub fn contains_key(&self, key: &K) -> bool {
+        self.0.binary_search_by(|(entry, _)| entry.cmp(key)).is_ok()
+    }
+
+    pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        match self.0.binary_search_by(|(entry, _)| entry.cmp(&key)) {
+            Ok(index) => Some(std::mem::replace(&mut self.0[index].1, value)),
+            Err(index) => {
+                self.0.insert(index, (key, value));
+                None
+            }
+        }
+    }
+
+    pub fn retain(&mut self, mut predicate: impl FnMut(&K, &mut V) -> bool) {
+        self.0.retain_mut(|(key, value)| predicate(key, value));
+    }
+
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        let index = self.0.binary_search_by(|(entry, _)| entry.cmp(key)).ok()?;
+        Some(&mut self.0[index].1)
+    }
+
+    pub fn remove(&mut self, key: &K) -> Option<V> {
+        let index = self.0.binary_search_by(|(entry, _)| entry.cmp(key)).ok()?;
+        Some(self.0.remove(index).1)
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        self.0.iter_mut().map(|(_, value)| value)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.0.iter().map(|(key, value)| (key, value))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
+        self.0.iter().map(|(key, _)| key)
+    }
+}
+
+impl<K: Ord, V> std::ops::Index<&K> for FlatIdMap<K, V> {
+    type Output = V;
+
+    fn index(&self, key: &K) -> &Self::Output {
+        self.get(key).expect("key not found in FlatIdMap")
+    }
+}
+
+impl crate::ValueTypes for FlatIdMap<ValueId, semantic_vocabulary::ScalarType> {
+    fn value_type(&self, value: ValueId) -> Option<semantic_vocabulary::ScalarType> {
+        self.get(&value).copied()
+    }
+}
+
+impl<'a, K, V> IntoIterator for &'a FlatIdMap<K, V> {
+    type Item = (&'a K, &'a V);
+    type IntoIter = std::iter::Map<std::slice::Iter<'a, (K, V)>, fn(&'a (K, V)) -> (&'a K, &'a V)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter().map(|(key, value)| (key, value))
+    }
+}
+
+impl<'a, K, V> IntoIterator for &'a mut FlatIdMap<K, V> {
+    type Item = (&'a K, &'a mut V);
+    type IntoIter =
+        std::iter::Map<std::slice::IterMut<'a, (K, V)>, fn(&'a mut (K, V)) -> (&'a K, &'a mut V)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut().map(|(key, value)| (&*key, value))
+    }
+}
+
+impl<K, V> IntoIterator for FlatIdMap<K, V> {
+    type Item = (K, V);
+    type IntoIter = std::vec::IntoIter<(K, V)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<K: Ord, V> FromIterator<(K, V)> for FlatIdMap<K, V> {
+    fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
+        let mut rows = iter.into_iter().collect::<Vec<_>>();
+        rows.sort_by(|(left, _), (right, _)| left.cmp(right));
+        let mut deduped: Vec<(K, V)> = Vec::with_capacity(rows.len());
+        for (key, value) in rows {
+            if let Some(last) = deduped.last_mut()
+                && last.0 == key
+            {
+                last.1 = value;
+            } else {
+                deduped.push((key, value));
+            }
+        }
+        Self(deduped)
+    }
+}
+
+impl<K: Ord, V, const N: usize> From<[(K, V); N]> for FlatIdMap<K, V> {
+    fn from(rows: [(K, V); N]) -> Self {
+        rows.into_iter().collect()
+    }
+}
+
 pub struct DescriptorMachine {
     pub id: MachineId,
     pub returns: Option<Vec<(DescriptorPosition, DescriptorLocation)>>,
     /// Sorted by place identity with no duplicate declarations.
     pub places: Vec<DescriptorPlace>,
-    pub place_types: BTreeMap<PlaceId, StructuralTypeId>,
+    pub place_types: FlatIdMap<PlaceId, StructuralTypeId>,
     pub entry: DescriptorPosition,
     pub flow: BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     pub case_constructors: BTreeMap<DescriptorPosition, Vec<DescriptorCasePredicate>>,
@@ -391,7 +527,7 @@ pub struct DescriptorMachine {
     pub unsigned_index_literals: Vec<(ValueId, u64)>,
     pub payload_scalar_definitions: BTreeMap<DescriptorPosition, Vec<ValueId>>,
     pub payload_scalar_postconditions: BTreeMap<DescriptorPosition, Vec<Proposition>>,
-    pub payload_scalar_parameters: BTreeMap<semantic_vocabulary::BlockId, Vec<ValueId>>,
+    pub payload_scalar_parameters: FlatIdMap<semantic_vocabulary::BlockId, Vec<ValueId>>,
     pub scalar_payload_reads: BTreeMap<DescriptorPosition, Vec<(DescriptorLocation, ScalarTerm)>>,
     pub payload_edge_predicates: BTreeMap<DescriptorPosition, Vec<Option<Proposition>>>,
     pub payload_scalar_bindings: BTreeMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,

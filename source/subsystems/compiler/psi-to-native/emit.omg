@@ -4011,6 +4011,17 @@ machine emit_param_setup_plan(
             _ -> true
         }
     }
+    machine next_lps_rk(rk: u64, reg_cnt: u64, skip: bool, is_2reg: bool) -> u64
+    requires rk <= 64
+    ensures result <= 64 {
+        transition skip {
+            true -> rk,
+            _ -> match is_2reg {
+                true -> match rk + 2 <= reg_cnt && rk <= 62 { true -> (rk + 2), _ -> rk },
+                _ -> match rk < reg_cnt && rk < 64 { true -> (rk + 1), _ -> rk }
+            }
+        }
+    }
     machine step_lps(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, abi: u8, pid: u64, rk: u64, out: @mutable OutputBuffer) -> bool
     requires pid < |fir|::MAX_PLACES, rk <= 64 terminates? {
         let p: |fir|::Place = ir.places[pid];
@@ -4023,16 +4034,7 @@ machine emit_param_setup_plan(
         let sz: u64 = match |fir|::is_data_type(bty) { true -> type_byte_size(prog, bty), _ -> 8 };
         let is_2reg: bool = abi == ABI_SYSV64 && (bty == |fir|::TY_SLICE || (|fir|::is_data_type(bty) && sz > 8 && sz <= 16));
         let is_big_sysv: bool = abi == ABI_SYSV64 && |fir|::is_data_type(bty) && sz > 16;
-        let nrk: u64 = match p.kind != |fir|::PLACE_PARAM || is_er {
-            true -> rk,
-            _ -> match is_big_sysv {
-                true -> rk,
-                _ -> match is_2reg {
-                    true -> match rk + 2 <= reg_cnt && rk <= 62 { true -> (rk + 2), _ -> rk },
-                    _ -> match rk < reg_cnt && rk < 64 { true -> (rk + 1), _ -> rk }
-                }
-            }
-        };
+        let nrk: u64 = next_lps_rk(rk, reg_cnt, p.kind != |fir|::PLACE_PARAM || is_er || is_big_sysv, is_2reg);
         let need_ld: bool = p.kind == |fir|::PLACE_PARAM && !is_er && preg != |ra|::REG_NONE && in_r == |ra|::REG_NONE;
         let ok_ld: bool = match need_ld {
             true -> match is_fp {

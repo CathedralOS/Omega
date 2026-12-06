@@ -130,7 +130,7 @@ fn terminal_call_expression(
 ) -> crate::source_resolved::expression::ExpressionHandle {
     use crate::source_resolved::expression::{ExpressionNode, TableCallExpression};
 
-    let expression = expressions.insert(ExpressionNode::Call(TableCallExpression {
+    let expression = expressions.insert(ExpressionNode::Call(Box::new(TableCallExpression {
         callee: named.callee,
         target_is_static: true,
         authored_call_binding: None,
@@ -144,7 +144,7 @@ fn terminal_call_expression(
         arguments: named.arguments,
         evidence_arguments: std::mem::take(&mut named.storage.evidence_arguments),
         operational_acknowledgement: named.operational_acknowledgement,
-    }));
+    })));
     expressions.set_source_span(expression, named.source_span);
     if let Some(exposure) = expressions.authored_expression_exposure(named.callee) {
         expressions.set_authored_expression_exposure(expression, exposure);

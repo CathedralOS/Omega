@@ -403,3 +403,211 @@ reaches |process|::ProcessArguments {
         }
     }
 }
+
+public MacosArm64ArgumentReader satisfies |arguments|::ProcessArgumentReader {
+    machine read_argument(index: u64, output: @mutable [u8]) -> |arguments|::ArgumentRead
+    reaches |process|::ProcessArguments {
+        read_macos_argument(index, output)
+    }
+}
+
+// Read one exact NUL-delimited argument from `KERN_PROCARGS2` without joining
+// tokens or stripping empty elements.
+machine read_macos_argument(index: u64, output: @mutable [u8]) -> |arguments|::ArgumentRead
+reaches |process|::ProcessArguments {
+    let pid: i32 = MacosArm64CommandLineIo::getpid();
+    let mib: [i32; 3] = [1, 49, pid];
+    mutable raw: [u8; 65536];
+    mutable size: u64 = 65536;
+    let rc: i32 = MacosArm64CommandLineIo::sysctl(@mib, 3, @mutable raw, @mutable size, 0, 0);
+    transition rc == 0 && size >= 4 && size < 65536 {
+        true -> parse_indexed(@raw, index, output, size),
+        false -> |arguments|::ArgumentRead::Error
+    }
+
+    machine parse_indexed(
+        raw: @[u8; 65536],
+        index: u64,
+        output: @mutable [u8],
+        size: u64
+    ) -> |arguments|::ArgumentRead
+    requires size >= 4 && size < 65536 {
+        let b0: u64 = |numeric|::widen_u8_to_u64(raw[0]);
+        let b1: u64 = |numeric|::widen_u8_to_u64(raw[1]);
+        let b2: u64 = |numeric|::widen_u8_to_u64(raw[2]);
+        let b3: u64 = |numeric|::widen_u8_to_u64(raw[3]);
+        let argc: u64 = b0 + (b1 * 256) + (b2 * 65536) + (b3 * 16777216);
+        transition index < argc {
+            true -> skip_exec(raw, index, output, 4, size - 4),
+            false -> |arguments|::ArgumentRead::End
+        }
+    }
+
+    machine skip_exec(
+        raw: @[u8; 65536],
+        index: u64,
+        output: @mutable [u8],
+        pos: u64,
+        remaining: u64
+    ) -> |arguments|::ArgumentRead
+    requires pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536
+    terminates by remaining {
+        transition pos < 65536 && remaining > 0 {
+            true -> step_exec(raw, index, output, pos, remaining),
+            false -> |arguments|::ArgumentRead::Error
+        }
+    }
+
+    machine step_exec(
+        raw: @[u8; 65536],
+        index: u64,
+        output: @mutable [u8],
+        pos: u64,
+        remaining: u64
+    ) -> |arguments|::ArgumentRead
+    requires pos < 65536 && remaining > 0 && remaining <= 65536 && pos + remaining <= 65536
+    terminates by remaining {
+        transition raw[pos] == 0 {
+            true -> skip_pad(raw, index, output, pos + 1, remaining - 1),
+            false -> skip_exec(raw, index, output, pos + 1, remaining - 1)
+        }
+    }
+
+    machine skip_pad(
+        raw: @[u8; 65536],
+        index: u64,
+        output: @mutable [u8],
+        pos: u64,
+        remaining: u64
+    ) -> |arguments|::ArgumentRead
+    requires pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536
+    terminates by remaining {
+        transition pos < 65536 && remaining > 0 {
+            true -> step_pad(raw, index, output, pos, remaining),
+            false -> |arguments|::ArgumentRead::Error
+        }
+    }
+
+    machine step_pad(
+        raw: @[u8; 65536],
+        index: u64,
+        output: @mutable [u8],
+        pos: u64,
+        remaining: u64
+    ) -> |arguments|::ArgumentRead
+    requires pos < 65536 && remaining > 0 && remaining <= 65536 && pos + remaining <= 65536
+    terminates by remaining {
+        transition raw[pos] == 0 {
+            true -> skip_pad(raw, index, output, pos + 1, remaining - 1),
+            false -> locate_arg(raw, index, output, pos, remaining)
+        }
+    }
+
+    machine locate_arg(
+        raw: @[u8; 65536],
+        skips: u64,
+        output: @mutable [u8],
+        pos: u64,
+        remaining: u64
+    ) -> |arguments|::ArgumentRead
+    requires pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536
+    terminates by remaining {
+        transition skips == 0 {
+            true -> measure_arg(raw, output, pos, pos, remaining, 0),
+            false -> skip_token(raw, skips, output, pos, remaining)
+        }
+    }
+
+    machine skip_token(
+        raw: @[u8; 65536],
+        skips: u64,
+        output: @mutable [u8],
+        pos: u64,
+        remaining: u64
+    ) -> |arguments|::ArgumentRead
+    requires skips > 0 && pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536
+    terminates by remaining {
+        transition pos < 65536 && remaining > 0 {
+            true -> step_skip_token(raw, skips, output, pos, remaining),
+            false -> |arguments|::ArgumentRead::Error
+        }
+    }
+
+    machine step_skip_token(
+        raw: @[u8; 65536],
+        skips: u64,
+        output: @mutable [u8],
+        pos: u64,
+        remaining: u64
+    ) -> |arguments|::ArgumentRead
+    requires skips > 0 && pos < 65536 && remaining > 0 && remaining <= 65536 && pos + remaining <= 65536
+    terminates by remaining {
+        transition raw[pos] == 0 {
+            true -> locate_arg(raw, skips - 1, output, pos + 1, remaining - 1),
+            false -> skip_token(raw, skips, output, pos + 1, remaining - 1)
+        }
+    }
+
+    machine measure_arg(
+        raw: @[u8; 65536],
+        output: @mutable [u8],
+        start: u64,
+        pos: u64,
+        remaining: u64,
+        len: u64
+    ) -> |arguments|::ArgumentRead
+    requires start <= pos && pos <= 65536 && remaining <= 65536 && pos + remaining <= 65536 && len == pos - start
+    terminates by remaining {
+        transition pos < 65536 && remaining > 0 {
+            true -> step_measure(raw, output, start, pos, remaining, len),
+            false -> |arguments|::ArgumentRead::Error
+        }
+    }
+
+    machine step_measure(
+        raw: @[u8; 65536],
+        output: @mutable [u8],
+        start: u64,
+        pos: u64,
+        remaining: u64,
+        len: u64
+    ) -> |arguments|::ArgumentRead
+    requires start <= pos && pos < 65536 && remaining > 0 && remaining <= 65536 && pos + remaining <= 65536 && len == pos - start
+    terminates by remaining {
+        transition raw[pos] == 0 {
+            true -> finish_arg(raw, output, start, len),
+            false -> measure_arg(raw, output, start, pos + 1, remaining - 1, len + 1)
+        }
+    }
+
+    machine finish_arg(
+        raw: @[u8; 65536],
+        output: @mutable [u8],
+        start: u64,
+        len: u64
+    ) -> |arguments|::ArgumentRead
+    requires start <= 65536 && len <= 65536 && start + len <= 65536 {
+        transition len <= output.length {
+            true -> copy_bytes(raw, output, start, 0, len),
+            false -> |arguments|::ArgumentRead::InsufficientStorage { required: len }
+        }
+    }
+
+    machine copy_bytes(
+        raw: @[u8; 65536],
+        output: @mutable [u8],
+        start: u64,
+        written: u64,
+        len: u64
+    ) -> |arguments|::ArgumentRead
+    requires start <= 65536 && len <= 65536 && start + len <= 65536 && written <= len && len <= output.length
+    terminates by len - written {
+        transition written < len {
+            true -> {
+                output[written] = raw[start + written];
+                copy_bytes(raw, output, start, written + 1, len)
+            },
+            false -> |arguments|::ArgumentRead::Ok { length: len }
+        }
+    }
+}

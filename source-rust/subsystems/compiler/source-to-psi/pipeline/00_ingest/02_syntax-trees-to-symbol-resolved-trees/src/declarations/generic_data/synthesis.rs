@@ -59,7 +59,8 @@ pub(super) fn desugar_generic_data_instances_in(
     }
     let work = SynthesisWork::new(syntax, domain);
 
-    let mut generic_data: HashMap<syntax_trees::item::ItemHandle, GenericData> = HashMap::new();
+    let mut generic_data: crate::tables::HandleMap<syntax_trees::item::Item, GenericData> =
+        crate::tables::HandleMap::new();
     for &declaration in syntax.root_item_handles() {
         let Some(definition) = syntax.root_item(declaration).as_data() else {
             continue;
@@ -191,10 +192,10 @@ pub(super) fn desugar_generic_data_instances_in(
             canonicalize_closed_domain_indices(syntax, selection, warnings, &work)
                 .map_err(|diagnostic| vec![diagnostic])?;
         }
-        let storage_positions: std::collections::HashSet<TypeReferenceHandle> = work
-            .type_positions(syntax, TypePositionPurpose::Materialization, false)
-            .into_iter()
-            .collect();
+        let storage_positions: crate::tables::HandleSet<syntax_trees::types::TypeReferenceNode> =
+            work.type_positions(syntax, TypePositionPurpose::Materialization, false)
+                .into_iter()
+                .collect();
         let mut rewrites: Vec<PendingRewrite> = Vec::new();
         let mut instantiations: Vec<Instantiation> = Vec::new();
         for position in work.type_positions(syntax, TypePositionPurpose::Identity, false) {
@@ -337,7 +338,7 @@ fn synthesize_instance(
     snapshot: &SyntaxTrees,
     warnings: &mut Vec<Diagnostic>,
     synthesized: &mut Vec<Instantiation>,
-    generic_data: &HashMap<syntax_trees::item::ItemHandle, GenericData>,
+    generic_data: &crate::tables::HandleMap<syntax_trees::item::Item, GenericData>,
     selection: Option<&ConstantSelection>,
     instance: &Instantiation,
 ) -> Result<(), Vec<Diagnostic>> {

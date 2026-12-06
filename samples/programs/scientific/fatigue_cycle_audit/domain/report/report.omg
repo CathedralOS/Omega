@@ -22,7 +22,7 @@ public machine write(audit: @mutable |cycles|::Audit) reaches |process_authority
     machine loop(audit: @mutable |cycles|::Audit) terminates? {
         transition audit.index < audit.cycle_count && audit.index < 16 { true -> row(audit), false -> total(audit) }
     }
-    machine row(audit: @mutable |cycles|::Audit) terminates? {
+    machine row(audit: @mutable |cycles|::Audit) requires audit.index < 16 terminates? {
         audit.range = audit.ranges[audit.index];
         audit.weight = audit.weights[audit.index];
         audit.middle = audit.range * audit.weight;
@@ -46,7 +46,7 @@ public machine write(audit: @mutable |cycles|::Audit) reaches |process_authority
         |console|::Console::write_byte(10);
         transition audit.index < 16 { true -> next(audit), false -> total(audit) }
     }
-    machine next(audit: @mutable |cycles|::Audit) terminates? {
+    machine next(audit: @mutable |cycles|::Audit) requires audit.index < 16 terminates? {
         audit.index = audit.index + 1;
         transition { _ -> loop(audit) }
     }

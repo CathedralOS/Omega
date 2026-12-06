@@ -43,10 +43,10 @@ fn build_inputs_follow_the_exact_commit_and_shared_request_when_copied() {
         request: declaration,
         operation: Protocol::Exclude,
     });
-    let prepared = source.insert(ExpressionNode::Call(TableCallExpression {
+    let prepared = source.insert(ExpressionNode::Call(Box::new(TableCallExpression {
         build_selection: preparation,
         ..Default::default()
-    }));
+    })));
     source
         .retain_build_selection_inputs(
             prepared,
@@ -59,11 +59,11 @@ fn build_inputs_follow_the_exact_commit_and_shared_request_when_copied() {
         )
         .unwrap();
     let arguments = source.insert_expression_handles([prepared]);
-    let commit = source.insert(ExpressionNode::Call(TableCallExpression {
+    let commit = source.insert(ExpressionNode::Call(Box::new(TableCallExpression {
         build_selection: request,
         arguments,
         ..Default::default()
-    }));
+    })));
     source
         .retain_build_selection_inputs(
             commit,
@@ -153,10 +153,10 @@ fn build_inputs_follow_the_exact_commit_and_shared_request_when_copied() {
 fn build_inputs_refuse_missing_rows_wrong_requests_and_stale_occurrences() {
     let mut table = ExpressionTable::default();
     let request = table.insert_build_selection_call(BuildSelectionCall::default());
-    let call = table.insert(ExpressionNode::Call(TableCallExpression {
+    let call = table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
         build_selection: request,
         ..Default::default()
-    }));
+    })));
     assert!(table.build_selection_inputs(call).is_err());
     table
         .retain_build_selection_inputs(

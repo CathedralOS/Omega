@@ -267,10 +267,10 @@ fn preparation_cannot_replace_a_refused_pattern_selection() {
     let prepared = &fixture.program;
     let alpha = field(prepared.trees(), "alpha");
     for (field, reason) in [
-        (alpha, "typing record pattern repeats a field"),
+        (alpha, "record pattern repeats a field"),
         (
             SymbolHandle::invalid(),
-            "spelling record pattern field without a symbol",
+            "record pattern field without a symbol",
         ),
     ] {
         let changed = prepared_with(prepared, |trees| {
@@ -294,7 +294,7 @@ fn preparation_cannot_replace_a_refused_pattern_selection() {
     });
     assert_eq!(
         lower(&fixture, &changed).unwrap_err().detail,
-        "typing record pattern resolved against another record while reading the body of `by_name`"
+        "record pattern resolved against another record while reading the body of `by_name`"
     );
 }
 

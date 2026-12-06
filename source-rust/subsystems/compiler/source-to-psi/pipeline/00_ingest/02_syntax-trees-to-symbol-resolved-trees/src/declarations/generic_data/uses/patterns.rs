@@ -1,7 +1,6 @@
 /* Membership and sum-pattern relabeling. */
 use super::super::{
-    ExpressionNode, HandleSpan, HashSet, Identifier, SyntaxTrees, TypeReferenceHandle,
-    TypeReferenceNode,
+    ExpressionNode, HandleSpan, Identifier, SyntaxTrees, TypeReferenceHandle, TypeReferenceNode,
 };
 use crate::declarations::generic_data::uses::{
     closed_constructor_carrier, collect_statement_expression_handles, concrete_state_local_types,
@@ -73,7 +72,7 @@ pub(in crate::declarations::generic_data) fn relabel_closed_sum_memberships_from
                 }
             }
         }
-        let mut reachable = HashSet::new();
+        let mut reachable = crate::tables::HandleSet::new();
         for statement in &statements {
             collect_statement_expression_handles(syntax, *statement, &mut reachable);
         }

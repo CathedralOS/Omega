@@ -2004,7 +2004,7 @@ fn affine_terminal_boundaries_transfer_custody_once() {
     };
     assert!(
         matches!(terminal_semantics::plain_affine::plan(machine, &borrowed.module.types.structural_types),
-        Err(terminal_semantics::plain_affine::Error::Unsupported { detail, .. }) if detail.contains("borrowed storage")),
+        Err(terminal_semantics::plain_affine::Error::Violation { detail, .. }) if detail.contains("borrowed storage")),
         "a borrowed affine referent cannot escape as an owned result"
     );
 }

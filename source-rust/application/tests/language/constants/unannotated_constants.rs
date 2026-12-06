@@ -83,7 +83,7 @@ fn a_constant_whose_initializer_names_no_type_is_refused_at_the_initializer() {
     let (output, report) = invoke(&twin, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("main.omg:1:15: this constant has no type annotation and its initializer is wholly anonymous"),
+        report.contains("main.omg:1:15: constant needs a type annotation"),
         "{report}"
     );
     assert_eq!(&twin.lines().next().unwrap()[14..], "7;");
@@ -136,7 +136,10 @@ fn cyclic_unannotated_constants_are_refused() {
     assert_ne!(twin, TYPING_INFERRED_PROGRAM);
     let (output, report) = invoke(&twin, &["--check"]);
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("cyclic initializer dependency"), "{report}");
+    assert!(
+        report.contains("constant bound callable depends on its own value"),
+        "{report}"
+    );
 }
 
 #[test]
@@ -154,5 +157,8 @@ fn wholly_anonymous_unannotated_constant_is_still_refused() {
     assert_ne!(twin, TYPING_INFERRED_PROGRAM);
     let (output, report) = invoke(&twin, &["--check"]);
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("wholly anonymous"), "{report}");
+    assert!(
+        report.contains("constant needs a type annotation"),
+        "{report}"
+    );
 }

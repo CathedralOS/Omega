@@ -572,7 +572,7 @@ impl CallableApplication {
             let expression =
                 program
                     .expression_table
-                    .insert(expression::ExpressionNode::MachineValue(
+                    .insert(expression::ExpressionNode::MachineValue(Box::new(
                         crate::source_state::callable_values::MachineValue {
                             type_reference: types::TypeReferenceHandle::invalid(),
                             selected: selected.clone(),
@@ -581,7 +581,7 @@ impl CallableApplication {
                             requirement: binding.requirement_symbol,
                             requirement_binding: Some(binding.clone()),
                         },
-                    ));
+                    )));
             return Ok(program
                 .type_reference_table
                 .insert(types::TypeReferenceNode::ConstExpression(expression)));

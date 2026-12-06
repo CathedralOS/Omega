@@ -272,7 +272,7 @@ mod tests {
             .acknowledges_suspend = true;
         let suspend_expr = typed
             .expression_table
-            .insert(ExpressionNode::Call(suspend_call.clone()));
+            .insert(ExpressionNode::Call(Box::new(suspend_call.clone())));
 
         let extra_dispatch_call = TableCallExpression {
             target_symbol: machine_symbol,
@@ -281,7 +281,7 @@ mod tests {
         };
         let extra_dispatch_expr = typed
             .expression_table
-            .insert(ExpressionNode::Call(extra_dispatch_call.clone()));
+            .insert(ExpressionNode::Call(Box::new(extra_dispatch_call.clone())));
 
         let mut program = Program::new(&typed, false);
         program.mathematical = true;

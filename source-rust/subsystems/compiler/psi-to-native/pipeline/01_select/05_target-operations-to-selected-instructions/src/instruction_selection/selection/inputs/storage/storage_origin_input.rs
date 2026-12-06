@@ -507,7 +507,7 @@ fn collect_calls(
                             if contains_borrowed_storage(
                                 function.geometry(),
                                 structural_type,
-                                &mut BTreeSet::new(),
+                                &mut Vec::new(),
                             ) {
                                 return Err(SelectedInstructionError::custody());
                             }
@@ -746,7 +746,7 @@ fn collect_calls(
                         && contains_borrowed_storage(
                             function.geometry(),
                             structural_type,
-                            &mut BTreeSet::new(),
+                            &mut Vec::new(),
                         )
                     {
                         return Err(SelectedInstructionError::custody());
@@ -754,7 +754,7 @@ fn collect_calls(
                     if !contains_borrowed_storage(
                         function.geometry(),
                         structural_type,
-                        &mut BTreeSet::new(),
+                        &mut Vec::new(),
                     ) {
                         visited.origin();
                     }
@@ -763,7 +763,7 @@ fn collect_calls(
                     if contains_borrowed_storage(
                         function.geometry(),
                         structural_type,
-                        &mut BTreeSet::new(),
+                        &mut Vec::new(),
                     ) {
                         return Err(SelectedInstructionError::custody());
                     }
@@ -938,11 +938,12 @@ fn constructed_fields(
 fn contains_borrowed_storage(
     types: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
     identity: semantic_vocabulary::StructuralTypeId,
-    visited: &mut BTreeSet<semantic_vocabulary::StructuralTypeId>,
+    visited: &mut Vec<semantic_vocabulary::StructuralTypeId>,
 ) -> bool {
-    if !visited.insert(identity) {
+    if visited.contains(&identity) {
         return false;
     }
+    visited.push(identity);
     let Some(declaration) = types.declaration(identity).ok() else {
         return true;
     };

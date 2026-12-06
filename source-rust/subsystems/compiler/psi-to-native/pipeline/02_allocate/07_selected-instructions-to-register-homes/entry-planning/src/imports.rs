@@ -40,16 +40,14 @@ impl PreparedFunctionBody {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BodyPreparationError {
-    Frame(frame_planning::PhysicalFrameError),
     Imports(&'static str),
 }
 
-/// Plan the frame layout, private references, import recipes and emission facts
-/// for one issued machine body before cross-body handler measurement.
+/// Plan the private references, import recipes, and emission facts for one
+/// framed native body before cross-body handler measurement.
 pub fn plan_function_body(
-    machine: machine_body::MachineBody,
+    body: frame_planning::FramedNativeBody,
 ) -> Result<PreparedFunctionBody, BodyPreparationError> {
-    let body = frame_planning::plan_function_frame(machine).map_err(BodyPreparationError::Frame)?;
     let (frame, facts) = body.into_frame_parts();
     use selected_instructions::{SelectedImageAddressReference, SelectedInstructionKind};
 

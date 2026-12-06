@@ -217,7 +217,139 @@ impl ProtocolComposition {
                 ProtocolStep::EnableSignal(_) | ProtocolStep::ReleaseCapacity { .. } => {}
             }
         }
-        first_capacity.or(first_circular).or(first_unknown)
+        if let Some(failure) = first_capacity.or(first_circular).or(first_unknown) {
+            return Some(failure);
+        }
+        self.check_capacity_interleaving_deadlocks()
+    }
+
+    /// Detect non-monotonic interleaving deadlocks over capacity pools that a
+    /// greedy serial schedule can miss:
+    /// 1. Cross-pool acquisition cycles (`A < B` in one participant, `B < A` in another).
+    /// 2. Multi-permit same-pool contention where participants hold permits while
+    ///    acquiring additional permits from the same pool and their simultaneous
+    ///    holds leave fewer permits than the smallest pending re-acquisition.
+    fn check_capacity_interleaving_deadlocks(&self) -> Option<PrivateWaitFailure> {
+        if self.pools.is_empty() || self.participants.is_empty() {
+            return None;
+        }
+        let mut pool_ids: Vec<PoolId> = self.pools.iter().map(|p| p.id).collect();
+        pool_ids.sort_unstable();
+        pool_ids.dedup();
+        let pool_index = |id: PoolId| pool_ids.binary_search(&id).ok();
+
+        let mut adj: Vec<Vec<(usize, MachineId, OperationId)>> = vec![Vec::new(); pool_ids.len()];
+        // Per-pool list of `(held_before_reacquire, requested_permits, machine, operation)`
+        // for participants that acquire additional permits while already holding >= 1.
+        let mut nested_acquires: Vec<Vec<(usize, usize, MachineId, OperationId)>> =
+            vec![Vec::new(); pool_ids.len()];
+
+        for participant in &self.participants {
+            let mut held = vec![0usize; pool_ids.len()];
+            let mut max_nested_for_participant: Vec<
+                Option<(usize, usize, MachineId, OperationId)>,
+            > = vec![None; pool_ids.len()];
+            for step in &participant.steps {
+                match step {
+                    ProtocolStep::AcquireCapacity {
+                        pool,
+                        permits,
+                        machine,
+                        operation,
+                    } if *permits > 0 => {
+                        let Some(dst) = pool_index(*pool) else {
+                            continue;
+                        };
+                        for (src, &count) in held.iter().enumerate() {
+                            if count > 0 && src != dst {
+                                adj[src].push((dst, *machine, *operation));
+                            }
+                        }
+                        if held[dst] > 0 {
+                            let candidate = (held[dst], *permits, *machine, *operation);
+                            match max_nested_for_participant[dst] {
+                                None => max_nested_for_participant[dst] = Some(candidate),
+                                Some((prev_held, prev_req, _, _))
+                                    if held[dst] > prev_held
+                                        || (held[dst] == prev_held && *permits > prev_req) =>
+                                {
+                                    max_nested_for_participant[dst] = Some(candidate);
+                                }
+                                Some(_) => {}
+                            }
+                        }
+                        held[dst] = held[dst].saturating_add(*permits);
+                    }
+                    ProtocolStep::ReleaseCapacity { pool, permits } => {
+                        if let Some(idx) = pool_index(*pool) {
+                            held[idx] = held[idx].saturating_sub(*permits);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for (p_idx, entry) in max_nested_for_participant.into_iter().enumerate() {
+                if let Some(entry) = entry {
+                    nested_acquires[p_idx].push(entry);
+                }
+            }
+        }
+
+        // 1. Cross-pool cycle detection via iterative 3-color DFS.
+        let mut color = vec![0u8; pool_ids.len()];
+        for start in 0..pool_ids.len() {
+            if color[start] != 0 {
+                continue;
+            }
+            color[start] = 1;
+            let mut stack = vec![(start, 0usize)];
+            while let Some((u, next_idx)) = stack.last_mut() {
+                let u = *u;
+                if *next_idx < adj[u].len() {
+                    let (v, machine, operation) = adj[u][*next_idx];
+                    *next_idx += 1;
+                    if color[v] == 1 {
+                        return Some(PrivateWaitFailure {
+                            machine,
+                            operation,
+                            cause: ProgressFailure::LockOrderCycle,
+                        });
+                    }
+                    if color[v] == 0 {
+                        color[v] = 1;
+                        stack.push((v, 0));
+                    }
+                } else {
+                    color[u] = 2;
+                    stack.pop();
+                }
+            }
+        }
+
+        // 2. Same-pool multi-permit contention check.
+        for (p_idx, entries) in nested_acquires.iter().enumerate() {
+            if entries.is_empty() {
+                continue;
+            }
+            let capacity = self
+                .pools
+                .iter()
+                .find(|p| p.id == pool_ids[p_idx])
+                .map_or(0, |p| p.capacity);
+            let total_held: usize = entries
+                .iter()
+                .fold(0usize, |acc, &(h, _, _, _)| acc.saturating_add(h));
+            let min_req = entries.iter().map(|&(_, req, _, _)| req).min().unwrap_or(0);
+            if total_held.saturating_add(min_req) > capacity {
+                let (_, _, machine, operation) = entries[0];
+                return Some(PrivateWaitFailure {
+                    machine,
+                    operation,
+                    cause: ProgressFailure::CapacityExhausted,
+                });
+            }
+        }
+        None
     }
 }
 

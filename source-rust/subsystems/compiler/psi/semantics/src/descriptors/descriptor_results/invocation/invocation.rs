@@ -261,7 +261,7 @@ pub fn public_invocation(
     realizations: Vec<MachineId>,
     actuals: &[terminal_psi::StructuralArgument],
     result: Option<&terminal_psi::StructuralOperationResult>,
-    place_types: &BTreeMap<PlaceId, StructuralTypeId>,
+    place_types: &FlatIdMap<PlaceId, StructuralTypeId>,
 ) -> Option<DescriptorInvocation> {
     public_invocation_at(
         DescriptorInvocationOwner::Operation(operation),
@@ -514,7 +514,7 @@ fn public_input_origin(
 
 pub fn writable_descriptor_slots(
     types: &[StructuralTypeDeclaration],
-    place_types: &BTreeMap<PlaceId, semantic_vocabulary::StructuralTypeId>,
+    place_types: &FlatIdMap<PlaceId, semantic_vocabulary::StructuralTypeId>,
     actual: &terminal_psi::StructuralArgument,
     slot_kind: DescriptorSlotKind,
 ) -> Option<Vec<DescriptorLocation>> {
@@ -571,7 +571,7 @@ fn moving_an_opaque_owner_invalidates_the_loans_inside_that_value() {
         },
         scalar_restriction: None,
     }];
-    let places = BTreeMap::from([(home, ty)]);
+    let places = FlatIdMap::from([(home, ty)]);
     let mut argument = StructuralArgument {
         place: home,
         path: Vec::new(),

@@ -323,6 +323,25 @@ pub(super) fn finish_reading_into<'source>(
         publication::reach::retain_check_form_envelopes(&mut elaboration, &checking_envelopes)
             .map_err(declaration_error)?;
     }
+    if let Some((machine_id, req_template)) = program.witness_boundary_requirement
+        && let Some((owner, requirement_sig)) = program
+            .typed
+            .trait_machine_signature(req_template)
+            .filter(|(owner, _)| owner.is_boundary)
+    {
+        let callable_text = program
+            .typed
+            .trait_requirement_callable_identity_text(owner, requirement_sig);
+        if !callable_text.is_empty() {
+            super::witnesses::record_witness_boundary_conformance(
+                program.typed,
+                &mut elaboration,
+                machine_id,
+                req_template,
+                &callable_text,
+            );
+        }
+    }
     qualifications::publish_access_plans(diagnostic, &program, &mut elaboration.module)?;
     program.publish_access_view_inputs(diagnostic, &mut elaboration.module)?;
     program.publish_access_lifecycles(diagnostic, &mut elaboration.module)?;

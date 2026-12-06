@@ -25,6 +25,11 @@ impl TypeReferenceTable {
         Self::new_with_generation(1)
     }
 
+    pub(crate) fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
+        self.type_references.reserve(source_bytes / 80);
+        self.type_reference_handles.reserve(source_bytes / 160);
+    }
+
     pub fn insert(&mut self, type_reference: TypeReferenceNode) -> TypeReferenceHandle {
         self.type_references.insert(type_reference)
     }
@@ -278,10 +283,10 @@ pub enum TypeReferenceNode {
     },
     // The existing selection carrier preserves which path component
     // owns an application, before namespace resolution assigns its kind.
-    StaticSelection(crate::expression::StaticMachineArgument),
+    StaticSelection(Box<crate::expression::StaticMachineArgument>),
     /// The nominal type constructed by an applied literal. Resolution selects the
     /// declaration and removes a final case from the written path when present.
-    ConstructorCarrier(crate::expression::StaticMachineArgument),
+    ConstructorCarrier(Box<crate::expression::StaticMachineArgument>),
     Callable {
         signature: crate::item::StateSignatureHandle,
     },
@@ -302,7 +307,7 @@ impl TypeReferenceNode {
         use crate::expression::{StaticMachineArgument, StaticSymbolApplication};
         let (name, application) = match self {
             Self::StaticSelection(path) | Self::ConstructorCarrier(path) => {
-                return Some(path.clone());
+                return Some((**path).clone());
             }
             Self::Named(name) => (name, None),
             Self::Generic {

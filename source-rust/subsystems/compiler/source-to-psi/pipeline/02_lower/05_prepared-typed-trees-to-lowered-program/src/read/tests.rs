@@ -499,7 +499,7 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
     use crate::source_state::name::Identifier;
     let (typed, [served, _]) = unit_machines();
     let call = |target_symbol| {
-        ExpressionNode::Call(TableCallExpression {
+        ExpressionNode::Call(Box::new(TableCallExpression {
             authored_operator: None,
             operational_acknowledgement: Default::default(),
             runtime_call: None,
@@ -523,7 +523,7 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
             native_code_layout: None,
             arguments: Default::default(),
             evidence_arguments: Box::new([]),
-        })
+        }))
     };
     let refused_foreign = |node: ExpressionNode| {
         let mut copy = typed.clone();
@@ -558,10 +558,10 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
             statements
                 .statement_table
                 .insert(crate::source_state::statement::StatementNode::Call(
-                    crate::source_state::statement::TableCall {
+                    Box::new(crate::source_state::statement::TableCall {
                         target_symbol,
                         ..Default::default()
-                    },
+                    }),
                 ));
         let refusal = Program::new(&statements, false)
             .call_statement_at(machine(), &[], handle)
@@ -576,11 +576,11 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
     // require their actual authored owner, rather than acquiring one here.
     let runtime_call = Some(crate::source_state::callable_values::RuntimeCallBinding::default());
     assert_eq!(
-        refused_foreign(ExpressionNode::Call(TableCallExpression {
+        refused_foreign(ExpressionNode::Call(Box::new(TableCallExpression {
             authored_operator: None,
             runtime_call,
             ..Default::default()
-        })),
+        }))),
         "authored occurrence without its source machine"
     );
     let mut statements = typed.clone();
@@ -588,10 +588,10 @@ fn a_call_bound_to_no_declaration_is_refused_before_its_target_is_read() {
         statements
             .statement_table
             .insert(crate::source_state::statement::StatementNode::Call(
-                crate::source_state::statement::TableCall {
+                Box::new(crate::source_state::statement::TableCall {
                     runtime_call,
                     ..Default::default()
-                },
+                }),
             ));
     let refusal = Program::new(&statements, false)
         .call_statement_at(machine(), &[], handle)
@@ -699,22 +699,22 @@ fn targetless_runtime_calls_keep_their_actual_authored_caller() {
         let (body, node) = if statement {
             let body = typed
                 .statement_table
-                .insert_statements([StatementNode::Call(TableCall {
+                .insert_statements([StatementNode::Call(Box::new(TableCall {
                     runtime_call,
                     ..Default::default()
-                })]);
+                }))]);
             (
                 body,
                 crate::source_state::SourceNode::Statement(body.start()),
             )
         } else {
-            let handle = typed
-                .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
+            let handle = typed.expression_table.insert(ExpressionNode::Call(Box::new(
+                TableCallExpression {
                     authored_operator: None,
                     runtime_call,
                     ..Default::default()
-                }));
+                },
+            )));
             let body = typed
                 .statement_table
                 .insert_statements([StatementNode::Expression(handle)]);
@@ -857,7 +857,7 @@ fn wholly_anonymous_arithmetic_lands_exactly_or_is_refused() {
     // The spec makes the first three errors in the program, so they are
     // rejected; a remainder is an operator the reader has no anonymous
     // meaning for.
-    use terminal_check_tables::RefusalReason::{Unsupported, Violation};
+    use terminal_check_tables::RefusalReason::Violation;
     for (handle, reason, expected) in [
         (
             half,
@@ -876,8 +876,8 @@ fn wholly_anonymous_arithmetic_lands_exactly_or_is_refused() {
         ),
         (
             remainder,
-            Unsupported,
-            "expression anonymous operation without an exact meaning",
+            Violation,
+            "anonymous operation has no exact rational meaning",
         ),
     ] {
         let refusal = read(&mut program, handle).unwrap_err();
@@ -1229,7 +1229,7 @@ fn old_retains_the_existing_scalar_or_storage_input_and_its_policy() {
             .insert_expression_handles(arguments.iter().copied());
         typed
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 authored_operator: None,
                 operational_acknowledgement: Default::default(),
                 runtime_call: None,
@@ -1253,7 +1253,7 @@ fn old_retains_the_existing_scalar_or_storage_input_and_its_policy() {
                 native_code_layout: None,
                 arguments,
                 evidence_arguments: Box::new([]),
-            }))
+            })))
     };
     let old = call(&mut typed, builtin, &[named]);
     let dereferenced = typed.expression_table.insert(ExpressionNode::Unary(
@@ -2571,7 +2571,7 @@ fn scalar_types_come_from_builtin_slots_not_spellings() {
     );
     assert_eq!(typed.type_reference_symbol(builtin), u32_slot);
     assert_eq!(typed.type_reference_symbol(nominal), impostor);
-    let mut program = Program::new(&typed, false);
+    let program = Program::new(&typed, false);
     assert_eq!(
         program.scalar_type(machine(), f32_type),
         Ok(ScalarType::IeeeFloat(
@@ -2590,9 +2590,17 @@ fn scalar_types_come_from_builtin_slots_not_spellings() {
             IntegerType::new(IntegerSign::Unsigned, 32).unwrap()
         ))
     );
-    let detail = |handle| program.scalar_type(machine(), handle).unwrap_err().detail;
-    assert_eq!(detail(nominal), "type nominal type");
-    let unresolved_refusal = program.scalar_type(machine(), unresolved).unwrap_err();
+    let refusal_of = |handle| program.scalar_type(machine(), handle).unwrap_err();
+    let nominal_refusal = refusal_of(nominal);
+    assert_eq!(
+        nominal_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        nominal_refusal.detail,
+        "expected a scalar type, not a nominal type"
+    );
+    let unresolved_refusal = refusal_of(unresolved);
     assert_eq!(
         unresolved_refusal.reason,
         terminal_check_tables::RefusalReason::ForeignIdentity
@@ -2601,8 +2609,67 @@ fn scalar_types_come_from_builtin_slots_not_spellings() {
         unresolved_refusal.detail,
         "scalar type reference without a symbol"
     );
-    assert_eq!(detail(atomic), "type atomic");
-    assert_eq!(detail(reference), "type reference");
+    let atomic_refusal = refusal_of(atomic);
+    assert_eq!(
+        atomic_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        atomic_refusal.detail,
+        "atomic storage is not a scalar value type"
+    );
+    let reference_refusal = refusal_of(reference);
+    assert_eq!(
+        reference_refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        reference_refusal.detail,
+        "expected a scalar type, not a reference type"
+    );
+    assert_eq!(
+        super::types::atom_type(symbols::BuiltinTypeAtom::SyscallResult, machine())
+            .unwrap_err()
+            .reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(
+        super::types::atom_type(symbols::BuiltinTypeAtom::UInt, machine())
+            .unwrap_err()
+            .reason,
+        terminal_check_tables::RefusalReason::ForeignIdentity
+    );
+    assert_eq!(
+        super::types::atom_type(symbols::BuiltinTypeAtom::Slice, machine())
+            .unwrap_err()
+            .reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    let unit_ref = typed.type_reference_table.insert(TypeReferenceNode::Unit);
+    let mut program = Program::new(&typed, false);
+    assert_eq!(
+        program.scalar_type(machine(), unit_ref).unwrap_err().reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    assert_eq!(
+        program
+            .declared_value_shape(machine(), unit_ref, &[])
+            .unwrap_err()
+            .reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+    let wrapping_lit = numeric_literals::IntegerLiteral::from_value(1).with_landing(
+        numeric_literals::IntegerLanding {
+            landed_type: numeric_literals::LandedIntegerType::U8,
+            domain: numerics::arithmetic::ArithmeticDomain::Wrapping,
+        },
+    );
+    assert_eq!(
+        Program::require_exact_integer_literal(machine(), &wrapping_lit)
+            .unwrap_err()
+            .reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
     assert_eq!(
         program.result_type(machine(), TypeReferenceHandle::invalid()),
         Ok(None)
@@ -2670,7 +2737,7 @@ fn a_comparison_of_embedded_integers_is_a_mathematical_proposition() {
         let arguments = typed.expression_table.insert_expression_handles([argument]);
         typed
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 authored_operator: None,
                 operational_acknowledgement: Default::default(),
                 runtime_call: None,
@@ -2694,7 +2761,7 @@ fn a_comparison_of_embedded_integers_is_a_mathematical_proposition() {
                 native_code_layout: None,
                 arguments,
                 evidence_arguments: Box::new([]),
-            }))
+            })))
     };
     let literal = |typed: &mut TypedTrees, value| {
         typed
@@ -3210,13 +3277,13 @@ fn cast_and_domain_removal_violations_reject_instead_of_refusing_unsupported() {
         body_status: crate::source_state::machine::MachineBodyStatus::Complete,
         ..Default::default()
     });
-    let unit_call = typed.expression_table.insert(ExpressionNode::Call(
+    let unit_call = typed.expression_table.insert(ExpressionNode::Call(Box::new(
         crate::source_state::expression::TableCallExpression {
             target_symbol: caller,
             target: "served".into(),
             ..Default::default()
         },
-    ));
+    )));
 
     let make_cast = |typed: &mut TypedTrees,
                      value: ExpressionHandle,
@@ -4781,13 +4848,14 @@ fn spec_ruled_quotient_refusals_reject_as_violations() {
     let left_args = typed
         .expression_table
         .insert_expression_handles([left_name]);
-    let call_rep_left = typed
-        .expression_table
-        .insert(ExpressionNode::Call(TableCallExpression {
-            target_symbol: rep,
-            arguments: left_args,
-            ..Default::default()
-        }));
+    let call_rep_left =
+        typed
+            .expression_table
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                target_symbol: rep,
+                arguments: left_args,
+                ..Default::default()
+            })));
     let cong_eq = typed
         .expression_table
         .insert(ExpressionNode::Binary(TableBinaryExpression {
@@ -5313,10 +5381,10 @@ fn spec_ruled_family_and_float_meaning_refusals_reject_as_violations() {
     let bad_wrapper_call =
         typed
             .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 target_symbol: bad_wrapper,
                 ..Default::default()
-            }));
+            })));
 
     let mut program = Program::new(&typed, false);
     let id = program.reserve_row(caller).unwrap();

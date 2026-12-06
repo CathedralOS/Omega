@@ -366,10 +366,7 @@ satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::projec
 machine lose_claim(whole: Region in Owned) {
     let Region { .. } = move whole;
 }
-machine main() {
-    let whole: Region in Owned = (Region { base: 10, length: 80 }) as +Owned;
-    lose_claim(move whole);
-}
+machine main() {}
 "#;
     let (output, report) = program::invoke(vanishing_capacity_claim, &["--check"]);
     assert!(!output.status.success(), "{report}");

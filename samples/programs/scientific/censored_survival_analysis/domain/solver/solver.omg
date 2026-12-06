@@ -39,21 +39,22 @@ public machine analyze(records: @|model|::Records, group: i32 in |numeric_policy
         }
     }
     machine count(records: @|model|::Records, group: i32 in |numeric_policy|::Wrapping, table: @mutable |model|::Table, logrank: @mutable |model|::Logrank, survival: f64, greenwood: f64, time: f64, index: i32 in |numeric_policy|::Wrapping, risk: i32 in |numeric_policy|::Wrapping, event: i32 in |numeric_policy|::Wrapping, censor: i32 in |numeric_policy|::Wrapping, risk0: i32 in |numeric_policy|::Wrapping, event0: i32 in |numeric_policy|::Wrapping)
-    requires index >= 0 && index < 32 terminates?
+    requires (index as - |numeric_policy|::Wrapping) >= 0 && (index as - |numeric_policy|::Wrapping) < 32 terminates?
     {
-        let selected: bool = group == -1 || records.group[index as - |numeric_policy|::Wrapping] == group as - |numeric_policy|::Wrapping;
-        let at_risk: bool = selected && records.time[index as - |numeric_policy|::Wrapping] >= time;
-        let failure: bool = selected && records.time[index as - |numeric_policy|::Wrapping] == time && records.event[index as - |numeric_policy|::Wrapping] == 1;
-        let censored: bool = selected && records.time[index as - |numeric_policy|::Wrapping] == time && records.event[index as - |numeric_policy|::Wrapping] == 0;
+        let idx: i32 = index as - |numeric_policy|::Wrapping;
+        let selected: bool = group == -1 || records.group[idx] == group as - |numeric_policy|::Wrapping;
+        let at_risk: bool = selected && records.time[idx] >= time;
+        let failure: bool = selected && records.time[idx] == time && records.event[idx] == 1;
+        let censored: bool = selected && records.time[idx] == time && records.event[idx] == 0;
         let risk_step: i32 in |numeric_policy|::Wrapping = indicator(at_risk);
         let next_risk: i32 in |numeric_policy|::Wrapping = risk + risk_step;
         let event_step: i32 in |numeric_policy|::Wrapping = indicator(failure);
         let next_event: i32 in |numeric_policy|::Wrapping = event + event_step;
         let censor_step: i32 in |numeric_policy|::Wrapping = indicator(censored);
         let next_censor: i32 in |numeric_policy|::Wrapping = censor + censor_step;
-        let risk0_step: i32 in |numeric_policy|::Wrapping = indicator(at_risk && records.group[index as - |numeric_policy|::Wrapping] == 0);
+        let risk0_step: i32 in |numeric_policy|::Wrapping = indicator(at_risk && records.group[idx] == 0);
         let next_risk0: i32 in |numeric_policy|::Wrapping = risk0 + risk0_step;
-        let event0_step: i32 in |numeric_policy|::Wrapping = indicator(failure && records.group[index as - |numeric_policy|::Wrapping] == 0);
+        let event0_step: i32 in |numeric_policy|::Wrapping = indicator(failure && records.group[idx] == 0);
         let next_event0: i32 in |numeric_policy|::Wrapping = event0 + event0_step;
         transition { _ -> tally(records, group, table, logrank, survival, greenwood, time, index + 1, next_risk, next_event, next_censor, next_risk0, next_event0) }
     }

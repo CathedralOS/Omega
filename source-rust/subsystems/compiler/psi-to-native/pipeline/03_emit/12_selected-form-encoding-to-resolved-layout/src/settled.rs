@@ -14,13 +14,10 @@ use target::Architecture;
 use crate::x86_branch_relaxation;
 use encoding_admission::layout::relaxation;
 
-pub use resolved_layout::ResolvedFunctionLayout;
-
-pub(super) fn settle<Contracts>(
+pub(super) fn settle(
     mut program: machine_code::ResolvedMachineProgram,
-    contracts: machine_code::layout::EncodedBodyContracts<Contracts>,
-    fixed_activations: std::sync::Arc<[encoded_body::entries::IssuedFixedActivationCall]>,
-) -> Result<ResolvedFunctionLayout<Contracts>, ResolvedLayoutOptimizationError> {
+    audit: bool,
+) -> Result<machine_code::OptimizedMachineLayout, ResolvedLayoutOptimizationError> {
     let selections = program
         .context
         .publication
@@ -30,7 +27,6 @@ pub(super) fn settle<Contracts>(
     let rules = selected_layout_rules(&selections, program.layout.target().architecture)
         .map_err(ResolvedLayoutOptimizationError::Catalog)?;
     let baseline = program.layout.roots();
-    let audit = contracts.audit_requested();
     let original = audit.then(|| Arc::clone(&program.layout));
     let controls = &program.control_alternatives;
     let threading = if rules.thread_direct_branches {
@@ -100,12 +96,7 @@ pub(super) fn settle<Contracts>(
             &layout,
         )?;
     }
-    Ok(ResolvedFunctionLayout::from_resolution(
-        resolved_layout_issuer::RESOLVER,
-        layout,
-        contracts,
-        fixed_activations,
-    ))
+    Ok(layout)
 }
 
 #[cfg(test)]

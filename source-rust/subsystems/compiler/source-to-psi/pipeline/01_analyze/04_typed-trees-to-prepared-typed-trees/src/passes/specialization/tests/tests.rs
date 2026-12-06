@@ -117,7 +117,7 @@ fn call(
         .insert_expression_handles([operand]);
     program
         .expression_table
-        .insert(ExpressionNode::Call(TableCallExpression {
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
             authored_operator: None,
             runtime_call: None,
             authored_call_selection: None,
@@ -141,7 +141,7 @@ fn call(
             arguments,
             evidence_arguments: Box::new([]),
             operational_acknowledgement: Default::default(),
-        }))
+        })))
 }
 
 fn returns(program: &mut TypedTrees, value: ExpressionHandle) -> StatementNode {
@@ -560,13 +560,13 @@ fn source_with_child_telescope(
         .lexical_owner = counted;
     let statement_nodes = program
         .statement_table
-        .insert_statements([StatementNode::Call(TableCall {
+        .insert_statements([StatementNode::Call(Box::new(TableCall {
             authored_machine_application: application,
             target_symbol: sized_state,
             target: Identifier::generated("sized"),
             machine_arguments: Box::new([three]),
             ..Default::default()
-        })]);
+        }))]);
     push_machine(
         &mut program,
         counted,
@@ -620,7 +620,7 @@ fn calls(program: &TypedTrees, machine: SymbolHandle) -> Vec<&TableCallExpressio
                 _ => return None,
             };
             match program.expression_table.expression(value) {
-                ExpressionNode::Call(call) => Some(call),
+                ExpressionNode::Call(call) => Some(call.as_ref()),
                 _ => None,
             }
         })
@@ -2420,14 +2420,14 @@ fn statement_callback_source() -> (
         .lexical_owner = source.relay.machine;
     let item = name(program, source.relay.item, "item");
     let arguments = program.statement_table.insert_expression_handles([item]);
-    let statement = StatementNode::Call(TableCall {
+    let statement = StatementNode::Call(Box::new(TableCall {
         target_symbol: consumer.state,
         target: Identifier::from("consume"),
         authored_machine_application: application,
         machine_arguments: static_arguments.into_boxed_slice(),
         arguments,
         ..Default::default()
-    });
+    }));
     let item = name(program, source.relay.item, "item");
     let result = returns(program, item);
     let statements = program
@@ -2747,14 +2747,16 @@ fn copied_layout_queries_keep_the_kind_and_substitute_the_exact_type_operand() {
         query.arguments = HandleSpan::empty();
         query.machine_arguments = Box::new([]);
         query.authored_machine_application = arena::Handle::invalid();
-        query.layout_query = Some(DataLayoutQueryRequest::Type {
+        query.layout_query = Some(Box::new(DataLayoutQueryRequest::Type {
             kind,
             operand: StaticMachineArgument {
                 type_reference: parameter,
                 ..argument(source.relay.parameter, "T")
             },
-        });
-        let expression = program.expression_table.insert(ExpressionNode::Call(query));
+        }));
+        let expression = program
+            .expression_table
+            .insert(ExpressionNode::Call(Box::new(query)));
         let body = returns(program, expression);
         let statements = program.statement_table.insert_statements([body]);
         let state = program
@@ -2777,7 +2779,7 @@ fn copied_layout_queries_keep_the_kind_and_substitute_the_exact_type_operand() {
         .unwrap();
         let copied = copy_declarations(program, source.relay.machine, &[operand]).unwrap();
         let copied_calls = calls(program, copied.machine);
-        let query = copied_calls[0].layout_query.as_ref().unwrap();
+        let query = copied_calls[0].layout_query.as_deref().unwrap();
         let DataLayoutQueryRequest::Type {
             kind: copied_kind,
             operand,

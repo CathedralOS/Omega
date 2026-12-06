@@ -46,7 +46,9 @@ machine main(application: @mutable Application) blocks? terminates? reaches |pro
     machine read_layer(application: @mutable Application) crashes? Trap terminates? blocks? {
         transition application.index >= 0 && application.index < application.layers && application.index < 8 { true -> blocks? layer_tokens(application), _ -> blocks? start_wavelengths(application) }
     }
-    machine layer_tokens(application: @mutable Application) crashes? Trap terminates? blocks? {
+    machine layer_tokens(application: @mutable Application) crashes? Trap terminates? blocks?
+    requires application.index >= 0 && application.index < 8
+    {
         let index: |input|::Number = blocks? |input|::number(@mutable application.reader);
         let thickness: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition index.valid && thickness.valid && index.value >= 1.0 && index.value <= 4.0 && thickness.value >= 0.0 && thickness.value <= 2000.0 {
@@ -54,7 +56,9 @@ machine main(application: @mutable Application) blocks? terminates? reaches |pro
             _ -> invalid(application)
         }
     }
-    machine store_layer(application: @mutable Application, index: f64, thickness: f64) crashes? Trap terminates? blocks? {
+    machine store_layer(application: @mutable Application, index: f64, thickness: f64) crashes? Trap terminates? blocks?
+    requires application.index >= 0 && application.index < 8
+    {
         application.indices[application.index as - |numeric_policy|::Wrapping] = index; application.thicknesses[application.index as - |numeric_policy|::Wrapping] = thickness;
         application.index = application.index + 1;
         transition { _ -> blocks? read_layer(application) }
@@ -63,11 +67,15 @@ machine main(application: @mutable Application) blocks? terminates? reaches |pro
     machine read_wavelength(application: @mutable Application) crashes? Trap terminates? blocks? {
         transition application.index >= 0 && application.index < application.count && application.index < 32 { true -> blocks? wavelength_token(application), _ -> blocks? finish_input(application) }
     }
-    machine wavelength_token(application: @mutable Application) crashes? Trap terminates? blocks? {
+    machine wavelength_token(application: @mutable Application) crashes? Trap terminates? blocks?
+    requires application.index >= 0 && application.index < 32
+    {
         let wavelength: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition wavelength.valid && wavelength.value >= 200.0 && wavelength.value <= 2000.0 { true -> blocks? store_wavelength(application, wavelength.value), _ -> invalid(application) }
     }
-    machine store_wavelength(application: @mutable Application, wavelength: f64) crashes? Trap terminates? blocks? {
+    machine store_wavelength(application: @mutable Application, wavelength: f64) crashes? Trap terminates? blocks?
+    requires application.index >= 0 && application.index < 32
+    {
         application.wavelengths[application.index as - |numeric_policy|::Wrapping] = wavelength; application.index = application.index + 1;
         transition { _ -> blocks? read_wavelength(application) }
     }

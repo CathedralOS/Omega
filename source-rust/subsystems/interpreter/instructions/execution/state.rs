@@ -33,7 +33,7 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) memory_ordering: Option<crate::TerminalMemoryOrderingEnvironment>,
     pub(crate) processor_state: Option<crate::TerminalProcessorStateEnvironment>,
     pub(crate) boundary_supplies:
-        BTreeMap<BoundaryMachineId, crate::boundary::effects::AdmittedBoundarySupply>,
+        crate::SortedIdMap<BoundaryMachineId, crate::boundary::effects::AdmittedBoundarySupply>,
     pub(crate) native_code_layouts:
         Option<std::sync::Arc<crate::TerminalNativeCodeLayoutEnvironment>>,
     pub(crate) values: RuntimeRows<ValueId, TerminalScalarValue>,
@@ -85,7 +85,7 @@ pub struct TerminalExecution<'artifact> {
         RuntimeRows<PlaceId, crate::storage::element_views::ElementView>,
     pub(crate) live_affine_frontier: BTreeSet<StructuralAffineDiscard>,
     pub(crate) access_view_occurrences: BTreeMap<TerminalAccessViewInput, AccessViewOccurrence>,
-    pub(crate) live_claims: BTreeMap<ClaimId, LiveClaim>,
+    pub(crate) live_claims: crate::SortedIdMap<ClaimId, LiveClaim>,
     pub(crate) current_machine: MachineId,
     pub(crate) current: BlockId,
     pub(crate) next_operation: usize,
@@ -103,7 +103,8 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) crash: Option<TerminalCrash>,
     pub(crate) external_completion: Option<crate::boundary::results::TerminalExternalCompletion>,
     pub(crate) external_demands: Vec<crate::engine::capabilities::TerminalExternalCompletionDemand>,
-    pub(crate) external_bindings: BTreeMap<BoundaryMachineId, TerminalProcessExitAdmission>,
+    pub(crate) external_bindings:
+        crate::SortedIdMap<BoundaryMachineId, TerminalProcessExitAdmission>,
     pub(crate) process_domain:
         Option<std::sync::Arc<crate::embedding::instance::SimulatedProcessDomain>>,
     pub(crate) established_erased_fields: Vec<TerminalEstablishedErasedField>,
@@ -130,7 +131,7 @@ pub(crate) struct SuspendedCall {
     pub(crate) element_view_values:
         RuntimeRows<PlaceId, crate::storage::element_views::ElementView>,
     pub(crate) live_affine_frontier: BTreeSet<StructuralAffineDiscard>,
-    pub(crate) live_claims: BTreeMap<ClaimId, LiveClaim>,
+    pub(crate) live_claims: crate::SortedIdMap<ClaimId, LiveClaim>,
     pub(crate) current_machine: MachineId,
     pub(crate) current: BlockId,
     pub(crate) next_operation: usize,
@@ -257,7 +258,7 @@ pub(crate) struct CompletedReturn {
     pub(crate) value: TerminalExecutionResult,
     pub(crate) returned_claims: Vec<terminal_psi::StructuralResultClaimBinding>,
     pub(crate) destination: Option<StructuralOperationResult>,
-    pub(crate) rebound_claims: Option<BTreeMap<ClaimId, LiveClaim>>,
+    pub(crate) rebound_claims: Option<crate::SortedIdMap<ClaimId, LiveClaim>>,
     pub(crate) byte_sequence: Option<ByteSequenceBinding>,
     pub(crate) element_view: Option<crate::storage::element_views::ElementView>,
 }

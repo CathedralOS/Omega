@@ -182,7 +182,7 @@ pub(in crate::names) fn call_target(
                         .span_or_empty(definition.storage.members);
                     let payload = if let Some(case) = &member.case_variant {
                         let mut variants = members.iter().filter_map(|node| match node {
-                            DataMember::Variant(variant) if variant.name == *case => Some(variant),
+                            DataMember::Variant(variant) if variant.name == **case => Some(variant),
                             _ => None,
                         });
                         let variant = variants.next()?;

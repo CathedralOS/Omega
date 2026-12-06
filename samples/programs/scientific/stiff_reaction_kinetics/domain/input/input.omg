@@ -44,7 +44,7 @@ crashes? Trap
             false -> invalid(input)
         }
     }
-    machine byte(input: @mutable Input, value: i32) blocks? terminates? {
+    machine byte(input: @mutable Input, value: i32) requires input.bytes < 4096 blocks? terminates? {
         input.bytes = input.bytes + 1;
         transition {
             value >= 48 && value <= 57 -> blocks? digit(input, value),
@@ -52,7 +52,7 @@ crashes? Trap
             _ -> invalid(input)
         }
     }
-    machine digit(input: @mutable Input, value: i32) blocks? terminates? {
+    machine digit(input: @mutable Input, value: i32) requires value >= 48 && value <= 57 blocks? terminates? {
         input.number = input.number * 10 + ((value - 48) as u64 + |numeric_policy|::Wrapping);
         input.active = true;
         transition input.number <= 1000000000000 {
@@ -74,7 +74,7 @@ machine flush(input: @mutable Input) {
         true -> store(input),
         false -> other(input)
     }
-    machine store(input: @mutable Input) {
+    machine store(input: @mutable Input) requires input.count < 40 {
         input.values[input.count] = input.number;
         input.count = input.count + 1;
         input.number = 0 as + |numeric_policy|::Wrapping;

@@ -68,7 +68,7 @@ public machine advance(model: @mutable Model) terminates? {
             false -> exhausted(model)
         }
     }
-    machine choose(model: @mutable Model, transcription: f64, translation: f64, x_death: f64, total: f64, delay: f64) {
+    machine choose(model: @mutable Model, transcription: f64, translation: f64, x_death: f64, total: f64, delay: f64) requires model.events < model.budget {
         let uniform: f64 = draw(model);
         let threshold: f64 = uniform * total;
         transition threshold < transcription {
@@ -76,40 +76,40 @@ public machine advance(model: @mutable Model) terminates? {
             false -> later(model, transcription, translation, x_death, threshold, delay)
         }
     }
-    machine later(model: @mutable Model, transcription: f64, translation: f64, x_death: f64, threshold: f64, delay: f64) {
+    machine later(model: @mutable Model, transcription: f64, translation: f64, x_death: f64, threshold: f64, delay: f64) requires model.events < model.budget {
         transition threshold < transcription + translation {
             true -> born_y(model, delay),
             false -> deaths(model, transcription, translation, x_death, threshold, delay)
         }
     }
-    machine deaths(model: @mutable Model, transcription: f64, translation: f64, x_death: f64, threshold: f64, delay: f64) {
+    machine deaths(model: @mutable Model, transcription: f64, translation: f64, x_death: f64, threshold: f64, delay: f64) requires model.events < model.budget {
         transition threshold < transcription + translation + x_death {
             true -> dead_x(model, delay),
             false -> dead_y(model, delay)
         }
     }
-    machine born_x(model: @mutable Model, delay: f64) {
+    machine born_x(model: @mutable Model, delay: f64) requires model.events < model.budget {
         transition model.x < 100000 { true -> increase_x(model, delay), _ -> overflow(model) }
     }
-    machine increase_x(model: @mutable Model, delay: f64) {
+    machine increase_x(model: @mutable Model, delay: f64) requires model.events < model.budget, model.x < 100000 {
         model.x = model.x + 1; model.channel = 1; transition { _ -> accepted(model, delay) }
     }
-    machine born_y(model: @mutable Model, delay: f64) {
+    machine born_y(model: @mutable Model, delay: f64) requires model.events < model.budget {
         transition model.y < 100000 { true -> increase_y(model, delay), _ -> overflow(model) }
     }
-    machine increase_y(model: @mutable Model, delay: f64) {
+    machine increase_y(model: @mutable Model, delay: f64) requires model.events < model.budget, model.y < 100000 {
         model.y = model.y + 1; model.channel = 2; transition { _ -> accepted(model, delay) }
     }
-    machine dead_x(model: @mutable Model, delay: f64) {
+    machine dead_x(model: @mutable Model, delay: f64) requires model.events < model.budget {
         transition model.x > 0 { true -> decrease_x(model, delay), _ -> overflow(model) }
     }
-    machine decrease_x(model: @mutable Model, delay: f64) {
+    machine decrease_x(model: @mutable Model, delay: f64) requires model.events < model.budget, model.x > 0 {
         model.x = model.x - 1; model.channel = 3; transition { _ -> accepted(model, delay) }
     }
-    machine dead_y(model: @mutable Model, delay: f64) {
+    machine dead_y(model: @mutable Model, delay: f64) requires model.events < model.budget {
         transition model.y > 0 { true -> decrease_y(model, delay), _ -> overflow(model) }
     }
-    machine decrease_y(model: @mutable Model, delay: f64) {
+    machine decrease_y(model: @mutable Model, delay: f64) requires model.events < model.budget, model.y > 0 {
         model.y = model.y - 1; model.channel = 4; transition { _ -> accepted(model, delay) }
     }
     machine accepted(model: @mutable Model, delay: f64) requires model.events < model.budget {

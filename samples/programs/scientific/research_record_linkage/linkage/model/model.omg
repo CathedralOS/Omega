@@ -17,7 +17,7 @@ public machine read_score_byte(rows: @[ScoreCell; 2], index: u64, dynamic: bool)
         true -> choose_score_cell(rows, index, dynamic),
         _ -> (0 as + |numeric_policy|::Wrapping)
     }
-    machine choose_score_cell(rows: @[ScoreCell; 2], index: u64, dynamic: bool) -> u64 in |numeric_policy|::Wrapping {
+    machine choose_score_cell(rows: @[ScoreCell; 2], index: u64, dynamic: bool) -> u64 in |numeric_policy|::Wrapping requires index < 2 {
         transition dynamic {
             true -> score_cell(@rows[index]),
             _ -> score_cell(@rows[1])
@@ -124,7 +124,7 @@ public machine solve(linkage: @mutable Linkage) terminates? {
             false -> done()
         }
     }
-    machine calculate(linkage: @mutable Linkage) terminates? {
+    machine calculate(linkage: @mutable Linkage) requires linkage.row < 3 && linkage.column < 3 terminates? {
         let left: Record = linkage.left[linkage.row];
         let right: Record = linkage.right[linkage.column];
         let score: u64 = pair_score(left, right);
@@ -153,7 +153,7 @@ public machine solve(linkage: @mutable Linkage) terminates? {
             false -> done()
         }
     }
-    machine store_score(linkage: @mutable Linkage, score: u64) terminates? {
+    machine store_score(linkage: @mutable Linkage, score: u64) requires linkage.cursor < 9 terminates? {
         linkage.scores[linkage.cursor] = score;
         linkage.cursor = linkage.cursor + 1;
         transition { _ -> matrix(linkage) }
@@ -187,7 +187,7 @@ public machine solve(linkage: @mutable Linkage) terminates? {
             false -> compare(linkage)
         }
     }
-    machine choice(linkage: @mutable Linkage) terminates? {
+    machine choice(linkage: @mutable Linkage) requires linkage.row < 3 terminates? {
         let selected: u64 = linkage.choices[linkage.row];
         transition selected > 0 && selected < 4 {
             true -> index(linkage, selected),
@@ -202,7 +202,7 @@ public machine solve(linkage: @mutable Linkage) terminates? {
             false -> done()
         }
     }
-    machine include(linkage: @mutable Linkage) terminates? {
+    machine include(linkage: @mutable Linkage) requires linkage.index < 9 terminates? {
         let score: u64 = linkage.scores[linkage.index];
         transition score > 0 {
             true -> add(linkage, score),
@@ -246,13 +246,13 @@ public machine solve(linkage: @mutable Linkage) terminates? {
             false -> next(linkage)
         }
     }
-    machine merge(linkage: @mutable Linkage) terminates? {
+    machine merge(linkage: @mutable Linkage) requires linkage.row < 3 terminates? {
         transition linkage.consensus[linkage.row] != linkage.choices[linkage.row] {
             true -> ambiguous(linkage),
             false -> merge_next(linkage)
         }
     }
-    machine ambiguous(linkage: @mutable Linkage) terminates? {
+    machine ambiguous(linkage: @mutable Linkage) requires linkage.row < 3 terminates? {
         linkage.consensus[linkage.row] = 4;
         transition { _ -> merge_next(linkage) }
     }
@@ -266,7 +266,7 @@ public machine solve(linkage: @mutable Linkage) terminates? {
             false -> done()
         }
     }
-    machine increment(linkage: @mutable Linkage) terminates? {
+    machine increment(linkage: @mutable Linkage) requires linkage.cursor < 64 terminates? {
         linkage.cursor = linkage.cursor + 1;
         transition { _ -> assignments(linkage) }
     }
@@ -288,37 +288,37 @@ public machine solve(linkage: @mutable Linkage) terminates? {
             false -> done()
         }
     }
-    machine classify(linkage: @mutable Linkage) terminates? {
+    machine classify(linkage: @mutable Linkage) requires linkage.row < 3 terminates? {
         transition linkage.consensus[linkage.row] {
             0 -> unmatched(linkage),
             4 -> uncertain(linkage),
             _ -> linked(linkage)
         }
     }
-    machine unmatched(linkage: @mutable Linkage) terminates? {
+    machine unmatched(linkage: @mutable Linkage) requires linkage.row < 3 terminates? {
         linkage.unmatched = linkage.unmatched % 1000 + 1;
         transition { _ -> missed(linkage) }
     }
-    machine uncertain(linkage: @mutable Linkage) terminates? {
+    machine uncertain(linkage: @mutable Linkage) requires linkage.row < 3 terminates? {
         linkage.ambiguous = linkage.ambiguous % 1000 + 1;
         transition { _ -> missed(linkage) }
     }
-    machine linked(linkage: @mutable Linkage) terminates? {
+    machine linked(linkage: @mutable Linkage) requires linkage.row < 3 terminates? {
         linkage.linked = linkage.linked % 1000 + 1;
         transition linkage.consensus[linkage.row] == linkage.truth[linkage.row] {
             true -> correct(linkage),
             false -> incorrect(linkage)
         }
     }
-    machine correct(linkage: @mutable Linkage) terminates? {
+    machine correct(linkage: @mutable Linkage) requires linkage.row < 3 terminates? {
         linkage.true_positive = linkage.true_positive % 1000 + 1;
         transition { _ -> missed(linkage) }
     }
-    machine incorrect(linkage: @mutable Linkage) terminates? {
+    machine incorrect(linkage: @mutable Linkage) requires linkage.row < 3 terminates? {
         linkage.false_positive = linkage.false_positive % 1000 + 1;
         transition { _ -> missed(linkage) }
     }
-    machine missed(linkage: @mutable Linkage) terminates? {
+    machine missed(linkage: @mutable Linkage) requires linkage.row < 3 terminates? {
         transition linkage.truth[linkage.row] > 0 && linkage.truth[linkage.row] != linkage.consensus[linkage.row] {
             true -> false_negative(linkage),
             false -> audit_next(linkage)

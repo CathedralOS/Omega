@@ -4914,11 +4914,10 @@ machine record_cmp_cg(ir: @|fir|::FlatIR, g_slot: u8, wz: u8, vid: u64, cs: @mut
             let st_k: u64 = match jmp_k >= 2 { true -> prev_nn_cg(ir, jmp_k - 1, 0), _ -> 0 };
             let ok_pat: bool = jmp_k > 0 && jmp_k < 1024 && ir.insts[jmp_k].op == |fir|::OP_JUMP
                 && st_k >= 2 && st_k < 1024 && ir.insts[st_k].op == |fir|::OP_STORE && ir.insts[st_k].dst == res_p;
-            let r: u64 = match ok_pat && jmp_k < 1024 && st_k >= 2 && st_k < 1024 {
+            transition ok_pat && jmp_k < 1024 && st_k >= 2 && st_k < 1024 {
                 true -> find_init_cg(ir, st_k, res_p, ir.insts[jmp_k].arg0, ir.insts[st_k].arg0, st_k - 1, 0, wl, cnt),
                 _ -> cnt
-            };
-            r
+            }
             machine prev_nn_cg(ir: @|fir|::FlatIR, k: u64, steps: u64) -> u64 terminates? {
                 transition k > 0 && k < 1024 && steps < 16 {
                     true -> match ir.insts[k].op == |fir|::OP_NOP {
@@ -6459,11 +6458,10 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
             let ok_pat: bool = res_p > 0
                 && jmp_k > 0 && jmp_k < 1024 && ir.insts[jmp_k].op == |fir|::OP_JUMP
                 && st_k >= 2 && st_k < 1024 && ir.insts[st_k].op == |fir|::OP_STORE && ir.insts[st_k].dst == res_p;
-            let r: u64 = match ok_pat && jmp_k < 1024 && st_k >= 2 && st_k < 1024 {
+            transition ok_pat && jmp_k < 1024 && st_k >= 2 && st_k < 1024 {
                 true -> find_init_f(ir, st_k, res_p, ir.insts[jmp_k].arg0, ir.insts[st_k].arg0, st_k - 1, 0, is_t, wl, cnt),
                 _ -> cnt
-            };
-            r
+            }
             machine find_init_f(ir: @|fir|::FlatIR, st_k: u64, res_p: u64, join_blk: u64, rhs_v: u64, k: u64, steps: u64, is_t: bool, wl: @mutable [u64; 16], cnt: u64) -> u64
             requires st_k >= 2, st_k < 1024, k < 1024, cnt <= 16
             ensures result <= 16 terminates? {
@@ -7900,7 +7898,7 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
             && cs.ret_sum_dcount == prog.decl_count
             && prog.decl_count >= 1
             && prog.decls[1].body_start == cs.ret_sum_gen;
-        transition gen_ok {
+        transition gen_ok && callee_id < |arena|::MAX_DECLS {
             true -> apply_sum(ir, callee_id, first_a, argc, dst, cmin, cmax, cs),
             _ -> set_val_bounds(dst, cmin, cmax, cs)
         }
@@ -8821,8 +8819,8 @@ machine check_shift_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u6
         let hi0: SmInt = SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
         let cnt_ok: bool = cs.val_lo_neg[a1] == 0 && cs.val_hi_neg[a1] == 0 && cs.val_hi[a1] < bits;
         let sh_in_u64: bool = cnt_ok && cs.val_hi[a1] < 64 && cs.val_lo[a1] < 64 && cs.val_lo[a1] <= cs.val_hi[a1];
-        let sh_lo: u64 = match sh_in_u64 { true -> cs.val_lo[a1], _ -> 0 };
-        let sh_hi: u64 = match sh_in_u64 { true -> cs.val_hi[a1], _ -> 0 };
+        let sh_lo: u64 = match cs.val_lo[a1] < 64 { true -> cs.val_lo[a1], _ -> 0 };
+        let sh_hi: u64 = match cs.val_hi[a1] < 64 { true -> cs.val_hi[a1], _ -> 0 };
         let shl_hi_ok: bool = cs.val_hi_neg[a0] == 1 || cs.val_hi[a0] <= (cmax.mag >> sh_hi);
         let shl_lo_ok: bool = cs.val_lo_neg[a0] == 0 || (cmin.neg == 1 && cs.val_lo[a0] <= (cmin.mag >> sh_hi));
         let shl_exact_ok: bool = sh_in_u64 && shl_hi_ok && shl_lo_ok;
@@ -9246,22 +9244,56 @@ machine check_make_subslice_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatI
         let lid: u8 = alloc_loan(cs, access, root, 1, 0, dst, 0, eff_orig);
         let flen: u64 = compute_fixed_sub_len(ir, lo_v, hi_v, cs);
         let lo_is_z: bool = cs.val_known[lo_v] == 1 && cs.val_lo_neg[lo_v] == 0 && cs.val_hi_neg[lo_v] == 0 && cs.val_lo[lo_v] == 0 && cs.val_hi[lo_v] == 0;
+        let sl_lv: u64 = cs.slice_len_val[arr_pid];
+        let lo_ge_1: bool = cs.val_known[lo_v] == 1 && cs.val_lo_neg[lo_v] == 0 && cs.val_lo[lo_v] >= 1;
         match lo_is_z {
             true -> { cs.slice_len_val[hdr_pid] = hi_v; },
-            _ -> match flen > 0 {
-                true -> { cs.slice_len_val[hdr_pid] = dst; },
-                _ -> {}
+            _ -> {
+                cs.slice_len_val[hdr_pid] = dst;
+                match lo_ge_1 {
+                    true -> {
+                        record_rel_lt(dst, hi_v, cs);
+                        match sl_lv > 0 && sl_lv < 1024 && (hi_v == sl_lv || has_rel_le_direct(ir, cs, hi_v, sl_lv)) {
+                            true -> record_rel_lt(dst, sl_lv, cs),
+                            _ -> {}
+                        };
+                    },
+                    _ -> match cs.val_known[lo_v] == 1 && cs.val_lo_neg[lo_v] == 0 {
+                        true -> record_rel_le(dst, hi_v, cs),
+                        _ -> {}
+                    }
+                };
             }
         };
         transition lid > 0 {
-            true -> done_sub(dst, lid, flen, cs),
+            true -> done_sub(dst, lid, flen, lo_v, hi_v, cs),
             _ -> reject(cs, |cst|::CHK_BAD_IR, idx, pos)
         }
     }
-    machine done_sub(dst: u64, lid: u8, flen: u64, cs: @mutable |cst|::CheckState) -> bool
-    requires dst < |fir|::MAX_VALS terminates? {
+    machine done_sub(dst: u64, lid: u8, flen: u64, lo_v: u64, hi_v: u64, cs: @mutable |cst|::CheckState) -> bool
+    requires dst < |fir|::MAX_VALS, lo_v < |fir|::MAX_VALS, hi_v < |fir|::MAX_VALS terminates? {
         cs.val_loan_id[dst] = lid;
-        set_val_bounds(dst, SmInt { neg: 0, mag: flen }, SmInt { neg: 0, mag: flen }, cs)
+        let sub_lo: u64 = match flen > 0 {
+            true -> flen,
+            _ -> match cs.val_known[hi_v] == 1 && cs.val_known[lo_v] == 1
+                && cs.val_lo_neg[hi_v] == 0 && cs.val_hi_neg[lo_v] == 0
+                && cs.val_lo[hi_v] >= cs.val_hi[lo_v]
+            {
+                true -> cs.val_lo[hi_v] - cs.val_hi[lo_v],
+                _ -> 0
+            }
+        };
+        let sub_hi: u64 = match flen > 0 {
+            true -> flen,
+            _ -> match cs.val_known[hi_v] == 1 && cs.val_known[lo_v] == 1
+                && cs.val_hi_neg[hi_v] == 0 && cs.val_lo_neg[lo_v] == 0
+                && cs.val_hi[hi_v] >= cs.val_lo[lo_v]
+            {
+                true -> cs.val_hi[hi_v] - cs.val_lo[lo_v],
+                _ -> carrier_max_sm(|fir|::TY_U64).mag
+            }
+        };
+        set_val_bounds(dst, SmInt { neg: 0, mag: sub_lo }, SmInt { neg: 0, mag: sub_hi }, cs)
     }
 }
 
@@ -14780,6 +14812,22 @@ requires slot < 16 terminates? {
                 _ -> (dqc | (wgc << 8))
             }
         }
+        machine push_diff_q(diff_q: @mutable [u8; 32], dqc: u64, p: u64, push_ok: bool) -> u64
+        requires dqc <= 32, p < 128
+        ensures result <= 32 terminates? {
+            transition push_ok && dqc < 32 {
+                true -> { diff_q[dqc] = p as u8; dqc + 1 },
+                _ -> dqc
+            }
+        }
+        machine push_wit_g(wit_g: @mutable [u8; 32], wgc: u64, p: u64, push_ok: bool) -> u64
+        requires wgc <= 32, p < 128
+        ensures result <= 32 terminates? {
+            transition push_ok && wgc < 32 {
+                true -> { wit_g[wgc] = p as u8; wgc + 1 },
+                _ -> wgc
+            }
+        }
         machine step_cd(bp: u64, max_p: u64, p: u64, dqc: u64, wgc: u64, diff_q: @mutable [u8; 32], wit_g: @mutable [u8; 32], cs: @|cst|::CheckState) -> u64
         requires bp <= 1920, p < 128, dqc <= 32, wgc <= 32 terminates? {
             let f1: u8 = cs.cfg.place_flags[bp + p];
@@ -14790,10 +14838,7 @@ requires slot < 16 terminates? {
                 && ((f1 >> 2) & 1) == cs.place_hi_neg[p]
                 && cs.cfg.place_lo[bp + p] == cs.place_lo[p]
                 && cs.cfg.place_hi[bp + p] == cs.place_hi[p];
-            let ndq: u64 = match l1 && l2 && !same_b && dqc < 32 {
-                true -> { diff_q[dqc] = p as u8; dqc + 1 },
-                _ -> dqc
-            };
+            let ndq: u64 = push_diff_q(diff_q, dqc, p, l1 && l2 && !same_b);
             let maybe_w: bool = (!same_b && (l1 || l2)) && wgc < 32;
             let is_w: bool = maybe_w && (
                 (is_s1_zero(bp, p, cs) && !is_s2_zero(p, cs))
@@ -14801,10 +14846,7 @@ requires slot < 16 terminates? {
                 || (is_s1_nz(bp, p, cs) && is_s2_zero(p, cs))
                 || (is_s2_nz(p, cs) && is_s1_zero(bp, p, cs))
             );
-            let nwg: u64 = match is_w && wgc < 32 {
-                true -> { wit_g[wgc] = p as u8; wgc + 1 },
-                _ -> wgc
-            };
+            let nwg: u64 = push_wit_g(wit_g, wgc, p, is_w);
             transition { _ -> collect_diffs(bp, max_p, p + 1, ndq, nwg, diff_q, wit_g, cs) }
         }
         machine run_merge(slot: u64, bcg: u64, bp: u64, max_p: u64, c1: u64, c2: u64, packed: u64, diff_q: @[u8; 32], wit_g: @[u8; 32], cs: @mutable |cst|::CheckState)

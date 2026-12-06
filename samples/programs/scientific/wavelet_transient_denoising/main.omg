@@ -44,11 +44,15 @@ machine main(application: @mutable Application) blocks? terminates? reaches |pro
             true -> blocks? sample(application), _ -> blocks? finish(application)
         }
     }
-    machine sample(application: @mutable Application) crashes? Trap terminates? blocks? {
+    machine sample(application: @mutable Application) crashes? Trap terminates? blocks?
+    requires application.index >= 0 && application.index < 64
+    {
         let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition value.valid { true -> blocks? store(application, value.value), _ -> invalid(application) }
     }
-    machine store(application: @mutable Application, value: f64) crashes? Trap terminates? blocks? {
+    machine store(application: @mutable Application, value: f64) crashes? Trap terminates? blocks?
+    requires application.index >= 0 && application.index < 64
+    {
         application.original[application.index as - |numeric_policy|::Wrapping] = value;
         application.input_energy = application.input_energy + value * value;
         application.index = application.index + 1;
@@ -126,7 +130,9 @@ machine main(application: @mutable Application) blocks? terminates? reaches |pro
     machine shrink(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.length && application.index < 64 { true -> coefficient(application), _ -> inverse_start(application) }
     }
-    machine coefficient(application: @mutable Application) terminates? {
+    machine coefficient(application: @mutable Application) terminates?
+    requires application.index >= 0 && application.index < 64
+    {
         let value: f64 = application.original[application.index as - |numeric_policy|::Wrapping];
         let retained: f64 = match application.index > 0 && application.index >= application.cutoff {
             true -> soft_threshold(value, application.threshold),
@@ -193,7 +199,9 @@ machine main(application: @mutable Application) blocks? terminates? reaches |pro
     machine report(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.length && application.index < 64 { true -> reconstruction(application), _ -> done(application) }
     }
-    machine reconstruction(application: @mutable Application) terminates? {
+    machine reconstruction(application: @mutable Application) terminates?
+    requires application.index >= 0 && application.index < 64
+    {
         |report|::field(@mutable application.reader, "reconstruction_pico=", application.retained[application.index as - |numeric_policy|::Wrapping] * 1000000000000.0);
         application.index = application.index + 1; transition { _ -> report(application) }
     }

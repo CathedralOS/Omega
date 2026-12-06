@@ -19,10 +19,10 @@ public machine decimal(value: u64) reaches |process_authority|::StandardOutput c
         emit(digit, visible);
         transition { _ -> places(value, divisor / 10, remaining - 1, visible) }
     }
-    machine emit(digit: u64, visible: bool) crashes? Trap {
+    machine emit(digit: u64, visible: bool) requires digit < 10 crashes? Trap {
         transition visible { true -> write(digit), false -> done() }
     }
-    machine write(digit: u64) crashes? Trap {
+    machine write(digit: u64) requires digit < 10 crashes? Trap {
         |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_trapping(digit + 48));
     }
     machine done() { }

@@ -495,34 +495,34 @@ mod tests {
         let separate_one_arg =
             typed
                 .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                     target_symbol: separate_sym,
                     arguments: single_arg,
                     ..TableCallExpression::default()
-                }));
+                })));
         let nested_residual =
             typed
                 .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                     target_symbol: residual_sym,
                     arguments: two_args,
                     ..TableCallExpression::default()
-                }));
+                })));
         let proj_zero_args =
             typed
                 .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                     target_symbol: project_sym,
                     ..TableCallExpression::default()
-                }));
+                })));
         let proj_two_args =
             typed
                 .expression_table
-                .insert(ExpressionNode::Call(TableCallExpression {
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                     target_symbol: project_sym,
                     arguments: two_args,
                     ..TableCallExpression::default()
-                }));
+                })));
 
         let scope = ClauseScope {
             slots: &[],

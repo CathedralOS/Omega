@@ -44,13 +44,13 @@ reaches |process_authority|::StandardOutput terminates? {
             false -> heading(image)
         }
     }
-    machine emit(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine emit(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) requires position >= 0 && position < 64 terminates? {
         transition image.width > 0 {
             true -> emit_pixel(image, position),
             false -> stopped()
         }
     }
-    machine emit_pixel(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine emit_pixel(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) requires position >= 0 && position < 64 && image.width > 0 terminates? {
         let label: i32 in |numeric_policy|::Wrapping = image.labels[position as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         number(label);
         transition (position + 1) % image.width == 0 {

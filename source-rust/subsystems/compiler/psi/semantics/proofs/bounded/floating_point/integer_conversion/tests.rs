@@ -77,7 +77,7 @@ fn conversion_rule_checks_both_children_and_keeps_only_the_cited_equation() {
             .rules
             .contains(&AcceptedProofRule::FloatIntegerConversion)
     );
-    assert!(AcceptedProofRule::FloatIntegerConversion.is_provisional());
+    assert!(!AcceptedProofRule::FloatIntegerConversion.is_provisional());
     assert!(matches!(
         accepted.mathematical_core,
         MathematicalCoreDecision::Judged(_)
@@ -530,9 +530,9 @@ fn integer_float_exact_checks_complete_carriers_and_literal_certificates() {
                         .rules
                         .contains(&AcceptedProofRule::IntegerFloatExact)
                 );
-                assert!(AcceptedProofRule::IntegerFloatExact.is_provisional());
-                // The core judges the certificate, with the checked
-                // exactness statement as a named instance in its closure.
+                assert!(!AcceptedProofRule::IntegerFloatExact.is_provisional());
+                // The core derives the exactness witness from the source carrier
+                // bounds without a trusted rule_instance assumption.
                 let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
                 assert!(receipt.assumption_closure >= 1);
             }
@@ -576,11 +576,15 @@ fn integer_float_exact_checks_complete_carriers_and_literal_certificates() {
             conclusion: goal.clone(),
             rule: ProofRule::IntegerFloatExact,
         };
-        assert_eq!(
-            accept_certificate(&PropositionContext::default(), &goal, &[], &[], &proof).is_ok(),
-            expected,
-            "{value}/{format:?}"
-        );
+        let result = accept_certificate(&PropositionContext::default(), &goal, &[], &[], &proof);
+        assert_eq!(result.is_ok(), expected, "{value}/{format:?}");
+        if let Ok(accepted) = result {
+            let MathematicalCoreDecision::Judged(receipt) = accepted.mathematical_core;
+            assert_eq!(
+                receipt.assumption_closure, 0,
+                "closed integer literal exactness must derive with zero assumptions for {value}/{format:?}"
+            );
+        }
     }
 }
 

@@ -49,8 +49,6 @@ impl AllocationOriginals {
 
 pub(crate) mod replay {
     pub(crate) mod state {
-        use std::collections::BTreeMap;
-
         use semantic_vocabulary::MachineId;
 
         pub(crate) use selected_instruction_analyses::register_writes::DirectTraversal as ReplayTraversal;
@@ -58,16 +56,18 @@ pub(crate) mod replay {
         pub(crate) fn keyed_homes(
             functions: &[register_homes::FunctionRegisterHomes],
         ) -> Result<
-            BTreeMap<MachineId, &register_homes::FunctionRegisterHomes>,
+            Vec<(MachineId, &register_homes::FunctionRegisterHomes)>,
             super::super::AllocatedCalleeSavedRequirementError,
         > {
-            let mut keyed = BTreeMap::new();
-            for function in functions {
-                if keyed.insert(function.machine, function).is_some() {
-                    return Err(
-                        super::super::AllocatedCalleeSavedRequirementError::FunctionRosterMismatch,
-                    );
-                }
+            let mut keyed: Vec<_> = functions
+                .iter()
+                .map(|function| (function.machine, function))
+                .collect();
+            keyed.sort_unstable_by_key(|(machine, _)| *machine);
+            if keyed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(
+                    super::super::AllocatedCalleeSavedRequirementError::FunctionRosterMismatch,
+                );
             }
             Ok(keyed)
         }
@@ -121,9 +121,10 @@ pub(crate) mod replay {
         }
         let mut traversal = ReplayTraversal::new(environment.physical(), &callee_saved);
         for function in &selected.functions {
-            let homes = ordinary_homes
-                .get(&function.machine)
-                .ok_or(AllocatedCalleeSavedRequirementError::FunctionRosterMismatch)?;
+            let index = ordinary_homes
+                .binary_search_by_key(&function.machine, |(machine, _)| *machine)
+                .map_err(|_| AllocatedCalleeSavedRequirementError::FunctionRosterMismatch)?;
+            let homes = ordinary_homes[index].1;
             traversal.walk_function(function, homes)?;
         }
         let usage = work::usage(&traversal)?;

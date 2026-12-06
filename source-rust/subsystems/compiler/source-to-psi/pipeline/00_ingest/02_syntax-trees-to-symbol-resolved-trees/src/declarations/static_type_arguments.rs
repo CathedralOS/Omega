@@ -56,7 +56,9 @@ pub(super) fn argument_type(
     {
         return Ok(syntax
             .type_references
-            .insert(TypeReferenceNode::StaticSelection(argument.clone())));
+            .insert(TypeReferenceNode::StaticSelection(Box::new(
+                argument.clone(),
+            ))));
     }
     let name = joined_name(syntax, &argument.path)?;
     let reference = if let Some(application) = &argument.application {

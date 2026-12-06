@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 import platform
 import re
 import shutil
@@ -119,12 +119,19 @@ TRACK_FILTERS = {
     ],
 }
 
+SOURCE_ERROR_DETAILS = re.compile(
+    r"\(err=(?P<code>\d+),\s*stage=(?P<stage>[^,]+),\s*pos=(?P<pos>\d+)\):\s*(?P<msg>.*)$"
+)
 SOURCE_COMPILER_ERR_RE = re.compile(
-    r"^error:\s+(?P<cmd>\S+)\s+(?P<path>\S+)\s+\(err=(?P<code>\d+),\s*stage=(?P<stage>[^,]+),\s*pos=(?P<pos>\d+)\):\s*(?P<msg>.*)$"
+    r"^error:\s+(?P<cmd>\S+)\s+(?P<path>.+?)\s+" + SOURCE_ERROR_DETAILS.pattern
 )
 SOURCE_SIMPLE_ERR_RE = re.compile(
-    r"^error:\s+(?P<cmd>\S+)\s+(?P<path>\S+):\s*(?P<msg>.*)$"
+    r"^error:\s+(?P<cmd>\S+)\s+(?P<path>(?:[A-Za-z]:)?[^:\r\n]+?\.omg|\S+):\s*(?P<msg>.*)$"
 )
+RUST_ERROR_LOCATION_RE = re.compile(
+    r"^error: (?:.*?\.omg|/.*?|[A-Za-z]:[\\/].*?):[0-9]+:[0-9]+: "
+)
+RUST_LOCATION_LINE_RE = re.compile(r"^(?:at |in package `[^`]*`, )(?P<position>.+:[0-9]+:[0-9]+)$")
 RUST_PSI_EXIT_RE = re.compile(r"^Psi exit (-?\d+)$")
 
 # Mirror tools/xtask/src/samples.rs CLI_FLAG_SPECS: (arity, allow_check, allow_build, allow_run).
@@ -302,6 +309,40 @@ class Oracle:
         )
 
 
+@dataclass(frozen=True)
+class RejectionSite:
+    file: Path
+    line: int
+    column: int
+
+    def diagnostic_file(self, directory: PurePath) -> PurePath:
+        file = directory / self.file
+        # The Windows compiler omits the verbatim prefix when displaying a path.
+        if isinstance(file, PureWindowsPath):
+            rendered = file.as_posix()
+            if rendered.startswith("//?/UNC/"):
+                return PureWindowsPath("//" + rendered.removeprefix("//?/UNC/"))
+            return PureWindowsPath(rendered.removeprefix("//?/"))
+        return file
+
+    @classmethod
+    def from_manifest(cls, manifest: dict, path: Path) -> RejectionSite | None:
+        if "rejection_at" not in manifest:
+            return None
+        value = manifest["rejection_at"]
+        if (
+            not isinstance(value, dict)
+            or value.keys() != {"file", "line", "column"}
+            or not isinstance(value["file"], str)
+            or any(type(value[key]) is not int or value[key] <= 0 for key in ("line", "column"))
+        ):
+            raise ValueError(f"{path}: rejection_at requires a file and positive line and column")
+        file = Path(value["file"])
+        if not file.parts or file.anchor or ".." in file.parts:
+            raise ValueError(f"{path}: rejection_at requires a sample-relative file")
+        return cls(file, value["line"], value["column"])
+
+
 @dataclass
 class SampleProject:
     directory: Path
@@ -320,6 +361,7 @@ class SampleProject:
     rejection: list[str]
     rejection_any: list[str]
     rejection_casefold: bool
+    rejection_at: RejectionSite | None
     native_rejection: list[str] | None
     bound_targets: list[str]
     has_input: bool
@@ -463,6 +505,7 @@ def load_sample_project(directory: Path, repo: Path) -> SampleProject:
         rejection=rejection,
         rejection_any=rejection_any,
         rejection_casefold=rejection_casefold,
+        rejection_at=RejectionSite.from_manifest(meta, meta_path),
         native_rejection=native_rejection,
         bound_targets=bound_targets,
         has_input=has_input,
@@ -703,6 +746,88 @@ def unjudged_refusal(diagnostics: str) -> str | None:
     return None
 
 
+def source_error_record(line: str, entry: str | None) -> tuple[str, int | None, str] | None:
+    # The CLI echoes its unquoted input. A POSIX filename may contain the
+    # message separator or even text shaped like a stage record.
+    if not line.startswith("error:"):
+        return None
+    fields = line.split(maxsplit=2)
+    detailed = None
+    if entry is not None and len(fields) == 3 and fields[0] == "error:":
+        _, cmd, rest = fields
+        if rest.startswith(entry + ":"):
+            msg = rest[len(entry) + 1 :].lstrip()
+            return map_simple_source_stage(cmd, msg), None, msg
+        if rest.startswith(entry + " "):
+            detailed = SOURCE_ERROR_DETAILS.fullmatch(rest[len(entry) :].lstrip())
+    if detailed is None:
+        detailed = SOURCE_COMPILER_ERR_RE.match(line)
+    if detailed:
+        code = int(detailed["code"])
+        msg = detailed["msg"]
+        return map_source_stage(detailed["stage"].strip(), code, msg), code, msg
+    simple = SOURCE_SIMPLE_ERR_RE.match(line)
+    if simple:
+        msg = simple["msg"]
+        return map_simple_source_stage(simple["cmd"], msg), None, msg
+    return None
+
+
+def rejection_reasons(diagnostics: str, *, source_entry: str | None = None) -> str:
+    """Exclude source locations from sample expectations, as the Rust sample gate does."""
+    messages = []
+    for line in diagnostics.splitlines():
+        stripped = line.lstrip()
+        if source_entry is not None:
+            record = source_error_record(stripped, source_entry)
+            if record:
+                messages.append(record[2])
+                continue
+        if RUST_LOCATION_LINE_RE.fullmatch(stripped):
+            continue
+        if match := RUST_ERROR_LOCATION_RE.match(stripped):
+            line = stripped[match.end() :]
+        messages.append(line)
+    return "\n".join(messages)
+
+
+def judge_rejection(project: SampleProject, diagnostics: str, *, source_entry: str | None = None) -> str | None:
+    reasons = rejection_reasons(diagnostics, source_entry=source_entry)
+    mismatch = match_rejection_fragments(project, reasons)
+    site = project.rejection_at
+    if mismatch or site is None:
+        return mismatch
+
+    # The caller passes a repository-relative entry. A basename alone cannot
+    # distinguish the project file from an import with the same name.
+    paths = {site.diagnostic_file(project.directory), Path(project.rel_path) / site.file}
+    coordinates = f":{site.line}:{site.column}"
+
+    def at_site(position: str) -> bool:
+        return position.endswith(coordinates) and Path(position.removesuffix(coordinates)) in paths
+
+    # A note or warning starts another diagnostic. Its position or wording
+    # cannot complete an error at a different site.
+    for block in re.split(r"(?m)(?=^[ \t]*(?:error|warning|note):)", diagnostics):
+        lines = [line.strip() for line in block.strip().splitlines()]
+        if not lines or not lines[0].startswith("error: "):
+            continue
+        error = lines[0][len("error: "):]
+        inline_end = next((m.end() for m in re.finditer(": ", error) if at_site(error[:m.start()])), None)
+        if inline_end is not None:
+            lines[0] = error[inline_end:]
+        elif not any(
+            at_site(match["position"])
+            for line in lines[1:]
+            if (match := RUST_LOCATION_LINE_RE.fullmatch(line))
+        ):
+            continue
+        block_reasons = rejection_reasons("\n".join(lines), source_entry=source_entry)
+        if match_rejection_fragments(project, block_reasons) is None:
+            return None
+    return f"missing expected rejection at {site.file}:{site.line}:{site.column}"
+
+
 def match_rejection_fragments(project: SampleProject, diagnostics: str) -> str | None:
     if not project.rejection and not project.rejection_any:
         return "intended-invalid sample requires diagnostic expectations"
@@ -756,28 +881,25 @@ RECOGNIZED_COMPILER_STAGES = {
 }
 
 
-def has_recognized_source_diagnostic(stderr_text: str) -> bool:
+def first_source_record(stderr_text: str, entry: str | None) -> tuple[str, int | None, str] | None:
+    # A numbered compiler diagnostic carries the stage used by the comparison
+    # report, even when a simpler error appeared before it.
+    first_simple = None
+    for line in stderr_text.splitlines():
+        record = source_error_record(line.strip(), entry)
+        if record:
+            if record[1] is not None:
+                return record
+            if first_simple is None:
+                first_simple = record
+    return first_simple
+
+
+def has_recognized_source_diagnostic(stderr_text: str, *, entry: str | None = None) -> bool:
     if "Traceback (most recent call last):" in stderr_text:
         return False
-    lines = [
-        line.strip()
-        for line in stderr_text.splitlines()
-        if line.strip() and not line.lstrip().startswith("note:")
-    ]
-    for line in lines:
-        m = SOURCE_COMPILER_ERR_RE.match(line)
-        if m:
-            code = int(m.group("code"))
-            stage = map_source_stage(m.group("stage").strip(), code, m.group("msg").strip())
-            return stage in RECOGNIZED_COMPILER_STAGES
-    for line in lines:
-        m = SOURCE_SIMPLE_ERR_RE.match(line)
-        if m:
-            cmd = m.group("cmd").strip()
-            msg = m.group("msg").strip()
-            stage = map_simple_source_stage(cmd, msg)
-            return stage in RECOGNIZED_COMPILER_STAGES
-    return False
+    record = first_source_record(stderr_text, entry)
+    return record is not None and record[0] in RECOGNIZED_COMPILER_STAGES
 
 
 def parse_source_diagnostic(
@@ -785,33 +907,21 @@ def parse_source_diagnostic(
     exit_code: int | None,
     timed_out: bool,
     default_stage: str = "check",
+    *,
+    entry: str | None = None,
 ) -> tuple[str, int | None, str]:
     if timed_out:
         return default_stage, None, "process timed out"
     if exit_code == 64:
         first = next((l.strip() for l in stderr_text.splitlines() if l.strip()), "usage or unsupported CLI flag")
         return "cli", None, first
-    lines = [
-        line.strip()
-        for line in stderr_text.splitlines()
-        if line.strip() and not line.lstrip().startswith("note:")
-    ]
-    for line in lines:
-        m = SOURCE_COMPILER_ERR_RE.match(line)
-        if m:
-            code = int(m.group("code"))
-            raw_stage = m.group("stage").strip()
-            msg = m.group("msg").strip()
-            stage = map_source_stage(raw_stage, code, msg)
-            return stage, code, msg
-    for line in lines:
-        m = SOURCE_SIMPLE_ERR_RE.match(line)
-        if m:
-            cmd = m.group("cmd").strip()
-            msg = m.group("msg").strip()
-            stage = map_simple_source_stage(cmd, msg)
-            return stage, None, msg
-    first = lines[0] if lines else f"exit {exit_code}"
+    record = first_source_record(stderr_text, entry)
+    if record:
+        return record
+    first = next(
+        (l.strip() for l in stderr_text.splitlines() if l.strip() and not l.lstrip().startswith("note:")),
+        f"exit {exit_code}",
+    )
     return default_stage, None, first
 
 
@@ -1039,7 +1149,7 @@ def evaluate_sample(
         elif r_code != 1:
             r_rej_err = f"expected rejection exit 1, got {r_code}"
         else:
-            r_rej_err = match_rejection_fragments(project, r_diag)
+            r_rej_err = judge_rejection(project, r_diag)
         if r_rej_err is None:
             rust_res["status"] = "rejected"
         else:
@@ -1075,9 +1185,10 @@ def evaluate_sample(
             stage, code, msg = parse_source_diagnostic(o_diag, o_code, False, default_stage="check")
             omega_res.update(status="crash", stage=stage, err_code=code, detail=f"exit {o_code}: {msg}")
         else:
-            stage, code, msg = parse_source_diagnostic(o_diag, o_code, False, default_stage="check")
-            unjudged = unjudged_refusal(o_diag)
-            low_diag = o_diag.lower()
+            stage, code, msg = parse_source_diagnostic(o_diag, o_code, False, entry=rel_source_check)
+            o_reasons = rejection_reasons(o_diag, source_entry=rel_source_check)
+            unjudged = unjudged_refusal(o_reasons)
+            low_diag = o_reasons.lower()
             if stage == "loader" or "arena slab capacity" in low_diag or "pool capacity" in low_diag:
                 omega_res.update(status="capacity_or_loader_fail", stage=stage, err_code=code, detail=msg)
             elif unjudged:
@@ -1087,7 +1198,7 @@ def evaluate_sample(
                     err_code=code,
                     detail=f"refused without a verdict: {unjudged}",
                 )
-            elif not has_recognized_source_diagnostic(o_diag):
+            elif not has_recognized_source_diagnostic(o_diag, entry=rel_source_check):
                 omega_res.update(
                     status="crash",
                     stage=stage,
@@ -1095,7 +1206,7 @@ def evaluate_sample(
                     detail=f"unrecognized exit 1 failure: {msg}",
                 )
             else:
-                o_rej_err = match_rejection_fragments(project, o_diag)
+                o_rej_err = judge_rejection(project, o_diag, source_entry=rel_source_check)
                 if o_rej_err is None:
                     omega_res.update(status="reject_exact", stage=stage, err_code=code, detail=msg)
                 else:

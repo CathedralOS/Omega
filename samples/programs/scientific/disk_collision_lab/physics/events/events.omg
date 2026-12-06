@@ -79,6 +79,6 @@ public machine resolve(lab:@mutable |model|::Lab) {
   lab.disks[lab.second].vy=b.vy+lab.impulse*lab.normal_y/b.mass;
   transition lab.events < 8 {true -> count(lab), _ -> done()}
  }
- machine count(lab:@mutable |model|::Lab) {lab.events=lab.events+1;}
+ machine count(lab:@mutable |model|::Lab) requires lab.events < 8 {lab.events=lab.events+1;}
  machine done() {}
 }

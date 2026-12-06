@@ -71,7 +71,7 @@ public machine implicit(problem: @|model|::Problem, initial: @|model|::Vector, s
     machine retry(problem: @|model|::Problem, initial: @|model|::Vector, step: f64, newton: Newton) -> Newton terminates? {
         transition newton.backtracks < 12 { true -> shrink(problem, initial, step, newton), false -> (newton) }
     }
-    machine shrink(problem: @|model|::Problem, initial: @|model|::Vector, step: f64, newton: Newton) -> Newton terminates? {
+    machine shrink(problem: @|model|::Problem, initial: @|model|::Vector, step: f64, newton: Newton) -> Newton requires newton.backtracks < 12 terminates? {
         mutable next: Newton = newton; next.damping = next.damping * 0.5; next.backtracks = next.backtracks + 1;
         transition { _ -> damp(problem, initial, step, next) }
     }
@@ -79,7 +79,7 @@ public machine implicit(problem: @|model|::Problem, initial: @|model|::Vector, s
         mutable next: Newton = newton; next.value = next.candidate;
         transition next.iteration < 32 { true -> increment(problem, initial, step, next), false -> (next) }
     }
-    machine increment(problem: @|model|::Problem, initial: @|model|::Vector, step: f64, newton: Newton) -> Newton terminates? {
+    machine increment(problem: @|model|::Problem, initial: @|model|::Vector, step: f64, newton: Newton) -> Newton requires newton.iteration < 32 terminates? {
         mutable next: Newton = newton; next.iteration = next.iteration + 1;
         transition { _ -> evaluate_guard(problem, initial, step, next) }
     }

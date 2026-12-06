@@ -217,6 +217,10 @@ impl ItemTable {
         Self::new_with_generation(1)
     }
 
+    pub(crate) fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
+        self.items.reserve(source_bytes / 320);
+    }
+
     pub fn item_count(&self) -> usize {
         self.items.len()
     }

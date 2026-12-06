@@ -961,10 +961,16 @@ fn an_unbound_call_refuses_its_own_machine_and_leaves_the_others_served() {
         .insert(ExpressionNode::Name(TableNamePath::default()));
     let bound = program
         .expression_table
-        .insert(ExpressionNode::Call(call(Default::default(), states[2])));
+        .insert(ExpressionNode::Call(Box::new(call(
+            Default::default(),
+            states[2],
+        ))));
     let unbound = program
         .expression_table
-        .insert(ExpressionNode::Call(call(value, SymbolHandle::invalid())));
+        .insert(ExpressionNode::Call(Box::new(call(
+            value,
+            SymbolHandle::invalid(),
+        ))));
     for ((symbol, state), body) in
         [served, holder, callee]
             .into_iter()
@@ -1023,12 +1029,12 @@ fn an_unbound_call_refuses_its_own_machine_and_leaves_the_others_served() {
         panic!("call expression")
     };
     node.target = crate::source_state::name::Identifier::generated("size_of");
-    node.layout_query = Some(
+    node.layout_query = Some(Box::new(
         crate::source_state::expression::DataLayoutQueryRequest::Type {
             kind: language_core::data_layout_queries::DataLayoutQueryKind::Size,
             operand: Default::default(),
         },
-    );
+    ));
     assert_eq!(deferred(&program).unwrap(), Vec::new());
     let ExpressionNode::Call(node) = program.expression_table.expression_mut(unbound) else {
         panic!("call expression")
@@ -1184,10 +1190,12 @@ fn a_call_names_each_kind_of_declaration_only_in_its_own_call_form() {
 #[test]
 fn an_unbound_call_outside_every_declaration_still_refuses_the_program() {
     let mut program = TypedTrees::default();
-    program.expression_table.insert(ExpressionNode::Call(call(
-        Default::default(),
-        SymbolHandle::invalid(),
-    )));
+    program
+        .expression_table
+        .insert(ExpressionNode::Call(Box::new(call(
+            Default::default(),
+            SymbolHandle::invalid(),
+        ))));
     let error = deferred(&program).unwrap_err();
     assert_eq!(
         error.refusal_kind,
@@ -1296,7 +1304,7 @@ fn a_retained_requirement_needs_its_exact_signature_and_a_namespace_receiver() {
         )));
     let expression = program
         .expression_table
-        .insert(ExpressionNode::Call(call(receiver, requirement)));
+        .insert(ExpressionNode::Call(Box::new(call(receiver, requirement))));
     assert_eq!(
         deferred(&program).unwrap(),
         Vec::new(),

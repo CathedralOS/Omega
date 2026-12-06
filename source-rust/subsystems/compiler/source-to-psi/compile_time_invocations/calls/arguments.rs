@@ -525,7 +525,7 @@ fn fixed_array_elements(
                 elements.push(
                     program
                         .expression_table
-                        .insert(ExpressionNode::Call(entry.clone())),
+                        .insert(ExpressionNode::Call(Box::new(entry.clone()))),
                 );
             }
         } else {

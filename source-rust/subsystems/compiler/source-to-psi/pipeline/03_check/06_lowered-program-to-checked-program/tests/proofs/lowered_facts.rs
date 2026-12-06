@@ -305,7 +305,7 @@ fn a_byte_read_keeps_its_own_measurement_when_the_other_length_is_equal() {
         };
         source.place = right;
     });
-    let Verdict::Unserved(refusal) = verdict else {
+    let Verdict::Refused(refusal) = verdict else {
         panic!("expected a measurement refusal, got {verdict:?}")
     };
     assert_eq!(
@@ -365,7 +365,7 @@ machine nonzero() { mutable cell: Nonzero; peer(@cell); }
     assert_eq!(
         rejection.unestablished,
         [
-            "zeroed storage of a gated type is used before its requires holds: the bounds do not decide the comparison"
+            "zeroed storage of a gated type is used before its requires holds: the instantiated fact is structurally false"
         ]
     );
     // Only `nonzero` is wrong: the same program without it is accepted.
@@ -394,7 +394,7 @@ machine start() -> u8 { let value: Gate<2> = make(); value.code }
     assert_eq!(
         rejection.unestablished,
         [
-            "zeroed storage of a gated type is used before its requires holds: the bounds do not decide the comparison"
+            "zeroed storage of a gated type is used before its requires holds: the instantiated fact is structurally false"
         ]
     );
 }

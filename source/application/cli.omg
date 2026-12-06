@@ -1728,9 +1728,8 @@ machine pol_norm_paths_eq(a: @[u8], as0: u64, al0: u64, b: @[u8], bs0: u64, bl0:
         let a1: u64 = pol_skip_dot_slash(a, as0, ae0);
         let b1: u64 = pol_skip_dot_slash(b, bs0, be0);
         let len: u64 = match ae0 >= a1 { true -> ae0 - a1, _ -> 0 };
-        let ok_b: bool = a1 <= ae0 && a1 <= a.length && b1 <= be0 && b1 <= b.length
-            && len <= a.length - a1 && len <= b.length - b1;
-        transition ok_b && len == (be0 - b1) {
+        transition a1 <= ae0 && a1 <= a.length && b1 <= be0 && b1 <= b.length
+            && len <= a.length - a1 && len <= b.length - b1 && len == (be0 - b1) {
             true -> walk_eq(a, a1, b, b1, len, 0),
             _ -> false
         }
@@ -3473,7 +3472,7 @@ requires end_s <= psrc.length, p <= end_s terminates? {
     let raw_after: u64 = rec_skip_ws_lim(psrc, pe, end_s);
     let after_p: u64 = match raw_after <= end_s { true -> raw_after, _ -> end_s };
     let has_as: bool = end_s >= 3 && after_p <= end_s - 3 && span_eq(psrc, after_p, 2, "as") && (psrc[after_p + 2] == 32 || psrc[after_p + 2] == 9);
-    let uas: u64 = match has_as { true -> rec_skip_ws_lim(psrc, after_p + 3, end_s), _ -> rec_derive_stem_s(psrc, ps, pe) };
+    let uas: u64 = match has_as && end_s >= 3 && after_p <= end_s - 3 { true -> rec_skip_ws_lim(psrc, after_p + 3, end_s), _ -> rec_derive_stem_s(psrc, ps, pe) };
     let uae: u64 = match has_as { true -> rec_scan_id_lim(psrc, uas, end_s), _ -> rec_derive_stem_e(psrc, uas, pe) };
     let ual: u64 = match uae >= uas { true -> uae - uas, _ -> 0 };
     let next_cur: u64 = rec_skip_to_semi(psrc, pe, end_s);
@@ -3548,7 +3547,7 @@ requires cur_pd > 0, cur_pd < 512 terminates? {
     let pd_d: |arena|::Decl = prog.decls[cur_pd];
     transition {
         p0 >= psrc.length || caller_fid == 0 || caller_fid > prog.file_count || caller_fid >= 64 -> cur_pd,
-        has_al -> resolve_alias_bnd(psrc, prog, caller_fid, p0 + 1, pd_d.name_start, pd_d.name_len, cur_pd),
+        has_al && caller_fid > 0 && caller_fid < 64 -> resolve_alias_bnd(psrc, prog, caller_fid, p0 + 1, pd_d.name_start, pd_d.name_len, cur_pd),
         _ -> {
             let loc: u64 = rec_find_bnd_in_fid(psrc, prog, caller_fid, pd_d.name_start, pd_d.name_len, 1);
             match loc > 0 { true -> loc, _ -> cur_pd }
@@ -4081,7 +4080,7 @@ machine bnd_trait_closure_masks(psrc: @[u8], prog: @|arena|::ProgramArena, bdid:
         requires p < lim, lim <= psrc.length, steps < 128 terminates? {
             let is_req: bool = p < 1000000000 && p + 8 <= lim && span_eq(psrc, p, 8, "requires")
                 && (p + 8 == lim || !rec_is_id_byte(psrc[p + 8]));
-            transition is_req {
+            transition is_req && p < 1000000000 {
                 true -> parse_req(psrc, prog, fid, p + 8, lim, steps, q, q_len, acc_std),
                 _ -> {
                     let next_c: u64 = skip_trait_member(psrc, p, lim, 0);

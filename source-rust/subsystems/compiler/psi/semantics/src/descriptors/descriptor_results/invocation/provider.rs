@@ -58,7 +58,7 @@ pub fn provider_invocation(
     declaration: &terminal_psi::BoundaryMachineDeclaration,
     actuals: &[StructuralArgument],
     result: Option<&terminal_psi::StructuralOperationResult>,
-    place_types: &BTreeMap<PlaceId, StructuralTypeId>,
+    place_types: &FlatIdMap<PlaceId, StructuralTypeId>,
 ) -> Option<DescriptorInvocation> {
     provider_invocation_with_write_effect(
         operation,

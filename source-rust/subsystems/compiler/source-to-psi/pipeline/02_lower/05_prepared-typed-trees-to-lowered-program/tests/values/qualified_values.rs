@@ -592,7 +592,10 @@ fn an_unused_domain_alias_checks_its_constituents() {
             "domain i32::Bad = i32::Other; domain i32::Other = i32::Bad;",
             "domain alias cycle",
         ),
-        ("public domain i32::Bad = i32::Left;", "private domain"),
+        (
+            "public domain i32::Bad = i32::Left;",
+            "exposes private declaration",
+        ),
         (
             "domain<T, const N: u8> T::Marker<N>; domain i32::Bad = i32::Marker;",
             "requiring a type or index application",
@@ -900,7 +903,7 @@ fn a_generic_machine_reads_a_carrier_qualified_domain_head() {
     let domain = "domain<const N: u64> u64::AtMost<N> requires self <= N;";
     let signature = format!(
         "{domain}
-        machine upper_bound<const N: u64>(value: u64::AtMost<N>) -> u64 {{ N }}
+        machine upper_bound<const N: u64>(value: u64::AtMost<N>) -> u64 ensures result == N {{ N }}
         machine call() -> u64 ensures result == 256 {{
             let value: u64 in AtMost<256> = 3 as +AtMost<256>;
             upper_bound::<256>(value)
@@ -912,8 +915,38 @@ fn a_generic_machine_reads_a_carrier_qualified_domain_head() {
         "{domain}
         machine capacity<Length, const Capacity: u64>() -> u64
         requires Length == u64::AtMost<Capacity>
+        ensures result == Capacity
         {{ Capacity }}
         machine call() -> u64 ensures result == 257 {{ capacity::<u64 in AtMost<257> >() }}"
     );
     Program::of(&equation).judged(|_| {}).accepted();
+}
+
+#[test]
+fn a_linear_bounded_domain_accepts_linear_carriers_and_rejects_others() {
+    let header = "domain<T [linear]> T::MustConsume;
+        data Ticket [linear] { bits: u8; }
+        data AffineBox { bits: u8; }
+        data CopyBox [copy] { bits: u8; }";
+    let valid = Program::of(&format!(
+        "{header}
+        machine tag(t: Ticket) -> Ticket in MustConsume {{ (move t) as +MustConsume }}
+        machine finish(t: Ticket in MustConsume) {{ let plain: Ticket = (move t) as -MustConsume; let {{ bits }} = move plain; }}"
+    ));
+    valid.judged(|_| {}).accepted();
+
+    for source in [
+        "machine bad(x: u32 in MustConsume) {}",
+        "machine bad(x: AffineBox in MustConsume) {}",
+        "machine bad(x: CopyBox in MustConsume) {}",
+    ] {
+        let input = format!("{header} {source}");
+        let Err(refusal) = Program::try_of(&[("product/main.omg", &input)]) else {
+            panic!("accepted {source}");
+        };
+        assert!(
+            refusal.message.contains("only a `linear` carrier"),
+            "{refusal:?}"
+        );
+    }
 }

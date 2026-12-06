@@ -20,7 +20,7 @@ fn an_unused_generic_record_cannot_discard_its_unknown_field() {
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains(
-            "normal edge cannot implicitly dispose storage without an authorized disposition"
+            "a linear value is still held when this path leaves its storage, and nothing consumes it"
         ),
         "{report}"
     );

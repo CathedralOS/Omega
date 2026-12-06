@@ -685,3 +685,58 @@ fn nested_transitions_preserve_monotone_parameter_bounds_in_ensures() {
         "decrementing s must not prove result >= s: {negative:?}"
     );
 }
+
+#[test]
+fn single_arrival_domain_drop_keeps_parameter_identity_after_predecessor_join_weakens() {
+    let source = r#"
+        use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+        public machine number(value: i64 in |numeric_policy|::Wrapping)
+        terminates?
+        {
+            transition { _ -> digits(value, 1000000000000000000i64 as + |numeric_policy|::Wrapping, false) }
+            machine digits(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool)
+            terminates?
+            requires (divisor as - |numeric_policy|::Wrapping) >= 1
+            {
+                let digit: i64 in |numeric_policy|::Wrapping = value / divisor;
+                transition (digit as - |numeric_policy|::Wrapping) != 0 || started || (divisor as - |numeric_policy|::Wrapping) == 1 {
+                    true -> emit(value, divisor, digit),
+                    false -> advance(value, divisor, false)
+                }
+            }
+            machine emit(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, digit: i64 in |numeric_policy|::Wrapping)
+            terminates?
+            requires (divisor as - |numeric_policy|::Wrapping) >= 1
+            {
+                transition { _ -> advance(value % divisor, divisor, true) }
+            }
+            machine advance(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool) terminates? {
+                transition (divisor as - |numeric_policy|::Wrapping) >= 10 {
+                    true -> digits(value, divisor / 10, started),
+                    false -> done()
+                }
+            }
+            machine done() {}
+        }
+    "#;
+    let positive = judged_with_core(source);
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "guard divisor >= 10 must prove wrapping divisor / 10 >= 1 across domain-drop block: {positive:?}"
+    );
+
+    let broken = source.replace(
+        "(divisor as - |numeric_policy|::Wrapping) >= 10",
+        "(divisor as - |numeric_policy|::Wrapping) >= 9",
+    );
+    let negative = judged_with_core(&broken);
+    assert!(
+        negative
+            .iter()
+            .any(|verdict| !matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "guard divisor >= 9 must not prove divisor / 10 >= 1: {negative:?}"
+    );
+}

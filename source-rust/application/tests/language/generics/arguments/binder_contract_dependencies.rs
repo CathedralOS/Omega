@@ -1388,7 +1388,7 @@ reaches none
 crashes? Trap
 terminates? {
     transition value == 0u64 { true -> bad(), false -> ok(value) }
-    machine bad() -> u64 crashes? Trap { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
     machine ok(v: u64) -> u64 requires v < 100u64 ensures result == v + 1u64 { v + 1u64 }
 }
 

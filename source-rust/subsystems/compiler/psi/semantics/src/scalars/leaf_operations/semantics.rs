@@ -4,7 +4,6 @@ use crate::{
     ScalarLeafOperandShape, ScalarLeafResultShape, operation_semantic_row,
 };
 use semantic_vocabulary::{IntegerValue, Proposition, ScalarTerm, ScalarType, ValueId};
-use std::collections::BTreeMap;
 use terminal_psi::{Operation, OperationKind};
 
 /// The scalar type of each value the scalar-leaf semantics reads. A
@@ -12,12 +11,6 @@ use terminal_psi::{Operation, OperationKind};
 /// need not build a map keyed by value identity to ask.
 pub trait ValueTypes {
     fn value_type(&self, value: ValueId) -> Option<ScalarType>;
-}
-
-impl ValueTypes for BTreeMap<ValueId, ScalarType> {
-    fn value_type(&self, value: ValueId) -> Option<ScalarType> {
-        self.get(&value).copied()
-    }
 }
 
 impl ValueTypes for arena::IdTable<ValueId, ScalarType> {

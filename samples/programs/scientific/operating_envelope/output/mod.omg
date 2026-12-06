@@ -23,14 +23,14 @@ invokes |console|::Console terminates?
             _ -> done()
         }
     }
-    machine quotient(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates? {
+    machine quotient(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) requires divisor > 0 terminates? {
         let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
         transition digit != 0 || started || divisor == 1 {
             true -> emit(value, divisor, digit),
             _ -> digits(value, divisor / 10, false)
         }
     }
-    machine emit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, digit: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine emit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, digit: i32 in |numeric_policy|::Wrapping) requires divisor > 0 terminates? {
         |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
         transition divisor > 1 {
             true -> digits(value % divisor, divisor / 10, true),
@@ -86,7 +86,7 @@ invokes |console|::Console terminates?
             _ -> done()
         }
     }
-    machine emit_vertex(envelope: @|mod|::Envelope, index: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine emit_vertex(envelope: @|mod|::Envelope, index: i32 in |numeric_policy|::Wrapping) requires index >= 0 && index < 32 terminates? {
         |console|::Console::write("vertex "); integer(index as - |numeric_policy|::Wrapping); |console|::Console::write_byte(32);
         micro(envelope.x[index as - |numeric_policy|::Wrapping]); |console|::Console::write_byte(32); micro(envelope.y[index as - |numeric_policy|::Wrapping]); |console|::Console::write_byte(10);
         transition { _ -> certificate(envelope, index, 0 as + |numeric_policy|::Wrapping) }
@@ -105,7 +105,7 @@ invokes |console|::Console terminates?
         envelope: @|mod|::Envelope,
         vertex: i32 in |numeric_policy|::Wrapping,
         constraint: i32 in |numeric_policy|::Wrapping
-    ) terminates? {
+    ) requires vertex >= 0 && vertex < 32 && constraint >= 0 && constraint < 8 terminates? {
         let residual: f64 = envelope.a[constraint as - |numeric_policy|::Wrapping] * envelope.x[vertex as - |numeric_policy|::Wrapping]
                          + envelope.b[constraint as - |numeric_policy|::Wrapping] * envelope.y[vertex as - |numeric_policy|::Wrapping] - envelope.limit[constraint as - |numeric_policy|::Wrapping];
         |console|::Console::write("certificate "); integer(vertex as - |numeric_policy|::Wrapping); |console|::Console::write_byte(32);

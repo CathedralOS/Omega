@@ -33,7 +33,7 @@ machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::Pr
             _ -> invalid(main)
         }
     }
-    machine store(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping, value: i32) terminates? blocks? {
+    machine store(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping, value: i32) requires count >= 0 && count < 25 terminates? blocks? {
         raster.heights[count as - |numeric_policy|::Wrapping] = (value as + |numeric_policy|::Wrapping) - 48;
         transition { _ -> blocks? read(main, raster, count + 1) }
     }

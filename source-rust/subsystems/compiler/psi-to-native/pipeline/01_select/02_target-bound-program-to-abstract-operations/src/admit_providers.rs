@@ -8,7 +8,6 @@ use provider_admission::{
     admit_native_providers, prepare_source_evaluated_bindings, realization_error,
 };
 use semantic_vocabulary::BoundaryMachineId;
-use std::collections::BTreeSet;
 use target_bound_program::PreparedNativeExecution;
 use target_bound_proposal::TerminalNativeRealizationProposal;
 use terminal_codec::CanonicalTerminalArtifact;
@@ -180,12 +179,13 @@ pub fn admit_prepared_native_realization<'execution>(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
             ]
         })?;
-    let executed_boundaries: BTreeSet<BoundaryMachineId> = input
+    let mut executed_boundaries: Vec<BoundaryMachineId> = input
         .plan()
         .boundary_machines
         .iter()
         .map(|boundary| boundary.id)
         .collect();
+    executed_boundaries.sort_unstable();
     let settlements = request
         .providers
         .settlements
@@ -217,7 +217,7 @@ pub fn admit_prepared_native_realization<'execution>(
                 })
                 .peekable();
             matching.peek().is_none()
-                || matching.any(|boundary| executed_boundaries.contains(&boundary.id))
+                || matching.any(|boundary| executed_boundaries.binary_search(&boundary.id).is_ok())
         })
         .collect::<Vec<_>>();
     let (native_callbacks, installed_interrupts) = if request.providers.native_callbacks.is_empty()
@@ -225,7 +225,7 @@ pub fn admit_prepared_native_realization<'execution>(
     {
         (Vec::new(), Vec::new())
     } else {
-        let plan_boundary_call_ops: BTreeSet<_> = input
+        let mut plan_boundary_call_ops: Vec<_> = input
             .plan()
             .functions
             .iter()
@@ -241,7 +241,8 @@ pub fn admit_prepared_native_realization<'execution>(
                     })
             })
             .collect();
-        let module_boundary_call_ops: BTreeSet<_> = input
+        plan_boundary_call_ops.sort_unstable();
+        let mut module_boundary_call_ops: Vec<_> = input
             .context()
             .module()
             .machines
@@ -256,9 +257,14 @@ pub fn admit_prepared_native_realization<'execution>(
                 })
             })
             .collect();
+        module_boundary_call_ops.sort_unstable();
         let in_scope = |machine, operation| {
-            plan_boundary_call_ops.contains(&(machine, operation))
-                || !module_boundary_call_ops.contains(&(machine, operation))
+            plan_boundary_call_ops
+                .binary_search(&(machine, operation))
+                .is_ok()
+                || module_boundary_call_ops
+                    .binary_search(&(machine, operation))
+                    .is_err()
         };
         let native_callbacks = request
             .providers

@@ -82,6 +82,13 @@ impl FlowAdapter<'_> {
             }
             Terminator::Crash { .. } | Terminator::EliminateEmpty { .. } => {}
             Terminator::ExternalCompletion {
+                boundary,
+                kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                arguments,
+                structural_arguments,
+                ..
+            } if self.is_scalar_process_exit(*boundary, arguments, structural_arguments) => {}
+            Terminator::ExternalCompletion {
                 structural_arguments,
                 ..
             }
@@ -445,6 +452,47 @@ impl FlowAdapter<'_> {
             self.graph.normal_exits.push(position);
         }
         Some(())
+    }
+
+    /// A canonical `ProcessExit` completion with only non-address scalar
+    /// operands ends the execution domain without returning or reaching any
+    /// caller structural storage. Keep any structural operand or mismatched
+    /// boundary conservative so `adapt_terminal_invocation` marks it unresolved.
+    fn is_scalar_process_exit(
+        &self,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+        arguments: &[ValueId],
+        structural_arguments: &[StructuralArgument],
+    ) -> bool {
+        if !structural_arguments.is_empty() {
+            return false;
+        }
+        let Some(declaration) = exactly_one(
+            self.module.interfaces.boundary_machines.iter(),
+            |declaration| declaration.id == boundary,
+        ) else {
+            return false;
+        };
+        if declaration.completion
+            != terminal_psi::BoundaryCompletion::External(
+                semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+            )
+            || !declaration.structural_parameters.is_empty()
+            || declaration.attachment.is_some()
+            || arguments.len() != declaration.scalar_parameters.len()
+        {
+            return false;
+        }
+        let value_types = self.scalar_value_types();
+        arguments
+            .iter()
+            .zip(&declaration.scalar_parameters)
+            .all(|(actual, declared)| {
+                matches!(
+                    declared,
+                    semantic_vocabulary::ScalarType::Integer(integer) if !integer.is_address()
+                ) && value_types.unique_type(*actual) == Some(*declared)
+            })
     }
 
     fn adapt_terminal_invocation(

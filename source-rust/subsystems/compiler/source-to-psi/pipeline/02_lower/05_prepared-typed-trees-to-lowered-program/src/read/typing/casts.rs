@@ -1,4 +1,3 @@
-use crate::read::refuse_at;
 /*
 Keep carrier conversion separate from changes to a value's qualification.
 Domain-only casts preserve the same value and carrier, with shared accounting
@@ -24,7 +23,7 @@ use crate::body::{
     DomainInstance, DomainSet, Expression, ExpressionKind, Policy, Qualification, ValueType,
 };
 use crate::read::{Program, Slot};
-use crate::{SourceOrigin, Unserved, reject};
+use crate::{SourceOrigin, reject};
 
 fn foreign(id: MachineId, what: impl Into<String>) -> terminal_check_tables::Refusal {
     terminal_check_tables::Refusal {
@@ -507,9 +506,11 @@ impl Program<'_> {
                 ));
             };
             if !from.can_widen_to(to) && !from.can_exact_cast_to(to) {
-                return Err(refuse_at(
+                return Err(reject(
                     id,
-                    Unserved::Expression("cast with no exact conversion"),
+                    source,
+                    "this carrier cast has no exact conversion between its operand and target \
+                     scalar types",
                 ));
             }
             Expression {

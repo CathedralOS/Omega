@@ -560,12 +560,12 @@ fn prepared_statement_calls_keep_retained_body_storage_shared() {
     };
     let statements = program
         .statement_table
-        .insert_statements([StatementNode::Call(
+        .insert_statements([StatementNode::Call(Box::new(
             crate::source_state::statement::TableCall {
                 target_symbol: target,
                 ..Default::default()
             },
-        )]);
+        ))]);
     let states = program
         .tables
         .machine_states
@@ -1225,6 +1225,7 @@ fn closed_call_families_refuse_missing_incompatible_access_domains_and_ambiguity
             trait RequiredScope {
                 machine scoped(value: u32) -> u32;
                 machine scoped(value: u64) -> u64;
+                machine forward_u64(value: u64) -> u64 { scoped(value) }
                 machine forward(value: bool) -> bool { scoped(value) }
                 machine broken() { undeclared_in_default(); }
             }
@@ -1254,12 +1255,12 @@ fn closed_call_families_refuse_missing_incompatible_access_domains_and_ambiguity
         .expect("retain real unavailable source calls");
     // Defaults enter the ordinary machine path through an actual selected
     // implementation. An unused trait template has no typed body to inspect.
-    let mut required_call = None;
+    let mut required_calls = Vec::new();
     let mut unknown_call = None;
     for (handle, node) in program.expression_table.iter_expressions() {
         if let ExpressionNode::Call(call) = node {
             match call.target.as_str() {
-                "scoped" => required_call = Some(call.target_symbol),
+                "scoped" => required_calls.push((handle, call.target_symbol)),
                 "undeclared_in_default" => {
                     unknown_call = Some(program.expression_table.source_span(handle))
                 }
@@ -1278,7 +1279,7 @@ fn closed_call_families_refuse_missing_incompatible_access_domains_and_ambiguity
             }
         }
     }
-    let required_target = required_call.expect("actual trait-default call");
+    assert_eq!(required_calls.len(), 2, "both trait-default scoped calls");
     let implementation = program
         .conformances()
         .iter()
@@ -1289,6 +1290,27 @@ fn closed_call_families_refuse_missing_incompatible_access_domains_and_ambiguity
                 .is_some_and(|name| name.as_str() == "ActualScope")
         })
         .expect("actual named implementation prepares the default");
+    let matched_targets: Vec<_> = required_calls
+        .iter()
+        .filter(|(_, target)| target.is_valid())
+        .copied()
+        .collect();
+    let unmatched_targets: Vec<_> = required_calls
+        .iter()
+        .filter(|(_, target)| !target.is_valid())
+        .copied()
+        .collect();
+    assert_eq!(
+        matched_targets.len(),
+        1,
+        "only forward_u64 matches an ActualScope::scoped overload"
+    );
+    assert_eq!(
+        unmatched_targets.len(),
+        1,
+        "forward(bool) must not escape to outer scoped(bool) or pick scoped(u32)"
+    );
+    let required_target = matched_targets[0].1;
     let selected = implementation
         .rows
         .iter()
@@ -1305,6 +1327,30 @@ fn closed_call_families_refuse_missing_incompatible_access_domains_and_ambiguity
     assert!(
         !requirement.is_default,
         "the original scoped headers remain bodyless"
+    );
+    let selected_machine = program
+        .machine_by_symbol(selected.realization_machine)
+        .expect("selected realization machine");
+    let selected_state = program
+        .machine_states(selected_machine)
+        .first()
+        .expect("selected realization state");
+    let return_symbol = program
+        .type_reference_table
+        .type_symbol(selected_state.return_type);
+    assert_eq!(
+        program.symbols.name(return_symbol),
+        "u64",
+        "forward_u64 must select the u64 overload, not u32"
+    );
+    let mismatch_span = program.expression_table.source_span(unmatched_targets[0].0);
+    assert!(
+        program.deferred_refusals.iter().any(|row| {
+            row.source_span == mismatch_span
+                && row.request
+                    == crate::source_state::deferred_refusals::DeferredRequest::UnresolvedCallTarget
+        }),
+        "mismatched trait-default call stays unresolved without escaping to outer overloads"
     );
     let unknown = unknown_call.expect("actual unknown name in a default body");
     assert!(

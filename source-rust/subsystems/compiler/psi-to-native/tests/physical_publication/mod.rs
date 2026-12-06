@@ -186,32 +186,30 @@ fn emit_body_with_target<'execution>(
         &other_frame_plan(&frame_plan),
     ));
     let audit_frame = retain_native_stage_inputs.then(|| bound.stage.program().frame.frame.clone());
-    let (original, projection) = crate::driver::compile_body::encode_physical_body(
-        bound,
-        &observation,
-    )
-    .and_then(|encoded| {
-        let original = encoded.original_encoding_weak();
-        let body = crate::driver::compile_body::layout_encoded_body(encoded, &observation)?;
-        assert_eq!(
-            original.upgrade().is_some(),
-            retain_native_stage_inputs,
-            "ordinary placement releases the encoded instruction program before building an object"
-        );
-        let projection = crate::driver::compile_body::construct_body_object(body)?;
-        Ok((original, projection))
-    })
-    .unwrap_or_else(|error| match error {
-        crate::driver::compile_body::BodyEmissionError::Physical(error) => {
-            panic!("constant encoding: {error}")
-        }
-        crate::driver::compile_body::BodyEmissionError::Installation(error) => {
-            panic!("constant installation: {error}")
-        }
-        crate::driver::compile_body::BodyEmissionError::Object(errors) => {
-            panic!("constant publication: {errors:?}")
-        }
-    });
+    let (original, projection) =
+        crate::driver::compile_body::encode_physical_body(bound, &observation)
+            .and_then(|encoded| {
+                let original = encoded.original_encoding_weak();
+                let projection =
+                    crate::driver::compile_body::publish_encoded_body(encoded, &observation)?;
+                assert_eq!(
+                    original.upgrade().is_some(),
+                    retain_native_stage_inputs,
+                    "ordinary publication releases the encoded instruction program"
+                );
+                Ok((original, projection))
+            })
+            .unwrap_or_else(|error| match error {
+                crate::driver::compile_body::BodyEmissionError::Physical(error) => {
+                    panic!("constant encoding: {error}")
+                }
+                crate::driver::compile_body::BodyEmissionError::Installation(error) => {
+                    panic!("constant installation: {error}")
+                }
+                crate::driver::compile_body::BodyEmissionError::Object(errors) => {
+                    panic!("constant publication: {errors:?}")
+                }
+            });
     assert_eq!(
         original.upgrade().is_some(),
         retain_native_stage_inputs,
@@ -912,7 +910,7 @@ fn object_publication_rejects_placed_code_from_a_different_program() {
         .unwrap();
     assert!(identify(&other, Arc::clone(&encoding.frame)).is_err());
     assert!(
-        function_layout::validate_optimized_fixed_frame_text_section(
+        placement::validate_optimized_fixed_frame_text_section(
             object.source(),
             boundary.fragment_source().frame_application_for_audit(),
         )

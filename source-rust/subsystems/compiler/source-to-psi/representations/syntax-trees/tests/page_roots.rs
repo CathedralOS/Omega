@@ -31,3 +31,48 @@ fn adopting_a_page_preserves_its_constant_extent_roots() {
         ExpressionNode::Integer(_)
     ));
 }
+
+#[test]
+fn reserving_from_source_bytes_preserves_counts_and_page_adoption() {
+    let mut empty = SyntaxTrees::new_with_generation(SourceId(1), 1);
+    empty.reserve_for_source_bytes(0);
+    assert_eq!(empty.syntax_node_count(), 0);
+    assert_eq!(empty.page_count(), 1);
+
+    let mut page = SyntaxTrees::new_with_generation(SourceId(2), 2);
+    page.reserve_for_source_bytes(32 * 1024);
+    assert_eq!(page.syntax_node_count(), 0);
+    let expr = page
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(42)));
+    assert_eq!(expr.generation(), 2);
+    assert_eq!(page.syntax_node_count(), 1);
+
+    empty.adopt_page(page);
+    assert_eq!(empty.syntax_node_count(), 1);
+    assert_eq!(empty.page_count(), 2);
+    assert!(matches!(
+        empty.expressions.expression(expr),
+        ExpressionNode::Integer(literal) if literal.value_i64() == Some(42)
+    ));
+}
+
+#[test]
+fn syntax_tree_nodes_stay_compact() {
+    use std::mem::size_of;
+    assert!(
+        size_of::<ExpressionNode>() <= 128,
+        "syntax::ExpressionNode grew to {} bytes",
+        size_of::<ExpressionNode>()
+    );
+    assert!(
+        size_of::<syntax_trees::statement::StatementNode>() <= 96,
+        "syntax::StatementNode grew to {} bytes",
+        size_of::<syntax_trees::statement::StatementNode>()
+    );
+    assert!(
+        size_of::<syntax_trees::types::TypeReferenceNode>() <= 88,
+        "syntax::TypeReferenceNode grew to {} bytes",
+        size_of::<syntax_trees::types::TypeReferenceNode>()
+    );
+}

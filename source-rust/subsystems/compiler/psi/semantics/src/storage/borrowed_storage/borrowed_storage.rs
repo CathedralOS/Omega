@@ -7,11 +7,11 @@ pub use write_frames::{
 };
 
 use semantic_vocabulary::{BlockId, PlaceId, ValueId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use terminal_psi::StructuralPathSegment;
 
 pub type Position = (BlockId, u32);
-pub(crate) type AliasSources = BTreeMap<PlaceId, Vec<(PlaceId, Projection)>>;
+pub(crate) type AliasSources = Vec<(PlaceId, Vec<(PlaceId, Projection)>)>;
 
 /// Writable referents carried by a call argument, split into exact static
 /// paths and writable `ElementView` descriptors, whose elements and anything
@@ -2007,17 +2007,22 @@ impl Region {
 
 pub fn resolve(aliases: &AliasSources, root: PlaceId, projection: Projection) -> Vec<Region> {
     let mut result = Vec::new();
-    let mut pending = vec![(root, projection, BTreeSet::new())];
+    let mut pending = vec![(root, projection, Vec::<PlaceId>::new())];
     let mut expanded = BTreeSet::new();
     while let Some((place, projection, mut visited)) = pending.pop() {
-        if !visited.insert(place) {
+        if visited.contains(&place) {
             continue;
         }
+        visited.push(place);
         let key = (place, projection.clone());
         if !expanded.insert(key) {
             continue;
         }
-        match aliases.get(&place) {
+        match aliases
+            .iter()
+            .find(|(alias, _)| *alias == place)
+            .map(|(_, sources)| sources)
+        {
             Some(sources) => {
                 for (source, prefix) in sources {
                     pending.push((*source, prefix.then(&projection), visited.clone()));

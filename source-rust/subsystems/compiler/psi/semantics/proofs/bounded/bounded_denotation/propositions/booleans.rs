@@ -47,6 +47,7 @@ impl Denotation {
                     cur = left;
                     continue 'enter;
                 }
+                ScalarTerm::IeeeFloatLiteral(value) => self.ieee_float_literal_term(*value)?,
                 _ => {
                     if let Some(rel) = self.integer_relation_term(cur)? {
                         rel
@@ -127,7 +128,7 @@ impl Denotation {
         }
         let mut rem = MAX_ELABORATION_NODES;
         Ok(self
-            .boolean_goal_case(pl, pr, goal, &mut rem)?
+            .boolean_goal_case_with_hyps(pl, pr, goal, !require_two_goal, &[], &mut rem)?
             .map(|f| self.app(f, ev)))
     }
 
@@ -217,11 +218,216 @@ impl Denotation {
         Some(self.app(elim, ev))
     }
 
-    pub(super) fn boolean_goal_case(
+    fn integer_compare_atom_parts(
+        &self,
+        atom: TermHandle,
+    ) -> Option<(u32, TermHandle, TermHandle)> {
+        let Term::Apply {
+            function,
+            argument: right,
+        } = self.arena.get(atom)
+        else {
+            return None;
+        };
+        let Term::Apply {
+            function: head,
+            argument: left,
+        } = self.arena.get(function)
+        else {
+            return None;
+        };
+        let Term::Constant { declaration, .. } = self.arena.get(head) else {
+            return None;
+        };
+        self.is_integer_compare_bool(declaration)
+            .then_some((declaration, left, right))
+    }
+
+    fn compare_branch_hypothesis(
+        &mut self,
+        decl: u32,
+        left: TermHandle,
+        right: TermHandle,
+        is_one: bool,
+        eq_ev: TermHandle,
+    ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
+        let (core, _, ops, cmp) = self.integer_compare_laws()?;
+        let int = self.constant(core.int);
+        let lt_fn = self.constant(core.int_lt);
+        let le_fn = self.constant(core.int_le);
+        let (rel_ty, lemma) = if decl == ops.int_eq_bool {
+            if is_one {
+                (self.id(int, left, right), ops.int_eq_bool_true_to_eq)
+            } else {
+                let lt_lr = self.arena.apply_binary(lt_fn, left, right);
+                let lt_rl = self.arena.apply_binary(lt_fn, right, left);
+                (self.tagged_sum(lt_lr, lt_rl), cmp.int_eq_bool_false_to_ne)
+            }
+        } else if decl == ops.int_lt_bool {
+            if is_one {
+                (
+                    self.arena.apply_binary(lt_fn, left, right),
+                    cmp.int_lt_bool_true_to_lt,
+                )
+            } else {
+                (
+                    self.arena.apply_binary(le_fn, right, left),
+                    cmp.int_lt_bool_false_to_le,
+                )
+            }
+        } else if decl == ops.int_le_bool {
+            if is_one {
+                (
+                    self.arena.apply_binary(le_fn, left, right),
+                    cmp.int_le_bool_true_to_le,
+                )
+            } else {
+                (
+                    self.arena.apply_binary(lt_fn, right, left),
+                    cmp.int_le_bool_false_to_lt,
+                )
+            }
+        } else {
+            return Ok(None);
+        };
+        let head = self.constant(lemma);
+        let rel_ev = self.arena.apply_arguments(head, &[left, right, eq_ev]);
+        Ok(Some((rel_ty, rel_ev)))
+    }
+
+    fn match_leaf_hyp(
+        &mut self,
+        hty: TermHandle,
+        hev: TermHandle,
+        goal: TermHandle,
+    ) -> Option<TermHandle> {
+        if self.arena.structurally_equal(hty, goal) {
+            return Some(hev);
+        }
+        if let (Some((hc, hl, hr)), Some((gc, gl, gr))) =
+            (self.identity_parts(hty), self.identity_parts(goal))
+            && self.arena.structurally_equal(hc, gc)
+            && self.arena.structurally_equal(hl, gr)
+            && self.arena.structurally_equal(hr, gl)
+        {
+            return Some(self.symmetry(hc, hl, hr, hev));
+        }
+        if let (Some((_, hz, ho)), Some((_, gz, go))) =
+            (self.tagged_sum_parts(hty), self.tagged_sum_parts(goal))
+            && self.arena.structurally_equal(hz, go)
+            && self.arena.structurally_equal(ho, gz)
+        {
+            let swapped = self.tagged_sum(ho, hz);
+            let (tag, payload) = (self.fst(hev), self.snd(hev));
+            let h0 = self.var(0);
+            let zb = self.pair(self.two_one, h0);
+            let zb = self.lam(hz, zb);
+            let ob = self.pair(self.two_zero, h0);
+            let ob = self.lam(ho, ob);
+            let fam_motive = self.lam(self.two, self.type_zero);
+            let t0 = self.var(0);
+            let fam = self.case_two(fam_motive, hz, ho, t0);
+            let sswapped = shift(&mut self.arena, swapped, 0, 1);
+            let body = self.pi(fam, sswapped);
+            let cm = self.lam(self.two, body);
+            let elim = self.case_two(cm, zb, ob, tag);
+            return Some(self.app(elim, payload));
+        }
+        None
+    }
+
+    fn inhabit_from_hyps(
+        &mut self,
+        goal: TermHandle,
+        hyps: &[(TermHandle, TermHandle)],
+        rem: &mut u64,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let Some(r) = rem.checked_sub(1) else {
+            return Ok(None);
+        };
+        *rem = r;
+        if let Some(inh) = self.boolean_leaf_inhabitant(goal, rem)? {
+            return Ok(Some(inh));
+        }
+        for &(hty, hev) in hyps {
+            if let Some(ev) = self.match_leaf_hyp(hty, hev, goal) {
+                return Ok(Some(ev));
+            }
+        }
+        // Unpack any disjunction hypothesis (e.g. `a < b \/ b < a` from `int_eq_bool = 0`)
+        // so its disjuncts can inhabit flattened multi-way goal disjunctions.
+        for (idx, &(hty, hev)) in hyps.iter().enumerate() {
+            if let Some((m, z, o)) = self.tagged_sum_parts(hty) {
+                let mut rest_shifted: Vec<(TermHandle, TermHandle)> = hyps
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, _)| i != idx)
+                    .map(|(_, &(ty, ev))| (ty, shift(&mut self.arena, ev, 0, 1)))
+                    .collect();
+                let mut z_hyps = rest_shifted.clone();
+                z_hyps.push((z, self.var(0)));
+                let Some(zb_body) = self.inhabit_from_hyps(goal, &z_hyps, rem)? else {
+                    continue;
+                };
+                rest_shifted.push((o, self.var(0)));
+                let Some(ob_body) = self.inhabit_from_hyps(goal, &rest_shifted, rem)? else {
+                    continue;
+                };
+                let zb = self.lam(z, zb_body);
+                let ob = self.lam(o, ob_body);
+                let t0 = self.var(0);
+                let fam = self.case_two(m, z, o, t0);
+                let sgoal = shift(&mut self.arena, goal, 0, 2);
+                let body = self.pi(fam, sgoal);
+                let cm = self.lam(self.two, body);
+                let (tag, payload) = (self.fst(hev), self.snd(hev));
+                let elim = self.case_two(cm, zb, ob, tag);
+                return Ok(Some(self.app(elim, payload)));
+            }
+        }
+        if let Some((_, z, o)) = self.tagged_sum_parts(goal) {
+            if let Some(ez) = self.inhabit_from_hyps(z, hyps, rem)? {
+                return Ok(Some(self.pair(self.two_zero, ez)));
+            }
+            if let Some(eo) = self.inhabit_from_hyps(o, hyps, rem)? {
+                return Ok(Some(self.pair(self.two_one, eo)));
+            }
+            return Ok(None);
+        }
+        if let Term::Sigma { domain, codomain } = self.arena.get(goal)
+            && !self.occurs_free(codomain, 0)
+        {
+            let Some(ed) = self.inhabit_from_hyps(domain, hyps, rem)? else {
+                return Ok(None);
+            };
+            let Some(ec) = self.inhabit_from_hyps(codomain, hyps, rem)? else {
+                return Ok(None);
+            };
+            return Ok(Some(self.pair(ed, ec)));
+        }
+        if let Term::Pi { domain, codomain } = self.arena.get(goal)
+            && !self.occurs_free(codomain, 0)
+        {
+            let mut ext: Vec<(TermHandle, TermHandle)> = hyps
+                .iter()
+                .map(|&(hty, hev)| (hty, shift(&mut self.arena, hev, 0, 1)))
+                .collect();
+            ext.push((domain, self.var(0)));
+            let Some(body) = self.inhabit_from_hyps(codomain, &ext, rem)? else {
+                return Ok(None);
+            };
+            return Ok(Some(self.lam(domain, body)));
+        }
+        Ok(None)
+    }
+
+    fn boolean_goal_case_with_hyps(
         &mut self,
         pl: TermHandle,
         pr: TermHandle,
         goal: TermHandle,
+        allow_convoy: bool,
+        hyps: &[(TermHandle, TermHandle)],
         rem: &mut u64,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let evals = [pl, pr].map(|t| self.boolean_eval(t, rem));
@@ -236,6 +442,75 @@ impl Denotation {
             })
             .or_else(|| self.first_boolean_atom(goal, rem));
         if let Some(atom) = atom {
+            if allow_convoy && let Some((decl, left, right)) = self.integer_compare_atom_parts(atom)
+            {
+                // Convoy pattern: bind `h : Id Two atom t` so each branch carries
+                // the checked integer relation for `atom = 0` or `atom = 1`.
+                let (Some(apl), Some(apr), Some(ag)) = (
+                    self.rewrite_atom(pl, atom, 1, AtomRewrite::Binder, rem),
+                    self.rewrite_atom(pr, atom, 1, AtomRewrite::Binder, rem),
+                    self.rewrite_atom(goal, atom, 2, AtomRewrite::Binder, rem),
+                ) else {
+                    return Ok(None);
+                };
+                let t0 = self.var(0);
+                let h_ty = self.id(self.two, atom, t0);
+                let p_ty = self.id(self.two, apl, apr);
+                let inner = self.pi(p_ty, ag);
+                let body = self.pi(h_ty, inner);
+                let motive = self.lam(self.two, body);
+                let shifted_hyps: Vec<(TermHandle, TermHandle)> = hyps
+                    .iter()
+                    .map(|&(hty, hev)| (hty, shift(&mut self.arena, hev, 0, 1)))
+                    .collect();
+                let mut hyps0 = shifted_hyps.clone();
+                let h0_ty = self.id(self.two, atom, self.two_zero);
+                let h0_var = self.var(0);
+                if let Some(rel0) =
+                    self.compare_branch_hypothesis(decl, left, right, false, h0_var)?
+                {
+                    hyps0.push(rel0);
+                }
+                let Some(inner_zb) = self.instantiated_goal_case_with_hyps(
+                    pl,
+                    pr,
+                    goal,
+                    atom,
+                    self.two_zero,
+                    allow_convoy,
+                    &hyps0,
+                    rem,
+                )?
+                else {
+                    return Ok(None);
+                };
+                let zb = self.lam(h0_ty, inner_zb);
+                let mut hyps1 = shifted_hyps;
+                let h1_ty = self.id(self.two, atom, self.two_one);
+                let h1_var = self.var(0);
+                if let Some(rel1) =
+                    self.compare_branch_hypothesis(decl, left, right, true, h1_var)?
+                {
+                    hyps1.push(rel1);
+                }
+                let Some(inner_ob) = self.instantiated_goal_case_with_hyps(
+                    pl,
+                    pr,
+                    goal,
+                    atom,
+                    self.two_one,
+                    allow_convoy,
+                    &hyps1,
+                    rem,
+                )?
+                else {
+                    return Ok(None);
+                };
+                let ob = self.lam(h1_ty, inner_ob);
+                let elim = self.case_two(motive, zb, ob, atom);
+                let refl_atom = self.refl(self.two, atom);
+                return Ok(Some(self.app(elim, refl_atom)));
+            }
             let (Some(apl), Some(apr), Some(ag)) = (
                 self.rewrite_atom(pl, atom, 0, AtomRewrite::Binder, rem),
                 self.rewrite_atom(pr, atom, 0, AtomRewrite::Binder, rem),
@@ -246,11 +521,29 @@ impl Denotation {
             let pty = self.id(self.two, apl, apr);
             let body = self.pi(pty, ag);
             let motive = self.lam(self.two, body);
-            let Some(zb) = self.instantiated_goal_case(pl, pr, goal, atom, self.two_zero, rem)?
+            let Some(zb) = self.instantiated_goal_case_with_hyps(
+                pl,
+                pr,
+                goal,
+                atom,
+                self.two_zero,
+                allow_convoy,
+                hyps,
+                rem,
+            )?
             else {
                 return Ok(None);
             };
-            let Some(ob) = self.instantiated_goal_case(pl, pr, goal, atom, self.two_one, rem)?
+            let Some(ob) = self.instantiated_goal_case_with_hyps(
+                pl,
+                pr,
+                goal,
+                atom,
+                self.two_one,
+                allow_convoy,
+                hyps,
+                rem,
+            )?
             else {
                 return Ok(None);
             };
@@ -260,14 +553,18 @@ impl Denotation {
             return Ok(None);
         };
         let dom = self.id(self.two, pl, pr);
-        let body = if let Some(inh) = self.boolean_leaf_inhabitant(goal, rem)? {
-            inh
-        } else {
-            if lv == rv {
-                return Ok(None);
-            }
+        let body = if lv != rv {
             let proof = self.var(0);
             self.two_identity_discriminant(pl, pr, goal, lv, proof)
+        } else {
+            let leaf_hyps: Vec<(TermHandle, TermHandle)> = hyps
+                .iter()
+                .map(|&(hty, hev)| (hty, shift(&mut self.arena, hev, 0, 1)))
+                .collect();
+            let Some(inh) = self.inhabit_from_hyps(goal, &leaf_hyps, rem)? else {
+                return Ok(None);
+            };
+            inh
         };
         Ok(Some(self.lam(dom, body)))
     }
@@ -290,13 +587,16 @@ impl Denotation {
         self.closed_inhabitant(goal)
     }
 
-    pub(super) fn instantiated_goal_case(
+    #[allow(clippy::too_many_arguments)]
+    fn instantiated_goal_case_with_hyps(
         &mut self,
         pl: TermHandle,
         pr: TermHandle,
         goal: TermHandle,
         atom: TermHandle,
         lit: TermHandle,
+        allow_convoy: bool,
+        hyps: &[(TermHandle, TermHandle)],
         rem: &mut u64,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let rw = AtomRewrite::Literal(lit);
@@ -307,7 +607,7 @@ impl Denotation {
         ) else {
             return Ok(None);
         };
-        self.boolean_goal_case(pl, pr, goal, rem)
+        self.boolean_goal_case_with_hyps(pl, pr, goal, allow_convoy, hyps, rem)
     }
 
     pub(super) fn first_boolean_atom(
@@ -355,11 +655,11 @@ impl Denotation {
                 _ => return false,
             }
         };
-        let Some(d) = self
-            .declarations
-            .get(head as usize)
-            .filter(|d| d.is_assumption() || self.is_integer_compare_bool(head))
-        else {
+        let Some(d) = self.declarations.get(head as usize).filter(|d| {
+            d.is_assumption()
+                || self.is_integer_compare_bool(head)
+                || self.is_ieee_compare_bool(head)
+        }) else {
             return false;
         };
         let mut ty = d.ty;
@@ -464,7 +764,9 @@ impl Denotation {
                         .declarations
                         .get(declaration as usize)
                         .is_some_and(|d| {
-                            d.is_assumption() || self.is_integer_compare_bool(declaration)
+                            d.is_assumption()
+                                || self.is_integer_compare_bool(declaration)
+                                || self.is_ieee_compare_bool(declaration)
                         }) {
                         BooleanHead::Neutral
                     } else {
@@ -605,5 +907,169 @@ impl Denotation {
             *slot = self.rewrite_atom(*slot, atom, d, mode, rem)?;
         }
         Some(self.rebuild_term(&orig, term, cs))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::bounded_denotation::verify_bounded_certificate;
+    use mathematical_kernel::{Budget, certificate_assumption_closure};
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
+        ScalarType, ValueId,
+    };
+    use std::sync::Arc;
+    use terminal_psi::{ProofNode, ProofRule};
+
+    #[test]
+    fn compound_boolean_comparison_transport_derives_flattened_disjunction_and_conjunction() {
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let a_id = ValueId::new(1).unwrap();
+        let b_id = ValueId::new(2).unwrap();
+        let eq_a_id = ValueId::new(3).unwrap();
+        let eq_b_id = ValueId::new(4).unwrap();
+        let same_id = ValueId::new(5).unwrap();
+
+        let a = ScalarTerm::value(a_id, ScalarType::Integer(u64_ty));
+        let b = ScalarTerm::value(b_id, ScalarType::Integer(u64_ty));
+        let eq_a = ScalarTerm::value(eq_a_id, ScalarType::Boolean);
+        let eq_b = ScalarTerm::value(eq_b_id, ScalarType::Boolean);
+        let same = ScalarTerm::value(same_id, ScalarType::Boolean);
+        let zero = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(0)).unwrap();
+
+        let ctx = PropositionContext::from_value_types([
+            (a_id, ScalarType::Integer(u64_ty)),
+            (b_id, ScalarType::Integer(u64_ty)),
+            (eq_a_id, ScalarType::Boolean),
+            (eq_b_id, ScalarType::Boolean),
+            (same_id, ScalarType::Boolean),
+        ])
+        .unwrap();
+
+        let eq_a_def = Proposition::Equal(
+            eq_a.clone(),
+            ScalarTerm::IntegerEqual {
+                scalar_type: u64_ty,
+                left: Box::new(a.clone()),
+                right: Box::new(zero.clone()),
+            },
+        );
+        let eq_b_def = Proposition::Equal(
+            eq_b.clone(),
+            ScalarTerm::IntegerEqual {
+                scalar_type: u64_ty,
+                left: Box::new(b.clone()),
+                right: Box::new(zero.clone()),
+            },
+        );
+        let same_def = Proposition::Equal(
+            same.clone(),
+            ScalarTerm::BooleanEqual {
+                left: Box::new(eq_a),
+                right: Box::new(eq_b),
+            },
+        );
+
+        // Positive case: `((a == 0) == (b == 0)) == true` transports to
+        // `(a == 0 /\ b == 0) \/ ((a < 0 \/ 0 < a) /\ (b < 0 \/ 0 < b))`.
+        let prem = Proposition::Equal(same.clone(), ScalarTerm::Boolean(true));
+        let ne_a = Proposition::Disjunction(vec![
+            Proposition::LessThan(a.clone(), zero.clone()),
+            Proposition::LessThan(zero.clone(), a.clone()),
+        ]);
+        let ne_b = Proposition::Disjunction(vec![
+            Proposition::LessThan(b.clone(), zero.clone()),
+            Proposition::LessThan(zero.clone(), b.clone()),
+        ]);
+        let goal = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![
+                Proposition::Equal(a.clone(), zero.clone()),
+                Proposition::Equal(b.clone(), zero.clone()),
+            ]),
+            Proposition::Conjunction(vec![ne_a, ne_b]),
+        ]);
+        let assumptions = vec![
+            prem.clone(),
+            eq_a_def.clone(),
+            eq_b_def.clone(),
+            same_def.clone(),
+        ];
+        let proof = ProofNode {
+            conclusion: goal.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: prem,
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                equalities: vec![
+                    Arc::new(ProofNode {
+                        conclusion: eq_a_def.clone(),
+                        rule: ProofRule::Assumption { index: 1 },
+                    }),
+                    Arc::new(ProofNode {
+                        conclusion: eq_b_def.clone(),
+                        rule: ProofRule::Assumption { index: 2 },
+                    }),
+                    Arc::new(ProofNode {
+                        conclusion: same_def.clone(),
+                        rule: ProofRule::Assumption { index: 3 },
+                    }),
+                ],
+            },
+        };
+        let verified = verify_bounded_certificate(
+            &ctx,
+            &goal,
+            &assumptions,
+            &[],
+            &proof,
+            &mut Budget::default(),
+        )
+        .expect("boolean equality of integer comparisons derives compound relation");
+        assert_eq!(
+            certificate_assumption_closure(&verified.arena, &verified.certificate).len(),
+            5,
+            "only the 5 program values appear in the assumption closure"
+        );
+
+        // Negative twin: `same == true` must NOT prove `a == 0 /\ b == 0` alone.
+        let bad_goal = Proposition::Conjunction(vec![
+            Proposition::Equal(a, zero.clone()),
+            Proposition::Equal(b, zero),
+        ]);
+        let bad_proof = ProofNode {
+            conclusion: bad_goal.clone(),
+            rule: ProofRule::ValueEqualityTransport {
+                premise: Arc::new(ProofNode {
+                    conclusion: Proposition::Equal(same, ScalarTerm::Boolean(true)),
+                    rule: ProofRule::Assumption { index: 0 },
+                }),
+                equalities: vec![
+                    Arc::new(ProofNode {
+                        conclusion: eq_a_def,
+                        rule: ProofRule::Assumption { index: 1 },
+                    }),
+                    Arc::new(ProofNode {
+                        conclusion: eq_b_def,
+                        rule: ProofRule::Assumption { index: 2 },
+                    }),
+                    Arc::new(ProofNode {
+                        conclusion: same_def,
+                        rule: ProofRule::Assumption { index: 3 },
+                    }),
+                ],
+            },
+        };
+        assert!(
+            verify_bounded_certificate(
+                &ctx,
+                &bad_goal,
+                &assumptions,
+                &[],
+                &bad_proof,
+                &mut Budget::default(),
+            )
+            .is_err()
+        );
     }
 }

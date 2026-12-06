@@ -921,7 +921,8 @@ pub(crate) struct Builder<'a> {
     pub(crate) scaled_loads: bool,
     pub(crate) remainder_masks: Vec<(ValueId, u64)>,
     pub(crate) pending_provenance: SelectedInstructionProvenance,
-    pub(crate) required_values: std::collections::BTreeSet<ValueId>,
+    pub(crate) required_values:
+        crate::instruction_selection::selection::value_transport::RequiredValues,
     pub(crate) transport: structural::Transport,
     pub(crate) class: RegisterClassId,
     pub(crate) constraints: &'a SelectedSelectionConstraints,

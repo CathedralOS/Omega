@@ -12,7 +12,9 @@ machine digit(code: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_
         true -> divide(code, divisor),
         false -> undefined()
     }
-    machine divide(code: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Saturating {
+    machine divide(code: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Saturating
+    requires (divisor as - |numeric_policy|::Wrapping) > 0
+    {
         ((code / divisor) % 10) as - |numeric_policy|::Wrapping as i32 + |numeric_policy|::Saturating
     }
     machine undefined() -> i32 in |numeric_policy|::Saturating { 0 as + |numeric_policy|::Saturating }
@@ -84,7 +86,9 @@ machine evaluate(plan: @|model|::Plan, travel: @mutable |model|::Travel) -> bool
             false -> finish(plan, travel, cost)
         }
     }
-    machine span(plan: @|model|::Plan, travel: @mutable |model|::Travel, index: u64, previous: i32 in |numeric_policy|::Saturating, cost: i32 in |numeric_policy|::Saturating) -> bool terminates? {
+    machine span(plan: @|model|::Plan, travel: @mutable |model|::Travel, index: u64, previous: i32 in |numeric_policy|::Saturating, cost: i32 in |numeric_policy|::Saturating) -> bool
+    requires index < 4
+    terminates? {
         let height: i32 in |numeric_policy|::Saturating = travel.heights[index];
         let inside: bool = plan.floors[index] <= height && height <= plan.ceilings[index];
         let step: i32 in |numeric_policy|::Saturating = difference(height, previous);

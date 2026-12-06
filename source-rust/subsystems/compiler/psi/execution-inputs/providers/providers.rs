@@ -19,7 +19,6 @@ pub use terminal_semantics::synchronization::{
 };
 
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
-use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct ProviderInstallationSelection {
@@ -32,7 +31,7 @@ pub struct ProviderInstallationSelection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedProviderSelections {
     code_identity: terminal_codec::TerminalExecutionIdentity,
-    providers: BTreeMap<BoundaryMachineId, AdmittedProviderSelection>,
+    providers: Vec<(BoundaryMachineId, AdmittedProviderSelection)>,
     folded_constant_target: Option<String>,
 }
 
@@ -46,12 +45,19 @@ struct AdmittedProviderSelection {
 }
 
 impl AdmittedProviderSelections {
+    fn provider_entry(&self, boundary: BoundaryMachineId) -> Option<&AdmittedProviderSelection> {
+        self.providers
+            .binary_search_by_key(&boundary, |&(id, _)| id)
+            .ok()
+            .map(|index| &self.providers[index].1)
+    }
+
     pub fn is_subset_of(&self, complete: &Self) -> bool {
         self.code_identity == complete.code_identity
             && self
                 .providers
                 .iter()
-                .all(|(boundary, selected)| complete.providers.get(boundary) == Some(selected))
+                .all(|(boundary, selected)| complete.provider_entry(*boundary) == Some(selected))
             && self
                 .folded_constant_target
                 .as_ref()
@@ -107,7 +113,7 @@ impl AdmittedProviderSelections {
                         && candidate.source_requirement_identity == dependency.requirement
                 })
                 .ok_or("folded constant historical candidate is absent")?;
-            if self.providers.contains_key(&candidate.boundary)
+            if self.provider_entry(candidate.boundary).is_some()
                 && !self.contains_candidate(candidate)
             {
                 return Err("runtime provider substitutes the folded constant realization".into());
@@ -146,8 +152,7 @@ impl AdmittedProviderSelections {
         &self,
         candidate: &terminal_psi::ProviderCandidateConformance,
     ) -> bool {
-        self.providers
-            .get(&candidate.boundary)
+        self.provider_entry(candidate.boundary)
             .is_some_and(|installed| {
                 installed.candidate == candidate.candidate
                     && installed.provider_declaration == candidate.provider_declaration
@@ -169,7 +174,7 @@ impl AdmittedProviderSelections {
         &self,
         boundary: BoundaryMachineId,
     ) -> terminal_psi::TerminalIdentityIndex {
-        self.providers.get(&boundary).map_or(
+        self.provider_entry(boundary).map_or(
             terminal_psi::TerminalIdentityIndex::default(),
             |selection| selection.receiving_application,
         )
@@ -179,7 +184,7 @@ impl AdmittedProviderSelections {
         &self,
         boundary: BoundaryMachineId,
     ) -> &[terminal_psi::TerminalIdentityIndex] {
-        self.providers.get(&boundary).map_or(&[], |selection| {
+        self.provider_entry(boundary).map_or(&[], |selection| {
             selection.receiving_region_arguments.as_slice()
         })
     }
@@ -187,7 +192,7 @@ impl AdmittedProviderSelections {
     pub fn providers(&self) -> impl Iterator<Item = (BoundaryMachineId, MachineId)> + '_ {
         self.providers
             .iter()
-            .map(|(&boundary, selection)| (boundary, selection.candidate))
+            .map(|(boundary, selection)| (*boundary, selection.candidate))
     }
 }
 
@@ -238,43 +243,49 @@ fn admit_provider_selections(
     identity: terminal_codec::TerminalExecutionIdentity,
     selections: &[ProviderInstallationSelection],
 ) -> Result<AdmittedProviderSelections, ProviderInstallationError> {
-    let mut installed = BTreeMap::new();
+    let mut installed: Vec<(BoundaryMachineId, AdmittedProviderSelection)> = Vec::new();
     if !selections.is_empty() {
-        let mut candidates_by_boundary =
-            BTreeMap::<BoundaryMachineId, Vec<&terminal_psi::ProviderCandidateConformance>>::new();
-        for candidate in &module.interfaces.provider_candidates {
-            candidates_by_boundary
-                .entry(candidate.boundary)
-                .or_default()
-                .push(candidate);
-        }
-        let callable_boundaries: BTreeSet<BoundaryMachineId> = module
+        let mut candidates_by_boundary = module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .collect::<Vec<_>>();
+        candidates_by_boundary.sort_by_key(|candidate| candidate.boundary);
+        let mut callable_boundaries = module
             .interfaces
             .boundary_machines
             .iter()
             .filter(|boundary| boundary.role == terminal_psi::BoundaryDeclarationRole::Callable)
             .map(|boundary| boundary.id)
-            .collect();
+            .collect::<Vec<_>>();
+        callable_boundaries.sort_unstable();
+        callable_boundaries.dedup();
         for selection in selections {
-            let mut candidates = candidates_by_boundary
-                .get(&selection.boundary)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|candidate| {
-                    module.identities.text(candidate.provider_identity)
-                        == Some(selection.provider_identity.as_str())
-                        && module
-                            .identities
-                            .text(candidate.provider_declaration.identity())
-                            == Some(selection.provider_declaration.as_str())
-                        && candidate.candidate == selection.candidate
-                });
+            let start = candidates_by_boundary
+                .partition_point(|candidate| candidate.boundary < selection.boundary);
+            let end = candidates_by_boundary
+                .partition_point(|candidate| candidate.boundary <= selection.boundary);
+            let mut candidates =
+                candidates_by_boundary[start..end]
+                    .iter()
+                    .copied()
+                    .filter(|candidate| {
+                        module.identities.text(candidate.provider_identity)
+                            == Some(selection.provider_identity.as_str())
+                            && module
+                                .identities
+                                .text(candidate.provider_declaration.identity())
+                                == Some(selection.provider_declaration.as_str())
+                            && candidate.candidate == selection.candidate
+                    });
             let candidate = candidates.next();
+            let install_slot = installed.binary_search_by_key(&selection.boundary, |&(id, _)| id);
             if selection.provider_identity.is_empty()
                 || selection.provider_declaration.is_empty()
-                || !callable_boundaries.contains(&selection.boundary)
-                || installed.contains_key(&selection.boundary)
+                || callable_boundaries
+                    .binary_search(&selection.boundary)
+                    .is_err()
+                || install_slot.is_ok()
                 || candidates.next().is_some()
             {
                 return Err(ProviderInstallationError::UnknownOrDuplicateSelection {
@@ -318,14 +329,17 @@ fn admit_provider_selections(
                     )
                 })?;
             installed.insert(
-                selection.boundary,
-                AdmittedProviderSelection {
-                    candidate: candidate.candidate,
-                    provider_declaration: candidate.provider_declaration.clone(),
-                    declaration_application: candidate.declaration_application,
-                    receiving_application: candidate.receiving_application,
-                    receiving_region_arguments: candidate.receiving_region_arguments.clone(),
-                },
+                install_slot.expect_err("duplicate boundary checked above"),
+                (
+                    selection.boundary,
+                    AdmittedProviderSelection {
+                        candidate: candidate.candidate,
+                        provider_declaration: candidate.provider_declaration.clone(),
+                        declaration_application: candidate.declaration_application,
+                        receiving_application: candidate.receiving_application,
+                        receiving_region_arguments: candidate.receiving_region_arguments.clone(),
+                    },
+                ),
             );
         }
     }
