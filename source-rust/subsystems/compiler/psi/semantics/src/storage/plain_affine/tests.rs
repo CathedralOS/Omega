@@ -763,7 +763,7 @@ fn a_normal_return_cannot_forget_a_transfer_only_value() {
         } else {
             assert!(matches!(
                 planned,
-                Err(Error::Unsupported {
+                Err(Error::Violation {
                     detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
                     ..
                 })
@@ -797,7 +797,7 @@ fn partial_moves_cannot_retire_an_intrinsic_linear_claim_even_after_all_fields_m
         assert!(
             matches!(
                 plan(&machine, &types),
-                Err(Error::Unsupported {
+                Err(Error::Violation {
                     detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
                     ..
                 })
@@ -844,7 +844,7 @@ fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
     retained.set(&[field(2)], false);
     assert!(matches!(
         analysis.dispose(id(1), &retained, 1),
-        Err(Error::Unsupported {
+        Err(Error::Violation {
             detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
             ..
         })
@@ -3664,7 +3664,7 @@ fn component_cleanup_transfers_only_the_qualifications_inside_its_owned_subject(
         .protect(Some(vec![Segment::Field(id(2))]));
     assert!(matches!(
         analysis.dispose(id(1), &opened, 2),
-        Err(Error::Unsupported {
+        Err(Error::Violation {
             detail: "component cleanup cannot settle a surviving qualified field",
             ..
         })
