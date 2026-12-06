@@ -1,1 +1,5 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["i1"]}
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": ["literal has value 1, which does not fit in `i1`"]
+}
